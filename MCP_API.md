@@ -8,7 +8,7 @@ Two transports, both serving the same 16 tools:
 | Transport | Default | Endpoint |
 |---|---|---|
 | Streamable HTTP | port **8003** | `http://localhost:8003/mcp/rpc` (events at `/mcp/events`) |
-| TCP JSON-RPC | port **8004** | line-delimited JSON-RPC |
+| TCP JSON-RPC | port **8004** | JSON-RPC framed with a `Content-Length: N\r\n\r\n` header, as in LSP |
 
 ---
 
@@ -108,6 +108,18 @@ curl -s http://localhost:8003/mcp/rpc \
   }'
 ```
 
+### Protocol revisions
+
+The HTTP transport serves every published MCP revision: the handshake-era `2024-11-05` through
+`2025-11-25`, and the stateless `2026-07-28`. Clients such as Claude Code 2.1.x open with
+`server/discover`, pick `2026-07-28`, and call tools with no `initialize` and no session. That path
+needs no configuration. `initialize` always negotiates a handshake-era revision (at most `2025-11-25`),
+even when a client asks for `2026-07-28`, because that revision has no handshake.
+
+Stateless requests must carry `MCP-Protocol-Version`, plus an `Mcp-Method` header that matches the body
+(and `Mcp-Name` for `tools/call`). A missing or mismatched header returns HTTP 400 with error `-32020`.
+An unknown revision returns `-32022` with the list of supported revisions.
+
 ---
 
 ## Tools
@@ -118,8 +130,8 @@ curl -s http://localhost:8003/mcp/rpc \
 |---|---|---|
 | `pepperx_container_create` | `name` | Optional `tags` |
 | `pepperx_container_read` | `container` | |
-| `pepperx_container_list` | — | Optional `prefix`, `maxResults` |
-| `pepperx_container_enumerate` | — | Same as list |
+| `pepperx_container_list` | — | Optional `prefix` (container name), `maxResults`, `continuationToken` |
+| `pepperx_container_enumerate` | — | Same as list. Filters containers by name only; label and tag filters are refused |
 | `pepperx_container_update_tags` | `container`, `tags` | Replaces the whole tag map |
 | `pepperx_container_delete` | `container` | `force: true` deletes its objects too |
 
@@ -133,17 +145,19 @@ curl -s http://localhost:8003/mcp/rpc \
 | `pepperx_object_update_metadata` | `container`, `key` | `labels`, `tags`, `object` |
 | `pepperx_object_exists` | `container`, `key` | |
 | `pepperx_object_delete` | `container`, `key` | |
-| `pepperx_object_enumerate` | `container` | `prefix`, `labelsFilter`, `tagsFilter`, `maxResults` |
+| `pepperx_object_enumerate` | `container` | `prefix`, `labelsFilter`, `tagsFilter`, `maxResults`, `continuationToken` |
 
 ### Search and admin
 
 | Tool | Required | Notes |
 |---|---|---|
-| `pepperx_search` | — | `containers`, `prefix`, `labelsFilter`, `tagsFilter`, `maxResults` |
+| `pepperx_search` | — | `containers`, `prefix`, `labelsFilter`, `tagsFilter`, `maxResults`, `continuationToken` |
 | `pepperx_stats` | — | Aggregate statistics |
 | `pepperx_nodes` | — | Cluster nodes and liveness |
 
-Voltaic also registers its own `ping`, `echo`, `getTime`, and `getSessions` diagnostics.
+`tools/list` returns exactly these 16 tools. `ping` is an MCP protocol method, not a tool, and answers
+with an empty result (`{}`). Tools are invoked only through `tools/call`; sending a tool name as the
+JSON-RPC method returns `-32601`.
 
 Every tool publishes a full JSON Schema with per-argument descriptions, so an agent can discover how
 to call it from `tools/list` alone. Prefer `pepperx_object_read_metadata` over `pepperx_object_read`
@@ -156,13 +170,22 @@ when you only need to know what an object is — it avoids pulling the payload i
 ### Argument names are camelCase
 
 The published schemas declare camelCase (`dataBase64`, `labelsFilter`, `noOverwrite`) and arguments
-are validated against them. Names outside the schema are rejected with a "missing required property"
-error rather than silently ignored, so a typo fails loudly instead of producing an empty write.
+are validated against them. An argument the schema does not declare is rejected with JSON-RPC error
+`-32602` naming the argument (`... has unexpected property 'labelsFilter'`). This covers a typo, the
+wrong casing, or a filter the tool does not support. A missing required argument, a value of the wrong
+type, and a non-string tag value are rejected the same way. Either way the call fails loudly instead of
+running with part of its input silently ignored.
 
 ### Filters are conjunctive
 
 `labelsFilter: ["metric","cpu"]` matches objects carrying **both** labels, and `tagsFilter` requires
 every listed pair to match. There is no "any of" — issue separate calls and merge if you need it.
+
+### Paging
+
+The enumerate, list, and search tools return one page at a time. When `EndOfResults` is `false`,
+pass the returned `ContinuationToken` back as `continuationToken`, with the same filters, to fetch the
+next page.
 
 ### Results are structured
 

@@ -98,6 +98,59 @@ namespace Test.Shared.Suites
                         Check.Equal(7L, page.TotalRecords, "total");
                         Check.Equal(4L, page.RecordsRemaining, "remaining after first page");
                         Check.False(page.EndOfResults, "not end");
+                    }),
+
+                    DbTest.Case("DatabaseEnumeration", "KeysetRemaining", "RecordsRemaining counts down across continuation-token pages", async (driver, ct) =>
+                    {
+                        // RecordsRemaining was computed as the total minus the current page, ignoring
+                        // pages already consumed through the token: five records paged by two reported
+                        // 3, 3, 4 instead of 3, 1, 0. A live MCP client caught it; nothing here did.
+                        Container c = await DbTest.NewContainerAsync(driver, ct);
+                        for (int i = 0; i < 5; i++) await driver.Extents.CreateAsync(DbTest.MakeExtent(c.Id, "k" + i, 1), ct);
+
+                        List<long> remaining = new List<long>();
+                        string? token = null;
+                        for (int pages = 0; pages < 10; pages++)
+                        {
+                            EnumerationQuery query = new EnumerationQuery { MaxResults = 2, ContinuationToken = token };
+                            EnumerationResult<Extent> page = await driver.Extents.EnumerateAsync(c.Id, query, ct);
+                            Check.Equal(5L, page.TotalRecords, "total is stable across pages");
+                            remaining.Add(page.RecordsRemaining);
+                            if (page.EndOfResults) break;
+                            token = page.ContinuationToken;
+                        }
+
+                        Check.Equal("3,1,0", string.Join(",", remaining), "remaining counts down to zero");
+                    }),
+
+                    DbTest.Case("DatabaseEnumeration", "KeysetExactFill", "A full final page ends the enumeration without an empty extra page", async (driver, ct) =>
+                    {
+                        Container c = await DbTest.NewContainerAsync(driver, ct);
+                        for (int i = 0; i < 4; i++) await driver.Extents.CreateAsync(DbTest.MakeExtent(c.Id, "k" + i, 1), ct);
+
+                        EnumerationResult<Extent> first = await driver.Extents.EnumerateAsync(c.Id, new EnumerationQuery { MaxResults = 2 }, ct);
+                        Check.False(first.EndOfResults, "first page is not the end");
+                        Check.NotNull(first.ContinuationToken, "first page carries a token");
+
+                        EnumerationResult<Extent> last = await driver.Extents.EnumerateAsync(c.Id, new EnumerationQuery { MaxResults = 2, ContinuationToken = first.ContinuationToken }, ct);
+                        Check.Equal(2, last.Objects.Count, "second page is full");
+                        Check.True(last.EndOfResults, "a full final page is still the end");
+                        Check.True(last.ContinuationToken == null, "no token is issued past the last record");
+                        Check.Equal(0L, last.RecordsRemaining, "nothing remains");
+                    }),
+
+                    DbTest.Case("DatabaseEnumeration", "ContainerKeysetRemaining", "Container paging counts RecordsRemaining down across tokens", async (driver, ct) =>
+                    {
+                        string prefix = DbTest.NewContainerName();
+                        for (int i = 0; i < 3; i++) await driver.Containers.CreateAsync(new Container { Name = prefix + "-" + i }, ct);
+
+                        EnumerationResult<Container> first = await driver.Containers.EnumerateAsync(new EnumerationQuery { Prefix = prefix, MaxResults = 2 }, ct);
+                        Check.Equal(1L, first.RecordsRemaining, "one container after the first page");
+
+                        EnumerationResult<Container> last = await driver.Containers.EnumerateAsync(new EnumerationQuery { Prefix = prefix, MaxResults = 2, ContinuationToken = first.ContinuationToken }, ct);
+                        Check.Equal(1, last.Objects.Count, "one container on the last page");
+                        Check.Equal(0L, last.RecordsRemaining, "none remain after the last page");
+                        Check.True(last.EndOfResults, "enumeration ends");
                     })
                 });
         }

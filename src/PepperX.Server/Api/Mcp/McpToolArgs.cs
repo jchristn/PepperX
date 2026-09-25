@@ -43,6 +43,9 @@ namespace PepperX.Server.Api.Mcp
         /// <summary>Maximum results (for enumeration).</summary>
         public int? MaxResults { get; set; } = null;
 
+        /// <summary>Continuation token from a previous page (for enumeration).</summary>
+        public string? ContinuationToken { get; set; } = null;
+
         /// <summary>Key or name prefix filter (for enumeration).</summary>
         public string? Prefix { get; set; } = null;
 

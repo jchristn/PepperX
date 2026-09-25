@@ -60,12 +60,19 @@ call :bodyhas "initialize advertises protocolVersion" "protocolVersion"
 call :call "tools/list"
 call :bodyhas "tools/list includes pepperx_container_create" "pepperx_container_create"
 
-:: --- Voltaic diagnostics ----------------------------------------------------
-> "%JSONF%" echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ping","arguments":{}}}
-call :call "tools/call ping"
+:: --- protocol ping and absent demo tools (Voltaic 2.x) ----------------------
+> "%JSONF%" echo {"jsonrpc":"2.0","id":1,"method":"ping"}
+call :call "ping"
+call :bodyhas "ping returns an empty result" "\"result\":{}"
 
 > "%JSONF%" echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"message":"hi"}}}
-call :call "tools/call echo"
+call :callrpcerr "tools/call echo is refused (no demo tools)"
+
+> "%JSONF%" echo {"jsonrpc":"2.0","id":1,"method":"pepperx_stats","params":{}}
+call :callrpcerr "bare tool method is refused (tools/call only)"
+
+> "%JSONF%" echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pepperx_stats","arguments":{"verbose":true}}}
+call :callrpcerr "undeclared argument is refused"
 
 :: --- containers -------------------------------------------------------------
 > "%JSONF%" echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pepperx_container_create","arguments":{"name":"%CT%","tags":{"team":"platform"}}}}
@@ -160,6 +167,23 @@ if "!STATUS!"=="PASS" set /a PASS+=1
 if "!STATUS!"=="FAIL" set /a FAIL+=1
 echo [!STATUS!] %~1
 if "!STATUS!"=="FAIL" call :recordfail "  - %~1 [http !CODE!, isError=!HASERR!]"
+exit /b 0
+
+:callrpcerr
+:: %1 = test name. Passes when the reply is a JSON-RPC error (an "error" member
+:: and no "result"), the shape used for unknown methods and invalid arguments.
+curl -s -o "%BODYF%" -w "%%{http_code}" -X POST -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" --data-binary "@%JSONF%" "%ENDPOINT%" > "%CODEF%" 2>nul
+set /p CODE=<"%CODEF%"
+set "HASRESULT=0"
+set "HASRPCERR=0"
+findstr /C:"\"result\"" "%BODYF%" >nul 2>nul && set "HASRESULT=1"
+findstr /C:"\"error\"" "%BODYF%" >nul 2>nul && set "HASRPCERR=1"
+set "STATUS=FAIL"
+if "!HASRPCERR!"=="1" if "!HASRESULT!"=="0" set "STATUS=PASS"
+if "!STATUS!"=="PASS" set /a PASS+=1
+if "!STATUS!"=="FAIL" set /a FAIL+=1
+echo [!STATUS!] %~1
+if "!STATUS!"=="FAIL" call :recordfail "  - %~1 [http !CODE!, result=!HASRESULT!, error=!HASRPCERR!]"
 exit /b 0
 
 :bodyhas

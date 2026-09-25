@@ -147,15 +147,24 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
             long total = await CountAsync(where.ToString(), parameters, token).ConfigureAwait(false);
 
+            // A keyset page starts after the token, so the rows still ahead of it are the rows in that
+            // window -- not the total minus this page, which ignored every page already consumed.
+            bool useKeyset = !String.IsNullOrEmpty(query.ContinuationToken)
+                && (query.Ordering == EnumerationOrderEnum.CreatedAscending || query.Ordering == EnumerationOrderEnum.CreatedDescending);
+            string keysetClause = query.Ordering == EnumerationOrderEnum.CreatedDescending ? " AND id < @token" : " AND id > @token";
+            long available = total - query.Skip;
+            if (useKeyset)
+            {
+                parameters.Add(new NpgsqlParameter("token", query.ContinuationToken));
+                available = await CountAsync(where.ToString() + keysetClause, parameters, token).ConfigureAwait(false);
+            }
+
             StringBuilder sql = new StringBuilder("SELECT " + _Columns + " FROM containers");
             sql.Append(where);
 
-            bool useKeyset = !String.IsNullOrEmpty(query.ContinuationToken)
-                && (query.Ordering == EnumerationOrderEnum.CreatedAscending || query.Ordering == EnumerationOrderEnum.CreatedDescending);
             if (useKeyset)
             {
-                sql.Append(query.Ordering == EnumerationOrderEnum.CreatedDescending ? " AND id < @token" : " AND id > @token");
-                parameters.Add(new NpgsqlParameter("token", query.ContinuationToken));
+                sql.Append(keysetClause);
             }
 
             sql.Append(OrderByClause(query.Ordering, "name"));
@@ -177,7 +186,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
             }
 
-            return BuildResult(query, total, results);
+            return BuildResult(query, total, available, results);
         }
 
         /// <inheritdoc />
@@ -378,7 +387,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
         }
 
-        private static EnumerationResult<Container> BuildResult(EnumerationQuery query, long total, List<Container> results)
+        private static EnumerationResult<Container> BuildResult(EnumerationQuery query, long total, long available, List<Container> results)
         {
             EnumerationResult<Container> result = new EnumerationResult<Container>
             {
@@ -387,8 +396,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 Objects = results
             };
 
-            long consumed = query.Skip + results.Count;
-            long remaining = total - consumed;
+            long remaining = available - results.Count;
             result.RecordsRemaining = remaining > 0 ? remaining : 0;
             result.EndOfResults = results.Count < query.MaxResults || remaining <= 0;
 

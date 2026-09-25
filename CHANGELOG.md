@@ -44,6 +44,26 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Changed
 
+- **Dependencies updated to the latest stable releases**, including Voltaic 2.0.0 (from 0.6.0), Watson
+  7.2.0, SerializationHelper 2.1.0, SyslogLogging 2.2.2, AWSSDK.S3, StackExchange.Redis 3.3.1, and the
+  test SDK and adapters. Voltaic makes MCP work for clients on the stateless `2026-07-28` revision,
+  such as Claude Code 2.1.x. Results under that revision carry `resultType` and cache hints, and
+  `initialize` never negotiates a stateless revision.
+- **MCP `tools/list` carries only the 16 PepperX tools.** Voltaic's `ping`, `echo`, `getTime`, and
+  `getSessions`/`getClients` demo tools are gone. `getSessions` returned every client's
+  `Mcp-Session-Id`, enough to read or end another client's session.
+- **MCP `ping` returns `{}`** as the specification requires, instead of the demo tool's `"pong"`.
+- **MCP tools are reachable only through `tools/call`.** Sending a tool name as a bare JSON-RPC method
+  returns `-32601`; it used to run the tool and skip argument validation.
+- **MCP tool arguments the schema does not declare are rejected** with JSON-RPC error `-32602`
+  (`... has unexpected property '<name>'`). Misspelled or unsupported arguments used to be dropped
+  silently. Tag values must be strings.
+- **`pepperx_container_list` and `pepperx_container_enumerate` publish their own schema** (`prefix`,
+  `maxResults`, `continuationToken`). They used to advertise `container`, `labelsFilter`, and
+  `tagsFilter` and then ignore them. An agent looking for labelled objects passed those filters and
+  received an unfiltered container list.
+- **MCP servers report the PepperX version** in `serverInfo` instead of Voltaic's default `1.0.0`.
+
 - **S3 ETag is now MD5-based and consistent across operations.** `GetObject`, `HeadObject`, and
   `ListObjects` all report the same ETag for a given object: a plain MD5 hex for a single-`PutObject`
   object, and the standard `hex(MD5(concat of part MD5s))-N` multipart form for a completed multipart
@@ -51,6 +71,13 @@ All notable changes to PepperX are documented here. The format follows
   a client reading the SHA-256 out of the S3 ETag field will now see MD5.
 
 ### Fixed
+
+- **`RecordsRemaining` on continuation-token pages.** Paged container and object enumeration computed
+  the remaining count as the total minus the current page, ignoring pages already consumed. Five records
+  paged by two reported 3, 3, 4 instead of 3, 1, 0. When the last page was exactly full, `EndOfResults`
+  was false and a token was issued for an empty extra page. This affected REST, WebSockets, and MCP.
+- **MCP enumeration can page.** The enumerate, list, and search tools accept `continuationToken`.
+  Previously an MCP client could only ever see the first page.
 
 - **Force-deleting a container with in-progress multipart uploads.** Container deletion now purges any
   in-progress multipart uploads (rows and staged parts) before removing the container. Previously the

@@ -11,9 +11,9 @@
     <PackageReference Include="Radiant" Version="0.1.2" />
     <PackageReference Include="RedisRespServer" Version="0.1.1" />
     <PackageReference Include="S3Server" Version="7.3.2" />
-    <PackageReference Include="SyslogLogging" Version="2.2.1" />
-    <PackageReference Include="Voltaic" Version="0.6.0" />
-    <PackageReference Include="Watson" Version="7.1.0" />
+    <PackageReference Include="SyslogLogging" Version="2.2.2" />
+    <PackageReference Include="Voltaic" Version="2.0.0" />
+    <PackageReference Include="Watson" Version="7.2.0" />
     <PackageReference Include="WatsonWebsocket" Version="4.1.8" />
   </ItemGroup>
 

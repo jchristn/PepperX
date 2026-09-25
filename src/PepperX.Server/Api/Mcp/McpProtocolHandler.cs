@@ -121,10 +121,13 @@ namespace PepperX.Server.Api.Mcp
                 }
             }
 
-            _Http = new McpHttpServer(httpHost, _Settings.HttpPort, "/rpc", "/events", true, "/mcp");
-            _Tcp = new McpTcpServer(bindAll ? IPAddress.Any : IPAddress.Loopback, _Settings.TcpPort, true);
+            // Voltaic's diagnostic tools (echo, getTime) stay off so tools/list carries only PepperX tools.
+            _Http = new McpHttpServer(httpHost, _Settings.HttpPort, "/rpc", "/events", includeDiagnosticTools: false, mcpPath: "/mcp");
+            _Tcp = new McpTcpServer(bindAll ? IPAddress.Any : IPAddress.Loopback, _Settings.TcpPort, includeDiagnosticTools: false);
             _Http.ServerName = Constants.ProductName;
             _Tcp.ServerName = Constants.ProductName;
+            _Http.ServerVersion = Constants.ProductVersion;
+            _Tcp.ServerVersion = Constants.ProductVersion;
 
             RegisterTools();
 
@@ -163,10 +166,10 @@ namespace PepperX.Server.Api.Mcp
                 return c == null ? Err("Container not found.") : Ok(c);
             });
 
-            Reg("pepperx_container_list", "List containers.", SchemaEnumerate(false), async (a, ct) =>
+            Reg("pepperx_container_list", "List containers.", SchemaContainerEnumerate(), async (a, ct) =>
                 Ok(await _Containers.EnumerateAsync(BuildQuery(a), ct).ConfigureAwait(false)));
 
-            Reg("pepperx_container_enumerate", "Enumerate containers.", SchemaEnumerate(false), async (a, ct) =>
+            Reg("pepperx_container_enumerate", "Enumerate containers by name prefix. To search objects, use pepperx_object_enumerate or pepperx_search.", SchemaContainerEnumerate(), async (a, ct) =>
                 Ok(await _Containers.EnumerateAsync(BuildQuery(a), ct).ConfigureAwait(false)));
 
             Reg("pepperx_container_update_tags", "Replace a container's tags.", SchemaContainerTags(), async (a, ct) =>
@@ -219,7 +222,7 @@ namespace PepperX.Server.Api.Mcp
             Reg("pepperx_object_exists", "Check object existence.", SchemaObject(), async (a, ct) =>
                 Ok(new { Exists = await _Reads.ExistsAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, ct).ConfigureAwait(false) }));
 
-            Reg("pepperx_object_enumerate", "Search objects in a container by labels, tags, and prefix.", SchemaEnumerate(true), async (a, ct) =>
+            Reg("pepperx_object_enumerate", "Search objects in a container by labels, tags, and prefix.", SchemaObjectEnumerate(), async (a, ct) =>
                 Ok(await _Search.EnumerateContainerAsync(a.Container ?? string.Empty, BuildQuery(a), ct).ConfigureAwait(false)));
 
             Reg("pepperx_search", "Search objects across containers.", SchemaSearch(), async (a, ct) =>
@@ -242,6 +245,11 @@ namespace PepperX.Server.Api.Mcp
          *
          * Property names are camelCase because that is what MCP clients emit; McpToolArgs binds them
          * case-insensitively.
+         *
+         * Every schema sets "additionalProperties": false, which Voltaic 2.x enforces before the handler
+         * runs: an argument the schema does not declare -- a typo, the wrong casing, or a filter the tool
+         * does not support -- is refused with -32602 instead of being dropped silently. Tag maps declare
+         * "additionalProperties": { "type": "string" }, so a non-string tag value is refused the same way.
          */
 
         private static object Prop(string type, string description)
@@ -349,18 +357,35 @@ namespace PepperX.Server.Api.Mcp
                 "container", "key");
         }
 
-        private static object SchemaEnumerate(bool requiresContainer)
+        /*
+         * Container enumeration filters on name prefix only. It used to share the object schema, which
+         * advertised container, labelsFilter, and tagsFilter; a live agent asked to find labelled objects
+         * reasonably picked it, passed those filters, and got back an unfiltered container list. Declaring
+         * only what is honoured lets schema validation refuse the mistake instead.
+         */
+        private static object SchemaContainerEnumerate()
         {
-            object properties = new
+            return Schema(new
             {
-                container = Prop("string", "Container name."),
-                prefix = Prop("string", "Return only keys starting with this prefix."),
-                labelsFilter = StringArray("Return only objects carrying all of these labels."),
-                tagsFilter = StringMap("Return only objects matching all of these tag pairs."),
-                maxResults = Prop("integer", "Maximum results to return. Defaults to 100.")
-            };
+                prefix = Prop("string", "Return only containers whose name starts with this prefix."),
+                maxResults = Prop("integer", "Maximum results to return. Defaults to 100."),
+                continuationToken = Prop("string", "ContinuationToken from the previous page, to fetch the next one.")
+            });
+        }
 
-            return requiresContainer ? Schema(properties, "container") : Schema(properties);
+        private static object SchemaObjectEnumerate()
+        {
+            return Schema(
+                new
+                {
+                    container = Prop("string", "Container name."),
+                    prefix = Prop("string", "Return only keys starting with this prefix."),
+                    labelsFilter = StringArray("Return only objects carrying all of these labels."),
+                    tagsFilter = StringMap("Return only objects matching all of these tag pairs."),
+                    maxResults = Prop("integer", "Maximum results to return. Defaults to 100."),
+                    continuationToken = Prop("string", "ContinuationToken from the previous page, to fetch the next one.")
+                },
+                "container");
         }
 
         private static object SchemaSearch()
@@ -371,7 +396,8 @@ namespace PepperX.Server.Api.Mcp
                 prefix = Prop("string", "Return only keys starting with this prefix."),
                 labelsFilter = StringArray("Return only objects carrying all of these labels."),
                 tagsFilter = StringMap("Return only objects matching all of these tag pairs."),
-                maxResults = Prop("integer", "Maximum results to return. Defaults to 100.")
+                maxResults = Prop("integer", "Maximum results to return. Defaults to 100."),
+                continuationToken = Prop("string", "ContinuationToken from the previous page, to fetch the next one.")
             });
         }
 
@@ -452,6 +478,7 @@ namespace PepperX.Server.Api.Mcp
         {
             EnumerationQuery query = new EnumerationQuery();
             if (a.MaxResults.HasValue) query.MaxResults = a.MaxResults.Value;
+            if (!string.IsNullOrEmpty(a.ContinuationToken)) query.ContinuationToken = a.ContinuationToken;
             if (!string.IsNullOrEmpty(a.Prefix)) query.Prefix = a.Prefix;
             if (a.LabelsFilter != null && a.LabelsFilter.Count > 0) query.Labels = a.LabelsFilter;
             if (a.TagsFilter != null && a.TagsFilter.Count > 0) query.Tags = a.TagsFilter;

@@ -36,6 +36,9 @@ namespace Test.Shared
         /// <summary>MCP Streamable HTTP port when MCP is enabled; otherwise zero.</summary>
         public int McpHttpPort { get; }
 
+        /// <summary>MCP TCP port when MCP is enabled; otherwise zero.</summary>
+        public int McpTcpPort { get; }
+
         #endregion
 
         #region Private-Members
@@ -49,7 +52,7 @@ namespace Test.Shared
 
         #region Constructors-and-Factories
 
-        private RestTestServer(PepperXServer server, HttpClient client, string baseUrl, string? s3ServiceUrl, int respPort, int wsPort, int mcpHttpPort, string databaseName, string storageRoot, LoggingModule logging)
+        private RestTestServer(PepperXServer server, HttpClient client, string baseUrl, string? s3ServiceUrl, int respPort, int wsPort, int mcpHttpPort, int mcpTcpPort, string databaseName, string storageRoot, LoggingModule logging)
         {
             _Server = server;
             Client = client;
@@ -58,6 +61,7 @@ namespace Test.Shared
             RespPort = respPort;
             WsPort = wsPort;
             McpHttpPort = mcpHttpPort;
+            McpTcpPort = mcpTcpPort;
             _DatabaseName = databaseName;
             _StorageRoot = storageRoot;
             _Logging = logging;
@@ -168,7 +172,7 @@ namespace Test.Shared
             HttpClient client = new HttpClient { BaseAddress = new Uri(baseUrl), Timeout = TimeSpan.FromSeconds(30) };
             string? s3Url = enableS3 ? "http://127.0.0.1:" + s3Port : null;
 
-            return new RestTestServer(server, client, baseUrl, s3Url, respPort, wsPort, mcpHttpPort, dbName, root, logging);
+            return new RestTestServer(server, client, baseUrl, s3Url, respPort, wsPort, mcpHttpPort, mcpTcpPort, dbName, root, logging);
         }
 
         /// <summary>
