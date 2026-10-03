@@ -43,7 +43,8 @@ and Loki (logs), all visualized in Grafana.
 
 - **Service name** (`service.name`): `PepperX`
 - **Service instance** (`service.instance.id`): the node id (`Cluster.NodeId`, or the machine name)
-- **Meter / ActivitySource name**: `PepperX` (plus `Npgsql` for database instrumentation)
+- **Meter / ActivitySource name**: `PepperX` (plus `Npgsql` for database instrumentation, and
+  `S3Server`, `RedisRespServer`, and `Voltaic` for the protocol libraries)
 
 ---
 
@@ -192,6 +193,11 @@ cardinality bounded.
 - **Process** (Radiant): `process_memory_usage`, `process_uptime`, `process_thread_count`.
 - **PostgreSQL** (Npgsql's built-in OTel instrumentation, meter `Npgsql`): connection pool and command
   metrics (`db_client_*`), plus per-command **spans** in Tempo.
+- **Protocol libraries** (built-in BCL instrumentation, subscribed by name): S3Server (meter and source
+  `S3Server`: requests, pipeline stages, signature validation, callbacks), RedisRespServer
+  (`RedisRespServer`: connections, messages, dispatch latency, one `resp.dispatch` span per command), and
+  Voltaic (`Voltaic`: MCP request duration, tool calls per stage, schema validation, sessions). Their
+  spans nest under PepperX's protocol server spans, so a trace shows where time went inside the library.
 
 ### Traces
 

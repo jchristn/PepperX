@@ -6,8 +6,17 @@ All notable changes to PepperX are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-10-03
+
 ### Added
 
+- **Protocol-library telemetry.** The OpenTelemetry pipeline now also subscribes to the meters and
+  activity sources that S3Server 8.1, RedisRespServer 0.2, and Voltaic 2.2 ship (`S3Server`,
+  `RedisRespServer`, `Voltaic`). Their metrics (S3 pipeline stages and signature validation, RESP
+  dispatch, MCP tool-call stages and schema validation) reach Prometheus, and their spans nest under
+  PepperX's protocol spans in Tempo. A new `LibraryTelemetry` test suite fails if a library renames them.
+- **`build-all.sh`, `build-server.sh`, `build-dashboard.sh`**, the macOS/Linux counterparts of the
+  `.bat` image build scripts.
 - **S3 multipart upload.** The S3 surface now implements `CreateMultipartUpload`, `UploadPart`,
   `UploadPartCopy`, `CompleteMultipartUpload`, `AbortMultipartUpload`, `ListParts`, and
   `ListMultipartUploads`. Parts stage on shared storage and are assembled into a single immutable object
@@ -44,6 +53,12 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Changed
 
+- **Dependencies updated (October 2026):** S3Server 7.3.2 -> 8.1.0, Voltaic 2.0.0 -> 2.2.1,
+  RedisRespServer 0.1.1 -> 0.2.0, Caching 5.0.1 -> 5.1.2, SyslogLogging 2.2.2 -> 2.3.1, Watson
+  7.2.0 -> 7.2.2; tests: AWSSDK.S3 4.0.104.1, NUnit 5.0.0, coverlet.collector 10.1.0, and Touchstone
+  0.2.0. Voltaic 2.1+ follows the MCP specification more strictly: stateless `2026-07-28` requests
+  must carry the revision and `clientCapabilities` in `params._meta`, a stateless `ping` is
+  method-not-found (the revision removed it), and stateless results carry `serverInfo` in `_meta`.
 - **Dependencies updated to the latest stable releases**, including Voltaic 2.0.0 (from 0.6.0), Watson
   7.2.0, SerializationHelper 2.1.0, SyslogLogging 2.2.2, AWSSDK.S3, StackExchange.Redis 3.3.1, and the
   test SDK and adapters. Voltaic makes MCP work for clients on the stateless `2026-07-28` revision,
@@ -55,8 +70,9 @@ All notable changes to PepperX are documented here. The format follows
 - **MCP `ping` returns `{}`** as the specification requires, instead of the demo tool's `"pong"`.
 - **MCP tools are reachable only through `tools/call`.** Sending a tool name as a bare JSON-RPC method
   returns `-32601`; it used to run the tool and skip argument validation.
-- **MCP tool arguments the schema does not declare are rejected** with JSON-RPC error `-32602`
-  (`... has unexpected property '<name>'`). Misspelled or unsupported arguments used to be dropped
+- **MCP tool arguments the schema does not declare are rejected** before the tool runs, with a tool
+  error (`isError: true`) naming the argument (`... has unexpected property '<name>'`), so the model
+  can correct the call. Misspelled or unsupported arguments used to be dropped
   silently. Tag values must be strings.
 - **`pepperx_container_list` and `pepperx_container_enumerate` publish their own schema** (`prefix`,
   `maxResults`, `continuationToken`). They used to advertise `container`, `labelsFilter`, and
@@ -158,4 +174,6 @@ All five share one namespace: an object written over any protocol is readable ov
 PepperX is **unauthenticated by design**. It is backend infrastructure meant to sit behind a service
 that performs its own access control. See [Security](README.md#security) before deploying.
 
+[Unreleased]: https://github.com/jchristn/PepperX/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/jchristn/PepperX/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/jchristn/PepperX/releases/tag/v0.1.0

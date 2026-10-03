@@ -8,6 +8,7 @@ namespace Test.Shared.Suites
     using System.Net.Http;
     using System.Net.Sockets;
     using System.Text;
+    using System.Text.Json.Nodes;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core;
@@ -80,7 +81,7 @@ namespace Test.Shared.Suites
                         }
 
                         string stateless = await StatelessAsync("tools/list", "{}", null, ct);
-                        Check.True(ToolNames(stateless).SetEquals(_PepperXTools), "stateless tools/list is exactly the PepperX set");
+                        Check.True(ToolNames(stateless).SetEquals(_PepperXTools), "stateless tools/list is exactly the PepperX set (got " + string.Join(", ", ToolNames(stateless)) + ")");
                     }),
 
                     new TestCaseDescriptor("McpProtocol", "Ping", "ping is a protocol method returning an empty result", async ct =>
@@ -89,8 +90,9 @@ namespace Test.Shared.Suites
                         Check.True(handshake.Contains("\"result\":{}", StringComparison.Ordinal), "handshake ping returns {} (got " + handshake + ")");
                         Check.False(handshake.Contains("pong", StringComparison.Ordinal), "ping no longer returns the v1 \"pong\"");
 
+                        // 2026-07-28 removed ping; Voltaic 2.1+ answers a stateless ping as an unknown method.
                         string stateless = await StatelessAsync("ping", "{}", null, ct);
-                        Check.True(stateless.Contains("\"result\":{\"resultType\":\"complete\"}", StringComparison.Ordinal), "stateless ping returns only resultType (got " + stateless + ")");
+                        Check.True(stateless.Contains("-32601", StringComparison.Ordinal), "stateless ping is method-not-found (got " + stateless + ")");
                     }),
 
                     new TestCaseDescriptor("McpProtocol", "BareToolCallRefused", "Tools are reachable only through tools/call", async ct =>
@@ -187,21 +189,22 @@ namespace Test.Shared.Suites
                         // obscure failure from inside a service that received nulls.
                         string offSchema = await CallToolAsync("pepperx_object_exists", "{\"Container\":\"" + container + "\",\"Key\":\"camel\"}", ct);
                         Check.True(offSchema.Contains("container", StringComparison.OrdinalIgnoreCase), "off-schema argument names named in the error");
-                        Check.True(offSchema.Contains("-32602", StringComparison.Ordinal), "off-schema arguments rejected rather than silently ignored");
+                        Check.True(Refused(offSchema), "off-schema arguments rejected rather than silently ignored (got " + offSchema + ")");
                     }),
 
                     new TestCaseDescriptor("McpProtocol", "UndeclaredArgument", "Arguments the schema does not declare are refused", async ct =>
                     {
                         // Every schema sets "additionalProperties": false. Voltaic 1.x ignored it, so these
                         // used to be dropped silently and the call succeeded as if they had applied;
-                        // Voltaic 2.x refuses them before the handler runs.
+                        // Voltaic 2.x refuses them before the handler runs, and 2.1+ reports the refusal as
+                        // a tool error (isError) rather than -32602, as the MCP specification asks.
                         string extra = await CallToolAsync("pepperx_object_exists", "{\"container\":\"any\",\"key\":\"k\",\"color\":\"blue\"}", ct);
-                        Check.True(extra.Contains("-32602", StringComparison.Ordinal), "invalid-params error code");
+                        Check.True(Refused(extra), "refused as an input validation error (got " + extra + ")");
                         Check.True(Unexpected(extra, "color"), "error names the undeclared argument");
                         Check.False(extra.Contains("Exists", StringComparison.Ordinal), "the tool did not run");
 
                         string filter = await CallToolAsync("pepperx_container_enumerate", "{\"labelsFilter\":[\"x\"]}", ct);
-                        Check.True(Unexpected(filter, "labelsFilter") && filter.Contains("-32602", StringComparison.Ordinal), "unsupported filter refused");
+                        Check.True(Unexpected(filter, "labelsFilter") && Refused(filter), "unsupported filter refused");
 
                         string noArgs = await CallToolAsync("pepperx_stats", "{\"verbose\":true}", ct);
                         Check.True(Unexpected(noArgs, "verbose"), "argument-free tool refuses arguments");
@@ -217,13 +220,13 @@ namespace Test.Shared.Suites
                         // validates each undeclared member against that schema.
                         string container = DbTest.NewContainerName();
                         string bad = await CallToolAsync("pepperx_container_create", "{\"name\":\"" + container + "\",\"tags\":{\"env\":true}}", ct);
-                        Check.True(bad.Contains("-32602", StringComparison.Ordinal) && bad.Contains("tags.env", StringComparison.Ordinal), "non-string tag value refused and named");
+                        Check.True(Refused(bad) && bad.Contains("tags.env", StringComparison.Ordinal), "non-string tag value refused and named (got " + bad + ")");
 
                         string read = await CallToolAsync("pepperx_container_read", "{\"container\":\"" + container + "\"}", ct);
                         Check.True(read.Contains("not found", StringComparison.OrdinalIgnoreCase), "the refused create did not run");
 
                         string badFilter = await CallToolAsync("pepperx_search", "{\"tagsFilter\":{\"t\":1}}", ct);
-                        Check.True(badFilter.Contains("-32602", StringComparison.Ordinal) && badFilter.Contains("tagsFilter.t", StringComparison.Ordinal), "non-string tag filter value refused");
+                        Check.True(Refused(badFilter) && badFilter.Contains("tagsFilter.t", StringComparison.Ordinal), "non-string tag filter value refused");
 
                         string good = await CallToolAsync("pepperx_container_create", "{\"name\":\"" + container + "\",\"tags\":{\"env\":\"true\"}}", ct);
                         Check.False(good.Contains("\"error\"", StringComparison.Ordinal), "string tag value accepted");
@@ -492,7 +495,17 @@ namespace Test.Shared.Suites
         private static async Task<HttpResponseMessage> SendStatelessAsync(string method, string paramsJson, string methodHeader, string? nameHeader, string version, CancellationToken ct)
         {
             HttpClient http = await HttpAsync(ct).ConfigureAwait(false);
-            string payload = "{\"jsonrpc\":\"2.0\",\"id\":" + Random.Shared.Next(2, 100000) + ",\"method\":\"" + method + "\",\"params\":" + paramsJson + "}";
+            // 2026-07-28 requires every request to carry its revision and the client's capabilities in
+            // params._meta, alongside the MCP-Protocol-Version header. Voltaic 2.1+ refuses a stateless
+            // request without them (-32602), as Claude Code and other conforming clients always send them.
+            JsonObject parameters = JsonNode.Parse(paramsJson)!.AsObject();
+            parameters["_meta"] = new JsonObject
+            {
+                ["io.modelcontextprotocol/protocolVersion"] = version,
+                ["io.modelcontextprotocol/clientCapabilities"] = new JsonObject(),
+                ["io.modelcontextprotocol/clientInfo"] = new JsonObject { ["name"] = "touchstone", ["version"] = "1" }
+            };
+            string payload = "{\"jsonrpc\":\"2.0\",\"id\":" + Random.Shared.Next(2, 100000) + ",\"method\":\"" + method + "\",\"params\":" + parameters.ToJsonString() + "}";
 
             // No session header: a stateless client never has one.
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, "/mcp"))
@@ -563,6 +576,13 @@ namespace Test.Shared.Suites
             return next < 0 ? toolsList.Substring(start) : toolsList.Substring(start, next - start);
         }
 
+        private static bool Refused(string response)
+        {
+            // Input validation failures are tool execution errors (isError) so the model can correct
+            // the call; Voltaic 2.0 answered them with the JSON-RPC -32602 instead.
+            return response.Contains("\"isError\":true", StringComparison.Ordinal) || response.Contains("-32602", StringComparison.Ordinal);
+        }
+
         private static bool Unexpected(string response, string property)
         {
             // Voltaic's schema error reads "... has unexpected property '<name>' ...", and
@@ -574,18 +594,22 @@ namespace Test.Shared.Suites
 
         private static HashSet<string> ToolNames(string toolsList)
         {
-            // Tool entries open with {"name":"...", while schema properties called "name" are
-            // followed by an object, so this collects tool names only.
-            HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
-            string marker = "{\"name\":\"";
-            int start = toolsList.IndexOf(marker, StringComparison.Ordinal);
-            while (start >= 0)
+            // Read result.tools[].name from the JSON-RPC response (the data line when it arrives as SSE).
+            // Scanning the text for {"name":"..." also caught the serverInfo that stateless results
+            // carry in _meta since Voltaic 2.1.
+            string json = toolsList;
+            foreach (string line in toolsList.Split('\n'))
             {
-                start += marker.Length;
-                int end = toolsList.IndexOf('"', start);
-                if (end < 0) break;
-                names.Add(toolsList.Substring(start, end - start));
-                start = toolsList.IndexOf(marker, end, StringComparison.Ordinal);
+                if (line.StartsWith("data:", StringComparison.Ordinal)) json = line.Substring(5).Trim();
+            }
+
+            HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
+            JsonArray? tools = JsonNode.Parse(json)?["result"]?["tools"]?.AsArray();
+            if (tools == null) return names;
+            foreach (JsonNode? tool in tools)
+            {
+                string? name = tool?["name"]?.GetValue<string>();
+                if (name != null) names.Add(name);
             }
 
             return names;

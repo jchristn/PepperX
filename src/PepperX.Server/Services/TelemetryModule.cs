@@ -4,12 +4,16 @@ namespace PepperX.Server.Services
     using PepperX.Core;
     using PepperX.Core.Settings;
     using Radiant;
+    using RedisResp;
+    using S3ServerLibrary;
     using SyslogLogging;
+    using Voltaic.Core;
 
     /// <summary>
     /// Owns the process telemetry pipeline. Translates <see cref="TelemetrySettings"/> into a
     /// <see cref="RadiantSettings"/> and starts a single <see cref="RadiantHost"/>, which subscribes to the
-    /// PepperX meter/activity source (by service name) and to Npgsql's built-in instrumentation, then exports
+    /// PepperX meter/activity source (by service name), to Npgsql's built-in instrumentation, and to the
+    /// S3Server, RedisRespServer, and Voltaic protocol libraries' instrumentation, then exports
     /// metrics, traces, and logs over OTLP to a collector.
     /// <para>
     /// Emit never depends on this type: <see cref="PepperX.Core.Telemetry.PepperXTelemetry"/> records through
@@ -144,6 +148,16 @@ namespace PepperX.Server.Services
             // database command spans and connection metrics are collected with zero per-call code.
             radiant.Sources.AddMeter("Npgsql");
             radiant.Sources.AddActivitySource("Npgsql");
+
+            // The protocol libraries carry their own BCL instrumentation (S3Server 8.1, RedisRespServer 0.2,
+            // Voltaic 2.2), a no-op until subscribed. Their spans nest under PepperX's request spans, so a
+            // trace shows time spent in signature validation, RESP dispatch, or MCP validation and execution.
+            radiant.Sources.AddMeter(S3ServerTelemetryNames.DefaultSourceName);
+            radiant.Sources.AddActivitySource(S3ServerTelemetryNames.DefaultSourceName);
+            radiant.Sources.AddMeter(RespTelemetry.MeterName);
+            radiant.Sources.AddActivitySource(RespTelemetry.ActivitySourceName);
+            radiant.Sources.AddMeter(VoltaicTelemetryNames.MeterName);
+            radiant.Sources.AddActivitySource(VoltaicTelemetryNames.ActivitySourceName);
 
             return radiant;
         }

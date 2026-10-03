@@ -51,6 +51,7 @@ namespace Test.Shared
                     WebsocketProtocolSuite.Build(),
                     McpProtocolSuite.Build(),
                     ProtocolParitySuite.Build(),
+                    LibraryTelemetrySuite.Build(),
                     RobustnessSuite.Build()
                 };
             }

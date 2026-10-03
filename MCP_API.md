@@ -117,7 +117,10 @@ needs no configuration. `initialize` always negotiates a handshake-era revision 
 even when a client asks for `2026-07-28`, because that revision has no handshake.
 
 Stateless requests must carry `MCP-Protocol-Version`, plus an `Mcp-Method` header that matches the body
-(and `Mcp-Name` for `tools/call`). A missing or mismatched header returns HTTP 400 with error `-32020`.
+(and `Mcp-Name` for `tools/call`), and `params._meta` must name the revision
+(`io.modelcontextprotocol/protocolVersion`) and the client's capabilities
+(`io.modelcontextprotocol/clientCapabilities`); without them the request gets `-32602`. Conforming
+clients, Claude Code among them, send all of these. A missing or mismatched header returns HTTP 400 with error `-32020`.
 An unknown revision returns `-32022` with the list of supported revisions.
 
 ---
@@ -156,7 +159,8 @@ An unknown revision returns `-32022` with the list of supported revisions.
 | `pepperx_nodes` | — | Cluster nodes and liveness |
 
 `tools/list` returns exactly these 16 tools. `ping` is an MCP protocol method, not a tool, and answers
-with an empty result (`{}`). Tools are invoked only through `tools/call`; sending a tool name as the
+with an empty result (`{}`) on the handshake-era revisions; `2026-07-28` removed `ping`, so a stateless
+`ping` gets `-32601`. Tools are invoked only through `tools/call`; sending a tool name as the
 JSON-RPC method returns `-32601`.
 
 Every tool publishes a full JSON Schema with per-argument descriptions, so an agent can discover how
@@ -170,8 +174,9 @@ when you only need to know what an object is — it avoids pulling the payload i
 ### Argument names are camelCase
 
 The published schemas declare camelCase (`dataBase64`, `labelsFilter`, `noOverwrite`) and arguments
-are validated against them. An argument the schema does not declare is rejected with JSON-RPC error
-`-32602` naming the argument (`... has unexpected property 'labelsFilter'`). This covers a typo, the
+are validated against them. An argument the schema does not declare is rejected before the tool runs,
+with a tool error (`isError: true`) naming the argument (`... has unexpected property 'labelsFilter'`),
+so the model can read the message and correct the call. This covers a typo, the
 wrong casing, or a filter the tool does not support. A missing required argument, a value of the wrong
 type, and a non-string tag value are rejected the same way. Either way the call fails loudly instead of
 running with part of its input silently ignored.
