@@ -2,15 +2,15 @@
 
 Typed TypeScript client for [PepperX](../../README.md). Two clients ship in the package:
 
-- **`PepperXClient`** — the native REST surface, built on the platform `fetch` API (no `axios`).
-- **`PepperXWebsocketClient`** — the same operations over one persistent connection, with many
-  requests in flight at once.
+- **`PepperXClient`**: the native REST surface, built on the platform `fetch` API (no `axios`).
+- **`PepperXWebsocketClient`**: the same operations over one persistent connection, with many
+  requests in flight at once, plus push notifications when objects change.
 
 Every method returns a typed object. Server errors throw `PepperXError`, which carries the server's
 `ApiError` classification and HTTP status code, so you branch on values rather than parsing message
 text.
 
-PepperX is unauthenticated by design — it is backend infrastructure, and access control belongs to
+PepperX is unauthenticated by design. It is backend infrastructure, and access control belongs to
 the application in front of it. There are no credentials to configure.
 
 ## Install
@@ -101,7 +101,49 @@ try {
 ```
 
 Reads of missing resources resolve to `null` rather than throwing: `readContainer`, `readObject`,
-`readObjectMetadata`, and `openObject`.
+`readObjectMetadata`, `openObject`, and `updateExpiry`.
+
+### Object expiry
+
+Any object can carry an absolute UTC expiry. Expired objects disappear immediately from reads,
+existence checks, and listings, even before the server's background sweeper deletes them. Set at
+most one of `ttlSeconds`, `expiresUtc`, or `noExpiry` on a write:
+
+```ts
+const written = await client.writeObject('sessions', 'abc', bytes, { ttlSeconds: 600 });
+console.log(written.expiresUtc);                       // Date, about ten minutes from now
+
+await client.writeObject('sessions', 'def', bytes, { expiresUtc: new Date('2026-12-31T23:59:59Z') });
+
+const metadata = await client.readObjectMetadata('sessions', 'abc');
+console.log(metadata!.expiresUtc);                     // also on readObject(...).expiresUtc
+```
+
+A plain overwrite replaces the expiry; a metadata update keeps it. Change an existing object's
+expiry with `updateExpiry`, optionally guarded by a condition (`Always`, `IfNoExpiry`,
+`IfHasExpiry`, `IfGreater`, `IfLess`; no expiry counts as infinitely far away):
+
+```ts
+// Extend only, never shorten.
+const result = await client.updateExpiry('sessions', 'abc', { ttlSeconds: 3600, condition: 'IfGreater' });
+if (result === null) {
+  // The object does not exist or has already expired; it cannot be revived.
+} else if (!result.applied) {
+  // The condition was not met; result.expiresUtc is unchanged.
+}
+
+await client.updateExpiry('sessions', 'abc');                   // clear: never expires
+await client.updateExpiry('sessions', 'abc', { ttlSeconds: 0 }); // expire now
+```
+
+A container can apply a default time-to-live to every write that specifies no expiry
+(`noExpiry: true` opts a write out):
+
+```ts
+await client.createContainer('cache', undefined, { defaultTtlSeconds: 3600 });
+await client.setContainerDefaultTtl('cache', 300);   // change it
+await client.setContainerDefaultTtl('cache', null);  // clear it
+```
 
 ## WebSockets
 
@@ -123,10 +165,45 @@ await Promise.all(Array.from({ length: 16 }, () => client.health()));
 await client.close();
 ```
 
+The WebSocket client supports the same expiry options on `writeObject` and `createContainer`, plus
+`updateExpiry`. `readObjectResult` returns the payload together with its expiry.
+
+### Change notifications
+
+Subscribe a connection to object changes and receive them as listener callbacks. Event types are
+`Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, and `Expired`; every filter field is
+optional.
+
+```ts
+const stop = client.onNotification(({ subscriptionId, event }) => {
+  console.log(event.eventType, event.containerName, event.key, event.expiresUtc);
+});
+
+client.onOverflow(({ droppedEvents }) => {
+  // This connection fell behind and events were dropped; resynchronize, for example by re-listing.
+});
+
+const subscriptionId = await client.subscribe({
+  containers: ['events'],
+  keyPrefix: 'logs/',
+  eventTypes: ['Written', 'Deleted'],
+});
+
+// ...
+
+await client.unsubscribe(subscriptionId);  // or unsubscribe() to end every subscription
+stop();                                    // remove the listener
+```
+
+Delivery is at-most-once with no replay, events fan out from every node in a cluster, and
+subscriptions end when the connection closes. The subscribe reply always arrives before that
+subscription's first event. Errors thrown by a listener are swallowed so they cannot disrupt the
+connection.
+
 ## Other protocols
 
 PepperX also speaks S3, Redis RESP, and MCP. Those surfaces are best consumed with their standard
-clients — the AWS SDK for JavaScript, `ioredis` or `node-redis`, and any MCP client — rather than
+clients (the AWS SDK for JavaScript, `ioredis` or `node-redis`, and any MCP client) rather than
 through this SDK. See the protocol references in the [repository root](../../README.md).
 
 ## Development

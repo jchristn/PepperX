@@ -1,7 +1,7 @@
 @echo off
 if "%~1"=="" (
     echo Usage: build-server.bat [version-tag]
-    echo Example: build-server.bat v0.1.0
+    echo Example: build-server.bat v0.1.3
     exit /b 1
 )
 

@@ -18,6 +18,7 @@ Default port: **8001**.
 - [Authentication](#authentication)
 - [Connecting](#connecting)
 - [Supported operations](#supported-operations)
+- [Object expiry](#object-expiry)
 - [What is not implemented](#what-is-not-implemented)
 - [Errors](#errors)
 
@@ -216,6 +217,51 @@ native content hash), surfaced over REST as the `md5` and `sha256` fields on obj
 
 ---
 
+## Object expiry
+
+S3 has no per-object expiry of its own (lifecycle rules are bucket-wide and run on a daily schedule),
+and PepperX does not fake one with lifecycle rules. It uses **user metadata**, which every S3 client
+can send and read without anything PepperX-specific:
+
+| User metadata (request header) | Value | Meaning |
+|---|---|---|
+| `x-amz-meta-pepperx-ttl-seconds` | Whole seconds, greater than zero | Expire this long after the write |
+| `x-amz-meta-pepperx-expires-utc` | ISO 8601, for example `2026-12-31T23:59:59Z` | Expire at this time (must be in the future) |
+| `x-amz-meta-pepperx-no-expiry` | `true` | Never expire, overriding the bucket's default TTL |
+
+These are read on `PutObject` and `CreateMultipartUpload` (for a multipart upload the TTL runs from
+completion). Send at most one; more than one, or a malformed or past value, fails with
+`InvalidArgument`. With none, the container's default TTL applies, if it has one. The plain
+`x-pepperx-ttl-seconds` / `x-pepperx-expires-utc` / `x-pepperx-no-expiry` headers are accepted as
+well, for clients that set raw headers.
+
+`GetObject` and `HeadObject` return the expiry as `x-amz-meta-pepperx-expires-utc` (ISO 8601 UTC)
+when the object has one, so SDKs surface it in their user-metadata collection:
+
+```bash
+aws --endpoint-url http://localhost:8001 s3api put-object \
+  --bucket sessions --key user-42 --body session.json \
+  --metadata pepperx-ttl-seconds=3600
+
+aws --endpoint-url http://localhost:8001 s3api head-object --bucket sessions --key user-42
+# "Metadata": { "pepperx-expires-utc": "2026-12-05T18:44:16.800Z" }
+```
+
+```python
+s3.put_object(Bucket="sessions", Key="user-42", Body=data,
+              Metadata={"pepperx-ttl-seconds": "3600"})
+```
+
+An expired object behaves exactly like a missing one: `GetObject` and `HeadObject` return
+`NoSuchKey`/`404`, and `ListObjects` omits it, before the sweeper has physically removed it.
+
+S3 has no operation to change an existing object's expiry without rewriting it. To change or clear
+an expiry in place, use REST (`PUT /v1.0/containers/{bucket}/object/expiry`), RESP (`EXPIRE`,
+`PERSIST`), WebSockets, or MCP; the S3 view reflects the change immediately. To set a bucket-wide
+default, use `PUT /v1.0/containers/{bucket}/default-ttl`. See [`REST_API.md`](REST_API.md#expiry).
+
+---
+
 ## What is not implemented
 
 Returns `NotImplemented`:
@@ -225,7 +271,8 @@ Returns `NotImplemented`:
 - **ACLs and bucket policies** — there is no authentication to attach permissions to. An ACL that
   cannot be enforced is worse than an absent one.
 - **Object lock, retention, and legal hold** — no compliance mode.
-- **Lifecycle rules, replication, inventory, analytics**
+- **Lifecycle rules, replication, inventory, analytics** (per-object expiry is available through
+  [user metadata](#object-expiry) instead)
 - **Server-side encryption** — encrypt the volume underneath.
 - **Website hosting, CORS configuration, request payment, logging, notifications**
 - **S3 Select**

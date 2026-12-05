@@ -16,9 +16,151 @@ import JsonViewer from './JsonViewer.jsx';
 import { CopyableId } from './CopyButton.jsx';
 import { ChipInput, Field, TagEditor, cleanTags } from './FilterBar.jsx';
 import { DownloadIcon } from './Icons.jsx';
+import { Badge } from './Badges.jsx';
+import { expiryStatus } from '../i18n/formatters.js';
+import { EXPIRY_CONDITIONS, buildExpiryRequest, toDateTimeLocal } from '@utils/expiry.js';
+
+/**
+ * An object's expiry, shown as the absolute time plus a relative hint, or "Never" when it has none.
+ * `compact` drops the absolute time to a tooltip for dense table cells.
+ */
+export function ExpiryValue({ value, compact = false }) {
+  const { t } = useTranslation();
+  const formatters = useFormatters();
+  const status = expiryStatus(value);
+
+  if (status === 'never') return <span className="muted">{t('expiry.never')}</span>;
+  if (status === 'expired') {
+    return (
+      <Badge tone="warning" title={formatters.dateTime(value)}>
+        {t('expiry.expired')}
+      </Badge>
+    );
+  }
+  if (compact) return <span title={formatters.dateTime(value)}>{formatters.relative(value)}</span>;
+  return (
+    <span>
+      {formatters.dateTime(value)}{' '}
+      <span className="muted">({t('expiry.relative', { relative: formatters.relative(value) })})</span>
+    </span>
+  );
+}
+
+/**
+ * Set, change, or clear one object's expiry through PUT /object/expiry.
+ *
+ * The outcome goes through the app's toasts: Applied, not applied (a condition was not met), or the
+ * server's error. `onChanged` runs after every attempt that reached the server, so the caller can
+ * re-read the object; after a 404 the object is gone and the caller should close its view.
+ */
+export function ObjectExpiryEditor({ container, objectKey, currentExpiresUtc = null, onChanged = null }) {
+  const { t } = useTranslation();
+  const { client, notify } = useApp();
+
+  const [mode, setMode] = useState('ttl');
+  const [ttlSeconds, setTtlSeconds] = useState('');
+  const [expiresAt, setExpiresAt] = useState(() => toDateTimeLocal(currentExpiresUtc));
+  const [condition, setCondition] = useState('Always');
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const apply = async (requestMode) => {
+    const built = buildExpiryRequest({ mode: requestMode, ttlSeconds, expiresAt, condition });
+    if (built.error) {
+      setError(t(built.error));
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const result = await client.updateObjectExpiry(container, objectKey, built.body);
+      if (!result?.Applied) notify(t('expiry.notApplied'), 'warning');
+      else notify(t(requestMode === 'never' ? 'expiry.cleared' : 'expiry.updated'), 'success');
+      await onChanged?.(result);
+    } catch (caught) {
+      if (caught.status === 404) {
+        notify(t('expiry.gone'), 'danger');
+        await onChanged?.(null);
+      } else if (caught.status === 400) {
+        setError(caught.message);
+      } else {
+        notify(caught.message, 'danger');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="expiry-editor">
+      <div className="settings-form">
+        <Field id="expiry-mode" label={t('expiry.mode')}>
+          <select
+            id="expiry-mode"
+            value={mode}
+            onChange={(event) => {
+              setMode(event.target.value);
+              setError(null);
+            }}
+          >
+            <option value="ttl">{t('expiry.modeTtl')}</option>
+            <option value="at">{t('expiry.modeAt')}</option>
+          </select>
+        </Field>
+
+        {mode === 'ttl' ? (
+          <Field id="expiry-ttl" label={t('expiry.ttlSeconds')} hint={t('expiry.ttlHint')} error={error}>
+            <input
+              id="expiry-ttl"
+              type="number"
+              min="1"
+              step="1"
+              value={ttlSeconds}
+              onChange={(event) => {
+                setTtlSeconds(event.target.value);
+                setError(null);
+              }}
+            />
+          </Field>
+        ) : (
+          <Field id="expiry-at" label={t('expiry.expiresAt')} hint={t('expiry.expiresAtHint')} error={error}>
+            <input
+              id="expiry-at"
+              type="datetime-local"
+              value={expiresAt}
+              onChange={(event) => {
+                setExpiresAt(event.target.value);
+                setError(null);
+              }}
+            />
+          </Field>
+        )}
+
+        <Field id="expiry-condition" label={t('expiry.condition')} hint={t('expiry.conditionHint')}>
+          <select id="expiry-condition" value={condition} onChange={(event) => setCondition(event.target.value)}>
+            {EXPIRY_CONDITIONS.map((entry) => (
+              <option key={entry} value={entry}>
+                {t(`expiry.condition${entry}`)}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+
+      <div className="row">
+        <button type="button" className="button-primary" onClick={() => void apply(mode)} disabled={busy}>
+          {t('expiry.set')}
+        </button>
+        <button type="button" className="button-secondary" onClick={() => void apply('never')} disabled={busy}>
+          {t('expiry.clear')}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 /** Full metadata for one object, read-only, including its freeform JSON. */
-export function ObjectDetailModal({ detail, container, onClose, onDelete = null }) {
+export function ObjectDetailModal({ detail, container, onClose, onDelete = null, onExpiryChanged = null }) {
   const { t } = useTranslation();
   const { client } = useApp();
   const formatters = useFormatters();
@@ -70,7 +212,21 @@ export function ObjectDetailModal({ detail, container, onClose, onDelete = null 
         </dd>
         <dt>{t('objects.created')}</dt>
         <dd title={formatters.dateTime(detail.CreatedUtc)}>{formatters.dateTime(detail.CreatedUtc)}</dd>
+        <dt>{t('expiry.label')}</dt>
+        <dd>
+          <ExpiryValue value={detail.ExpiresUtc} />
+        </dd>
       </dl>
+
+      <h3 className="detail-heading">{t('expiry.section')}</h3>
+      <ObjectExpiryEditor
+        // Remount per object so the form never carries one object's draft over to another.
+        key={`${detail.ContainerName || container}/${detail.Key}`}
+        container={detail.ContainerName || container}
+        objectKey={detail.Key}
+        currentExpiresUtc={detail.ExpiresUtc}
+        onChanged={onExpiryChanged}
+      />
 
       <h3 className="detail-heading">{t('objects.labels')}</h3>
       {detail.Labels?.length ? (

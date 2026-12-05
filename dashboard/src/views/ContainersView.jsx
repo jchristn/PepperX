@@ -23,6 +23,12 @@ import { JsonViewerModal } from '@components/JsonViewer.jsx';
 import { Field, TagEditor, cleanTags } from '@components/FilterBar.jsx';
 import { PlusIcon } from '@components/Icons.jsx';
 import { persistedPageSize } from '@components/TablePagination.jsx';
+import {
+  MAX_DEFAULT_TTL_SECONDS,
+  defaultTtlToDraft,
+  defaultTtlToRequest,
+  validateDefaultTtlDraft,
+} from '@utils/expiry.js';
 
 /** Mirrors the server's container naming rule, so bad names fail before a round trip. */
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
@@ -265,6 +271,37 @@ function MultipartExpiryField({ idPrefix, value, onChange, error }) {
   );
 }
 
+/**
+ * The editable default object TTL field, shared by the create modal and the detail modal's edit mode.
+ * Blank (or 0) means no default; a whole number of seconds gives writes without their own expiry that
+ * lifetime. Only writes made after the change are affected.
+ */
+function DefaultTtlField({ idPrefix, value, onChange, error }) {
+  const { t } = useTranslation();
+  return (
+    <Field id={`${idPrefix}-default-ttl`} label={t('defaultTtl.label')} hint={t('defaultTtl.hint')} error={error}>
+      <input
+        id={`${idPrefix}-default-ttl`}
+        type="number"
+        min="0"
+        max={MAX_DEFAULT_TTL_SECONDS}
+        step="1"
+        value={value}
+        placeholder={t('defaultTtl.placeholder')}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </Field>
+  );
+}
+
+/** Read-only rendering of a container's default TTL: the seconds plus a friendly unit, or "None". */
+function DefaultTtlValue({ seconds }) {
+  const { t } = useTranslation();
+  const formatters = useFormatters();
+  if (seconds === undefined || seconds === null || seconds === 0) return t('defaultTtl.notSet');
+  return t('defaultTtl.value', { seconds: formatters.number(seconds), friendly: formatters.ttl(seconds) });
+}
+
 export default function ContainersView() {
   const { t } = useTranslation();
   const { client, notify } = useApp();
@@ -287,10 +324,12 @@ export default function ContainersView() {
   const [newCache, setNewCache] = useState(cacheToDraft(CACHE_DEFAULTS));
   const [newRespIndex, setNewRespIndex] = useState('');
   const [newMultipartExpiry, setNewMultipartExpiry] = useState('');
+  const [newDefaultTtl, setNewDefaultTtl] = useState('');
   const [nameError, setNameError] = useState(null);
   const [cacheError, setCacheError] = useState(null);
   const [respError, setRespError] = useState(null);
   const [expiryError, setExpiryError] = useState(null);
+  const [ttlError, setTtlError] = useState(null);
   const [saving, setSaving] = useState(false);
 
   // One modal renders both View and Edit; `detailMode` decides whether the tags are editable.
@@ -339,10 +378,12 @@ export default function ContainersView() {
     setNewCache(cacheToDraft(CACHE_DEFAULTS));
     setNewRespIndex('');
     setNewMultipartExpiry('');
+    setNewDefaultTtl('');
     setNameError(null);
     setCacheError(null);
     setRespError(null);
     setExpiryError(null);
+    setTtlError(null);
     setCreateOpen(true);
   };
 
@@ -371,6 +412,12 @@ export default function ContainersView() {
       return;
     }
 
+    const ttlValidation = validateDefaultTtlDraft(newDefaultTtl, t);
+    if (ttlValidation) {
+      setTtlError(ttlValidation);
+      return;
+    }
+
     setSaving(true);
     try {
       await client.createContainer(
@@ -379,6 +426,7 @@ export default function ContainersView() {
         draftToCacheRequest(newCache),
         respIndexToRequest(newRespIndex),
         expiryToRequest(newMultipartExpiry),
+        defaultTtlToRequest(newDefaultTtl),
       );
       setCreateOpen(false);
       notify(t('containers.create'), 'success');
@@ -598,6 +646,16 @@ export default function ContainersView() {
             setExpiryError(null);
           }}
         />
+
+        <DefaultTtlField
+          idPrefix="create"
+          value={newDefaultTtl}
+          error={ttlError}
+          onChange={(next) => {
+            setNewDefaultTtl(next);
+            setTtlError(null);
+          }}
+        />
       </Modal>
 
       <ContainerDetailModal
@@ -670,6 +728,10 @@ function ContainerDetailModal({ container, mode, onClose, onSaved }) {
   const [expiryDraft, setExpiryDraft] = useState('');
   const [expiryError, setExpiryError] = useState(null);
 
+  // The container's default object TTL, edited alongside the cache settings.
+  const [ttlDraft, setTtlDraft] = useState('');
+  const [ttlError, setTtlError] = useState(null);
+
   // The container's in-progress multipart uploads, read-only. `abortTarget` drives the confirm modal.
   const [uploads, setUploads] = useState([]);
   const [uploadsLoading, setUploadsLoading] = useState(false);
@@ -701,6 +763,8 @@ function ContainerDetailModal({ container, mode, onClose, onSaved }) {
     setRespError(null);
     setExpiryDraft(expiryToDraft(container.MultipartUploadExpiryDays));
     setExpiryError(null);
+    setTtlDraft(defaultTtlToDraft(container.DefaultTtlSeconds));
+    setTtlError(null);
     setCache(null);
     setCacheError(null);
     setCacheLoading(true);
@@ -749,6 +813,14 @@ function ContainerDetailModal({ container, mode, onClose, onSaved }) {
       return;
     }
 
+    const ttlValidation = validateDefaultTtlDraft(ttlDraft, t);
+    if (ttlValidation) {
+      setTtlError(ttlValidation);
+      return;
+    }
+
+    // Which update is in flight, so a 400 lands beside the field that caused it.
+    let stage = 'other';
     setBusy(true);
     try {
       await client.updateContainerTags(container.Name, cleanTags(tags));
@@ -767,11 +839,16 @@ function ContainerDetailModal({ container, mode, onClose, onSaved }) {
         expiryToRequest(expiryDraft),
       );
       setExpiryDraft(expiryToDraft(expiryRefreshed?.MultipartUploadExpiryDays));
+      // The default-TTL endpoint also returns the refreshed container; keep the draft in sync.
+      stage = 'defaultTtl';
+      const ttlRefreshed = await client.updateContainerDefaultTtl(container.Name, defaultTtlToRequest(ttlDraft));
+      setTtlDraft(defaultTtlToDraft(ttlRefreshed?.DefaultTtlSeconds));
       notify(t('cache.saved'), 'success');
       await onSaved();
     } catch (caught) {
       // Only the RESP-index update can 409 (its index is unique across containers).
       if (caught.status === 409) setRespError(caught.message || t('resp.conflict'));
+      else if (caught.status === 400 && stage === 'defaultTtl') setTtlError(caught.message);
       else if (caught.status === 400) setCacheError(caught.message);
       else notify(caught.message, 'danger');
     } finally {
@@ -993,6 +1070,25 @@ function ContainerDetailModal({ container, mode, onClose, onSaved }) {
             {container.MultipartUploadExpiryDays === undefined || container.MultipartUploadExpiryDays === null
               ? t('multipartExpiry.notSet')
               : formatters.number(container.MultipartUploadExpiryDays)}
+          </dd>
+        </dl>
+      )}
+
+      {editable ? (
+        <DefaultTtlField
+          idPrefix="edit"
+          value={ttlDraft}
+          error={ttlError}
+          onChange={(next) => {
+            setTtlDraft(next);
+            setTtlError(null);
+          }}
+        />
+      ) : (
+        <dl className="detail-grid">
+          <dt>{t('defaultTtl.label')}</dt>
+          <dd>
+            <DefaultTtlValue seconds={container.DefaultTtlSeconds} />
           </dd>
         </dl>
       )}

@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 
 import { PepperXClient, PepperXError, PepperXWebsocketClient } from '../src/index.js';
-import type { WebSocketLike } from '../src/index.js';
+import type { ObjectNotification, WebSocketLike } from '../src/index.js';
 
 const REST_URL = process.env.PEPPERX_URL ?? 'http://127.0.0.1:8000';
 const WS_URL = process.env.PEPPERX_WS_URL ?? 'ws://127.0.0.1:8002/';
@@ -27,6 +27,14 @@ function newContainer(): string {
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+async function waitFor(condition: () => boolean, timeoutMs = 10000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error('Timed out waiting for a condition.');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
 
 beforeAll(async () => {
   available = await client.health();
@@ -206,6 +214,124 @@ describe('PepperXClient', () => {
     }
   });
 
+  it('writes an object with a time-to-live', async () => {
+    if (!available) return;
+
+    const name = newContainer();
+    await client.createContainer(name);
+
+    const before = Date.now();
+    const written = await client.writeObject(name, 'ttl', encoder.encode('short-lived'), {
+      ttlSeconds: 600,
+    });
+    expect(written.expiresUtc).not.toBeNull();
+    const delta = written.expiresUtc!.getTime() - before;
+    expect(delta).toBeGreaterThan(590 * 1000);
+    expect(delta).toBeLessThan(610 * 1000);
+
+    const read = await client.readObject(name, 'ttl');
+    expect(read!.expiresUtc).not.toBeNull();
+    expect(Math.abs(read!.expiresUtc!.getTime() - written.expiresUtc!.getTime())).toBeLessThan(1000);
+
+    const absolute = new Date(Date.now() + 3600 * 1000);
+    const pinned = await client.writeObject(name, 'abs', encoder.encode('x'), { expiresUtc: absolute });
+    expect(Math.abs(pinned.expiresUtc!.getTime() - absolute.getTime())).toBeLessThan(1000);
+
+    const forever = await client.writeObject(name, 'forever', encoder.encode('x'));
+    expect(forever.expiresUtc).toBeNull();
+    expect((await client.readObject(name, 'forever'))!.expiresUtc).toBeNull();
+
+    try {
+      await client.writeObject(name, 'both', encoder.encode('x'), { ttlSeconds: 60, noExpiry: true });
+      throw new Error('expected a bad request');
+    } catch (error) {
+      expect((error as PepperXError).statusCode).toBe(400);
+    }
+  });
+
+  it('reports expiry in object metadata', async () => {
+    if (!available) return;
+
+    const name = newContainer();
+    await client.createContainer(name);
+
+    const written = await client.writeObject(name, 'm', encoder.encode('x'), { ttlSeconds: 300 });
+    const metadata = await client.readObjectMetadata(name, 'm');
+    expect(metadata!.expiresUtc).not.toBeNull();
+    expect(Math.abs(metadata!.expiresUtc!.getTime() - written.expiresUtc!.getTime())).toBeLessThan(1000);
+
+    // A metadata update keeps the expiry.
+    await client.updateObjectMetadata(name, 'm', { labels: ['kept'] });
+    const updated = await client.readObjectMetadata(name, 'm');
+    expect(updated!.expiresUtc!.getTime()).toBe(metadata!.expiresUtc!.getTime());
+  });
+
+  it('updates, conditionally updates, clears, and expires an object', async () => {
+    if (!available) return;
+
+    const name = newContainer();
+    await client.createContainer(name);
+    await client.writeObject(name, 'k', encoder.encode('expiring'));
+
+    const set = await client.updateExpiry(name, 'k', { ttlSeconds: 600 });
+    expect(set!.applied).toBe(true);
+    expect(set!.previousExpiresUtc).toBeNull();
+    expect(set!.expiresUtc).not.toBeNull();
+    expect(set!.key).toBe('k');
+    expect(set!.containerName).toBe(name);
+
+    const notMet = await client.updateExpiry(name, 'k', { ttlSeconds: 60, condition: 'IfNoExpiry' });
+    expect(notMet!.applied).toBe(false);
+    expect(notMet!.expiresUtc!.getTime()).toBe(set!.expiresUtc!.getTime());
+
+    const greater = await client.updateExpiry(name, 'k', { ttlSeconds: 60, condition: 'IfGreater' });
+    expect(greater!.applied).toBe(false);
+
+    const later = new Date(Date.now() + 7200 * 1000);
+    const extended = await client.updateExpiry(name, 'k', { expiresUtc: later, condition: 'IfGreater' });
+    expect(extended!.applied).toBe(true);
+    expect(Math.abs(extended!.expiresUtc!.getTime() - later.getTime())).toBeLessThan(1000);
+
+    const cleared = await client.updateExpiry(name, 'k');
+    expect(cleared!.applied).toBe(true);
+    expect(cleared!.expiresUtc).toBeNull();
+    expect((await client.readObjectMetadata(name, 'k'))!.expiresUtc).toBeNull();
+
+    const expired = await client.updateExpiry(name, 'k', { ttlSeconds: 0 });
+    expect(expired!.applied).toBe(true);
+    expect(await client.readObject(name, 'k')).toBeNull();
+    expect(await client.objectExists(name, 'k')).toBe(false);
+
+    // An expired or missing object cannot be revived.
+    expect(await client.updateExpiry(name, 'k', { ttlSeconds: 600 })).toBeNull();
+    expect(await client.updateExpiry(name, 'missing', { ttlSeconds: 600 })).toBeNull();
+  });
+
+  it('applies a container default time-to-live', async () => {
+    if (!available) return;
+
+    const name = newContainer();
+    const created = await client.createContainer(name, undefined, { defaultTtlSeconds: 3600 });
+    expect(created.defaultTtlSeconds).toBe(3600);
+    expect((await client.readContainer(name))!.defaultTtlSeconds).toBe(3600);
+
+    const defaulted = await client.writeObject(name, 'd', encoder.encode('x'));
+    expect(defaulted.expiresUtc).not.toBeNull();
+    const delta = defaulted.expiresUtc!.getTime() - Date.now();
+    expect(delta).toBeGreaterThan(3500 * 1000);
+
+    const exempt = await client.writeObject(name, 'n', encoder.encode('x'), { noExpiry: true });
+    expect(exempt.expiresUtc).toBeNull();
+
+    const changed = await client.setContainerDefaultTtl(name, 60);
+    expect(changed.defaultTtlSeconds).toBe(60);
+
+    const cleared = await client.setContainerDefaultTtl(name, null);
+    expect(cleared.defaultTtlSeconds).toBeNull();
+    const plain = await client.writeObject(name, 'p', encoder.encode('x'));
+    expect(plain.expiresUtc).toBeNull();
+  });
+
   it('reads statistics and nodes', async () => {
     if (!available) return;
 
@@ -259,6 +385,140 @@ describe('PepperXWebsocketClient', () => {
     try {
       const results = await Promise.all(Array.from({ length: 16 }, () => ws.health()));
       expect(results.every(Boolean)).toBe(true);
+    } finally {
+      await ws.close();
+    }
+  });
+
+  it('updates expiry and reports it on reads', async () => {
+    if (!available) return;
+
+    const ws = new PepperXWebsocketClient(WS_URL, {
+      WebSocketImpl: WebSocket as unknown as new (url: string) => WebSocketLike,
+    });
+    await ws.connect();
+
+    try {
+      const name = newContainer();
+      const created = await ws.createContainer(name, undefined, { defaultTtlSeconds: 900 });
+      expect(created.defaultTtlSeconds).toBe(900);
+
+      const written = await ws.writeObject(name, 'k', encoder.encode('ws-ttl'), { ttlSeconds: 600 });
+      expect(written.expiresUtc).not.toBeNull();
+
+      const read = await ws.readObjectResult(name, 'k');
+      expect(decoder.decode(read!.data)).toBe('ws-ttl');
+      expect(read!.expiresUtc!.getTime()).toBe(written.expiresUtc!.getTime());
+
+      const metadata = await ws.readObjectMetadata(name, 'k');
+      expect(metadata!.expiresUtc!.getTime()).toBe(written.expiresUtc!.getTime());
+
+      const notMet = await ws.updateExpiry(name, 'k', { ttlSeconds: 60, condition: 'IfNoExpiry' });
+      expect(notMet!.applied).toBe(false);
+
+      const cleared = await ws.updateExpiry(name, 'k');
+      expect(cleared!.applied).toBe(true);
+      expect(cleared!.expiresUtc).toBeNull();
+
+      await ws.updateExpiry(name, 'k', { ttlSeconds: 0 });
+      expect(await ws.readObject(name, 'k')).toBeNull();
+      expect(await ws.updateExpiry(name, 'k', { ttlSeconds: 60 })).toBeNull();
+    } finally {
+      await ws.close();
+    }
+  });
+
+  it('delivers change notifications to subscribers', async () => {
+    if (!available) return;
+
+    const ws = new PepperXWebsocketClient(WS_URL, {
+      WebSocketImpl: WebSocket as unknown as new (url: string) => WebSocketLike,
+    });
+    await ws.connect();
+
+    try {
+      const name = newContainer();
+      await client.createContainer(name);
+
+      const received: ObjectNotification[] = [];
+      ws.onNotification(() => {
+        throw new Error('a failing listener must not break the connection');
+      });
+      ws.onNotification((notification) => received.push(notification));
+
+      const subscriptionId = await ws.subscribe({ containers: [name] });
+      expect(subscriptionId).toMatch(/^sub_/);
+
+      const written = await client.writeObject(name, 'watched', encoder.encode('event'), {
+        ttlSeconds: 600,
+      });
+      await waitFor(() => received.some((n) => n.event.eventType === 'Written'));
+
+      const write = received.find((n) => n.event.eventType === 'Written')!;
+      expect(write.subscriptionId).toBe(subscriptionId);
+      expect(write.event.containerName).toBe(name);
+      expect(write.event.key).toBe('watched');
+      expect(write.event.extentId).toBe(written.extentId);
+      expect(write.event.sizeBytes).toBe(5);
+      expect(write.event.expiresUtc).toBeInstanceOf(Date);
+      expect(write.event.eventId).toMatch(/^evt_/);
+
+      // Replies still correlate while notifications flow.
+      expect(await ws.health()).toBe(true);
+
+      await client.updateExpiry(name, 'watched');
+      await waitFor(() => received.some((n) => n.event.eventType === 'ExpiryChanged'));
+      const expiry = received.find((n) => n.event.eventType === 'ExpiryChanged')!;
+      expect(expiry.event.expiresUtc).toBeNull();
+
+      await client.deleteObject(name, 'watched');
+      await waitFor(() => received.some((n) => n.event.eventType === 'Deleted'));
+
+      expect(await ws.unsubscribe(subscriptionId)).toBe(1);
+      expect(await ws.unsubscribe(subscriptionId)).toBe(0);
+
+      const count = received.length;
+      await client.writeObject(name, 'after', encoder.encode('quiet'));
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      expect(received.length).toBe(count);
+    } finally {
+      await ws.close();
+    }
+  });
+
+  it('filters notifications and ends every subscription at once', async () => {
+    if (!available) return;
+
+    const ws = new PepperXWebsocketClient(WS_URL, {
+      WebSocketImpl: WebSocket as unknown as new (url: string) => WebSocketLike,
+    });
+    await ws.connect();
+
+    try {
+      const name = newContainer();
+      await client.createContainer(name);
+
+      const received: ObjectNotification[] = [];
+      const remove = ws.onNotification((notification) => received.push(notification));
+
+      await ws.subscribe({ containers: [name], keyPrefix: 'logs/', eventTypes: ['Deleted'] });
+      await ws.subscribe({ containers: [name], eventTypes: ['MetadataUpdated'] });
+
+      await client.writeObject(name, 'logs/a', encoder.encode('x'));
+      await client.writeObject(name, 'other', encoder.encode('x'));
+      await client.updateObjectMetadata(name, 'other', { labels: ['changed'] });
+      await client.deleteObject(name, 'other');
+      await client.deleteObject(name, 'logs/a');
+
+      await waitFor(() => received.length >= 2);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(received.map((n) => `${n.event.eventType}:${n.event.key}`).sort()).toEqual([
+        'Deleted:logs/a',
+        'MetadataUpdated:other',
+      ]);
+
+      expect(await ws.unsubscribe()).toBe(2);
+      remove();
     } finally {
       await ws.close();
     }

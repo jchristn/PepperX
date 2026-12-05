@@ -95,6 +95,26 @@ namespace PepperX.Core.Storage.Format
         public object? Object { get; set; } = null;
 
         /// <summary>
+        /// Absolute UTC expiry stamped at write time, or null when the object was written without one.
+        /// Additive to the PXE1 header: readers that predate it ignore the field, and files that predate it
+        /// read as null. A later expiry change is recorded in an <see cref="PepperX.Core.Storage.ExtentExpiryRecord"/> sidecar,
+        /// which overrides this value.
+        /// </summary>
+        public DateTime? ExpiresUtc
+        {
+            get
+            {
+                return _ExpiresUtc;
+            }
+            set
+            {
+                // JSON deserialization yields a local-kind value for a timestamp with an offset; comparisons
+                // against DateTime.UtcNow ignore Kind, so normalize here or a live object can look expired.
+                _ExpiresUtc = value.HasValue ? PepperX.Core.Models.ObjectExpiry.ToUtc(value.Value) : (DateTime?)null;
+            }
+        }
+
+        /// <summary>
         /// UTC creation timestamp.
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
@@ -107,6 +127,8 @@ namespace PepperX.Core.Storage.Format
         #endregion
 
         #region Private-Members
+
+        private DateTime? _ExpiresUtc = null;
 
         private List<string> _Labels = new List<string>();
         private Dictionary<string, string> _Tags = new Dictionary<string, string>();

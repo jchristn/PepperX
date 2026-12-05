@@ -75,6 +75,36 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Object expiry and sweeper settings. Never null.
+        /// </summary>
+        public ExpirySettings Expiry
+        {
+            get
+            {
+                return _Expiry;
+            }
+            set
+            {
+                _Expiry = value ?? new ExpirySettings();
+            }
+        }
+
+        /// <summary>
+        /// Object change notification settings. Never null.
+        /// </summary>
+        public NotificationSettings Notifications
+        {
+            get
+            {
+                return _Notifications;
+            }
+            set
+            {
+                _Notifications = value ?? new NotificationSettings();
+            }
+        }
+
+        /// <summary>
         /// REST listener settings. Never null.
         /// </summary>
         public RestSettings Rest
@@ -187,6 +217,8 @@ namespace PepperX.Core.Settings
         private DatabaseSettings _Database = new DatabaseSettings();
         private StorageSettings _Storage = new StorageSettings();
         private ClusterSettings _Cluster = new ClusterSettings();
+        private ExpirySettings _Expiry = new ExpirySettings();
+        private NotificationSettings _Notifications = new NotificationSettings();
         private RestSettings _Rest = new RestSettings();
         private S3Settings _S3 = new S3Settings();
         private RespSettings _Resp = new RespSettings();

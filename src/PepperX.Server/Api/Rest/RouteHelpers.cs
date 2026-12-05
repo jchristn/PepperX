@@ -192,6 +192,59 @@ namespace PepperX.Server.Api.Rest
         }
 
         /// <summary>
+        /// Parse the expiry headers of a write (<c>x-pepperx-ttl-seconds</c>, <c>x-pepperx-expires-utc</c>,
+        /// <c>x-pepperx-no-expiry</c>). At most one may be present; none means the container default applies.
+        /// </summary>
+        /// <param name="request">API request.</param>
+        /// <returns>The requested expiry.</returns>
+        /// <exception cref="ArgumentException">A header is malformed or more than one is present.</exception>
+        public static PepperX.Core.Models.ObjectExpiry ParseExpiryHeaders(ApiRequest request)
+        {
+            return ParseExpiry(request.Headers[Constants.TtlSecondsHeader], request.Headers[Constants.ExpiresUtcHeader], request.Headers[Constants.NoExpiryHeader]);
+        }
+
+        /// <summary>
+        /// Parse expiry values supplied as text (headers or S3 user metadata).
+        /// </summary>
+        /// <param name="ttlSeconds">Time-to-live in whole seconds, or null.</param>
+        /// <param name="expiresUtc">Absolute ISO 8601 expiry, or null.</param>
+        /// <param name="noExpiry">"true" to disable expiry, or null.</param>
+        /// <returns>The requested expiry.</returns>
+        /// <exception cref="ArgumentException">A value is malformed or more than one is present.</exception>
+        public static PepperX.Core.Models.ObjectExpiry ParseExpiry(string? ttlSeconds, string? expiresUtc, string? noExpiry)
+        {
+            long? ttl = null;
+            if (!String.IsNullOrWhiteSpace(ttlSeconds))
+            {
+                if (!Int64.TryParse(ttlSeconds.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long parsed) || parsed <= 0)
+                    throw new ArgumentException("The time-to-live must be a whole number of seconds greater than zero.");
+                ttl = parsed;
+            }
+
+            DateTime? at = null;
+            if (!String.IsNullOrWhiteSpace(expiresUtc))
+            {
+                if (!DateTime.TryParse(expiresUtc.Trim(), System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out DateTime parsedAt))
+                    throw new ArgumentException("The expiry must be an ISO 8601 timestamp, for example 2026-12-31T23:59:59Z.");
+                at = DateTime.SpecifyKind(parsedAt, DateTimeKind.Utc);
+            }
+
+            bool never = !String.IsNullOrWhiteSpace(noExpiry) && String.Equals(noExpiry.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+            return PepperX.Core.Models.ObjectExpiry.FromRequest(ttl, at, never);
+        }
+
+        /// <summary>
+        /// Format an expiry for a response header: ISO 8601 UTC with millisecond precision.
+        /// </summary>
+        /// <param name="expiresUtc">Expiry.</param>
+        /// <returns>Formatted timestamp, for example <c>2026-12-31T23:59:59.000Z</c>.</returns>
+        public static string FormatExpiry(DateTime expiresUtc)
+        {
+            return PepperX.Core.Models.ObjectExpiry.ToUtc(expiresUtc).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
         /// Parse the metadata-object header (base64-encoded JSON).
         /// </summary>
         /// <param name="request">API request.</param>

@@ -35,6 +35,9 @@ namespace PepperX.Sdk.Models
         /// <summary>Whether the object carries a freeform metadata object.</summary>
         public bool HasMetadataObject { get; set; } = false;
 
+        /// <summary>UTC expiry, or null when the object never expires.</summary>
+        public DateTime? ExpiresUtc { get; set; } = null;
+
         #endregion
 
         #region Private-Members

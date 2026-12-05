@@ -76,7 +76,7 @@ namespace PepperX.Core.Services
                 report.ContainersDiscovered = manifests.Count;
                 foreach (ContainerManifest manifest in manifests)
                 {
-                    await EnsureContainerAsync(manifest.Id, manifest.Name, manifest.Tags, manifest.Cache, manifest.RespDatabaseIndex, manifest.MultipartUploadExpiryDays, mutate, report, token).ConfigureAwait(false);
+                    await EnsureContainerAsync(manifest.Id, manifest.Name, manifest.Tags, manifest.Cache, manifest.RespDatabaseIndex, manifest.MultipartUploadExpiryDays, manifest.DefaultTtlSeconds, mutate, report, token).ConfigureAwait(false);
                     if (!targetCount.ContainsKey(manifest.Id)) { targetCount[manifest.Id] = 0; targetBytes[manifest.Id] = 0; }
                 }
 
@@ -95,18 +95,44 @@ namespace PepperX.Core.Services
                     }
 
                     report.ExtentsDiscovered++;
-                    await EnsureContainerAsync(header.ContainerId, header.ContainerName, null, null, null, null, mutate, report, token).ConfigureAwait(false);
+                    await EnsureContainerAsync(header.ContainerId, header.ContainerName, null, null, null, null, null, mutate, report, token).ConfigureAwait(false);
+
+                    Extent? existing = await _Db.Extents.ReadByIdAsync(header.ExtentId, token).ConfigureAwait(false);
+
+                    // The current expiry is the sidecar's when the expiry was changed after the write, otherwise
+                    // the one stamped in the header. An extent the database no longer knows about whose expiry
+                    // has passed must not be resurrected: it would reappear as an object nobody can see but that
+                    // still holds space, or worse, come back to life under a cleared sidecar. Rows the database
+                    // still has are left to the sweeper.
+                    DateTime? expiresUtc = header.ExpiresUtc;
+                    ExtentExpiryRecord? sidecar = await _Storage.ReadExpiryRecordAsync(location, token).ConfigureAwait(false);
+                    if (sidecar != null) expiresUtc = sidecar.ExpiresUtc;
+
+                    if (existing == null && expiresUtc.HasValue && expiresUtc.Value <= DateTime.UtcNow)
+                    {
+                        report.ExpiredRemoved++;
+                        if (mutate)
+                        {
+                            await _Storage.DeleteAsync(location, token).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            report.Drift.Add("Extent " + header.ExtentId + " (" + header.Key + ") is in storage but expired at " + expiresUtc.Value.ToString("o") + "; Repair or Rebuild removes it rather than restoring it.");
+                        }
+                        continue;
+                    }
 
                     if (!targetCount.ContainsKey(header.ContainerId)) { targetCount[header.ContainerId] = 0; targetBytes[header.ContainerId] = 0; }
                     targetCount[header.ContainerId] += 1;
                     targetBytes[header.ContainerId] += header.SizeBytes;
 
-                    Extent? existing = await _Db.Extents.ReadByIdAsync(header.ExtentId, token).ConfigureAwait(false);
                     if (existing == null)
                     {
                         if (mutate)
                         {
-                            await _Db.Extents.CreateAsync(BuildExtent(header, location), token).ConfigureAwait(false);
+                            Extent rebuilt = BuildExtent(header, location);
+                            rebuilt.ExpiresUtc = expiresUtc;
+                            await _Db.Extents.CreateAsync(rebuilt, token).ConfigureAwait(false);
                             report.RowsAdded++;
                         }
                         else
@@ -122,7 +148,7 @@ namespace PepperX.Core.Services
                 stopwatch.Stop();
                 report.DurationMs = stopwatch.Elapsed.TotalMilliseconds;
                 report.Success = true;
-                _Logging?.Info(_Header + "rehydration (" + mode + ") complete: +" + report.RowsAdded + " -" + report.RowsRemoved + " in " + report.DurationMs.ToString("F0") + "ms");
+                _Logging?.Info(_Header + "rehydration (" + mode + ") complete: +" + report.RowsAdded + " -" + report.RowsRemoved + " expired:" + report.ExpiredRemoved + " in " + report.DurationMs.ToString("F0") + "ms");
                 return report;
             }
             catch (Exception __ex)
@@ -141,7 +167,7 @@ namespace PepperX.Core.Services
 
         #region Private-Methods
 
-        private async Task EnsureContainerAsync(string containerId, string containerName, Dictionary<string, string>? tags, ContainerCacheSettings? cache, int? respIndex, int? multipartExpiryDays, bool mutate, RehydrationReport report, CancellationToken token)
+        private async Task EnsureContainerAsync(string containerId, string containerName, Dictionary<string, string>? tags, ContainerCacheSettings? cache, int? respIndex, int? multipartExpiryDays, long? defaultTtlSeconds, bool mutate, RehydrationReport report, CancellationToken token)
         {
             Container? existing = await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false);
             if (existing != null)
@@ -150,6 +176,7 @@ namespace PepperX.Core.Services
                 if (mutate && cache != null) await _Db.Containers.UpdateCacheSettingsAsync(containerId, cache, token).ConfigureAwait(false);
                 if (mutate && respIndex.HasValue) await RestoreRespIndexAsync(containerId, containerName, respIndex.Value, report, token).ConfigureAwait(false);
                 if (mutate && multipartExpiryDays.HasValue) await _Db.Containers.UpdateMultipartExpiryAsync(containerId, multipartExpiryDays, token).ConfigureAwait(false);
+                if (mutate && defaultTtlSeconds.HasValue) await _Db.Containers.UpdateDefaultTtlAsync(containerId, defaultTtlSeconds, token).ConfigureAwait(false);
                 return;
             }
 
@@ -170,6 +197,7 @@ namespace PepperX.Core.Services
             if (cache != null) container.Cache = cache;
             if (respIndex.HasValue) container.RespDatabaseIndex = respIndex.Value;
             if (multipartExpiryDays.HasValue) container.MultipartUploadExpiryDays = multipartExpiryDays;
+            if (defaultTtlSeconds.HasValue) container.DefaultTtlSeconds = defaultTtlSeconds;
             try
             {
                 await _Db.Containers.CreateAsync(container, token).ConfigureAwait(false);
@@ -217,7 +245,7 @@ namespace PepperX.Core.Services
             {
                 token.ThrowIfCancellationRequested();
                 EnumerationQuery query = new EnumerationQuery { MaxResults = 200, Ordering = EnumerationOrderEnum.CreatedAscending, ContinuationToken = continuation };
-                EnumerationResult<Extent> page = await _Db.Extents.EnumerateAsync(null, query, token).ConfigureAwait(false);
+                EnumerationResult<Extent> page = await _Db.Extents.EnumerateAsync(null, query, true, token).ConfigureAwait(false);
 
                 foreach (Extent extent in page.Objects)
                 {
@@ -277,7 +305,8 @@ namespace PepperX.Core.Services
                 HasMetadataObject = header.Object != null,
                 Labels = new List<string>(header.Labels),
                 Tags = new Dictionary<string, string>(header.Tags),
-                CreatedUtc = header.CreatedUtc
+                CreatedUtc = header.CreatedUtc,
+                ExpiresUtc = header.ExpiresUtc
             };
         }
 

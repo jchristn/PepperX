@@ -390,7 +390,8 @@ namespace PepperX.Server.Api.S3
                     payload = new AwsChunkedStream(payload);
                 }
 
-                await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token).ConfigureAwait(false);
+                PepperX.Core.Models.ObjectExpiry expiry = ParseExpiry(ctx);
+                await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -414,6 +415,7 @@ namespace PepperX.Server.Api.S3
                     string etag = handle.Extent.Etag ?? handle.Extent.Md5
                         ?? Convert.ToHexString(System.Security.Cryptography.MD5.HashData(buffer.GetBuffer().AsSpan(0, (int)buffer.Length))).ToLowerInvariant();
                     buffer.Position = 0;
+                    AddExpiryHeader(ctx, handle.Extent.ExpiresUtc);
 
                     return new S3Object
                     {
@@ -460,6 +462,7 @@ namespace PepperX.Server.Api.S3
                     // The ETag identifies the whole object, so use the stored object ETag/MD5, never a hash of
                     // the partial range. TotalSize lets S3Server emit Content-Range: bytes start-end/total.
                     string etag = ResolveEtag(handle.Extent.Etag, handle.Extent.Md5, handle.Extent.Sha256);
+                    AddExpiryHeader(ctx, handle.Extent.ExpiresUtc);
 
                     return new S3Object
                     {
@@ -484,6 +487,7 @@ namespace PepperX.Server.Api.S3
             {
                 PepperX.Core.Models.ObjectMetadata? meta = await _Reads.ReadMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
                 if (meta == null) throw new PepperX.Core.Exceptions.ObjectNotFoundException(ctx.Request.Bucket, ctx.Request.Key);
+                AddExpiryHeader(ctx, meta.ExpiresUtc);
                 return new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + ResolveEtag(meta.Etag, meta.Md5, meta.Sha256) + "\"", meta.SizeBytes, _Owner);
             }
             catch (Exception ex)
@@ -573,7 +577,21 @@ namespace PepperX.Server.Api.S3
             try
             {
                 Dictionary<string, string>? tags = ParseAmzTagging(ctx);
-                PepperX.Core.Models.MultipartUpload upload = await _Multipart.InitiateAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Request.ContentType, tags, ctx.Http.Token).ConfigureAwait(false);
+                long? ttl = null;
+                string? ttlText = Header(ctx, PepperX.Core.Constants.S3TtlSecondsMetadata, PepperX.Core.Constants.TtlSecondsHeader);
+                if (!String.IsNullOrWhiteSpace(ttlText))
+                {
+                    if (!Int64.TryParse(ttlText.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long parsedTtl) || parsedTtl <= 0)
+                        throw new ArgumentException("The time-to-live must be a whole number of seconds greater than zero.");
+                    ttl = parsedTtl;
+                }
+                PepperX.Core.Models.ObjectExpiry parsed = Api.Rest.RouteHelpers.ParseExpiry(null,
+                    Header(ctx, PepperX.Core.Constants.S3ExpiresUtcMetadata, PepperX.Core.Constants.ExpiresUtcHeader),
+                    Header(ctx, PepperX.Core.Constants.S3NoExpiryMetadata, PepperX.Core.Constants.NoExpiryHeader));
+                DateTime? expiresUtc = parsed.Mode == PepperX.Core.Enums.ExpiryModeEnum.At ? parsed.ExpiresUtc : null;
+                bool noExpiry = parsed.Mode == PepperX.Core.Enums.ExpiryModeEnum.None;
+
+                PepperX.Core.Models.MultipartUpload upload = await _Multipart.InitiateAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Request.ContentType, tags, ctx.Http.Token, ttl, expiresUtc, noExpiry).ConfigureAwait(false);
                 return new InitiateMultipartUploadResult(ctx.Request.Bucket, ctx.Request.Key, upload.Id);
             }
             catch (Exception ex)
@@ -819,6 +837,38 @@ namespace PepperX.Server.Api.S3
                 if (!String.IsNullOrEmpty(tag.Key)) result[tag.Key] = tag.Value ?? String.Empty;
             }
             return result;
+        }
+
+        private static string? Header(S3Context ctx, string primary, string fallback)
+        {
+            string? value = ctx.Http.Request.Headers[primary];
+            if (String.IsNullOrWhiteSpace(value)) value = ctx.Http.Request.Headers[fallback];
+            return value;
+        }
+
+        private static PepperX.Core.Models.ObjectExpiry ParseExpiry(S3Context ctx)
+        {
+            // S3 has no per-object expiry of its own (lifecycle rules are bucket-level and are not emulated), so
+            // PepperX reads it from user metadata, which every S3 SDK can send: x-amz-meta-pepperx-ttl-seconds,
+            // x-amz-meta-pepperx-expires-utc, or x-amz-meta-pepperx-no-expiry. The plain x-pepperx-* headers are
+            // accepted as well for clients that set raw headers.
+            return Api.Rest.RouteHelpers.ParseExpiry(
+                Header(ctx, PepperX.Core.Constants.S3TtlSecondsMetadata, PepperX.Core.Constants.TtlSecondsHeader),
+                Header(ctx, PepperX.Core.Constants.S3ExpiresUtcMetadata, PepperX.Core.Constants.ExpiresUtcHeader),
+                Header(ctx, PepperX.Core.Constants.S3NoExpiryMetadata, PepperX.Core.Constants.NoExpiryHeader));
+        }
+
+        private static void AddExpiryHeader(S3Context ctx, DateTime? expiresUtc)
+        {
+            if (!expiresUtc.HasValue) return;
+            try
+            {
+                ctx.Response.Headers.Add(PepperX.Core.Constants.S3ExpiresUtcMetadata, Api.Rest.RouteHelpers.FormatExpiry(expiresUtc.Value));
+            }
+            catch (Exception)
+            {
+                // Headers already sent or duplicate; the expiry is still available over REST.
+            }
         }
 
         private static Dictionary<string, string>? ParseAmzTagging(S3Context ctx)

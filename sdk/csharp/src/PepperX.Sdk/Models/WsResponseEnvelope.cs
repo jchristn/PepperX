@@ -10,6 +10,13 @@ namespace PepperX.Sdk.Models
     {
         #region Public-Members
 
+        /// <summary>
+        /// Message type. <c>Response</c> for replies; server-pushed messages use <c>Notification</c> or
+        /// <c>Overflow</c> and are surfaced through <see cref="WsNotificationEnvelope"/>. May be null when
+        /// talking to an older server.
+        /// </summary>
+        public string? Type { get; set; } = null;
+
         /// <summary>Correlation identifier echoed from the request. Null for unparseable requests.</summary>
         public string? RequestId { get; set; } = null;
 

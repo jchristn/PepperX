@@ -42,6 +42,7 @@ namespace PepperX.Core.Storage.Disk
         private static readonly PepperXSerializer _Serializer = new PepperXSerializer();
         private const string _ExtentExtension = ".pxe";
         private const string _PartExtension = ".part";
+        private const string _ExpiryExtension = ".expiry";
         private const string _ManifestFile = "container.json";
         private const string _TempDirName = ".tmp";
         private const string _MultipartDirName = ".multipart";
@@ -274,6 +275,11 @@ namespace PepperX.Core.Storage.Disk
             try
             {
                 string path = Resolve(location);
+
+                // The sidecar goes first: an orphaned sidecar is harmless (rehydration only reads sidecars of
+                // extents it finds), while an extent left without its sidecar would revert to its header expiry.
+                TryDelete(ExpiryPath(path));
+
                 if (!File.Exists(path)) return false;
 
                 // On Windows a file whose handle is still closing — a just-finished read, or an antivirus or
@@ -301,6 +307,67 @@ namespace PepperX.Core.Storage.Disk
             finally
             {
                 PepperXTelemetry.RecordStorage("delete", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+            }
+        }
+
+        /// <summary>
+        /// Persist an extent's current expiry in a sidecar file (<c>{extentId}.expiry</c>, next to the extent),
+        /// written to a temporary file and renamed into place so readers never see a partial record.
+        /// </summary>
+        /// <param name="location">Driver-relative location of the extent.</param>
+        /// <param name="record">Expiry record to persist.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        public async Task WriteExpiryRecordAsync(string location, ExtentExpiryRecord record, CancellationToken token = default)
+        {
+            if (record == null) throw new ArgumentNullException(nameof(record));
+            long __ts = Stopwatch.GetTimestamp();
+            using Activity? __act = PepperXTelemetry.StartActivity("storage.write_expiry", ActivityKind.Internal);
+            bool __ok = true;
+            try
+            {
+                string finalPath = ExpiryPath(Resolve(location));
+                Directory.CreateDirectory(_TempDir);
+                string temp = Path.Combine(_TempDir, Path.GetFileName(finalPath) + "." + Guid.NewGuid().ToString("N") + ".tmp");
+                string json = _Serializer.SerializeJson(record, false) ?? "{}";
+                await File.WriteAllTextAsync(temp, json, token).ConfigureAwait(false);
+                File.Move(temp, finalPath, true);
+            }
+            catch (Exception __ex)
+            {
+                __ok = false;
+                PepperXTelemetry.RecordException(__act, __ex);
+                throw;
+            }
+            finally
+            {
+                PepperXTelemetry.RecordStorage("write_expiry", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+            }
+        }
+
+        /// <summary>
+        /// Read an extent's expiry sidecar, if one exists.
+        /// </summary>
+        /// <param name="location">Driver-relative location of the extent.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The record, or null when there is no sidecar or it cannot be parsed.</returns>
+        public async Task<ExtentExpiryRecord?> ReadExpiryRecordAsync(string location, CancellationToken token = default)
+        {
+            string path = ExpiryPath(Resolve(location));
+            if (!File.Exists(path)) return null;
+            try
+            {
+                string json = await File.ReadAllTextAsync(path, token).ConfigureAwait(false);
+                return _Serializer.DeserializeJson<ExtentExpiryRecord>(json);
+            }
+            catch (FileNotFoundException)
+            {
+                return null;
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                return null;
             }
         }
 
@@ -741,6 +808,12 @@ namespace PepperX.Core.Storage.Disk
             string relative = Path.GetRelativePath(_Root, absolutePath);
             return relative.StartsWith(_TempDirName + Path.DirectorySeparatorChar, StringComparison.Ordinal)
                 || relative.StartsWith(_TempDirName + "/", StringComparison.Ordinal);
+        }
+
+        private static string ExpiryPath(string extentPath)
+        {
+            string directory = Path.GetDirectoryName(extentPath) ?? String.Empty;
+            return Path.Combine(directory, Path.GetFileNameWithoutExtension(extentPath) + _ExpiryExtension);
         }
 
         private static void TryDelete(string path)

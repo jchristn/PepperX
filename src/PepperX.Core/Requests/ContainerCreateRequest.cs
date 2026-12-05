@@ -44,6 +44,13 @@ namespace PepperX.Core.Requests
         /// </summary>
         public int? MultipartUploadExpiryDays { get; set; } = null;
 
+        /// <summary>
+        /// Optional per-container default time-to-live in seconds, applied to writes that do not specify an
+        /// expiry. Null (the default) means objects written without an expiry never expire. Values below 1
+        /// are treated as null; values above 315,360,000 (ten years) are clamped.
+        /// </summary>
+        public long? DefaultTtlSeconds { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

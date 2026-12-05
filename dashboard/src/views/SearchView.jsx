@@ -17,7 +17,7 @@ import PageHeader, { Card } from '@components/PageHeader.jsx';
 import TableFrame from '@components/TableFrame.jsx';
 import { ErrorBanner } from '@components/EmptyState.jsx';
 import { JsonViewerModal } from '@components/JsonViewer.jsx';
-import { EditMetadataModal, ObjectDetailModal } from '@components/ObjectModals.jsx';
+import { EditMetadataModal, ExpiryValue, ObjectDetailModal } from '@components/ObjectModals.jsx';
 import { ChipInput, Field, FilterActions, FilterGrid, TagEditor, cleanTags } from '@components/FilterBar.jsx';
 import { persistedPageSize } from '@components/TablePagination.jsx';
 
@@ -58,6 +58,18 @@ export default function SearchView() {
     } catch (caught) {
       notify(caught.message, 'danger');
     }
+  };
+
+  // After an expiry change, re-read the object; a 404 means it expired on the spot or is gone, so the
+  // detail closes. The result page is re-run either way so the list reflects the change.
+  const refreshDetail = async (containerName, key) => {
+    try {
+      setDetail(await client.readObjectMetadata(containerName, key));
+    } catch (caught) {
+      setDetail(null);
+      if (caught.status !== 404) notify(caught.message, 'danger');
+    }
+    await run(filters, pageNumber, pageSize);
   };
 
   // Full metadata before editing, so the freeform Object the list omits is not cleared on save.
@@ -129,6 +141,11 @@ export default function SearchView() {
       key: 'CreatedUtc',
       label: t('objects.created'),
       render: (item) => <span title={formatters.dateTime(item.CreatedUtc)}>{formatters.relative(item.CreatedUtc)}</span>,
+    },
+    {
+      key: 'ExpiresUtc',
+      label: t('expiry.label'),
+      render: (item) => <ExpiryValue value={item.ExpiresUtc} compact />,
     },
     {
       key: 'actions',
@@ -264,7 +281,12 @@ export default function SearchView() {
         />
       )}
 
-      <ObjectDetailModal detail={detail} container={detail?.ContainerName} onClose={() => setDetail(null)} />
+      <ObjectDetailModal
+        detail={detail}
+        container={detail?.ContainerName}
+        onClose={() => setDetail(null)}
+        onExpiryChanged={() => refreshDetail(detail.ContainerName, detail.Key)}
+      />
 
       <EditMetadataModal
         target={editTarget}

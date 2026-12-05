@@ -29,6 +29,7 @@ namespace PepperX.Server.Api.Rest
         private readonly ObjectWriteService _Writes;
         private readonly ObjectReadService _Reads;
         private readonly ObjectDeleteService _Deletes;
+        private readonly ObjectExpiryService _Expiry;
         private readonly SearchService _Search;
 
         #endregion
@@ -41,10 +42,12 @@ namespace PepperX.Server.Api.Rest
         /// <param name="writes">Write service.</param>
         /// <param name="reads">Read service.</param>
         /// <param name="deletes">Delete service.</param>
+        /// <param name="expiry">Expiry service.</param>
         /// <param name="search">Search service.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public ObjectRoutes(ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, SearchService search)
+        public ObjectRoutes(ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, SearchService search)
         {
+            _Expiry = expiry ?? throw new ArgumentNullException(nameof(expiry));
             _Writes = writes ?? throw new ArgumentNullException(nameof(writes));
             _Reads = reads ?? throw new ArgumentNullException(nameof(reads));
             _Deletes = deletes ?? throw new ArgumentNullException(nameof(deletes));
@@ -65,15 +68,19 @@ namespace PepperX.Server.Api.Rest
             if (server == null) throw new ArgumentNullException(nameof(server));
 
             server.Put("/v1.0/containers/{container}/object", RawWriteAsync, openApi => openApi
-                .WithTag("Objects").WithDescription("Write an object with the payload as the request body. Metadata via x-pepperx-* headers.")
+                .WithTag("Objects").WithDescription("Write an object with the payload as the request body. Metadata via x-pepperx-* headers. Expiry via x-pepperx-ttl-seconds (whole seconds), x-pepperx-expires-utc (ISO 8601), or x-pepperx-no-expiry: true; with none, the container's default TTL applies.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", "Object key", true))
                 .WithParameter(OpenApiParameterMetadata.Query("nooverwrite", "Fail if the key exists", false))
+                .WithParameter(OpenApiParameterMetadata.Header(Constants.TtlSecondsHeader, "Time-to-live in whole seconds (greater than zero)", false))
+                .WithParameter(OpenApiParameterMetadata.Header(Constants.ExpiresUtcHeader, "Absolute ISO 8601 UTC expiry (must be in the future)", false))
+                .WithParameter(OpenApiParameterMetadata.Header(Constants.NoExpiryHeader, "true to never expire, overriding the container default TTL", false))
                 .WithResponse(201, OpenApiResponseMetadata.Json("Write result", null))
+                .WithResponse(400, OpenApiResponseMetadata.Create("Invalid expiry"))
                 .WithResponse(409, OpenApiResponseMetadata.Create("Key exists")));
 
             server.Post<WriteObjectRequest>("/v1.0/containers/{container}/object", EnvelopeWriteAsync, openApi => openApi
-                .WithTag("Objects").WithDescription("Write an object using a JSON envelope with base64 payload and metadata.")
+                .WithTag("Objects").WithDescription("Write an object using a JSON envelope with base64 payload and metadata. Optional TtlSeconds, ExpiresUtc, or NoExpiry set the expiry; with none, the container's default TTL applies.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", "Object key", true))
                 .WithRequestBody(OpenApiRequestBodyMetadata.Json(null, "Write envelope", true))
@@ -106,6 +113,15 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Query("key", "Object key", true))
                 .WithRequestBody(OpenApiRequestBodyMetadata.Json(null, "Metadata update", true))
                 .WithResponse(200, OpenApiResponseMetadata.Json("Write result", null))
+                .WithResponse(404, OpenApiResponseMetadata.NotFound()));
+
+            server.Put<UpdateExpiryRequest>("/v1.0/containers/{container}/object/expiry", UpdateExpiryAsync, openApi => openApi
+                .WithTag("Objects").WithDescription("Set, change, or clear an object's expiry in place (the payload is not rewritten). Send ExpiresUtc or TtlSeconds to set it, or neither to clear it so the object never expires. An expiry at or before now expires the object immediately. Condition (Always, IfNoExpiry, IfHasExpiry, IfGreater, IfLess) mirrors Redis EXPIRE NX/XX/GT/LT; Applied is false when it is not met.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Query("key", "Object key", true))
+                .WithRequestBody(OpenApiRequestBodyMetadata.Json(null, "Expiry update", true))
+                .WithResponse(200, OpenApiResponseMetadata.Json("Expiry result", null))
+                .WithResponse(400, OpenApiResponseMetadata.Create("Both ExpiresUtc and TtlSeconds set"))
                 .WithResponse(404, OpenApiResponseMetadata.NotFound()));
 
             server.Delete("/v1.0/containers/{container}/object", DeleteAsync, openApi => openApi
@@ -144,6 +160,7 @@ namespace PepperX.Server.Api.Rest
                 List<string>? labels = RouteHelpers.ParseLabelsHeader(request);
                 Dictionary<string, string>? tags = RouteHelpers.ParseTagsHeader(request);
                 object? metadataObject = RouteHelpers.ParseObjectHeader(request);
+                PepperX.Core.Models.ObjectExpiry expiry = RouteHelpers.ParseExpiryHeaders(request);
 
                 // A request that declares a length streams straight through without buffering. A chunked
                 // upload (a client streaming a body of unknown length) is decoded by the web server instead:
@@ -156,13 +173,13 @@ namespace PepperX.Server.Api.Rest
                     byte[] decoded = request.Http.Request.DataAsBytes ?? Array.Empty<byte>();
                     using (MemoryStream buffered = new MemoryStream(decoded, false))
                     {
-                        response = await _Writes.WriteAsync(container, key, buffered, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken).ConfigureAwait(false);
+                        response = await _Writes.WriteAsync(container, key, buffered, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken, null, expiry).ConfigureAwait(false);
                     }
                 }
                 else
                 {
                     Stream payload = request.Http.Request.Data ?? Stream.Null;
-                    response = await _Writes.WriteAsync(container, key, payload, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken).ConfigureAwait(false);
+                    response = await _Writes.WriteAsync(container, key, payload, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken, null, expiry).ConfigureAwait(false);
                 }
 
                 request.Http.Response.StatusCode = 201;
@@ -178,10 +195,11 @@ namespace PepperX.Server.Api.Rest
                 string key = RouteHelpers.Key(request);
                 WriteObjectRequest body = request.GetData<WriteObjectRequest>() ?? new WriteObjectRequest();
                 byte[] data = String.IsNullOrEmpty(body.DataBase64) ? Array.Empty<byte>() : Convert.FromBase64String(body.DataBase64);
+                PepperX.Core.Models.ObjectExpiry expiry = PepperX.Core.Models.ObjectExpiry.FromRequest(body.TtlSeconds, body.ExpiresUtc, body.NoExpiry);
 
                 using (MemoryStream ms = new MemoryStream(data))
                 {
-                    ObjectWriteResponse response = await _Writes.WriteAsync(container, key, ms, body.ContentType, body.Labels, body.Tags, body.Object, body.NoOverwrite, request.CancellationToken).ConfigureAwait(false);
+                    ObjectWriteResponse response = await _Writes.WriteAsync(container, key, ms, body.ContentType, body.Labels, body.Tags, body.Object, body.NoOverwrite, request.CancellationToken, null, expiry).ConfigureAwait(false);
                     request.Http.Response.StatusCode = 201;
                     return response;
                 }
@@ -212,6 +230,7 @@ namespace PepperX.Server.Api.Rest
                     response.Headers.Add(Constants.Sha256Header, handle.Extent.Sha256);
                     if (!String.IsNullOrEmpty(handle.Extent.Md5)) response.Headers.Add(Constants.Md5Header, handle.Extent.Md5);
                     if (handle.Extent.HasMetadataObject) response.Headers.Add(Constants.ObjectAvailableHeader, "true");
+                    if (handle.Extent.ExpiresUtc.HasValue) response.Headers.Add(Constants.ExpiresUtcHeader, RouteHelpers.FormatExpiry(handle.Extent.ExpiresUtc.Value));
                     if (offset.HasValue)
                     {
                         long end = offset.Value + handle.Payload.Length - 1;
@@ -254,6 +273,7 @@ namespace PepperX.Server.Api.Rest
                 if (!String.IsNullOrEmpty(metadata.Md5)) response.Headers.Add(Constants.Md5Header, metadata.Md5);
                 if (!String.IsNullOrEmpty(metadata.ContentType)) response.ContentType = metadata.ContentType;
                 if (metadata.HasMetadataObject) response.Headers.Add(Constants.ObjectAvailableHeader, "true");
+                if (metadata.ExpiresUtc.HasValue) response.Headers.Add(Constants.ExpiresUtcHeader, RouteHelpers.FormatExpiry(metadata.ExpiresUtc.Value));
                 response.StatusCode = 200;
                 return null!;
             });
@@ -283,6 +303,17 @@ namespace PepperX.Server.Api.Rest
                 string key = RouteHelpers.Key(request);
                 UpdateMetadataRequest body = request.GetData<UpdateMetadataRequest>() ?? new UpdateMetadataRequest();
                 return await _Writes.UpdateMetadataAsync(container, key, body, request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        private Task<object> UpdateExpiryAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                string container = RouteHelpers.Container(request);
+                string key = RouteHelpers.Key(request);
+                UpdateExpiryRequest body = request.GetData<UpdateExpiryRequest>() ?? new UpdateExpiryRequest();
+                return await _Expiry.UpdateAsync(container, key, body, request.CancellationToken).ConfigureAwait(false);
             });
         }
 

@@ -67,6 +67,9 @@ namespace PepperX.Sdk.Models
         /// <summary>Whether the object carries a metadata object.</summary>
         public bool HasMetadataObject { get; set; } = false;
 
+        /// <summary>UTC expiry, or null when the object never expires.</summary>
+        public DateTime? ExpiresUtc { get; set; } = null;
+
         /// <summary>UTC creation timestamp.</summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
 

@@ -1860,3 +1860,10 @@ a.observability-open {
     min-width: 560px;
   }
 }
+
+/* Object expiry editor ---------------------------------------------------- */
+
+.expiry-editor > .row {
+  padding: 0 var(--spacing-lg);
+  flex-wrap: wrap;
+}

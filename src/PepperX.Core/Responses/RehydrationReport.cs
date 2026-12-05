@@ -41,6 +41,14 @@ namespace PepperX.Core.Responses
         public long RowsRemoved { get; set; } = 0;
 
         /// <summary>
+        /// Extents found in storage, absent from the database, whose expiry (from the extent header, or from
+        /// its expiry sidecar when the expiry was changed after the write) had already passed. Repair and
+        /// Rebuild delete them from storage rather than restoring them, so an expired object never comes back;
+        /// Verify reports them as drift.
+        /// </summary>
+        public long ExpiredRemoved { get; set; } = 0;
+
+        /// <summary>
         /// Human-readable descriptions of drift found (for verify mode) or reconciled. Never null.
         /// </summary>
         public List<string> Drift

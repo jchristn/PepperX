@@ -8,13 +8,16 @@ import { PepperXError } from './errors.js';
 import type {
   ApiError,
   Container,
+  CreateContainerOptions,
   EnumerationQuery,
   EnumerationResult,
   Node,
+  ObjectExpiryResult,
   ObjectMetadata,
   ObjectReadResult,
   ObjectWriteResult,
   Statistics,
+  UpdateExpiryOptions,
   UpdateMetadataOptions,
   WriteObjectOptions,
 } from './types.js';
@@ -44,6 +47,14 @@ function toDate(value: unknown): Date {
   return typeof value === 'string' ? new Date(value) : new Date(0);
 }
 
+function toOptionalDate(value: unknown): Date | null {
+  return typeof value === 'string' && value ? new Date(value) : null;
+}
+
+function toWireTime(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : value;
+}
+
 function toContainer(data: Record<string, any>): Container {
   return {
     id: data.Id ?? '',
@@ -53,6 +64,7 @@ function toContainer(data: Record<string, any>): Container {
     totalBytes: data.TotalBytes ?? 0,
     createdUtc: toDate(data.CreatedUtc),
     lastUpdateUtc: toDate(data.LastUpdateUtc),
+    defaultTtlSeconds: data.DefaultTtlSeconds ?? null,
   };
 }
 
@@ -70,6 +82,7 @@ function toObjectMetadata(data: Record<string, any>): ObjectMetadata {
     metadataObject: data.Object ?? null,
     hasMetadataObject: data.HasMetadataObject ?? false,
     createdUtc: toDate(data.CreatedUtc),
+    expiresUtc: toOptionalDate(data.ExpiresUtc),
   };
 }
 
@@ -82,6 +95,18 @@ function toWriteResult(data: Record<string, any>): ObjectWriteResult {
     sha256: data.Sha256 ?? '',
     contentType: data.ContentType ?? null,
     replaced: data.Replaced ?? false,
+    expiresUtc: toOptionalDate(data.ExpiresUtc),
+  };
+}
+
+function toExpiryResult(data: Record<string, any>): ObjectExpiryResult {
+  return {
+    containerName: data.ContainerName ?? '',
+    key: data.Key ?? '',
+    extentId: data.ExtentId ?? '',
+    applied: data.Applied ?? false,
+    previousExpiresUtc: toOptionalDate(data.PreviousExpiresUtc),
+    expiresUtc: toOptionalDate(data.ExpiresUtc),
   };
 }
 
@@ -173,11 +198,17 @@ export class PepperXClient {
 
   /**
    * Create a container.
+   * @param options Optional settings, such as a default time-to-live for objects.
    * @throws {PepperXError} When the name is already taken.
    */
-  async createContainer(name: string, tags?: Record<string, string>): Promise<Container> {
+  async createContainer(
+    name: string,
+    tags?: Record<string, string>,
+    options: CreateContainerOptions = {},
+  ): Promise<Container> {
     const body: Record<string, unknown> = { Name: name };
     if (tags) body.Tags = tags;
+    if (options.defaultTtlSeconds != null) body.DefaultTtlSeconds = options.defaultTtlSeconds;
     const response = await this.send('PUT', '/v1.0/containers', { json: body });
     await this.throwIfError(response);
     return toContainer(await response.json());
@@ -208,6 +239,20 @@ export class PepperXClient {
   async updateContainerTags(name: string, tags: Record<string, string>): Promise<Container> {
     const response = await this.send('PUT', `/v1.0/containers/${encodeURIComponent(name)}/tags`, {
       json: tags ?? {},
+    });
+    await this.throwIfError(response);
+    return toContainer(await response.json());
+  }
+
+  /**
+   * Set or clear a container's default time-to-live. Writes that specify no expiry then expire this
+   * many seconds after they land. Existing objects are not changed.
+   * @param seconds Default time-to-live in seconds, or null (or 0) to clear it. The server clamps
+   * this to 315360000.
+   */
+  async setContainerDefaultTtl(name: string, seconds: number | null): Promise<Container> {
+    const response = await this.send('PUT', `/v1.0/containers/${encodeURIComponent(name)}/default-ttl`, {
+      json: { Seconds: seconds },
     });
     await this.throwIfError(response);
     return toContainer(await response.json());
@@ -251,6 +296,9 @@ export class PepperXClient {
     if (options.metadataObject !== undefined) {
       headers['x-pepperx-object'] = toBase64(JSON.stringify(options.metadataObject));
     }
+    if (options.ttlSeconds != null) headers['x-pepperx-ttl-seconds'] = String(options.ttlSeconds);
+    if (options.expiresUtc != null) headers['x-pepperx-expires-utc'] = toWireTime(options.expiresUtc);
+    if (options.noExpiry) headers['x-pepperx-no-expiry'] = 'true';
 
     const response = await this.send('PUT', path, { body: payload as BodyInit, headers });
     await this.throwIfError(response);
@@ -269,6 +317,7 @@ export class PepperXClient {
       extentId: response.headers.get('x-pepperx-extent-id'),
       sha256: response.headers.get('x-pepperx-sha256'),
       hasMetadataObject: response.headers.get('x-pepperx-object-available') === 'true',
+      expiresUtc: toOptionalDate(response.headers.get('x-pepperx-expires-utc')),
     };
   }
 
@@ -305,6 +354,29 @@ export class PepperXClient {
     const response = await this.send('PUT', this.objectMetadataPath(container, key), { json: body });
     await this.throwIfError(response);
     return toWriteResult(await response.json());
+  }
+
+  /**
+   * Set, change, or clear an object's expiry. Pass `ttlSeconds` or `expiresUtc` to set it, or
+   * neither to clear it. Resolves null when the object does not exist or has already expired; an
+   * expired object cannot be revived.
+   *
+   * When a `condition` is not met the call still succeeds, with `applied` false.
+   */
+  async updateExpiry(
+    container: string,
+    key: string,
+    options: UpdateExpiryOptions = {},
+  ): Promise<ObjectExpiryResult | null> {
+    const body: Record<string, unknown> = { Condition: options.condition ?? 'Always' };
+    if (options.ttlSeconds != null) body.TtlSeconds = options.ttlSeconds;
+    if (options.expiresUtc != null) body.ExpiresUtc = toWireTime(options.expiresUtc);
+
+    const path = `/v1.0/containers/${encodeURIComponent(container)}/object/expiry?key=${encodeURIComponent(key)}`;
+    const response = await this.send('PUT', path, { json: body });
+    if (response.status === 404) return null;
+    await this.throwIfError(response);
+    return toExpiryResult(await response.json());
   }
 
   /** Resolve true when the object exists. */

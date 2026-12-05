@@ -187,6 +187,25 @@ cardinality bounded.
 | `pepperx_rehydration_duration` / `pepperx_rehydration_runs` | histogram / counter | `pepperx_operation` (mode), `pepperx_status` |
 | `pepperx_request_history_captured` / `pepperx_request_history_dropped` | counter | — |
 
+#### Object expiry
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_expiry_expired_on_read` | counter | none; reads, heads, and existence checks that found an expired object not yet swept |
+| `pepperx_expiry_swept` | counter | none; expired objects reclaimed by the sweeper |
+| `pepperx_expiry_sweep_duration` / `pepperx_expiry_sweep_runs` | histogram / counter | `pepperx_status` |
+| `pepperx_expiry_changes` | counter | `pepperx_outcome` (`applied`, `not_applied`, `not_found`) |
+
+A steadily rising `expired_on_read` with a flat `swept` means the sweeper is disabled or falling
+behind (`Expiry.SweepIntervalSeconds`, `Expiry.SweepBatchSize`).
+
+#### Change notifications (WebSockets)
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_events_published` | counter | `pepperx_operation` (event type: `Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`) |
+| `pepperx_events_delivered` | counter | none; events handed to a subscriber on this node |
+| `pepperx_events_dropped` | counter | `pepperx_reason` (`publish_queue_full`, `publish_failed`, `subscriber_overflow`) |
+| `pepperx_events_subscriptions` | up-down counter | none; active subscriptions on this node |
+
 #### Runtime & database (subscribed instrumentation)
 - **.NET runtime** (`OpenTelemetry.Instrumentation.Runtime`): GC collections/heap/allocations, thread
   pool, lock contention, exceptions — `process_runtime_dotnet_*`.
@@ -291,7 +310,7 @@ Dashboards are **provisioned automatically** into a single top-level Grafana fol
 | `PepperX - MCP` | Tool calls by tool & transport, latency |
 | `PepperX - Storage` | Capacity, extent I/O rate & latency, throughput |
 | `PepperX - Services` | Object/container/multipart/search ops, cache hit ratio |
-| `PepperX - Workflows` | Janitor, heartbeat, rehydration, request-history |
+| `PepperX - Workflows` | Janitor, heartbeat, rehydration, request-history, expiry sweeper, change notifications |
 | `PepperX - Database` | Npgsql connection/command metrics + DB spans (Tempo) |
 | `PepperX - Runtime` | GC, heap, threads, allocations, exceptions, uptime |
 | `PepperX - Logs` | Live log stream and volume (Loki) |

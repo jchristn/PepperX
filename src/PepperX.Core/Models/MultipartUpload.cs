@@ -91,6 +91,24 @@ namespace PepperX.Core.Models
         /// </summary>
         public DateTime ExpiresUtc { get; set; } = DateTime.UtcNow;
 
+        /// <summary>
+        /// Time-to-live in seconds to give the completed object, measured from completion. Null when not
+        /// requested. At most one of <see cref="ObjectTtlSeconds"/>, <see cref="ObjectExpiresUtc"/>, and
+        /// <see cref="ObjectNoExpiry"/> is set; with none, the container default time-to-live applies.
+        /// </summary>
+        public long? ObjectTtlSeconds { get; set; } = null;
+
+        /// <summary>
+        /// Absolute UTC expiry to give the completed object. Null when not requested. Must still be in the
+        /// future at completion.
+        /// </summary>
+        public DateTime? ObjectExpiresUtc { get; set; } = null;
+
+        /// <summary>
+        /// When true, the completed object never expires regardless of the container default. Default false.
+        /// </summary>
+        public bool ObjectNoExpiry { get; set; } = false;
+
         #endregion
 
         #region Private-Members

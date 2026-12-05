@@ -16,7 +16,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     {
         #region Private-Members
 
-        private const string _ExtentColumns = "e.id, e.container_id, e.object_key, e.state, e.size_bytes, e.sha256, e.md5, e.etag, e.content_type, e.storage_driver, e.storage_location, e.has_metadata_object, e.created_utc, e.last_update_utc";
+        private const string _ExtentColumns = "e.id, e.container_id, e.object_key, e.state, e.size_bytes, e.sha256, e.md5, e.etag, e.content_type, e.storage_driver, e.storage_location, e.has_metadata_object, e.created_utc, e.last_update_utc, e.expires_utc";
         private readonly NpgsqlDataSource _DataSource;
 
         #endregion
@@ -49,7 +49,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
             string sql =
                 "WITH target AS (" +
-                "  SELECT id FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' LIMIT 1" +
+                "  SELECT id FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND (expires_utc IS NULL OR expires_utc > now()) LIMIT 1" +
                 "), ins AS (" +
                 "  INSERT INTO extent_read_leases (id, extent_id, node_id, acquired_utc, expires_utc) " +
                 "  SELECT @lid, id, @nid, now(), now() + make_interval(secs => @ttl) FROM target RETURNING extent_id" +

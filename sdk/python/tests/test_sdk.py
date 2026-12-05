@@ -6,9 +6,11 @@ node is reachable the tests skip rather than fail.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
-from typing import Iterator
+from datetime import datetime, timedelta, timezone
+from typing import Iterator, List
 
 import pytest
 
@@ -17,6 +19,9 @@ from pepperx import (
     AsyncPepperXClient,
     AsyncPepperXWebsocketClient,
     EnumerationQuery,
+    ExpiryCondition,
+    ObjectEventType,
+    ObjectNotification,
     PepperXClient,
     PepperXError,
 )
@@ -250,3 +255,235 @@ async def test_websocket_concurrency() -> None:
     async with AsyncPepperXWebsocketClient(WS_URL) as client:
         results = await asyncio.gather(*[client.health() for _ in range(16)])
         assert all(results)
+
+
+@requires_node
+def test_write_with_ttl(client: PepperXClient, container: str) -> None:
+    """A TTL on write surfaces as an expiry on the write result, the read, and the metadata."""
+    before = datetime.now(timezone.utc)
+    written = client.write_object(container, "ttl", b"short-lived", ttl_seconds=600)
+    assert written.expires_utc is not None
+    assert before + timedelta(seconds=590) < written.expires_utc < before + timedelta(seconds=610)
+
+    read = client.read_object(container, "ttl")
+    assert read is not None and read.expires_utc is not None
+    assert abs((read.expires_utc - written.expires_utc).total_seconds()) < 1
+
+    metadata = client.read_object_metadata(container, "ttl")
+    assert metadata is not None and metadata.expires_utc == written.expires_utc
+
+    absolute = datetime.now(timezone.utc) + timedelta(days=1)
+    pinned = client.write_object(container, "absolute", b"x", expires_utc=absolute)
+    assert pinned.expires_utc is not None
+    assert abs((pinned.expires_utc - absolute).total_seconds()) < 1
+
+    forever = client.write_object(container, "forever", b"x")
+    assert forever.expires_utc is None
+    forever_metadata = client.read_object_metadata(container, "forever")
+    assert forever_metadata is not None and forever_metadata.expires_utc is None
+
+
+@requires_node
+def test_write_with_conflicting_expiry_options(client: PepperXClient, container: str) -> None:
+    """More than one expiry option on a write is rejected."""
+    with pytest.raises(PepperXError) as raised:
+        client.write_object(container, "both", b"x", ttl_seconds=60, no_expiry=True)
+
+    assert raised.value.error_type == ApiError.BAD_REQUEST
+    assert raised.value.status_code == 400
+
+
+@requires_node
+def test_update_expiry(client: PepperXClient, container: str) -> None:
+    """Expiry can be set, conditionally skipped, cleared, and forced to expire now."""
+    client.write_object(container, "k", b"payload")
+
+    result = client.update_expiry(container, "k", ttl_seconds=300)
+    assert result is not None
+    assert result.applied is True
+    assert result.previous_expires_utc is None
+    assert result.expires_utc is not None
+
+    skipped = client.update_expiry(container, "k", ttl_seconds=60, condition=ExpiryCondition.IF_NO_EXPIRY)
+    assert skipped is not None
+    assert skipped.applied is False
+    assert skipped.expires_utc == result.expires_utc
+
+    later = client.update_expiry(container, "k", ttl_seconds=3600, condition=ExpiryCondition.IF_GREATER)
+    assert later is not None and later.applied is True
+
+    cleared = client.update_expiry(container, "k")
+    assert cleared is not None
+    assert cleared.applied is True
+    assert cleared.expires_utc is None
+    metadata = client.read_object_metadata(container, "k")
+    assert metadata is not None and metadata.expires_utc is None
+
+    expired = client.update_expiry(container, "k", ttl_seconds=0)
+    assert expired is not None and expired.applied is True
+    assert client.read_object(container, "k") is None
+    assert client.read_object_metadata(container, "k") is None
+    assert client.object_exists(container, "k") is False
+    assert client.update_expiry(container, "k", ttl_seconds=60) is None
+
+    assert client.update_expiry(container, "missing", ttl_seconds=60) is None
+
+
+@requires_node
+def test_container_default_ttl(client: PepperXClient) -> None:
+    """A container default TTL applies to writes without an explicit expiry, and can be cleared."""
+    name = _name()
+    created = client.create_container(name, default_ttl_seconds=3600)
+    try:
+        assert created.default_ttl_seconds == 3600
+
+        defaulted = client.write_object(name, "defaulted", b"x")
+        assert defaulted.expires_utc is not None
+
+        pinned = client.write_object(name, "pinned", b"x", no_expiry=True)
+        assert pinned.expires_utc is None
+
+        updated = client.set_container_default_ttl(name, 120)
+        assert updated.default_ttl_seconds == 120
+        read = client.read_container(name)
+        assert read is not None and read.default_ttl_seconds == 120
+
+        cleared = client.set_container_default_ttl(name, None)
+        assert cleared.default_ttl_seconds is None
+        assert client.write_object(name, "after", b"x").expires_utc is None
+    finally:
+        client.delete_container(name, force=True)
+
+
+@requires_node
+@pytest.mark.asyncio
+async def test_async_expiry() -> None:
+    """The async client writes with a TTL and updates expiry."""
+    async with AsyncPepperXClient(REST_URL) as client:
+        name = _name()
+        await client.create_container(name, default_ttl_seconds=600)
+        try:
+            written = await client.write_object(name, "k", b"x", ttl_seconds=60)
+            assert written.expires_utc is not None
+            result = await client.update_expiry(name, "k")
+            assert result is not None and result.expires_utc is None
+            assert await client.update_expiry(name, "missing") is None
+        finally:
+            await client.delete_container(name, force=True)
+
+
+async def _wait_for(events: List[ObjectNotification], count: int, timeout: float = 10.0) -> None:
+    """Wait until at least ``count`` notifications have arrived."""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while len(events) < count and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.05)
+
+
+@requires_node
+@pytest.mark.asyncio
+async def test_websocket_expiry(client: PepperXClient) -> None:
+    """The WebSocket client writes with a TTL, reads the expiry, and updates it."""
+    name = _name()
+    async with AsyncPepperXWebsocketClient(WS_URL) as ws:
+        created = await ws.create_container(name, default_ttl_seconds=600)
+        try:
+            assert created.default_ttl_seconds == 600
+
+            written = await ws.write_object(name, "k", b"ws", ttl_seconds=120)
+            assert written.expires_utc is not None
+
+            read = await ws.read_object_result(name, "k")
+            assert read is not None and read.data == b"ws"
+            assert read.expires_utc == written.expires_utc
+
+            skipped = await ws.update_expiry(name, "k", ttl_seconds=10, condition=ExpiryCondition.IF_NO_EXPIRY)
+            assert skipped is not None and skipped.applied is False
+
+            expired = await ws.update_expiry(name, "k", ttl_seconds=0)
+            assert expired is not None and expired.applied is True
+            assert await ws.read_object(name, "k") is None
+            assert await ws.update_expiry(name, "k") is None
+            # A container whose only object has expired deletes without force.
+            await ws.delete_container(name)
+            assert client.read_container(name) is None
+        except BaseException:
+            client.delete_container(name, force=True)
+            raise
+
+
+@requires_node
+@pytest.mark.asyncio
+async def test_websocket_notifications(client: PepperXClient) -> None:
+    """Subscribers receive Written, ExpiryChanged, and Deleted events, and nothing after unsubscribing."""
+    name = _name()
+    client.create_container(name)
+    try:
+        async with AsyncPepperXWebsocketClient(WS_URL) as ws:
+            received: List[ObjectNotification] = []
+
+            @ws.on_notification
+            def broken(notification: ObjectNotification) -> None:
+                raise RuntimeError("a failing callback must not stop delivery")
+
+            ws.on_notification(received.append)
+
+            subscription_id = await ws.subscribe(containers=[name], key_prefix="watched/")
+            assert subscription_id.startswith("sub_")
+
+            client.write_object(name, "ignored", b"x")
+            client.write_object(name, "watched/a", b"x")
+            client.update_expiry(name, "watched/a", ttl_seconds=600)
+            client.delete_object(name, "watched/a")
+
+            await _wait_for(received, 3)
+            assert [n.event.event_type for n in received] == [
+                ObjectEventType.WRITTEN,
+                ObjectEventType.EXPIRY_CHANGED,
+                ObjectEventType.DELETED,
+            ]
+            assert all(n.subscription_id == subscription_id for n in received)
+            assert all(n.event.container_name == name and n.event.key == "watched/a" for n in received)
+            assert received[1].event.expires_utc is not None
+
+            queued = [await ws.next_notification(timeout=1.0) for _ in range(3)]
+            assert [q.event.event_type for q in queued if isinstance(q, ObjectNotification)] == [
+                n.event.event_type for n in received
+            ]
+
+            assert await ws.unsubscribe(subscription_id) == 1
+            assert await ws.unsubscribe("sub_unknown") == 0
+
+            client.write_object(name, "watched/b", b"x")
+            assert await ws.health() is True
+            await asyncio.sleep(0.5)
+            assert len(received) == 3
+            assert await ws.next_notification(timeout=0.2) is None
+    finally:
+        client.delete_container(name, force=True)
+
+
+@requires_node
+@pytest.mark.asyncio
+async def test_websocket_notification_filter() -> None:
+    """Event-type filters limit delivery, and unsubscribing without an id ends every subscription."""
+    async with AsyncPepperXWebsocketClient(WS_URL) as ws:
+        name = _name()
+        await ws.create_container(name)
+        try:
+            await ws.subscribe(containers=[name], event_types=[ObjectEventType.DELETED])
+            await ws.subscribe(containers=[name], event_types=["ExpiryChanged"])
+
+            await ws.write_object(name, "k", b"x")
+            await ws.update_expiry(name, "k", ttl_seconds=600)
+            await ws.delete_object(name, "k")
+
+            first = await ws.next_notification(timeout=5.0)
+            second = await ws.next_notification(timeout=5.0)
+            types = sorted(
+                n.event.event_type.value for n in (first, second) if isinstance(n, ObjectNotification)
+            )
+            assert types == ["Deleted", "ExpiryChanged"]
+
+            assert await ws.unsubscribe() == 2
+        finally:
+            await ws.delete_container(name)

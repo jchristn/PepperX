@@ -6,6 +6,76 @@ All notable changes to PepperX are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-05
+
+### Added
+
+- **Object expiry (TTL).** Any object may carry an absolute UTC expiry, set on write and changed or
+  cleared afterwards on every protocol:
+  - REST: `x-pepperx-ttl-seconds`, `x-pepperx-expires-utc`, or `x-pepperx-no-expiry` on a raw write (and
+    on multipart initiate), `TtlSeconds` / `ExpiresUtc` / `NoExpiry` in the JSON envelope, and the new
+    `PUT /v1.0/containers/{container}/object/expiry` with `Always`, `IfNoExpiry`, `IfHasExpiry`,
+    `IfGreater`, and `IfLess` conditions. `GET` and `HEAD` return `x-pepperx-expires-utc`, and
+    metadata, write, enumeration, and search results carry `ExpiresUtc`.
+  - RESP: Redis semantics for `SET` (`EX`, `PX`, `EXAT`, `PXAT`, `KEEPTTL`, `NX`, `XX`, `GET`), `SETEX`,
+    `PSETEX`, `GETEX`, `EXPIRE`, `PEXPIRE`, `EXPIREAT`, `PEXPIREAT` (with `NX`/`XX`/`GT`/`LT`), `TTL`,
+    `PTTL`, `EXPIRETIME`, `PEXPIRETIME`, and `PERSIST`. `INCR`-family commands keep the TTL; `GETSET`
+    and `MSET` clear it, as in Redis. Verified against a real Redis 7.4 by a differential test suite.
+  - S3: the `x-amz-meta-pepperx-ttl-seconds`, `x-amz-meta-pepperx-expires-utc`, and
+    `x-amz-meta-pepperx-no-expiry` user metadata on `PutObject` and `CreateMultipartUpload`; `GetObject`
+    and `HeadObject` return `x-amz-meta-pepperx-expires-utc`. No lifecycle rules are emulated.
+  - WebSockets: expiry fields on `ObjectWrite` and the new `ObjectUpdateExpiry` operation.
+  - MCP: `ttlSeconds` / `expiresUtc` / `noExpiry` on `pepperx_object_write`, and the new
+    `pepperx_object_set_expiry` tool.
+
+  Expired objects are invisible to every operation immediately, before cleanup. A background sweeper
+  (`Expiry` settings) deletes them in batches; it claims rows with `FOR UPDATE SKIP LOCKED`, so any
+  number of nodes can sweep at once. Rehydration never restores an expired object.
+- **Per-container default TTL.** `DefaultTtlSeconds` on container create and on the new
+  `PUT /v1.0/containers/{container}/default-ttl` (MCP: `pepperx_container_set_default_ttl`). It applies to
+  later writes that give no expiry of their own.
+- **WebSocket change notifications.** The new `Subscribe` and `Unsubscribe` operations push `Written`,
+  `MetadataUpdated`, `Deleted`, `ExpiryChanged`, and `Expired` events for objects, filtered by container,
+  key prefix, and event type. Events fan out across the cluster through PostgreSQL `LISTEN`/`NOTIFY`.
+  Delivery is at most once; each subscription has a bounded queue, and a slow consumer receives an
+  `Overflow` message with the number of events it missed (`Notifications` settings).
+- **Telemetry:** `pepperx_expiry_*` (expired-on-read, swept, sweep duration and runs, changes) and
+  `pepperx_events_*` (published, delivered, dropped, subscriptions) metrics, with panels on the
+  `PepperX - Workflows` Grafana dashboard.
+- **Dashboard:** an Expires column in object lists and search, an expiry editor on the object detail,
+  an expiry choice on upload, and the default TTL on container create and edit.
+- **SDKs (C#, Python, JavaScript):** expiry options on writes, `UpdateExpiry` and
+  `SetContainerDefaultTtl` calls, `ExpiresUtc` on object models, and WebSocket subscribe/unsubscribe
+  with notification and overflow callbacks.
+- **Deployment shapes.** `docker/compose.yaml` reads every published port, the image version, the
+  project name, and the OTLP endpoint from `docker/.env`, and splits the stack into profiles: the second
+  node is in `cluster` and the observability services in `telemetry`. With both profiles (the default in
+  `.env`) the stack is unchanged; with neither, it is a single node plus PostgreSQL and the dashboard,
+  which can send telemetry to an existing collector and run beside another stack without port clashes.
+  See `docker/README.md`.
+- **Tests:** suites for expiry on every protocol, expired-but-unswept objects, the sweeper on two nodes,
+  migration of existing data, rehydration, RESP parity against real Redis, and notifications (254 cases,
+  run by the console, xUnit, and NUnit runners). The console runner accepts `--suite <id>`.
+
+### Changed
+
+- **Schema migration 6** (applied automatically on startup) adds a nullable `expires_utc` column and a
+  partial index to `extents`, `default_ttl_seconds` to `containers`, and object-expiry columns to
+  `multipart_uploads`. Existing objects get no expiry. Earlier versions do not understand an object's
+  expiry, so do not run 0.1.2 or earlier nodes against a database after a 0.1.3 node has migrated it.
+- **Extent header.** Extents written with an expiry record it in a new, optional header field, and an
+  expiry changed later is recorded in a `{extentId}.expiry` file beside the extent, so rehydration
+  restores it. Readers that predate 0.1.3 ignore both; extents written earlier read unchanged.
+- WebSocket response envelopes now include `"Type": "Response"`, so clients can tell replies from
+  pushed notifications. The field is additive.
+- CORS responses allow the expiry request headers and expose the `x-pepperx-*` response headers to
+  browser code.
+- RESP `COMMAND COUNT` reports 46.
+
+### Fixed
+
+- A container whose objects have all expired can be deleted without `force`.
+
 ## [0.1.1] - 2026-10-03
 
 ### Added
@@ -174,6 +244,7 @@ All five share one namespace: an object written over any protocol is readable ov
 PepperX is **unauthenticated by design**. It is backend infrastructure meant to sit behind a service
 that performs its own access control. See [Security](README.md#security) before deploying.
 
-[Unreleased]: https://github.com/jchristn/PepperX/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/jchristn/PepperX/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/jchristn/PepperX/compare/v0.1.1...v0.1.3
 [0.1.1]: https://github.com/jchristn/PepperX/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/jchristn/PepperX/releases/tag/v0.1.0

@@ -20,7 +20,7 @@ import useFormatters from '@hooks/useFormatters.js';
 import ActionMenu from '@components/ActionMenu.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
 import { JsonViewerModal } from '@components/JsonViewer.jsx';
-import { EditMetadataModal, ObjectDetailModal } from '@components/ObjectModals.jsx';
+import { EditMetadataModal, ExpiryValue, ObjectDetailModal } from '@components/ObjectModals.jsx';
 import Modal from '@components/Modal.jsx';
 import PageHeader, { Card, Metric } from '@components/PageHeader.jsx';
 import TableFrame from '@components/TableFrame.jsx';
@@ -28,6 +28,7 @@ import EmptyState, { ErrorBanner } from '@components/EmptyState.jsx';
 import { ChipInput, Field, FilterActions, FilterGrid, TagEditor, cleanTags } from '@components/FilterBar.jsx';
 import { ContainerIcon, UploadIcon } from '@components/Icons.jsx';
 import { persistedPageSize } from '@components/TablePagination.jsx';
+import { writeExpiryOptions } from '@utils/expiry.js';
 
 const EMPTY_FILTERS = { prefix: '', labels: [], tags: {} };
 
@@ -124,6 +125,18 @@ export default function ObjectsView() {
     }
   };
 
+  // After an expiry change, re-read the object so the detail shows the new expiry. A 404 means the
+  // object expired on the spot (a TTL or date in the past) or was already gone, so the view closes.
+  const refreshDetail = async (key) => {
+    try {
+      setDetail(await client.readObjectMetadata(container, key));
+    } catch (caught) {
+      setDetail(null);
+      if (caught.status !== 404) notify(caught.message, 'danger');
+    }
+    await load();
+  };
+
   // View JSON needs the full metadata, including the freeform Object the list query omits.
   const openJson = async (item) => {
     try {
@@ -184,6 +197,11 @@ export default function ObjectsView() {
       key: 'CreatedUtc',
       label: t('objects.created'),
       render: (item) => <span title={formatters.dateTime(item.CreatedUtc)}>{formatters.relative(item.CreatedUtc)}</span>,
+    },
+    {
+      key: 'ExpiresUtc',
+      label: t('expiry.label'),
+      render: (item) => <ExpiryValue value={item.ExpiresUtc} compact />,
     },
     {
       key: 'actions',
@@ -355,6 +373,7 @@ export default function ObjectsView() {
           setDetail(null);
           setDeleteTarget(item);
         }}
+        onExpiryChanged={() => refreshDetail(detail.Key)}
       />
 
       <EditMetadataModal
@@ -400,10 +419,17 @@ function UploadModal({ open, container, onClose, onUploaded }) {
   const [tags, setTags] = useState({});
   const [metadataText, setMetadataText] = useState('');
   const [jsonError, setJsonError] = useState(null);
+  // 'default' sends no expiry header so the container's default TTL (if any) applies.
+  const [expiryMode, setExpiryMode] = useState('default');
+  const [ttlSeconds, setTtlSeconds] = useState('');
+  const [ttlError, setTtlError] = useState(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!open) return;
+    setExpiryMode('default');
+    setTtlSeconds('');
+    setTtlError(null);
     setKey('');
     setFile(null);
     setContentType('');
@@ -424,6 +450,12 @@ function UploadModal({ open, container, onClose, onUploaded }) {
       }
     }
 
+    const expiry = writeExpiryOptions(expiryMode, ttlSeconds);
+    if (expiry.error) {
+      setTtlError(t(expiry.error));
+      return;
+    }
+
     setBusy(true);
     try {
       const bytes = file ? new Uint8Array(await file.arrayBuffer()) : new Uint8Array(0);
@@ -432,6 +464,7 @@ function UploadModal({ open, container, onClose, onUploaded }) {
         labels,
         tags: cleanTags(tags),
         metadataObject,
+        ...expiry.options,
       });
       notify(t('objects.upload'), 'success');
       await onUploaded();
@@ -494,6 +527,37 @@ function UploadModal({ open, container, onClose, onUploaded }) {
           onChange={(event) => setContentType(event.target.value)}
         />
       </Field>
+
+      <Field id="upload-expiry" label={t('expiry.writeLabel')} hint={t('expiry.writeHint')}>
+        <select
+          id="upload-expiry"
+          value={expiryMode}
+          onChange={(event) => {
+            setExpiryMode(event.target.value);
+            setTtlError(null);
+          }}
+        >
+          <option value="default">{t('expiry.writeDefault')}</option>
+          <option value="ttl">{t('expiry.writeTtl')}</option>
+          <option value="never">{t('expiry.writeNever')}</option>
+        </select>
+      </Field>
+
+      {expiryMode === 'ttl' ? (
+        <Field id="upload-ttl" label={t('expiry.ttlSeconds')} hint={t('expiry.writeTtlHint')} error={ttlError}>
+          <input
+            id="upload-ttl"
+            type="number"
+            min="1"
+            step="1"
+            value={ttlSeconds}
+            onChange={(event) => {
+              setTtlSeconds(event.target.value);
+              setTtlError(null);
+            }}
+          />
+        </Field>
+      ) : null}
 
       <Field id="upload-labels" label={t('objects.labels')}>
         <ChipInput id="upload-labels" values={labels} onChange={setLabels} placeholder={t('objects.labelsPlaceholder')} />

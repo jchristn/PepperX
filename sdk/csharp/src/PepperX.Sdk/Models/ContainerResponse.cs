@@ -35,6 +35,11 @@ namespace PepperX.Sdk.Models
         /// <summary>Total bytes stored across active objects.</summary>
         public long TotalBytes { get; set; } = 0;
 
+        /// <summary>
+        /// Default time-to-live in seconds applied to writes that specify no expiry, or null for none.
+        /// </summary>
+        public long? DefaultTtlSeconds { get; set; } = null;
+
         /// <summary>UTC creation timestamp.</summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
 

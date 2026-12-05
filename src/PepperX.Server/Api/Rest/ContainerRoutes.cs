@@ -134,6 +134,9 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", "Target object key", true))
                 .WithParameter(OpenApiParameterMetadata.Query("contentType", "Content type for the completed object", false))
+                .WithParameter(OpenApiParameterMetadata.Header(PepperX.Core.Constants.TtlSecondsHeader, "Time-to-live for the completed object, in whole seconds from completion", false))
+                .WithParameter(OpenApiParameterMetadata.Header(PepperX.Core.Constants.ExpiresUtcHeader, "Absolute ISO 8601 UTC expiry for the completed object", false))
+                .WithParameter(OpenApiParameterMetadata.Header(PepperX.Core.Constants.NoExpiryHeader, "true: the completed object never expires", false))
                 .WithResponse(201, OpenApiResponseMetadata.Json("Upload initiated", null))
                 .WithResponse(404, OpenApiResponseMetadata.NotFound()));
 
@@ -192,6 +195,13 @@ namespace PepperX.Server.Api.Rest
                 .WithTag("Containers").WithDescription("Set or clear the container's per-container multipart-upload expiry, in days. A set value (1-365) overrides the system-wide S3.MultipartUploadExpiryDays for uploads initiated in this container; a null value clears the override so the container inherits the system-wide default. Only uploads started after the change use the new window.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithRequestBody(OpenApiRequestBodyMetadata.Json(null, "The expiry in days to apply, or null to clear the override", true))
+                .WithResponse(200, OpenApiResponseMetadata.Json("Updated container", null))
+                .WithResponse(404, OpenApiResponseMetadata.NotFound()));
+
+            server.Put<UpdateDefaultTtlRequest>("/v1.0/containers/{container}/default-ttl", UpdateDefaultTtlAsync, openApi => openApi
+                .WithTag("Containers").WithDescription("Set or clear the container's default object time-to-live, in seconds. Objects written to the container without an explicit expiry, on any protocol, expire this many seconds after the write. A null (or zero) value clears the default. Values above 315360000 (ten years) are clamped. Only writes made after the change are affected.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithRequestBody(OpenApiRequestBodyMetadata.Json(null, "The default TTL in seconds, or null to clear it", true))
                 .WithResponse(200, OpenApiResponseMetadata.Json("Updated container", null))
                 .WithResponse(404, OpenApiResponseMetadata.NotFound()));
         }
@@ -353,8 +363,19 @@ namespace PepperX.Server.Api.Rest
                 string key = RouteHelpers.Key(request);
                 string? contentType = RouteHelpers.OptionalQuery(request, "contentType");
                 Dictionary<string, string>? tags = RouteHelpers.ParseTagsHeader(request);
+                long? ttl = null;
+                string? ttlHeader = request.Headers[PepperX.Core.Constants.TtlSecondsHeader];
+                if (!String.IsNullOrWhiteSpace(ttlHeader))
+                {
+                    if (!Int64.TryParse(ttlHeader.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long parsedTtl) || parsedTtl <= 0)
+                        throw new ArgumentException("The time-to-live must be a whole number of seconds greater than zero.");
+                    ttl = parsedTtl;
+                }
+                PepperX.Core.Models.ObjectExpiry parsed = RouteHelpers.ParseExpiry(null, request.Headers[PepperX.Core.Constants.ExpiresUtcHeader], request.Headers[PepperX.Core.Constants.NoExpiryHeader]);
+                DateTime? expiresUtc = parsed.Mode == PepperX.Core.Enums.ExpiryModeEnum.At ? parsed.ExpiresUtc : null;
+                bool noExpiry = parsed.Mode == PepperX.Core.Enums.ExpiryModeEnum.None;
 
-                MultipartUpload upload = await _Multipart.InitiateAsync(name, key, contentType, tags, request.CancellationToken).ConfigureAwait(false);
+                MultipartUpload upload = await _Multipart.InitiateAsync(name, key, contentType, tags, request.CancellationToken, ttl, expiresUtc, noExpiry).ConfigureAwait(false);
                 request.Http.Response.StatusCode = 201;
                 return new MultipartInitiateResponse { UploadId = upload.Id, Key = upload.Key };
             });
@@ -528,6 +549,16 @@ namespace PepperX.Server.Api.Rest
                 string name = RouteHelpers.Container(request);
                 UpdateRespIndexRequest body = request.GetData<UpdateRespIndexRequest>() ?? new UpdateRespIndexRequest();
                 return await _Containers.SetRespDatabaseIndexAsync(name, body.Index, request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        private Task<object> UpdateDefaultTtlAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                string name = RouteHelpers.Container(request);
+                UpdateDefaultTtlRequest body = request.GetData<UpdateDefaultTtlRequest>() ?? new UpdateDefaultTtlRequest();
+                return await _Containers.SetDefaultTtlAsync(name, body.Seconds, request.CancellationToken).ConfigureAwait(false);
             });
         }
 

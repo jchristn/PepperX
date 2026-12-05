@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, Generic, List, Optional, TypeVar
+from typing import Any, Dict, Generic, List, Optional, TypeVar, Union
 
 T = TypeVar("T")
 
@@ -32,6 +32,30 @@ class EnumerationOrder(str, Enum):
     KEY_DESCENDING = "KeyDescending"
 
 
+class ExpiryCondition(str, Enum):
+    """When an expiry update applies, relative to the object's current expiry.
+
+    An object without an expiry counts as expiring at infinity: ``IF_GREATER`` never applies to it
+    and ``IF_LESS`` always does.
+    """
+
+    ALWAYS = "Always"
+    IF_NO_EXPIRY = "IfNoExpiry"
+    IF_HAS_EXPIRY = "IfHasExpiry"
+    IF_GREATER = "IfGreater"
+    IF_LESS = "IfLess"
+
+
+class ObjectEventType(str, Enum):
+    """The kind of change an :class:`ObjectEvent` describes."""
+
+    WRITTEN = "Written"
+    METADATA_UPDATED = "MetadataUpdated"
+    DELETED = "Deleted"
+    EXPIRY_CHANGED = "ExpiryChanged"
+    EXPIRED = "Expired"
+
+
 def _parse_datetime(value: Optional[str]) -> datetime:
     """Parse an ISO-8601 timestamp from the server, tolerating a trailing Z."""
     if not value:
@@ -41,6 +65,27 @@ def _parse_datetime(value: Optional[str]) -> datetime:
         return datetime.fromisoformat(text)
     except ValueError:
         return datetime.min
+
+
+def _parse_optional_datetime(value: Optional[str]) -> Optional[datetime]:
+    """Parse an optional ISO-8601 timestamp, returning None when absent or unparseable."""
+    if not value:
+        return None
+    parsed = _parse_datetime(value)
+    return None if parsed == datetime.min else parsed
+
+
+def format_expiry(value: Union[datetime, str]) -> str:
+    """Format an absolute expiry for the wire.
+
+    Strings pass through unchanged. A naive :class:`~datetime.datetime` is taken to be UTC; an aware
+    one is converted to UTC.
+    """
+    if isinstance(value, str):
+        return value
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 @dataclass
@@ -102,6 +147,7 @@ class Container:
     total_bytes: int = 0
     created_utc: datetime = field(default_factory=lambda: datetime.min)
     last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+    default_ttl_seconds: Optional[int] = None
 
     @staticmethod
     def from_wire(data: Dict[str, Any]) -> "Container":
@@ -114,6 +160,7 @@ class Container:
             total_bytes=data.get("TotalBytes", 0),
             created_utc=_parse_datetime(data.get("CreatedUtc")),
             last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+            default_ttl_seconds=data.get("DefaultTtlSeconds"),
         )
 
 
@@ -122,7 +169,8 @@ class ObjectMetadata:
     """Metadata for a stored object.
 
     ``metadata_object`` holds the freeform JSON attached to the object. Listings omit it for
-    performance; read an object's metadata directly to retrieve it.
+    performance; read an object's metadata directly to retrieve it. ``expires_utc`` is None when the
+    object never expires.
     """
 
     key: str = ""
@@ -137,6 +185,7 @@ class ObjectMetadata:
     metadata_object: Optional[Any] = None
     has_metadata_object: bool = False
     created_utc: datetime = field(default_factory=lambda: datetime.min)
+    expires_utc: Optional[datetime] = None
 
     @staticmethod
     def from_wire(data: Dict[str, Any]) -> "ObjectMetadata":
@@ -154,6 +203,7 @@ class ObjectMetadata:
             metadata_object=data.get("Object"),
             has_metadata_object=data.get("HasMetadataObject", False),
             created_utc=_parse_datetime(data.get("CreatedUtc")),
+            expires_utc=_parse_optional_datetime(data.get("ExpiresUtc")),
         )
 
 
@@ -168,6 +218,7 @@ class ObjectWriteResult:
     sha256: str = ""
     content_type: Optional[str] = None
     replaced: bool = False
+    expires_utc: Optional[datetime] = None
 
     @staticmethod
     def from_wire(data: Dict[str, Any]) -> "ObjectWriteResult":
@@ -180,6 +231,7 @@ class ObjectWriteResult:
             sha256=data.get("Sha256", ""),
             content_type=data.get("ContentType"),
             replaced=data.get("Replaced", False),
+            expires_utc=_parse_optional_datetime(data.get("ExpiresUtc")),
         )
 
 
@@ -192,6 +244,175 @@ class ObjectReadResult:
     extent_id: Optional[str] = None
     sha256: Optional[str] = None
     has_metadata_object: bool = False
+    expires_utc: Optional[datetime] = None
+
+
+@dataclass
+class UpdateExpiryRequest:
+    """A request to set, extend, shorten, or clear an object's expiry.
+
+    Set at most one of ``ttl_seconds`` and ``expires_utc``; setting neither clears the expiry so the
+    object never expires. A non-positive TTL or a past timestamp expires the object immediately.
+    """
+
+    ttl_seconds: Optional[int] = None
+    expires_utc: Optional[Union[datetime, str]] = None
+    condition: ExpiryCondition = ExpiryCondition.ALWAYS
+
+    def to_wire(self) -> Dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body: Dict[str, Any] = {"Condition": ExpiryCondition(self.condition).value}
+        if self.ttl_seconds is not None:
+            body["TtlSeconds"] = self.ttl_seconds
+        if self.expires_utc is not None:
+            body["ExpiresUtc"] = format_expiry(self.expires_utc)
+        return body
+
+
+@dataclass
+class ObjectExpiryResult:
+    """The outcome of an expiry update.
+
+    ``applied`` is False when the condition was not met, in which case the expiry is unchanged.
+    """
+
+    container_name: str = ""
+    key: str = ""
+    extent_id: str = ""
+    applied: bool = False
+    previous_expires_utc: Optional[datetime] = None
+    expires_utc: Optional[datetime] = None
+
+    @staticmethod
+    def from_wire(data: Dict[str, Any]) -> "ObjectExpiryResult":
+        """Build from the server's JSON representation."""
+        return ObjectExpiryResult(
+            container_name=data.get("ContainerName", ""),
+            key=data.get("Key", ""),
+            extent_id=data.get("ExtentId", ""),
+            applied=data.get("Applied", False),
+            previous_expires_utc=_parse_optional_datetime(data.get("PreviousExpiresUtc")),
+            expires_utc=_parse_optional_datetime(data.get("ExpiresUtc")),
+        )
+
+
+@dataclass
+class ObjectEventFilter:
+    """Selects which object events a subscription receives. Every field is optional.
+
+    ``containers`` limits events to the named containers, ``key_prefix`` to keys with that prefix,
+    and ``event_types`` to the listed kinds. An empty filter matches every event.
+    """
+
+    containers: Optional[List[str]] = None
+    key_prefix: Optional[str] = None
+    event_types: Optional[List[ObjectEventType]] = None
+
+    def to_wire(self) -> Dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body: Dict[str, Any] = {}
+        if self.containers:
+            body["Containers"] = self.containers
+        if self.key_prefix:
+            body["KeyPrefix"] = self.key_prefix
+        if self.event_types:
+            body["EventTypes"] = [ObjectEventType(t).value for t in self.event_types]
+        return body
+
+    @staticmethod
+    def from_wire(data: Dict[str, Any]) -> "ObjectEventFilter":
+        """Build from the server's JSON representation."""
+        event_types = data.get("EventTypes")
+        return ObjectEventFilter(
+            containers=data.get("Containers"),
+            key_prefix=data.get("KeyPrefix"),
+            event_types=[ObjectEventType(t) for t in event_types] if event_types else None,
+        )
+
+
+@dataclass
+class Subscription:
+    """An active notification subscription on a WebSocket connection."""
+
+    subscription_id: str = ""
+    filter: ObjectEventFilter = field(default_factory=ObjectEventFilter)
+    cluster_wide: bool = False
+
+    @staticmethod
+    def from_wire(data: Dict[str, Any]) -> "Subscription":
+        """Build from the server's JSON representation."""
+        return Subscription(
+            subscription_id=data.get("SubscriptionId", ""),
+            filter=ObjectEventFilter.from_wire(data.get("Filter") or {}),
+            cluster_wide=data.get("ClusterWide", False),
+        )
+
+
+@dataclass
+class ObjectEvent:
+    """A change to an object, pushed to matching subscriptions."""
+
+    event_id: str = ""
+    event_type: ObjectEventType = ObjectEventType.WRITTEN
+    container_id: str = ""
+    container_name: str = ""
+    key: str = ""
+    extent_id: Optional[str] = None
+    size_bytes: Optional[int] = None
+    expires_utc: Optional[datetime] = None
+    node_id: str = ""
+    timestamp_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: Dict[str, Any]) -> "ObjectEvent":
+        """Build from the server's JSON representation."""
+        return ObjectEvent(
+            event_id=data.get("EventId", ""),
+            event_type=ObjectEventType(data.get("EventType", ObjectEventType.WRITTEN.value)),
+            container_id=data.get("ContainerId", ""),
+            container_name=data.get("ContainerName", ""),
+            key=data.get("Key", ""),
+            extent_id=data.get("ExtentId"),
+            size_bytes=data.get("SizeBytes"),
+            expires_utc=_parse_optional_datetime(data.get("ExpiresUtc")),
+            node_id=data.get("NodeId", ""),
+            timestamp_utc=_parse_datetime(data.get("TimestampUtc")),
+        )
+
+
+@dataclass
+class ObjectNotification:
+    """A server-pushed notification carrying one :class:`ObjectEvent` for a subscription."""
+
+    subscription_id: str = ""
+    event: ObjectEvent = field(default_factory=ObjectEvent)
+
+    @staticmethod
+    def from_wire(data: Dict[str, Any]) -> "ObjectNotification":
+        """Build from the server's JSON representation."""
+        return ObjectNotification(
+            subscription_id=data.get("SubscriptionId", ""),
+            event=ObjectEvent.from_wire(data.get("Event") or {}),
+        )
+
+
+@dataclass
+class OverflowNotification:
+    """A server-pushed notice that a subscription fell behind and events were dropped.
+
+    Delivery is at-most-once with no replay, so resynchronize (for example by re-listing) on receipt.
+    """
+
+    subscription_id: str = ""
+    dropped_events: int = 0
+
+    @staticmethod
+    def from_wire(data: Dict[str, Any]) -> "OverflowNotification":
+        """Build from the server's JSON representation."""
+        return OverflowNotification(
+            subscription_id=data.get("SubscriptionId", ""),
+            dropped_events=data.get("DroppedEvents", 0),
+        )
 
 
 @dataclass

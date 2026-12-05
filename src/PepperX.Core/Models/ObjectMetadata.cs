@@ -103,6 +103,11 @@ namespace PepperX.Core.Models
         public bool HasMetadataObject { get; set; } = false;
 
         /// <summary>
+        /// Absolute UTC expiry, or null when the object never expires.
+        /// </summary>
+        public DateTime? ExpiresUtc { get; set; } = null;
+
+        /// <summary>
         /// UTC creation timestamp.
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;

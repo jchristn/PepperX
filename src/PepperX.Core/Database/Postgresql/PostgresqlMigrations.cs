@@ -169,6 +169,22 @@ namespace PepperX.Core.Database.Postgresql
                     // A set value (clamped 1..365 by the application) overrides it for uploads initiated in
                     // this container. No default and no unique index -- unlike resp_database_index.
                     @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS multipart_upload_expiry_days integer;"
+                }),
+
+                new SchemaMigration(6, "Object expiry and per-container default TTL", new List<string>
+                {
+                    // Nullable absolute expiry. Existing rows get NULL and never expire, so the migration is
+                    // a pure addition: nothing already stored changes visibility.
+                    @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS expires_utc timestamptz;",
+                    // The sweeper claims the earliest-expiring live rows; a partial index keeps that scan
+                    // proportional to the number of expiring objects, not the size of the table.
+                    @"CREATE INDEX IF NOT EXISTS ix_extents_active_expiry ON extents (expires_utc) WHERE state = 'Active' AND expires_utc IS NOT NULL;",
+                    // Nullable default time-to-live in seconds; NULL means writes without an expiry never expire.
+                    @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS default_ttl_seconds bigint;",
+                    // Expiry requested at multipart initiate, applied to the object when the upload completes.
+                    @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS object_ttl_seconds bigint;",
+                    @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS object_expires_utc timestamptz;",
+                    @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS object_no_expiry boolean NOT NULL DEFAULT false;"
                 })
             };
         }

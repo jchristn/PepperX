@@ -134,6 +134,32 @@ namespace PepperX.Core.Models
         }
 
         /// <summary>
+        /// Optional per-container default time-to-live, in seconds, for objects written to this container.
+        /// A write that does not specify an expiry (on any protocol) expires this many seconds after it is
+        /// written; a write that specifies one, or asks for no expiry, is unaffected. Null (the default)
+        /// means objects written without an expiry never expire. A value below 1 is coerced to null; values
+        /// above 315,360,000 (ten years) are clamped. Changing it affects only objects written afterwards.
+        /// </summary>
+        public long? DefaultTtlSeconds
+        {
+            get
+            {
+                return _DefaultTtlSeconds;
+            }
+            set
+            {
+                if (!value.HasValue || value.Value < 1) _DefaultTtlSeconds = null;
+                else if (value.Value > MaxDefaultTtlSeconds) _DefaultTtlSeconds = MaxDefaultTtlSeconds;
+                else _DefaultTtlSeconds = value;
+            }
+        }
+
+        /// <summary>
+        /// Upper bound applied to <see cref="DefaultTtlSeconds"/>: 315,360,000 seconds (ten years).
+        /// </summary>
+        public const long MaxDefaultTtlSeconds = 315360000;
+
+        /// <summary>
         /// Per-container cache configuration, persisted in the metadata database. Never null; a null
         /// assignment is coalesced to a fresh default so downstream code never null-checks it.
         /// </summary>
@@ -172,6 +198,7 @@ namespace PepperX.Core.Models
         private long _TotalBytes = 0;
         private int? _RespDatabaseIndex = null;
         private int? _MultipartUploadExpiryDays = null;
+        private long? _DefaultTtlSeconds = null;
         private ContainerCacheSettings _Cache = new ContainerCacheSettings();
 
         #endregion

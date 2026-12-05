@@ -64,6 +64,17 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Try to enter a write lock for a key without waiting. Balance a true result with
+        /// <see cref="ExitWrite"/>.
+        /// </summary>
+        /// <param name="key">Lock key.</param>
+        /// <returns>True if the lock was taken; false if a reader or writer holds it.</returns>
+        public bool TryEnterWrite(string key)
+        {
+            return LockFor(key).TryEnterWriteLock(0);
+        }
+
+        /// <summary>
         /// Exit a write lock for a key.
         /// </summary>
         /// <param name="key">Lock key.</param>

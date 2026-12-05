@@ -141,7 +141,11 @@ namespace PepperX.Core.Services
                     if (cache != null && cache.TryGet(key, out CachedObject? entry) && entry != null
                         && String.Equals(entry.ExtentId, extent.Id, StringComparison.Ordinal))
                     {
-                        return CloneMetadata(entry.Metadata);
+                        // The expiry can change in place (EXPIRE/PERSIST) without a new extent, so the database row,
+                        // not the cached copy, is authoritative for it.
+                        ObjectMetadata hit = CloneMetadata(entry.Metadata);
+                        hit.ExpiresUtc = extent.ExpiresUtc;
+                        return hit;
                     }
                     cache?.Remove(key);
                 }
@@ -337,7 +341,8 @@ namespace PepperX.Core.Services
                 SizeBytes = extent.SizeBytes,
                 Sha256 = extent.Sha256,
                 Object = metadata.Object,
-                CreatedUtc = extent.CreatedUtc
+                CreatedUtc = extent.CreatedUtc,
+                ExpiresUtc = extent.ExpiresUtc
             };
         }
 
@@ -358,14 +363,22 @@ namespace PepperX.Core.Services
                 Tags = new System.Collections.Generic.Dictionary<string, string>(source.Tags),
                 Object = source.Object,
                 HasMetadataObject = source.HasMetadataObject,
-                CreatedUtc = source.CreatedUtc
+                CreatedUtc = source.CreatedUtc,
+                ExpiresUtc = source.ExpiresUtc
             };
         }
 
         private async Task<ObjectReadHandle?> ReadClusterAsync(string containerId, string key, long? offset, long? count, CancellationToken token)
         {
             LeaseAcquisition? acquisition = await _Db.ReadLeases.AcquireForActiveExtentAsync(containerId, key, _NodeId, _Cluster.ReadLeaseTtlSeconds, token).ConfigureAwait(false);
-            if (acquisition == null) return null;
+            if (acquisition == null)
+            {
+                // The lease query skips expired rows. Resolve the miss once more through ReadActiveAsync so an
+                // expired-but-unswept object is counted in pepperx.expiry.expired_on_read; this costs a round
+                // trip only on the not-found path.
+                await _Db.Extents.ReadActiveAsync(containerId, key, token).ConfigureAwait(false);
+                return null;
+            }
 
             Extent extent = acquisition.Extent;
             string leaseId = acquisition.LeaseId;
@@ -467,7 +480,8 @@ namespace PepperX.Core.Services
                 Labels = new System.Collections.Generic.List<string>(extent.Labels),
                 Tags = new System.Collections.Generic.Dictionary<string, string>(extent.Tags),
                 HasMetadataObject = extent.HasMetadataObject,
-                CreatedUtc = extent.CreatedUtc
+                CreatedUtc = extent.CreatedUtc,
+                ExpiresUtc = extent.ExpiresUtc
             };
         }
 

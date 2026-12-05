@@ -18,16 +18,25 @@ from .models import (
     EnumerationOrder,
     EnumerationQuery,
     EnumerationResult,
+    ExpiryCondition,
     Node,
+    ObjectEvent,
+    ObjectEventFilter,
+    ObjectEventType,
+    ObjectExpiryResult,
     ObjectMetadata,
+    ObjectNotification,
     ObjectReadResult,
     ObjectWriteResult,
+    OverflowNotification,
     Statistics,
+    Subscription,
+    UpdateExpiryRequest,
 )
 from .rest import AsyncPepperXClient, PepperXClient
 from .websocket import AsyncPepperXWebsocketClient
 
-__version__ = "0.1.0"
+__version__ = "0.1.3"
 
 __all__ = [
     "ApiError",
@@ -38,12 +47,21 @@ __all__ = [
     "EnumerationOrder",
     "EnumerationQuery",
     "EnumerationResult",
+    "ExpiryCondition",
     "Node",
+    "ObjectEvent",
+    "ObjectEventFilter",
+    "ObjectEventType",
+    "ObjectExpiryResult",
     "ObjectMetadata",
+    "ObjectNotification",
     "ObjectReadResult",
     "ObjectWriteResult",
+    "OverflowNotification",
     "PepperXClient",
     "PepperXError",
     "Statistics",
+    "Subscription",
+    "UpdateExpiryRequest",
     "__version__",
 ]

@@ -1,6 +1,6 @@
 # Postman collection
 
-Thirty requests covering the PepperX REST API, grouped by concern. Every request carries a
+Sixty-nine requests covering the PepperX REST API (45) and its S3 surface (24), grouped by concern. Every request carries a
 description explaining not just what it does but the behavior worth knowing — why object keys are a
 query parameter, why deletes wait, why `null` and `ClearObject` mean different things.
 
@@ -37,6 +37,11 @@ The **REST → Multipart** subfolder covers the native REST multipart lifecycle 
 multipart upload** captures the `UploadId` into `restUploadId`, then Upload part, Upload part (copy),
 List parts, Complete, List in-progress, and Abort reuse it. Save each Upload part response ETag into
 `restPart1Etag` (etc.) before sending Complete.
+
+Object expiry is covered by **Containers → Set default TTL**, **Objects → Update expiry**, the
+`DefaultTtlSeconds` field on **Create container**, `TtlSeconds` on the JSON-envelope write, and the
+expiry headers on the raw write, **Initiate multipart upload**, and S3 **Put object**. The headers are
+included but disabled; enable at most one per request.
 
 The **S3** folder mirrors the S3-compatible surface (`{{s3BaseUrl}}`). Its **Multipart** subfolder
 runs the same way with the `uploadId`/`part1Etag` variables.

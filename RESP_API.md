@@ -135,14 +135,16 @@ commands (`HELLO`, `PING`, `CLIENT`, `COMMAND`, `CONFIG GET`, `INFO`) with enoug
 | Command | Notes |
 |---|---|
 | `GET key` | |
-| `SET key value [NX \| XX]` | Other options rejected — see below |
+| `SET key value [NX \| XX] [GET] [EX s \| PX ms \| EXAT ts \| PXAT ts-ms \| KEEPTTL]` | Redis semantics; see [Expiry](#expiry) |
 | `SETNX key value` | |
-| `GETSET key value` | |
+| `SETEX key seconds value` / `PSETEX key milliseconds value` | |
+| `GETEX key [EX s \| PX ms \| EXAT ts \| PXAT ts-ms \| PERSIST]` | |
+| `GETSET key value` | Clears the TTL, as in Redis |
 | `GETDEL key` | |
 | `MGET key [key ...]` | |
-| `MSET key value [key value ...]` | |
+| `MSET key value [key value ...]` | Clears the TTL of each key, as in Redis |
 | `STRLEN key` | |
-| `INCR` / `DECR` / `INCRBY` / `DECRBY` / `INCRBYFLOAT` | Compare-and-swap; see below |
+| `INCR` / `DECR` / `INCRBY` / `DECRBY` / `INCRBYFLOAT` | Compare-and-swap; see below. Keeps the key's TTL |
 
 ### Keyspace
 
@@ -156,19 +158,45 @@ commands (`HELLO`, `PING`, `CLIENT`, `COMMAND`, `CONFIG GET`, `INFO`) with enoug
 | `DBSIZE` | Objects in the current container |
 | `FLUSHDB` | **Deletes every object in the current container** |
 
+### Expiry
+
+| Command | Notes |
+|---|---|
+| `EXPIRE key seconds [NX \| XX \| GT \| LT]` / `PEXPIRE key milliseconds [...]` | |
+| `EXPIREAT key unix-seconds [...]` / `PEXPIREAT key unix-milliseconds [...]` | |
+| `PERSIST key` | |
+| `TTL key` / `PTTL key` | `-2` missing, `-1` no expiry |
+| `EXPIRETIME key` / `PEXPIRETIME key` | `-2` missing, `-1` no expiry |
+
+Expiry follows Redis semantics, and the test suite holds PepperX to them: one command script runs
+against PepperX and against a real Redis 7.4, and every reply must match.
+
+- `NX` sets only when the key has no expiry, `XX` only when it has one, `GT` only when the new time is
+  later, `LT` only when it is earlier. A key with no expiry counts as an infinite TTL, so `GT` never
+  sets it and `LT` always does. `NX` with any other option, and `GT` with `LT`, are errors with the
+  Redis messages.
+- A time at or before now (`EXPIRE key 0`, a negative `PEXPIRE`, a past `EXPIREAT`) expires the key at
+  once and returns `1`. `SET ... EXAT` with a past time replies `OK` and the key is gone.
+- `SET` without `KEEPTTL`, `GETSET`, and `MSET` replace the value and clear the TTL. `SET ... KEEPTTL`
+  and the `INCR` family keep it.
+- `EX`/`PX`/`SETEX` with zero or a negative amount fail with `ERR invalid expire time in '<command>'
+  command`, as in Redis.
+- An expired key is gone immediately for every command (`GET` is nil, `EXISTS` is 0, `DEL` returns 0,
+  `KEYS`/`SCAN`/`DBSIZE` skip it) and on every other protocol, even before the background sweeper
+  removes it.
+
+Expiry is stored on the object itself, so a TTL set over RESP is visible over REST
+(`x-pepperx-expires-utc`), S3 (`x-amz-meta-pepperx-expires-utc`), WebSockets, and MCP, and vice versa.
+A container's default TTL (`PUT /v1.0/containers/{container}/default-ttl`) applies to a `SET` without
+an expiry option, just as it does to a write on any other protocol.
+
+Times are evaluated against the PostgreSQL server's clock, which every node shares. `TTL` is computed
+on the node from that stored time, so a node whose clock is off reports a skewed remaining time but
+never changes when the key actually expires.
+
 ---
 
 ## What is not supported
-
-### Expiry
-
-`EXPIRE`, `PEXPIRE`, `EXPIREAT`, and `PEXPIREAT` return an error. `TTL` and `PTTL` answer `-1`
-(no expiry) for keys that exist.
-
-PepperX has no TTL concept: extents live until deleted. Silently accepting `EXPIRE` and never
-expiring the key would be worse than refusing — an application relying on expiry to bound growth
-would find out only when the volume filled. The `SET` options `EX`, `PX`, `EXAT`, `PXAT`, and
-`KEEPTTL` are rejected for the same reason.
 
 ### Data types
 
@@ -180,7 +208,9 @@ structures over immutable extents would mean rewriting the whole extent on every
 
 Pub/sub, transactions (`MULTI`/`EXEC`), Lua scripting, `WATCH`, blocking commands, replication,
 cluster mode, keyspace notifications, and persistence commands (`SAVE`, `BGSAVE`) are not
-implemented.
+implemented. For change notifications (including expirations), subscribe over the
+[WebSocket API](WEBSOCKETS_API.md#notifications) instead. `INFO` reports zero for the keyspace
+`keys`/`expires` counts; use `DBSIZE` for the key count.
 
 ---
 

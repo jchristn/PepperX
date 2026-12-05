@@ -142,3 +142,34 @@ export function formatList(items, locale = DEFAULT_LOCALE, type = 'conjunction')
   if (!items?.length) return '';
   return new Intl.ListFormat(normalizeLocale(locale), { style: 'long', type }).format(items.map(String));
 }
+
+/** Whole-unit sizes, largest first, used to express a TTL in the biggest unit that divides it evenly. */
+const TTL_UNITS = [
+  ['day', 86400],
+  ['hour', 3600],
+  ['minute', 60],
+  ['second', 1],
+];
+
+/**
+ * Format a TTL given in seconds, for example "1 hour" or "90 seconds". Returns null for a missing or
+ * non-numeric value so the caller can choose its own "none" wording.
+ */
+export function formatTtl(seconds, locale = DEFAULT_LOCALE) {
+  if (seconds === null || seconds === undefined || seconds === '') return null;
+  const value = Number(seconds);
+  if (!Number.isFinite(value) || value < 0) return null;
+  const whole = Math.round(value);
+  const [unit, size] = TTL_UNITS.find(([, unitSize]) => whole >= unitSize && whole % unitSize === 0) ?? ['second', 1];
+  return numberFormatter(normalizeLocale(locale), { style: 'unit', unit, unitDisplay: 'long' }).format(whole / size);
+}
+
+/**
+ * Classify an object's expiry: 'never' when it has none, 'expired' when it is already in the past
+ * (the server hides such objects, but a stale view can still hold one), otherwise 'active'.
+ */
+export function expiryStatus(expiresUtc, now = Date.now()) {
+  const date = toDate(expiresUtc);
+  if (!date) return 'never';
+  return date.getTime() <= now ? 'expired' : 'active';
+}

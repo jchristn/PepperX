@@ -47,6 +47,8 @@ Thumbs.db
 *.local.json
 .env
 .env.*
+# The compose defaults are documentation, not secrets: ship them.
+!docker/.env
 perf-baseline.json
 
 # Playwright QA output (dashboard/qa/*.mjs write screenshots and a report here)

@@ -9,6 +9,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Database;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
+    using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
@@ -32,6 +33,7 @@ namespace PepperX.Core.Services
         private readonly LocalLockRegistry _LocalLocks;
         private readonly ContainerCacheManager _Cache;
         private readonly LoggingModule? _Logging;
+        private readonly ObjectEventBus? _Events;
 
         #endregion
 
@@ -46,9 +48,11 @@ namespace PepperX.Core.Services
         /// <param name="localLocks">Local lock registry (used only in Local coordination mode).</param>
         /// <param name="cache">Per-container cache manager.</param>
         /// <param name="logging">Optional logging module.</param>
+        /// <param name="events">Optional event bus; when set, deletes publish <c>Deleted</c> events.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public ObjectDeleteService(IMetadataDatabaseDriver db, IExtentStorageDriver storage, PepperXSettings settings, LocalLockRegistry localLocks, ContainerCacheManager cache, LoggingModule? logging = null)
+        public ObjectDeleteService(IMetadataDatabaseDriver db, IExtentStorageDriver storage, PepperXSettings settings, LocalLockRegistry localLocks, ContainerCacheManager cache, LoggingModule? logging = null, ObjectEventBus? events = null)
         {
+            _Events = events;
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
@@ -81,7 +85,7 @@ namespace PepperX.Core.Services
                 Container? container = await _Db.Containers.ReadByNameAsync(containerName, token).ConfigureAwait(false);
                 if (container == null) throw new ContainerNotFoundException(containerName);
 
-                return await DeleteByContainerIdAsync(container.Id, key, token).ConfigureAwait(false);
+                return await DeleteCoreAsync(container.Id, container.Name, key, true, token).ConfigureAwait(false);
             }
             catch (Exception __ex)
             {
@@ -101,22 +105,33 @@ namespace PepperX.Core.Services
         /// <param name="containerId">Container identifier.</param>
         /// <param name="key">Object key.</param>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>True if an object was deleted; false if it did not exist.</returns>
-        public async Task<bool> DeleteByContainerIdAsync(string containerId, string key, CancellationToken token = default)
+        /// <returns>True if an object was deleted; false if it did not exist or had already expired.</returns>
+        public Task<bool> DeleteByContainerIdAsync(string containerId, string key, CancellationToken token = default)
         {
-            // Delete from cache first (D-goal): drop the entry before tombstoning so a same-node read cannot
-            // serve a soon-to-be-destroyed payload. Other nodes self-heal via the D1 coherence check.
-            _Cache.Get(containerId)?.Remove(key);
+            return DeleteCoreAsync(containerId, null, key, true, token);
+        }
+
+        /// <summary>
+        /// Reclaim an extent the expiry sweeper has already tombstoned, without waiting: if no read lease is
+        /// outstanding the file and row are destroyed now; otherwise the extent is left in the Deleting state
+        /// for the janitor, which drains and destroys it later. Safe to call concurrently from several nodes.
+        /// </summary>
+        /// <param name="extent">The tombstoned extent.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True if the extent was destroyed now; false if it was deferred to the janitor.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="extent"/> is null.</exception>
+        public async Task<bool> TryFinishTombstonedAsync(Extent extent, CancellationToken token = default)
+        {
+            if (extent == null) throw new ArgumentNullException(nameof(extent));
+            _Cache.Get(extent.ContainerId)?.Remove(extent.Key);
 
             if (_Cluster.DeleteCoordinationMode == DeleteCoordinationModeEnum.Local)
             {
-                string lockKey = LockKey(containerId, key);
-                _LocalLocks.EnterWrite(lockKey);
+                string lockKey = LockKey(extent.ContainerId, extent.Key);
+                if (!_LocalLocks.TryEnterWrite(lockKey)) return false;
                 try
                 {
-                    Extent? tomb = await _Db.Extents.MarkDeletingAsync(containerId, key, token).ConfigureAwait(false);
-                    if (tomb == null) return false;
-                    await DestroyAndPurgeAsync(tomb, token).ConfigureAwait(false);
+                    await DestroyAndPurgeAsync(extent, token).ConfigureAwait(false);
                     return true;
                 }
                 finally
@@ -125,12 +140,9 @@ namespace PepperX.Core.Services
                 }
             }
 
-            Extent? tombstoned = await _Db.Extents.MarkDeletingAsync(containerId, key, token).ConfigureAwait(false);
-            if (tombstoned == null) return false;
-
-            bool drained = await DrainAsync(tombstoned.Id, token).ConfigureAwait(false);
-            if (drained) await DestroyAndPurgeAsync(tombstoned, token).ConfigureAwait(false);
-            else _Logging?.Warn(_Header + "extent " + tombstoned.Id + " did not drain within the timeout; the janitor will finish it");
+            long active = await _Db.ReadLeases.CountActiveForExtentAsync(extent.Id, token).ConfigureAwait(false);
+            if (active > 0) return false;
+            await DestroyAndPurgeAsync(extent, token).ConfigureAwait(false);
             return true;
         }
 
@@ -181,18 +193,20 @@ namespace PepperX.Core.Services
 
                 // Clear the whole container cache up front; per-key deletes below also evict individually.
                 _Cache.Get(containerId)?.Clear();
+                string containerName = (await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false))?.Name ?? String.Empty;
 
                 int deleted = 0;
                 while (true)
                 {
                     token.ThrowIfCancellationRequested();
                     EnumerationQuery query = new EnumerationQuery { MaxResults = 100 };
-                    EnumerationResult<Extent> page = await _Db.Extents.EnumerateAsync(containerId, query, token).ConfigureAwait(false);
+                    // Include expired-but-unswept rows: they still hold storage and reference the container.
+                    EnumerationResult<Extent> page = await _Db.Extents.EnumerateAsync(containerId, query, true, token).ConfigureAwait(false);
                     if (page.Objects.Count == 0) break;
 
                     foreach (Extent extent in page.Objects)
                     {
-                        if (await DeleteByContainerIdAsync(containerId, extent.Key, token).ConfigureAwait(false)) deleted++;
+                        if (await DeleteCoreAsync(containerId, containerName, extent.Key, false, token).ConfigureAwait(false)) deleted++;
                     }
                 }
 
@@ -213,6 +227,49 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Private-Methods
+
+        private async Task<bool> DeleteCoreAsync(string containerId, string? containerName, string key, bool liveOnly, CancellationToken token)
+        {
+            bool deleted = await DeleteTombstoneAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
+            if (deleted && _Events != null && _Events.Enabled)
+            {
+                string name = containerName ?? (await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false))?.Name ?? String.Empty;
+                _Events.Publish(ObjectEventTypeEnum.Deleted, containerId, name, key, null, null, null);
+            }
+            return deleted;
+        }
+
+        private async Task<bool> DeleteTombstoneAsync(string containerId, string key, bool liveOnly, CancellationToken token)
+        {
+            // Delete from cache first (D-goal): drop the entry before tombstoning so a same-node read cannot
+            // serve a soon-to-be-destroyed payload. Other nodes self-heal via the D1 coherence check.
+            _Cache.Get(containerId)?.Remove(key);
+
+            if (_Cluster.DeleteCoordinationMode == DeleteCoordinationModeEnum.Local)
+            {
+                string lockKey = LockKey(containerId, key);
+                _LocalLocks.EnterWrite(lockKey);
+                try
+                {
+                    Extent? tomb = await _Db.Extents.MarkDeletingAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
+                    if (tomb == null) return false;
+                    await DestroyAndPurgeAsync(tomb, token).ConfigureAwait(false);
+                    return true;
+                }
+                finally
+                {
+                    _LocalLocks.ExitWrite(lockKey);
+                }
+            }
+
+            Extent? tombstoned = await _Db.Extents.MarkDeletingAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
+            if (tombstoned == null) return false;
+
+            bool drained = await DrainAsync(tombstoned.Id, token).ConfigureAwait(false);
+            if (drained) await DestroyAndPurgeAsync(tombstoned, token).ConfigureAwait(false);
+            else _Logging?.Warn(_Header + "extent " + tombstoned.Id + " did not drain within the timeout; the janitor will finish it");
+            return true;
+        }
 
         private async Task<bool> DrainAsync(string extentId, CancellationToken token)
         {

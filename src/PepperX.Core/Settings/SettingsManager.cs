@@ -111,6 +111,14 @@ namespace PepperX.Core.Settings
 
             string? otlpProtocol = Environment.GetEnvironmentVariable("PEPPERX_TELEMETRY_OTLP_PROTOCOL");
             if (!String.IsNullOrEmpty(otlpProtocol)) settings.Telemetry.OtlpProtocol = otlpProtocol;
+
+            string? sweeperEnabled = Environment.GetEnvironmentVariable("PEPPERX_EXPIRY_SWEEPER_ENABLED");
+            if (!String.IsNullOrEmpty(sweeperEnabled)) settings.Expiry.SweeperEnabled = IsTruthy(sweeperEnabled);
+            settings.Expiry.SweepIntervalSeconds = OverrideInt("PEPPERX_EXPIRY_SWEEP_INTERVAL_SECONDS", settings.Expiry.SweepIntervalSeconds);
+            settings.Expiry.SweepBatchSize = OverrideInt("PEPPERX_EXPIRY_SWEEP_BATCH_SIZE", settings.Expiry.SweepBatchSize);
+
+            string? notificationsEnabled = Environment.GetEnvironmentVariable("PEPPERX_NOTIFICATIONS_ENABLED");
+            if (!String.IsNullOrEmpty(notificationsEnabled)) settings.Notifications.Enabled = IsTruthy(notificationsEnabled);
         }
 
         #endregion
@@ -142,6 +150,11 @@ namespace PepperX.Core.Settings
         }
 
         private static int OverridePort(string variable, int current)
+        {
+            return OverrideInt(variable, current);
+        }
+
+        private static int OverrideInt(string variable, int current)
         {
             string? value = Environment.GetEnvironmentVariable(variable);
             if (String.IsNullOrEmpty(value)) return current;

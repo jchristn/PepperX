@@ -6,6 +6,7 @@ namespace PepperX.Server
     using PepperX.Core;
     using PepperX.Core.Caching;
     using PepperX.Core.Database;
+    using PepperX.Core.Events;
     using PepperX.Core.Helpers;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
@@ -50,6 +51,8 @@ namespace PepperX.Server
         private ContainerCacheManager? _Cache;
         private NodeHeartbeatService? _Heartbeat;
         private JanitorService? _Janitor;
+        private ExpirySweeperService? _Sweeper;
+        private ObjectEventBus? _Events;
         private RequestHistoryCaptureService? _Capture;
         private Webserver? _RestServer;
         private S3ProtocolHandler? _S3Handler;
@@ -92,9 +95,13 @@ namespace PepperX.Server
 
             _LocalLocks = new LocalLockRegistry();
             _Cache = new ContainerCacheManager(_Logging);
-            ObjectDeleteService deletes = new ObjectDeleteService(_Db, _Storage, _Settings, _LocalLocks, _Cache, _Logging);
+            _Events = new ObjectEventBus(_Settings.Notifications, _NodeId, _Db, _Logging);
+            await _Events.StartAsync(null, token).ConfigureAwait(false);
+
+            ObjectDeleteService deletes = new ObjectDeleteService(_Db, _Storage, _Settings, _LocalLocks, _Cache, _Logging, _Events);
             ObjectReadService reads = new ObjectReadService(_Db, _Storage, _Settings, _LocalLocks, _Cache, _NodeId, _Logging);
-            ObjectWriteService writes = new ObjectWriteService(_Db, _Storage, _Settings, reads, deletes, _Cache, _Logging);
+            ObjectWriteService writes = new ObjectWriteService(_Db, _Storage, _Settings, reads, deletes, _Cache, _Logging, _Events);
+            ObjectExpiryService expiry = new ObjectExpiryService(_Db, _Storage, _Events);
             ContainerService containers = new ContainerService(_Db, _Storage, deletes, _Cache);
             SearchService search = new SearchService(_Db);
             StatisticsService statistics = new StatisticsService(_Db, _Storage, _Settings);
@@ -107,9 +114,12 @@ namespace PepperX.Server
             _Janitor = new JanitorService(_Db, _Storage, deletes, _Settings, _Logging);
             _Janitor.Start();
 
+            _Sweeper = new ExpirySweeperService(_Db, deletes, _Settings, _Events, _Logging);
+            _Sweeper.Start();
+
             _Capture = new RequestHistoryCaptureService(_Db, _Settings.RequestHistory, _Logging);
 
-            if (_Settings.Rest.Enabled) StartRest(containers, writes, reads, deletes, search, statistics, rehydration, multipart);
+            if (_Settings.Rest.Enabled) StartRest(containers, writes, reads, deletes, expiry, search, statistics, rehydration, multipart);
 
             if (_Settings.S3.Enabled)
             {
@@ -120,21 +130,21 @@ namespace PepperX.Server
 
             if (_Settings.Resp.Enabled)
             {
-                _RespHandler = new RespProtocolHandler(containers, writes, reads, deletes, _Db, _Settings.Resp, _Logging);
+                _RespHandler = new RespProtocolHandler(containers, writes, reads, deletes, expiry, _Db, _Settings.Resp, _Logging);
                 _RespHandler.Start();
                 _Logging.Info(_Header + "RESP listener started on port " + _Settings.Resp.Port);
             }
 
             if (_Settings.Websocket.Enabled)
             {
-                _WsHandler = new WebsocketProtocolHandler(containers, writes, reads, deletes, search, statistics, _Settings.Websocket, _Logging);
+                _WsHandler = new WebsocketProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Events, _Settings.Websocket, _Settings.Notifications, _Logging);
                 _WsHandler.Start();
                 _Logging.Info(_Header + "WebSocket listener started on port " + _Settings.Websocket.Port);
             }
 
             if (_Settings.Mcp.Enabled)
             {
-                _McpHandler = new McpProtocolHandler(containers, writes, reads, deletes, search, statistics, _Settings.Mcp, _Logging);
+                _McpHandler = new McpProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Settings.Mcp, _Logging);
                 _McpHandler.Start();
                 _Logging.Info(_Header + "MCP listeners started on ports " + _Settings.Mcp.HttpPort + " (HTTP) and " + _Settings.Mcp.TcpPort + " (TCP)");
             }
@@ -179,8 +189,10 @@ namespace PepperX.Server
             _WsHandler?.Stop();
             _McpHandler?.Stop();
 
+            _Sweeper?.Dispose();
             _Janitor?.Dispose();
             _Heartbeat?.Dispose();
+            _Events?.Dispose();
             _Cache?.Dispose();
             _LocalLocks?.Dispose();
 
@@ -191,7 +203,7 @@ namespace PepperX.Server
 
         #region Private-Methods
 
-        private void StartRest(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, SearchService search, StatisticsService statistics, RehydrationService rehydration, MultipartUploadService multipart)
+        private void StartRest(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, SearchService search, StatisticsService statistics, RehydrationService rehydration, MultipartUploadService multipart)
         {
             WebserverSettings webserverSettings = new WebserverSettings(_Settings.Rest.Hostname, _Settings.Rest.Port, _Settings.Rest.Ssl);
 
@@ -234,7 +246,7 @@ namespace PepperX.Server
 
             new HealthRoutes(_StartUtc).Register(_RestServer);
             new ContainerRoutes(containers, multipart).Register(_RestServer);
-            new ObjectRoutes(writes, reads, deletes, search).Register(_RestServer);
+            new ObjectRoutes(writes, reads, deletes, expiry, search).Register(_RestServer);
             new SearchRoutes(search).Register(_RestServer);
             new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);
@@ -334,7 +346,12 @@ namespace PepperX.Server
             }
 
             context.Response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, HEAD");
-            context.Response.Headers.Add("Access-Control-Allow-Headers", "Content-Type, Authorization, Range, X-Api-Key, x-pepperx-labels, x-pepperx-tags, x-pepperx-object");
+            context.Response.Headers.Add("Access-Control-Allow-Headers", "Content-Type, Authorization, Range, X-Api-Key, x-pepperx-labels, x-pepperx-tags, x-pepperx-object, "
+                + Constants.TtlSecondsHeader + ", " + Constants.ExpiresUtcHeader + ", " + Constants.NoExpiryHeader);
+            // Without this, browser code cannot read the PepperX response headers (only the CORS-safelisted
+            // ones such as Content-Type are visible to fetch by default).
+            context.Response.Headers.Add("Access-Control-Expose-Headers", "Content-Range, Content-Length, ETag, x-pepperx-labels, x-pepperx-tags, x-pepperx-object, "
+                + Constants.ExtentIdHeader + ", " + Constants.Sha256Header + ", " + Constants.Md5Header + ", " + Constants.ObjectAvailableHeader + ", " + Constants.ExpiresUtcHeader);
         }
 
         private static bool IsOpenApiDocument(HttpContextBase context)

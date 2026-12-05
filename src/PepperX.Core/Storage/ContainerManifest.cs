@@ -55,6 +55,12 @@ namespace PepperX.Core.Storage
         public int? MultipartUploadExpiryDays { get; set; } = null;
 
         /// <summary>
+        /// Optional per-container default time-to-live in seconds, mirrored here so a full rebuild restores
+        /// it. Null when the container has no default.
+        /// </summary>
+        public long? DefaultTtlSeconds { get; set; } = null;
+
+        /// <summary>
         /// Per-container cache configuration, mirrored here so a full rebuild restores it. Never null.
         /// </summary>
         public ContainerCacheSettings Cache

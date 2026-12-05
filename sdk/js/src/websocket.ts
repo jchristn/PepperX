@@ -2,7 +2,8 @@
  * Typed WebSocket client for PepperX.
  *
  * Requests are correlated to responses by identifier, so many operations may be in flight on one
- * connection. Works with the browser `WebSocket` global, or with a Node implementation such as `ws`
+ * connection. The same connection also carries server-pushed change notifications for any
+ * subscriptions it holds. Works with the browser `WebSocket` global, or with a Node implementation such as `ws`
  * passed via options.
  */
 
@@ -10,13 +11,27 @@ import { PepperXError } from './errors.js';
 import type {
   ApiError,
   Container,
+  CreateContainerOptions,
   EnumerationQuery,
   EnumerationResult,
+  ObjectEvent,
+  ObjectEventFilter,
+  ObjectExpiryResult,
   ObjectMetadata,
+  ObjectNotification,
+  ObjectReadResult,
   ObjectWriteResult,
+  OverflowNotification,
   Statistics,
+  UpdateExpiryOptions,
   WriteObjectOptions,
 } from './types.js';
+
+/** Receives events pushed to this connection's subscriptions. */
+export type NotificationListener = (notification: ObjectNotification) => void;
+
+/** Receives overflow notices for this connection's subscriptions. */
+export type OverflowListener = (overflow: OverflowNotification) => void;
 
 /** Minimal WebSocket surface the client depends on. */
 export interface WebSocketLike {
@@ -35,6 +50,7 @@ export interface PepperXWebsocketClientOptions {
 
 interface ResponseEnvelope {
   RequestId?: string;
+  Type?: string;
   Success?: boolean;
   StatusCode?: number;
   Error?: { Error?: string; Message?: string } | null;
@@ -59,6 +75,29 @@ function encodeBase64(bytes: Uint8Array): string {
     return btoa(binary);
   }
   return Buffer.from(bytes).toString('base64');
+}
+
+function toOptionalDate(value: unknown): Date | null {
+  return typeof value === 'string' && value ? new Date(value) : null;
+}
+
+function toWireTime(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : value;
+}
+
+function toObjectEvent(data: Record<string, any>): ObjectEvent {
+  return {
+    eventId: data.EventId ?? '',
+    eventType: data.EventType,
+    containerId: data.ContainerId ?? '',
+    containerName: data.ContainerName ?? '',
+    key: data.Key ?? '',
+    extentId: data.ExtentId ?? null,
+    sizeBytes: data.SizeBytes ?? null,
+    expiresUtc: toOptionalDate(data.ExpiresUtc),
+    nodeId: data.NodeId ?? '',
+    timestampUtc: new Date(data.TimestampUtc ?? 0),
+  };
 }
 
 function toWireQuery(query: EnumerationQuery = {}): Record<string, unknown> {
@@ -88,6 +127,9 @@ export class PepperXWebsocketClient {
     string,
     { resolve: (value: ResponseEnvelope) => void; reject: (reason: unknown) => void; timer: ReturnType<typeof setTimeout> }
   >();
+
+  private readonly notificationListeners = new Set<NotificationListener>();
+  private readonly overflowListeners = new Set<OverflowListener>();
 
   private socket: WebSocketLike | null = null;
 
@@ -153,10 +195,18 @@ export class PepperXWebsocketClient {
     return response.Success === true;
   }
 
-  /** Create a container. */
-  async createContainer(name: string, tags?: Record<string, string>): Promise<Container> {
+  /**
+   * Create a container.
+   * @param options Optional settings, such as a default time-to-live for objects.
+   */
+  async createContainer(
+    name: string,
+    tags?: Record<string, string>,
+    options: CreateContainerOptions = {},
+  ): Promise<Container> {
     const body: Record<string, unknown> = { Name: name };
     if (tags) body.Tags = tags;
+    if (options.defaultTtlSeconds != null) body.DefaultTtlSeconds = options.defaultTtlSeconds;
     const data = this.require(await this.send('ContainerCreate', { body }));
     return {
       id: data.Id ?? '',
@@ -166,6 +216,7 @@ export class PepperXWebsocketClient {
       totalBytes: data.TotalBytes ?? 0,
       createdUtc: new Date(data.CreatedUtc ?? 0),
       lastUpdateUtc: new Date(data.LastUpdateUtc ?? 0),
+      defaultTtlSeconds: data.DefaultTtlSeconds ?? null,
     };
   }
 
@@ -189,6 +240,9 @@ export class PepperXWebsocketClient {
     if (options.labels?.length) body.Labels = options.labels;
     if (options.tags && Object.keys(options.tags).length > 0) body.Tags = options.tags;
     if (options.metadataObject !== undefined) body.Object = options.metadataObject;
+    if (options.ttlSeconds != null) body.TtlSeconds = options.ttlSeconds;
+    if (options.expiresUtc != null) body.ExpiresUtc = toWireTime(options.expiresUtc);
+    if (options.noExpiry) body.NoExpiry = true;
 
     const data = this.require(await this.send('ObjectWrite', { container, key, body }));
     return {
@@ -199,6 +253,7 @@ export class PepperXWebsocketClient {
       sha256: data.Sha256 ?? '',
       contentType: data.ContentType ?? null,
       replaced: data.Replaced ?? false,
+      expiresUtc: toOptionalDate(data.ExpiresUtc),
     };
   }
 
@@ -208,6 +263,25 @@ export class PepperXWebsocketClient {
     if (response.StatusCode === 404) return null;
     this.throwIfError(response);
     return response.DataBase64 ? decodeBase64(response.DataBase64) : new Uint8Array();
+  }
+
+  /**
+   * Read an object's payload together with its identifying details, including its expiry. Resolves
+   * null when the object does not exist.
+   */
+  async readObjectResult(container: string, key: string): Promise<ObjectReadResult | null> {
+    const response = await this.send('ObjectRead', { container, key });
+    if (response.StatusCode === 404) return null;
+    this.throwIfError(response);
+    const data = response.Result ?? {};
+    return {
+      data: response.DataBase64 ? decodeBase64(response.DataBase64) : new Uint8Array(),
+      contentType: data.ContentType ?? null,
+      extentId: data.ExtentId ?? null,
+      sha256: data.Sha256 ?? null,
+      hasMetadataObject: data.HasMetadataObject ?? false,
+      expiresUtc: toOptionalDate(data.ExpiresUtc),
+    };
   }
 
   /** Read an object's metadata, or resolve null when it does not exist. */
@@ -228,6 +302,35 @@ export class PepperXWebsocketClient {
       metadataObject: data.Object ?? null,
       hasMetadataObject: data.HasMetadataObject ?? false,
       createdUtc: new Date(data.CreatedUtc ?? 0),
+      expiresUtc: toOptionalDate(data.ExpiresUtc),
+    };
+  }
+
+  /**
+   * Set, change, or clear an object's expiry. Pass `ttlSeconds` or `expiresUtc` to set it, or
+   * neither to clear it. Resolves null when the object does not exist or has already expired.
+   *
+   * When a `condition` is not met the call still succeeds, with `applied` false.
+   */
+  async updateExpiry(
+    container: string,
+    key: string,
+    options: UpdateExpiryOptions = {},
+  ): Promise<ObjectExpiryResult | null> {
+    const body: Record<string, unknown> = { Condition: options.condition ?? 'Always' };
+    if (options.ttlSeconds != null) body.TtlSeconds = options.ttlSeconds;
+    if (options.expiresUtc != null) body.ExpiresUtc = toWireTime(options.expiresUtc);
+
+    const response = await this.send('ObjectUpdateExpiry', { container, key, body });
+    if (response.StatusCode === 404) return null;
+    const data = this.require(response);
+    return {
+      containerName: data.ContainerName ?? '',
+      key: data.Key ?? '',
+      extentId: data.ExtentId ?? '',
+      applied: data.Applied ?? false,
+      previousExpiresUtc: toOptionalDate(data.PreviousExpiresUtc),
+      expiresUtc: toOptionalDate(data.ExpiresUtc),
     };
   }
 
@@ -267,6 +370,7 @@ export class PepperXWebsocketClient {
         metadataObject: o.Object ?? null,
         hasMetadataObject: o.HasMetadataObject ?? false,
         createdUtc: new Date(o.CreatedUtc ?? 0),
+        expiresUtc: toOptionalDate(o.ExpiresUtc),
       })),
     };
   }
@@ -283,6 +387,63 @@ export class PepperXWebsocketClient {
       storageFreeBytes: data.StorageFreeBytes ?? 0,
       databaseSizeBytes: data.DatabaseSizeBytes ?? 0,
       nodes: [],
+    };
+  }
+
+  // -------------------------------------------------------------- notifications
+
+  /**
+   * Subscribe this connection to object change events. Matching events are delivered to the
+   * listeners registered with {@link onNotification}; the subscription ends when the connection
+   * closes. Delivery is at-most-once with no replay.
+   * @param filter Optional container, key prefix, and event type filter; omit to receive everything.
+   * @returns The subscription identifier.
+   * @throws {PepperXError} When notifications are disabled on the node, or the connection already
+   * holds the maximum number of subscriptions.
+   */
+  async subscribe(filter: ObjectEventFilter = {}): Promise<string> {
+    const body: Record<string, unknown> = {};
+    if (filter.containers?.length) body.Containers = filter.containers;
+    if (filter.keyPrefix != null) body.KeyPrefix = filter.keyPrefix;
+    if (filter.eventTypes?.length) body.EventTypes = filter.eventTypes;
+    const data = this.require(await this.send('Subscribe', { body }));
+    return data.SubscriptionId ?? '';
+  }
+
+  /**
+   * End a subscription, or every subscription on this connection when no identifier is given.
+   * @returns The number of subscriptions ended; 0 when the identifier was not found.
+   */
+  async unsubscribe(subscriptionId?: string): Promise<number> {
+    const body = subscriptionId ? { SubscriptionId: subscriptionId } : undefined;
+    const response = await this.send('Unsubscribe', { body });
+    if (response.StatusCode === 404) return 0;
+    const data = this.require(response);
+    return data.Unsubscribed ?? 0;
+  }
+
+  /**
+   * Register a listener for events pushed to this connection's subscriptions. Errors thrown by a
+   * listener are swallowed so they cannot disrupt the connection.
+   * @returns A function that removes the listener.
+   */
+  onNotification(listener: NotificationListener): () => void {
+    this.notificationListeners.add(listener);
+    return () => {
+      this.notificationListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Register a listener for overflow notices, sent when a subscriber fell behind and events were
+   * dropped. Resynchronize (for example by re-listing) when one arrives. Errors thrown by a listener
+   * are swallowed so they cannot disrupt the connection.
+   * @returns A function that removes the listener.
+   */
+  onOverflow(listener: OverflowListener): () => void {
+    this.overflowListeners.add(listener);
+    return () => {
+      this.overflowListeners.delete(listener);
     };
   }
 
@@ -312,10 +473,30 @@ export class PepperXWebsocketClient {
   }
 
   private onMessage(raw: string): void {
-    let envelope: ResponseEnvelope;
+    let envelope: ResponseEnvelope & Record<string, any>;
     try {
       envelope = JSON.parse(raw);
     } catch {
+      return;
+    }
+    if (!envelope || typeof envelope !== 'object') return;
+
+    // Server-pushed messages carry no request identifier and are never replies.
+    if (envelope.Type === 'Notification') {
+      if (!envelope.Event) return;
+      const notification: ObjectNotification = {
+        subscriptionId: envelope.SubscriptionId ?? '',
+        event: toObjectEvent(envelope.Event),
+      };
+      this.dispatch(this.notificationListeners, notification);
+      return;
+    }
+    if (envelope.Type === 'Overflow') {
+      const overflow: OverflowNotification = {
+        subscriptionId: envelope.SubscriptionId ?? '',
+        droppedEvents: envelope.DroppedEvents ?? 0,
+      };
+      this.dispatch(this.overflowListeners, overflow);
       return;
     }
 
@@ -328,6 +509,16 @@ export class PepperXWebsocketClient {
     clearTimeout(entry.timer);
     this.pending.delete(id);
     entry.resolve(envelope);
+  }
+
+  private dispatch<T>(listeners: Set<(value: T) => void>, value: T): void {
+    for (const listener of [...listeners]) {
+      try {
+        listener(value);
+      } catch {
+        // A failing listener must not disrupt response correlation or other listeners.
+      }
+    }
   }
 
   private failAll(error: unknown): void {

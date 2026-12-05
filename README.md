@@ -7,7 +7,7 @@
   **A protocol-agnostic storage backend: durable, recoverable key-value storage with extensive, searchable metadata, reachable over REST, S3, Redis RESP, WebSockets, and MCP from one namespace.**
 
   [![Status](https://img.shields.io/badge/status-alpha-orange)](#status)
-  [![Version](https://img.shields.io/badge/version-0.1.1-blue)](CHANGELOG.md)
+  [![Version](https://img.shields.io/badge/version-0.1.3-blue)](CHANGELOG.md)
   [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE.md)
   [![.NET](https://img.shields.io/badge/.NET-8.0%20%7C%2010.0-512BD4)](https://dotnet.microsoft.com/)
 
@@ -17,7 +17,7 @@
 
 ## Status
 
-**Alpha, v0.1.1.** Everything documented here works and is covered by tests — 222 backend tests
+**Alpha, v0.1.3.** Everything documented here works and is covered by tests — 254 backend tests
 across three runners (console, xUnit, NUnit), on .NET 8 and .NET 10 — but it has not been run in
 production. Interfaces and the on-disk extent format may change before 1.0. Pin your versions.
 
@@ -107,6 +107,8 @@ the layer above owns access control and business logic.
 | **Rehydration** | `POST /v1.0/admin/rehydrate` verifies, repairs, or fully rebuilds the metadata database from raw storage. |
 | **Safe deletes** | Deletes tombstone, drain in-flight read leases cluster-wide, then destroy. A read that has begun always completes. |
 | **Per-container caching** | An optional in-memory read/write-through cache per container (FIFO or LRU, size- and memory-bounded), on by default. Hits are served from memory and stay coherent across nodes via the active-extent check. |
+| **Object expiry** | An optional absolute expiry per object, set on write or changed later over any protocol (REST, S3 user metadata, Redis `EXPIRE`/`SET EX`, WebSockets, MCP), with an optional per-container default TTL. Expired objects are invisible at once; a background sweeper reclaims them. |
+| **Change notifications** | WebSocket clients subscribe to writes, metadata updates, deletes, expiry changes, and expirations, filtered by container, key prefix, and event type, from every node in the cluster. |
 | **Checksums** | SHA-256 on every payload, returned on every read, optionally verified on read. |
 | **Observability** | Every request captured with timing, headers, and bodies, plus time-bucketed traffic summaries. |
 | **Admin dashboard** | React console in six languages (English, Spanish, French, German, Chinese, Japanese), with light and dark themes. |
@@ -127,8 +129,9 @@ cd PepperX/docker
 docker compose up -d
 ```
 
-That brings up PostgreSQL, **two** PepperX nodes, and the dashboard — two nodes because a single-node
-stack hides the mistakes that only appear in a cluster.
+That brings up PostgreSQL, **two** PepperX nodes, the dashboard, and an OpenTelemetry stack (collector,
+Prometheus, Tempo, Loki, Grafana). Two nodes are the default because a single-node stack hides the
+mistakes that only appear in a cluster.
 
 | | |
 |---|---|
@@ -138,6 +141,40 @@ stack hides the mistakes that only appear in a cluster.
 
 Want sample data to look at? `./factory/reset.sh` (or `reset.bat`) rebuilds the stack from scratch and
 seeds containers, objects, and traffic.
+
+### Deployment shapes
+
+Every published port, the image version, the OTLP endpoint, and which services start come from
+[`docker/.env`](docker/.env). Its defaults reproduce the stack above exactly; change them there or
+override any of them in the shell. Which services start is set by `COMPOSE_PROFILES`:
+
+| `COMPOSE_PROFILES` | What runs |
+|---|---|
+| `cluster,telemetry` (default) | Two nodes, dashboard, bundled telemetry |
+| `telemetry` | One node, dashboard, bundled telemetry |
+| *(empty)* | One node and dashboard; telemetry goes to the collector at `PEPPERX_OTLP_ENDPOINT`, or nowhere with `PEPPERX_TELEMETRY_ENABLED=false` |
+
+**A single node is a supported configuration**, not a demo mode. Everything works the same: every
+protocol, expiry and the sweeper, notifications, rehydration. What you give up is what a second node
+buys:
+
+- **No failover.** When the node restarts or dies, every protocol is down until it is back.
+  Writes in flight fail; nothing acknowledged is lost, because the extent files and PostgreSQL are
+  the record.
+- **No rolling upgrades.** Upgrading means a short outage rather than draining one node at a time.
+- **One process carries all the load**: every connection, the cache, the expiry sweeper, and the
+  janitor. Scale up rather than out.
+- **Cluster bugs stay hidden.** Shared-storage mistakes (two nodes mounting different volumes) only
+  show up with two nodes; add one in a test environment before you rely on scaling out later.
+
+PostgreSQL remains a separate dependency either way: a single node does not make PepperX embedded.
+
+**Running beside another stack.** To fit PepperX into a host that already uses some of these ports
+or already runs an OpenTelemetry collector, set the `PEPPERX_*_PORT` variables in `.env` to free
+ports, drop `telemetry` from `COMPOSE_PROFILES`, and point `PEPPERX_OTLP_ENDPOINT` at the existing
+collector (`http://host.docker.internal:4317` for one published on the host). See
+[`docker/README.md`](docker/README.md#running-beside-another-stack) for the full list and for joining
+another compose project's network instead.
 
 ### Store and find something
 
@@ -184,10 +221,10 @@ and MCP, use the standard client for that protocol; there is nothing PepperX-spe
 `docker/compose.yaml` pulls published images. To build and push your own:
 
 ```bat
-build-all.bat v0.1.0
+build-all.bat v0.1.3
 ```
 
-On macOS or Linux, use `./build-all.sh v0.1.0` (and `build-server.sh` / `build-dashboard.sh`).
+On macOS or Linux, use `./build-all.sh v0.1.3` (and `build-server.sh` / `build-dashboard.sh`).
 
 This produces multi-architecture images — `linux/amd64` and `linux/arm64/v8` — for
 `jchristn77/pepperx-server` and `jchristn77/pepperx-dashboard`, tagged with the version and `latest`.
@@ -264,7 +301,10 @@ dotnet test src/Test.Nunit                # NUnit
 
 All three execute the same [Touchstone](https://www.nuget.org/packages/Touchstone) descriptors, so a
 test written once runs everywhere. Database-dependent suites skip rather than fail when PostgreSQL is
-unreachable.
+unreachable. The test compose file also starts a real Redis on port 6391: the RESP expiry suite runs
+one command script against both PepperX and Redis and requires identical replies (it skips that half
+when Redis is not running). The console runner takes `--suite <id>` (repeatable) to run a subset, for
+example `--suite ObjectExpiry --suite RespRedisParity`.
 
 `Test.Performance` runs a workload gauntlet reporting throughput and latency percentiles — it found
 three real bugs during development that no functional test caught.

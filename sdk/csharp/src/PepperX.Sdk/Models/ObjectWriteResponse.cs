@@ -30,6 +30,9 @@ namespace PepperX.Sdk.Models
         /// <summary>Whether the write replaced an existing object.</summary>
         public bool Replaced { get; set; } = false;
 
+        /// <summary>UTC expiry, or null when the object never expires.</summary>
+        public DateTime? ExpiresUtc { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

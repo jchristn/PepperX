@@ -30,6 +30,7 @@ export default function useFormatters() {
       bytes: (value) => format.formatBytes(value, locale),
       percent: (value, digits) => format.formatPercent(value, locale, digits),
       list: (items, type) => format.formatList(items, locale, type),
+      ttl: (seconds) => format.formatTtl(seconds, locale),
     }),
     [locale],
   );

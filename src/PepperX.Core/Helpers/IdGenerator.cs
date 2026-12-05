@@ -79,6 +79,25 @@ namespace PepperX.Core.Helpers
             return _Generator.GenerateKSortable(Constants.MultipartPartIdPrefix, Constants.IdLength);
         }
 
+
+        /// <summary>
+        /// Generate an object event identifier (prefix <c>evt_</c>).
+        /// </summary>
+        /// <returns>Event identifier.</returns>
+        public static string GenerateEventId()
+        {
+            return _Generator.GenerateKSortable(Constants.EventIdPrefix, Constants.IdLength);
+        }
+
+        /// <summary>
+        /// Generate an event subscription identifier (prefix <c>sub_</c>).
+        /// </summary>
+        /// <returns>Subscription identifier.</returns>
+        public static string GenerateSubscriptionId()
+        {
+            return _Generator.GenerateKSortable(Constants.SubscriptionIdPrefix, Constants.IdLength);
+        }
+
         #endregion
     }
 }

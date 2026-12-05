@@ -4,11 +4,12 @@
 
 # PepperX
 
-> **Alpha — v0.1.0.** Interfaces and on-disk formats may change between releases.
+> **Alpha — v0.1.3.** Interfaces and on-disk formats may change between releases.
 
 A high-performance, horizontally scalable key-value store with rich metadata and immutable,
 self-describing storage — reachable over five protocols at once: **REST**, **S3**, **Redis RESP**,
-**WebSockets**, and **MCP**.
+**WebSockets**, and **MCP**. Objects can carry an expiry (TTL) on every protocol, and WebSocket
+clients can subscribe to change notifications across the cluster.
 
 ⚠️ **PepperX is unauthenticated by design.** It is backend infrastructure meant to run inside a
 trusted network behind a service that performs its own access control. Do not publish these ports to
@@ -26,7 +27,7 @@ the internet.
 | `jchristn77/pepperx-server` | Server node |
 | `jchristn77/pepperx-dashboard` | React admin dashboard (static, served by nginx) |
 
-Tags: `v0.1.0` for a pinned version, `latest` for the newest build. Pin the version in anything you
+Tags: `v0.1.3` for a pinned version, `latest` for the newest build. Pin the version in anything you
 depend on — this is alpha software and `latest` will move under you.
 
 Both images are multi-architecture: `linux/amd64` and `linux/arm64/v8`, so they run on Intel/AMD
@@ -57,7 +58,7 @@ services:
       retries: 20
 
   pepperx:
-    image: jchristn77/pepperx-server:v0.1.0
+    image: jchristn77/pepperx-server:v0.1.3
     depends_on:
       postgres: { condition: service_healthy }
     ports:
@@ -72,7 +73,7 @@ services:
       - extent-data:/app/data/extents
 
   dashboard:
-    image: jchristn77/pepperx-dashboard:v0.1.0
+    image: jchristn77/pepperx-dashboard:v0.1.3
     environment:
       # Pre-filled on the connect screen. Resolved by the browser, not the container.
       PEPPERX_SERVER_URL: http://localhost:8000
@@ -162,6 +163,20 @@ same extent storage** — nodes are interchangeable and any node may be asked to
 | 6379 | Redis RESP |
 
 All are configurable in `pepperx.json`; these are the defaults.
+
+---
+
+## Single node, or beside another stack
+
+One node is a fully supported deployment: it has no redundancy, but nothing else changes, and adding a
+node later needs no migration. The repository's
+[`docker/compose.yaml`](https://github.com/jchristn/PepperX/blob/main/docker/compose.yaml) reads its
+published ports, image version, and OTLP endpoint from
+[`docker/.env`](https://github.com/jchristn/PepperX/blob/main/docker/.env), and puts the second node
+and the bundled observability stack behind the `cluster` and `telemetry` profiles. Set
+`COMPOSE_PROFILES=` for a single node and point `PEPPERX_OTLP_ENDPOINT` at a collector you already run
+(for example `http://host.docker.internal:4317`). See
+[Running beside another stack](https://github.com/jchristn/PepperX/blob/main/docker/README.md#running-beside-another-stack).
 
 ---
 

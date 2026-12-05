@@ -86,5 +86,19 @@
     "ExcludeBodyPaths": [
       "/v1.0/containers/*/object*"
     ]
+  },
+  "Expiry": {
+    "SweeperEnabled": true,
+    "SweepIntervalSeconds": 10,
+    "SweepBatchSize": 500,
+    "MaxBatchesPerPass": 20
+  },
+  "Notifications": {
+    "Enabled": true,
+    "ClusterFanout": true,
+    "Channel": "pepperx_object_events",
+    "SubscriberQueueSize": 1000,
+    "MaxSubscriptionsPerConnection": 32,
+    "PublishQueueSize": 10000
   }
 }

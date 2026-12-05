@@ -16,7 +16,7 @@ namespace PepperX.Core
         /// <summary>
         /// Product version.
         /// </summary>
-        public const string ProductVersion = "0.1.1";
+        public const string ProductVersion = "0.1.3";
 
         #endregion
 
@@ -56,6 +56,16 @@ namespace PepperX.Core
         /// Identifier prefix for S3 multipart upload parts.
         /// </summary>
         public const string MultipartPartIdPrefix = "mpp_";
+
+        /// <summary>
+        /// Object event identifier prefix.
+        /// </summary>
+        public const string EventIdPrefix = "evt_";
+
+        /// <summary>
+        /// Event subscription identifier prefix.
+        /// </summary>
+        public const string SubscriptionIdPrefix = "sub_";
 
         /// <summary>
         /// Total length, including prefix, of generated identifiers.
@@ -114,6 +124,41 @@ namespace PepperX.Core
         /// Response header carrying the payload MD5 (hex). Absent for objects written before MD5 was recorded.
         /// </summary>
         public const string Md5Header = "x-pepperx-md5";
+
+        /// <summary>
+        /// Write request header carrying a time-to-live in whole seconds (greater than zero).
+        /// </summary>
+        public const string TtlSecondsHeader = "x-pepperx-ttl-seconds";
+
+        /// <summary>
+        /// Write request header carrying an absolute ISO 8601 UTC expiry; also the response header on reads
+        /// and heads of an object that has an expiry.
+        /// </summary>
+        public const string ExpiresUtcHeader = "x-pepperx-expires-utc";
+
+        /// <summary>
+        /// Write request header that, when <c>true</c>, makes the object never expire even if its container has
+        /// a default time-to-live.
+        /// </summary>
+        public const string NoExpiryHeader = "x-pepperx-no-expiry";
+
+        /// <summary>
+        /// S3 user-metadata name (sent as <c>x-amz-meta-pepperx-ttl-seconds</c>) carrying a time-to-live in
+        /// whole seconds on PutObject and CreateMultipartUpload.
+        /// </summary>
+        public const string S3TtlSecondsMetadata = "x-amz-meta-pepperx-ttl-seconds";
+
+        /// <summary>
+        /// S3 user-metadata name (sent as <c>x-amz-meta-pepperx-expires-utc</c>) carrying an absolute ISO 8601
+        /// UTC expiry on writes; also returned on GetObject and HeadObject when the object has an expiry.
+        /// </summary>
+        public const string S3ExpiresUtcMetadata = "x-amz-meta-pepperx-expires-utc";
+
+        /// <summary>
+        /// S3 user-metadata name (sent as <c>x-amz-meta-pepperx-no-expiry</c>) that, when <c>true</c>, makes
+        /// the object never expire regardless of its bucket's default time-to-live.
+        /// </summary>
+        public const string S3NoExpiryMetadata = "x-amz-meta-pepperx-no-expiry";
 
         #endregion
 

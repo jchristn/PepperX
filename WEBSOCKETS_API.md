@@ -13,6 +13,8 @@ Default port: **8002**. Endpoint: `ws://localhost:8002/`.
 - [Envelopes](#envelopes)
 - [Correlation and concurrency](#correlation-and-concurrency)
 - [Operations](#operations)
+- [Object expiry](#object-expiry)
+- [Notifications](#notifications)
 - [Binary payloads](#binary-payloads)
 - [Examples](#examples)
 - [Errors](#errors)
@@ -54,6 +56,7 @@ envelopes.
 
 ```json
 {
+  "Type": "Response",
   "RequestId": "req-1",
   "Success": true,
   "StatusCode": 200,
@@ -65,6 +68,7 @@ envelopes.
 
 | Field | Type | Notes |
 |---|---|---|
+| `Type` | string | Always `Response` for a reply. Messages the server pushes on its own carry `Notification` or `Overflow` instead; see [notifications](#notifications) |
 | `RequestId` | string | The value from the request |
 | `Success` | bool | Whether the operation succeeded |
 | `StatusCode` | int | The HTTP status the equivalent REST call would return |
@@ -114,6 +118,9 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `SearchEnumerate` | | | enumeration query | `POST /v1.0/objects/enumerate` |
 | `AdminStats` | | | | `GET /v1.0/admin/stats` |
 | `AdminNodes` | | | | `GET /v1.0/admin/nodes` |
+| `ObjectUpdateExpiry` | yes | yes | `{ ExpiresUtc, TtlSeconds, Condition }` | `PUT .../object/expiry` |
+| `Subscribe` | | | event filter | (WebSocket only) |
+| `Unsubscribe` | | | `{ SubscriptionId }` | (WebSocket only) |
 
 The enumeration query body is identical to REST — see
 [search and enumeration](REST_API.md#search-and-enumeration).
@@ -128,6 +135,126 @@ The enumeration query body is identical to REST — see
 | `Tags` | object | String-to-string map |
 | `Object` | any | Freeform JSON metadata |
 | `NoOverwrite` | bool | Fail rather than replace an existing key |
+| `TtlSeconds` | long | Expire this many seconds after the write (greater than zero) |
+| `ExpiresUtc` | string | Expire at this ISO 8601 time (must be in the future) |
+| `NoExpiry` | bool | Never expire, even if the container has a default TTL |
+
+At most one of `TtlSeconds`, `ExpiresUtc`, and `NoExpiry`; with none, the container's default TTL
+applies.
+
+---
+
+## Object expiry
+
+Expiry works as on [REST](REST_API.md#expiry): set it on `ObjectWrite`, read it as `ExpiresUtc` on
+`ObjectRead`, `ObjectReadMetadata`, and enumeration results, and change it with `ObjectUpdateExpiry`:
+
+```json
+{ "RequestId": "e1", "Operation": "ObjectUpdateExpiry", "Container": "sessions", "Key": "user-42",
+  "Body": { "TtlSeconds": 600, "Condition": "IfGreater" } }
+```
+
+`TtlSeconds` or `ExpiresUtc` sets it (zero, negative, or past expires the object now); an empty body
+clears it. `Condition` is `Always`, `IfNoExpiry`, `IfHasExpiry`, `IfGreater`, or `IfLess`, matching
+Redis `EXPIRE` `NX`/`XX`/`GT`/`LT`. The result is `{ ContainerName, Key, ExtentId, Applied,
+PreviousExpiresUtc, ExpiresUtc }`; `StatusCode` is `404` when the object is missing or has already
+expired. Expired objects are invisible to every operation at once, before the sweeper removes them.
+
+---
+
+## Notifications
+
+A connection can subscribe to changes to objects and have them pushed as they happen, from every node
+in the cluster.
+
+### Subscribing
+
+```json
+{ "RequestId": "s1", "Operation": "Subscribe",
+  "Body": { "Containers": ["sessions"], "KeyPrefix": "user-", "EventTypes": ["Written", "Deleted", "Expired"] } }
+```
+
+| Filter field | Type | Notes |
+|---|---|---|
+| `Containers` | array | Container names to watch. Omit for all containers |
+| `KeyPrefix` | string | Only keys starting with this. Omit for all keys |
+| `EventTypes` | array | Any of `Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`. Omit for all |
+
+The reply (`StatusCode` `201`) carries the subscription:
+
+```json
+{ "Type": "Response", "RequestId": "s1", "Success": true, "StatusCode": 201,
+  "Result": { "SubscriptionId": "sub_mxap...", "Filter": { "Containers": ["sessions"], "KeyPrefix": "user-",
+              "EventTypes": ["Written", "Deleted", "Expired"] }, "ClusterWide": true } }
+```
+
+A connection may hold several subscriptions (32 by default, `Notifications.MaxSubscriptionsPerConnection`),
+each with its own filter. `Subscribe` fails with `400` when the node has notifications disabled. The
+reply always arrives before the first notification for that subscription.
+
+### Notification messages
+
+Matching events arrive as messages with `Type` `Notification` and no `RequestId`:
+
+```json
+{
+  "Type": "Notification",
+  "SubscriptionId": "sub_mxap...",
+  "Event": {
+    "EventId": "evt_mxap...",
+    "EventType": "Written",
+    "ContainerId": "ctr_...",
+    "ContainerName": "sessions",
+    "Key": "user-42",
+    "ExtentId": "ext_...",
+    "SizeBytes": 812,
+    "ExpiresUtc": "2026-12-05T18:44:16.800Z",
+    "NodeId": "nod_...",
+    "TimestampUtc": "2026-12-05T17:44:16.802Z"
+  }
+}
+```
+
+| `EventType` | Raised when |
+|---|---|
+| `Written` | An object is created or replaced, on any protocol (including multipart completion) |
+| `MetadataUpdated` | Labels, tags, or the metadata object change |
+| `Deleted` | An object is deleted (including by container deletion and Redis `FLUSHDB`) |
+| `ExpiryChanged` | An expiry is set, changed, or cleared after the write (`ExpiresUtc` is the new value, absent when cleared). Not raised when a condition was not met |
+| `Expired` | The sweeper removed an expired object. The object became invisible at its expiry time; this event reports its removal, normally within one sweep interval |
+
+`NodeId` is the node that made the change. `ExtentId`, `SizeBytes`, and `ExpiresUtc` are present
+when they apply.
+
+### Delivery guarantees
+
+- **At most once, no replay.** Events are not persisted. A connection only sees events that happen
+  while it is subscribed, and nothing is redelivered after a reconnect. Treat notifications as a
+  signal to look, not as a log; on (re)connect, list what you care about and then rely on events.
+- **Ordering** is preserved per subscription for events from one node. Events from different nodes
+  may interleave in either order.
+- **Bounded queue.** Each subscription buffers up to `Notifications.SubscriberQueueSize` (1000)
+  events. A client that reads too slowly loses events beyond that rather than growing server memory,
+  and is told so:
+
+  ```json
+  { "Type": "Overflow", "SubscriptionId": "sub_mxap...", "DroppedEvents": 37 }
+  ```
+
+  After an `Overflow`, resynchronize (re-list) before trusting your view again.
+- **Cluster-wide.** Nodes share events through PostgreSQL `LISTEN`/`NOTIFY`, so a subscriber on any
+  node sees changes made on every node (`ClusterWide` in the reply). If a node loses its database
+  listener connection it reconnects automatically; events published elsewhere while it was
+  disconnected are not delivered to its subscribers.
+
+### Unsubscribing
+
+```json
+{ "RequestId": "u1", "Operation": "Unsubscribe", "Body": { "SubscriptionId": "sub_mxap..." } }
+```
+
+Returns `{ "Unsubscribed": 1 }`, or `404` for an unknown id. Without a `SubscriptionId` it ends every
+subscription on the connection. Closing the connection ends them all as well.
 
 ---
 

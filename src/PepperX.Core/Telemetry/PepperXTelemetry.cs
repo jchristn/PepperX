@@ -49,6 +49,8 @@ namespace PepperX.Core.Telemetry
         private const string TagTransport = "pepperx.transport";  // mcp: "http" | "tcp"
         private const string TagStep = "pepperx.step";            // janitor step name
         private const string TagScope = "pepperx.scope";          // search: "container" | "all"
+        private const string TagOutcome = "pepperx.outcome";      // expiry change: "applied" | "not_applied" | "not_found"
+        private const string TagReason = "pepperx.reason";        // event drop reason
 
         private const string StatusOk = "ok";
         private const string StatusError = "error";
@@ -160,6 +162,28 @@ namespace PepperX.Core.Telemetry
             "pepperx.request_history.captured", "{record}", "Request-history records captured.");
         private static readonly Counter<long> _RequestHistoryDropped = Meter.CreateCounter<long>(
             "pepperx.request_history.dropped", "{record}", "Request-history records dropped (capacity or error).");
+
+        // Object expiry.
+        private static readonly Counter<long> _ExpiredOnRead = Meter.CreateCounter<long>(
+            "pepperx.expiry.expired_on_read", "{object}", "Reads, heads, and existence checks that found an expired object not yet swept (and reported it absent).");
+        private static readonly Counter<long> _ExpirySwept = Meter.CreateCounter<long>(
+            "pepperx.expiry.swept", "{object}", "Expired objects reclaimed by the expiry sweeper.");
+        private static readonly Histogram<double> _ExpirySweepDuration = Meter.CreateHistogram<double>(
+            "pepperx.expiry.sweep.duration", "s", "Duration of an expiry sweeper pass.");
+        private static readonly Counter<long> _ExpirySweepRuns = Meter.CreateCounter<long>(
+            "pepperx.expiry.sweep.runs", "{run}", "Total expiry sweeper passes.");
+        private static readonly Counter<long> _ExpiryChanges = Meter.CreateCounter<long>(
+            "pepperx.expiry.changes", "{change}", "Expiry set, change, and clear requests, by outcome.");
+
+        // Object change notifications.
+        private static readonly Counter<long> _EventsPublished = Meter.CreateCounter<long>(
+            "pepperx.events.published", "{event}", "Object events published by this node, by type.");
+        private static readonly Counter<long> _EventsDelivered = Meter.CreateCounter<long>(
+            "pepperx.events.delivered", "{event}", "Object events delivered to subscribers on this node.");
+        private static readonly Counter<long> _EventsDropped = Meter.CreateCounter<long>(
+            "pepperx.events.dropped", "{event}", "Object events dropped, by reason (publish_queue_full, publish_failed, subscriber_overflow).");
+        private static readonly UpDownCounter<long> _EventSubscriptions = Meter.CreateUpDownCounter<long>(
+            "pepperx.events.subscriptions", "{subscription}", "Active event subscriptions on this node.");
 
         private static Func<StorageCapacitySnapshot?>? _CapacityProvider;
 
@@ -455,6 +479,51 @@ namespace PepperX.Core.Telemetry
             TagList tags = new TagList { { TagOperation, mode }, { TagStatus, Status(ok) } };
             _RehydrationDuration.Record(seconds, tags);
             _RehydrationRuns.Add(1, tags);
+        }
+
+        /// <summary>Count a read-path lookup that found an expired, not-yet-swept object.</summary>
+        public static void ExpiredOnRead()
+        {
+            _ExpiredOnRead.Add(1);
+        }
+
+        /// <summary>Record a completed expiry sweeper pass and the number of objects it reclaimed.</summary>
+        public static void RecordExpirySweep(double seconds, long swept, bool ok)
+        {
+            TagList tags = new TagList { { TagStatus, Status(ok) } };
+            _ExpirySweepDuration.Record(seconds, tags);
+            _ExpirySweepRuns.Add(1, tags);
+            if (swept > 0) _ExpirySwept.Add(swept);
+        }
+
+        /// <summary>Count an expiry change request by outcome (applied, not_applied, not_found).</summary>
+        public static void RecordExpiryChange(string outcome)
+        {
+            _ExpiryChanges.Add(1, new TagList { { TagOutcome, outcome } });
+        }
+
+        /// <summary>Count an object event published by this node.</summary>
+        public static void EventPublished(string eventType)
+        {
+            _EventsPublished.Add(1, new TagList { { TagOperation, eventType } });
+        }
+
+        /// <summary>Count an object event delivered to a subscriber on this node.</summary>
+        public static void EventDelivered()
+        {
+            _EventsDelivered.Add(1);
+        }
+
+        /// <summary>Count an object event dropped for a reason.</summary>
+        public static void EventDropped(string reason)
+        {
+            _EventsDropped.Add(1, new TagList { { TagReason, reason } });
+        }
+
+        /// <summary>Track an event subscription opening (+1) or closing (-1).</summary>
+        public static void EventSubscriptionChanged(long delta)
+        {
+            _EventSubscriptions.Add(delta);
         }
 
         /// <summary>Count a captured request-history record.</summary>

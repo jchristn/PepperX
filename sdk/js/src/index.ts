@@ -18,19 +18,33 @@ export { PepperXClient } from './client.js';
 export type { ObjectPayload, PepperXClientOptions } from './client.js';
 export { PepperXError } from './errors.js';
 export { PepperXWebsocketClient } from './websocket.js';
-export type { PepperXWebsocketClientOptions, WebSocketLike } from './websocket.js';
+export type {
+  NotificationListener,
+  OverflowListener,
+  PepperXWebsocketClientOptions,
+  WebSocketLike,
+} from './websocket.js';
 export type {
   ApiError,
   Container,
   ContainerStatistics,
+  CreateContainerOptions,
   EnumerationOrder,
   EnumerationQuery,
   EnumerationResult,
+  ExpiryCondition,
   Node,
+  ObjectEvent,
+  ObjectEventFilter,
+  ObjectEventType,
+  ObjectExpiryResult,
   ObjectMetadata,
+  ObjectNotification,
   ObjectReadResult,
   ObjectWriteResult,
+  OverflowNotification,
   Statistics,
+  UpdateExpiryOptions,
   UpdateMetadataOptions,
   WriteObjectOptions,
 } from './types.js';

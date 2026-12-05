@@ -14,6 +14,7 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core;
     using PepperX.Core.Database;
     using PepperX.Core.Enumeration;
+    using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
@@ -36,6 +37,7 @@ namespace PepperX.Server.Api.Resp
         private readonly ObjectWriteService _Writes;
         private readonly ObjectReadService _Reads;
         private readonly ObjectDeleteService _Deletes;
+        private readonly ObjectExpiryService _Expiry;
         private readonly IMetadataDatabaseDriver _Db;
         private readonly RespSettings _Settings;
         private readonly LoggingModule? _Logging;
@@ -60,12 +62,14 @@ namespace PepperX.Server.Api.Resp
         /// <param name="writes">Write service.</param>
         /// <param name="reads">Read service.</param>
         /// <param name="deletes">Delete service.</param>
+        /// <param name="expiry">Expiry service.</param>
         /// <param name="db">Metadata database driver.</param>
         /// <param name="settings">RESP settings.</param>
         /// <param name="logging">Optional logging module.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public RespProtocolHandler(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, IMetadataDatabaseDriver db, RespSettings settings, LoggingModule? logging)
+        public RespProtocolHandler(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, IMetadataDatabaseDriver db, RespSettings settings, LoggingModule? logging)
         {
+            _Expiry = expiry ?? throw new ArgumentNullException(nameof(expiry));
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
             _Writes = writes ?? throw new ArgumentNullException(nameof(writes));
             _Reads = reads ?? throw new ArgumentNullException(nameof(reads));
@@ -218,6 +222,9 @@ namespace PepperX.Server.Api.Resp
                 case "GET": return await GetAsync(state, args, ct).ConfigureAwait(false);
                 case "SET": return await SetAsync(state, args, ct).ConfigureAwait(false);
                 case "SETNX": return await SetNxAsync(state, args, ct).ConfigureAwait(false);
+                case "SETEX": return await SetExAsync(state, args, 1000, "setex", ct).ConfigureAwait(false);
+                case "PSETEX": return await SetExAsync(state, args, 1, "psetex", ct).ConfigureAwait(false);
+                case "GETEX": return await GetExAsync(state, args, ct).ConfigureAwait(false);
                 case "GETSET": return await GetSetAsync(state, args, ct).ConfigureAwait(false);
                 case "GETDEL": return await GetDelAsync(state, args, ct).ConfigureAwait(false);
                 case "MGET": return await MGetAsync(state, args, ct).ConfigureAwait(false);
@@ -227,12 +234,15 @@ namespace PepperX.Server.Api.Resp
                 case "EXISTS": return await ExistsAsync(state, args, ct).ConfigureAwait(false);
                 case "STRLEN": return await StrLenAsync(state, args, ct).ConfigureAwait(false);
                 case "TYPE": return await TypeAsync(state, args, ct).ConfigureAwait(false);
-                case "TTL":
-                case "PTTL": return await TtlAsync(state, args, ct).ConfigureAwait(false);
-                case "EXPIRE":
-                case "PEXPIRE":
-                case "EXPIREAT":
-                case "PEXPIREAT": return RespWire.Error("ERR expiration is not supported by PepperX");
+                case "TTL": return await TtlAsync(state, args, false, ct).ConfigureAwait(false);
+                case "PTTL": return await TtlAsync(state, args, true, ct).ConfigureAwait(false);
+                case "EXPIRETIME": return await ExpireTimeAsync(state, args, false, ct).ConfigureAwait(false);
+                case "PEXPIRETIME": return await ExpireTimeAsync(state, args, true, ct).ConfigureAwait(false);
+                case "EXPIRE": return await ExpireAsync(state, args, 1000, false, "expire", ct).ConfigureAwait(false);
+                case "PEXPIRE": return await ExpireAsync(state, args, 1, false, "pexpire", ct).ConfigureAwait(false);
+                case "EXPIREAT": return await ExpireAsync(state, args, 1000, true, "expireat", ct).ConfigureAwait(false);
+                case "PEXPIREAT": return await ExpireAsync(state, args, 1, true, "pexpireat", ct).ConfigureAwait(false);
+                case "PERSIST": return await PersistAsync(state, args, ct).ConfigureAwait(false);
                 case "KEYS": return await KeysAsync(state, args, ct).ConfigureAwait(false);
                 case "SCAN": return await ScanAsync(state, args, ct).ConfigureAwait(false);
                 case "INCR": return await IncrByAsync(state, args.Count > 1 ? args[1] : "", 1, ct).ConfigureAwait(false);
@@ -293,7 +303,7 @@ namespace PepperX.Server.Api.Resp
 
         private static byte[] Command(List<string> args)
         {
-            if (args.Count > 1 && args[1].ToUpperInvariant() == "COUNT") return RespWire.Integer(30);
+            if (args.Count > 1 && args[1].ToUpperInvariant() == "COUNT") return RespWire.Integer(46);
             return RespWire.Array(new List<byte[]>());
         }
 
@@ -327,27 +337,119 @@ namespace PepperX.Server.Api.Resp
 
         private async Task<byte[]> SetAsync(RespConnectionState state, List<string> args, CancellationToken ct)
         {
-            if (args.Count < 3) return RespWire.Error("ERR wrong number of arguments for 'set'");
+            if (args.Count < 3) return RespWire.Error("ERR wrong number of arguments for 'set' command");
 
             bool nx = false;
             bool xx = false;
+            bool get = false;
+            bool keepTtl = false;
+            string? expireOption = null;
+            long expireValue = 0;
+
             for (int i = 3; i < args.Count; i++)
             {
                 string opt = args[i].ToUpperInvariant();
-                if (opt == "NX") nx = true;
-                else if (opt == "XX") xx = true;
-                else return RespWire.Error("ERR the SET option '" + args[i] + "' is not supported by PepperX");
+                if (opt == "NX" && !xx) nx = true;
+                else if (opt == "XX" && !nx) xx = true;
+                else if (opt == "GET") get = true;
+                else if (opt == "KEEPTTL" && expireOption == null) keepTtl = true;
+                else if ((opt == "EX" || opt == "PX" || opt == "EXAT" || opt == "PXAT") && expireOption == null && !keepTtl && i + 1 < args.Count)
+                {
+                    if (!TryParseInteger(args[i + 1], out expireValue)) return RespWire.Error("ERR value is not an integer or out of range");
+                    expireOption = opt;
+                    i++;
+                }
+                else return RespWire.Error("ERR syntax error");
             }
 
-            bool set = await WriteValueAsync(state, args[1], RespWire.ToBytes(args[2]), nx, xx, ct).ConfigureAwait(false);
+            ObjectExpiry expiry = keepTtl ? ObjectExpiry.Keep : ObjectExpiry.Default;
+            bool alreadyExpired = false;
+            if (expireOption != null)
+            {
+                if (expireValue <= 0) return RespWire.Error("ERR invalid expire time in 'set' command");
+                DateTime? when = ResolveExpireTime(expireOption, expireValue);
+                if (!when.HasValue) return RespWire.Error("ERR invalid expire time in 'set' command");
+                if (when.Value <= DateTime.UtcNow) alreadyExpired = true;
+                else expiry = ObjectExpiry.At(when.Value);
+            }
+
+            string container = await ContainerNameAsync(state, ct).ConfigureAwait(false);
+            byte[]? old = get ? await ReadValueAsync(state, args[1], ct).ConfigureAwait(false) : null;
+
+            if (alreadyExpired)
+            {
+                // Redis accepts an EXAT/PXAT in the past and the key is gone at once. Honour NX/XX against the
+                // current key, then remove it rather than writing an object that is already expired.
+                bool exists = get ? old != null : await _Reads.ExistsAsync(container, args[1], ct).ConfigureAwait(false);
+                if ((nx && exists) || (xx && !exists)) return get ? NullOrBulk(state, old) : RespWire.Null(state.Resp3);
+                await DeleteValueAsync(state, args[1], ct).ConfigureAwait(false);
+                return get ? NullOrBulk(state, old) : RespWire.SimpleString("OK");
+            }
+
+            bool set = await WriteValueAsync(state, args[1], RespWire.ToBytes(args[2]), nx, xx, expiry, ct).ConfigureAwait(false);
+            if (get) return NullOrBulk(state, old);
             if (!set) return RespWire.Null(state.Resp3);
             return RespWire.SimpleString("OK");
+        }
+
+        private async Task<byte[]> SetExAsync(RespConnectionState state, List<string> args, long unitMs, string name, CancellationToken ct)
+        {
+            if (args.Count != 4) return RespWire.Error("ERR wrong number of arguments for '" + name + "' command");
+            if (!TryParseInteger(args[2], out long amount)) return RespWire.Error("ERR value is not an integer or out of range");
+            if (amount <= 0) return RespWire.Error("ERR invalid expire time in '" + name + "' command");
+            DateTime? when = ResolveExpireTime(unitMs == 1000 ? "EX" : "PX", amount);
+            if (!when.HasValue) return RespWire.Error("ERR invalid expire time in '" + name + "' command");
+            await WriteValueAsync(state, args[1], RespWire.ToBytes(args[3]), false, false, ObjectExpiry.At(when.Value), ct).ConfigureAwait(false);
+            return RespWire.SimpleString("OK");
+        }
+
+        private async Task<byte[]> GetExAsync(RespConnectionState state, List<string> args, CancellationToken ct)
+        {
+            if (args.Count < 2) return RespWire.Error("ERR wrong number of arguments for 'getex' command");
+
+            string? option = null;
+            long amount = 0;
+            for (int i = 2; i < args.Count; i++)
+            {
+                string opt = args[i].ToUpperInvariant();
+                if (option != null) return RespWire.Error("ERR syntax error");
+                if (opt == "PERSIST") option = opt;
+                else if ((opt == "EX" || opt == "PX" || opt == "EXAT" || opt == "PXAT") && i + 1 < args.Count)
+                {
+                    if (!TryParseInteger(args[i + 1], out amount)) return RespWire.Error("ERR value is not an integer or out of range");
+                    option = opt;
+                    i++;
+                }
+                else return RespWire.Error("ERR syntax error");
+            }
+
+            DateTime? when = null;
+            if (option != null && option != "PERSIST")
+            {
+                if (amount <= 0) return RespWire.Error("ERR invalid expire time in 'getex' command");
+                when = ResolveExpireTime(option, amount);
+                if (!when.HasValue) return RespWire.Error("ERR invalid expire time in 'getex' command");
+            }
+
+            byte[]? value = await ReadValueAsync(state, args[1], ct).ConfigureAwait(false);
+            if (value == null) return RespWire.Null(state.Resp3);
+
+            if (option == "PERSIST")
+            {
+                await SetExpiryAsync(state, args[1], null, ExpiryConditionEnum.IfHasExpiry, ct).ConfigureAwait(false);
+            }
+            else if (when.HasValue)
+            {
+                await SetExpiryAsync(state, args[1], when.Value, ExpiryConditionEnum.Always, ct).ConfigureAwait(false);
+            }
+
+            return RespWire.BulkString(value);
         }
 
         private async Task<byte[]> SetNxAsync(RespConnectionState state, List<string> args, CancellationToken ct)
         {
             if (args.Count < 3) return RespWire.Error("ERR wrong number of arguments for 'setnx'");
-            bool set = await WriteValueAsync(state, args[1], RespWire.ToBytes(args[2]), true, false, ct).ConfigureAwait(false);
+            bool set = await WriteValueAsync(state, args[1], RespWire.ToBytes(args[2]), true, false, ObjectExpiry.Default, ct).ConfigureAwait(false);
             return RespWire.Integer(set ? 1 : 0);
         }
 
@@ -355,7 +457,7 @@ namespace PepperX.Server.Api.Resp
         {
             if (args.Count < 3) return RespWire.Error("ERR wrong number of arguments for 'getset'");
             byte[]? old = await ReadValueAsync(state, args[1], ct).ConfigureAwait(false);
-            await WriteValueAsync(state, args[1], RespWire.ToBytes(args[2]), false, false, ct).ConfigureAwait(false);
+            await WriteValueAsync(state, args[1], RespWire.ToBytes(args[2]), false, false, ObjectExpiry.Default, ct).ConfigureAwait(false);
             return old == null ? RespWire.Null(state.Resp3) : RespWire.BulkString(old);
         }
 
@@ -384,7 +486,7 @@ namespace PepperX.Server.Api.Resp
             if (args.Count < 3 || (args.Count - 1) % 2 != 0) return RespWire.Error("ERR wrong number of arguments for 'mset'");
             for (int i = 1; i + 1 < args.Count; i += 2)
             {
-                await WriteValueAsync(state, args[i], RespWire.ToBytes(args[i + 1]), false, false, ct).ConfigureAwait(false);
+                await WriteValueAsync(state, args[i], RespWire.ToBytes(args[i + 1]), false, false, ObjectExpiry.Default, ct).ConfigureAwait(false);
             }
             return RespWire.SimpleString("OK");
         }
@@ -424,11 +526,75 @@ namespace PepperX.Server.Api.Resp
             return RespWire.SimpleString(exists ? "string" : "none");
         }
 
-        private async Task<byte[]> TtlAsync(RespConnectionState state, List<string> args, CancellationToken ct)
+        private async Task<byte[]> TtlAsync(RespConnectionState state, List<string> args, bool milliseconds, CancellationToken ct)
         {
-            if (args.Count < 2) return RespWire.Error("ERR wrong number of arguments for 'ttl'");
-            bool exists = await _Reads.ExistsAsync(await ContainerNameAsync(state, ct).ConfigureAwait(false), args[1], ct).ConfigureAwait(false);
-            return RespWire.Integer(exists ? -1 : -2);
+            if (args.Count != 2) return RespWire.Error("ERR wrong number of arguments for '" + (milliseconds ? "pttl" : "ttl") + "' command");
+            ObjectMetadata? meta = await ReadMetadataSafeAsync(state, args[1], ct).ConfigureAwait(false);
+            if (meta == null) return RespWire.Integer(-2);
+            if (!meta.ExpiresUtc.HasValue) return RespWire.Integer(-1);
+
+            long remainingMs = (long)Math.Ceiling((meta.ExpiresUtc.Value - DateTime.UtcNow).TotalMilliseconds);
+            if (remainingMs < 0) remainingMs = 0;
+            // Redis rounds TTL to the nearest second: (ms + 500) / 1000.
+            return RespWire.Integer(milliseconds ? remainingMs : (remainingMs + 500) / 1000);
+        }
+
+        private async Task<byte[]> ExpireTimeAsync(RespConnectionState state, List<string> args, bool milliseconds, CancellationToken ct)
+        {
+            if (args.Count != 2) return RespWire.Error("ERR wrong number of arguments for '" + (milliseconds ? "pexpiretime" : "expiretime") + "' command");
+            ObjectMetadata? meta = await ReadMetadataSafeAsync(state, args[1], ct).ConfigureAwait(false);
+            if (meta == null) return RespWire.Integer(-2);
+            if (!meta.ExpiresUtc.HasValue) return RespWire.Integer(-1);
+            long unixMs = new DateTimeOffset(ObjectExpiry.ToUtc(meta.ExpiresUtc.Value)).ToUnixTimeMilliseconds();
+            return RespWire.Integer(milliseconds ? unixMs : unixMs / 1000);
+        }
+
+        private async Task<byte[]> ExpireAsync(RespConnectionState state, List<string> args, long unitMs, bool absolute, string name, CancellationToken ct)
+        {
+            if (args.Count < 3) return RespWire.Error("ERR wrong number of arguments for '" + name + "' command");
+            if (!TryParseInteger(args[2], out long amount)) return RespWire.Error("ERR value is not an integer or out of range");
+
+            bool nx = false, xx = false, gt = false, lt = false;
+            for (int i = 3; i < args.Count; i++)
+            {
+                string opt = args[i].ToUpperInvariant();
+                if (opt == "NX") nx = true;
+                else if (opt == "XX") xx = true;
+                else if (opt == "GT") gt = true;
+                else if (opt == "LT") lt = true;
+                else return RespWire.Error("ERR Unsupported option " + args[i]);
+            }
+            if (nx && (xx || gt || lt)) return RespWire.Error("ERR NX and XX, GT or LT options at the same time are not compatible");
+            if (gt && lt) return RespWire.Error("ERR GT and LT options at the same time are not compatible");
+
+            DateTime? when = ResolveExpireTime(absolute ? (unitMs == 1000 ? "EXAT" : "PXAT") : (unitMs == 1000 ? "EX" : "PX"), amount);
+            if (!when.HasValue) return RespWire.Error("ERR invalid expire time in '" + name + "' command");
+
+            ExpiryConditionEnum condition = ExpiryConditionEnum.Always;
+            if (nx) condition = ExpiryConditionEnum.IfNoExpiry;
+            else if (gt) condition = ExpiryConditionEnum.IfGreater;
+            else if (lt) condition = ExpiryConditionEnum.IfLess;
+            else if (xx) condition = ExpiryConditionEnum.IfHasExpiry;
+
+            // XX combined with GT/LT also requires an existing expiry; GT already does, and LT with XX must not
+            // apply to a key without one.
+            if (xx && lt)
+            {
+                ObjectMetadata? meta = await ReadMetadataSafeAsync(state, args[1], ct).ConfigureAwait(false);
+                if (meta == null || !meta.ExpiresUtc.HasValue) return RespWire.Integer(0);
+            }
+
+            // A time at or before now expires the key immediately (Redis deletes it and returns 1): the object
+            // becomes invisible at once and the sweeper reclaims it.
+            ExpiryUpdateResult result = await SetExpiryAsync(state, args[1], when.Value, condition, ct).ConfigureAwait(false);
+            return RespWire.Integer(result.Applied ? 1 : 0);
+        }
+
+        private async Task<byte[]> PersistAsync(RespConnectionState state, List<string> args, CancellationToken ct)
+        {
+            if (args.Count != 2) return RespWire.Error("ERR wrong number of arguments for 'persist' command");
+            ExpiryUpdateResult result = await SetExpiryAsync(state, args[1], null, ExpiryConditionEnum.IfHasExpiry, ct).ConfigureAwait(false);
+            return RespWire.Integer(result.Applied ? 1 : 0);
         }
 
         private async Task<byte[]> KeysAsync(RespConnectionState state, List<string> args, CancellationToken ct)
@@ -486,7 +652,8 @@ namespace PepperX.Server.Api.Resp
                         return RespWire.Error("ERR value is not an integer or out of range");
                 }
                 value += delta;
-                await WriteValueAsync(state, key, RespWire.ToBytes(value.ToString(CultureInfo.InvariantCulture)), false, false, ct).ConfigureAwait(false);
+                // Redis INCR-family commands modify the value in place and keep the key's TTL.
+                await WriteValueAsync(state, key, RespWire.ToBytes(value.ToString(CultureInfo.InvariantCulture)), false, false, ObjectExpiry.Keep, ct).ConfigureAwait(false);
                 return RespWire.Integer(value);
             }
             finally
@@ -516,7 +683,7 @@ namespace PepperX.Server.Api.Resp
                 }
                 value += delta;
                 string text = value.ToString("R", CultureInfo.InvariantCulture);
-                await WriteValueAsync(state, key, RespWire.ToBytes(text), false, false, ct).ConfigureAwait(false);
+                await WriteValueAsync(state, key, RespWire.ToBytes(text), false, false, ObjectExpiry.Keep, ct).ConfigureAwait(false);
                 return RespWire.BulkString(text);
             }
             finally
@@ -590,7 +757,7 @@ namespace PepperX.Server.Api.Resp
             }
         }
 
-        private async Task<bool> WriteValueAsync(RespConnectionState state, string key, byte[] value, bool nx, bool xx, CancellationToken ct)
+        private async Task<bool> WriteValueAsync(RespConnectionState state, string key, byte[] value, bool nx, bool xx, ObjectExpiry expiry, CancellationToken ct)
         {
             await EnsureContainerAsync(state, ct).ConfigureAwait(false);
             string container = await ContainerNameAsync(state, ct).ConfigureAwait(false);
@@ -601,7 +768,7 @@ namespace PepperX.Server.Api.Resp
             {
                 using (MemoryStream ms = new MemoryStream(value))
                 {
-                    await _Writes.WriteAsync(container, key, ms, Constants.OctetStreamContentType, null, null, null, nx, ct).ConfigureAwait(false);
+                    await _Writes.WriteAsync(container, key, ms, Constants.OctetStreamContentType, null, null, null, nx, ct, null, expiry).ConfigureAwait(false);
                 }
                 return true;
             }
@@ -609,6 +776,63 @@ namespace PepperX.Server.Api.Resp
             {
                 return false;
             }
+        }
+
+        private async Task<ExpiryUpdateResult> SetExpiryAsync(RespConnectionState state, string key, DateTime? expiresUtc, ExpiryConditionEnum condition, CancellationToken ct)
+        {
+            try
+            {
+                return await _Expiry.SetExpiryAsync(await ContainerNameAsync(state, ct).ConfigureAwait(false), key, expiresUtc, condition, ct).ConfigureAwait(false);
+            }
+            catch (ContainerNotFoundException)
+            {
+                return new ExpiryUpdateResult();
+            }
+        }
+
+        private async Task<ObjectMetadata?> ReadMetadataSafeAsync(RespConnectionState state, string key, CancellationToken ct)
+        {
+            try
+            {
+                return await _Reads.ReadMetadataAsync(await ContainerNameAsync(state, ct).ConfigureAwait(false), key, ct).ConfigureAwait(false);
+            }
+            catch (ContainerNotFoundException)
+            {
+                return null;
+            }
+        }
+
+        private static byte[] NullOrBulk(RespConnectionState state, byte[]? value)
+        {
+            return value == null ? RespWire.Null(state.Resp3) : RespWire.BulkString(value);
+        }
+
+        private static bool TryParseInteger(string text, out long value)
+        {
+            return long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value);
+        }
+
+        // Convert a Redis expire option and amount to an absolute UTC time. EX/PX are relative seconds or
+        // milliseconds; EXAT/PXAT are Unix seconds or milliseconds. Returns null when the result overflows.
+        private static DateTime? ResolveExpireTime(string option, long amount)
+        {
+            const long maxUnixMs = 253402300799999; // 9999-12-31T23:59:59.999Z
+            long unitMs = (option == "EX" || option == "EXAT") ? 1000 : 1;
+            if (amount > Int64.MaxValue / 1000 || amount < Int64.MinValue / 1000) return null;
+            long ms = amount * unitMs;
+
+            if (option == "EXAT" || option == "PXAT")
+            {
+                if (ms > maxUnixMs) return null;
+                if (ms < 0) ms = 0;
+                return DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime;
+            }
+
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (ms > maxUnixMs - nowMs) return null;
+            long target = nowMs + ms;
+            if (target < 0) target = 0;
+            return DateTimeOffset.FromUnixTimeMilliseconds(target).UtcDateTime;
         }
 
         private async Task<bool> DeleteValueAsync(RespConnectionState state, string key, CancellationToken ct)

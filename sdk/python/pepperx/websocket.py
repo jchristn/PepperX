@@ -1,15 +1,19 @@
 """Typed WebSocket client for PepperX.
 
 Operations are correlated to responses by identifier, so many may be in flight on one connection.
+The same connection also carries server-pushed change notifications for any subscriptions it holds.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import inspect
 import json
+import logging
 import uuid
-from typing import Any, Dict, List, Optional
+from datetime import datetime
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Set, Union
 
 import websockets
 
@@ -19,12 +23,30 @@ from .models import (
     Container,
     EnumerationQuery,
     EnumerationResult,
+    ExpiryCondition,
+    ObjectEventFilter,
+    ObjectEventType,
+    ObjectExpiryResult,
     ObjectMetadata,
+    ObjectNotification,
+    ObjectReadResult,
     ObjectWriteResult,
+    OverflowNotification,
     Statistics,
+    Subscription,
+    UpdateExpiryRequest,
+    _parse_optional_datetime,
+    format_expiry,
 )
 
 _DEFAULT_TIMEOUT = 100.0
+_DEFAULT_NOTIFICATION_QUEUE_SIZE = 1000
+_LOGGER = logging.getLogger("pepperx")
+_CLOSED = object()
+
+PushMessage = Union[ObjectNotification, OverflowNotification]
+NotificationCallback = Callable[[ObjectNotification], Any]
+OverflowCallback = Callable[[OverflowNotification], Any]
 
 
 class AsyncPepperXWebsocketClient:
@@ -32,9 +54,20 @@ class AsyncPepperXWebsocketClient:
 
     Call :meth:`connect` before issuing operations, then :meth:`close` when finished, or use the
     client as an async context manager.
+
+    Change notifications for :meth:`subscribe` arrive on the receive loop. Consume them with
+    callbacks registered through :meth:`on_notification` and :meth:`on_overflow`, or by iterating
+    :meth:`notifications`. Pushed messages are buffered for the iterator in a queue of at most
+    ``notification_queue_size`` entries (the oldest is discarded when it is full); pass 0 to disable
+    the queue when only callbacks are used.
     """
 
-    def __init__(self, url: str = "ws://localhost:8002/", timeout: float = _DEFAULT_TIMEOUT) -> None:
+    def __init__(
+        self,
+        url: str = "ws://localhost:8002/",
+        timeout: float = _DEFAULT_TIMEOUT,
+        notification_queue_size: int = _DEFAULT_NOTIFICATION_QUEUE_SIZE,
+    ) -> None:
         if not url:
             raise ValueError("url is required.")
         self.url = url
@@ -42,6 +75,11 @@ class AsyncPepperXWebsocketClient:
         self._socket: Optional[Any] = None
         self._pending: Dict[str, asyncio.Future] = {}
         self._reader: Optional[asyncio.Task] = None
+        self._notification_callbacks: List[NotificationCallback] = []
+        self._overflow_callbacks: List[OverflowCallback] = []
+        self._callback_tasks: Set["asyncio.Future[Any]"] = set()
+        self._queue_size = max(0, notification_queue_size)
+        self._queue: Optional[asyncio.Queue] = None
 
     async def __aenter__(self) -> "AsyncPepperXWebsocketClient":
         await self.connect()
@@ -60,6 +98,8 @@ class AsyncPepperXWebsocketClient:
         if self._socket is not None:
             return
         self._socket = await websockets.connect(self.url, max_size=None)
+        if self._queue_size > 0:
+            self._queue = asyncio.Queue(maxsize=self._queue_size + 1)
         self._reader = asyncio.create_task(self._receive_loop())
 
     async def close(self) -> None:
@@ -83,6 +123,7 @@ class AsyncPepperXWebsocketClient:
                     PepperXError(ApiError.INTERNAL_ERROR, 499, "The client closed before a response arrived.")
                 )
         self._pending.clear()
+        self._end_notifications()
 
     # ------------------------------------------------------------- operations
 
@@ -91,11 +132,18 @@ class AsyncPepperXWebsocketClient:
         response = await self._send("Health")
         return bool(response.get("Success"))
 
-    async def create_container(self, name: str, tags: Optional[Dict[str, str]] = None) -> Container:
-        """Create a container."""
+    async def create_container(
+        self,
+        name: str,
+        tags: Optional[Dict[str, str]] = None,
+        default_ttl_seconds: Optional[int] = None,
+    ) -> Container:
+        """Create a container, optionally with a default TTL for objects written into it."""
         body: Dict[str, Any] = {"Name": name}
         if tags:
             body["Tags"] = tags
+        if default_ttl_seconds is not None:
+            body["DefaultTtlSeconds"] = default_ttl_seconds
         response = await self._send("ContainerCreate", body=body)
         return Container.from_wire(self._require(response))
 
@@ -120,8 +168,15 @@ class AsyncPepperXWebsocketClient:
         tags: Optional[Dict[str, str]] = None,
         metadata_object: Optional[Any] = None,
         no_overwrite: bool = False,
+        ttl_seconds: Optional[int] = None,
+        expires_utc: Optional[Union[datetime, str]] = None,
+        no_expiry: bool = False,
     ) -> ObjectWriteResult:
-        """Write an object."""
+        """Write an object.
+
+        Pass at most one of ``ttl_seconds``, ``expires_utc``, and ``no_expiry``; with none, the
+        container's default TTL applies, if it has one.
+        """
         body: Dict[str, Any] = {
             "DataBase64": base64.b64encode(data).decode("ascii"),
             "NoOverwrite": no_overwrite,
@@ -134,6 +189,12 @@ class AsyncPepperXWebsocketClient:
             body["Tags"] = tags
         if metadata_object is not None:
             body["Object"] = metadata_object
+        if ttl_seconds is not None:
+            body["TtlSeconds"] = ttl_seconds
+        if expires_utc is not None:
+            body["ExpiresUtc"] = format_expiry(expires_utc)
+        if no_expiry:
+            body["NoExpiry"] = True
 
         response = await self._send("ObjectWrite", container=container, key=key, body=body)
         return ObjectWriteResult.from_wire(self._require(response))
@@ -147,12 +208,48 @@ class AsyncPepperXWebsocketClient:
         payload = response.get("DataBase64")
         return base64.b64decode(payload) if payload else b""
 
+    async def read_object_result(self, container: str, key: str) -> Optional[ObjectReadResult]:
+        """Read an object's payload with its identifiers and expiry, or return None when it does not exist."""
+        response = await self._send("ObjectRead", container=container, key=key)
+        if response.get("StatusCode") == 404:
+            return None
+        self._raise(response)
+        payload = response.get("DataBase64")
+        result = response.get("Result") or {}
+        return ObjectReadResult(
+            data=base64.b64decode(payload) if payload else b"",
+            content_type=result.get("ContentType"),
+            extent_id=result.get("ExtentId"),
+            sha256=result.get("Sha256"),
+            has_metadata_object=result.get("HasMetadataObject", False),
+            expires_utc=_parse_optional_datetime(result.get("ExpiresUtc")),
+        )
+
     async def read_object_metadata(self, container: str, key: str) -> Optional[ObjectMetadata]:
         """Read an object's metadata, or return None when it does not exist."""
         response = await self._send("ObjectReadMetadata", container=container, key=key)
         if response.get("StatusCode") == 404:
             return None
         return ObjectMetadata.from_wire(self._require(response))
+
+    async def update_expiry(
+        self,
+        container: str,
+        key: str,
+        ttl_seconds: Optional[int] = None,
+        expires_utc: Optional[Union[datetime, str]] = None,
+        condition: ExpiryCondition = ExpiryCondition.ALWAYS,
+    ) -> Optional[ObjectExpiryResult]:
+        """Set, change, or clear an object's expiry, or return None when it does not exist.
+
+        Pass ``ttl_seconds`` or ``expires_utc`` (not both); pass neither to clear the expiry. The
+        result's ``applied`` is False when ``condition`` was not met.
+        """
+        request = UpdateExpiryRequest(ttl_seconds=ttl_seconds, expires_utc=expires_utc, condition=condition)
+        response = await self._send("ObjectUpdateExpiry", container=container, key=key, body=request.to_wire())
+        if response.get("StatusCode") == 404:
+            return None
+        return ObjectExpiryResult.from_wire(self._require(response))
 
     async def delete_object(self, container: str, key: str) -> bool:
         """Delete an object. Returns False when it did not exist."""
@@ -184,6 +281,83 @@ class AsyncPepperXWebsocketClient:
         """Read aggregate statistics."""
         response = await self._send("AdminStats")
         return Statistics.from_wire(self._require(response))
+
+    # ----------------------------------------------------------- notifications
+
+    async def subscribe(
+        self,
+        containers: Optional[List[str]] = None,
+        key_prefix: Optional[str] = None,
+        event_types: Optional[List[Union[ObjectEventType, str]]] = None,
+    ) -> str:
+        """Subscribe to object change events on this connection and return the subscription id.
+
+        Every filter is optional; with none, every event in the cluster is delivered. Delivery is
+        at-most-once with no replay, and the subscription ends when the connection closes.
+        """
+        event_filter = ObjectEventFilter(
+            containers=containers,
+            key_prefix=key_prefix,
+            event_types=[ObjectEventType(t) for t in event_types] if event_types else None,
+        )
+        response = await self._send("Subscribe", body=event_filter.to_wire())
+        return Subscription.from_wire(self._require(response)).subscription_id
+
+    async def unsubscribe(self, subscription_id: Optional[str] = None) -> int:
+        """End one subscription, or every subscription on the connection when no id is given.
+
+        Returns how many subscriptions ended, which is 0 when the id is unknown.
+        """
+        body = {"SubscriptionId": subscription_id} if subscription_id else None
+        response = await self._send("Unsubscribe", body=body)
+        if response.get("StatusCode") == 404:
+            return 0
+        return int(self._require(response).get("Unsubscribed", 0))
+
+    def on_notification(self, callback: NotificationCallback) -> NotificationCallback:
+        """Register a callback for each :class:`ObjectNotification`; usable as a decorator.
+
+        Callbacks run on the receive loop, so keep them short. A coroutine function is scheduled as a
+        task instead. Exceptions are logged and never stop delivery.
+        """
+        self._notification_callbacks.append(callback)
+        return callback
+
+    def on_overflow(self, callback: OverflowCallback) -> OverflowCallback:
+        """Register a callback for each :class:`OverflowNotification`; usable as a decorator."""
+        self._overflow_callbacks.append(callback)
+        return callback
+
+    def remove_callback(self, callback: Callable[..., Any]) -> None:
+        """Unregister a callback added with :meth:`on_notification` or :meth:`on_overflow`."""
+        if callback in self._notification_callbacks:
+            self._notification_callbacks.remove(callback)
+        if callback in self._overflow_callbacks:
+            self._overflow_callbacks.remove(callback)
+
+    async def notifications(self) -> AsyncIterator[PushMessage]:
+        """Iterate pushed notifications and overflow notices until the connection closes."""
+        if self._queue is None:
+            raise RuntimeError("The notification queue is disabled or the client is not connected.")
+        queue = self._queue
+        while True:
+            item = await queue.get()
+            if item is _CLOSED:
+                return
+            yield item
+
+    async def next_notification(self, timeout: Optional[float] = None) -> Optional[PushMessage]:
+        """Wait for the next pushed message, or return None on timeout or when the connection closes."""
+        if self._queue is None:
+            raise RuntimeError("The notification queue is disabled or the client is not connected.")
+        try:
+            item = await asyncio.wait_for(self._queue.get(), timeout=timeout)
+        except asyncio.TimeoutError:
+            return None
+        if item is _CLOSED:
+            self._queue.put_nowait(_CLOSED)
+            return None
+        return item
 
     # ---------------------------------------------------------------- internal
 
@@ -228,6 +402,9 @@ class AsyncPepperXWebsocketClient:
                 message = await self._socket.recv()
                 envelope = json.loads(message)
                 request_id = envelope.get("RequestId")
+                if not request_id and envelope.get("Type") in ("Notification", "Overflow"):
+                    self._dispatch_push(envelope)
+                    continue
                 if request_id and request_id in self._pending:
                     future = self._pending[request_id]
                     if not future.done():
@@ -241,6 +418,54 @@ class AsyncPepperXWebsocketClient:
                         PepperXError(ApiError.INTERNAL_ERROR, 500, f"The WebSocket connection failed: {exc}")
                     )
             self._pending.clear()
+            self._end_notifications()
+
+    def _dispatch_push(self, envelope: Dict[str, Any]) -> None:
+        """Route a server-pushed message to callbacks and the queue without disturbing the loop."""
+        message: PushMessage
+        callbacks: List[Callable[[Any], Any]]
+        try:
+            if envelope.get("Type") == "Notification":
+                message = ObjectNotification.from_wire(envelope)
+                callbacks = list(self._notification_callbacks)
+            else:
+                message = OverflowNotification.from_wire(envelope)
+                callbacks = list(self._overflow_callbacks)
+        except Exception:
+            _LOGGER.exception("Discarding a PepperX notification that could not be parsed.")
+            return
+
+        if self._queue is not None:
+            if self._queue.qsize() >= self._queue_size:
+                try:
+                    self._queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            self._queue.put_nowait(message)
+
+        for callback in callbacks:
+            try:
+                result = callback(message)
+                if inspect.isawaitable(result):
+                    task = asyncio.ensure_future(result)
+                    self._callback_tasks.add(task)
+                    task.add_done_callback(self._callback_done)
+            except Exception:
+                _LOGGER.exception("A PepperX notification callback raised.")
+
+    def _callback_done(self, task: "asyncio.Future[Any]") -> None:
+        """Log a failed asynchronous callback and release its task."""
+        self._callback_tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            _LOGGER.error("A PepperX notification callback raised.", exc_info=task.exception())
+
+    def _end_notifications(self) -> None:
+        """Wake notification iterators so they finish when the connection ends."""
+        if self._queue is not None:
+            try:
+                self._queue.put_nowait(_CLOSED)
+            except asyncio.QueueFull:
+                pass
 
     @staticmethod
     def _raise(response: Dict[str, Any]) -> None:

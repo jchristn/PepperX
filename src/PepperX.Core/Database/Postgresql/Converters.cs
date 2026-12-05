@@ -87,6 +87,13 @@ namespace PepperX.Core.Database.Postgresql
             // Per-container multipart-upload expiry (migration v5); nullable, null meaning "inherit the
             // system-wide default". Guarded like the columns above so an omitting projection or pre-migration
             // read leaves the model default (null) in place.
+            // Per-container default TTL (migration v6); nullable, null meaning "no default".
+            if (HasColumn(reader, "default_ttl_seconds"))
+            {
+                int dttlOrdinal = reader.GetOrdinal("default_ttl_seconds");
+                container.DefaultTtlSeconds = reader.IsDBNull(dttlOrdinal) ? (long?)null : reader.GetInt64(dttlOrdinal);
+            }
+
             if (HasColumn(reader, "multipart_upload_expiry_days"))
             {
                 int muedOrdinal = reader.GetOrdinal("multipart_upload_expiry_days");
@@ -156,6 +163,12 @@ namespace PepperX.Core.Database.Postgresql
             {
                 int md5Ordinal = reader.GetOrdinal("md5");
                 extent.Md5 = reader.IsDBNull(md5Ordinal) ? null : reader.GetString(md5Ordinal);
+            }
+            // Absolute expiry (migration v6); nullable. Guarded like md5/etag.
+            if (HasColumn(reader, "expires_utc"))
+            {
+                int expOrdinal = reader.GetOrdinal("expires_utc");
+                extent.ExpiresUtc = reader.IsDBNull(expOrdinal) ? (DateTime?)null : DateTime.SpecifyKind(reader.GetDateTime(expOrdinal), DateTimeKind.Utc);
             }
             if (HasColumn(reader, "etag"))
             {
@@ -244,7 +257,7 @@ namespace PepperX.Core.Database.Postgresql
 
             int contentTypeOrdinal = reader.GetOrdinal("content_type");
 
-            return new MultipartUpload
+            MultipartUpload upload = new MultipartUpload
             {
                 Id = reader.GetString(reader.GetOrdinal("id")),
                 ContainerId = reader.GetString(reader.GetOrdinal("container_id")),
@@ -254,6 +267,24 @@ namespace PepperX.Core.Database.Postgresql
                 InitiatedUtc = reader.GetDateTime(reader.GetOrdinal("initiated_utc")),
                 ExpiresUtc = reader.GetDateTime(reader.GetOrdinal("expires_utc"))
             };
+
+            // Requested object expiry (migration v6). Guarded so a projection that omits it leaves defaults.
+            if (HasColumn(reader, "object_ttl_seconds"))
+            {
+                int ttlOrdinal = reader.GetOrdinal("object_ttl_seconds");
+                upload.ObjectTtlSeconds = reader.IsDBNull(ttlOrdinal) ? (long?)null : reader.GetInt64(ttlOrdinal);
+            }
+            if (HasColumn(reader, "object_expires_utc"))
+            {
+                int expOrdinal = reader.GetOrdinal("object_expires_utc");
+                upload.ObjectExpiresUtc = reader.IsDBNull(expOrdinal) ? (DateTime?)null : DateTime.SpecifyKind(reader.GetDateTime(expOrdinal), DateTimeKind.Utc);
+            }
+            if (HasColumn(reader, "object_no_expiry"))
+            {
+                upload.ObjectNoExpiry = reader.GetBoolean(reader.GetOrdinal("object_no_expiry"));
+            }
+
+            return upload;
         }
 
         /// <summary>

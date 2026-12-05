@@ -60,6 +60,24 @@ namespace PepperX.Server.Api.Websockets
         AdminStats,
 
         /// <summary>List cluster nodes.</summary>
-        AdminNodes
+        AdminNodes,
+
+        /// <summary>
+        /// Set, change, or clear an object's expiry. Body: an UpdateExpiryRequest (ExpiresUtc or TtlSeconds,
+        /// or neither to clear; optional Condition).
+        /// </summary>
+        ObjectUpdateExpiry,
+
+        /// <summary>
+        /// Subscribe this connection to object events. Body: an ObjectEventFilter (Containers, KeyPrefix,
+        /// EventTypes; all optional). Matching events are then pushed as Notification messages.
+        /// </summary>
+        Subscribe,
+
+        /// <summary>
+        /// End a subscription. Body: { "SubscriptionId": "sub_..." }, or no body to end every subscription on
+        /// this connection.
+        /// </summary>
+        Unsubscribe
     }
 }

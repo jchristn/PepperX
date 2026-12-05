@@ -20,6 +20,7 @@ by the server itself.
 - [Containers](#containers)
 - [Objects](#objects)
 - [Metadata](#metadata)
+- [Expiry](#expiry)
 - [Search and enumeration](#search-and-enumeration)
 - [Admin](#admin)
 - [Request history](#request-history)
@@ -121,6 +122,7 @@ curl -X PUT http://localhost:8000/v1.0/containers \
 | `Cache` | object | no | Per-container [cache settings](#put-v10containerscontainercache). **When omitted, the container defaults to caching enabled (LRU).** Pass `{"Enabled":false}` to opt out |
 | `RespDatabaseIndex` | int | no | Claim a [RESP database index](#put-v10containerscontainerresp-index) for this container. Must be unique across containers; a conflict fails with `409` |
 | `MultipartUploadExpiryDays` | int | no | Per-container [multipart-upload expiry](#put-v10containerscontainermultipart-expiry) in days, `1`–`365`. When omitted or `null`, the container inherits the system-wide `S3.MultipartUploadExpiryDays` default |
+| `DefaultTtlSeconds` | long | no | [Default object time-to-live](#put-v10containerscontainerdefault-ttl) in seconds for writes that give no expiry of their own. Omitted or `null`: objects never expire unless a write says so |
 
 `201` with the container on success. `409 Conflict` if the name is taken.
 
@@ -135,6 +137,7 @@ curl -X PUT http://localhost:8000/v1.0/containers \
   "LastUpdateUtc": "2026-07-23T23:07:00.682678Z",
   "RespDatabaseIndex": null,
   "MultipartUploadExpiryDays": null,
+  "DefaultTtlSeconds": null,
   "Cache": {
     "Enabled": true,
     "Policy": "LRU",
@@ -286,6 +289,32 @@ curl -X PUT http://localhost:8000/v1.0/containers/foo/multipart-expiry \
 Returns `200` with the updated container; `404` if the container does not exist. Only uploads initiated
 after the change take the new window — the janitor purges by each upload's stamped `ExpiresUtc`.
 
+### `PUT /v1.0/containers/{container}/default-ttl`
+
+Set or clear the container's **default object time-to-live**. An object written to the container
+without an expiry of its own, over any protocol (a REST `PUT` without expiry headers, an S3 `PutObject`
+without `pepperx-*` metadata, a Redis `SET` without `EX`/`PX`, and so on), expires this many seconds
+after the write. See [Expiry](#expiry).
+
+```bash
+# Objects written to "sessions" expire after one hour unless the write says otherwise
+curl -X PUT http://localhost:8000/v1.0/containers/sessions/default-ttl \
+  -H 'Content-Type: application/json' -d '{"Seconds":3600}'
+
+# Clear it: writes without an expiry never expire
+curl -X PUT http://localhost:8000/v1.0/containers/sessions/default-ttl \
+  -H 'Content-Type: application/json' -d '{"Seconds":null}'
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `Seconds` | long or null | Default TTL in seconds. `null` or `0` clears it. Values above `315360000` (ten years) are clamped |
+
+Returns `200` with the updated container (`DefaultTtlSeconds`); `404` if the container does not exist.
+The default is applied when an object is written, so changing it affects only later writes: existing
+objects keep the expiry they were written with. The value is mirrored into the container manifest, so a
+`Rebuild` rehydration restores it.
+
 ### Multipart uploads
 
 Large objects can be uploaded in parts and assembled server-side into a single object. The full
@@ -309,6 +338,9 @@ Initiate an upload; returns an `UploadId` for the subsequent calls.
 | `contentType` | string | — | Content type for the completed object |
 
 Tags for the completed object may be supplied via the `x-pepperx-tags` header (URL-encoded `k=v&k=v`).
+The completed object's expiry may be supplied with the same headers as a single `PUT`
+(`x-pepperx-ttl-seconds`, `x-pepperx-expires-utc`, or `x-pepperx-no-expiry`); a TTL is measured from
+completion, not from initiate. Without them the container's default TTL applies at completion.
 
 ```bash
 curl -X POST 'http://localhost:8000/v1.0/containers/telemetry/multipart-uploads?key=big/object.bin&contentType=application/octet-stream'
@@ -468,6 +500,14 @@ Metadata travels in headers:
 | `x-pepperx-labels` | Comma-separated | A flat list of strings |
 | `x-pepperx-tags` | URL-encoded `k=v&k=v` | Both key and value must be percent-encoded |
 | `x-pepperx-object` | Base64 of a JSON document | Freeform; arbitrary nesting |
+| `x-pepperx-ttl-seconds` | Whole seconds, greater than zero | The object expires this long after the write. See [Expiry](#expiry) |
+| `x-pepperx-expires-utc` | ISO 8601, for example `2026-12-31T23:59:59Z` | Absolute expiry; must be in the future |
+| `x-pepperx-no-expiry` | `true` | Never expire, even if the container has a default TTL |
+
+At most one of the three expiry headers may be sent; more than one, a malformed value, or a past
+`x-pepperx-expires-utc` is a `400`. With none, the container's default TTL applies (if it has one).
+Writing a key replaces its expiry along with its payload: an overwrite without expiry headers gets the
+container default, not the previous object's expiry.
 
 | Parameter | Type | Default | Notes |
 |---|---|---|---|
@@ -489,9 +529,12 @@ envelope form below.
   "SizeBytes": 4180,
   "Sha256": "a3f1...",
   "Md5": "9e107d9d...",
-  "CreatedUtc": "2026-07-23T23:07:02.719656Z"
+  "CreatedUtc": "2026-07-23T23:07:02.719656Z",
+  "ExpiresUtc": "2026-07-24T23:07:02.719656Z"
 }
 ```
+
+`ExpiresUtc` is present only when the object has an expiry.
 
 ### `POST /v1.0/containers/{container}/object?key={key}`
 
@@ -504,9 +547,14 @@ object is too large for a header, or when the client cannot set custom headers.
   "Data": "eyJjcHUiOiAwLjQyfQ==",
   "Labels": ["metric", "cpu"],
   "Tags": { "resolution": "1m" },
-  "Object": { "pipeline": "ingest", "attempt": 1 }
+  "Object": { "pipeline": "ingest", "attempt": 1 },
+  "TtlSeconds": 86400
 }
 ```
+
+The envelope takes the expiry as fields instead of headers: `TtlSeconds` (long, greater than zero),
+`ExpiresUtc` (ISO 8601, in the future), or `NoExpiry` (bool). The same rules apply: at most one, and
+none means the container default.
 
 Base64 costs about a third in transfer size and forces the whole payload into memory on both ends, so
 prefer `PUT` for anything of consequence.
@@ -529,6 +577,7 @@ Response headers:
 | `x-pepperx-sha256` | SHA-256 of the payload |
 | `x-pepperx-md5` | MD5 of the payload (the S3 ETag is derived from this); absent on legacy objects |
 | `x-pepperx-labels`, `x-pepperx-tags`, `x-pepperx-object` | As written |
+| `x-pepperx-expires-utc` | The object's expiry (ISO 8601 UTC, millisecond precision); absent when it never expires |
 
 Supports `Range` for partial reads, answering `206 Partial Content`:
 
@@ -544,7 +593,7 @@ destroying the payload, so a read that has started always completes — see
 ### `HEAD /v1.0/containers/{container}/object?key={key}`
 
 Existence and metadata headers without the payload. The cheapest way to check whether a key exists
-and how large it is.
+and how large it is. Carries `x-pepperx-expires-utc` when the object has an expiry.
 
 ### `DELETE /v1.0/containers/{container}/object?key={key}`
 
@@ -557,6 +606,8 @@ the delete still returns data rather than a truncated stream.
 
 A read that begins *after* the tombstone gets `410 Deleting`, not `404` — the distinction tells a
 client the key existed and is going away, rather than never having existed.
+
+Deleting an object that has already expired returns `404`, as it would for any missing key.
 
 ---
 
@@ -611,7 +662,83 @@ Update metadata, preserving the payload.
 
 Extents are immutable, so this is implemented as a rewrite: a new extent is written carrying the same
 payload and the new metadata, then the key is repointed. The extent ID therefore changes. This is
-worth knowing if you have stored an extent ID somewhere — it identifies a version, not a key.
+worth knowing if you have stored an extent ID somewhere — it identifies a version, not a key. A
+metadata update keeps the object's expiry.
+
+---
+
+## Expiry
+
+Any object may carry an absolute expiry (`ExpiresUtc`). Objects without one never expire, which is
+what every object written before 0.1.3 has.
+
+- **Setting it.** On write, with the `x-pepperx-ttl-seconds` / `x-pepperx-expires-utc` /
+  `x-pepperx-no-expiry` headers or the envelope fields. Afterwards, with
+  [`PUT .../object/expiry`](#put-v10containerscontainerobjectexpirykeykey). A container can supply a
+  [default TTL](#put-v10containerscontainerdefault-ttl) for writes that give none. The other protocols
+  set the same value: [S3](S3_API.md#object-expiry) user metadata, [RESP](RESP_API.md#expiry)
+  `EXPIRE`/`SET EX`, [WebSockets](WEBSOCKETS_API.md#object-expiry), and [MCP](MCP_API.md).
+- **Reading it.** `ExpiresUtc` in object metadata, enumeration results, and write responses, and the
+  `x-pepperx-expires-utc` header on `GET` and `HEAD`.
+- **When it passes.** The object is gone at once, on every protocol and every node: `GET`, `HEAD`,
+  metadata, and `DELETE` answer `404`, enumeration and search skip it, and the key is free for a new
+  write (including one with `nooverwrite`). This does not wait for cleanup. Expiry is evaluated against
+  the PostgreSQL server's clock, which all nodes share, so nodes never disagree about it.
+- **Cleanup.** A background sweeper on every node (`Expiry.SweepIntervalSeconds`, default 10;
+  `Expiry.SweepBatchSize`, default 500) deletes expired objects and their extent files. Nodes claim
+  work with `FOR UPDATE SKIP LOCKED`, so any number can sweep at once without removing anything twice.
+  A read that was already streaming an object when it expired finishes normally; the object's storage
+  is reclaimed after the read lease drains.
+- **Counters.** A container's `ObjectCount` and `TotalBytes` still include expired objects until the
+  sweeper removes them, typically within one sweep interval.
+- **Rehydration** never brings an expired object back. Expiry is recorded in the extent header at
+  write time, and later changes in a small sidecar file next to the extent (`<extent>.expiry`), so a
+  `Rebuild` restores each live object's current expiry and deletes extents whose expiry has passed
+  (`ExpiredRemoved` in the report; `Verify` reports them as drift without deleting).
+
+There is no HTTP caching logic here: PepperX does not interpret or emit `Cache-Control`, `Expires`, or
+`Vary`. Expiry is storage lifetime only.
+
+### `PUT /v1.0/containers/{container}/object/expiry?key={key}`
+
+Set, change, or clear an object's expiry in place. The payload is not rewritten and the extent ID does
+not change.
+
+```bash
+# Expire in ten minutes
+curl -X PUT 'http://localhost:8000/v1.0/containers/sessions/object/expiry?key=user-42' \
+  -H 'Content-Type: application/json' -d '{"TtlSeconds":600}'
+
+# Extend only (Redis EXPIRE ... GT)
+curl -X PUT 'http://localhost:8000/v1.0/containers/sessions/object/expiry?key=user-42' \
+  -H 'Content-Type: application/json' -d '{"ExpiresUtc":"2026-12-31T00:00:00Z","Condition":"IfGreater"}'
+
+# Never expire (Redis PERSIST)
+curl -X PUT 'http://localhost:8000/v1.0/containers/sessions/object/expiry?key=user-42' \
+  -H 'Content-Type: application/json' -d '{}'
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `TtlSeconds` | long or null | Expire this many seconds from now. Zero or negative expires the object immediately |
+| `ExpiresUtc` | string or null | Absolute ISO 8601 time. A time in the past expires the object immediately |
+| `Condition` | string | `Always` (default), `IfNoExpiry` (Redis `NX`), `IfHasExpiry` (`XX`), `IfGreater` (`GT`), `IfLess` (`LT`). An object with no expiry counts as never expiring, so `IfGreater` never applies to it and `IfLess` always does |
+
+Send `TtlSeconds` or `ExpiresUtc`, not both (`400`). Send neither to clear the expiry.
+
+```json
+{
+  "ContainerName": "sessions",
+  "Key": "user-42",
+  "ExtentId": "ext_mxap24rr_fMVV7karxbG",
+  "Applied": true,
+  "PreviousExpiresUtc": "2026-12-05T17:44:46.800197Z",
+  "ExpiresUtc": "2026-12-05T17:54:46.800197Z"
+}
+```
+
+`200` whether or not the condition was met (`Applied` says which). `404` if the object does not exist
+or has already expired: an expired object cannot be revived by clearing its expiry, as in Redis.
 
 ---
 

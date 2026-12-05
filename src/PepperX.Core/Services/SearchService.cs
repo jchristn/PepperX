@@ -137,7 +137,8 @@ namespace PepperX.Core.Services
                     Tags = new Dictionary<string, string>(extent.Tags),
                     Object = null,
                     HasMetadataObject = extent.HasMetadataObject,
-                    CreatedUtc = extent.CreatedUtc
+                    CreatedUtc = extent.CreatedUtc,
+                    ExpiresUtc = extent.ExpiresUtc
                 });
             }
 

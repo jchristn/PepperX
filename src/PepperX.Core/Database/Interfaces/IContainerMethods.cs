@@ -92,6 +92,15 @@ namespace PepperX.Core.Database.Interfaces
         Task<Container?> UpdateMultipartExpiryAsync(string id, int? days, CancellationToken token = default);
 
         /// <summary>
+        /// Set or clear a container's default time-to-live in seconds.
+        /// </summary>
+        /// <param name="id">Container identifier.</param>
+        /// <param name="seconds">Default time-to-live in seconds, or null to clear it.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The updated container, or null if it does not exist.</returns>
+        Task<Container?> UpdateDefaultTtlAsync(string id, long? seconds, CancellationToken token = default);
+
+        /// <summary>
         /// Replace a container's cache settings.
         /// </summary>
         /// <param name="id">Container identifier.</param>

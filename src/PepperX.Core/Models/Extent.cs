@@ -172,6 +172,12 @@ namespace PepperX.Core.Models
         }
 
         /// <summary>
+        /// Absolute UTC expiry, or null when the object never expires. An extent whose expiry has passed is
+        /// invisible to every read, head, list, and search, even before the expiry sweeper reclaims it.
+        /// </summary>
+        public DateTime? ExpiresUtc { get; set; } = null;
+
+        /// <summary>
         /// UTC creation timestamp.
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;

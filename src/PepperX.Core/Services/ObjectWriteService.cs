@@ -9,6 +9,8 @@ namespace PepperX.Core.Services
     using System.Threading.Tasks;
     using PepperX.Core.Caching;
     using PepperX.Core.Database;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
@@ -37,6 +39,7 @@ namespace PepperX.Core.Services
         private readonly ObjectDeleteService _DeleteService;
         private readonly ContainerCacheManager _Cache;
         private readonly LoggingModule? _Logging;
+        private readonly ObjectEventBus? _Events;
         private readonly string _Header = "[ObjectWriteService] ";
 
         #endregion
@@ -53,9 +56,11 @@ namespace PepperX.Core.Services
         /// <param name="deleteService">Delete service (used to destroy a replaced extent).</param>
         /// <param name="cache">Per-container cache manager.</param>
         /// <param name="logging">Optional logging module.</param>
+        /// <param name="events">Optional event bus; when set, writes publish <c>Written</c> and <c>MetadataUpdated</c> events.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public ObjectWriteService(IMetadataDatabaseDriver db, IExtentStorageDriver storage, PepperXSettings settings, ObjectReadService readService, ObjectDeleteService deleteService, ContainerCacheManager cache, LoggingModule? logging = null)
+        public ObjectWriteService(IMetadataDatabaseDriver db, IExtentStorageDriver storage, PepperXSettings settings, ObjectReadService readService, ObjectDeleteService deleteService, ContainerCacheManager cache, LoggingModule? logging = null, ObjectEventBus? events = null)
         {
+            _Events = events;
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
@@ -86,7 +91,10 @@ namespace PepperX.Core.Services
         /// <param name="etagOverride">Optional S3 ETag to persist on the object (used by multipart completion
         /// to store the <c>digest-N</c> ETag, which differs from the content MD5). Null for ordinary writes,
         /// whose S3 ETag is derived from the content MD5.</param>
+        /// <param name="expiry">Expiry for the written object, or null for <see cref="ObjectExpiry.Default"/>
+        /// (the container default time-to-live, if any).</param>
         /// <returns>The write result.</returns>
+        /// <exception cref="ArgumentException">The expiry is not in the future.</exception>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
         /// <exception cref="ObjectAlreadyExistsException">The key exists and no-overwrite was requested.</exception>
         /// <exception cref="ObjectTooLargeException">The payload or a metadata field exceeds a limit.</exception>
@@ -100,7 +108,8 @@ namespace PepperX.Core.Services
             object? metadataObject,
             bool noOverwrite,
             CancellationToken token = default,
-            string? etagOverride = null)
+            string? etagOverride = null,
+            ObjectExpiry? expiry = null)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("object.write", ActivityKind.Internal);
@@ -114,8 +123,9 @@ namespace PepperX.Core.Services
                 List<string> normalizedLabels = NormalizeLabels(labels);
                 Dictionary<string, string> normalizedTags = tags ?? new Dictionary<string, string>();
                 ValidateMetadata(normalizedLabels, normalizedTags, metadataObject);
+                DateTime? expiresUtc = await ResolveExpiryAsync(container, key, expiry ?? ObjectExpiry.Default, token).ConfigureAwait(false);
 
-                ExtentHeader header = BuildHeader(container, key, contentType, normalizedLabels, normalizedTags, metadataObject, etagOverride);
+                ExtentHeader header = BuildHeader(container, key, contentType, normalizedLabels, normalizedTags, metadataObject, etagOverride, expiresUtc);
 
                 // Write-through capture (D-goal): tee the payload into memory as it streams to storage, bounded
                 // by the container's per-object ceiling, so a within-ceiling write can populate the cache in one
@@ -140,6 +150,7 @@ namespace PepperX.Core.Services
 
                     extent = BuildExtent(container, key, contentType, result, metadataObject != null, normalizedLabels, normalizedTags, header);
                     extent.Etag = etagOverride;
+                    extent.ExpiresUtc = expiresUtc;
 
                     try
                     {
@@ -169,6 +180,7 @@ namespace PepperX.Core.Services
                 }
 
                 PopulateCacheOnWrite(container, key, extent, capturedPayload, metadataObject);
+                _Events?.Publish(ObjectEventTypeEnum.Written, container.Id, container.Name, key, extent.Id, extent.SizeBytes, extent.ExpiresUtc);
                 ObjectWriteResponse __response = BuildResponse(extent, replaced);
                 PepperXTelemetry.AddObjectBytesWritten(__response.SizeBytes);
                 return __response;
@@ -224,7 +236,8 @@ namespace PepperX.Core.Services
                 {
                     if (handle == null) throw new ObjectNotFoundException(containerName, key);
 
-                    ExtentHeader header = BuildHeader(container, key, existing.ContentType, labels, tags, metadataObject, existing.Etag);
+                    // The expiry is part of the object's identity, not its metadata: a metadata rewrite keeps it.
+                    ExtentHeader header = BuildHeader(container, key, existing.ContentType, labels, tags, metadataObject, existing.Etag, existing.ExpiresUtc);
 
                     long ceiling = container.Cache.MaxCacheableObjectBytes;
                     bool tryCapture = container.Cache.Enabled && ceiling > 0;
@@ -237,6 +250,7 @@ namespace PepperX.Core.Services
                         ExtentWriteResult result = await _Storage.WriteAsync(header, (Stream?)capture ?? handle.Payload, token).ConfigureAwait(false);
                         newExtent = BuildExtent(container, key, existing.ContentType, result, metadataObject != null, labels, tags, header);
                         newExtent.Etag = existing.Etag;
+                        newExtent.ExpiresUtc = existing.ExpiresUtc;
 
                         await handle.DisposeAsync().ConfigureAwait(false);
 
@@ -260,6 +274,7 @@ namespace PepperX.Core.Services
                     }
 
                     PopulateCacheOnWrite(container, key, newExtent, capturedPayload, metadataObject);
+                    _Events?.Publish(ObjectEventTypeEnum.MetadataUpdated, container.Id, container.Name, key, newExtent.Id, newExtent.SizeBytes, newExtent.ExpiresUtc);
                     return BuildResponse(newExtent, true);
                 }
             }
@@ -310,7 +325,8 @@ namespace PepperX.Core.Services
                 Tags = new Dictionary<string, string>(extent.Tags),
                 Object = metadataObject,
                 HasMetadataObject = extent.HasMetadataObject,
-                CreatedUtc = extent.CreatedUtc
+                CreatedUtc = extent.CreatedUtc,
+                ExpiresUtc = extent.ExpiresUtc
             };
 
             try
@@ -408,7 +424,27 @@ namespace PepperX.Core.Services
             return result;
         }
 
-        private static ExtentHeader BuildHeader(Container container, string key, string? contentType, List<string> labels, Dictionary<string, string> tags, object? metadataObject, string? etag)
+        private async Task<DateTime?> ResolveExpiryAsync(Container container, string key, ObjectExpiry expiry, CancellationToken token)
+        {
+            switch (expiry.Mode)
+            {
+                case ExpiryModeEnum.None:
+                    return null;
+                case ExpiryModeEnum.At:
+                    if (!expiry.ExpiresUtc.HasValue || expiry.ExpiresUtc.Value <= DateTime.UtcNow)
+                        throw new ArgumentException("The expiry must be in the future.");
+                    return expiry.ExpiresUtc.Value;
+                case ExpiryModeEnum.Keep:
+                    // Redis KEEPTTL: carry the current live object's expiry (none if there is no live object).
+                    Extent? current = await _Db.Extents.ReadActiveAsync(container.Id, key, token).ConfigureAwait(false);
+                    return current?.ExpiresUtc;
+                default:
+                    if (container.DefaultTtlSeconds.HasValue) return ObjectExpiry.AddSeconds(DateTime.UtcNow, container.DefaultTtlSeconds.Value);
+                    return null;
+            }
+        }
+
+        private static ExtentHeader BuildHeader(Container container, string key, string? contentType, List<string> labels, Dictionary<string, string> tags, object? metadataObject, string? etag, DateTime? expiresUtc)
         {
             return new ExtentHeader
             {
@@ -421,7 +457,8 @@ namespace PepperX.Core.Services
                 Labels = labels,
                 Tags = tags,
                 Object = metadataObject,
-                CreatedUtc = DateTime.UtcNow
+                CreatedUtc = DateTime.UtcNow,
+                ExpiresUtc = expiresUtc
             };
         }
 
@@ -457,7 +494,8 @@ namespace PepperX.Core.Services
                 Sha256 = extent.Sha256,
                 Md5 = extent.Md5,
                 ContentType = extent.ContentType,
-                Replaced = replaced
+                Replaced = replaced,
+                ExpiresUtc = extent.ExpiresUtc
             };
         }
 

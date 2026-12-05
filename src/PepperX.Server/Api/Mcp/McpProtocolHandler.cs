@@ -9,6 +9,7 @@ namespace PepperX.Server.Api.Mcp
     using System.Threading.Tasks;
     using PepperX.Core;
     using PepperX.Core.Enumeration;
+    using PepperX.Core.Enums;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Serialization;
@@ -44,6 +45,7 @@ namespace PepperX.Server.Api.Mcp
         private readonly ObjectWriteService _Writes;
         private readonly ObjectReadService _Reads;
         private readonly ObjectDeleteService _Deletes;
+        private readonly ObjectExpiryService _Expiry;
         private readonly SearchService _Search;
         private readonly StatisticsService _Statistics;
         private readonly McpSettings _Settings;
@@ -65,13 +67,15 @@ namespace PepperX.Server.Api.Mcp
         /// <param name="writes">Write service.</param>
         /// <param name="reads">Read service.</param>
         /// <param name="deletes">Delete service.</param>
+        /// <param name="expiry">Expiry service.</param>
         /// <param name="search">Search service.</param>
         /// <param name="statistics">Statistics service.</param>
         /// <param name="settings">MCP settings.</param>
         /// <param name="logging">Optional logging module.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public McpProtocolHandler(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, SearchService search, StatisticsService statistics, McpSettings settings, LoggingModule? logging)
+        public McpProtocolHandler(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, SearchService search, StatisticsService statistics, McpSettings settings, LoggingModule? logging)
         {
+            _Expiry = expiry ?? throw new ArgumentNullException(nameof(expiry));
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
             _Writes = writes ?? throw new ArgumentNullException(nameof(writes));
             _Reads = reads ?? throw new ArgumentNullException(nameof(reads));
@@ -156,7 +160,7 @@ namespace PepperX.Server.Api.Mcp
         {
             Reg("pepperx_container_create", "Create a container.", SchemaContainerCreate(), async (a, ct) =>
             {
-                ContainerCreateRequest req = new ContainerCreateRequest { Name = a.Name ?? a.Container ?? string.Empty, Tags = a.Tags };
+                ContainerCreateRequest req = new ContainerCreateRequest { Name = a.Name ?? a.Container ?? string.Empty, Tags = a.Tags, DefaultTtlSeconds = a.DefaultTtlSeconds };
                 return Ok(await _Containers.CreateAsync(req, ct).ConfigureAwait(false));
             });
 
@@ -175,19 +179,32 @@ namespace PepperX.Server.Api.Mcp
             Reg("pepperx_container_update_tags", "Replace a container's tags.", SchemaContainerTags(), async (a, ct) =>
                 Ok(await _Containers.UpdateTagsAsync(a.Container ?? string.Empty, a.Tags ?? new System.Collections.Generic.Dictionary<string, string>(), ct).ConfigureAwait(false)));
 
+            Reg("pepperx_container_set_default_ttl", "Set or clear a container's default object time-to-live, in seconds. Applies to writes made after the change that give no expiry of their own.", SchemaContainerDefaultTtl(), async (a, ct) =>
+                Ok(await _Containers.SetDefaultTtlAsync(a.Container ?? string.Empty, a.DefaultTtlSeconds, ct).ConfigureAwait(false)));
+
             Reg("pepperx_container_delete", "Delete a container.", SchemaContainerDelete(), async (a, ct) =>
             {
                 await _Containers.DeleteAsync(a.Container ?? string.Empty, a.Force, ct).ConfigureAwait(false);
                 return Ok(new { Deleted = true });
             });
 
-            Reg("pepperx_object_write", "Write an object (base64 payload).", SchemaObjectWrite(), async (a, ct) =>
+            Reg("pepperx_object_write", "Write an object (base64 payload). Optional ttlSeconds, expiresUtc, or noExpiry set its expiry; with none, the container's default TTL applies.", SchemaObjectWrite(), async (a, ct) =>
             {
                 byte[] payload = string.IsNullOrEmpty(a.DataBase64) ? Array.Empty<byte>() : Convert.FromBase64String(a.DataBase64);
+                ObjectExpiry expiry = ObjectExpiry.FromRequest(a.TtlSeconds, a.ExpiresUtc, a.NoExpiry);
                 using (MemoryStream ms = new MemoryStream(payload))
                 {
-                    return Ok(await _Writes.WriteAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, ms, a.ContentType, a.Labels, a.Tags, a.Object, a.NoOverwrite, ct).ConfigureAwait(false));
+                    return Ok(await _Writes.WriteAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, ms, a.ContentType, a.Labels, a.Tags, a.Object, a.NoOverwrite, ct, null, expiry).ConfigureAwait(false));
                 }
+            });
+
+            Reg("pepperx_object_set_expiry", "Set, change, or clear an object's expiry without rewriting it. Give expiresUtc or ttlSeconds to set it, or neither to clear it. A time at or before now expires the object immediately. condition (Always, IfNoExpiry, IfHasExpiry, IfGreater, IfLess) mirrors Redis EXPIRE NX/XX/GT/LT.", SchemaObjectExpiry(), async (a, ct) =>
+            {
+                ExpiryConditionEnum condition = ExpiryConditionEnum.Always;
+                if (!string.IsNullOrEmpty(a.Condition) && !Enum.TryParse(a.Condition, true, out condition))
+                    return Err("Unknown condition '" + a.Condition + "'. Use Always, IfNoExpiry, IfHasExpiry, IfGreater, or IfLess.");
+                UpdateExpiryRequest req = new UpdateExpiryRequest { ExpiresUtc = a.ExpiresUtc, TtlSeconds = a.TtlSeconds, Condition = condition };
+                return Ok(await _Expiry.UpdateAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, req, ct).ConfigureAwait(false));
             });
 
             Reg("pepperx_object_read", "Read an object payload (base64, size-capped).", SchemaObject(), async (a, ct) =>
@@ -288,9 +305,21 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     name = Prop("string", "Container name: 3-63 characters, lowercase letters, digits, and hyphens, starting and ending with a letter or digit."),
-                    tags = StringMap("Optional tags to attach to the container.")
+                    tags = StringMap("Optional tags to attach to the container."),
+                    defaultTtlSeconds = Prop("integer", "Optional default time-to-live in seconds for objects written without an explicit expiry.")
                 },
                 "name");
+        }
+
+        private static object SchemaContainerDefaultTtl()
+        {
+            return Schema(
+                new
+                {
+                    container = Prop("string", "Container name."),
+                    defaultTtlSeconds = Prop("integer", "Default time-to-live in seconds. Omit or null to clear the default.")
+                },
+                "container");
         }
 
         private static object SchemaContainerTags()
@@ -338,7 +367,24 @@ namespace PepperX.Server.Api.Mcp
                     labels = StringArray("Flat list of labels to attach. Searchable."),
                     tags = StringMap("Key-value tags to attach. Searchable."),
                     @object = new { description = "Freeform JSON metadata of any shape. Stored alongside the object but not searchable field-by-field." },
-                    noOverwrite = Prop("boolean", "Fail instead of replacing an existing object at this key.")
+                    noOverwrite = Prop("boolean", "Fail instead of replacing an existing object at this key."),
+                    ttlSeconds = Prop("integer", "Expire the object this many seconds after the write (greater than zero)."),
+                    expiresUtc = Prop("string", "Expire the object at this ISO 8601 UTC time, for example 2026-12-31T23:59:59Z. Must be in the future."),
+                    noExpiry = Prop("boolean", "Never expire the object, even if the container has a default TTL.")
+                },
+                "container", "key");
+        }
+
+        private static object SchemaObjectExpiry()
+        {
+            return Schema(
+                new
+                {
+                    container = Prop("string", "Container name."),
+                    key = Prop("string", "Object key."),
+                    ttlSeconds = Prop("integer", "Expire the object this many seconds from now. Zero or less expires it immediately."),
+                    expiresUtc = Prop("string", "Expire the object at this ISO 8601 UTC time. A past time expires it immediately."),
+                    condition = Prop("string", "Always (default), IfNoExpiry, IfHasExpiry, IfGreater, or IfLess.")
                 },
                 "container", "key");
         }

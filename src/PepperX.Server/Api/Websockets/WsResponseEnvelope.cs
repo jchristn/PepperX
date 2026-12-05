@@ -15,6 +15,12 @@ namespace PepperX.Server.Api.Websockets
         public string? RequestId { get; set; } = null;
 
         /// <summary>
+        /// Message type. Always <c>Response</c> for a reply to a request; server-pushed messages use
+        /// <see cref="WsNotificationEnvelope"/> with type <c>Notification</c> or <c>Overflow</c>.
+        /// </summary>
+        public string Type { get; set; } = "Response";
+
+        /// <summary>
         /// Whether the operation succeeded.
         /// </summary>
         public bool Success { get; set; } = true;

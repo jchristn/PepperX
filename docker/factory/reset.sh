@@ -24,6 +24,22 @@ done
 
 cd "$COMPOSE_DIR"
 
+# Ports come from docker/.env (or the environment, which compose also honors), so a stack running on
+# shifted ports is reset and seeded on the ports it actually uses.
+env_value() {
+  local name="$1" fallback="$2" value="${!1:-}"
+  if [ -z "$value" ] && [ -f .env ]; then
+    value="$(grep -E "^${name}=" .env | tail -n 1 | cut -d= -f2- | tr -d '\r')"
+  fi
+  echo "${value:-$fallback}"
+}
+NODE1_REST="$(env_value PEPPERX_NODE1_REST_PORT 8000)"
+NODE1_S3="$(env_value PEPPERX_NODE1_S3_PORT 8001)"
+NODE1_RESP="$(env_value PEPPERX_NODE1_RESP_PORT 6379)"
+NODE2_REST="$(env_value PEPPERX_NODE2_REST_PORT 8010)"
+DASHBOARD="$(env_value PEPPERX_DASHBOARD_PORT 3000)"
+HEALTH_URL="http://localhost:${NODE1_REST}/v1.0/api/health"
+
 echo "==> Stopping the stack and removing its volumes"
 # -v is what makes this a factory reset rather than a restart: without it the Postgres data and the
 # extent files survive, and the node would come back up describing objects you meant to destroy.
@@ -34,25 +50,25 @@ docker compose up -d --build
 
 echo "==> Waiting for node1 to answer"
 for _ in $(seq 1 60); do
-  if curl --fail --silent --output /dev/null http://localhost:8000/v1.0/api/health; then
+  if curl --fail --silent --output /dev/null ${HEALTH_URL}; then
     echo "    node1 is healthy"
     break
   fi
   sleep 2
 done
 
-if ! curl --fail --silent --output /dev/null http://localhost:8000/v1.0/api/health; then
+if ! curl --fail --silent --output /dev/null ${HEALTH_URL}; then
   echo "node1 did not become healthy. Check: docker compose logs node1" >&2
   exit 1
 fi
 
 if [ "$SEED" -eq 1 ]; then
   echo "==> Seeding sample data"
-  python3 "${SCRIPT_DIR}/seed.py" http://localhost:8000
+  python3 "${SCRIPT_DIR}/seed.py" "http://localhost:${NODE1_REST}"
 fi
 
 echo
 echo "Ready."
-echo "  Dashboard  http://localhost:3000  (connect to http://localhost:8000)"
-echo "  node1 REST http://localhost:8000    node2 REST http://localhost:8010"
-echo "  S3         http://localhost:8001    RESP  localhost:6379"
+echo "  Dashboard  http://localhost:${DASHBOARD}  (connect to http://localhost:${NODE1_REST})"
+echo "  node1 REST http://localhost:${NODE1_REST}    node2 REST http://localhost:${NODE2_REST} (cluster profile)"
+echo "  S3         http://localhost:${NODE1_S3}    RESP  localhost:${NODE1_RESP}"

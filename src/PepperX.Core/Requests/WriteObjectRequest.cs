@@ -41,6 +41,23 @@ namespace PepperX.Core.Requests
         /// </summary>
         public bool NoOverwrite { get; set; } = false;
 
+        /// <summary>
+        /// Time-to-live in seconds; the object expires this many seconds after the write. Null to leave unset.
+        /// Must be greater than zero. Set at most one of <see cref="TtlSeconds"/>, <see cref="ExpiresUtc"/>,
+        /// and <see cref="NoExpiry"/>; with none set, the container default time-to-live applies.
+        /// </summary>
+        public long? TtlSeconds { get; set; } = null;
+
+        /// <summary>
+        /// Absolute UTC expiry. Null to leave unset. Must be in the future.
+        /// </summary>
+        public DateTime? ExpiresUtc { get; set; } = null;
+
+        /// <summary>
+        /// When true, the object never expires, even if the container has a default time-to-live. Default false.
+        /// </summary>
+        public bool NoExpiry { get; set; } = false;
+
         #endregion
 
         #region Constructors-and-Factories

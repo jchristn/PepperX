@@ -1,5 +1,6 @@
 namespace PepperX.Server.Api.Mcp
 {
+    using System;
     using System.Collections.Generic;
 
     /// <summary>
@@ -57,6 +58,21 @@ namespace PepperX.Server.Api.Mcp
 
         /// <summary>Container names to restrict a cross-container search.</summary>
         public List<string>? Containers { get; set; } = null;
+
+        /// <summary>Time-to-live in whole seconds (greater than zero) for a write or an expiry change.</summary>
+        public long? TtlSeconds { get; set; } = null;
+
+        /// <summary>Absolute UTC expiry for a write or an expiry change.</summary>
+        public DateTime? ExpiresUtc { get; set; } = null;
+
+        /// <summary>When true, the written object never expires, overriding the container default TTL.</summary>
+        public bool NoExpiry { get; set; } = false;
+
+        /// <summary>Condition for an expiry change: Always, IfNoExpiry, IfHasExpiry, IfGreater, or IfLess.</summary>
+        public string? Condition { get; set; } = null;
+
+        /// <summary>Container default time-to-live in seconds, or null to clear it.</summary>
+        public long? DefaultTtlSeconds { get; set; } = null;
 
         #endregion
 

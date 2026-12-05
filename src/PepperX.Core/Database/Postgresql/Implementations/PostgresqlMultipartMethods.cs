@@ -17,7 +17,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     {
         #region Private-Members
 
-        private const string _UploadColumns = "id, container_id, object_key, content_type, tags, initiated_utc, expires_utc";
+        private const string _UploadColumns = "id, container_id, object_key, content_type, tags, initiated_utc, expires_utc, object_ttl_seconds, object_expires_utc, object_no_expiry";
         private const string _PartColumns = "id, upload_id, part_number, size_bytes, md5, sha256, storage_location, created_utc";
         private readonly NpgsqlDataSource _DataSource;
 
@@ -45,14 +45,17 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (upload == null) throw new ArgumentNullException(nameof(upload));
 
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "INSERT INTO multipart_uploads (id, container_id, object_key, content_type, tags, initiated_utc, expires_utc) " +
-                "VALUES (@id, @cid, @key, @ct, @tags, @iu, @eu);"))
+                "INSERT INTO multipart_uploads (id, container_id, object_key, content_type, tags, initiated_utc, expires_utc, object_ttl_seconds, object_expires_utc, object_no_expiry) " +
+                "VALUES (@id, @cid, @key, @ct, @tags, @iu, @eu, @ottl, @oexp, @onoexp);"))
             {
                 cmd.Parameters.AddWithValue("id", upload.Id);
                 cmd.Parameters.AddWithValue("cid", upload.ContainerId);
                 cmd.Parameters.AddWithValue("key", upload.Key);
                 cmd.Parameters.AddWithValue("ct", (object?)upload.ContentType ?? DBNull.Value);
                 cmd.Parameters.Add(Converters.JsonbParam("tags", upload.Tags));
+                cmd.Parameters.Add(new NpgsqlParameter("ottl", NpgsqlTypes.NpgsqlDbType.Bigint) { Value = (object?)upload.ObjectTtlSeconds ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("oexp", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = upload.ObjectExpiresUtc.HasValue ? Converters.AsUtc(upload.ObjectExpiresUtc.Value) : DBNull.Value });
+                cmd.Parameters.AddWithValue("onoexp", upload.ObjectNoExpiry);
                 cmd.Parameters.AddWithValue("iu", Converters.AsUtc(upload.InitiatedUtc));
                 cmd.Parameters.AddWithValue("eu", Converters.AsUtc(upload.ExpiresUtc));
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);

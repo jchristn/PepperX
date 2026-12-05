@@ -1,6 +1,7 @@
 namespace PepperX.Server.Api.Websockets
 {
     using System;
+    using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.IO;
@@ -13,6 +14,7 @@ namespace PepperX.Server.Api.Websockets
     using PepperX.Core.Database;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
+    using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
@@ -38,9 +40,14 @@ namespace PepperX.Server.Api.Websockets
         private readonly ObjectWriteService _Writes;
         private readonly ObjectReadService _Reads;
         private readonly ObjectDeleteService _Deletes;
+        private readonly ObjectExpiryService _Expiry;
         private readonly SearchService _Search;
         private readonly StatisticsService _Statistics;
+        private readonly ObjectEventBus? _Events;
         private readonly WebsocketSettings _Settings;
+        private readonly NotificationSettings _Notifications;
+        private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _PendingStarts = new ConcurrentDictionary<string, TaskCompletionSource<bool>>();
+        private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, ObjectEventSubscription>> _Subscriptions = new ConcurrentDictionary<Guid, ConcurrentDictionary<string, ObjectEventSubscription>>();
         private readonly string _Header = "[WebsocketProtocolHandler] ";
         private readonly LoggingModule? _Logging;
 
@@ -57,20 +64,26 @@ namespace PepperX.Server.Api.Websockets
         /// <param name="writes">Write service.</param>
         /// <param name="reads">Read service.</param>
         /// <param name="deletes">Delete service.</param>
+        /// <param name="expiry">Expiry service.</param>
         /// <param name="search">Search service.</param>
         /// <param name="statistics">Statistics service.</param>
+        /// <param name="events">Event bus used for subscriptions, or null to refuse Subscribe.</param>
         /// <param name="settings">WebSocket settings.</param>
+        /// <param name="notifications">Notification settings.</param>
         /// <param name="logging">Optional logging module.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public WebsocketProtocolHandler(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, SearchService search, StatisticsService statistics, WebsocketSettings settings, LoggingModule? logging)
+        public WebsocketProtocolHandler(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, SearchService search, StatisticsService statistics, ObjectEventBus? events, WebsocketSettings settings, NotificationSettings notifications, LoggingModule? logging)
         {
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
             _Writes = writes ?? throw new ArgumentNullException(nameof(writes));
             _Reads = reads ?? throw new ArgumentNullException(nameof(reads));
             _Deletes = deletes ?? throw new ArgumentNullException(nameof(deletes));
+            _Expiry = expiry ?? throw new ArgumentNullException(nameof(expiry));
             _Search = search ?? throw new ArgumentNullException(nameof(search));
             _Statistics = statistics ?? throw new ArgumentNullException(nameof(statistics));
+            _Events = events;
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _Notifications = notifications ?? throw new ArgumentNullException(nameof(notifications));
             _Logging = logging;
         }
 
@@ -122,7 +135,11 @@ namespace PepperX.Server.Api.Websockets
             _Server = new WatsonWsServer(hosts, _Settings.Port, false);
             _Server.MessageReceived += OnMessageReceived;
             _Server.ClientConnected += (_, _) => PepperXTelemetry.WsConnectionOpened();
-            _Server.ClientDisconnected += (_, _) => PepperXTelemetry.WsConnectionClosed();
+            _Server.ClientDisconnected += (_, args) =>
+            {
+                PepperXTelemetry.WsConnectionClosed();
+                EndSubscriptions(args.Client.Guid);
+            };
             _Server.Start();
         }
 
@@ -131,6 +148,7 @@ namespace PepperX.Server.Api.Websockets
         /// </summary>
         public void Stop()
         {
+            foreach (Guid client in new List<Guid>(_Subscriptions.Keys)) EndSubscriptions(client);
             try { _Server?.Stop(); } catch (Exception) { }
             _Server?.Dispose();
             _Server = null;
@@ -148,7 +166,7 @@ namespace PepperX.Server.Api.Websockets
 
             _ = Task.Run(async () =>
             {
-                WsResponseEnvelope response = await HandleAsync(data).ConfigureAwait(false);
+                WsResponseEnvelope response = await HandleAsync(clientGuid, data).ConfigureAwait(false);
                 try
                 {
                     string json = _Serializer.SerializeJson(response, false) ?? "{}";
@@ -158,10 +176,17 @@ namespace PepperX.Server.Api.Websockets
                 {
                     _Logging?.Debug("[WebsocketProtocolHandler] send failed: " + ex.Message);
                 }
+                finally
+                {
+                    // A subscription's notifications start only after its Subscribe reply has been sent, so a
+                    // client always learns the SubscriptionId before the first event that carries it.
+                    if (response.Result is WsSubscriptionResponse started && _PendingStarts.TryRemove(started.SubscriptionId, out TaskCompletionSource<bool>? gate))
+                        gate.TrySetResult(true);
+                }
             });
         }
 
-        private async Task<WsResponseEnvelope> HandleAsync(byte[] data)
+        private async Task<WsResponseEnvelope> HandleAsync(Guid clientGuid, byte[] data)
         {
             WsRequestEnvelope request;
             try
@@ -184,7 +209,7 @@ namespace PepperX.Server.Api.Websockets
 
             try
             {
-                return await DispatchAsync(request).ConfigureAwait(false);
+                return await DispatchAsync(clientGuid, request).ConfigureAwait(false);
             }
             catch (PepperXException ex)
             {
@@ -210,7 +235,7 @@ namespace PepperX.Server.Api.Websockets
             }
         }
 
-        private async Task<WsResponseEnvelope> DispatchAsync(WsRequestEnvelope request)
+        private async Task<WsResponseEnvelope> DispatchAsync(Guid clientGuid, WsRequestEnvelope request)
         {
             CancellationToken ct = CancellationToken.None;
 
@@ -279,6 +304,15 @@ namespace PepperX.Server.Api.Websockets
                 case WsOperationEnum.AdminNodes:
                     return Ok(request, await _Statistics.GetNodesAsync(ct).ConfigureAwait(false));
 
+                case WsOperationEnum.ObjectUpdateExpiry:
+                    return Ok(request, await _Expiry.UpdateAsync(RequireContainer(request), RequireKey(request), Bind<UpdateExpiryRequest>(request.Body) ?? new UpdateExpiryRequest(), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.Subscribe:
+                    return Subscribe(clientGuid, request);
+
+                case WsOperationEnum.Unsubscribe:
+                    return Unsubscribe(clientGuid, request);
+
                 default:
                     return Fail(request.RequestId, ApiErrorEnum.BadRequest, 400, "Unsupported operation.");
             }
@@ -291,7 +325,8 @@ namespace PepperX.Server.Api.Websockets
 
             using (MemoryStream ms = new MemoryStream(payload))
             {
-                ObjectWriteResponse write = await _Writes.WriteAsync(RequireContainer(request), RequireKey(request), ms, body.ContentType, body.Labels, body.Tags, body.Object, body.NoOverwrite, ct).ConfigureAwait(false);
+                ObjectExpiry expiry = ObjectExpiry.FromRequest(body.TtlSeconds, body.ExpiresUtc, body.NoExpiry);
+                ObjectWriteResponse write = await _Writes.WriteAsync(RequireContainer(request), RequireKey(request), ms, body.ContentType, body.Labels, body.Tags, body.Object, body.NoOverwrite, ct, null, expiry).ConfigureAwait(false);
                 return Ok(request, write, 201);
             }
         }
@@ -311,11 +346,119 @@ namespace PepperX.Server.Api.Websockets
                         ExtentId = handle.Extent.Id,
                         handle.Extent.SizeBytes,
                         handle.Extent.Sha256,
-                        handle.Extent.ContentType
+                        handle.Extent.ContentType,
+                        handle.Extent.ExpiresUtc
                     });
                     response.DataBase64 = Convert.ToBase64String(ms.ToArray());
                     return response;
                 }
+            }
+        }
+
+        private WsResponseEnvelope Subscribe(Guid clientGuid, WsRequestEnvelope request)
+        {
+            if (_Events == null || !_Events.Enabled)
+                return Fail(request.RequestId, ApiErrorEnum.BadRequest, 400, "Object notifications are disabled on this node.");
+
+            ConcurrentDictionary<string, ObjectEventSubscription> mine = _Subscriptions.GetOrAdd(clientGuid, _ => new ConcurrentDictionary<string, ObjectEventSubscription>());
+            if (mine.Count >= _Notifications.MaxSubscriptionsPerConnection)
+                return Fail(request.RequestId, ApiErrorEnum.BadRequest, 400, "This connection already has the maximum of " + _Notifications.MaxSubscriptionsPerConnection + " subscriptions.");
+
+            ObjectEventFilter filter = Bind<ObjectEventFilter>(request.Body) ?? new ObjectEventFilter();
+            ObjectEventSubscription subscription = _Events.Subscribe(filter);
+            mine[subscription.Id] = subscription;
+            TaskCompletionSource<bool> gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _PendingStarts[subscription.Id] = gate;
+            _ = Task.Run(() => PumpSubscriptionAsync(clientGuid, subscription, gate.Task));
+
+            return Ok(request, new WsSubscriptionResponse
+            {
+                SubscriptionId = subscription.Id,
+                Filter = subscription.Filter,
+                ClusterWide = _Events.ClusterFanout
+            }, 201);
+        }
+
+        private WsResponseEnvelope Unsubscribe(Guid clientGuid, WsRequestEnvelope request)
+        {
+            WsUnsubscribeRequest body = Bind<WsUnsubscribeRequest>(request.Body) ?? new WsUnsubscribeRequest();
+            if (!_Subscriptions.TryGetValue(clientGuid, out ConcurrentDictionary<string, ObjectEventSubscription>? mine))
+                mine = new ConcurrentDictionary<string, ObjectEventSubscription>();
+
+            if (String.IsNullOrEmpty(body.SubscriptionId))
+            {
+                int ended = mine.Count;
+                EndSubscriptions(clientGuid);
+                return Ok(request, new { Unsubscribed = ended });
+            }
+
+            if (!mine.TryRemove(body.SubscriptionId, out ObjectEventSubscription? subscription))
+                return Fail(request.RequestId, ApiErrorEnum.NotFound, 404, "Subscription '" + body.SubscriptionId + "' not found on this connection.");
+
+            subscription.Dispose();
+            return Ok(request, new { Unsubscribed = 1 });
+        }
+
+        private void EndSubscriptions(Guid clientGuid)
+        {
+            if (!_Subscriptions.TryRemove(clientGuid, out ConcurrentDictionary<string, ObjectEventSubscription>? mine)) return;
+            foreach (ObjectEventSubscription subscription in mine.Values) subscription.Dispose();
+        }
+
+        private async Task PumpSubscriptionAsync(Guid clientGuid, ObjectEventSubscription subscription, Task started)
+        {
+            await Task.WhenAny(started, Task.Delay(5000)).ConfigureAwait(false);
+            _PendingStarts.TryRemove(subscription.Id, out _);
+
+            // One pump per subscription delivers its queue in order. The subscription is bounded, so a client
+            // that reads slowly loses events rather than growing server memory; the gap is reported once, as an
+            // Overflow message, before the next event that does get through.
+            try
+            {
+                while (await subscription.WaitToReadAsync().ConfigureAwait(false))
+                {
+                    while (subscription.Reader.TryRead(out ObjectEvent? evt))
+                    {
+                        long dropped = subscription.TakeOverflow();
+                        if (dropped > 0)
+                        {
+                            await SendNotificationAsync(clientGuid, new WsNotificationEnvelope { Type = "Overflow", SubscriptionId = subscription.Id, DroppedEvents = dropped }).ConfigureAwait(false);
+                        }
+
+                        if (!await SendNotificationAsync(clientGuid, new WsNotificationEnvelope { Type = "Notification", SubscriptionId = subscription.Id, Event = evt }).ConfigureAwait(false))
+                        {
+                            subscription.Dispose();
+                            return;
+                        }
+                    }
+
+                    long trailing = subscription.TakeOverflow();
+                    if (trailing > 0)
+                    {
+                        await SendNotificationAsync(clientGuid, new WsNotificationEnvelope { Type = "Overflow", SubscriptionId = subscription.Id, DroppedEvents = trailing }).ConfigureAwait(false);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _Logging?.Debug(_Header + "subscription " + subscription.Id + " pump ended: " + ex.Message);
+                subscription.Dispose();
+            }
+        }
+
+        private async Task<bool> SendNotificationAsync(Guid clientGuid, WsNotificationEnvelope envelope)
+        {
+            WatsonWsServer? server = _Server;
+            if (server == null) return false;
+            try
+            {
+                string json = _Serializer.SerializeJson(envelope, false) ?? "{}";
+                return await server.SendAsync(clientGuid, json, WebSocketMessageType.Text, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _Logging?.Debug(_Header + "notification send failed: " + ex.Message);
+                return false;
             }
         }
 

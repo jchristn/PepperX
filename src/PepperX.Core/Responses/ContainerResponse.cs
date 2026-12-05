@@ -69,6 +69,12 @@ namespace PepperX.Core.Responses
         public int? MultipartUploadExpiryDays { get; set; } = null;
 
         /// <summary>
+        /// Optional per-container default time-to-live in seconds, applied to writes that do not specify an
+        /// expiry. Null when objects written without an expiry never expire.
+        /// </summary>
+        public long? DefaultTtlSeconds { get; set; } = null;
+
+        /// <summary>
         /// Per-container cache configuration. Never null.
         /// </summary>
         public ContainerCacheSettings Cache
@@ -122,6 +128,7 @@ namespace PepperX.Core.Responses
                 LastUpdateUtc = container.LastUpdateUtc,
                 RespDatabaseIndex = container.RespDatabaseIndex,
                 MultipartUploadExpiryDays = container.MultipartUploadExpiryDays,
+                DefaultTtlSeconds = container.DefaultTtlSeconds,
                 Cache = container.Cache.Clone()
             };
         }

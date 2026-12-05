@@ -80,8 +80,27 @@ namespace PepperX.Core.Storage
         /// </summary>
         /// <param name="location">Driver-relative location.</param>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>True if a file was deleted; false if it did not exist.</returns>
+        /// <returns>True if a file was deleted; false if it did not exist. Any expiry sidecar is deleted too.</returns>
         Task<bool> DeleteAsync(string location, CancellationToken token = default);
+
+        /// <summary>
+        /// Persist the current expiry of an extent in a sidecar next to it, atomically replacing any earlier
+        /// sidecar. Used when an expiry is changed after the immutable extent was written, so a database
+        /// rebuilt from storage honours the change. Deleting the extent deletes its sidecar.
+        /// </summary>
+        /// <param name="location">Driver-relative location of the extent.</param>
+        /// <param name="record">Expiry record to persist.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task WriteExpiryRecordAsync(string location, ExtentExpiryRecord record, CancellationToken token = default);
+
+        /// <summary>
+        /// Read an extent's expiry sidecar, if one exists.
+        /// </summary>
+        /// <param name="location">Driver-relative location of the extent.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The record, or null when the extent has no sidecar (its header expiry is current).</returns>
+        Task<ExtentExpiryRecord?> ReadExpiryRecordAsync(string location, CancellationToken token = default);
 
         /// <summary>
         /// Determine whether a stored extent exists.

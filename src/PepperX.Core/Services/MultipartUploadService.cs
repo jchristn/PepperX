@@ -71,9 +71,14 @@ namespace PepperX.Core.Services
         /// <param name="contentType">Content type, or null.</param>
         /// <param name="tags">Tags to apply to the completed object, or null.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="objectTtlSeconds">Time-to-live for the completed object, in seconds from completion, or null.</param>
+        /// <param name="objectExpiresUtc">Absolute UTC expiry for the completed object, or null.</param>
+        /// <param name="objectNoExpiry">When true, the completed object never expires.</param>
         /// <returns>The created upload.</returns>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
-        public async Task<MultipartUpload> InitiateAsync(string containerName, string key, string? contentType, Dictionary<string, string>? tags, CancellationToken token = default)
+        /// <exception cref="ArgumentException">More than one expiry option is set, or a value is out of range.</exception>
+        public async Task<MultipartUpload> InitiateAsync(string containerName, string key, string? contentType, Dictionary<string, string>? tags, CancellationToken token = default,
+            long? objectTtlSeconds = null, DateTime? objectExpiresUtc = null, bool objectNoExpiry = false)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("multipart.initiate", ActivityKind.Internal);
@@ -81,6 +86,9 @@ namespace PepperX.Core.Services
             try
             {
                 if (String.IsNullOrEmpty(key)) throw new ArgumentException("Object key must not be empty.", nameof(key));
+
+                // Validate the expiry options now so a bad request fails at initiate, not at completion.
+                ObjectExpiry.FromRequest(objectTtlSeconds, objectExpiresUtc, objectNoExpiry);
 
                 Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
 
@@ -97,7 +105,10 @@ namespace PepperX.Core.Services
                     ContentType = contentType,
                     Tags = tags ?? new Dictionary<string, string>(),
                     InitiatedUtc = now,
-                    ExpiresUtc = now.AddDays(expiryDays)
+                    ExpiresUtc = now.AddDays(expiryDays),
+                    ObjectTtlSeconds = objectTtlSeconds,
+                    ObjectExpiresUtc = objectExpiresUtc.HasValue ? ObjectExpiry.ToUtc(objectExpiresUtc.Value) : (DateTime?)null,
+                    ObjectNoExpiry = objectNoExpiry
                 };
 
                 await _Db.MultipartUploads.CreateUploadAsync(upload, token).ConfigureAwait(false);
@@ -273,7 +284,8 @@ namespace PepperX.Core.Services
                         null,
                         false,
                         token,
-                        etag).ConfigureAwait(false);
+                        etag,
+                        ObjectExpiry.FromRequest(upload.ObjectTtlSeconds, upload.ObjectExpiresUtc, upload.ObjectNoExpiry)).ConfigureAwait(false);
                 }
 
                 await _Storage.DeletePartsAsync(uploadId, token).ConfigureAwait(false);

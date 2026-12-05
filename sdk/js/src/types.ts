@@ -69,6 +69,20 @@ export interface Container {
   createdUtc: Date;
   /** Last update time. */
   lastUpdateUtc: Date;
+  /**
+   * Default time-to-live, in seconds, applied to writes that specify no expiry, or null when objects
+   * in the container never expire by default.
+   */
+  defaultTtlSeconds: number | null;
+}
+
+/** Options accepted when creating a container. */
+export interface CreateContainerOptions {
+  /**
+   * Default time-to-live, in seconds, applied to writes that specify no expiry. The server clamps
+   * this to 315360000; omit it, or pass 0, for no default.
+   */
+  defaultTtlSeconds?: number;
 }
 
 /**
@@ -100,6 +114,11 @@ export interface ObjectMetadata {
   hasMetadataObject: boolean;
   /** Creation time. */
   createdUtc: Date;
+  /**
+   * Absolute UTC expiry, or null when the object never expires. Present on metadata reads and on
+   * enumeration and search results.
+   */
+  expiresUtc: Date | null;
 }
 
 /** The result of writing (creating or replacing) an object. */
@@ -118,6 +137,8 @@ export interface ObjectWriteResult {
   contentType: string | null;
   /** Whether the write replaced an existing object. */
   replaced: boolean;
+  /** Absolute UTC expiry assigned to the object, or null when it never expires. */
+  expiresUtc: Date | null;
 }
 
 /** An object's payload plus the identifying headers the server returned. */
@@ -132,6 +153,8 @@ export interface ObjectReadResult {
   sha256: string | null;
   /** Whether the object carries a freeform metadata object. */
   hasMetadataObject: boolean;
+  /** Absolute UTC expiry, or null when the object never expires. */
+  expiresUtc: Date | null;
 }
 
 /** Metadata to attach when writing an object. */
@@ -146,6 +169,15 @@ export interface WriteObjectOptions {
   metadataObject?: unknown;
   /** Fail instead of overwriting when the key exists. Default false. */
   noOverwrite?: boolean;
+  /**
+   * Expire the object this many seconds after the write. Set at most one of `ttlSeconds`,
+   * `expiresUtc`, and `noExpiry`; the server rejects more than one with a `BadRequest`.
+   */
+  ttlSeconds?: number;
+  /** Expire the object at this absolute time, which must be in the future. */
+  expiresUtc?: Date | string;
+  /** Never expire the object, overriding the container's default time-to-live. */
+  noExpiry?: boolean;
 }
 
 /** Metadata changes to apply to an existing object; the payload is preserved. */
@@ -220,4 +252,106 @@ export interface Statistics {
   databaseSizeBytes: number;
   /** Cluster nodes. */
   nodes: Node[];
+}
+
+/**
+ * Condition under which an expiry update applies. An object with no expiry counts as expiring at
+ * infinity, so `IfGreater` never applies to it and `IfLess` always does.
+ */
+export type ExpiryCondition =
+  | 'Always'
+  | 'IfNoExpiry'
+  | 'IfHasExpiry'
+  | 'IfGreater'
+  | 'IfLess';
+
+/**
+ * An expiry change to apply to an existing object. Set `ttlSeconds` or `expiresUtc`, not both; set
+ * neither to clear the expiry so the object never expires. A `ttlSeconds` of zero or less, or an
+ * `expiresUtc` in the past, expires the object immediately.
+ */
+export interface UpdateExpiryOptions {
+  /** Expire the object this many seconds from now. */
+  ttlSeconds?: number;
+  /** Expire the object at this absolute time. */
+  expiresUtc?: Date | string;
+  /** Condition under which the change applies. Default `Always`. */
+  condition?: ExpiryCondition;
+}
+
+/** The result of an expiry update. */
+export interface ObjectExpiryResult {
+  /** Owning container name. */
+  containerName: string;
+  /** Object key. */
+  key: string;
+  /** Identifier of the extent that backs the key. */
+  extentId: string;
+  /** Whether the change was applied; false when the condition was not met. */
+  applied: boolean;
+  /** Expiry before the update, or null when the object had none. */
+  previousExpiresUtc: Date | null;
+  /** Expiry after the update, or null when the object now never expires. */
+  expiresUtc: Date | null;
+}
+
+/** Kind of change an {@link ObjectEvent} describes. */
+export type ObjectEventType =
+  | 'Written'
+  | 'MetadataUpdated'
+  | 'Deleted'
+  | 'ExpiryChanged'
+  | 'Expired';
+
+/** A change to an object, delivered to WebSocket subscribers. */
+export interface ObjectEvent {
+  /** Event identifier. */
+  eventId: string;
+  /** Kind of change. */
+  eventType: ObjectEventType;
+  /** Owning container identifier. */
+  containerId: string;
+  /** Owning container name. */
+  containerName: string;
+  /** Object key. */
+  key: string;
+  /** Backing extent identifier, when applicable. */
+  extentId: string | null;
+  /** Payload size in bytes, when applicable. */
+  sizeBytes: number | null;
+  /** Absolute UTC expiry after the change, or null when the object never expires. */
+  expiresUtc: Date | null;
+  /** Identifier of the node that produced the event. */
+  nodeId: string;
+  /** Time the event occurred. */
+  timestampUtc: Date;
+}
+
+/** Selects which events a subscription receives. Every field is optional; omitted fields match all. */
+export interface ObjectEventFilter {
+  /** Keep only events in these container names. */
+  containers?: string[];
+  /** Keep only events whose key starts with this prefix. */
+  keyPrefix?: string;
+  /** Keep only these event types. */
+  eventTypes?: ObjectEventType[];
+}
+
+/** An event pushed to a subscription. */
+export interface ObjectNotification {
+  /** Identifier of the subscription the event matched. */
+  subscriptionId: string;
+  /** The event. */
+  event: ObjectEvent;
+}
+
+/**
+ * Pushed when a subscriber fell behind and the server dropped events for it. Delivery is
+ * at-most-once with no replay, so resynchronize (for example by re-listing) after receiving one.
+ */
+export interface OverflowNotification {
+  /** Identifier of the subscription that dropped events. */
+  subscriptionId: string;
+  /** Number of events dropped. */
+  droppedEvents: number;
 }

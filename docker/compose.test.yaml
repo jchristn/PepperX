@@ -17,3 +17,17 @@ services:
       retries: 20
     tmpfs:
       - /var/lib/postgresql/data
+
+  # Real Redis, used only by the RESP expiry differential suite (RespRedisParity): the same command
+  # script runs against PepperX and against this server and the replies must match. The suite skips
+  # its differential half when this is not running.
+  redis:
+    image: redis:7.4
+    container_name: pepperx-test-redis
+    ports:
+      - "6391:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20

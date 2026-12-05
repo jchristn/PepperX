@@ -2,6 +2,7 @@ namespace PepperX.Sdk
 {
     using System;
     using System.Collections.Generic;
+    using System.Globalization;
     using System.IO;
     using System.Net;
     using System.Net.Http;
@@ -121,7 +122,22 @@ namespace PepperX.Sdk
         /// <exception cref="PepperXException">The server rejected the request, for example when the name exists.</exception>
         public async Task<ContainerResponse> CreateContainerAsync(string name, Dictionary<string, string>? tags = null, CancellationToken token = default)
         {
-            object body = tags == null ? new { Name = name } : (object)new { Name = name, Tags = tags };
+            return await CreateContainerAsync(name, tags, null, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Create a container with a default time-to-live for its objects.
+        /// </summary>
+        /// <param name="name">Container name.</param>
+        /// <param name="tags">Optional container tags.</param>
+        /// <param name="defaultTtlSeconds">Default time-to-live in seconds applied to writes that specify no
+        /// expiry, or null for none.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The created container.</returns>
+        /// <exception cref="PepperXException">The server rejected the request, for example when the name exists.</exception>
+        public async Task<ContainerResponse> CreateContainerAsync(string name, Dictionary<string, string>? tags, long? defaultTtlSeconds, CancellationToken token = default)
+        {
+            object body = new { Name = name, Tags = tags, DefaultTtlSeconds = defaultTtlSeconds };
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, Path("/v1.0/containers")) { Content = JsonBody(body) })
             {
                 return await SendAsync<ContainerResponse>(request, token).ConfigureAwait(false);
@@ -188,6 +204,24 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
+        /// Set or clear a container's default time-to-live. Writes that specify no expiry expire this many
+        /// seconds after they are made. The server clamps large values.
+        /// </summary>
+        /// <param name="name">Container name.</param>
+        /// <param name="seconds">Default time-to-live in seconds, or null or zero to clear it.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The updated container.</returns>
+        /// <exception cref="PepperXException">The container does not exist.</exception>
+        public async Task<ContainerResponse> SetContainerDefaultTtlAsync(string name, long? seconds, CancellationToken token = default)
+        {
+            Dictionary<string, object?> body = new Dictionary<string, object?> { { "Seconds", seconds } };
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, Path("/v1.0/containers/" + Escape(name) + "/default-ttl")) { Content = JsonBody(body) })
+            {
+                return await SendAsync<ContainerResponse>(request, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// Delete a container.
         /// </summary>
         /// <param name="name">Container name.</param>
@@ -215,7 +249,7 @@ namespace PepperX.Sdk
         /// <param name="container">Container name.</param>
         /// <param name="key">Object key. May contain any characters, including slashes.</param>
         /// <param name="data">Payload bytes.</param>
-        /// <param name="metadata">Optional content type, labels, tags, metadata object, and overwrite behavior.</param>
+        /// <param name="metadata">Optional content type, labels, tags, metadata object, overwrite behavior, and expiry.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The write result.</returns>
         /// <exception cref="PepperXException">The server rejected the write.</exception>
@@ -235,7 +269,7 @@ namespace PepperX.Sdk
         /// <param name="container">Container name.</param>
         /// <param name="key">Object key.</param>
         /// <param name="payload">Payload stream, read to end.</param>
-        /// <param name="metadata">Optional content type, labels, tags, metadata object, and overwrite behavior.</param>
+        /// <param name="metadata">Optional content type, labels, tags, metadata object, overwrite behavior, and expiry.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The write result.</returns>
         /// <exception cref="PepperXException">The server rejected the write.</exception>
@@ -265,6 +299,15 @@ namespace PepperX.Sdk
                         string json = JsonSerializer.Serialize(metadata.Object, _Json);
                         content.Headers.TryAddWithoutValidation("x-pepperx-object", Convert.ToBase64String(Encoding.UTF8.GetBytes(json)));
                     }
+
+                    if (metadata.TtlSeconds.HasValue)
+                        content.Headers.TryAddWithoutValidation("x-pepperx-ttl-seconds", metadata.TtlSeconds.Value.ToString(CultureInfo.InvariantCulture));
+
+                    if (metadata.ExpiresUtc.HasValue)
+                        content.Headers.TryAddWithoutValidation("x-pepperx-expires-utc", TimestampHelper.Format(metadata.ExpiresUtc.Value));
+
+                    if (metadata.NoExpiry)
+                        content.Headers.TryAddWithoutValidation("x-pepperx-no-expiry", "true");
                 }
 
                 request.Content = content;
@@ -293,7 +336,8 @@ namespace PepperX.Sdk
                     ContentType = response.Content.Headers.ContentType?.ToString(),
                     ExtentId = Header(response, "x-pepperx-extent-id"),
                     Sha256 = Header(response, "x-pepperx-sha256"),
-                    HasMetadataObject = Header(response, "x-pepperx-object-available") == "true"
+                    HasMetadataObject = Header(response, "x-pepperx-object-available") == "true",
+                    ExpiresUtc = TimestampHelper.Parse(Header(response, "x-pepperx-expires-utc"))
                 };
             }
         }
@@ -360,6 +404,25 @@ namespace PepperX.Sdk
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, ObjectMetadataPath(container, key)) { Content = JsonBody(update ?? new UpdateMetadataRequest()) })
             {
                 return await SendAsync<ObjectWriteResponse>(request, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Set, change, or clear an object's expiry. Leave both <see cref="UpdateExpiryRequest.ExpiresUtc"/>
+        /// and <see cref="UpdateExpiryRequest.TtlSeconds"/> null to clear it.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="update">Expiry change and condition.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The result; <see cref="ObjectExpiryResponse.Applied"/> is false when the condition was not met.</returns>
+        /// <exception cref="PepperXException">The object does not exist or has already expired, or the request is invalid.</exception>
+        public async Task<ObjectExpiryResponse> UpdateExpiryAsync(string container, string key, UpdateExpiryRequest update, CancellationToken token = default)
+        {
+            object body = ExpiryBody(update ?? new UpdateExpiryRequest());
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, Path("/v1.0/containers/" + Escape(container) + "/object/expiry?key=" + Escape(key))) { Content = JsonBody(body) })
+            {
+                return await SendAsync<ObjectExpiryResponse>(request, token).ConfigureAwait(false);
             }
         }
 
@@ -492,6 +555,16 @@ namespace PepperX.Sdk
         private static string Escape(string value)
         {
             return Uri.EscapeDataString(value ?? String.Empty);
+        }
+
+        private static object ExpiryBody(UpdateExpiryRequest update)
+        {
+            return new
+            {
+                ExpiresUtc = TimestampHelper.Format(update.ExpiresUtc),
+                update.TtlSeconds,
+                update.Condition
+            };
         }
 
         private static string EncodeTags(Dictionary<string, string> tags)

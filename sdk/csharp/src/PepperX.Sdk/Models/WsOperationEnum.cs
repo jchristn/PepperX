@@ -60,6 +60,15 @@ namespace PepperX.Sdk.Models
         AdminStats,
 
         /// <summary>List cluster nodes.</summary>
-        AdminNodes
+        AdminNodes,
+
+        /// <summary>Set, change, or clear an object's expiry.</summary>
+        ObjectUpdateExpiry,
+
+        /// <summary>Subscribe to object events.</summary>
+        Subscribe,
+
+        /// <summary>End one or all object event subscriptions on the connection.</summary>
+        Unsubscribe
     }
 }

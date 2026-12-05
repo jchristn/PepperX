@@ -107,6 +107,10 @@ long HitCount; long MissCount; long EvictionCount; double HitRate; long CurrentM
 - We do **not** use expiration/persistence/events for v1 (D1 handles coherence, not TTL). The
   `SizeEstimator` returns each entry's byte size (payload + a fixed metadata overhead estimate) so
   the memory cap is accurate.
+- **Object expiry (0.1.3) does not use cache expiration either.** Every cached read already validates
+  the entry against the active extent row (D1), and that lookup excludes expired rows, so an expired
+  object misses and its entry is dropped. Because an expiry can change in place (`EXPIRE`, `PERSIST`)
+  without a new extent, a hit takes `ExpiresUtc` from the database row, never from the cached copy.
 
 ---
 

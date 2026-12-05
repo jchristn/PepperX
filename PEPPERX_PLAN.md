@@ -571,7 +571,7 @@ Keyspace mapping: RESP database index `SELECT n` maps to container named `Resp.C
 | `DBSIZE` | Active key count in mapped container |
 | `FLUSHDB [ASYNC]` | bulk-delete mapped container contents |
 | `GET k` | payload bulk string / nil |
-| `SET k v [NX|XX]` | write/replace; `NX` → nooverwrite; `XX` → replace-only. `EX/PX/EXAT/PXAT/KEEPTTL/GET` → `-ERR ... not supported` |
+| `SET k v [NX|XX]` | write/replace; `NX` → nooverwrite; `XX` → replace-only. `EX/PX/EXAT/PXAT/KEEPTTL/GET` → `-ERR ... not supported` (superseded in 0.1.3: all supported, see RESP_API.md) |
 | `SETNX k v` | NX write, `:1`/`:0` |
 | `GETSET k v` / `SET ... GET`? | GETSET supported (read + replace); `SET ... GET` unsupported |
 | `GETDEL k` | read then delete |
@@ -581,8 +581,8 @@ Keyspace mapping: RESP database index `SELECT n` maps to container named `Resp.C
 | `EXISTS k...` | count |
 | `STRLEN k` | size_bytes |
 | `TYPE k` | `+string` / `+none` |
-| `TTL k` / `PTTL k` | `:-1` / `:-2` (no expiry support) |
-| `EXPIRE`/`PEXPIRE` | `-ERR ... not supported` |
+| `TTL k` / `PTTL k` | `:-1` / `:-2` (no expiry support; superseded in 0.1.3, which implements object expiry) |
+| `EXPIRE`/`PEXPIRE` | `-ERR ... not supported` (superseded in 0.1.3: Redis semantics, see RESP_API.md) |
 | `KEYS pattern` | glob match over key listing (documented O(n)) |
 | `SCAN cursor [MATCH p] [COUNT n]` | cursor = numeric skip; returns `[nextCursor, keys[]]` |
 | `INCR/INCRBY/DECR/DECRBY/INCRBYFLOAT k [n]` | CAS loop: read + parse (must be integer/float else `-ERR value is not an integer or out of range`) + conditional replace on extent id; retry up to `Resp.CasRetryCount` (default 8) |

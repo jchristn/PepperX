@@ -49,6 +49,12 @@ namespace PepperX.Core.Responses
         /// </summary>
         public bool Replaced { get; set; } = false;
 
+        /// <summary>
+        /// Absolute UTC expiry of the written object, or null when it never expires. Reflects the container
+        /// default time-to-live when the write did not specify an expiry.
+        /// </summary>
+        public DateTime? ExpiresUtc { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

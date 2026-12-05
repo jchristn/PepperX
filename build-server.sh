@@ -3,7 +3,7 @@ set -euo pipefail
 
 if [ $# -lt 1 ] || [ -z "$1" ]; then
     echo "Usage: build-server.sh [version-tag]"
-    echo "Example: build-server.sh v0.1.0"
+    echo "Example: build-server.sh v0.1.3"
     exit 1
 fi
 

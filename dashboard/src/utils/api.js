@@ -22,6 +22,18 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Request headers for the optional write-time expiry. At most one option may be set; the server
+ * rejects a write carrying more than one with 400, so callers pass only the one the operator chose.
+ */
+export function expiryHeaders({ ttlSeconds, expiresUtc, noExpiry } = {}) {
+  const headers = {};
+  if (ttlSeconds !== undefined && ttlSeconds !== null) headers['x-pepperx-ttl-seconds'] = String(ttlSeconds);
+  if (expiresUtc) headers['x-pepperx-expires-utc'] = expiresUtc;
+  if (noExpiry) headers['x-pepperx-no-expiry'] = 'true';
+  return headers;
+}
+
 /** Build a query string from a plain object, dropping empty values. */
 export function buildQuery(params = {}) {
   const search = new URLSearchParams();
@@ -128,7 +140,7 @@ export default class ApiClient {
 
   // ------------------------------------------------------------ containers
 
-  createContainer(name, tags, cache, respIndex, multipartExpiryDays) {
+  createContainer(name, tags, cache, respIndex, multipartExpiryDays, defaultTtlSeconds) {
     const body = { Name: name };
     if (tags && Object.keys(tags).length > 0) body.Tags = tags;
     // Omitting Cache lets the server apply its own defaults; the create modal sends one explicitly so
@@ -141,6 +153,11 @@ export default class ApiClient {
     // leaves the container inheriting the system-wide default.
     if (multipartExpiryDays !== undefined && multipartExpiryDays !== null) {
       body.MultipartUploadExpiryDays = multipartExpiryDays;
+    }
+    // The default object TTL is optional; `null`/undefined leaves objects in the container without a
+    // default expiry.
+    if (defaultTtlSeconds !== undefined && defaultTtlSeconds !== null) {
+      body.DefaultTtlSeconds = defaultTtlSeconds;
     }
     return this._request('PUT', '/v1.0/containers', { body });
   }
@@ -196,6 +213,17 @@ export default class ApiClient {
   updateContainerMultipartExpiry(name, days) {
     return this._request('PUT', `/v1.0/containers/${encodeURIComponent(name)}/multipart-expiry`, {
       body: { Days: days },
+    });
+  }
+
+  /**
+   * Set or clear a container's default object TTL. Pass a whole number of seconds to give writes that
+   * carry no expiry of their own that lifetime, or `null` (or 0) to clear it. Only writes made after the
+   * change are affected. Returns the updated container.
+   */
+  updateContainerDefaultTtl(name, seconds) {
+    return this._request('PUT', `/v1.0/containers/${encodeURIComponent(name)}/default-ttl`, {
+      body: { Seconds: seconds },
     });
   }
 
@@ -263,8 +291,16 @@ export default class ApiClient {
     return `${this.baseUrl}/v1.0/containers/${encodeURIComponent(container)}/object?key=${encodeURIComponent(key)}`;
   }
 
-  writeObject(container, key, data, { contentType, labels, tags, metadataObject, noOverwrite } = {}) {
-    const headers = { 'Content-Type': contentType || 'application/octet-stream' };
+  writeObject(
+    container,
+    key,
+    data,
+    { contentType, labels, tags, metadataObject, noOverwrite, ttlSeconds, expiresUtc, noExpiry } = {},
+  ) {
+    const headers = {
+      'Content-Type': contentType || 'application/octet-stream',
+      ...expiryHeaders({ ttlSeconds, expiresUtc, noExpiry }),
+    };
     if (labels?.length) headers['x-pepperx-labels'] = labels.join(',');
     if (tags && Object.keys(tags).length > 0) {
       headers['x-pepperx-tags'] = Object.entries(tags)
@@ -294,6 +330,20 @@ export default class ApiClient {
       'PUT',
       `/v1.0/containers/${encodeURIComponent(container)}/object/metadata?key=${encodeURIComponent(key)}`,
       { body: update },
+    );
+  }
+
+  /**
+   * Set, change, or clear an object's expiry. `request` is the server's UpdateExpiryRequest: give
+   * `ExpiresUtc` or `TtlSeconds` (not both) to set it, neither to clear it, plus an optional `Condition`.
+   * Resolves to { Applied, PreviousExpiresUtc?, ExpiresUtc?, ... }; fails 404 when the object is
+   * missing or has already expired.
+   */
+  updateObjectExpiry(container, key, request = {}) {
+    return this._request(
+      'PUT',
+      `/v1.0/containers/${encodeURIComponent(container)}/object/expiry?key=${encodeURIComponent(key)}`,
+      { body: request },
     );
   }
 

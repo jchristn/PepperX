@@ -48,6 +48,11 @@ namespace PepperX.Core.Database
         IMultipartMethods MultipartUploads { get; }
 
         /// <summary>
+        /// Event broadcast channel used for cross-node object notifications.
+        /// </summary>
+        IEventMethods Events { get; }
+
+        /// <summary>
         /// Initialize the driver: open the connection pool and apply pending migrations.
         /// </summary>
         /// <param name="token">Cancellation token.</param>

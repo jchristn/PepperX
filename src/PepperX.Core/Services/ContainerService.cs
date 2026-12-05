@@ -92,6 +92,10 @@ namespace PepperX.Core.Services
                 // anything below 1 to null (inherit the system-wide default).
                 container.MultipartUploadExpiryDays = request.MultipartUploadExpiryDays;
 
+                // Optional per-container default time-to-live; the model setter coerces anything below 1 to
+                // null (no default) and clamps to ten years.
+                container.DefaultTtlSeconds = request.DefaultTtlSeconds;
+
                 await _Db.Containers.CreateAsync(container, token).ConfigureAwait(false);
                 await _Storage.WriteContainerManifestAsync(ToManifest(container), token).ConfigureAwait(false);
                 _Cache.Configure(container.Id, container.Cache);
@@ -287,6 +291,47 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Set or clear a container's default time-to-live (in seconds). Objects written to the container
+        /// without an explicit expiry, on any protocol, expire this long after their write. Passing null (or a
+        /// value below 1) clears the default; values above ten years are clamped. Only writes made after the
+        /// change are affected; existing objects keep the expiry they were written with.
+        /// </summary>
+        /// <param name="name">Container name.</param>
+        /// <param name="seconds">Default time-to-live in seconds, or null to clear it.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The updated container.</returns>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        public async Task<ContainerResponse> SetDefaultTtlAsync(string name, long? seconds, CancellationToken token = default)
+        {
+            long __ts = Stopwatch.GetTimestamp();
+            using Activity? __act = PepperXTelemetry.StartActivity("container.set_default_ttl", ActivityKind.Internal);
+            bool __ok = true;
+            try
+            {
+                Container container = await RequireAsync(name, token).ConfigureAwait(false);
+
+                // Normalize through the model setter (below 1 => null, clamp to ten years) before persisting.
+                container.DefaultTtlSeconds = seconds;
+
+                Container? updated = await _Db.Containers.UpdateDefaultTtlAsync(container.Id, container.DefaultTtlSeconds, token).ConfigureAwait(false);
+                if (updated == null) throw new ContainerNotFoundException(name);
+
+                await _Storage.WriteContainerManifestAsync(ToManifest(updated), token).ConfigureAwait(false);
+                return ContainerResponse.FromModel(updated);
+            }
+            catch (Exception __ex)
+            {
+                __ok = false;
+                PepperXTelemetry.RecordException(__act, __ex);
+                throw;
+            }
+            finally
+            {
+                PepperXTelemetry.RecordContainer("set_default_ttl", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+            }
+        }
+
+        /// <summary>
         /// Set or clear a container's per-container multipart-upload expiry (in days). Passing null clears
         /// the override so the container inherits the system-wide <c>S3.MultipartUploadExpiryDays</c>. A
         /// provided value is clamped to 1..365. The new window applies to uploads initiated after the
@@ -428,7 +473,11 @@ namespace PepperX.Core.Services
 
                 if (container.ObjectCount > 0)
                 {
-                    if (!force) throw new ContainerNotEmptyException(name, container.ObjectCount);
+                    // The counters still include expired objects the sweeper has not reached yet. Those are
+                    // already gone as far as every client can tell, so only live objects make the container
+                    // "not empty"; the bulk delete below removes the expired ones along with the rest.
+                    long live = await _Db.Extents.CountActiveAsync(container.Id, token).ConfigureAwait(false);
+                    if (live > 0 && !force) throw new ContainerNotEmptyException(name, live);
                     await _DeleteService.BulkDeleteContainerAsync(container.Id, token).ConfigureAwait(false);
                 }
 
@@ -492,6 +541,7 @@ namespace PepperX.Core.Services
                 CreatedUtc = container.CreatedUtc,
                 RespDatabaseIndex = container.RespDatabaseIndex,
                 MultipartUploadExpiryDays = container.MultipartUploadExpiryDays,
+                DefaultTtlSeconds = container.DefaultTtlSeconds,
                 Cache = container.Cache.Clone()
             };
         }

@@ -237,6 +237,208 @@ namespace PepperX.Sdk.Test.Automated
                     }
                 }),
 
+                Case("SdkRest", "WriteWithExpiry", "Writes carry a TTL, an absolute expiry, or no expiry", async ct =>
+                {
+                    using (PepperXRestClient client = new PepperXRestClient(RestUrl))
+                    {
+                        string container = NewContainerName();
+                        await client.CreateContainerAsync(container, null, ct);
+                        try
+                        {
+                            DateTime before = DateTime.UtcNow;
+                            ObjectWriteResponse ttlWrite = await client.WriteObjectAsync(container, "ttl", Encoding.UTF8.GetBytes("t"),
+                                new WriteObjectRequest { TtlSeconds = 600 }, ct);
+                            AssertNear(before.AddSeconds(600), ttlWrite.ExpiresUtc, "write response expiry from TTL");
+
+                            ObjectReadResult? read = await client.ReadObjectAsync(container, "ttl", ct);
+                            Assert(read != null, "object with TTL is readable");
+                            AssertNear(ttlWrite.ExpiresUtc!.Value, read!.ExpiresUtc, "read header expiry");
+
+                            ObjectMetadata? meta = await client.ReadObjectMetadataAsync(container, "ttl", ct);
+                            AssertNear(ttlWrite.ExpiresUtc.Value, meta!.ExpiresUtc, "metadata expiry");
+
+                            DateTime absolute = DateTime.UtcNow.AddHours(2);
+                            ObjectWriteResponse absWrite = await client.WriteObjectAsync(container, "abs", Encoding.UTF8.GetBytes("a"),
+                                new WriteObjectRequest { ExpiresUtc = absolute }, ct);
+                            AssertNear(absolute, absWrite.ExpiresUtc, "absolute expiry honored");
+
+                            ObjectWriteResponse plain = await client.WriteObjectAsync(container, "plain", Encoding.UTF8.GetBytes("p"), null, ct);
+                            Assert(plain.ExpiresUtc == null, "plain write never expires");
+
+                            EnumerationResult<ObjectMetadata> listed = await client.EnumerateObjectsAsync(container, new EnumerationQuery { MaxResults = 100 }, ct);
+                            AssertEqual(3L, listed.TotalRecords, "three objects listed");
+                            foreach (ObjectMetadata item in listed.Objects)
+                            {
+                                if (item.Key == "ttl") AssertNear(ttlWrite.ExpiresUtc.Value, item.ExpiresUtc, "enumerated TTL expiry");
+                                else if (item.Key == "abs") AssertNear(absolute, item.ExpiresUtc, "enumerated absolute expiry");
+                                else Assert(item.ExpiresUtc == null, "enumerated plain object has no expiry");
+                            }
+
+                            EnumerationResult<ObjectMetadata> searched = await client.SearchAsync(
+                                new EnumerationQuery { Containers = new List<string> { container }, MaxResults = 100 }, ct);
+                            int withExpiry = 0;
+                            foreach (ObjectMetadata item in searched.Objects) if (item.ExpiresUtc != null) withExpiry++;
+                            AssertEqual(2, withExpiry, "search results carry expiry");
+                            ObjectReadResult? plainRead = await client.ReadObjectAsync(container, "plain", ct);
+                            Assert(plainRead!.ExpiresUtc == null, "plain read has no expiry header");
+
+                            try
+                            {
+                                await client.WriteObjectAsync(container, "both", Encoding.UTF8.GetBytes("b"),
+                                    new WriteObjectRequest { TtlSeconds = 60, NoExpiry = true }, ct);
+                                throw new Exception("expected a bad request for conflicting expiry options");
+                            }
+                            catch (PepperXException ex)
+                            {
+                                AssertEqual(ApiErrorEnum.BadRequest, ex.ErrorType, "conflicting options classification");
+                                AssertEqual(400, ex.StatusCode, "conflicting options status");
+                            }
+
+                            try
+                            {
+                                await client.WriteObjectAsync(container, "past", Encoding.UTF8.GetBytes("x"),
+                                    new WriteObjectRequest { ExpiresUtc = DateTime.UtcNow.AddMinutes(-5) }, ct);
+                                throw new Exception("expected a bad request for an expiry in the past");
+                            }
+                            catch (PepperXException ex)
+                            {
+                                AssertEqual(400, ex.StatusCode, "past expiry status");
+                            }
+                        }
+                        finally
+                        {
+                            await client.DeleteContainerAsync(container, true, ct);
+                        }
+                    }
+                }),
+
+                Case("SdkRest", "UpdateExpiry", "Expiry can be set, conditionally skipped, cleared, and forced", async ct =>
+                {
+                    using (PepperXRestClient client = new PepperXRestClient(RestUrl))
+                    {
+                        string container = NewContainerName();
+                        await client.CreateContainerAsync(container, null, ct);
+                        try
+                        {
+                            await client.WriteObjectAsync(container, "k", Encoding.UTF8.GetBytes("v"), null, ct);
+
+                            DateTime before = DateTime.UtcNow;
+                            ObjectExpiryResponse set = await client.UpdateExpiryAsync(container, "k", new UpdateExpiryRequest { TtlSeconds = 600 }, ct);
+                            Assert(set.Applied, "set applied");
+                            Assert(set.PreviousExpiresUtc == null, "no previous expiry");
+                            AssertNear(before.AddSeconds(600), set.ExpiresUtc, "expiry set from TTL");
+                            AssertEqual("k", set.Key, "key echoed");
+                            AssertEqual(container, set.ContainerName, "container echoed");
+
+                            ObjectMetadata? meta = await client.ReadObjectMetadataAsync(container, "k", ct);
+                            AssertNear(set.ExpiresUtc!.Value, meta!.ExpiresUtc, "metadata reflects new expiry");
+
+                            ObjectExpiryResponse nx = await client.UpdateExpiryAsync(container, "k",
+                                new UpdateExpiryRequest { TtlSeconds = 60, Condition = ExpiryConditionEnum.IfNoExpiry }, ct);
+                            Assert(!nx.Applied, "IfNoExpiry not applied when an expiry exists");
+                            AssertNear(set.ExpiresUtc.Value, nx.ExpiresUtc, "expiry unchanged after IfNoExpiry");
+
+                            ObjectExpiryResponse gt = await client.UpdateExpiryAsync(container, "k",
+                                new UpdateExpiryRequest { TtlSeconds = 60, Condition = ExpiryConditionEnum.IfGreater }, ct);
+                            Assert(!gt.Applied, "IfGreater not applied for an earlier expiry");
+
+                            DateTime later = DateTime.UtcNow.AddHours(3);
+                            ObjectExpiryResponse abs = await client.UpdateExpiryAsync(container, "k",
+                                new UpdateExpiryRequest { ExpiresUtc = later, Condition = ExpiryConditionEnum.IfGreater }, ct);
+                            Assert(abs.Applied, "IfGreater applied for a later absolute expiry");
+                            AssertNear(later, abs.ExpiresUtc, "absolute expiry set");
+
+                            ObjectExpiryResponse cleared = await client.UpdateExpiryAsync(container, "k", new UpdateExpiryRequest(), ct);
+                            Assert(cleared.Applied, "clear applied");
+                            Assert(cleared.ExpiresUtc == null, "expiry cleared");
+                            Assert(cleared.PreviousExpiresUtc != null, "previous expiry reported");
+                            meta = await client.ReadObjectMetadataAsync(container, "k", ct);
+                            Assert(meta!.ExpiresUtc == null, "metadata shows no expiry");
+
+                            ObjectExpiryResponse xx = await client.UpdateExpiryAsync(container, "k",
+                                new UpdateExpiryRequest { TtlSeconds = 60, Condition = ExpiryConditionEnum.IfHasExpiry }, ct);
+                            Assert(!xx.Applied, "IfHasExpiry not applied without an expiry");
+
+                            ObjectExpiryResponse now = await client.UpdateExpiryAsync(container, "k", new UpdateExpiryRequest { TtlSeconds = 0 }, ct);
+                            Assert(now.Applied, "expire-now applied");
+                            Assert(await client.ReadObjectAsync(container, "k", ct) == null, "expired object reads null");
+                            Assert(await client.ReadObjectMetadataAsync(container, "k", ct) == null, "expired object metadata reads null");
+                            Assert(!await client.ObjectExistsAsync(container, "k", ct), "expired object does not exist");
+
+                            try
+                            {
+                                await client.UpdateExpiryAsync(container, "k", new UpdateExpiryRequest(), ct);
+                                throw new Exception("expected not found when reviving an expired object");
+                            }
+                            catch (PepperXException ex)
+                            {
+                                AssertEqual(ApiErrorEnum.NotFound, ex.ErrorType, "expired object classification");
+                                AssertEqual(404, ex.StatusCode, "expired object status");
+                            }
+
+                            await client.DeleteContainerAsync(container, false, ct);
+                            Assert(!await client.ContainerExistsAsync(container, ct), "container holding only expired objects deletes without force");
+                        }
+                        finally
+                        {
+                            if (await client.ContainerExistsAsync(container, ct)) await client.DeleteContainerAsync(container, true, ct);
+                        }
+                    }
+                }),
+
+                Case("SdkRest", "ContainerDefaultTtl", "Container default TTL applies to writes and can be changed", async ct =>
+                {
+                    using (PepperXRestClient client = new PepperXRestClient(RestUrl))
+                    {
+                        string container = NewContainerName();
+                        ContainerResponse created = await client.CreateContainerAsync(container, null, 3600, ct);
+                        try
+                        {
+                            AssertEqual((long?)3600, created.DefaultTtlSeconds, "default TTL on create");
+                            ContainerResponse? read = await client.ReadContainerAsync(container, ct);
+                            AssertEqual((long?)3600, read!.DefaultTtlSeconds, "default TTL on read");
+
+                            DateTime before = DateTime.UtcNow;
+                            ObjectWriteResponse inherited = await client.WriteObjectAsync(container, "a", Encoding.UTF8.GetBytes("a"), null, ct);
+                            AssertNear(before.AddSeconds(3600), inherited.ExpiresUtc, "write inherits container default");
+
+                            ObjectWriteResponse pinned = await client.WriteObjectAsync(container, "b", Encoding.UTF8.GetBytes("b"),
+                                new WriteObjectRequest { NoExpiry = true }, ct);
+                            Assert(pinned.ExpiresUtc == null, "NoExpiry overrides container default");
+
+                            ObjectWriteResponse explicitTtl = await client.WriteObjectAsync(container, "c", Encoding.UTF8.GetBytes("c"),
+                                new WriteObjectRequest { TtlSeconds = 60 }, ct);
+                            AssertNear(DateTime.UtcNow.AddSeconds(60), explicitTtl.ExpiresUtc, "explicit TTL overrides container default");
+
+                            ContainerResponse changed = await client.SetContainerDefaultTtlAsync(container, 120, ct);
+                            AssertEqual((long?)120, changed.DefaultTtlSeconds, "default TTL changed");
+
+                            ContainerResponse cleared = await client.SetContainerDefaultTtlAsync(container, null, ct);
+                            Assert(cleared.DefaultTtlSeconds == null, "default TTL cleared");
+
+                            ObjectWriteResponse plain = await client.WriteObjectAsync(container, "d", Encoding.UTF8.GetBytes("d"), null, ct);
+                            Assert(plain.ExpiresUtc == null, "no default TTL after clearing");
+
+                            using (PepperXRestClient other = new PepperXRestClient(RestUrl))
+                            {
+                                ContainerResponse plainContainer = await other.CreateContainerAsync(container + "x", null, ct);
+                                try
+                                {
+                                    Assert(plainContainer.DefaultTtlSeconds == null, "containers have no default TTL unless set");
+                                }
+                                finally
+                                {
+                                    await other.DeleteContainerAsync(container + "x", true, ct);
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            await client.DeleteContainerAsync(container, true, ct);
+                        }
+                    }
+                }),
+
                 Case("SdkRest", "Statistics", "Statistics and nodes return typed objects", async ct =>
                 {
                     using (PepperXRestClient client = new PepperXRestClient(RestUrl))
@@ -299,6 +501,150 @@ namespace PepperX.Sdk.Test.Automated
                     }
                 }),
 
+                Case("SdkWebsocket", "Expiry", "Expiry on write, read, and update over WebSockets", async ct =>
+                {
+                    await using (PepperXWebsocketClient client = new PepperXWebsocketClient(WebsocketUrl))
+                    {
+                        await client.ConnectAsync(ct);
+                        string container = NewContainerName();
+                        ContainerResponse created = await client.CreateContainerAsync(container, null, 900, ct);
+                        AssertEqual((long?)900, created.DefaultTtlSeconds, "default TTL on create");
+
+                        try
+                        {
+                            DateTime before = DateTime.UtcNow;
+                            ObjectWriteResponse write = await client.WriteObjectAsync(container, "k", Encoding.UTF8.GetBytes("ws"),
+                                new WriteObjectRequest { TtlSeconds = 600 }, ct);
+                            AssertNear(before.AddSeconds(600), write.ExpiresUtc, "write response expiry");
+
+                            ObjectReadResult? read = await client.ReadObjectResultAsync(container, "k", ct);
+                            Assert(read != null, "object read");
+                            AssertEqual("ws", Encoding.UTF8.GetString(read!.Data), "payload round-trips");
+                            AssertEqual(write.ExtentId, read.ExtentId, "extent id reported");
+                            AssertNear(write.ExpiresUtc!.Value, read.ExpiresUtc, "read result expiry");
+
+                            ObjectMetadata? meta = await client.ReadObjectMetadataAsync(container, "k", ct);
+                            AssertNear(write.ExpiresUtc.Value, meta!.ExpiresUtc, "metadata expiry");
+
+                            ObjectWriteResponse pinned = await client.WriteObjectAsync(container, "p", Encoding.UTF8.GetBytes("p"),
+                                new WriteObjectRequest { NoExpiry = true }, ct);
+                            Assert(pinned.ExpiresUtc == null, "NoExpiry overrides container default");
+
+                            ObjectWriteResponse inherited = await client.WriteObjectAsync(container, "i", Encoding.UTF8.GetBytes("i"), null, ct);
+                            AssertNear(DateTime.UtcNow.AddSeconds(900), inherited.ExpiresUtc, "write inherits container default");
+
+                            ObjectExpiryResponse lt = await client.UpdateExpiryAsync(container, "k",
+                                new UpdateExpiryRequest { TtlSeconds = 60, Condition = ExpiryConditionEnum.IfLess }, ct);
+                            Assert(lt.Applied, "IfLess applied for an earlier expiry");
+
+                            ObjectExpiryResponse cleared = await client.UpdateExpiryAsync(container, "k", new UpdateExpiryRequest(), ct);
+                            Assert(cleared.Applied && cleared.ExpiresUtc == null, "expiry cleared");
+
+                            await client.UpdateExpiryAsync(container, "k", new UpdateExpiryRequest { ExpiresUtc = DateTime.UtcNow.AddMinutes(-1) }, ct);
+                            Assert(await client.ReadObjectResultAsync(container, "k", ct) == null, "expired object reads null");
+                            Assert(await client.ReadObjectAsync(container, "k", ct) == null, "expired object payload reads null");
+
+                            try
+                            {
+                                await client.UpdateExpiryAsync(container, "k", new UpdateExpiryRequest(), ct);
+                                throw new Exception("expected not found for an expired object");
+                            }
+                            catch (PepperXException ex)
+                            {
+                                AssertEqual(404, ex.StatusCode, "expired object status");
+                            }
+                        }
+                        finally
+                        {
+                            using (PepperXRestClient rest = new PepperXRestClient(RestUrl))
+                            {
+                                await rest.DeleteContainerAsync(container, true, ct);
+                            }
+                        }
+                    }
+                }),
+
+                Case("SdkWebsocket", "Notifications", "Subscribe, receive events, unsubscribe, receive no more", async ct =>
+                {
+                    await using (PepperXWebsocketClient client = new PepperXWebsocketClient(WebsocketUrl))
+                    {
+                        await client.ConnectAsync(ct);
+                        string container = NewContainerName();
+                        await client.CreateContainerAsync(container, null, ct);
+
+                        List<ObjectEventNotification> received = new List<ObjectEventNotification>();
+                        object receivedLock = new object();
+                        client.NotificationReceived += (sender, args) => throw new InvalidOperationException("handler failure must not stop delivery");
+                        client.NotificationReceived += (sender, args) =>
+                        {
+                            lock (receivedLock) received.Add(args);
+                        };
+
+                        try
+                        {
+                            string subscriptionId = await client.SubscribeAsync(new ObjectEventFilter
+                            {
+                                Containers = new List<string> { container },
+                                KeyPrefix = "watched/"
+                            }, ct);
+                            Assert(subscriptionId.StartsWith("sub_", StringComparison.Ordinal), "subscription id returned");
+
+                            await client.WriteObjectAsync(container, "ignored/k", Encoding.UTF8.GetBytes("x"), null, ct);
+                            ObjectWriteResponse write = await client.WriteObjectAsync(container, "watched/k", Encoding.UTF8.GetBytes("x"),
+                                new WriteObjectRequest { TtlSeconds = 600 }, ct);
+                            await client.UpdateExpiryAsync(container, "watched/k", new UpdateExpiryRequest { TtlSeconds = 1200 }, ct);
+                            Assert(await client.DeleteObjectAsync(container, "watched/k", ct), "watched object deleted");
+
+                            await WaitUntilAsync(() => { lock (receivedLock) return received.Count >= 3; }, TimeSpan.FromSeconds(10), "three notifications", ct);
+
+                            List<ObjectEventNotification> snapshot;
+                            lock (receivedLock) snapshot = new List<ObjectEventNotification>(received);
+
+                            AssertEqual(3, snapshot.Count, "only matching events delivered");
+                            AssertEqual(ObjectEventTypeEnum.Written, snapshot[0].Event.EventType, "first event type");
+                            AssertEqual(ObjectEventTypeEnum.ExpiryChanged, snapshot[1].Event.EventType, "second event type");
+                            AssertEqual(ObjectEventTypeEnum.Deleted, snapshot[2].Event.EventType, "third event type");
+                            foreach (ObjectEventNotification n in snapshot)
+                            {
+                                AssertEqual(subscriptionId, n.SubscriptionId, "subscription id on notification");
+                                AssertEqual(container, n.Event.ContainerName, "container on event");
+                                AssertEqual("watched/k", n.Event.Key, "key on event");
+                                Assert(n.Event.EventId.StartsWith("evt_", StringComparison.Ordinal), "event id present");
+                                Assert(!String.IsNullOrEmpty(n.Event.NodeId), "node id present");
+                            }
+                            AssertEqual(write.ExtentId, snapshot[0].Event.ExtentId, "written event extent id");
+                            AssertNear(write.ExpiresUtc!.Value, snapshot[0].Event.ExpiresUtc, "written event expiry is UTC");
+                            AssertNear(DateTime.UtcNow.AddSeconds(1200), snapshot[1].Event.ExpiresUtc, "expiry-changed event expiry is UTC");
+                            Assert(snapshot[2].Event.ExpiresUtc == null, "deleted event carries no expiry");
+                            foreach (ObjectEventNotification n in snapshot)
+                            {
+                                AssertNear(DateTime.UtcNow, n.Event.TimestampUtc, "event timestamp is UTC");
+                            }
+
+                            Assert(await client.HealthAsync(ct), "replies still routed while subscribed");
+
+                            AssertEqual(0, await client.UnsubscribeAsync("sub_doesnotexist", ct), "unknown subscription ends nothing");
+                            AssertEqual(1, await client.UnsubscribeAsync(subscriptionId, ct), "subscription ended");
+
+                            await client.WriteObjectAsync(container, "watched/after", Encoding.UTF8.GetBytes("x"), null, ct);
+                            await client.DeleteObjectAsync(container, "watched/after", ct);
+                            await Task.Delay(TimeSpan.FromSeconds(1), ct);
+                            lock (receivedLock) AssertEqual(3, received.Count, "no notifications after unsubscribe");
+
+                            await client.SubscribeAsync(null, ct);
+                            await client.SubscribeAsync(new ObjectEventFilter { EventTypes = new List<ObjectEventTypeEnum> { ObjectEventTypeEnum.Expired } }, ct);
+                            AssertEqual(2, await client.UnsubscribeAsync(null, ct), "unsubscribe all ends every subscription");
+                        }
+                        finally
+                        {
+                            using (PepperXRestClient rest = new PepperXRestClient(RestUrl))
+                            {
+                                await rest.DeleteContainerAsync(container, true, ct);
+                            }
+                        }
+                    }
+                }),
+
                 Case("SdkWebsocket", "Concurrency", "Concurrent operations correlate correctly", async ct =>
                 {
                     await using (PepperXWebsocketClient client = new PepperXWebsocketClient(WebsocketUrl))
@@ -357,6 +703,25 @@ namespace PepperX.Sdk.Test.Automated
         private static void Assert(bool condition, string message)
         {
             if (!condition) throw new Exception("Assertion failed: " + message);
+        }
+
+        private static void AssertNear(DateTime expected, DateTime? actual, string message)
+        {
+            if (actual == null) throw new Exception("Assertion failed: " + message + " (expected about '" + expected.ToString("o") + "', got null)");
+            DateTime actualUtc = actual.Value.ToUniversalTime();
+            DateTime expectedUtc = expected.Kind == DateTimeKind.Local ? expected.ToUniversalTime() : expected;
+            if (Math.Abs((actualUtc - expectedUtc).TotalSeconds) > 30)
+                throw new Exception("Assertion failed: " + message + " (expected about '" + expectedUtc.ToString("o") + "', got '" + actualUtc.ToString("o") + "')");
+        }
+
+        private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout, string message, CancellationToken token)
+        {
+            DateTime deadline = DateTime.UtcNow.Add(timeout);
+            while (!condition())
+            {
+                if (DateTime.UtcNow > deadline) throw new Exception("Timed out waiting for " + message);
+                await Task.Delay(25, token);
+            }
         }
 
         private static void AssertEqual<T>(T expected, T actual, string message)

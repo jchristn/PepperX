@@ -131,23 +131,25 @@ An unknown revision returns `-32022` with the list of supported revisions.
 
 | Tool | Required | Notes |
 |---|---|---|
-| `pepperx_container_create` | `name` | Optional `tags` |
+| `pepperx_container_create` | `name` | Optional `tags`, `defaultTtlSeconds` |
 | `pepperx_container_read` | `container` | |
 | `pepperx_container_list` | — | Optional `prefix` (container name), `maxResults`, `continuationToken` |
 | `pepperx_container_enumerate` | — | Same as list. Filters containers by name only; label and tag filters are refused |
 | `pepperx_container_update_tags` | `container`, `tags` | Replaces the whole tag map |
+| `pepperx_container_set_default_ttl` | `container` | `defaultTtlSeconds`; omit or `null` to clear. Applies to later writes that give no expiry |
 | `pepperx_container_delete` | `container` | `force: true` deletes its objects too |
 
 ### Objects
 
 | Tool | Required | Notes |
 |---|---|---|
-| `pepperx_object_write` | `container`, `key` | `dataBase64`, `contentType`, `labels`, `tags`, `object`, `noOverwrite` |
+| `pepperx_object_write` | `container`, `key` | `dataBase64`, `contentType`, `labels`, `tags`, `object`, `noOverwrite`, and at most one of `ttlSeconds`, `expiresUtc`, `noExpiry` |
 | `pepperx_object_read` | `container`, `key` | Returns the payload base64-encoded |
 | `pepperx_object_read_metadata` | `container`, `key` | Metadata only, no payload |
 | `pepperx_object_update_metadata` | `container`, `key` | `labels`, `tags`, `object` |
 | `pepperx_object_exists` | `container`, `key` | |
 | `pepperx_object_delete` | `container`, `key` | |
+| `pepperx_object_set_expiry` | `container`, `key` | `ttlSeconds` or `expiresUtc` to set (zero, negative, or past expires now), neither to clear; `condition`: `Always`, `IfNoExpiry`, `IfHasExpiry`, `IfGreater`, `IfLess` |
 | `pepperx_object_enumerate` | `container` | `prefix`, `labelsFilter`, `tagsFilter`, `maxResults`, `continuationToken` |
 
 ### Search and admin
@@ -158,7 +160,11 @@ An unknown revision returns `-32022` with the list of supported revisions.
 | `pepperx_stats` | — | Aggregate statistics |
 | `pepperx_nodes` | — | Cluster nodes and liveness |
 
-`tools/list` returns exactly these 16 tools. `ping` is an MCP protocol method, not a tool, and answers
+Objects carry `ExpiresUtc` in write results and metadata when they have an expiry, and an expired
+object is reported as not found by every tool at once, as on the other protocols. See
+[`REST_API.md`](REST_API.md#expiry) for the full expiry semantics.
+
+`tools/list` returns exactly these 18 tools. `ping` is an MCP protocol method, not a tool, and answers
 with an empty result (`{}`) on the handshake-era revisions; `2026-07-28` removed `ping`, so a stateless
 `ping` gets `-32601`. Tools are invoked only through `tools/call`; sending a tool name as the
 JSON-RPC method returns `-32601`.
