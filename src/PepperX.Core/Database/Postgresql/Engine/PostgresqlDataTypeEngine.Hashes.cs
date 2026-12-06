@@ -1,119 +1,442 @@
 namespace PepperX.Core.Database.Postgresql
 {
     using System;
+    using System.Collections.Generic;
+    using System.Globalization;
+    using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Database.Postgresql.Implementations;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.Envelopes;
     using PepperX.Core.DataTypes.Hashes;
+    using PepperX.Core.DataTypes.Parsing;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Models;
 
     /// <summary>
-    /// Hashes operations of the Durable engine.
+    /// Hash operations of the Durable engine. Fields are rows of <c>hash_fields</c>; a field whose expiry is at or
+    /// before the command clock is absent to every command (lazy expiry) until a write meets it or the expiry
+    /// sweeper removes it.
+    /// <para>
+    /// Accounting: the value's <c>member_count</c> and <c>member_bytes</c> count every stored row, expired or
+    /// not, so <c>HLEN</c> may count expired fields not yet swept, as Redis's does. A write that meets an expired
+    /// row replies as if the field were new but leaves the count unchanged (the row is reused); a delete of an
+    /// expired row (by a write or by the sweeper) decrements it. A value whose count reaches 0 is deleted.
+    /// </para>
     /// </summary>
     public sealed partial class PostgresqlDataTypeEngine
     {
+        #region Private-Members
+
+        /// <summary>
+        /// Redis's <c>hash-max-listpack-entries</c> default: a hash this small is scanned in one page, as Redis
+        /// returns a listpack-encoded hash whole.
+        /// </summary>
+        private const long _HashSmallScanEntries = 128;
+
+        #endregion
+
         #region Public-Methods-Hashes
 
         /// <inheritdoc/>
         public Task<CountResult> HashSetAsync(DataTypeContext context, HashSetRequest request, CancellationToken token = default)
         {
-            throw new NotImplementedException();
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
+                List<HashFieldEntry> wanted = HashLastWins(request.Fields);
+                Dictionary<byte[], HashFieldEntry> rows = extent == null
+                    ? new Dictionary<byte[], HashFieldEntry>(ByteOrder.Instance)
+                    : await s.Pg.Hashes.ReadRowsAsync(s.Connection, s.Transaction, extent.Id, HashFieldsOf(wanted), token).ConfigureAwait(false);
+
+                if (request.OnlyIfNew)
+                {
+                    List<HashFieldEntry> fresh = new List<HashFieldEntry>();
+                    foreach (HashFieldEntry e in wanted)
+                    {
+                        HashFieldEntry? row;
+                        if (rows.TryGetValue(e.Field, out row) && HashIsLive(s, row)) continue;
+                        fresh.Add(e);
+                    }
+                    wanted = fresh;
+                }
+                if (wanted.Count == 0) return new CountResult { Count = 0 };
+
+                if (extent == null) extent = await s.CreateAsync(context.Container, request.Key, ValueTypeEnum.Hash, null, true, token).ConfigureAwait(false);
+                long added = await HashWriteFieldsAsync(s, context.Container, extent, wanted, rows, "hset", token).ConfigureAwait(false);
+                return new CountResult { Count = added };
+            }, token);
         }
 
         /// <inheritdoc/>
         public Task<HashValuesResult> HashGetAsync(DataTypeContext context, HashFieldsRequest request, CancellationToken token = default)
         {
-            throw new NotImplementedException();
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                HashValuesResult result = new HashValuesResult();
+                Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
+                Dictionary<byte[], HashFieldEntry> rows = extent == null
+                    ? new Dictionary<byte[], HashFieldEntry>(ByteOrder.Instance)
+                    : await s.Pg.Hashes.ReadRowsAsync(s.Connection, s.Transaction, extent.Id, request.Fields, token).ConfigureAwait(false);
+                foreach (byte[] field in request.Fields) result.Values.Add(HashLiveValue(s, rows, field));
+                return result;
+            }, token);
         }
 
         /// <inheritdoc/>
         public Task<HashEntriesResult> HashGetAllAsync(DataTypeContext context, HashGetAllRequest request, CancellationToken token = default)
         {
-            throw new NotImplementedException();
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                HashEntriesResult result = new HashEntriesResult();
+                Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
+                if (extent == null) return result;
+                result.Entries = await s.Pg.Hashes.ReadLiveAtAsync(s.Connection, s.Transaction, extent.Id, s.Now, request.IncludeValues, token).ConfigureAwait(false);
+                return result;
+            }, token);
         }
 
         /// <inheritdoc/>
         public Task<CountResult> HashDeleteAsync(DataTypeContext context, HashFieldsRequest request, CancellationToken token = default)
         {
-            throw new NotImplementedException();
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
+                if (extent == null) return new CountResult { Count = 0 };
+                Dictionary<byte[], HashFieldEntry> rows = await s.Pg.Hashes.ReadRowsAsync(s.Connection, s.Transaction, extent.Id, request.Fields, token).ConfigureAwait(false);
+                long deleted = await HashDeleteRowsAsync(s, context.Container, extent, new List<HashFieldEntry>(rows.Values), "hdel", token).ConfigureAwait(false);
+                return new CountResult { Count = deleted };
+            }, token);
         }
 
         /// <inheritdoc/>
         public Task<BooleanResult> HashExistsAsync(DataTypeContext context, HashFieldRequest request, CancellationToken token = default)
         {
-            throw new NotImplementedException();
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                byte[]? value = await HashReadLiveValueAsync(s, context, request.Key, request.Field, token).ConfigureAwait(false);
+                return new BooleanResult { Value = value != null };
+            }, token);
         }
 
         /// <inheritdoc/>
         public Task<CountResult> HashLengthAsync(DataTypeContext context, KeyRequest request, CancellationToken token = default)
         {
-            throw new NotImplementedException();
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
+                return new CountResult { Count = extent == null ? 0 : Math.Max(0, extent.MemberCount) };
+            }, token);
         }
 
         /// <inheritdoc/>
         public Task<CountResult> HashStringLengthAsync(DataTypeContext context, HashFieldRequest request, CancellationToken token = default)
         {
-            throw new NotImplementedException();
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                byte[]? value = await HashReadLiveValueAsync(s, context, request.Key, request.Field, token).ConfigureAwait(false);
+                return new CountResult { Count = value == null ? 0 : value.Length };
+            }, token);
         }
 
         /// <inheritdoc/>
         public Task<HashIncrementResult> HashIncrementAsync(DataTypeContext context, HashIncrementRequest request, CancellationToken token = default)
         {
-            throw new NotImplementedException();
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
+                HashFieldEntry? row = await HashReadRowAsync(s, extent, request.Field, token).ConfigureAwait(false);
+                bool live = row != null && HashIsLive(s, row);
+                long current = 0;
+                if (live && !CommandArguments.TryParseLong(row!.Value, out current)) throw new CommandException(RedisErrors.HashValueNotInteger);
+                if ((request.Delta < 0 && current < 0 && request.Delta < Int64.MinValue - current)
+                    || (request.Delta > 0 && current > 0 && request.Delta > Int64.MaxValue - current))
+                {
+                    throw new CommandException(RedisErrors.IncrementOverflow);
+                }
+
+                long next = current + request.Delta;
+                byte[] text = Encoding.ASCII.GetBytes(next.ToString(CultureInfo.InvariantCulture));
+                await HashStoreIncrementAsync(s, context, request.Key, extent, row, live, request.Field, text, "hincrby", token).ConfigureAwait(false);
+                return new HashIncrementResult { Value = next };
+            }, token);
         }
 
         /// <inheritdoc/>
         public Task<HashIncrementFloatResult> HashIncrementFloatAsync(DataTypeContext context, HashIncrementFloatRequest request, CancellationToken token = default)
         {
-            throw new NotImplementedException();
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
+                HashFieldEntry? row = await HashReadRowAsync(s, extent, request.Field, token).ConfigureAwait(false);
+                bool live = row != null && HashIsLive(s, row);
+                double current = 0;
+                if (live && !RedisDouble.TryParseStrict(row!.Value, out current)) throw new CommandException(RedisErrors.HashValueNotFloat);
+
+                string formatted = HashFormatFloatSum(live ? row!.Value : null, current, request.Delta, out double next);
+                byte[] text = Encoding.ASCII.GetBytes(formatted);
+                await HashStoreIncrementAsync(s, context, request.Key, extent, row, live, request.Field, text, "hincrbyfloat", token).ConfigureAwait(false);
+                return new HashIncrementFloatResult { Value = next, Text = text };
+            }, token);
         }
 
         /// <inheritdoc/>
         public Task<HashEntriesResult> HashRandomFieldAsync(DataTypeContext context, HashRandomFieldRequest request, CancellationToken token = default)
         {
-            throw new NotImplementedException();
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                HashEntriesResult result = new HashEntriesResult();
+                Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
+                if (extent == null) return result;
+                long count = request.Count ?? 1;
+                if (count == 0) return result;
+
+                if (count > 0)
+                {
+                    result.Entries = await s.Pg.Hashes.RandomLiveAtAsync(s.Connection, s.Transaction, extent.Id, s.Now, count, token).ConfigureAwait(false);
+                    return result;
+                }
+
+                if (count < -(long)Int32.MaxValue) throw new CommandException(RedisErrors.NotInteger);
+                List<HashFieldEntry> all = await s.Pg.Hashes.ReadLiveAtAsync(s.Connection, s.Transaction, extent.Id, s.Now, true, token).ConfigureAwait(false);
+                if (all.Count == 0) return result;
+                int wanted = (int)(-count);
+                List<HashFieldEntry> picks = new List<HashFieldEntry>(Math.Min(wanted, 1 << 20));
+                for (int i = 0; i < wanted; i++) picks.Add(all[Random.Shared.Next(all.Count)]);
+                result.Entries = picks;
+                return result;
+            }, token);
         }
 
         /// <inheritdoc/>
         public Task<HashScanResult> HashScanAsync(DataTypeContext context, MemberScanRequest request, CancellationToken token = default)
         {
-            throw new NotImplementedException();
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                HashScanResult result = new HashScanResult();
+                Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
+                if (extent == null) return result;
+
+                List<HashFieldEntry> page;
+                if (extent.MemberCount <= _HashSmallScanEntries)
+                {
+                    page = request.Cursor == 0
+                        ? await s.Pg.Hashes.ReadLiveAtAsync(s.Connection, s.Transaction, extent.Id, s.Now, true, token).ConfigureAwait(false)
+                        : new List<HashFieldEntry>();
+                    result.NextCursor = 0;
+                }
+                else if (request.Cursor > UInt32.MaxValue)
+                {
+                    page = new List<HashFieldEntry>();
+                    result.NextCursor = 0;
+                }
+                else
+                {
+                    int limit = (int)Math.Min(Math.Max(request.Count, 1), 100000);
+                    HashScanPage scanned = await s.Pg.Hashes.ScanAsync(s.Connection, s.Transaction, extent.Id, s.Now, (long)request.Cursor, limit, token).ConfigureAwait(false);
+                    page = scanned.Entries;
+                    result.NextCursor = scanned.NextHash > UInt32.MaxValue ? 0 : (ulong)scanned.NextHash;
+                }
+
+                foreach (HashFieldEntry e in page)
+                {
+                    if (request.Pattern != null && !GlobPattern.IsMatch(request.Pattern, e.Field)) continue;
+                    result.Entries.Add(e);
+                }
+                return result;
+            }, token);
         }
 
         /// <inheritdoc/>
         public Task<HashValuesResult> HashGetDeleteAsync(DataTypeContext context, HashFieldsRequest request, CancellationToken token = default)
         {
-            throw new NotImplementedException();
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                HashValuesResult result = new HashValuesResult();
+                Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
+                if (extent == null)
+                {
+                    foreach (byte[] f in request.Fields) result.Values.Add(null);
+                    return result;
+                }
+
+                Dictionary<byte[], HashFieldEntry> rows = await s.Pg.Hashes.ReadRowsAsync(s.Connection, s.Transaction, extent.Id, request.Fields, token).ConfigureAwait(false);
+                HashSet<byte[]> seen = new HashSet<byte[]>(ByteOrder.Instance);
+                foreach (byte[] field in request.Fields)
+                {
+                    // A field named twice is returned once; it is gone by its second mention, as in Redis.
+                    result.Values.Add(seen.Add(field) ? HashLiveValue(s, rows, field) : null);
+                }
+                await HashDeleteRowsAsync(s, context.Container, extent, new List<HashFieldEntry>(rows.Values), "hdel", token).ConfigureAwait(false);
+                return result;
+            }, token);
         }
 
-        /// <inheritdoc/>
-        public Task<HashValuesResult> HashGetExAsync(DataTypeContext context, HashGetExRequest request, CancellationToken token = default)
+        #endregion
+
+        #region Private-Methods-Hashes
+
+        /// <summary>
+        /// Whether a stored field is live at the command clock.
+        /// </summary>
+        private static bool HashIsLive(PostgresqlEngineSession s, HashFieldEntry row)
         {
-            throw new NotImplementedException();
+            return !row.ExpiresUtc.HasValue || row.ExpiresUtc.Value > s.Now;
         }
 
-        /// <inheritdoc/>
-        public Task<BooleanResult> HashSetExAsync(DataTypeContext context, HashSetExRequest request, CancellationToken token = default)
+        private static byte[]? HashLiveValue(PostgresqlEngineSession s, Dictionary<byte[], HashFieldEntry> rows, byte[] field)
         {
-            throw new NotImplementedException();
+            HashFieldEntry? row;
+            if (!rows.TryGetValue(field, out row) || !HashIsLive(s, row)) return null;
+            return row.Value;
         }
 
-        /// <inheritdoc/>
-        public Task<HashFieldCodesResult> HashFieldExpireAsync(DataTypeContext context, HashFieldExpireRequest request, CancellationToken token = default)
+        private static List<byte[]> HashFieldsOf(List<HashFieldEntry> entries)
         {
-            throw new NotImplementedException();
+            List<byte[]> fields = new List<byte[]>(entries.Count);
+            foreach (HashFieldEntry e in entries) fields.Add(e.Field);
+            return fields;
         }
 
-        /// <inheritdoc/>
-        public Task<HashFieldCodesResult> HashFieldPersistAsync(DataTypeContext context, HashFieldsRequest request, CancellationToken token = default)
+        /// <summary>
+        /// Distinct entries in first-mention order, each holding the value of its last mention (Redis applies
+        /// <c>HSET</c> pairs in order).
+        /// </summary>
+        private static List<HashFieldEntry> HashLastWins(List<HashFieldEntry> entries)
         {
-            throw new NotImplementedException();
+            Dictionary<byte[], int> index = new Dictionary<byte[], int>(ByteOrder.Instance);
+            List<HashFieldEntry> result = new List<HashFieldEntry>(entries.Count);
+            foreach (HashFieldEntry e in entries)
+            {
+                int at;
+                if (index.TryGetValue(e.Field, out at))
+                {
+                    result[at] = e;
+                }
+                else
+                {
+                    index[e.Field] = result.Count;
+                    result.Add(e);
+                }
+            }
+            return result;
         }
 
-        /// <inheritdoc/>
-        public Task<HashFieldExpiryResult> HashFieldExpiryAsync(DataTypeContext context, HashFieldsRequest request, CancellationToken token = default)
+        private static async Task<HashFieldEntry?> HashReadRowAsync(PostgresqlEngineSession s, Extent? extent, byte[] field, CancellationToken token)
         {
-            throw new NotImplementedException();
+            if (extent == null) return null;
+            Dictionary<byte[], HashFieldEntry> rows = await s.Pg.Hashes.ReadRowsAsync(s.Connection, s.Transaction, extent.Id, new List<byte[]> { field }, token).ConfigureAwait(false);
+            HashFieldEntry? row;
+            return rows.TryGetValue(field, out row) ? row : null;
         }
+
+        private static async Task<byte[]?> HashReadLiveValueAsync(PostgresqlEngineSession s, DataTypeContext context, string key, byte[] field, CancellationToken token)
+        {
+            Extent? extent = await s.GetTypedAsync(context.Container, key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
+            HashFieldEntry? row = await HashReadRowAsync(s, extent, field, token).ConfigureAwait(false);
+            return row != null && HashIsLive(s, row) ? row.Value : null;
+        }
+
+        /// <summary>
+        /// Write distinct entries (with the expiries they carry) over the stored rows, record the change, and
+        /// return how many fields were new (absent or expired before).
+        /// </summary>
+        private static async Task<long> HashWriteFieldsAsync(PostgresqlEngineSession s, DataTypeContainer container, Extent extent, List<HashFieldEntry> entries, Dictionary<byte[], HashFieldEntry> rows, string command, CancellationToken token)
+        {
+            long added = 0;
+            long countDelta = 0;
+            long bytesDelta = 0;
+            foreach (HashFieldEntry e in entries)
+            {
+                HashFieldEntry? row;
+                bool stored = rows.TryGetValue(e.Field, out row);
+                if (!stored || !HashIsLive(s, row!)) added++;
+                if (!stored) countDelta++;
+                bytesDelta += PostgresqlMemberBytes.HashField(e.Field, e.Value);
+                if (stored) bytesDelta -= PostgresqlMemberBytes.HashField(row!.Field, row.Value);
+            }
+            await s.Pg.Hashes.UpsertManyAsync(s.Connection, s.Transaction, extent.Id, entries, token).ConfigureAwait(false);
+            s.Changed(container, extent, countDelta, bytesDelta, command);
+            return added;
+        }
+
+        /// <summary>
+        /// Delete stored rows (live or expired), record the change, and return how many were live. The event
+        /// is raised only when a live field went.
+        /// </summary>
+        private static async Task<long> HashDeleteRowsAsync(PostgresqlEngineSession s, DataTypeContainer container, Extent extent, List<HashFieldEntry> rows, string command, CancellationToken token)
+        {
+            if (rows.Count == 0) return 0;
+            long live = 0;
+            long bytes = 0;
+            List<byte[]> fields = new List<byte[]>(rows.Count);
+            foreach (HashFieldEntry row in rows)
+            {
+                if (HashIsLive(s, row)) live++;
+                bytes += PostgresqlMemberBytes.HashField(row.Field, row.Value);
+                fields.Add(row.Field);
+            }
+            int gone = await s.Pg.Hashes.DeleteManyAsync(s.Connection, s.Transaction, extent.Id, fields, token).ConfigureAwait(false);
+            s.Changed(container, extent, -gone, -bytes, live > 0 ? command : null);
+            return live;
+        }
+
+        private static async Task HashStoreIncrementAsync(PostgresqlEngineSession s, DataTypeContext context, string key, Extent? extent, HashFieldEntry? row, bool live, byte[] field, byte[] text, string command, CancellationToken token)
+        {
+            if (extent == null) extent = await s.CreateAsync(context.Container, key, ValueTypeEnum.Hash, null, true, token).ConfigureAwait(false);
+            DateTime? keep = live ? row!.ExpiresUtc : null;
+            HashFieldEntry entry = new HashFieldEntry(field, text, keep);
+            long countDelta = row == null ? 1 : 0;
+            long bytesDelta = PostgresqlMemberBytes.HashField(field, text) - (row == null ? 0 : PostgresqlMemberBytes.HashField(row.Field, row.Value));
+            await s.Pg.Hashes.UpsertManyAsync(s.Connection, s.Transaction, extent.Id, new List<HashFieldEntry> { entry }, token).ConfigureAwait(false);
+            s.Changed(context.Container, extent, countDelta, bytesDelta, command);
+        }
+
+        /// <summary>
+        /// The sum of an <c>HINCRBYFLOAT</c>, formatted as Redis's long-double <c>%.17Lf</c> with trailing zeros
+        /// trimmed. Decimal arithmetic over the stored text stands in for the long double when both operands fit,
+        /// so <c>0.1 + 0.2</c> gives <c>0.3</c> as in Redis; otherwise the double sum is formatted.
+        /// </summary>
+        private static string HashFormatFloatSum(byte[]? stored, double current, double delta, out double next)
+        {
+            next = current + delta;
+            if (Double.IsNaN(next) || Double.IsInfinity(next)) throw new CommandException(RedisErrors.IncrementNanOrInfinity);
+
+            decimal a = 0;
+            bool exact = stored == null || Decimal.TryParse(Encoding.ASCII.GetString(stored), NumberStyles.Float, CultureInfo.InvariantCulture, out a);
+            if (exact && Math.Abs(delta) < 1e27 && Math.Abs(current) < 1e27 && (delta == 0 || Math.Abs(delta) >= 1e-17))
+            {
+                try
+                {
+                    decimal sum = Math.Round(a + (decimal)delta, 17, MidpointRounding.ToEven);
+                    if (sum == 0) return "0";
+                    string text = sum.ToString("0.#################", CultureInfo.InvariantCulture);
+                    next = (double)sum;
+                    return text;
+                }
+                catch (OverflowException)
+                {
+                    // Fall through to the double sum.
+                }
+            }
+            return RedisDouble.Format(next);
+        }
+
         #endregion
     }
 }
