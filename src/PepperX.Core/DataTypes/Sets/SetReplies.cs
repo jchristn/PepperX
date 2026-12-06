@@ -26,7 +26,7 @@ namespace PepperX.Core.DataTypes.Sets
         }
 
         /// <summary>
-        /// <c>SMEMBERS</c>: a set in RESP3, an array in RESP2.
+        /// <c>SMEMBERS</c>: a set in RESP3, an array in RESP2. An intset's members come in value order, as in Redis.
         /// </summary>
         /// <param name="request">Request.</param>
         /// <param name="result">Result.</param>
@@ -34,7 +34,7 @@ namespace PepperX.Core.DataTypes.Sets
         /// <returns>Reply.</returns>
         public static CommandReply Members(KeyRequest request, SetMembersResult result, ReplyProtocolEnum protocol)
         {
-            return CommandReply.SetOf(Items(result.Members));
+            return CommandReply.SetOf(Items(SetEncodingRules.IntsetOrder(result.Members)));
         }
 
         /// <summary>
@@ -124,7 +124,7 @@ namespace PepperX.Core.DataTypes.Sets
         /// <returns>Reply.</returns>
         public static CommandReply Combine(SetCombineRequest request, SetMembersResult result, ReplyProtocolEnum protocol)
         {
-            return CommandReply.SetOf(Items(result.Members));
+            return CommandReply.SetOf(Items(SetEncodingRules.IntsetOrder(result.Members)));
         }
 
         /// <summary>
@@ -160,7 +160,7 @@ namespace PepperX.Core.DataTypes.Sets
         /// <returns>Reply.</returns>
         public static CommandReply Scan(MemberScanRequest request, SetScanResult result, ReplyProtocolEnum protocol)
         {
-            return CommandReply.Arr(CommandReply.Bulk(result.NextCursor.ToString(CultureInfo.InvariantCulture)), CommandReply.Arr(Items(result.Members)));
+            return CommandReply.Arr(CommandReply.Bulk(result.NextCursor.ToString(CultureInfo.InvariantCulture)), CommandReply.Arr(Items(SetEncodingRules.IntsetOrder(result.Members))));
         }
 
 

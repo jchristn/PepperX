@@ -8,6 +8,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.DataTypes.Sets;
     using PepperX.Core.DataTypes.SortedSets;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
@@ -402,6 +403,22 @@ namespace PepperX.Core.Database.Postgresql
             {
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.SortedSet, token).ConfigureAwait(false);
                 if (extent == null) return new SortedSetScanResult();
+                if (s.PendingCount(extent) <= SetEncodingRules.ListpackEntries)
+                {
+                    // Redis returns a listpack sorted set whole, in score order, whatever the cursor and COUNT.
+                    List<SortedSetEntry> all = await s.Pg.SortedSets.ReadAllAsync(s.Connection, s.Transaction, extent.Id, token).ConfigureAwait(false);
+                    long longest = 0;
+                    foreach (SortedSetEntry e in all) longest = Math.Max(longest, e.Member.Length);
+                    if (SetEncodingRules.IsListpack(all.Count, longest))
+                    {
+                        SortedSetScanResult whole = new SortedSetScanResult();
+                        foreach (SortedSetEntry e in all)
+                        {
+                            if (request.Pattern == null || GlobPattern.IsMatch(request.Pattern, e.Member)) whole.Entries.Add(e);
+                        }
+                        return whole;
+                    }
+                }
                 SortedSetScanResult page = await s.Pg.SortedSets.ScanAsync(s.Connection, s.Transaction, extent.Id, request.Cursor, request.Count, token).ConfigureAwait(false);
                 if (request.Pattern != null)
                 {
@@ -438,11 +455,8 @@ namespace PepperX.Core.Database.Postgresql
                     bool highest = request.Selection == SortedSetMoveSelectionEnum.Max;
                     selected = await rows.RangeByRankAsync(s.Connection, s.Transaction, source.Id, 0, count, highest, token).ConfigureAwait(false);
                 }
-                if (selected.Count == 0 || sameKey)
-                {
-                    result.Entries = selected;
-                    return result;
-                }
+                // Moving a sorted set onto itself moves nothing, and Redis replies nil as for an empty selection.
+                if (selected.Count == 0 || sameKey) return result;
 
                 long bytes = 0;
                 foreach (SortedSetEntry e in selected)
@@ -484,11 +498,8 @@ namespace PepperX.Core.Database.Postgresql
                     if (request.Condition == MemberPresenceConditionEnum.IfPresent && !inDestination) continue;
                     selected.Add(new SortedSetEntry(member, score.Value));
                 }
-                if (selected.Count == 0 || sameKey)
-                {
-                    result.Entries = selected;
-                    return result;
-                }
+                // Moving a sorted set onto itself moves nothing, and Redis replies nil as for an empty selection.
+                if (selected.Count == 0 || sameKey) return result;
 
                 long bytes = 0;
                 foreach (SortedSetEntry e in selected)

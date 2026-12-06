@@ -266,6 +266,19 @@ namespace PepperX.Core.Database.Postgresql
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Set, token).ConfigureAwait(false);
                 if (extent == null) return result;
                 List<byte[]> page = new List<byte[]>();
+                if (s.PendingCount(extent) <= SetEncodingRules.IntsetEntries)
+                {
+                    // Redis returns a compact (intset or listpack) set whole, whatever the cursor and COUNT.
+                    List<byte[]> all = await Pg.Sets.ReadAllAsync(s.Connection, s.Transaction, extent.Id, token).ConfigureAwait(false);
+                    if (SetEncodingRules.IsCompactSet(all))
+                    {
+                        foreach (byte[] m in all)
+                        {
+                            if (request.Pattern == null || GlobPattern.IsMatch(request.Pattern, m)) result.Members.Add(m);
+                        }
+                        return result;
+                    }
+                }
                 result.NextCursor = await Pg.Sets.ScanAsync(s.Connection, s.Transaction, extent.Id, request.Cursor, request.Count, page, token).ConfigureAwait(false);
                 foreach (byte[] m in page)
                 {

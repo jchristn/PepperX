@@ -248,8 +248,9 @@ namespace PepperX.Core.Memory.Engine
                 MemoryEntry? sourceEntry;
                 MemoryEntry? destinationEntry;
                 MemorySetValue? source = _Core.Lookup<MemorySetValue>(container, request.Source, out sourceEntry);
-                MemorySetValue? destination = _Core.Lookup<MemorySetValue>(container, request.Destination, out destinationEntry);
+                // Redis answers 0 for a missing source before checking the destination's type.
                 if (source == null || sourceEntry == null) return result;
+                MemorySetValue? destination = _Core.Lookup<MemorySetValue>(container, request.Destination, out destinationEntry);
                 ByteKey member = new ByteKey(request.Member);
                 if (!source.Contains(member)) return result;
                 result.Value = true;
@@ -385,7 +386,17 @@ namespace PepperX.Core.Memory.Engine
                 if (set == null) return result;
                 List<ByteKey> all = new List<ByteKey>(set.Members);
                 ulong next;
-                List<ByteKey> page = MemoryScanCursor.Page(all, _ScanHash, request.Cursor, request.Count, out next);
+                List<ByteKey> page;
+                if (IsCompact(all))
+                {
+                    // Redis returns a compact (intset or listpack) set whole, whatever the cursor and COUNT.
+                    page = all;
+                    next = 0;
+                }
+                else
+                {
+                    page = MemoryScanCursor.Page(all, _ScanHash, request.Cursor, request.Count, out next);
+                }
                 result.NextCursor = next;
                 foreach (ByteKey member in page)
                 {
@@ -836,6 +847,19 @@ namespace PepperX.Core.Memory.Engine
             List<ByteKey> chosen = new List<ByteKey>(take);
             for (int i = 0; i < take; i++) chosen.Add(all[i]);
             return chosen;
+        }
+
+        private static bool IsCompact(List<ByteKey> members)
+        {
+            if (members.Count > SetEncodingRules.IntsetEntries) return false;
+            bool integers = true;
+            long longest = 0;
+            foreach (ByteKey member in members)
+            {
+                if (integers && !SetEncodingRules.TryParseInteger(member.Bytes, out long _)) integers = false;
+                if (member.Length > longest) longest = member.Length;
+            }
+            return integers || SetEncodingRules.IsListpack(members.Count, longest);
         }
 
         private static ulong ScanHash(ByteKey member)
