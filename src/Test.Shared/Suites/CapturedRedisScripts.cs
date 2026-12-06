@@ -99,7 +99,11 @@ namespace Test.Shared.Suites
                 foreach (string a in c.Args) args.Add(Replace(Encoding.UTF8.GetBytes(a), from));
                 string name = c.Args[0].ToUpperInvariant();
                 List<string>? masks = name == "TS.INFO" ? new List<string> { "memoryUsage" } : null;
-                script.Add(new RedisScriptStep(args, ModeFor(c.Resp2), 0, 0, String.Join(" ", c.Args), masks));
+                RedisScriptStep step = new RedisScriptStep(args, ModeFor(c.Resp2), 0, 0, String.Join(" ", c.Args), masks);
+                // Recorded Durable deviation (M11C-02): samples are stored without chunks, so the chunk layout is
+                // computed and differs from Redis after an upsert splits a chunk or a range delete.
+                if (name == "TS.INFO") step.DurableMaskFields = new List<string> { "chunkCount", "Chunks" };
+                script.Add(step);
             }
             return script;
         }
@@ -121,6 +125,8 @@ namespace Test.Shared.Suites
                 PepperX.Core.DataTypes.Parsing.CommandArguments parsed = VectorKit.Args(step.Args);
                 for (int i = 0; i < parsed.Count; i++) args.Add(Replace(parsed.Bytes(i), from));
                 RedisCompareModeEnum mode = step.Mode == 1 ? RedisCompareModeEnum.Ignore : ModeFor(step.Resp2);
+                if (mode == RedisCompareModeEnum.Exact && captured.Name.StartsWith("NOQUANT", StringComparison.Ordinal)) mode = RedisCompareModeEnum.WithinOneUlp;
+                if (mode == RedisCompareModeEnum.Exact && TiedScores(step.Args, step.Resp2)) mode = RedisCompareModeEnum.UnorderedPairs;
                 List<string>? masks = step.Mode == 2 ? new List<string> { "max-level", "vset-uid" } : null;
                 script.Add(new RedisScriptStep(args, mode, 0, 0, String.Join(" ", step.Args), masks));
             }
@@ -140,6 +146,28 @@ namespace Test.Shared.Suites
                 if (Int64.TryParse(m.Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value) && value >= NowThreshold) return RedisCompareModeEnum.Type;
             }
             return RedisCompareModeEnum.Exact;
+        }
+
+        private static bool TiedScores(string[] args, string resp2)
+        {
+            // Elements with equal VSIM scores come back in HNSW traversal order, which Redis does not fix; such
+            // replies compare as element and score pairs in any order.
+            if (args.Length == 0 || !args[0].Equals("VSIM", StringComparison.OrdinalIgnoreCase)) return false;
+            bool scores = false;
+            foreach (string a in args)
+            {
+                if (a.Equals("WITHATTRIBS", StringComparison.OrdinalIgnoreCase)) return false;
+                if (a.Equals("WITHSCORES", StringComparison.OrdinalIgnoreCase)) scores = true;
+            }
+            if (!scores) return false;
+            string[] lines = resp2.Split("\r\n");
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            // Lines: *n, then $len, element, $len, score for each pair.
+            for (int i = 4; i < lines.Length; i += 4)
+            {
+                if (!seen.Add(lines[i])) return true;
+            }
+            return false;
         }
 
         private static List<int> JsonKeyPositions(string[] args)

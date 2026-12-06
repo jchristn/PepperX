@@ -40,6 +40,12 @@ namespace Test.Shared
         public IReadOnlyList<string> MaskFields { get; }
 
         /// <summary>
+        /// Fields masked like <see cref="MaskFields"/> only when the target is Durable (recorded Durable deviations,
+        /// such as <c>TS.INFO</c> chunk fields computed from the samples).
+        /// </summary>
+        public IReadOnlyList<string> DurableMaskFields { get; set; } = Array.Empty<string>();
+
+        /// <summary>
         /// The script line, for messages.
         /// </summary>
         public string Line { get; }

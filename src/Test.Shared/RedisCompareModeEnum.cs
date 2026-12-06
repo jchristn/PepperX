@@ -44,6 +44,12 @@ namespace Test.Shared
         /// A bulk string holding a JSON object, compared by its members in any order (a multi-path
         /// <c>JSON.GET</c>, whose member order RedisJSON does not keep stable between calls).
         /// </summary>
-        JsonMembers
+        JsonMembers,
+
+        /// <summary>
+        /// Identical except for scores within one float ulp of the distance (vector set NOQUANT scores; see
+        /// <c>VectorKit.WithinOneUlp</c>).
+        /// </summary>
+        WithinOneUlp
     }
 }

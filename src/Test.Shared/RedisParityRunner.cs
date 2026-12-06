@@ -143,6 +143,11 @@ namespace Test.Shared
                 expected = Mask(expected, step.MaskFields);
                 actual = Mask(actual, step.MaskFields);
             }
+            if (step.DurableMaskFields.Count > 0 && TestTarget.Current == TestTargetEnum.Durable)
+            {
+                expected = Mask(expected, step.DurableMaskFields);
+                actual = Mask(actual, step.DurableMaskFields);
+            }
             switch (step.Mode)
             {
                 case RedisCompareModeEnum.Ignore:
@@ -162,6 +167,8 @@ namespace Test.Shared
                     return Canonical(expected, 1) == Canonical(actual, 1);
                 case RedisCompareModeEnum.UnorderedPairs:
                     return Canonical(expected, 2) == Canonical(actual, 2);
+                case RedisCompareModeEnum.WithinOneUlp:
+                    return expected == actual || Suites.Vectors.VectorKit.WithinOneUlp(expected, actual);
                 case RedisCompareModeEnum.JsonMembers:
                     return expected == actual || Suites.JsonSuite.SameJsonMembers(expected, actual);
                 default:
@@ -339,6 +346,7 @@ namespace Test.Shared
             int pos = 0;
             string header = FirstLine(wire);
             if (header.Length == 0 || "*~%>".IndexOf(header[0]) < 0) return wire;
+            if (header[0] == '%' && group < 2) group = 2;
             pos = header.Length + 2;
             List<string> elements = new List<string>();
             while (pos < wire.Length)
