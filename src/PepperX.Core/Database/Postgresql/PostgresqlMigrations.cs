@@ -222,6 +222,7 @@ namespace PepperX.Core.Database.Postgresql
                     field bytea NOT NULL,
                     value bytea NOT NULL,
                     expires_utc timestamptz,
+                    ordinal bigserial,
                     PRIMARY KEY (extent_id, field)
                 );",
                 @"CREATE INDEX IF NOT EXISTS ix_hash_fields_expiry ON hash_fields (expires_utc) WHERE expires_utc IS NOT NULL;",

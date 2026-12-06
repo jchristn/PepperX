@@ -14,6 +14,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.KeySpace;
     using PepperX.Core.Enums;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
 
@@ -610,6 +611,7 @@ namespace PepperX.Core.Database.Postgresql
                     return e.SizeBytes <= _EmbstrLimit && Encoding.UTF8.GetByteCount(e.Key) + e.SizeBytes <= _EmbeddedKeyAndValue ? "embstr" : "raw";
                 case ValueTypeEnum.Hash:
                     {
+                        if (String.Equals(e.EncodingHint, ValueEncodingHints.Hashtable, StringComparison.Ordinal)) return "hashtable";
                         long count = 0;
                         long longest = 0;
                         bool ttl = false;

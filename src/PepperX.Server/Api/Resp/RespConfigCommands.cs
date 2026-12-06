@@ -272,7 +272,7 @@ namespace PepperX.Server.Api.Resp
             ReadOnly("cluster-enabled", () => "no");
             ReadOnly("replica-read-only", () => "yes", "slave-read-only");
             ReadOnly("lazyfree-lazy-user-flush", () => "no");
-            ReadOnly("hash-max-listpack-entries", () => "128", "hash-max-ziplist-entries");
+            ReadOnly("hash-max-listpack-entries", () => "512", "hash-max-ziplist-entries");
             ReadOnly("hash-max-listpack-value", () => "64", "hash-max-ziplist-value");
             ReadOnly("set-max-intset-entries", () => "512");
             ReadOnly("set-max-listpack-entries", () => "128");

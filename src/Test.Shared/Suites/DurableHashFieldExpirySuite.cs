@@ -137,12 +137,12 @@ namespace Test.Shared.Suites
                         using (PostgresqlDataTypeEngine engine = stack.CreateEngine())
                         {
                             List<string> args = new List<string> { "HSET", "big" };
-                            for (int i = 0; i < 300; i++)
+                            for (int i = 0; i < 600; i++)
                             {
                                 args.Add("f" + i.ToString(CultureInfo.InvariantCulture));
                                 args.Add("v");
                             }
-                            await ExpectAsync(engine, context, ":300\r\n", ct, args.ToArray());
+                            await ExpectAsync(engine, context, ":600\r\n", ct, args.ToArray());
 
                             HashSet<string> seen = new HashSet<string>();
                             int duplicates = 0;
@@ -160,7 +160,7 @@ namespace Test.Shared.Suites
                             }
                             while (cursor != 0 && pages < 1000);
 
-                            Check.Equal(300, seen.Count, "every field returned");
+                            Check.Equal(600, seen.Count, "every field returned");
                             Check.Equal(0, duplicates, "no field returned twice");
                             Check.True(pages > 5, "the scan took several pages");
                         }

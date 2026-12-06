@@ -23,7 +23,6 @@ namespace PepperX.Core.Memory.Engine
 
         private static readonly string _NotDoubleMessage = "ERR One or more scores can't be converted into double";
         private static readonly int _ListpackEntries = 128;
-        private static readonly int _HashListpackEntries = 512;
         private static readonly int _ListListpackBytes = 8192;
         private static readonly int _EmbeddedKeyAndValue = 41;
         private static readonly int _ListpackValueBytes = 64;
@@ -992,20 +991,7 @@ namespace PepperX.Core.Memory.Engine
                 case ValueTypeEnum.Hash:
                     {
                         MemoryHashValue hash = (MemoryHashValue)value;
-                        bool small = hash.Fields.Count <= _HashListpackEntries;
-                        if (small)
-                        {
-                            foreach (KeyValuePair<ByteKey, byte[]> pair in hash.Fields)
-                            {
-                                if (pair.Key.Length > _ListpackValueBytes || pair.Value.Length > _ListpackValueBytes)
-                                {
-                                    small = false;
-                                    break;
-                                }
-                            }
-                        }
-
-                        if (!small) return "hashtable";
+                        if (hash.IsHashtable) return "hashtable";
                         return hash.FieldExpiryCount > 0 ? "listpackex" : "listpack";
                     }
                 case ValueTypeEnum.SortedSet:

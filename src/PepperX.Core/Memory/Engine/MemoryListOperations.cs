@@ -47,7 +47,8 @@ namespace PepperX.Core.Memory.Engine
         {
             CountResult result = new CountResult();
             bool left = request.End == ListEndEnum.Left;
-            string command = request.OnlyIfExists ? (left ? "lpushx" : "rpushx") : (left ? "lpush" : "rpush");
+            // Redis notifies lpush or rpush for LPUSHX and RPUSHX too.
+            string command = left ? "lpush" : "rpush";
             using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, !request.OnlyIfExists, token).ConfigureAwait(false))
             {
                 MemoryContainer? container = held.Container;
