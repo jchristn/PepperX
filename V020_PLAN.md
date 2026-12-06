@@ -4341,3 +4341,20 @@ deviation from this plan (new decisions go into §2 as well).
   `curl`, `jq`, Python, and Node are installed and `mc` and `redis-cli` come from Docker. Open item added:
   T-TXN-24 (Durable 1,000-command `EXEC` against repeated `MGET` readers on the other node) takes about
   12 s per round and sometimes exceeds the 30 s client timeout; investigate after M21.
+- **2026-12-06: M25-01 and M25-02 core (agent track, merged).** Core-only additions in
+  `src/PepperX.Core/Analytics/`: `AnalyticsHistogram` (560 log-linear buckets over microseconds, through
+  2^38 - 1 us with larger values in the last bucket; exact sum, average, and max; merge; percentiles at
+  the bucket midpoint capped at max), `AnalyticsSizeHistogram` (42 power-of-two buckets),
+  `AnalyticsHistogramCodec` (sparse varints, strict decoding), `SpaceSavingSketch` for top keys, the
+  analytics enums, `AnalyticsSettings` (not yet on `PepperXSettings`), `AnalyticsRecorder` (series and
+  container handles, status-class slots, striped `Interlocked` counters, connection counters, live
+  `ApplySettings`), minute rollups with `BuildCubeRows`, and `AnalyticsMinuteFlusher`, which hands each
+  completed minute once, in order, to `IAnalyticsMinuteConsumer.WriteMinuteAsync` (retried on failure).
+  `Record` gained a status-class argument the plan's signature lacked. Tests: AnalyticsHistogram 13 and
+  AnalyticsRecorder 15, all passing. Percentile error against exact data at most 1.81% (bound 3.2%) over
+  uniform, log-normal, bimodal, and constant distributions; 64 threads for 10 s give exact totals; the
+  record path allocates 0 bytes enabled or disabled; about 12 ns per record on one thread and 0.6 ns
+  disabled (Release, measured separately). M25-01 and M25-02 stay open for the settings hook, the
+  operation registry (`RestRouteNormalizer` moves out of `PepperXServer`), the flush service, and the
+  stores, which wait for M21. Merge: no conflicts. Merged regression on net10.0: 5475 cases, 5444
+  passed, 0 failed, 31 skipped (T-TXN-24 passed).
