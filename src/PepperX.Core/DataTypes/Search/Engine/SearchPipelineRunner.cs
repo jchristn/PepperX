@@ -125,7 +125,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
                         case SearchPipelineStepTypeEnum.Apply:
                             {
                                 ApplyExpression e = ApplyExpression.Parse(step.Expression);
-                                foreach (string p in e.Properties) Ensure(p, false, rows);
+                                foreach (string p in e.Properties) Ensure(p, _UseExpression, rows);
                                 string alias = step.Alias ?? step.Expression;
                                 foreach (AggregateRow r in rows) r.Set(alias, e.Evaluate(r));
                                 AddName(alias);
@@ -134,7 +134,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
                         case SearchPipelineStepTypeEnum.Filter:
                             {
                                 ApplyExpression e = ApplyExpression.Parse(step.Expression);
-                                foreach (string p in e.Properties) Ensure(p, false, rows);
+                                foreach (string p in e.Properties) Ensure(p, _UseExpression, rows);
                                 List<AggregateRow> kept = new List<AggregateRow>();
                                 foreach (AggregateRow r in rows) if (e.Evaluate(r).BoolTest()) kept.Add(r);
                                 Total -= rows.Count - kept.Count;
@@ -175,6 +175,11 @@ namespace PepperX.Core.DataTypes.Search.Engine
 
         #region Private-Methods
 
+        private const int _UseExpression = 0;
+        private const int _UseGroup = 1;
+        private const int _UseReducer = 2;
+        private const int _UseSort = 3;
+
         private void AddName(string name)
         {
             if (!Names.Contains(name)) Names.Add(name);
@@ -185,10 +190,27 @@ namespace PepperX.Core.DataTypes.Search.Engine
             return name.StartsWith("@", StringComparison.Ordinal) ? name.Substring(1) : name;
         }
 
-        private void Ensure(string name, bool implicitLoad, List<AggregateRow> rows)
+        /// <summary>
+        /// Make a property available to a step, loading it implicitly where Redis does, or fail with Redis's error for
+        /// that kind of step: GROUPBY needs a pipeline or schema property ("No such property"); reducers load schema
+        /// properties ("Property not loaded nor in pipeline"); SORTBY loads schema properties ("not loaded nor in
+        /// schema"); APPLY and FILTER see only the pipeline and SORTABLE properties.
+        /// </summary>
+        private void Ensure(string name, int use, List<AggregateRow> rows)
         {
             if (Names.Contains(name)) return;
-            if (_Grouped) throw new CommandException("SEARCH_PROP_NOT_FOUND Property `" + name + "` not loaded nor in pipeline");
+            bool implicitLoad = use != _UseExpression;
+            SearchFieldDefinition? schema = _Definition.GetField(name);
+            if (use == _UseGroup && (_Grouped || (schema == null && name != "__key" && name != "__score")))
+            {
+                throw new CommandException("SEARCH_PROP_NOT_FOUND No such property `" + name + "`");
+            }
+            if (use == _UseReducer && (_Grouped || (schema == null && name != "__key" && name != "__score")))
+            {
+                throw new CommandException("SEARCH_PROP_NOT_FOUND Property not loaded nor in pipeline: `" + name + "`");
+            }
+            if (_Grouped && use == _UseSort) throw new CommandException("SEARCH_PROP_NOT_FOUND Property `" + name + "` not loaded nor in schema");
+            if (_Grouped) throw new CommandException("SEARCH_PROP_NOT_FOUND Property not loaded nor in pipeline: `" + name + "`");
             if (name == "__key")
             {
                 foreach (AggregateRow r in rows) if (r.Key != null) r.Set("__key", r.Key);
@@ -339,7 +361,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
             foreach (string p in step.GroupProperties)
             {
                 string f = Strip(p);
-                Ensure(f, true, rows);
+                Ensure(f, _UseGroup, rows);
                 fields.Add(f);
             }
             List<AggReducer> reducers = new List<AggReducer>();
@@ -349,8 +371,8 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 string? err;
                 AggReducer? r = AggReducer.Create(rd.Name, rd.Arguments, out err);
                 if (r == null) throw new CommandException(err ?? SearchErrors.ParseArgs("Bad reducer"));
-                if (r.Property != null) Ensure(Strip(r.Property), true, rows);
-                foreach (string a in rd.Arguments) if (a.StartsWith("@", StringComparison.Ordinal)) Ensure(a.Substring(1), true, rows);
+                if (r.Property != null) Ensure(Strip(r.Property), _UseReducer, rows);
+                foreach (string a in rd.Arguments) if (a.StartsWith("@", StringComparison.Ordinal)) Ensure(a.Substring(1), _UseReducer, rows);
                 reducers.Add(r);
                 aliases.Add(rd.Alias.Length > 0 ? rd.Alias : AggReducer.GeneratedAlias(rd.Name, rd.Arguments));
             }
@@ -419,7 +441,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 foreach (SearchSortKey k in step.SortKeys)
                 {
                     string n = Strip(k.Name);
-                    Ensure(n, true, rows);
+                    Ensure(n, _UseSort, rows);
                     names.Add(n);
                 }
                 List<KeyValuePair<int, AggregateRow>> indexed = new List<KeyValuePair<int, AggregateRow>>();

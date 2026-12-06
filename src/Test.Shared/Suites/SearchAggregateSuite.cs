@@ -16,7 +16,6 @@ namespace Test.Shared.Suites
     public static class SearchAggregateSuite
     {
         private const string Suite = "SearchAggregate";
-        private const string EngineSkip = "Needs engine integration (M11E-02)";
 
         /// <summary>
         /// Build the suite.
@@ -28,8 +27,33 @@ namespace Test.Shared.Suites
             AddReducerCases(cases);
             AddExpressionCases(cases);
             AddPipelineCases(cases);
-            cases.Add(new TestCaseDescriptor(Suite, "T-SAG-90", "T-SAG-90: FT.AGGREGATE reply through the engine (LOAD, cursor, schema property checks)", _ => Task.CompletedTask, skipReason: EngineSkip));
-            cases.Add(new TestCaseDescriptor(Suite, "T-SAG-91", "T-SAG-91: compile-time 'Property not loaded nor in pipeline' checks", _ => Task.CompletedTask, skipReason: EngineSkip));
+            cases.Add(Test.Shared.Suites.Search.FtsParity.Case(Suite, "T-SAG-90", "FT.AGGREGATE reply through the engine equals Redis 8.12.1 (LOAD, SORTABLE properties, reducers, cursor, schema property checks)", RedisScript.Parse("T-SAG-90",
+                "FT.CREATE {p}t PREFIX 1 {p}t: SCHEMA title TEXT body TEXT tags TAG price NUMERIC SORTABLE\n" +
+                "HSET {p}t:1 title \"red shoes\" body \"comfortable running shoes\" tags \"sport,red\" price 50 sc 1\n" +
+                "HSET {p}t:2 title \"blue shirt\" body \"cotton shirt\" tags casual price 20 sc 2\n" +
+                "HSET {p}t:3 title \"red hat\" body \"wool hat for winter\" tags \"casual,red\" price 15 sc 3\n" +
+                "HSET {p}t:4 title \"green socks\" body \"running socks\" tags sport price 5\n" +
+                "FT.AGGREGATE {p}t * LOAD 3 @title @price @sc\n" +
+                "FT.AGGREGATE {p}t * LOAD 3 @title AS name SORTBY 2 @price DESC\n" +
+                "FT.AGGREGATE {p}t * LOAD *\n" +
+                "FT.AGGREGATE {p}t * APPLY \"@price * 2\" AS dbl SORTBY 2 @dbl ASC\n" +
+                "FT.AGGREGATE {p}t * GROUPBY 1 @tags REDUCE COUNT 0 AS n REDUCE SUM 1 @price AS total REDUCE TOLIST 1 @title AS titles SORTBY 2 @tags ASC\n" +
+                "FT.AGGREGATE {p}t red GROUPBY 0 REDUCE AVG 1 @price AS avg REDUCE RANDOM_SAMPLE 2 @price 0 AS none\n" +
+                "FT.AGGREGATE {p}t * GROUPBY 1 @nosuch\n" +
+                "FT.AGGREGATE {p}t * SORTBY 2 @nosuch ASC\n" +
+                "@len FT.AGGREGATE {p}t * LOAD 1 @title WITHCURSOR COUNT 3\n" +
+                "FT.AGGREGATE {p}t * LOAD 1 @title SORTBY 2 @price ASC LIMIT 1 2\n")));
+            cases.Add(Test.Shared.Suites.Search.FtsParity.Case(Suite, "T-SAG-91", "compile-time 'Property not loaded nor in pipeline' checks equal Redis 8.12.1, also with no matching document", RedisScript.Parse("T-SAG-91",
+                "FT.CREATE {p}u PREFIX 1 {p}u: SCHEMA t TEXT n NUMERIC SORTABLE\n" +
+                "FT.AGGREGATE {p}u * APPLY \"@t\" AS x\n" +
+                "FT.AGGREGATE {p}u * FILTER \"@t=='a'\"\n" +
+                "FT.AGGREGATE {p}u * APPLY \"@n+1\" AS x\n" +
+                "FT.AGGREGATE {p}u * LOAD 1 @t APPLY \"@t\" AS x GROUPBY 1 @x REDUCE COUNT 0 AS c\n" +
+                "HSET {p}u:1 t hello n 1\n" +
+                "FT.AGGREGATE {p}u * APPLY \"@t\" AS x\n" +
+                "FT.AGGREGATE {p}u * APPLY \"@n+1\" AS x\n" +
+                "FT.AGGREGATE {p}u * GROUPBY 1 @n REDUCE COUNT 0 AS c APPLY \"@t\" AS y\n" +
+                "FT.AGGREGATE {p}u * GROUPBY 1 @n REDUCE COUNT 0 AS c FILTER \"@c>0\"\n")));
             return new TestSuiteDescriptor(Suite, "Search aggregate pipeline, reducers, APPLY (T-SAG)", cases);
         }
 

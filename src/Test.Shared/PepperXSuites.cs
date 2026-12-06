@@ -160,7 +160,9 @@ namespace Test.Shared
                     SearchQuerySuite.Build(),
                     SearchScoringSuite.Build(),
                     SearchAggregateSuite.Build(),
-                    SearchTokenizerSuite.Build()
+                    SearchTokenizerSuite.Build(),
+                    SearchEngineSuite.Build(),
+                    TestTarget.Retarget(SearchEngineSuite.BuildProtocol(), TestTargetEnum.Memory)
                 };
             }
         }

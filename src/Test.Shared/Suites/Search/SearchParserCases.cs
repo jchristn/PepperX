@@ -442,42 +442,50 @@ namespace Test.Shared.Suites.Search
                 Check.Equal("k", SearchKit.Request<KeyRequest>("FT.SUGLEN", "k").Key, "len key");
             }));
 
-            cases.Add(new TestCaseDescriptor(SearchKit.Suite, "T-SRCH-15", "T-SRCH-15: An engine without ISearchEngine gets a clear error", async _ =>
+            cases.Add(SearchKit.Fixed("T-SRCH-15", "Every data type engine is an ISearchEngine (IDataTypeEngine composes it)", () =>
             {
-                IDataTypeEngine engine = PlainEngine.Create();
-                DataTypeContext context = new DataTypeContext(new DataTypeContainer("c", "c", 0));
-                string? message = null;
-                try
-                {
-                    await SearchKit.Parse("FT.INFO", "idx").ExecuteAsync(engine, context).ConfigureAwait(false);
-                }
-                catch (CommandException e)
-                {
-                    message = e.Message;
-                }
-                Check.Equal<string?>("ERR this server's data type engine does not implement the Query Engine (ISearchEngine)", message, "error text");
+                Check.True(typeof(ISearchEngine).IsAssignableFrom(typeof(IDataTypeEngine)), "IDataTypeEngine extends ISearchEngine");
+                Check.True(typeof(ISearchEngine).IsAssignableFrom(typeof(PepperX.Core.Memory.MemoryDataTypeEngine)), "Memory engine");
+                Check.True(typeof(ISearchEngine).IsAssignableFrom(typeof(PepperX.Core.Database.Postgresql.PostgresqlDataTypeEngine)), "Durable engine");
             }));
 
-            cases.Add(SearchKit.Skipped("T-SRCH-16", "Every ISearchEngine operation executes through its command"));
-            cases.Add(SearchKit.Skipped("T-SRCH-17", "Index-first ordering: a missing index wins over a deferred argument error"));
-            cases.Add(SearchKit.Skipped("T-SRCH-18", "FT.CREATE and FT.ALTER schemas reach the engine (SearchSchemaParser)"));
-        }
-
-        /// <summary>
-        /// An <see cref="IDataTypeEngine"/> that is not an <see cref="ISearchEngine"/>; every call fails.
-        /// </summary>
-        internal class PlainEngine : DispatchProxy
-        {
-            internal static IDataTypeEngine Create()
+            cases.Add(new TestCaseDescriptor(SearchKit.Suite, "T-SRCH-16", "T-SRCH-16: Every ISearchEngine operation executes through its command", async ct =>
             {
-                return DispatchProxy.Create<IDataTypeEngine, PlainEngine>();
-            }
+                using (PepperX.Core.Memory.MemoryDataTypeEngine engine = new PepperX.Core.Memory.MemoryDataTypeEngine(TestTarget.NewStore(), null, true))
+                {
+                    await FtsEngineCases.EveryOperationAsync(new FtsEnv(engine, engine, false), ct).ConfigureAwait(false);
+                }
+            }));
 
-            /// <inheritdoc/>
-            protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+            cases.Add(new TestCaseDescriptor(SearchKit.Suite, "T-SRCH-17", "T-SRCH-17: Index-first ordering: a missing index wins over a deferred argument error", async ct =>
             {
-                throw new InvalidOperationException("PlainEngine." + (targetMethod != null ? targetMethod.Name : "?") + " was called");
-            }
+                using (PepperX.Core.Memory.MemoryDataTypeEngine engine = new PepperX.Core.Memory.MemoryDataTypeEngine(TestTarget.NewStore(), null, true))
+                {
+                    FtsEnv env = new FtsEnv(engine, engine, false);
+                    await env.OkAsync(ct, "FT.CREATE", "ix", "SCHEMA", "t", "TEXT").ConfigureAwait(false);
+                    Check.Equal("-SEARCH_INDEX_NOT_FOUND Index not found: nosuch\r\n", await env.RunAsync(ct, "FT.SEARCH", "nosuch", "hello", "LIMIT", "x", "y").ConfigureAwait(false), "FT.SEARCH missing index first");
+                    Check.Equal("-SEARCH_PARSE_ARGS LIMIT needs two numeric arguments\r\n", await env.RunAsync(ct, "FT.SEARCH", "ix", "hello", "LIMIT", "x", "y").ConfigureAwait(false), "then the argument error");
+                    Check.Equal("-SEARCH_INDEX_NOT_FOUND Index not found: nosuch\r\n", await env.RunAsync(ct, "FT.AGGREGATE", "nosuch", "*", "LIMIT", "x").ConfigureAwait(false), "FT.AGGREGATE missing index first");
+                }
+            }));
+
+            cases.Add(new TestCaseDescriptor(SearchKit.Suite, "T-SRCH-18", "T-SRCH-18: FT.CREATE and FT.ALTER schemas reach the engine (SearchSchemaParser)", async ct =>
+            {
+                using (PepperX.Core.Memory.MemoryDataTypeEngine engine = new PepperX.Core.Memory.MemoryDataTypeEngine(TestTarget.NewStore(), null, true))
+                {
+                    FtsEnv env = new FtsEnv(engine, engine, false);
+                    await env.OkAsync(ct, "FT.CREATE", "sx", "PREFIX", "1", "s:", "SCHEMA", "t", "TEXT", "NOSTEM", "g", "TAG", "SEPARATOR", ";", "n", "NUMERIC", "SORTABLE").ConfigureAwait(false);
+                    await env.OkAsync(ct, "FT.ALTER", "sx", "SCHEMA", "ADD", "loc", "GEO").ConfigureAwait(false);
+                    string info = await env.OkAsync(ct, "FT.INFO", "sx").ConfigureAwait(false);
+                    foreach (string expected in new string[] { "NOSTEM", "TAG", "SEPARATOR", ";", "NUMERIC", "SORTABLE", "GEO", "loc" })
+                    {
+                        Check.True(info.Contains("\r\n" + expected + "\r\n", StringComparison.Ordinal) || info.Contains("+" + expected + "\r\n", StringComparison.Ordinal), "FT.INFO shows " + expected);
+                    }
+                    await env.OkAsync(ct, "HSET", "s:1", "t", "running", "g", "a;b", "n", "4", "loc", "1,1").ConfigureAwait(false);
+                    Check.Equal("s:1", await env.FindAsync("sx", "@g:{b} @n:[4 4] @loc:[1 1 10 km]", ct).ConfigureAwait(false), "every attribute indexed");
+                    Check.Equal("", await env.FindAsync("sx", "run", ct).ConfigureAwait(false), "NOSTEM applies");
+                }
+            }));
         }
     }
 }
