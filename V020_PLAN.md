@@ -1145,28 +1145,28 @@ results reach recall of at least 0.95 at the default `EF` on a 100,000-element s
 
 ## Phase M11E: Query Engine
 
-- [ ] **M11E-01** `SearchIndexDefinition` and `FT.CREATE`/`FT.ALTER`/`FT.DROPINDEX`/`FT.INFO`/`FT._LIST`,
+- [x] **M11E-01** `SearchIndexDefinition` and `FT.CREATE`/`FT.ALTER`/`FT.DROPINDEX`/`FT.INFO`/`FT._LIST`,
   aliases, background indexing of existing keys with progress in `FT.INFO`, index persistence in
   both modes (Durable: `search_indexes`; Memory: lost on restart with the data).
-- [ ] **M11E-02** Index maintenance inside the write path on every protocol, both modes (D32): hash and
+- [x] **M11E-02** Index maintenance inside the write path on every protocol, both modes (D32): hash and
   JSON writes, field expiry, key expiry, eviction, rename, delete, and type change all update or
   remove the document.
-- [ ] **M11E-03** `Tokenizer`, `StopWords`, `SnowballStemmer` (every language the pinned Redis
+- [x] **M11E-03** `Tokenizer`, `StopWords`, `SnowballStemmer` (every language the pinned Redis
   supports), field weights, `NOSTEM`, `PHONETIC`, `SORTABLE`, `UNF`, `NOINDEX`, `WITHSUFFIXTRIE`,
   `INDEXEMPTY`, `INDEXMISSING`, `CASESENSITIVE`, `SEPARATOR`.
 - [x] **M11E-04** `QueryParser` for each dialect: terms, phrases, `SLOP`/`INORDER`, prefix, suffix,
   infix, wildcard, fuzzy, numeric ranges, tags, geo radius and `GEOSHAPE` (`WITHIN`, `CONTAINS`,
   `INTERSECTS`, `DISJOINT`), vector KNN and range queries with `PARAMS`, boolean, negation,
   optional terms, field modifiers, attributes (`$weight`, `$slop`, `$inorder`, `$phonetic`).
-- [ ] **M11E-05** `FT.SEARCH` options: `NOCONTENT`, `VERBATIM`, `NOSTOPWORDS`, `WITHSCORES`,
+- [x] **M11E-05** `FT.SEARCH` options: `NOCONTENT`, `VERBATIM`, `NOSTOPWORDS`, `WITHSCORES`,
   `WITHPAYLOADS`, `WITHSORTKEYS`, `FILTER`, `GEOFILTER`, `INKEYS`, `INFIELDS`, `RETURN` (with `AS`
   and JSON paths), `SUMMARIZE`, `HIGHLIGHT`, `SCORER`, `EXPLAINSCORE`, `SORTBY`, `LIMIT`, `TIMEOUT`,
   `PARAMS`, `DIALECT`; every `Scorer`.
-- [ ] **M11E-06** `FT.AGGREGATE`: `LOAD`, `GROUPBY` with every `Reducer`, `APPLY` with every function in
+- [x] **M11E-06** `FT.AGGREGATE`: `LOAD`, `GROUPBY` with every `Reducer`, `APPLY` with every function in
   Redis's expression language, `FILTER`, `SORTBY` with `MAX`, `LIMIT`, `WITHCURSOR`, `FT.CURSOR`.
-- [ ] **M11E-07** `FT.EXPLAIN`, `FT.EXPLAINCLI`, `FT.PROFILE`, `FT.TAGVALS`, `FT.SPELLCHECK` with
+- [x] **M11E-07** `FT.EXPLAIN`, `FT.EXPLAINCLI`, `FT.PROFILE`, `FT.TAGVALS`, `FT.SPELLCHECK` with
   dictionaries, synonyms, `FT.CONFIG`.
-- [ ] **M11E-08** REST `GET /indexes` and `/indexes/{name}`; Durable two-node consistency (a write on
+- [x] **M11E-08** REST `GET /indexes` and `/indexes/{name}`; Durable two-node consistency (a write on
   node A is searchable on node B as soon as it commits).
 
 **Tests:** T-FTS, its T-RPS scripts, T-ATM search cases, per target and 2N. **Gate:** parity scripts

@@ -124,6 +124,12 @@ namespace PepperX.Core.DataTypes.Search.Index
         private readonly Dictionary<string, SortedDictionary<long, SearchTermPosting>> _Terms = new Dictionary<string, SortedDictionary<long, SearchTermPosting>>(StringComparer.Ordinal);
         private readonly SortedSet<string> _TermList = new SortedSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<int, SortedDictionary<string, SortedSet<long>>> _TagIndex = new Dictionary<int, SortedDictionary<string, SortedSet<long>>>();
+        private readonly Dictionary<int, SortedSet<KeyValuePair<double, long>>> _NumericIndex = new Dictionary<int, SortedSet<KeyValuePair<double, long>>>();
+        private static readonly IComparer<KeyValuePair<double, long>> _NumericOrder = Comparer<KeyValuePair<double, long>>.Create((a, b) =>
+        {
+            int c = a.Key.CompareTo(b.Key);
+            return c != 0 ? c : a.Value.CompareTo(b.Value);
+        });
 
         private const double _StemTokenFactor = 0.2;
 
@@ -207,6 +213,16 @@ namespace PepperX.Core.DataTypes.Search.Index
                     ids.Add(id);
                 }
             }
+            foreach (KeyValuePair<int, List<double>> kv in entry.Numerics)
+            {
+                SortedSet<KeyValuePair<double, long>>? numbers;
+                if (!_NumericIndex.TryGetValue(kv.Key, out numbers))
+                {
+                    numbers = new SortedSet<KeyValuePair<double, long>>(_NumericOrder);
+                    _NumericIndex[kv.Key] = numbers;
+                }
+                foreach (double d in kv.Value) if (!Double.IsNaN(d)) numbers.Add(new KeyValuePair<double, long>(d, id));
+            }
             _Docs[id] = entry;
             _KeyToId[document.Key] = id;
             TotalDocLength += entry.Metadata.DocLength;
@@ -249,6 +265,12 @@ namespace PepperX.Core.DataTypes.Search.Index
                         if (ids.Count == 0) values.Remove(tag);
                     }
                 }
+            }
+            foreach (KeyValuePair<int, List<double>> kv in entry.Numerics)
+            {
+                SortedSet<KeyValuePair<double, long>>? numbers;
+                if (!_NumericIndex.TryGetValue(kv.Key, out numbers)) continue;
+                foreach (double d in kv.Value) numbers.Remove(new KeyValuePair<double, long>(d, id));
             }
             TotalDocLength -= entry.Metadata.DocLength;
             EstimatedBytes -= entry.Bytes;
@@ -926,7 +948,8 @@ namespace PepperX.Core.DataTypes.Search.Index
             if (nf == null) return SearchEvalSet.Empty();
             int fieldIndex = ResolveField(nf.FieldName, nf.FieldIndex);
             SearchEvalSet set = new SearchEvalSet();
-            foreach (SearchDocumentEntry e in _Docs.Values)
+            IEnumerable<SearchDocumentEntry> candidates = NumericCandidates(fieldIndex, nf);
+            foreach (SearchDocumentEntry e in candidates)
             {
                 List<double>? nums;
                 if (!e.Numerics.TryGetValue(fieldIndex, out nums)) continue;
@@ -947,6 +970,29 @@ namespace PepperX.Core.DataTypes.Search.Index
             if (set.Results.Count == 0) return SearchEvalSet.Empty();
             set.Estimate = set.Results.Count;
             return set;
+        }
+
+        /// <summary>
+        /// The documents that can match a numeric range: the range's slice of the attribute's sorted values (the
+        /// filter itself still decides each value, so exclusive bounds and multi-value documents behave as a scan).
+        /// </summary>
+        private IEnumerable<SearchDocumentEntry> NumericCandidates(int fieldIndex, QueryNumericFilter nf)
+        {
+            SortedSet<KeyValuePair<double, long>>? numbers;
+            if (!_NumericIndex.TryGetValue(fieldIndex, out numbers) || numbers.Count == 0) return Array.Empty<SearchDocumentEntry>();
+            double lo = Double.IsNaN(nf.Min) ? Double.NegativeInfinity : nf.Min;
+            double hi = Double.IsNaN(nf.Max) ? Double.PositiveInfinity : nf.Max;
+            if (lo > hi) return Array.Empty<SearchDocumentEntry>();
+            SortedSet<KeyValuePair<double, long>> view = numbers.GetViewBetween(new KeyValuePair<double, long>(lo, Int64.MinValue), new KeyValuePair<double, long>(hi, Int64.MaxValue));
+            SortedSet<long> ids = new SortedSet<long>();
+            foreach (KeyValuePair<double, long> kv in view) ids.Add(kv.Value);
+            List<SearchDocumentEntry> entries = new List<SearchDocumentEntry>(ids.Count);
+            foreach (long id in ids)
+            {
+                SearchDocumentEntry? e;
+                if (_Docs.TryGetValue(id, out e)) entries.Add(e);
+            }
+            return entries;
         }
 
         private SearchEvalSet EvalGeo(QueryNode node)
