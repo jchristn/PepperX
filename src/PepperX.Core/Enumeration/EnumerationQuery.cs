@@ -208,6 +208,22 @@ namespace PepperX.Core.Enumeration
                 else throw new ArgumentException("caseInsensitive must be true, false, 1, or 0.");
             }
 
+            string? valueTypes = query["valueType"] ?? query["valueTypes"];
+            if (!String.IsNullOrEmpty(valueTypes))
+            {
+                List<ValueTypeEnum> parsedTypes = new List<ValueTypeEnum>();
+                foreach (string segment in valueTypes.Split(','))
+                {
+                    string trimmed = segment.Trim();
+                    if (trimmed.Length == 0) continue;
+                    ValueTypeEnum parsedType;
+                    if (Int32.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out int _) || !Enum.TryParse<ValueTypeEnum>(trimmed, true, out parsedType))
+                        throw new ArgumentException("valueType must be a comma-separated list of value types (" + String.Join(", ", Enum.GetNames(typeof(ValueTypeEnum))) + ").");
+                    if (!parsedTypes.Contains(parsedType)) parsedTypes.Add(parsedType);
+                }
+                if (parsedTypes.Count > 0) result.ValueTypes = parsedTypes;
+            }
+
             return result;
         }
 

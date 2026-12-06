@@ -198,6 +198,110 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Create or replace a structured value from its JSON envelope (D12; REST <c>PUT /object</c> with
+        /// <c>Content-Type: application/vnd.pepperx.value+json</c>, S3 <c>PutObject</c>, WebSocket <c>ObjectWrite</c>,
+        /// MCP <c>pepperx_object_write</c>). The key's existing value of any type is replaced, as <c>SET</c> replaces
+        /// any value; labels, tags, and expiry are set as for a string write. An envelope with no members deletes the
+        /// key (a stream with groups is kept).
+        /// </summary>
+        /// <param name="engine">The data-type engine that stores the value.</param>
+        /// <param name="containerName">Container name; the container must exist.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="body">The envelope JSON, read to its end and capped by <c>Storage.MaxStructuredWriteBytes</c>.</param>
+        /// <param name="labels">Labels, or null.</param>
+        /// <param name="tags">Tags, or null.</param>
+        /// <param name="metadataObject">Freeform metadata object, or null.</param>
+        /// <param name="noOverwrite">When true, fail if the key already exists.</param>
+        /// <param name="source">Calling protocol.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <param name="expiry">Expiry, or null for <see cref="ObjectExpiry.Default"/>.</param>
+        /// <returns>The write result; <see cref="ObjectWriteResponse.Deleted"/> is true when the envelope was empty.</returns>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        /// <exception cref="ObjectTooLargeException">The envelope exceeds <c>Storage.MaxStructuredWriteBytes</c>, or a key or metadata limit is exceeded.</exception>
+        /// <exception cref="InvalidValueEnvelopeException">The envelope is malformed.</exception>
+        /// <exception cref="ObjectAlreadyExistsException">The key exists and no-overwrite was requested.</exception>
+        public async Task<ObjectWriteResponse> WriteStructuredAsync(
+            PepperX.Core.DataTypes.Engine.IValueEngine engine,
+            string containerName,
+            string key,
+            Stream body,
+            List<string>? labels,
+            Dictionary<string, string>? tags,
+            object? metadataObject,
+            bool noOverwrite,
+            CommandSourceEnum source,
+            CancellationToken token = default,
+            ObjectExpiry? expiry = null)
+        {
+            long __ts = Stopwatch.GetTimestamp();
+            using Activity? __act = PepperXTelemetry.StartActivity("object.write_structured", ActivityKind.Internal);
+            bool __ok = true;
+            try
+            {
+                if (engine == null) throw new ArgumentNullException(nameof(engine));
+                if (body == null) throw new ArgumentNullException(nameof(body));
+
+                Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
+                ValidateKey(key);
+                List<string> normalizedLabels = NormalizeLabels(labels);
+                Dictionary<string, string> normalizedTags = tags ?? new Dictionary<string, string>();
+                ValidateMetadata(normalizedLabels, normalizedTags, metadataObject);
+
+                long cap = _StorageSettings.MaxStructuredWriteBytes;
+                byte[] json = await ReadBoundedAsync(body, cap, token).ConfigureAwait(false);
+                PepperX.Core.DataTypes.Envelopes.ValueEnvelope envelope = PepperX.Core.DataTypes.Envelopes.ValueEnvelopeReader.Read(json, cap);
+                DateTime? expiresUtc = await ResolveExpiryAsync(container, key, expiry ?? ObjectExpiry.Default, token).ConfigureAwait(false);
+                bool existed = await _Db.Extents.ExistsActiveAsync(container.Id, key, token).ConfigureAwait(false);
+
+                PepperX.Core.DataTypes.Engine.DataTypeContext context = new PepperX.Core.DataTypes.Engine.DataTypeContext(
+                    new PepperX.Core.DataTypes.Engine.DataTypeContainer(container.Id, container.Name, container.RespDatabaseIndex));
+                context.Source = source;
+
+                // The expiry is resolved here (container default included), so the engine must not apply the default
+                // again: NoDefaultTtl keeps an explicit "never expires" from turning into the default TTL.
+                PepperX.Core.DataTypes.Engine.ValueReplaceRequest request = new PepperX.Core.DataTypes.Engine.ValueReplaceRequest
+                {
+                    Key = key,
+                    Envelope = envelope,
+                    Labels = normalizedLabels,
+                    Tags = normalizedTags,
+                    MetadataObject = metadataObject,
+                    ExpiresUtc = expiresUtc,
+                    NoDefaultTtl = true,
+                    NoOverwrite = noOverwrite
+                };
+                PepperX.Core.DataTypes.Engine.ValueReplaceResult result = await engine.ValueReplaceAsync(context, request, token).ConfigureAwait(false);
+
+                ObjectWriteResponse response = new ObjectWriteResponse
+                {
+                    ExtentId = result.ExtentId ?? String.Empty,
+                    Key = key,
+                    ContainerId = container.Id,
+                    SizeBytes = result.MemberBytes,
+                    ContentType = Constants.ValueEnvelopeContentType,
+                    Replaced = existed,
+                    ValueType = envelope.ValueType,
+                    Version = result.Version,
+                    ExpiresUtc = result.Deleted ? null : expiresUtc,
+                    MemberCount = result.MemberCount,
+                    Deleted = result.Deleted
+                };
+                PepperXTelemetry.AddObjectBytesWritten(json.LongLength);
+                return response;
+            }
+            catch (Exception __ex)
+            {
+                __ok = false;
+                PepperXTelemetry.RecordException(__act, __ex);
+                throw;
+            }
+            finally
+            {
+                PepperXTelemetry.RecordObject("write_structured", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+            }
+        }
+
+        /// <summary>
         /// Update an object's metadata by rewriting the extent with the existing payload and new metadata.
         /// </summary>
         /// <param name="containerName">Container name.</param>
@@ -474,6 +578,24 @@ namespace PepperX.Core.Services
             catch (Exception)
             {
                 // The janitor removes orphan files.
+            }
+        }
+
+        private static async Task<byte[]> ReadBoundedAsync(Stream body, long cap, CancellationToken token)
+        {
+            // The envelope is parsed in memory (D25), so the body is read only up to the cap plus one byte: a larger
+            // body is refused without buffering the rest of it.
+            using (MemoryStream ms = new MemoryStream())
+            {
+                byte[] buffer = new byte[65536];
+                while (true)
+                {
+                    int read = await body.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false);
+                    if (read <= 0) break;
+                    ms.Write(buffer, 0, read);
+                    if (ms.Length > cap) throw new ObjectTooLargeException("The value envelope exceeds Storage.MaxStructuredWriteBytes (" + cap + " bytes).");
+                }
+                return ms.ToArray();
             }
         }
 

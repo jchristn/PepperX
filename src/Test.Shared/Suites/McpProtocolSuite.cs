@@ -29,7 +29,8 @@ namespace Test.Shared.Suites
             "pepperx_container_enumerate", "pepperx_container_update_tags", "pepperx_container_set_default_ttl", "pepperx_container_delete",
             "pepperx_object_write", "pepperx_object_read", "pepperx_object_read_metadata",
             "pepperx_object_update_metadata", "pepperx_object_delete", "pepperx_object_exists",
-            "pepperx_object_set_expiry", "pepperx_object_enumerate", "pepperx_search", "pepperx_stats", "pepperx_nodes"
+            "pepperx_object_set_expiry", "pepperx_object_enumerate", "pepperx_search", "pepperx_stats", "pepperx_nodes",
+            "pepperx_command", "pepperx_transaction"
         };
 
         // Published by Voltaic 1.x on every MCP server; Voltaic 2.x publishes none of them by default.
@@ -512,7 +513,14 @@ namespace Test.Shared.Suites
             }
         }
 
-        private static Task<string> CallToolAsync(string tool, string argumentsJson, CancellationToken ct)
+        /// <summary>
+        /// Call a tool over the HTTP transport (session handshake) on the current target.
+        /// </summary>
+        /// <param name="tool">Tool name.</param>
+        /// <param name="argumentsJson">Arguments JSON.</param>
+        /// <param name="ct">Cancellation token.</param>
+        /// <returns>The raw JSON-RPC response.</returns>
+        internal static Task<string> CallToolAsync(string tool, string argumentsJson, CancellationToken ct)
         {
             return RpcAsync("tools/call", "{\"name\":\"" + tool + "\",\"arguments\":" + argumentsJson + "}", ct);
         }
@@ -550,6 +558,35 @@ namespace Test.Shared.Suites
             {
                 return await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Call a tool over a fresh TCP transport connection on the current target.
+        /// </summary>
+        /// <param name="tool">Tool name.</param>
+        /// <param name="argumentsJson">Arguments JSON.</param>
+        /// <param name="ct">Cancellation token.</param>
+        /// <returns>The raw JSON-RPC response.</returns>
+        internal static async Task<string> CallToolTcpAsync(string tool, string argumentsJson, CancellationToken ct)
+        {
+            RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
+            using (TcpClient tcp = new TcpClient())
+            {
+                await tcp.ConnectAsync(IPAddress.Loopback, server.McpTcpPort, ct).ConfigureAwait(false);
+                NetworkStream stream = tcp.GetStream();
+                await TcpRpcAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"" + HandshakeVersion + "\",\"capabilities\":{},\"clientInfo\":{\"name\":\"touchstone\",\"version\":\"1\"}}}", ct).ConfigureAwait(false);
+                return await TcpRpcAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"" + tool + "\",\"arguments\":" + argumentsJson + "}}", ct).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// The tools/list response over HTTP on the current target.
+        /// </summary>
+        /// <param name="ct">Cancellation token.</param>
+        /// <returns>The raw JSON-RPC response.</returns>
+        internal static Task<string> ToolsListAsync(CancellationToken ct)
+        {
+            return RpcAsync("tools/list", "{}", ct);
         }
 
         private static async Task<string> TcpRpcAsync(NetworkStream stream, string json, CancellationToken ct)

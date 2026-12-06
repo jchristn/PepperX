@@ -124,7 +124,7 @@ namespace PepperX.Core.Memory.Engine
                 }
 
                 MemoryContainer target = container!;
-                DateTime? expires = request.ExpiresUtc ?? _Core.DefaultExpiry(target);
+                DateTime? expires = request.ExpiresUtc ?? (request.NoDefaultTtl ? null : _Core.DefaultExpiry(target));
                 Extent metadata = _Core.NewExtent(target, request.Key, value.ValueType, MemoryEngineCore.SizeOf(value), expires);
                 if (request.Labels != null) metadata.Labels = new List<string>(request.Labels);
                 if (request.Tags != null) metadata.Tags = new Dictionary<string, string>(request.Tags);

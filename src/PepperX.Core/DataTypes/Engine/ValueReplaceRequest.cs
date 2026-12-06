@@ -47,6 +47,12 @@ namespace PepperX.Core.DataTypes.Engine
         public DateTime? ExpiresUtc { get; set; }
 
         /// <summary>
+        /// When <see cref="ExpiresUtc"/> is null, write the value with no expiry instead of the container's default
+        /// TTL (REST <c>x-pepperx-no-expiry: true</c>, <c>NoExpiry</c> on the other protocols).
+        /// </summary>
+        public bool NoDefaultTtl { get; set; }
+
+        /// <summary>
         /// Fail with <see cref="PepperX.Core.Exceptions.ObjectAlreadyExistsException"/> when the key exists.
         /// </summary>
         public bool NoOverwrite { get; set; }

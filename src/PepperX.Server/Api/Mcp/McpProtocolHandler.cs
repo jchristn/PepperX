@@ -8,6 +8,8 @@ namespace PepperX.Server.Api.Mcp
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Enums;
@@ -52,6 +54,12 @@ namespace PepperX.Server.Api.Mcp
         private readonly McpSettings _Settings;
         private readonly string _Header = "[McpProtocolHandler] ";
         private readonly LoggingModule? _Logging;
+        private readonly DataTypeService? _DataTypes;
+
+        private static readonly JsonSerializerOptions _ResultOptions = new JsonSerializerOptions
+        {
+            Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+        };
 
         private McpHttpServer? _Http;
         private McpTcpServer? _Tcp;
@@ -73,9 +81,11 @@ namespace PepperX.Server.Api.Mcp
         /// <param name="statistics">Statistics service.</param>
         /// <param name="settings">MCP settings.</param>
         /// <param name="logging">Optional logging module.</param>
+        /// <param name="dataTypes">Data-type service for structured values and the command interface (D12, D13), or null.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public McpProtocolHandler(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, SearchService search, StatisticsService statistics, McpSettings settings, LoggingModule? logging)
+        public McpProtocolHandler(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, SearchService search, StatisticsService statistics, McpSettings settings, LoggingModule? logging, DataTypeService? dataTypes = null)
         {
+            _DataTypes = dataTypes;
             _Expiry = expiry ?? throw new ArgumentNullException(nameof(expiry));
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
             _Writes = writes ?? throw new ArgumentNullException(nameof(writes));
@@ -189,8 +199,18 @@ namespace PepperX.Server.Api.Mcp
                 return Ok(new { Deleted = true });
             });
 
-            Reg("pepperx_object_write", "Write an object (base64 payload). Optional ttlSeconds, expiresUtc, or noExpiry set its expiry; with none, the container's default TTL applies.", SchemaObjectWrite(), async (a, ct) =>
+            Reg("pepperx_object_write", "Write an object. A string: dataBase64 holds the bytes (any content type, including application/json, stores a string). A structured value (Redis data type): give value, either the whole envelope as pepperx_object_read returns it ({\"Type\":\"Hash\",\"Value\":{\"name\":\"Ada\"}}) or, with valueType, only its inner value ({\"name\":\"Ada\"}); this replaces any value at the key, like Redis SET, and an envelope with no members deletes the key. Value shapes: Hash an object of field to value; List an array of strings; Set an array of strings; SortedSet an array of {\"Member\",\"Score\"}; Stream an array of {\"Id\",\"Fields\":[field,value,...]} (ids increasing). Optional ttlSeconds, expiresUtc, or noExpiry set the expiry; with none, the container's default TTL applies. To change part of a structured value, use pepperx_command (HSET, RPUSH, ZADD, ...).", SchemaObjectWrite(), async (a, ct) =>
             {
+                if (a.Value != null)
+                {
+                    DataTypeService dataTypes = RequireDataTypes();
+                    ObjectExpiry structuredExpiry = ObjectExpiry.FromRequest(a.TtlSeconds, a.ExpiresUtc, a.NoExpiry);
+                    using (MemoryStream es = new MemoryStream(DataTypeService.EnvelopeJson(a.ValueType, a.Value), false))
+                    {
+                        return Ok(await dataTypes.WriteValueAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, es, a.Labels, a.Tags, a.Object, a.NoOverwrite, structuredExpiry, CommandSourceEnum.Mcp, ct).ConfigureAwait(false));
+                    }
+                }
+
                 byte[] payload = string.IsNullOrEmpty(a.DataBase64) ? Array.Empty<byte>() : Convert.FromBase64String(a.DataBase64);
                 ObjectExpiry expiry = ObjectExpiry.FromRequest(a.TtlSeconds, a.ExpiresUtc, a.NoExpiry);
                 using (MemoryStream ms = new MemoryStream(payload))
@@ -208,16 +228,40 @@ namespace PepperX.Server.Api.Mcp
                 return Ok(await _Expiry.UpdateAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, req, ct).ConfigureAwait(false));
             });
 
-            Reg("pepperx_object_read", "Read an object payload (base64, size-capped).", SchemaObject(), async (a, ct) =>
+            Reg("pepperx_object_read", "Read an object. A string returns its bytes as dataBase64 (size-capped) with valueType String. A structured value (hash, list, set, sorted set, stream) returns valueType and value, its JSON envelope: {\"Type\",\"Encoding\",\"Count\",\"Value\",...}, members in a stable order, Count the total even when paged. Page a large value with offset and count. Encoding Base64 means every string in Value is base64. Send the same envelope back with pepperx_object_write to replace the value.", SchemaObjectRead(), async (a, ct) =>
             {
-                await using (ObjectReadHandle? handle = await _Reads.ReadAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, null, null, ct).ConfigureAwait(false))
+                string container = a.Container ?? string.Empty;
+                string key = a.Key ?? string.Empty;
+                await using (ObjectReadHandle? handle = await _Reads.ReadAsync(container, key, null, null, ct).ConfigureAwait(false))
                 {
                     if (handle == null) return Err("Object not found.");
+                    if (handle.Extent.ValueType != ValueTypeEnum.String)
+                    {
+                        if (a.Offset.HasValue && a.Offset.Value < 0) return Err("offset must be zero or greater.");
+                        if (a.Count.HasValue && a.Count.Value < 0) return Err("count must be zero or greater.");
+                        StructuredValueRead? value = await RequireDataTypes().ReadValueAsync(container, key, a.Offset ?? 0, a.Count, CommandSourceEnum.Mcp, ct).ConfigureAwait(false);
+                        if (value == null) return Err("Object not found.");
+                        if (value.Body == null) return Err("The value changed type during the read; retry.");
+                        if (value.Body.LongLength > _Settings.MaxInlineBytes)
+                            return Err("The value's envelope is " + value.Body.LongLength + " bytes, over the MCP inline limit of " + _Settings.MaxInlineBytes + "; page it with offset and count (it has " + value.MemberCount + " members).");
+                        return Ok(new
+                        {
+                            Key = key,
+                            value.ExtentId,
+                            ValueType = value.ValueType.ToString(),
+                            value.Version,
+                            value.MemberCount,
+                            value.Truncated,
+                            value.ExpiresUtc,
+                            ContentType = PepperX.Core.Constants.ValueEnvelopeContentType,
+                            Value = DataTypeService.ToElement(value.Body)
+                        });
+                    }
                     if (handle.Extent.SizeBytes > _Settings.MaxInlineBytes) return Err("Object exceeds the MCP inline limit; read it via the REST API.");
                     using (MemoryStream ms = new MemoryStream())
                     {
                         await handle.Payload.CopyToAsync(ms, ct).ConfigureAwait(false);
-                        return Ok(new { handle.Extent.Key, ExtentId = handle.Extent.Id, handle.Extent.SizeBytes, handle.Extent.Sha256, handle.Extent.ContentType, DataBase64 = Convert.ToBase64String(ms.ToArray()) });
+                        return Ok(new { handle.Extent.Key, ExtentId = handle.Extent.Id, handle.Extent.SizeBytes, handle.Extent.Sha256, handle.Extent.ContentType, ValueType = ValueTypeEnum.String.ToString(), handle.Extent.Version, DataBase64 = Convert.ToBase64String(ms.ToArray()) });
                     }
                 }
             });
@@ -245,6 +289,27 @@ namespace PepperX.Server.Api.Mcp
 
             Reg("pepperx_search", "Search objects across containers.", SchemaSearch(), async (a, ct) =>
                 Ok(await _Search.SearchAllAsync(BuildQuery(a), ct).ConfigureAwait(false)));
+
+            if (_DataTypes != null)
+            {
+                string mode = _DataTypes.Engine.Mode == ServerModeEnum.Memory
+                    ? "This node runs in Memory mode: data lives in process memory, is not persisted, and a write can fail with InsufficientStorage when the memory limit is reached."
+                    : "This node runs in Durable mode: every committed command is persisted in PostgreSQL and visible on every node.";
+
+                Reg("pepperx_command", "Run one Redis data-type command against one key, atomically, and get its reply as JSON. PepperX stores native Redis types (strings, hashes, lists, sets, sorted sets, streams, geospatial indexes, HyperLogLog, bitmaps) and runs the same commands Redis does, for example HSET, HGETALL, HINCRBY, LPUSH, LRANGE, SADD, SMEMBERS, ZADD, ZRANGE, XADD, XRANGE, INCR, GET, SET, EXPIRE, TTL, TYPE, DEL. Give the key in key and the remaining arguments in arguments, in Redis order (for HSET user:1 name Ada: key \"user:1\", command \"HSET\", arguments [\"name\",\"Ada\"]). Extra keys of multi-key commands (SMOVE, LMOVE, RENAME, ZUNIONSTORE) are arguments in the same container. Keyless commands (KEYS, SCAN, DBSIZE, FT.*, TS.MRANGE) omit key. Replies: strings, numbers, null, arrays, and objects (maps); a Redis error is returned as an error with the Redis text, for example WRONGTYPE. Blocking (BLPOP), pub/sub, connection, and MULTI/EXEC commands are refused; use pepperx_transaction for atomic groups. The container is created if it does not exist. " + mode, SchemaCommand(), async (a, ct) =>
+                {
+                    CommandRequest request = new CommandRequest { Key = string.IsNullOrEmpty(a.Key) ? null : a.Key, Command = a.Command, Arguments = a.Arguments, ArgumentEncoding = a.ArgumentEncoding };
+                    CommandReply reply = await _DataTypes.ExecuteAsync(a.Container ?? string.Empty, request, CommandSourceEnum.Mcp, ct).ConfigureAwait(false);
+                    return Ok(DataTypeService.ToElement(CommandReplyJsonMapper.ToResponseJson(reply)));
+                });
+
+                Reg("pepperx_transaction", "Run several Redis data-type commands (on strings, hashes, lists, sets, sorted sets, streams, and the other native Redis types) atomically and isolated, like MULTI/EXEC: no other client sees a partial result. Each entry of commands has key, command, and arguments as in pepperx_command. With watch ([{\"key\",\"version\"}], the version from pepperx_object_read or pepperx_object_read_metadata, 0 for a key that did not exist), the commands run only if no watched key changed; otherwise executed is false and nothing ran, so read again and retry. A command's runtime error (for example WRONGTYPE) is returned in its place and the others still run, as in Redis; a command that does not parse cancels the whole transaction (EXECABORT). The container is created if it does not exist. " + mode, SchemaTransaction(), async (a, ct) =>
+                {
+                    TransactionRequest request = new TransactionRequest { Watch = a.Watch, Commands = a.Commands };
+                    DataTypeTransactionResult result = await _DataTypes.TransactionAsync(a.Container ?? string.Empty, request, CommandSourceEnum.Mcp, ct).ConfigureAwait(false);
+                    return Ok(DataTypeService.ToElement(CommandReplyJsonMapper.ToTransactionJson(result.Executed ? result.Replies : null)));
+                });
+            }
 
             Reg("pepperx_stats", "Aggregate statistics.", SchemaNoArgs(), async (a, ct) =>
                 Ok(await _Statistics.GetAsync(ct).ConfigureAwait(false)));
@@ -371,9 +436,84 @@ namespace PepperX.Server.Api.Mcp
                     noOverwrite = Prop("boolean", "Fail instead of replacing an existing object at this key."),
                     ttlSeconds = Prop("integer", "Expire the object this many seconds after the write (greater than zero)."),
                     expiresUtc = Prop("string", "Expire the object at this ISO 8601 UTC time, for example 2026-12-31T23:59:59Z. Must be in the future."),
-                    noExpiry = Prop("boolean", "Never expire the object, even if the container has a default TTL.")
+                    noExpiry = Prop("boolean", "Never expire the object, even if the container has a default TTL."),
+                    valueType = new { type = "string", @enum = new[] { "Hash", "List", "Set", "SortedSet", "Stream", "Json" }, description = "Structured value type. With value, makes value the envelope's inner Value. Omit when value is the whole envelope." },
+                    value = new { description = "Structured value: the whole envelope as pepperx_object_read returns it, or with valueType only its inner value (Hash: object of field to string; List and Set: array of strings; SortedSet: array of {Member, Score}; Stream: array of {Id, Fields}). Replaces dataBase64." }
                 },
                 "container", "key");
+        }
+
+        private static object SchemaObjectRead()
+        {
+            return Schema(
+                new
+                {
+                    container = Prop("string", "Container name."),
+                    key = Prop("string", "Object key. May contain slashes and any other character."),
+                    offset = new { type = "integer", minimum = 0, description = "Structured values: members to skip. Ignored for strings." },
+                    count = new { type = "integer", minimum = 0, description = "Structured values: members to return. Ignored for strings." }
+                },
+                "container", "key");
+        }
+
+        private static object CommandArgumentsSchema()
+        {
+            return new { type = "array", items = new { type = new[] { "string", "number" } }, description = "The command's remaining arguments after the key, in Redis order: strings or numbers." };
+        }
+
+        private static object ArgumentEncodingSchema()
+        {
+            return new { type = "string", @enum = new[] { "Utf8", "Base64" }, description = "Base64 when every string argument is base64 of binary bytes. Default Utf8." };
+        }
+
+        private static object SchemaCommand()
+        {
+            return Schema(
+                new
+                {
+                    container = Prop("string", "Container name (created if it does not exist). Keys of one container are one Redis database."),
+                    key = Prop("string", "The key the command addresses. Omit for keyless commands (KEYS, SCAN, DBSIZE, RANDOMKEY, FLUSHDB, FT.*, TS.MGET, TS.MRANGE, TS.MREVRANGE, TS.QUERYINDEX)."),
+                    command = Prop("string", "Redis command name, for example HSET, ZADD, XADD, INCR, or \"XGROUP CREATE\" for a subcommand."),
+                    arguments = CommandArgumentsSchema(),
+                    argumentEncoding = ArgumentEncodingSchema()
+                },
+                "container", "command");
+        }
+
+        private static object SchemaTransaction()
+        {
+            object entry = new
+            {
+                type = "object",
+                properties = new
+                {
+                    key = Prop("string", "The key the command addresses; omit for a keyless command."),
+                    command = Prop("string", "Redis command name."),
+                    arguments = CommandArgumentsSchema(),
+                    argumentEncoding = ArgumentEncodingSchema()
+                },
+                required = new[] { "command" },
+                additionalProperties = false
+            };
+            object watch = new
+            {
+                type = "object",
+                properties = new
+                {
+                    key = Prop("string", "Watched key."),
+                    version = new { type = "integer", minimum = 0, description = "The key's version when it was read (version from pepperx_object_read or pepperx_object_read_metadata); 0 when it did not exist." }
+                },
+                required = new[] { "key", "version" },
+                additionalProperties = false
+            };
+            return Schema(
+                new
+                {
+                    container = Prop("string", "Container name (created if it does not exist)."),
+                    watch = new { type = "array", items = watch, description = "Keys that must be unchanged for the commands to run." },
+                    commands = new { type = "array", items = entry, minItems = 1, description = "Commands to run atomically, in order." }
+                },
+                "container", "commands");
         }
 
         private static object SchemaObjectExpiry()
@@ -515,6 +655,12 @@ namespace PepperX.Server.Api.Mcp
             }
         }
 
+        private DataTypeService RequireDataTypes()
+        {
+            if (_DataTypes == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Data types are not available on this node.");
+            return _DataTypes;
+        }
+
         private static McpToolArgs Parse(RpcParameters? input)
         {
             if (input == null || !input.HasValue) return new McpToolArgs();
@@ -535,7 +681,9 @@ namespace PepperX.Server.Api.Mcp
 
         private McpToolCallResult Ok(object result)
         {
-            return McpToolCallResult.FromStructured(result);
+            // Enums render as their names (ValueType "Hash", not 1), as they do on REST, so an agent can read them.
+            if (result is JsonElement) return McpToolCallResult.FromStructured(result);
+            return McpToolCallResult.FromStructured(JsonSerializer.SerializeToElement(result, result.GetType(), _ResultOptions));
         }
 
         private static McpToolCallResult Err(string message)

@@ -12,6 +12,8 @@ namespace PepperX.Server.Api.Websockets
     using System.Threading.Tasks;
     using PepperX.Core;
     using PepperX.Core.Database;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
@@ -50,6 +52,7 @@ namespace PepperX.Server.Api.Websockets
         private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, ObjectEventSubscription>> _Subscriptions = new ConcurrentDictionary<Guid, ConcurrentDictionary<string, ObjectEventSubscription>>();
         private readonly string _Header = "[WebsocketProtocolHandler] ";
         private readonly LoggingModule? _Logging;
+        private readonly DataTypeService? _DataTypes;
 
         private WatsonWsServer? _Server;
 
@@ -71,9 +74,11 @@ namespace PepperX.Server.Api.Websockets
         /// <param name="settings">WebSocket settings.</param>
         /// <param name="notifications">Notification settings.</param>
         /// <param name="logging">Optional logging module.</param>
+        /// <param name="dataTypes">Data-type service for structured values and the command interface (D12, D13), or null.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public WebsocketProtocolHandler(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, SearchService search, StatisticsService statistics, ObjectEventBus? events, WebsocketSettings settings, NotificationSettings notifications, LoggingModule? logging)
+        public WebsocketProtocolHandler(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, SearchService search, StatisticsService statistics, ObjectEventBus? events, WebsocketSettings settings, NotificationSettings notifications, LoggingModule? logging, DataTypeService? dataTypes = null)
         {
+            _DataTypes = dataTypes;
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
             _Writes = writes ?? throw new ArgumentNullException(nameof(writes));
             _Reads = reads ?? throw new ArgumentNullException(nameof(reads));
@@ -313,6 +318,21 @@ namespace PepperX.Server.Api.Websockets
                 case WsOperationEnum.Unsubscribe:
                     return Unsubscribe(clientGuid, request);
 
+                case WsOperationEnum.Command:
+                {
+                    CommandRequest command = Bind<CommandRequest>(request.Body) ?? new CommandRequest();
+                    if (command.Key == null && !String.IsNullOrEmpty(request.Key)) command.Key = request.Key;
+                    CommandReply reply = await RequireDataTypes().ExecuteAsync(RequireContainer(request), command, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false);
+                    return Ok(request, DataTypeService.ToElement(CommandReplyJsonMapper.ToResponseJson(reply)));
+                }
+
+                case WsOperationEnum.Transaction:
+                {
+                    TransactionRequest transaction = Bind<TransactionRequest>(request.Body) ?? new TransactionRequest();
+                    DataTypeTransactionResult result = await RequireDataTypes().TransactionAsync(RequireContainer(request), transaction, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false);
+                    return Ok(request, DataTypeService.ToElement(CommandReplyJsonMapper.ToTransactionJson(result.Executed ? result.Replies : null)));
+                }
+
                 default:
                     return Fail(request.RequestId, ApiErrorEnum.BadRequest, 400, "Unsupported operation.");
             }
@@ -321,6 +341,21 @@ namespace PepperX.Server.Api.Websockets
         private async Task<WsResponseEnvelope> ObjectWriteAsync(WsRequestEnvelope request, CancellationToken ct)
         {
             WriteObjectRequest body = Bind<WriteObjectRequest>(request.Body) ?? new WriteObjectRequest();
+            if (body.Value != null || DataTypeService.IsEnvelopeContentType(body.ContentType))
+            {
+                // D12: ValueType plus Value (or an envelope in DataBase64 with the envelope content type) writes a
+                // structured value.
+                byte[] envelope = body.Value != null
+                    ? DataTypeService.EnvelopeJson(body.ValueType, body.Value)
+                    : (String.IsNullOrEmpty(body.DataBase64) ? Array.Empty<byte>() : Convert.FromBase64String(body.DataBase64));
+                using (MemoryStream es = new MemoryStream(envelope, false))
+                {
+                    ObjectExpiry structuredExpiry = ObjectExpiry.FromRequest(body.TtlSeconds, body.ExpiresUtc, body.NoExpiry);
+                    ObjectWriteResponse structured = await RequireDataTypes().WriteValueAsync(RequireContainer(request), RequireKey(request), es, body.Labels, body.Tags, body.Object, body.NoOverwrite, structuredExpiry, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false);
+                    return Ok(request, structured, structured.Deleted ? 200 : 201);
+                }
+            }
+
             byte[] payload = String.IsNullOrEmpty(body.DataBase64) ? Array.Empty<byte>() : Convert.FromBase64String(body.DataBase64);
 
             using (MemoryStream ms = new MemoryStream(payload))
@@ -333,9 +368,33 @@ namespace PepperX.Server.Api.Websockets
 
         private async Task<WsResponseEnvelope> ObjectReadAsync(WsRequestEnvelope request, CancellationToken ct)
         {
-            await using (ObjectReadHandle? handle = await _Reads.ReadAsync(RequireContainer(request), RequireKey(request), null, null, ct).ConfigureAwait(false))
+            string container = RequireContainer(request);
+            string key = RequireKey(request);
+            await using (ObjectReadHandle? handle = await _Reads.ReadAsync(container, key, null, null, ct).ConfigureAwait(false))
             {
                 if (handle == null) return Fail(request.RequestId, ApiErrorEnum.NotFound, 404, "Object not found.");
+
+                if (handle.Extent.ValueType != ValueTypeEnum.String)
+                {
+                    // D12: a structured value reads as ValueType plus Value, the envelope REST returns, paged by the
+                    // optional Offset and Count in the body.
+                    WsObjectReadRequest paging = Bind<WsObjectReadRequest>(request.Body) ?? new WsObjectReadRequest();
+                    StructuredValueRead? value = await RequireDataTypes().ReadValueAsync(container, key, paging.Offset ?? 0, paging.Count, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false);
+                    if (value == null) return Fail(request.RequestId, ApiErrorEnum.NotFound, 404, "Object not found.");
+                    if (value.Body == null) return Fail(request.RequestId, ApiErrorEnum.Conflict, 409, "The value changed type during the read; retry.");
+                    return Ok(request, new
+                    {
+                        Key = key,
+                        value.ExtentId,
+                        ValueType = value.ValueType.ToString(),
+                        value.Version,
+                        value.MemberCount,
+                        value.Truncated,
+                        value.ExpiresUtc,
+                        ContentType = Constants.ValueEnvelopeContentType,
+                        Value = DataTypeService.ToElement(value.Body)
+                    });
+                }
 
                 using (MemoryStream ms = new MemoryStream())
                 {
@@ -347,7 +406,9 @@ namespace PepperX.Server.Api.Websockets
                         handle.Extent.SizeBytes,
                         handle.Extent.Sha256,
                         handle.Extent.ContentType,
-                        handle.Extent.ExpiresUtc
+                        handle.Extent.ExpiresUtc,
+                        ValueType = ValueTypeEnum.String.ToString(),
+                        handle.Extent.Version
                     });
                     response.DataBase64 = Convert.ToBase64String(ms.ToArray());
                     return response;
@@ -474,6 +535,12 @@ namespace PepperX.Server.Api.Websockets
             EnumerationQuery query = Bind<EnumerationQuery>(body) ?? new EnumerationQuery();
             if (!query.Validate(out string? error)) throw new ArgumentException(error);
             return query;
+        }
+
+        private DataTypeService RequireDataTypes()
+        {
+            if (_DataTypes == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Data types are not available on this node.");
+            return _DataTypes;
         }
 
         private static string RequireContainer(WsRequestEnvelope request)

@@ -1213,11 +1213,11 @@ to Redis in the parity scripts.
 
 ## Phase M13: REST API and OpenAPI
 
-- [ ] **M13-01** Typed reads and writes on the object routes per
+- [x] **M13-01** Typed reads and writes on the object routes per
   [§5.1](#51-reading-a-structured-value) and [§5.2](#52-writing-a-structured-value): envelope content
   type, headers, member paging, `x-pepperx-version`, and the `valueType` filter on enumeration and
   search.
-- [ ] **M13-02** `CommandRoutes`: `POST /command` and `POST /transaction` per
+- [x] **M13-02** `CommandRoutes`: `POST /command` and `POST /transaction` per
   [§5.4](#54-the-command-interface).
 - [ ] **M13-03** Health and stats `Mode`; `GET /v1.0/admin/memory` and
   `/v1.0/admin/memory/top-keys` (Memory); Durable stats gain per-type key counts and snapshot lag.
@@ -2393,3 +2393,20 @@ deviation from this plan (new decisions go into §2 as well).
   Merged regression on net10.0: 2313 cases, 2220 passed, 1 failed, 92 skipped; the failure
   (`ExpiryProtocols` S3 metadata, a short-TTL timing check under heavy machine load) passed 3 of 3 on
   rerun.
+- **2026-12-06: M13-01, M13-02, and the structured-value parts of M14 (agent track, merged).**
+  `POST /v1.0/containers/{c}/command` and `/transaction` (with `Watch`) through the shared parser,
+  engine, and `CommandReplyJsonMapper` (`DataTypeService`, `CommandRoutes`); envelopes on REST GET,
+  HEAD, PUT, and POST `/object` with paging, Range, value-type headers, and `valueType` filters; S3
+  GetObject, HeadObject, ranged reads, and PutObject with the envelope content type; WebSocket `Command`
+  and `Transaction` and envelope object operations; MCP `pepperx_command` and `pepperx_transaction` with
+  full schemas and envelope support in the object tools; OpenAPI "Data Types" tag. Fixes: Durable
+  structured reads over the object protocols failed because the read-lease query omitted the value-type
+  columns; an emptied Durable stream envelope now deletes the key; MCP results show enum names. Tests on
+  both targets: CommandInterface 47 passed and 3 skipped (JSON, time series, Bloom through `/command`
+  until their parsers were central), StructuredValueRest 36 of 36, StructuredValueProtocol 42 of 42.
+  Deviations: a transaction with an unparsable command returns `EXECABORT` text plus the index and
+  error; a `Watch` version of 0 means the key did not exist; `COPY`/`MOVE` to another database are
+  refused as `CommandNotAllowed`; `ArgumentEncoding: Base64` added; `MemberBytes` follows each engine's
+  measure (payload bytes in Durable, accounted bytes in Memory). The container default TTL still
+  applies to structured writes (resolved in `ObjectWriteService` before the engine call, P2). Merged
+  regression on net10.0 (dedicated PostgreSQL): 2569 cases, 2471 passed, 0 failed, 98 skipped.

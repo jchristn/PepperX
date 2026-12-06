@@ -66,6 +66,17 @@ namespace PepperX.Core.Responses
         /// </summary>
         public DateTime? ExpiresUtc { get; set; } = null;
 
+        /// <summary>
+        /// The value's member count after a structured write (zero for a string).
+        /// </summary>
+        public long MemberCount { get; set; } = 0;
+
+        /// <summary>
+        /// True when a structured write had no members, so the key was deleted instead of stored, as Redis never
+        /// keeps an empty hash, list, set, or sorted set (D12).
+        /// </summary>
+        public bool Deleted { get; set; } = false;
+
         #endregion
 
         #region Constructors-and-Factories

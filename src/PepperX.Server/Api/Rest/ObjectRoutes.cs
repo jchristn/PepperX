@@ -8,6 +8,7 @@ namespace PepperX.Server.Api.Rest
     using PepperX.Core;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
@@ -31,6 +32,7 @@ namespace PepperX.Server.Api.Rest
         private readonly ObjectDeleteService _Deletes;
         private readonly ObjectExpiryService _Expiry;
         private readonly SearchService _Search;
+        private readonly DataTypeService? _DataTypes;
 
         #endregion
 
@@ -44,9 +46,11 @@ namespace PepperX.Server.Api.Rest
         /// <param name="deletes">Delete service.</param>
         /// <param name="expiry">Expiry service.</param>
         /// <param name="search">Search service.</param>
+        /// <param name="dataTypes">Data-type service for structured values (D12), or null when the node has no engine.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public ObjectRoutes(ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, SearchService search)
+        public ObjectRoutes(ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, SearchService search, DataTypeService? dataTypes = null)
         {
+            _DataTypes = dataTypes;
             _Expiry = expiry ?? throw new ArgumentNullException(nameof(expiry));
             _Writes = writes ?? throw new ArgumentNullException(nameof(writes));
             _Reads = reads ?? throw new ArgumentNullException(nameof(reads));
@@ -68,40 +72,51 @@ namespace PepperX.Server.Api.Rest
             if (server == null) throw new ArgumentNullException(nameof(server));
 
             server.Put("/v1.0/containers/{container}/object", RawWriteAsync, openApi => openApi
-                .WithTag("Objects").WithDescription("Write an object with the payload as the request body. Metadata via x-pepperx-* headers. Expiry via x-pepperx-ttl-seconds (whole seconds), x-pepperx-expires-utc (ISO 8601), or x-pepperx-no-expiry: true; with none, the container's default TTL applies.")
+                .WithTags("Objects", "Data Types").WithDescription("Write an object with the payload as the request body. Metadata via x-pepperx-* headers. Expiry via x-pepperx-ttl-seconds (whole seconds), x-pepperx-expires-utc (ISO 8601), or x-pepperx-no-expiry: true; with none, the container's default TTL applies. With Content-Type: application/vnd.pepperx.value+json the body is a value envelope (the JSON a read of a hash, list, set, sorted set, or stream returns) and the key becomes that structured value, replacing any value of any type; an envelope with no members deletes the key (200, Deleted: true). The envelope is capped by Storage.MaxStructuredWriteBytes (413). Any other content type, including application/json, stores the body as a string.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", "Object key", true))
                 .WithParameter(OpenApiParameterMetadata.Query("nooverwrite", "Fail if the key exists", false))
                 .WithParameter(OpenApiParameterMetadata.Header(Constants.TtlSecondsHeader, "Time-to-live in whole seconds (greater than zero)", false))
                 .WithParameter(OpenApiParameterMetadata.Header(Constants.ExpiresUtcHeader, "Absolute ISO 8601 UTC expiry (must be in the future)", false))
                 .WithParameter(OpenApiParameterMetadata.Header(Constants.NoExpiryHeader, "true to never expire, overriding the container default TTL", false))
-                .WithResponse(201, OpenApiResponseMetadata.Json("Write result", null))
-                .WithResponse(400, OpenApiResponseMetadata.Create("Invalid expiry"))
-                .WithResponse(409, OpenApiResponseMetadata.Create("Key exists")));
+                .WithRequestBody(DataTypeOpenApi.ObjectWriteBody())
+                .WithResponse(201, OpenApiResponseMetadata.Json("Write result", OpenApiSchemaMetadata.CreateRef("ObjectWriteResponse")))
+                .WithResponse(200, OpenApiResponseMetadata.Json("An empty envelope deleted the key (Deleted: true)", OpenApiSchemaMetadata.CreateRef("ObjectWriteResponse")))
+                .WithResponse(400, DataTypeOpenApi.Error("Invalid expiry (BadRequest) or a malformed envelope (InvalidValueEnvelope, naming the JSON path)"))
+                .WithResponse(409, OpenApiResponseMetadata.Create("Key exists"))
+                .WithResponse(413, DataTypeOpenApi.Error("Payload, or envelope over Storage.MaxStructuredWriteBytes (ObjectTooLarge)"))
+                .WithResponse(507, DataTypeOpenApi.Error("Memory mode: the memory limit is reached and nothing can be evicted (InsufficientStorage)")));
 
             server.Post<WriteObjectRequest>("/v1.0/containers/{container}/object", EnvelopeWriteAsync, openApi => openApi
-                .WithTag("Objects").WithDescription("Write an object using a JSON envelope with base64 payload and metadata. Optional TtlSeconds, ExpiresUtc, or NoExpiry set the expiry; with none, the container's default TTL applies.")
+                .WithTags("Objects", "Data Types").WithDescription("Write an object using a JSON request with a base64 payload and metadata. Optional TtlSeconds, ExpiresUtc, or NoExpiry set the expiry; with none, the container's default TTL applies. For a structured value, send Value (the whole value envelope, or with ValueType only the envelope's inner Value) instead of DataBase64; ContentType application/vnd.pepperx.value+json with DataBase64 holding the envelope also works.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", "Object key", true))
-                .WithRequestBody(OpenApiRequestBodyMetadata.Json(null, "Write envelope", true))
-                .WithResponse(201, OpenApiResponseMetadata.Json("Write result", null)));
+                .WithRequestBody(DataTypeOpenApi.WriteObjectRequestBody())
+                .WithResponse(201, OpenApiResponseMetadata.Json("Write result", OpenApiSchemaMetadata.CreateRef("ObjectWriteResponse")))
+                .WithResponse(200, OpenApiResponseMetadata.Json("An empty envelope deleted the key (Deleted: true)", OpenApiSchemaMetadata.CreateRef("ObjectWriteResponse")))
+                .WithResponse(400, DataTypeOpenApi.Error("Malformed request or envelope"))
+                .WithResponse(413, DataTypeOpenApi.Error("Payload or envelope too large")));
 
             server.Get("/v1.0/containers/{container}/object", ReadAsync, openApi => openApi
-                .WithTag("Objects").WithDescription("Read an object payload. Supports the Range header.")
+                .WithTags("Objects", "Data Types").WithDescription("Read an object. A string returns its bytes. A structured value (hash, list, set, sorted set, stream) returns its JSON value envelope with Content-Type application/vnd.pepperx.value+json, members in deterministic order, paged by offset and count, and truncated at Storage.MaxRenderMembers (Truncated: true; Count is always the total). Content-Length and ETag describe the JSON body, and the Range header applies to it. x-pepperx-value-type, x-pepperx-version, and (for structured values) x-pepperx-member-count are returned on every read.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", "Object key", true))
-                .WithResponse(200, OpenApiResponseMetadata.Binary("Object payload"))
+                .WithParameter(OpenApiParameterMetadata.Query("offset", "Structured values: members to skip (zero or greater). Ignored for strings.", false))
+                .WithParameter(OpenApiParameterMetadata.Query("count", "Structured values: members to return (zero or greater). Ignored for strings.", false))
+                .WithResponse(200, DataTypeOpenApi.ObjectReadResponse())
+                .WithResponse(206, OpenApiResponseMetadata.Binary("Partial content for a Range request"))
+                .WithResponse(400, DataTypeOpenApi.Error("Invalid offset or count"))
                 .WithResponse(404, OpenApiResponseMetadata.NotFound()));
 
             server.Head("/v1.0/containers/{container}/object", HeadAsync, openApi => openApi
-                .WithTag("Objects").WithDescription("Check object existence and return metadata headers.")
+                .WithTags("Objects", "Data Types").WithDescription("Check object existence and return metadata headers, including x-pepperx-value-type, x-pepperx-version, and (for structured values) x-pepperx-member-count.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", "Object key", true))
                 .WithResponse(200, OpenApiResponseMetadata.Create("Exists"))
                 .WithResponse(404, OpenApiResponseMetadata.NotFound()));
 
             server.Get("/v1.0/containers/{container}/object/metadata", ReadMetadataAsync, openApi => openApi
-                .WithTag("Objects").WithDescription("Read an object's full metadata, including labels, tags, and the metadata object.")
+                .WithTags("Objects", "Data Types").WithDescription("Read an object's full metadata, including labels, tags, the metadata object, and ValueType, Version, MemberCount, MemberBytes, and EncodingHint.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", "Object key", true))
                 .WithResponse(200, OpenApiResponseMetadata.Json("Object metadata", null))
@@ -132,14 +147,15 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(404, OpenApiResponseMetadata.NotFound()));
 
             server.Get("/v1.0/containers/{container}/objects", ListAsync, openApi => openApi
-                .WithTag("Objects").WithDescription("List objects in a container with pagination and filters.")
+                .WithTag("Objects").WithDescription("List objects in a container with pagination and filters. Each entry carries ValueType, Version, MemberCount, MemberBytes, and EncodingHint; SizeBytes of a structured value is its member byte total.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("maxResults", "Maximum results (1-1000)", false))
                 .WithParameter(OpenApiParameterMetadata.Query("prefix", "Key prefix", false))
+                .WithParameter(OpenApiParameterMetadata.Query("valueType", "Comma-separated value types to keep (String, Hash, List, Set, SortedSet, Stream, ...)", false))
                 .WithResponse(200, OpenApiResponseMetadata.Json("Paginated object metadata", null)));
 
             server.Post<EnumerationQuery>("/v1.0/containers/{container}/objects/enumerate", EnumerateAsync, openApi => openApi
-                .WithTag("Objects").WithDescription("Search objects in a container by labels, tags, prefix, and more.")
+                .WithTag("Objects").WithDescription("Search objects in a container by labels, tags, prefix, value type (ValueTypes), and more.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithRequestBody(OpenApiRequestBodyMetadata.Json(null, "Enumeration query", false))
                 .WithResponse(200, OpenApiResponseMetadata.Json("Paginated object metadata", null)));
@@ -161,6 +177,26 @@ namespace PepperX.Server.Api.Rest
                 Dictionary<string, string>? tags = RouteHelpers.ParseTagsHeader(request);
                 object? metadataObject = RouteHelpers.ParseObjectHeader(request);
                 PepperX.Core.Models.ObjectExpiry expiry = RouteHelpers.ParseExpiryHeaders(request);
+
+                if (DataTypeService.IsEnvelopeContentType(contentType))
+                {
+                    // D12: the envelope content type creates or replaces a structured value; any other type is a string.
+                    DataTypeService dataTypes = RequireDataTypes();
+                    ObjectWriteResponse structured;
+                    if (request.Http.Request.ChunkedTransfer)
+                    {
+                        using (MemoryStream buffered = new MemoryStream(request.Http.Request.DataAsBytes ?? Array.Empty<byte>(), false))
+                        {
+                            structured = await dataTypes.WriteValueAsync(container, key, buffered, labels, tags, metadataObject, noOverwrite, expiry, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
+                        }
+                    }
+                    else
+                    {
+                        structured = await dataTypes.WriteValueAsync(container, key, request.Http.Request.Data ?? Stream.Null, labels, tags, metadataObject, noOverwrite, expiry, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
+                    }
+                    request.Http.Response.StatusCode = structured.Deleted ? 200 : 201;
+                    return structured;
+                }
 
                 // A request that declares a length streams straight through without buffering. A chunked
                 // upload (a client streaming a body of unknown length) is decoded by the web server instead:
@@ -194,8 +230,23 @@ namespace PepperX.Server.Api.Rest
                 string container = RouteHelpers.Container(request);
                 string key = RouteHelpers.Key(request);
                 WriteObjectRequest body = request.GetData<WriteObjectRequest>() ?? new WriteObjectRequest();
-                byte[] data = String.IsNullOrEmpty(body.DataBase64) ? Array.Empty<byte>() : Convert.FromBase64String(body.DataBase64);
                 PepperX.Core.Models.ObjectExpiry expiry = PepperX.Core.Models.ObjectExpiry.FromRequest(body.TtlSeconds, body.ExpiresUtc, body.NoExpiry);
+
+                if (body.Value != null || DataTypeService.IsEnvelopeContentType(body.ContentType))
+                {
+                    DataTypeService dataTypes = RequireDataTypes();
+                    byte[] envelope = body.Value != null
+                        ? DataTypeService.EnvelopeJson(body.ValueType, body.Value)
+                        : (String.IsNullOrEmpty(body.DataBase64) ? Array.Empty<byte>() : Convert.FromBase64String(body.DataBase64));
+                    using (MemoryStream es = new MemoryStream(envelope, false))
+                    {
+                        ObjectWriteResponse structured = await dataTypes.WriteValueAsync(container, key, es, body.Labels, body.Tags, body.Object, body.NoOverwrite, expiry, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
+                        request.Http.Response.StatusCode = structured.Deleted ? 200 : 201;
+                        return structured;
+                    }
+                }
+
+                byte[] data = String.IsNullOrEmpty(body.DataBase64) ? Array.Empty<byte>() : Convert.FromBase64String(body.DataBase64);
 
                 using (MemoryStream ms = new MemoryStream(data))
                 {
@@ -213,8 +264,25 @@ namespace PepperX.Server.Api.Rest
                 string container = RouteHelpers.Container(request);
                 string key = RouteHelpers.Key(request);
                 ParseRange(request, out long? offset, out long? count);
+                long memberOffset = MemberQuery(request, "offset") ?? 0;
+                long? memberCount = MemberQuery(request, "count");
 
-                ObjectReadHandle? handle = await _Reads.ReadAsync(container, key, offset, count, request.CancellationToken).ConfigureAwait(false);
+                ObjectReadHandle? handle = null;
+                for (int attempt = 0; ; attempt++)
+                {
+                    handle = await _Reads.ReadAsync(container, key, offset, count, request.CancellationToken).ConfigureAwait(false);
+                    if (handle == null || handle.Extent.ValueType == ValueTypeEnum.String) break;
+
+                    // A structured value: render its envelope through the engine (D12). The engine read is the
+                    // authority; if the key became a string in between, read it again as a string.
+                    await handle.DisposeAsync().ConfigureAwait(false);
+                    handle = null;
+                    StructuredValueRead? value = await RequireDataTypes().ReadValueAsync(container, key, memberOffset, memberCount, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
+                    if (value == null) break;
+                    if (value.Body != null) return await SendEnvelopeAsync(request, value, offset, count).ConfigureAwait(false);
+                    if (attempt >= 2) throw new InvalidOperationException("The value changed type repeatedly during the read; retry.");
+                }
+
                 if (handle == null)
                 {
                     request.Http.Response.StatusCode = 404;
@@ -224,6 +292,8 @@ namespace PepperX.Server.Api.Rest
                 await using (handle)
                 {
                     HttpResponseBase response = request.Http.Response;
+                    response.Headers.Add(Constants.ValueTypeHeader, ValueTypeEnum.String.ToString());
+                    response.Headers.Add(Constants.VersionHeader, handle.Extent.Version.ToString(CultureInfo.InvariantCulture));
                     response.StatusCode = offset.HasValue ? 206 : 200;
                     response.ContentType = handle.Extent.ContentType ?? Constants.OctetStreamContentType;
                     response.Headers.Add(Constants.ExtentIdHeader, handle.Extent.Id);
@@ -269,6 +339,16 @@ namespace PepperX.Server.Api.Rest
 
                 HttpResponseBase response = request.Http.Response;
                 response.Headers.Add(Constants.ExtentIdHeader, metadata.ExtentId);
+                response.Headers.Add(Constants.ValueTypeHeader, metadata.ValueType.ToString());
+                response.Headers.Add(Constants.VersionHeader, metadata.Version.ToString(CultureInfo.InvariantCulture));
+                if (metadata.ValueType != ValueTypeEnum.String)
+                {
+                    response.Headers.Add(Constants.MemberCountHeader, metadata.MemberCount.ToString(CultureInfo.InvariantCulture));
+                    response.ContentType = Constants.ValueEnvelopeContentType;
+                    if (metadata.ExpiresUtc.HasValue) response.Headers.Add(Constants.ExpiresUtcHeader, RouteHelpers.FormatExpiry(metadata.ExpiresUtc.Value));
+                    response.StatusCode = 200;
+                    return null!;
+                }
                 response.Headers.Add(Constants.Sha256Header, metadata.Sha256);
                 if (!String.IsNullOrEmpty(metadata.Md5)) response.Headers.Add(Constants.Md5Header, metadata.Md5);
                 if (!String.IsNullOrEmpty(metadata.ContentType)) response.ContentType = metadata.ContentType;
@@ -354,6 +434,59 @@ namespace PepperX.Server.Api.Rest
                 if (!query.Validate(out string? error)) throw new ArgumentException(error);
                 return await _Search.EnumerateContainerAsync(container, query, request.CancellationToken).ConfigureAwait(false);
             });
+        }
+
+        private DataTypeService RequireDataTypes()
+        {
+            if (_DataTypes == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Structured values are not available on this node.");
+            return _DataTypes;
+        }
+
+        private static long? MemberQuery(ApiRequest request, string name)
+        {
+            string? text = request.Query[name];
+            if (String.IsNullOrEmpty(text)) return null;
+            if (!Int64.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long value) || value < 0)
+                throw new ArgumentException(name + " must be a whole number, zero or greater.");
+            return value;
+        }
+
+        private static async Task<object> SendEnvelopeAsync(ApiRequest request, StructuredValueRead value, long? rangeOffset, long? rangeCount)
+        {
+            byte[] body = value.Body!;
+            HttpResponseBase response = request.Http.Response;
+            response.ContentType = Constants.ValueEnvelopeContentType;
+            if (!String.IsNullOrEmpty(value.ExtentId)) response.Headers.Add(Constants.ExtentIdHeader, value.ExtentId);
+            response.Headers.Add(Constants.ValueTypeHeader, value.ValueType.ToString());
+            response.Headers.Add(Constants.MemberCountHeader, value.MemberCount.ToString(CultureInfo.InvariantCulture));
+            response.Headers.Add(Constants.VersionHeader, value.Version.ToString(CultureInfo.InvariantCulture));
+            response.Headers.Add("ETag", "\"" + value.Md5 + "\"");
+            if (value.ExpiresUtc.HasValue) response.Headers.Add(Constants.ExpiresUtcHeader, RouteHelpers.FormatExpiry(value.ExpiresUtc.Value));
+
+            // Range requests apply to the JSON body (5.1).
+            if (rangeOffset.HasValue)
+            {
+                long start = rangeOffset.Value;
+                if (start >= body.LongLength)
+                {
+                    response.StatusCode = 416;
+                    response.Headers.Add("Content-Range", "bytes */" + body.LongLength);
+                    await response.Send(request.CancellationToken).ConfigureAwait(false);
+                    return null!;
+                }
+                long length = rangeCount ?? (body.LongLength - start);
+                if (start + length > body.LongLength) length = body.LongLength - start;
+                byte[] slice = new byte[length];
+                Array.Copy(body, start, slice, 0, length);
+                response.StatusCode = 206;
+                response.Headers.Add("Content-Range", "bytes " + start + "-" + (start + length - 1) + "/" + body.LongLength);
+                await response.Send(slice, request.CancellationToken).ConfigureAwait(false);
+                return null!;
+            }
+
+            response.StatusCode = 200;
+            await response.Send(body, request.CancellationToken).ConfigureAwait(false);
+            return null!;
         }
 
         private static void ParseRange(ApiRequest request, out long? offset, out long? count)

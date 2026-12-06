@@ -9,6 +9,8 @@ namespace PepperX.Server.Api.S3
     using System.Web;
     using PepperX.Core.Database;
     using PepperX.Core.Enumeration;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
@@ -38,6 +40,7 @@ namespace PepperX.Server.Api.S3
         private readonly IMetadataDatabaseDriver _Db;
         private readonly S3Settings _Settings;
         private readonly LoggingModule? _Logging;
+        private readonly DataTypeService? _DataTypes;
         private readonly Owner _Owner = new Owner("pepperx", "pepperx");
 
         private S3Server? _Server;
@@ -58,9 +61,11 @@ namespace PepperX.Server.Api.S3
         /// <param name="db">Metadata database driver.</param>
         /// <param name="settings">S3 settings.</param>
         /// <param name="logging">Optional logging module.</param>
+        /// <param name="dataTypes">Data-type service for structured values and the command interface (D12, D13), or null.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public S3ProtocolHandler(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, SearchService search, MultipartUploadService multipart, IMetadataDatabaseDriver db, S3Settings settings, LoggingModule? logging)
+        public S3ProtocolHandler(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, SearchService search, MultipartUploadService multipart, IMetadataDatabaseDriver db, S3Settings settings, LoggingModule? logging, DataTypeService? dataTypes = null)
         {
+            _DataTypes = dataTypes;
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
             _Writes = writes ?? throw new ArgumentNullException(nameof(writes));
             _Reads = reads ?? throw new ArgumentNullException(nameof(reads));
@@ -319,7 +324,7 @@ namespace PepperX.Server.Api.S3
 
                 foreach (PepperX.Core.Models.ObjectMetadata meta in page.Objects)
                 {
-                    result.Contents.Add(new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + ResolveEtag(meta.Etag, meta.Md5, meta.Sha256) + "\"", meta.SizeBytes, _Owner));
+                    result.Contents.Add(new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + ResolveEtag(meta.Etag, meta.Md5, meta.Sha256) + "\"", meta.ValueType == ValueTypeEnum.String ? meta.SizeBytes : meta.MemberBytes, _Owner));
                 }
 
                 return result;
@@ -391,6 +396,12 @@ namespace PepperX.Server.Api.S3
                 }
 
                 PepperX.Core.Models.ObjectExpiry expiry = ParseExpiry(ctx);
+                if (_DataTypes != null && DataTypeService.IsEnvelopeContentType(ctx.Request.ContentType))
+                {
+                    // D12: PutObject with the envelope content type creates or replaces a structured value.
+                    await _DataTypes.WriteValueAsync(ctx.Request.Bucket, ctx.Request.Key, payload, null, tags, null, false, expiry, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+                    return;
+                }
                 await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry).ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -406,7 +417,13 @@ namespace PepperX.Server.Api.S3
                 await using (ObjectReadHandle? handle = await _Reads.ReadAsync(ctx.Request.Bucket, ctx.Request.Key, null, null, ctx.Http.Token).ConfigureAwait(false))
                 {
                     if (handle == null) throw new PepperX.Core.Exceptions.ObjectNotFoundException(ctx.Request.Bucket, ctx.Request.Key);
+                    if (handle.Extent.ValueType != ValueTypeEnum.String)
+                    {
+                        StructuredValueRead value = await ReadStructuredAsync(ctx).ConfigureAwait(false);
+                        return EnvelopeObject(ctx, value, null, null);
+                    }
 
+                    AddValueTypeHeader(ctx, ValueTypeEnum.String);
                     MemoryStream buffer = new MemoryStream();
                     await handle.Payload.CopyToAsync(buffer, ctx.Http.Token).ConfigureAwait(false);
 
@@ -442,6 +459,13 @@ namespace PepperX.Server.Api.S3
             {
                 PepperX.Core.Models.ObjectMetadata? meta = await _Reads.ReadMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
                 if (meta == null) throw new PepperX.Core.Exceptions.ObjectNotFoundException(ctx.Request.Bucket, ctx.Request.Key);
+                if (meta.ValueType != ValueTypeEnum.String)
+                {
+                    // Range requests apply to the envelope's JSON body (5.1).
+                    StructuredValueRead value = await ReadStructuredAsync(ctx).ConfigureAwait(false);
+                    return EnvelopeObject(ctx, value, ctx.Request.RangeStart, ctx.Request.RangeEnd);
+                }
+                AddValueTypeHeader(ctx, ValueTypeEnum.String);
 
                 long total = meta.SizeBytes;
                 long start = ctx.Request.RangeStart.Value;
@@ -488,6 +512,15 @@ namespace PepperX.Server.Api.S3
                 PepperX.Core.Models.ObjectMetadata? meta = await _Reads.ReadMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
                 if (meta == null) throw new PepperX.Core.Exceptions.ObjectNotFoundException(ctx.Request.Bucket, ctx.Request.Key);
                 AddExpiryHeader(ctx, meta.ExpiresUtc);
+                AddValueTypeHeader(ctx, meta.ValueType);
+                if (meta.ValueType != ValueTypeEnum.String)
+                {
+                    // HeadObject reports the same length and ETag GetObject returns: those of the JSON envelope.
+                    StructuredValueRead value = await ReadStructuredAsync(ctx).ConfigureAwait(false);
+                    S3ServerLibrary.S3Objects.ObjectMetadata head = new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + value.Md5 + "\"", value.Body!.LongLength, _Owner);
+                    head.ContentType = PepperX.Core.Constants.ValueEnvelopeContentType;
+                    return head;
+                }
                 return new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + ResolveEtag(meta.Etag, meta.Md5, meta.Sha256) + "\"", meta.SizeBytes, _Owner);
             }
             catch (Exception ex)
@@ -856,6 +889,57 @@ namespace PepperX.Server.Api.S3
                 Header(ctx, PepperX.Core.Constants.S3TtlSecondsMetadata, PepperX.Core.Constants.TtlSecondsHeader),
                 Header(ctx, PepperX.Core.Constants.S3ExpiresUtcMetadata, PepperX.Core.Constants.ExpiresUtcHeader),
                 Header(ctx, PepperX.Core.Constants.S3NoExpiryMetadata, PepperX.Core.Constants.NoExpiryHeader));
+        }
+
+        private async Task<StructuredValueRead> ReadStructuredAsync(S3Context ctx)
+        {
+            if (_DataTypes == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Structured values are not available on this node.");
+            StructuredValueRead? value = await _DataTypes.ReadValueAsync(ctx.Request.Bucket, ctx.Request.Key, 0, null, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+            if (value == null) throw new PepperX.Core.Exceptions.ObjectNotFoundException(ctx.Request.Bucket, ctx.Request.Key);
+            if (value.Body == null) throw new PepperXException(ApiErrorEnum.Conflict, 409, "The value changed type during the read; retry.");
+            return value;
+        }
+
+        private static S3Object EnvelopeObject(S3Context ctx, StructuredValueRead value, long? rangeStart, long? rangeEnd)
+        {
+            byte[] body = value.Body!;
+            AddExpiryHeader(ctx, value.ExpiresUtc);
+            AddValueTypeHeader(ctx, value.ValueType);
+            S3Object result = new S3Object
+            {
+                Key = ctx.Request.Key,
+                ContentType = PepperX.Core.Constants.ValueEnvelopeContentType,
+                ETag = "\"" + value.Md5 + "\""
+            };
+
+            if (rangeStart.HasValue)
+            {
+                long total = body.LongLength;
+                long start = rangeStart.Value;
+                long end = rangeEnd ?? (total - 1);
+                if (end > total - 1) end = total - 1;
+                if (start < 0 || start >= total || start > end) throw new S3Exception(new Error(ErrorCode.InvalidRange, ctx.Request.Key));
+                result.Data = new MemoryStream(body, (int)start, (int)(end - start + 1), false);
+                result.Size = end - start + 1;
+                result.TotalSize = total;
+                return result;
+            }
+
+            result.Data = new MemoryStream(body, false);
+            result.Size = body.LongLength;
+            return result;
+        }
+
+        private static void AddValueTypeHeader(S3Context ctx, ValueTypeEnum valueType)
+        {
+            try
+            {
+                ctx.Response.Headers.Add(PepperX.Core.Constants.S3ValueTypeMetadata, valueType.ToString());
+            }
+            catch (Exception)
+            {
+                // Header collection rejected the value; the read still succeeds without it.
+            }
         }
 
         private static void AddExpiryHeader(S3Context ctx, DateTime? expiresUtc)

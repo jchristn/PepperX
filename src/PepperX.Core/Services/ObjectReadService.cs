@@ -7,6 +7,7 @@ namespace PepperX.Core.Services
     using System.Threading.Tasks;
     using PepperX.Core.Caching;
     using PepperX.Core.Database;
+    using PepperX.Core.DataTypes.Envelopes;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
@@ -451,6 +452,29 @@ namespace PepperX.Core.Services
 
         private Task<ExtentPayloadStream> OpenPayloadAsync(Extent extent, long? offset, long? count, CancellationToken token)
         {
+            // A structured value's members live in the database (Durable) or the store (Memory), not in an extent
+            // payload: its extent file is at most a snapshot. The handle carries the value type and an empty payload,
+            // and the protocols read the value through the data-type engine as its JSON envelope (D12).
+            if (extent.ValueType != ValueTypeEnum.String)
+            {
+                ExtentHeader header = new ExtentHeader
+                {
+                    ExtentId = extent.Id,
+                    ContainerId = extent.ContainerId,
+                    Key = extent.Key,
+                    ContentType = ValueEnvelope.ContentType,
+                    SizeBytes = 0,
+                    CreatedUtc = extent.CreatedUtc,
+                    ExpiresUtc = extent.ExpiresUtc,
+                    ValueType = extent.ValueType,
+                    Version = extent.Version,
+                    MemberCount = extent.MemberCount,
+                    MemberBytes = extent.MemberBytes,
+                    EncodingHint = extent.EncodingHint
+                };
+                return Task.FromResult(ExtentPayloadStream.FromMemory(Array.Empty<byte>(), header));
+            }
+
             if (offset.HasValue)
             {
                 long length = count ?? (extent.SizeBytes - offset.Value);

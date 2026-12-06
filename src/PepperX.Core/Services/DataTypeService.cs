@@ -1,0 +1,545 @@
+namespace PepperX.Core.Services
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Globalization;
+    using System.IO;
+    using System.Security.Cryptography;
+    using System.Text;
+    using System.Text.Json;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.Database;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.DataTypes.Parsing;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Models;
+    using PepperX.Core.Requests;
+    using PepperX.Core.Responses;
+    using PepperX.Core.Settings;
+
+    /// <summary>
+    /// The data-type surface the non-RESP protocols share: the command interface (D13, D33) and structured-value
+    /// reads and writes as JSON envelopes (D12). REST, WebSockets, and MCP call the same methods, so they accept,
+    /// refuse, and reply identically; every command is parsed by <see cref="DataTypeCommandParser"/> and runs on
+    /// the mode's <see cref="IDataTypeEngine"/>.
+    /// </summary>
+    public sealed class DataTypeService
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// The engine.
+        /// </summary>
+        public IDataTypeEngine Engine
+        {
+            get
+            {
+                return _Engine;
+            }
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        private static readonly Dictionary<string, string> _NotAllowed = BuildNotAllowed();
+        private static readonly HashSet<string> _KeylessCommands = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "TS.MGET", "TS.MRANGE", "TS.MREVRANGE", "TS.QUERYINDEX"
+        };
+        private static readonly HashSet<string> _NumKeysFirst = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "LMPOP", "ZMPOP", "SINTERCARD", "ZINTERCARD", "ZUNION", "ZINTER", "ZDIFF", "MSETEX"
+        };
+
+        private readonly IDataTypeEngine _Engine;
+        private readonly IMetadataDatabaseDriver _Db;
+        private readonly ContainerService _Containers;
+        private readonly ObjectWriteService _Writes;
+        private readonly PepperXSettings _Settings;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="engine">The mode's data-type engine.</param>
+        /// <param name="db">Metadata database (container lookups).</param>
+        /// <param name="containers">Container service (auto-creation, P1).</param>
+        /// <param name="writes">Object write service (envelope writes share its validation and expiry rules).</param>
+        /// <param name="settings">Settings (<c>Storage.MaxRenderMembers</c>, <c>Resp.MaxTransactionCommands</c>).</param>
+        /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        public DataTypeService(IDataTypeEngine engine, IMetadataDatabaseDriver db, ContainerService containers, ObjectWriteService writes, PepperXSettings settings)
+        {
+            _Engine = engine ?? throw new ArgumentNullException(nameof(engine));
+            _Db = db ?? throw new ArgumentNullException(nameof(db));
+            _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
+            _Writes = writes ?? throw new ArgumentNullException(nameof(writes));
+            _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Run one command (REST <c>/command</c>, WebSocket <c>Command</c>, MCP <c>pepperx_command</c>). The
+        /// container is created when it does not exist (P1). The reply uses the RESP3 shapes; map it with
+        /// <see cref="CommandReplyJsonMapper.ToResponseJson"/>.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="request">The command; its <see cref="CommandRequest.Key"/> is the key, or null.</param>
+        /// <param name="source">Calling protocol.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The reply.</returns>
+        /// <exception cref="CommandNotAllowedException">A blocking, pub/sub, connection, server, scripting, or transaction-control command.</exception>
+        /// <exception cref="CommandException">A Redis error (unknown command, arity, arguments, WRONGTYPE, ...), with Redis's text.</exception>
+        /// <exception cref="ArgumentException">The request is malformed (no command, an argument that is not a string or number).</exception>
+        public async Task<CommandReply> ExecuteAsync(string containerName, CommandRequest request, CommandSourceEnum source, CancellationToken token = default)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            DataTypeCommand command = Prepare(request, -1);
+            DataTypeContext context = await ContextAsync(containerName, true, source, token).ConfigureAwait(false);
+            return await command.ExecuteAsync(_Engine, context, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Run a transaction (REST <c>/transaction</c>, WebSocket <c>Transaction</c>, MCP
+        /// <c>pepperx_transaction</c>): every command is parsed first (a parse error discards the transaction with
+        /// <c>EXECABORT</c>, as Redis does), then the commands run atomically under every key's lock after the
+        /// watched versions are checked. Runtime errors are error replies in place. The container is created when it
+        /// does not exist (P1).
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="request">The transaction.</param>
+        /// <param name="source">Calling protocol.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The result; <see cref="DataTypeTransactionResult.Executed"/> is false when a watched key changed.</returns>
+        /// <exception cref="CommandNotAllowedException">A command is not allowed on the command interface.</exception>
+        /// <exception cref="CommandException"><c>EXECABORT</c> naming the command that did not parse.</exception>
+        /// <exception cref="ArgumentException">No commands, more than <c>Resp.MaxTransactionCommands</c>, or a malformed entry.</exception>
+        public async Task<DataTypeTransactionResult> TransactionAsync(string containerName, TransactionRequest request, CommandSourceEnum source, CancellationToken token = default)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            if (request.Commands == null || request.Commands.Count == 0) throw new ArgumentException("A transaction needs at least one command in Commands.");
+            int limit = _Settings.Resp.MaxTransactionCommands;
+            if (request.Commands.Count > limit)
+                throw new ArgumentException("The transaction has " + request.Commands.Count + " commands; the limit is " + limit + " (Resp.MaxTransactionCommands).");
+
+            List<DataTypeCommand> commands = new List<DataTypeCommand>();
+            for (int i = 0; i < request.Commands.Count; i++)
+            {
+                CommandRequest entry = request.Commands[i] ?? throw new ArgumentException("Commands[" + i + "] is null.");
+                try
+                {
+                    commands.Add(Prepare(entry, i));
+                }
+                catch (CommandException ex)
+                {
+                    throw new CommandException("EXECABORT Transaction discarded because of previous errors: Commands[" + i + "] (" + (entry.Command ?? String.Empty) + "): " + ex.Message);
+                }
+            }
+
+            DataTypeContext context = await ContextAsync(containerName, true, source, token).ConfigureAwait(false);
+            DataTypeTransactionRequest transaction = new DataTypeTransactionRequest();
+            if (request.Watch != null)
+            {
+                for (int i = 0; i < request.Watch.Count; i++)
+                {
+                    TransactionWatch? watch = request.Watch[i];
+                    if (watch == null || String.IsNullOrEmpty(watch.Key)) throw new ArgumentException("Watch[" + i + "] needs a Key.");
+                    KeyVersionResult expected = new KeyVersionResult { Exists = watch.Version > 0, Version = watch.Version };
+                    transaction.Watches.Add(new DataTypeWatch(context.Container, watch.Key, expected, false));
+                }
+            }
+
+            foreach (DataTypeCommand command in commands) transaction.Entries.Add(new DataTypeTransactionEntry(context.Clone(), command));
+            return await _Engine.TransactionExecuteAsync(context, transaction, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Parse a command request into a command, refusing what the command interface does not run.
+        /// </summary>
+        /// <param name="request">The command.</param>
+        /// <param name="index">Its index in a transaction, or -1, for error messages.</param>
+        /// <returns>The parsed command.</returns>
+        /// <exception cref="CommandNotAllowedException">The command is not allowed on the command interface.</exception>
+        /// <exception cref="CommandException">A Redis parse error.</exception>
+        /// <exception cref="ArgumentException">The request is malformed.</exception>
+        public DataTypeCommand Prepare(CommandRequest request, int index = -1)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            string where = index < 0 ? String.Empty : "Commands[" + index + "]: ";
+            string text = (request.Command ?? String.Empty).Trim();
+            if (text.Length == 0) throw new ArgumentException(where + "Command is required.");
+
+            bool base64 = ParseArgumentEncoding(request.ArgumentEncoding, where);
+            List<byte[]> rest = new List<byte[]>();
+
+            // "XGROUP CREATE" is accepted as the command name and its subcommand.
+            string[] words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            string name = words[0].ToUpperInvariant();
+            for (int i = 1; i < words.Length; i++) rest.Add(Encoding.UTF8.GetBytes(words[i]));
+
+            string? reason;
+            if (_NotAllowed.TryGetValue(name, out reason)) throw new CommandNotAllowedException(name, reason);
+
+            DataTypeCommandSpec? spec;
+            bool known = DataTypeCommandParser.TryGetSpec(name, out spec) && spec != null;
+            if (known && spec!.IsBlocking && name != "XREAD" && name != "XREADGROUP")
+                throw new CommandNotAllowedException(name, "blocking commands run only over RESP.");
+
+            if (request.Arguments != null)
+            {
+                for (int i = 0; i < request.Arguments.Count; i++) rest.Add(ArgumentBytes(request.Arguments[i], base64, where, i));
+            }
+
+            if (request.Key != null)
+            {
+                if (request.Key.Length == 0) throw new ArgumentException(where + "Key must not be empty; omit it for a keyless command.");
+                if (IsKeyless(name, spec)) throw new ArgumentException(where + name + " takes no key; send it without one and put any names it needs in Arguments.");
+                rest.Insert(KeyIndex(name, spec, rest), Encoding.UTF8.GetBytes(request.Key));
+            }
+
+            List<ReadOnlyMemory<byte>> args = new List<ReadOnlyMemory<byte>>(rest.Count + 1);
+            args.Add(Encoding.UTF8.GetBytes(name));
+            foreach (byte[] a in rest) args.Add(a);
+
+            DataTypeCommand command = DataTypeCommandParser.Parse(args);
+            if (command.BlockTimeoutSeconds.HasValue)
+                throw new CommandNotAllowedException(name, "blocking commands (BLOCK) run only over RESP.");
+            return command;
+        }
+
+        /// <summary>
+        /// Read a value through the engine: a structured value's paged JSON envelope, or, for a string, only its type
+        /// and version (the protocols stream strings themselves). The container must exist.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="offset">Members to skip (zero or greater).</param>
+        /// <param name="count">Members to return, or null for as many as <c>Storage.MaxRenderMembers</c> allows.</param>
+        /// <param name="source">Calling protocol.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The read, or null when the key does not exist.</returns>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        /// <exception cref="ArgumentException">A negative offset or count.</exception>
+        public async Task<StructuredValueRead?> ReadValueAsync(string containerName, string key, long offset, long? count, CommandSourceEnum source, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(key)) throw new ArgumentException("Object key must not be empty.", nameof(key));
+            if (offset < 0) throw new ArgumentException("offset must be zero or greater.");
+            if (count.HasValue && count.Value < 0) throw new ArgumentException("count must be zero or greater.");
+
+            DataTypeContext context = await ContextAsync(containerName, false, source, token).ConfigureAwait(false);
+            ValueReadRequest request = new ValueReadRequest
+            {
+                Key = key,
+                Offset = offset,
+                Count = count,
+                MaxRenderMembers = _Settings.Storage.MaxRenderMembers
+            };
+            ValueReadResult result = await _Engine.ValueReadAsync(context, request, token).ConfigureAwait(false);
+            if (!result.Exists) return null;
+
+            StructuredValueRead read = new StructuredValueRead
+            {
+                Exists = true,
+                ValueType = result.ValueType,
+                Version = result.Version,
+                ExtentId = result.ExtentId,
+                ExpiresUtc = result.ExpiresUtc,
+                EncodingHint = result.EncodingHint
+            };
+            if (result.ValueType == ValueTypeEnum.String) return read;
+            if (result.Envelope == null)
+                throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Reading a " + result.ValueType + " value as an envelope is not available yet.");
+
+            read.Body = ValueEnvelopeWriter.Write(result.Envelope);
+            read.MemberCount = result.Envelope.Count;
+            read.Truncated = result.Envelope.Truncated;
+            read.Md5 = Convert.ToHexString(MD5.HashData(read.Body)).ToLowerInvariant();
+            return read;
+        }
+
+        /// <summary>
+        /// Create or replace a structured value from its JSON envelope (D12); see
+        /// <see cref="ObjectWriteService.WriteStructuredAsync"/>. The container must exist.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="body">Envelope JSON.</param>
+        /// <param name="labels">Labels, or null.</param>
+        /// <param name="tags">Tags, or null.</param>
+        /// <param name="metadataObject">Metadata object, or null.</param>
+        /// <param name="noOverwrite">Fail if the key exists.</param>
+        /// <param name="expiry">Expiry, or null for the container default.</param>
+        /// <param name="source">Calling protocol.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The write result.</returns>
+        public Task<ObjectWriteResponse> WriteValueAsync(string containerName, string key, Stream body, List<string>? labels, Dictionary<string, string>? tags, object? metadataObject, bool noOverwrite, ObjectExpiry? expiry, CommandSourceEnum source, CancellationToken token = default)
+        {
+            return _Writes.WriteStructuredAsync(_Engine, containerName, key, body, labels, tags, metadataObject, noOverwrite, source, token, expiry);
+        }
+
+        /// <summary>
+        /// Build the engine context for a container.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="create">Create the container when it does not exist (P1).</param>
+        /// <param name="source">Calling protocol.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Context (RESP3 replies; <c>COPY ... DB</c> and <c>MOVE</c> may name only this container).</returns>
+        /// <exception cref="ContainerNotFoundException">The container does not exist and <paramref name="create"/> is false.</exception>
+        public async Task<DataTypeContext> ContextAsync(string containerName, bool create, CommandSourceEnum source, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerName)) throw new ArgumentException("Container name is required.");
+            Container? container = await _Db.Containers.ReadByNameAsync(containerName, token).ConfigureAwait(false);
+            if (container == null && create)
+            {
+                try
+                {
+                    await _Containers.CreateAsync(new ContainerCreateRequest { Name = containerName }, token).ConfigureAwait(false);
+                }
+                catch (PepperXException)
+                {
+                    // Created concurrently.
+                }
+                container = await _Db.Containers.ReadByNameAsync(containerName, token).ConfigureAwait(false);
+            }
+            if (container == null) throw new ContainerNotFoundException(containerName);
+
+            DataTypeContainer target = new DataTypeContainer(container.Id, container.Name, container.RespDatabaseIndex);
+            DataTypeContext context = new DataTypeContext(target);
+            context.Source = source;
+            context.ReplyProtocol = ReplyProtocolEnum.Resp3;
+            context.ContainerResolver = new SingleContainerResolver(target);
+            return context;
+        }
+
+        /// <summary>
+        /// Parse UTF-8 JSON (a command or transaction response body) into an element that serializes back to the same
+        /// JSON, for protocols that embed it in a larger response (WebSockets, MCP).
+        /// </summary>
+        /// <param name="json">UTF-8 JSON.</param>
+        /// <returns>The element.</returns>
+        public static JsonElement ToElement(byte[] json)
+        {
+            if (json == null) throw new ArgumentNullException(nameof(json));
+            using (JsonDocument document = JsonDocument.Parse(json))
+            {
+                return document.RootElement.Clone();
+            }
+        }
+
+        /// <summary>
+        /// Whether a content type names the value envelope (<c>application/vnd.pepperx.value+json</c>, parameters
+        /// and case ignored). Any other content type, including <c>application/json</c>, stores a string (D12).
+        /// </summary>
+        /// <param name="contentType">Content type, or null.</param>
+        /// <returns>True for the envelope type.</returns>
+        public static bool IsEnvelopeContentType(string? contentType)
+        {
+            if (String.IsNullOrEmpty(contentType)) return false;
+            int semicolon = contentType.IndexOf(';');
+            string media = (semicolon < 0 ? contentType : contentType.Substring(0, semicolon)).Trim();
+            return String.Equals(media, Constants.ValueEnvelopeContentType, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Build the envelope JSON for a structured write that names its value as <c>ValueType</c> plus <c>Value</c>
+        /// (WebSockets, MCP, REST <c>POST /object</c>). <paramref name="value"/> is either the whole envelope as a read
+        /// returns it, or, with <paramref name="valueType"/>, the envelope's inner <c>Value</c>. A whole envelope is
+        /// recognized as a JSON object whose <c>Type</c> names <paramref name="valueType"/> (or any type when
+        /// <paramref name="valueType"/> is null) and that has a <c>Value</c>, <c>Data</c>, or <c>Groups</c> member.
+        /// </summary>
+        /// <param name="valueType">Value type, or null when <paramref name="value"/> is a whole envelope.</param>
+        /// <param name="value">The envelope or its inner value: a <see cref="JsonElement"/>, JSON text, or a CLR object to serialize.</param>
+        /// <returns>UTF-8 envelope JSON.</returns>
+        /// <exception cref="InvalidValueEnvelopeException">The value is not an envelope and no type was given, or the types disagree.</exception>
+        public static byte[] EnvelopeJson(string? valueType, object? value)
+        {
+            if (value == null) throw new InvalidValueEnvelopeException("$", "the value is missing");
+            JsonElement element;
+            if (value is JsonElement e) element = e;
+            else if (value is string text)
+            {
+                try
+                {
+                    element = ToElement(Encoding.UTF8.GetBytes(text));
+                }
+                catch (JsonException)
+                {
+                    throw new InvalidValueEnvelopeException("$", "the value is a string that is not JSON");
+                }
+            }
+            else element = JsonSerializer.SerializeToElement(value);
+
+            bool whole = false;
+            if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty("Type", out JsonElement type) && type.ValueKind == JsonValueKind.String)
+            {
+                bool hasBody = element.TryGetProperty("Value", out JsonElement _) || element.TryGetProperty("Data", out JsonElement _) || element.TryGetProperty("Groups", out JsonElement _);
+                whole = hasBody && (String.IsNullOrEmpty(valueType) || String.Equals(type.GetString(), valueType, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (whole) return Encoding.UTF8.GetBytes(element.GetRawText());
+            if (String.IsNullOrEmpty(valueType)) throw new InvalidValueEnvelopeException("$", "the value is not an envelope with a Type; give its ValueType or send the whole envelope");
+
+            using (MemoryStream ms = new MemoryStream())
+            {
+                using (Utf8JsonWriter w = new Utf8JsonWriter(ms))
+                {
+                    w.WriteStartObject();
+                    ValueTypeEnum canonical;
+                    w.WriteString("Type", Enum.TryParse<ValueTypeEnum>(valueType, true, out canonical) && !Char.IsDigit(valueType[0]) ? canonical.ToString() : valueType);
+                    w.WritePropertyName("Value");
+                    element.WriteTo(w);
+                    w.WriteEndObject();
+                }
+                return ms.ToArray();
+            }
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static bool ParseArgumentEncoding(string? encoding, string where)
+        {
+            if (String.IsNullOrEmpty(encoding) || String.Equals(encoding, "Utf8", StringComparison.OrdinalIgnoreCase) || String.Equals(encoding, "UTF-8", StringComparison.OrdinalIgnoreCase)) return false;
+            if (String.Equals(encoding, "Base64", StringComparison.OrdinalIgnoreCase)) return true;
+            throw new ArgumentException(where + "ArgumentEncoding must be Utf8 or Base64.");
+        }
+
+        private static byte[] ArgumentBytes(object? value, bool base64, string where, int index)
+        {
+            switch (value)
+            {
+                case null:
+                    throw new ArgumentException(where + "Arguments[" + index + "] is null; arguments are strings or numbers.");
+                case string s:
+                    return StringBytes(s, base64, where, index);
+                case byte[] b:
+                    return b;
+                case JsonElement e:
+                    switch (e.ValueKind)
+                    {
+                        case JsonValueKind.String:
+                            return StringBytes(e.GetString() ?? String.Empty, base64, where, index);
+                        case JsonValueKind.Number:
+                            return Encoding.ASCII.GetBytes(e.GetRawText());
+                        default:
+                            throw new ArgumentException(where + "Arguments[" + index + "] is a JSON " + e.ValueKind.ToString().ToLowerInvariant() + "; arguments are strings or numbers.");
+                    }
+                case long l:
+                    return Encoding.ASCII.GetBytes(l.ToString(CultureInfo.InvariantCulture));
+                case int n:
+                    return Encoding.ASCII.GetBytes(n.ToString(CultureInfo.InvariantCulture));
+                case short sh:
+                    return Encoding.ASCII.GetBytes(sh.ToString(CultureInfo.InvariantCulture));
+                case ulong ul:
+                    return Encoding.ASCII.GetBytes(ul.ToString(CultureInfo.InvariantCulture));
+                case uint ui:
+                    return Encoding.ASCII.GetBytes(ui.ToString(CultureInfo.InvariantCulture));
+                case double d:
+                    return Encoding.ASCII.GetBytes(d.ToString("R", CultureInfo.InvariantCulture));
+                case float f:
+                    return Encoding.ASCII.GetBytes(f.ToString("R", CultureInfo.InvariantCulture));
+                case decimal m:
+                    return Encoding.ASCII.GetBytes(m.ToString(CultureInfo.InvariantCulture));
+                default:
+                    throw new ArgumentException(where + "Arguments[" + index + "] is a " + value.GetType().Name + "; arguments are strings or numbers.");
+            }
+        }
+
+        private static byte[] StringBytes(string s, bool base64, string where, int index)
+        {
+            if (!base64) return Encoding.UTF8.GetBytes(s);
+            try
+            {
+                return Convert.FromBase64String(s);
+            }
+            catch (FormatException)
+            {
+                throw new ArgumentException(where + "Arguments[" + index + "] is not valid base64 (ArgumentEncoding is Base64).");
+            }
+        }
+
+        private static bool IsKeyless(string name, DataTypeCommandSpec? spec)
+        {
+            if (spec != null && spec.IsContainerWide) return true;
+            if (name.StartsWith("FT.", StringComparison.Ordinal)) return true;
+            return _KeylessCommands.Contains(name);
+        }
+
+        private static int KeyIndex(string name, DataTypeCommandSpec? spec, List<byte[]> rest)
+        {
+            // Positions are in the argument list without the command name.
+            int index = 0;
+            if (spec != null && spec.Subcommands.Count > 0) index = 1;
+            else if (name == "BITOP" || _NumKeysFirst.Contains(name)) index = 1;
+            else if (name == "XREAD" || name == "XREADGROUP")
+            {
+                index = rest.Count;
+                for (int i = 0; i < rest.Count; i++)
+                {
+                    if (String.Equals(Encoding.UTF8.GetString(rest[i]), "STREAMS", StringComparison.OrdinalIgnoreCase))
+                    {
+                        index = i + 1;
+                        break;
+                    }
+                }
+            }
+            return Math.Min(index, rest.Count);
+        }
+
+        private static Dictionary<string, string> BuildNotAllowed()
+        {
+            Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.Ordinal);
+            const string connection = "connection commands run only over RESP.";
+            const string server = "server commands run only over RESP or the admin API.";
+            const string transaction = "use the transaction endpoint (POST /transaction) instead of MULTI, EXEC, WATCH, and DISCARD.";
+            const string pubsub = "pub/sub runs only over RESP.";
+            const string scripting = "scripting is not supported.";
+            const string blocking = "blocking commands run only over RESP.";
+            foreach (string c in new string[] { "PING", "ECHO", "HELLO", "SELECT", "QUIT", "RESET", "AUTH", "CLIENT", "COMMAND", "READONLY", "READWRITE" }) map[c] = connection;
+            foreach (string c in new string[] { "CONFIG", "INFO", "TIME", "LASTSAVE", "FLUSHALL", "SAVE", "BGSAVE", "BGREWRITEAOF", "SHUTDOWN", "DEBUG", "MONITOR", "SWAPDB", "REPLICAOF", "SLAVEOF", "CLUSTER", "FAILOVER", "WAIT", "WAITAOF", "ACL", "MODULE", "SLOWLOG", "LATENCY", "LOLWUT", "ROLE", "SYNC", "PSYNC", "MIGRATE" }) map[c] = server;
+            foreach (string c in new string[] { "MULTI", "EXEC", "DISCARD", "WATCH", "UNWATCH" }) map[c] = transaction;
+            foreach (string c in new string[] { "SUBSCRIBE", "UNSUBSCRIBE", "PSUBSCRIBE", "PUNSUBSCRIBE", "SSUBSCRIBE", "SUNSUBSCRIBE", "PUBLISH", "SPUBLISH", "PUBSUB" }) map[c] = pubsub;
+            foreach (string c in new string[] { "EVAL", "EVALSHA", "EVAL_RO", "EVALSHA_RO", "SCRIPT", "FUNCTION", "FCALL", "FCALL_RO" }) map[c] = scripting;
+            foreach (string c in new string[] { "BLPOP", "BRPOP", "BLMOVE", "BRPOPLPUSH", "BLMPOP", "BZPOPMIN", "BZPOPMAX", "BZMPOP", "BLMOVEM", "BZMOVE" }) map[c] = blocking;
+            return map;
+        }
+
+        #endregion
+
+        #region Private-Classes
+
+        /// <summary>
+        /// Resolves only the context's own database index, so <c>COPY ... DB</c> and <c>MOVE</c> cannot reach another
+        /// container from the command interface.
+        /// </summary>
+        private sealed class SingleContainerResolver : IDataTypeContainerResolver
+        {
+            private readonly DataTypeContainer _Container;
+
+            internal SingleContainerResolver(DataTypeContainer container)
+            {
+                _Container = container;
+            }
+
+            public Task<DataTypeContainer?> ResolveDatabaseAsync(int databaseIndex, CancellationToken token = default)
+            {
+                if (_Container.DatabaseIndex.HasValue && _Container.DatabaseIndex.Value == databaseIndex) return Task.FromResult<DataTypeContainer?>(_Container);
+                throw new CommandNotAllowedException("DB " + databaseIndex.ToString(CultureInfo.InvariantCulture), "every key a command reaches must be in the URL's container (" + _Container.Name + ").");
+            }
+        }
+
+        #endregion
+    }
+}

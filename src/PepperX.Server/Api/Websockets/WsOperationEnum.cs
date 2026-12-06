@@ -78,6 +78,20 @@ namespace PepperX.Server.Api.Websockets
         /// End a subscription. Body: { "SubscriptionId": "sub_..." }, or no body to end every subscription on
         /// this connection.
         /// </summary>
-        Unsubscribe
+        Unsubscribe,
+
+        /// <summary>
+        /// Run one data-type command (D13). Container: the container (created if missing). Key: the key, or none
+        /// for a keyless command. Body: { "Command": "HINCRBY", "Arguments": [ "visits", 1 ] } (optional
+        /// ArgumentEncoding). Result: { "Reply": ... } exactly as REST POST /command returns it.
+        /// </summary>
+        Command,
+
+        /// <summary>
+        /// Run commands atomically, as MULTI/EXEC (D10, D13). Container: the container. Body: { "Watch": [ { "Key",
+        /// "Version" } ], "Commands": [ { "Key", "Command", "Arguments" } ] }. Result: { "Executed": true,
+        /// "Replies": [ ... ] }, or Executed false when a watched key changed, as REST POST /transaction returns it.
+        /// </summary>
+        Transaction
     }
 }

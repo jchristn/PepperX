@@ -309,11 +309,15 @@ namespace PepperX.Server
 
             _Capture = new RequestHistoryCaptureService(_Db, _Settings.RequestHistory, _Logging);
 
-            if (_Settings.Rest.Enabled) StartRest(containers, writes, reads, deletes, expiry, search, statistics, rehydration, multipart);
+            // The command interface and structured values on the object protocols (D12, D13) share one service
+            // over the mode's engine.
+            DataTypeService? dataTypeService = _DataTypes != null ? new DataTypeService(_DataTypes, _Db, containers, writes, _Settings) : null;
+
+            if (_Settings.Rest.Enabled) StartRest(containers, writes, reads, deletes, expiry, search, statistics, rehydration, multipart, dataTypeService);
 
             if (_Settings.S3.Enabled)
             {
-                _S3Handler = new S3ProtocolHandler(containers, writes, reads, deletes, search, multipart, _Db, _Settings.S3, _Logging);
+                _S3Handler = new S3ProtocolHandler(containers, writes, reads, deletes, search, multipart, _Db, _Settings.S3, _Logging, dataTypeService);
                 _S3Handler.Start();
                 _Logging.Info(_Header + "S3 listener started on port " + _Settings.S3.Port);
             }
@@ -327,14 +331,14 @@ namespace PepperX.Server
 
             if (_Settings.Websocket.Enabled)
             {
-                _WsHandler = new WebsocketProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Events, _Settings.Websocket, _Settings.Notifications, _Logging);
+                _WsHandler = new WebsocketProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Events, _Settings.Websocket, _Settings.Notifications, _Logging, dataTypeService);
                 _WsHandler.Start();
                 _Logging.Info(_Header + "WebSocket listener started on port " + _Settings.Websocket.Port);
             }
 
             if (_Settings.Mcp.Enabled)
             {
-                _McpHandler = new McpProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Settings.Mcp, _Logging);
+                _McpHandler = new McpProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Settings.Mcp, _Logging, dataTypeService);
                 _McpHandler.Start();
                 _Logging.Info(_Header + "MCP listeners started on ports " + _Settings.Mcp.HttpPort + " (HTTP) and " + _Settings.Mcp.TcpPort + " (TCP)");
             }
@@ -467,7 +471,7 @@ namespace PepperX.Server
             return banner;
         }
 
-        private void StartRest(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, SearchService search, StatisticsService statistics, RehydrationService rehydration, MultipartUploadService multipart)
+        private void StartRest(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, SearchService search, StatisticsService statistics, RehydrationService rehydration, MultipartUploadService multipart, DataTypeService? dataTypes)
         {
             WebserverSettings webserverSettings = new WebserverSettings(_Settings.Rest.Hostname, _Settings.Rest.Port, _Settings.Rest.Ssl);
 
@@ -506,11 +510,13 @@ namespace PepperX.Server
                 api.Tags.Add(new OpenApiTag { Name = "Search", Description = "Cross-container search" });
                 api.Tags.Add(new OpenApiTag { Name = "Admin", Description = "Statistics, nodes, and rehydration" });
                 api.Tags.Add(new OpenApiTag { Name = "Request History", Description = "Captured request observability" });
+                DataTypeOpenApi.Register(api);
             });
 
             new HealthRoutes(_StartUtc, _Mode).Register(_RestServer);
             new ContainerRoutes(containers, multipart).Register(_RestServer);
-            new ObjectRoutes(writes, reads, deletes, expiry, search).Register(_RestServer);
+            new ObjectRoutes(writes, reads, deletes, expiry, search, dataTypes).Register(_RestServer);
+            new CommandRoutes(dataTypes).Register(_RestServer);
             new SearchRoutes(search).Register(_RestServer);
             new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore, code => _ExitProcess(code)).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);
@@ -615,7 +621,8 @@ namespace PepperX.Server
             // Without this, browser code cannot read the PepperX response headers (only the CORS-safelisted
             // ones such as Content-Type are visible to fetch by default).
             context.Response.Headers.Add("Access-Control-Expose-Headers", "Content-Range, Content-Length, ETag, x-pepperx-labels, x-pepperx-tags, x-pepperx-object, "
-                + Constants.ExtentIdHeader + ", " + Constants.Sha256Header + ", " + Constants.Md5Header + ", " + Constants.ObjectAvailableHeader + ", " + Constants.ExpiresUtcHeader);
+                + Constants.ExtentIdHeader + ", " + Constants.Sha256Header + ", " + Constants.Md5Header + ", " + Constants.ObjectAvailableHeader + ", " + Constants.ExpiresUtcHeader + ", "
+                + Constants.ValueTypeHeader + ", " + Constants.MemberCountHeader + ", " + Constants.VersionHeader);
         }
 
         private static bool IsOpenApiDocument(HttpContextBase context)
