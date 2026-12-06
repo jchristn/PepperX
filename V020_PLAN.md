@@ -1345,8 +1345,8 @@ SDK suites green; console apps run end to end.
 
 ## Phase M18: Postman
 
-- [ ] **M18-01** Environment: `memoryBaseUrl` beside `baseUrl`.
-- [ ] **M18-02** Folder **Data types**: write and read an envelope for each type, member paging,
+- [x] **M18-01** Environment: `memoryBaseUrl` beside `baseUrl`.
+- [x] **M18-02** Folder **Data types**: write and read an envelope for each type, member paging,
   enumeration by `valueType`, a malformed envelope (`400` example), the command endpoint for each
   type, a transaction that commits and one aborted by a watched version, a command error example.
 - [ ] **M18-02A** Folder **Redis 8 types and search**: envelope write and read for JSON, each sketch,
@@ -1355,9 +1355,9 @@ SDK suites green; console apps run end to end.
 - [ ] **M18-03** Folder **Memory mode**: health mode, memory stats, top keys, live policy and limit
   change, restart with and without confirmation, rehydrate refused, a `507` example, cache
   `Applicable: false`.
-- [ ] **M18-04** Saved responses on every existing object request updated with `ValueType`,
+- [x] **M18-04** Saved responses on every existing object request updated with `ValueType`,
   `Version`, and the new headers.
-- [ ] **M18-05** `pm.test` assertions on every request so Newman runs clean; descriptions with no
+- [x] **M18-05** `pm.test` assertions on every request so Newman runs clean; descriptions with no
   em-dashes.
 
 **Tests:** T-PST-01 to T-PST-06. **Gate:** Newman green against a Durable stack and a Memory node.
