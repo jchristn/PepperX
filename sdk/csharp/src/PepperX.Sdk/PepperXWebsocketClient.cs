@@ -418,6 +418,40 @@ namespace PepperX.Sdk
             return Require<MemoryStatistics>(response);
         }
 
+        /// <summary>
+        /// Read the largest keys on a Memory-mode node (the <c>MemoryTopKeys</c> operation). A Durable node answers with
+        /// <see cref="TopKeysResponse.Applicable"/> false and no keys; it does not raise.
+        /// </summary>
+        /// <param name="count">Maximum keys, or null for the server default.</param>
+        /// <param name="container">Only keys in this container, or null for every container.</param>
+        /// <param name="valueType">Only keys of this value type, or null for every type.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The largest keys, largest first; check <see cref="TopKeysResponse.Applicable"/>.</returns>
+        public async Task<TopKeysResponse> TopKeysAsync(int? count = null, string? container = null, ValueTypeEnum? valueType = null, CancellationToken token = default)
+        {
+            object body = new { Count = count, Container = container, ValueType = valueType };
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.MemoryTopKeys, null, null, body, token).ConfigureAwait(false);
+            Throw(response);
+            if (response.Result == null) return new TopKeysResponse();
+            return TopKeysResponse.Parse(response.Result.Value);
+        }
+
+        /// <summary>
+        /// Change a Memory-mode node's memory limit, eviction policy, or sampling at once (the <c>MemoryUpdate</c>
+        /// operation); the node also saves it to its settings file.
+        /// </summary>
+        /// <param name="update">The fields to change; unset fields are left alone.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Memory statistics after the change.</returns>
+        /// <exception cref="NotSupportedInModeException">The node runs in Durable mode.</exception>
+        /// <exception cref="PepperXException">A value is out of range (400, naming the field).</exception>
+        public async Task<MemoryStatistics> UpdateMemoryAsync(MemoryUpdateRequest update, CancellationToken token = default)
+        {
+            if (update == null) throw new ArgumentNullException(nameof(update));
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.MemoryUpdate, null, null, update, token).ConfigureAwait(false);
+            return Require<MemoryStatistics>(response);
+        }
+
         /// <inheritdoc/>
         public async Task<ValueReadResult?> ReadValueAsync(string container, string key, long? offset = null, long? count = null, CancellationToken token = default)
         {

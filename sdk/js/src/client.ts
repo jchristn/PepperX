@@ -10,12 +10,15 @@ import {
   toBackup,
   toContainer,
   toExpiryResult,
+  memoryUpdateToWire,
+  settingsUpdateToWire,
   toMemoryStatistics,
   toNode,
   toObjectMetadata,
   toOptionalDate,
   toPage,
   toRestoreResult,
+  toServerSettings,
   toStatistics,
   toTopKeys,
   toWireQuery,
@@ -33,12 +36,15 @@ import type {
   EnumerationResult,
   HealthInfo,
   MemoryStatistics,
+  MemoryUpdateRequest,
   Node,
   ObjectExpiryResult,
   ObjectMetadata,
   ObjectReadResult,
   ObjectWriteResult,
   ServerMode,
+  ServerSettings,
+  SettingsUpdateRequest,
   Statistics,
   TopKeysResponse,
   UpdateExpiryOptions,
@@ -563,14 +569,47 @@ export class PepperXClient extends PepperXDataTypeClient {
    * Read the largest keys on a Memory-mode node (`GET /v1.0/admin/memory/top-keys`). A Durable
    * node answers with `applicable` false and no keys; it does not throw.
    */
-  async topKeys(count?: number, container?: string): Promise<TopKeysResponse> {
+  async topKeys(count?: number, container?: string, valueType?: ValueType): Promise<TopKeysResponse> {
     const query: string[] = [];
     if (count != null) query.push(`count=${count}`);
     if (container) query.push(`container=${encodeURIComponent(container)}`);
+    if (valueType) query.push(`valueType=${encodeURIComponent(valueType)}`);
     const path = '/v1.0/admin/memory/top-keys' + (query.length > 0 ? '?' + query.join('&') : '');
     const response = await this.send('GET', path);
     await this.throwIfError(response);
     return toTopKeys(await response.json());
+  }
+
+  /**
+   * Change a Memory-mode node's memory limit, eviction policy, or sampling at once
+   * (`PUT /v1.0/admin/memory`), as Redis `CONFIG SET` does; the node also saves it to its settings file.
+   * @throws {NotSupportedInModeError} On a Durable node.
+   */
+  async updateMemory(update: MemoryUpdateRequest): Promise<MemoryStatistics> {
+    const response = await this.send('PUT', '/v1.0/admin/memory', { json: memoryUpdateToWire(update) });
+    await this.throwIfError(response);
+    return toMemoryStatistics(await response.json());
+  }
+
+  /**
+   * Read the node's settings (`GET /v1.0/admin/settings`), including the `memory`,
+   * `structuredValues`, and `respDataTypes` blocks.
+   */
+  async readSettings(): Promise<ServerSettings> {
+    const response = await this.send('GET', '/v1.0/admin/settings');
+    await this.throwIfError(response);
+    return toServerSettings(await response.json());
+  }
+
+  /**
+   * Apply a partial settings update (`PUT /v1.0/admin/settings`) and save it to the settings file.
+   * `appliedLive` names what took effect at once and `restartRequired` what waits for the next start;
+   * a mode switch adds a data-loss notice to `warnings`.
+   */
+  async updateSettings(update: SettingsUpdateRequest): Promise<ServerSettings> {
+    const response = await this.send('PUT', '/v1.0/admin/settings', { json: settingsUpdateToWire(update) });
+    await this.throwIfError(response);
+    return toServerSettings(await response.json());
   }
 
   /**

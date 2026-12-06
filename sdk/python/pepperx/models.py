@@ -586,6 +586,8 @@ class Statistics:
     mode: ServerMode = ServerMode.DURABLE
     memory: Optional["MemoryStatistics"] = None
     backups: Optional["BackupStatistics"] = None
+    keys_by_type: Dict[str, int] = field(default_factory=dict)
+    snapshots: Optional["SnapshotStatistics"] = None
 
     @staticmethod
     def from_wire(data: Dict[str, Any]) -> "Statistics":
@@ -610,6 +612,8 @@ class Statistics:
             mode=_parse_mode(data.get("Mode")),
             memory=MemoryStatistics.from_wire(data["Memory"]) if data.get("Memory") else None,
             backups=BackupStatistics.from_wire(data["Backups"]) if data.get("Backups") else None,
+            keys_by_type=dict(data.get("KeysByType") or {}),
+            snapshots=SnapshotStatistics.from_wire(data["Snapshots"]) if data.get("Snapshots") else None,
         )
 
 
@@ -658,6 +662,17 @@ class MemoryStatistics:
     used_memory_rss_bytes: int = 0
     bytes_by_type: Dict[str, int] = field(default_factory=dict)
     eviction_policy: str = ""
+    eviction_sample_size: int = 0
+    max_object_bytes: int = 0
+    active_expiry_interval_ms: int = 0
+    active_expiry_sample_size: int = 0
+    lock_stripes: int = 0
+    keys_by_type: Dict[str, int] = field(default_factory=dict)
+    containers: List["MemoryContainerUsage"] = field(default_factory=list)
+    request_history_entries: int = 0
+    request_history_capacity: int = 0
+    eviction_passes: int = 0
+    active_expiry_passes: int = 0
     keys: int = 0
     expiring_keys: int = 0
     evicted_keys: int = 0
@@ -681,6 +696,19 @@ class MemoryStatistics:
             used_memory_rss_bytes=data.get("UsedMemoryRssBytes", 0),
             bytes_by_type=dict(data.get("BytesByType") or {}),
             eviction_policy=data.get("EvictionPolicy", ""),
+            eviction_sample_size=data.get("EvictionSampleSize", 0),
+            max_object_bytes=data.get("MaxObjectBytes", 0),
+            active_expiry_interval_ms=data.get("ActiveExpiryIntervalMs", 0),
+            active_expiry_sample_size=data.get("ActiveExpirySampleSize", 0),
+            lock_stripes=data.get("LockStripes", 0),
+            keys_by_type=dict(data.get("KeysByType") or {}),
+            containers=[
+                MemoryContainerUsage.from_wire(c) for c in (data.get("Containers") or []) if isinstance(c, dict)
+            ],
+            request_history_entries=data.get("RequestHistoryEntries", 0),
+            request_history_capacity=data.get("RequestHistoryCapacity", 0),
+            eviction_passes=data.get("EvictionPasses", 0),
+            active_expiry_passes=data.get("ActiveExpiryPasses", 0),
             keys=data.get("Keys", 0),
             expiring_keys=data.get("ExpiringKeys", 0),
             evicted_keys=data.get("EvictedKeys", 0),
@@ -915,3 +943,320 @@ class BackupRestoreResult:
             warnings=list(data.get("Warnings") or []),
             duration_ms=float(data.get("DurationMs", 0) or 0),
         )
+
+
+@dataclass
+class MemoryContainerUsage:
+    """Memory used by one container on a Memory-mode node (``MemoryStatistics.containers``)."""
+
+    name: str = ""
+    resp_database_index: Optional[int] = None
+    keys: int = 0
+    accounted_bytes: int = 0
+    keys_by_type: Dict[str, int] = field(default_factory=dict)
+
+    @staticmethod
+    def from_wire(data: Dict[str, Any]) -> "MemoryContainerUsage":
+        """Build from the server's JSON representation."""
+        return MemoryContainerUsage(
+            name=data.get("Name", ""),
+            resp_database_index=data.get("RespDatabaseIndex"),
+            keys=data.get("Keys", 0),
+            accounted_bytes=data.get("AccountedBytes", 0),
+            keys_by_type=dict(data.get("KeysByType") or {}),
+        )
+
+
+@dataclass
+class SnapshotStatistics:
+    """Structured-value snapshot counters in statistics. ``applicable`` is False on a Memory-mode node."""
+
+    applicable: bool = True
+    delay_seconds: int = 0
+    dirty: int = 0
+    lag_seconds: float = 0.0
+    max_lag_seconds: float = 0.0
+    stale: int = 0
+    written: int = 0
+    skipped: int = 0
+    superseded: int = 0
+    failed: int = 0
+
+    @staticmethod
+    def from_wire(data: Dict[str, Any]) -> "SnapshotStatistics":
+        """Build from the server's JSON representation."""
+        return SnapshotStatistics(
+            applicable=bool(data.get("Applicable", True)),
+            delay_seconds=data.get("DelaySeconds", 0),
+            dirty=data.get("Dirty", 0),
+            lag_seconds=float(data.get("LagSeconds", 0) or 0),
+            max_lag_seconds=float(data.get("MaxLagSeconds", 0) or 0),
+            stale=data.get("Stale", 0),
+            written=data.get("Written", 0),
+            skipped=data.get("Skipped", 0),
+            superseded=data.get("Superseded", 0),
+            failed=data.get("Failed", 0),
+        )
+
+
+@dataclass
+class ProtocolSettings:
+    """One protocol listener in the settings response."""
+
+    name: str = ""
+    enabled: bool = False
+    hostname: str = ""
+    port: int = 0
+    scheme: str = ""
+
+    @staticmethod
+    def from_wire(data: Dict[str, Any]) -> "ProtocolSettings":
+        """Build from the server's JSON representation."""
+        return ProtocolSettings(
+            name=data.get("Name", ""),
+            enabled=bool(data.get("Enabled", False)),
+            hostname=data.get("Hostname", ""),
+            port=data.get("Port", 0),
+            scheme=data.get("Scheme", ""),
+        )
+
+
+@dataclass
+class MemorySettings:
+    """The ``Memory`` block of the settings response: Memory-mode storage settings."""
+
+    max_memory_bytes: int = 0
+    eviction_policy: str = "noeviction"
+    eviction_sample_size: int = 5
+    max_object_bytes: int = 0
+    active_expiry_interval_ms: int = 100
+    active_expiry_sample_size: int = 20
+    lock_stripes: int = 4096
+
+    @staticmethod
+    def from_wire(data: Dict[str, Any]) -> "MemorySettings":
+        """Build from the server's JSON representation."""
+        return MemorySettings(
+            max_memory_bytes=data.get("MaxMemoryBytes", 0),
+            eviction_policy=data.get("EvictionPolicy", "noeviction"),
+            eviction_sample_size=data.get("EvictionSampleSize", 5),
+            max_object_bytes=data.get("MaxObjectBytes", 0),
+            active_expiry_interval_ms=data.get("ActiveExpiryIntervalMs", 100),
+            active_expiry_sample_size=data.get("ActiveExpirySampleSize", 20),
+            lock_stripes=data.get("LockStripes", 4096),
+        )
+
+
+@dataclass
+class StructuredValueSettings:
+    """The ``StructuredValues`` block of the settings response: limits and timing for structured values."""
+
+    structured_snapshot_delay_seconds: int = 0
+    max_structured_write_bytes: int = 0
+    max_render_members: int = 0
+    max_json_document_bytes: int = 0
+    vector_exact_scan_threshold: int = 0
+
+    @staticmethod
+    def from_wire(data: Dict[str, Any]) -> "StructuredValueSettings":
+        """Build from the server's JSON representation."""
+        return StructuredValueSettings(
+            structured_snapshot_delay_seconds=data.get("StructuredSnapshotDelaySeconds", 0),
+            max_structured_write_bytes=data.get("MaxStructuredWriteBytes", 0),
+            max_render_members=data.get("MaxRenderMembers", 0),
+            max_json_document_bytes=data.get("MaxJsonDocumentBytes", 0),
+            vector_exact_scan_threshold=data.get("VectorExactScanThreshold", 0),
+        )
+
+
+@dataclass
+class RespDataTypeSettings:
+    """The ``RespDataTypes`` block of the settings response: RESP settings that concern data types."""
+
+    notify_keyspace_events: str = ""
+    max_transaction_commands: int = 0
+    max_subscriptions_per_connection: int = 0
+    pub_sub_output_buffer_bytes: int = 0
+    stream_node_max_entries: int = 0
+
+    @staticmethod
+    def from_wire(data: Dict[str, Any]) -> "RespDataTypeSettings":
+        """Build from the server's JSON representation."""
+        return RespDataTypeSettings(
+            notify_keyspace_events=data.get("NotifyKeyspaceEvents", ""),
+            max_transaction_commands=data.get("MaxTransactionCommands", 0),
+            max_subscriptions_per_connection=data.get("MaxSubscriptionsPerConnection", 0),
+            pub_sub_output_buffer_bytes=data.get("PubSubOutputBufferBytes", 0),
+            stream_node_max_entries=data.get("StreamNodeMaxEntries", 0),
+        )
+
+
+@dataclass
+class ServerSettings:
+    """Node settings from ``GET`` and ``PUT /v1.0/admin/settings``.
+
+    ``mode`` is the mode in the settings file, which applies at the next start. After an update,
+    ``applied_live`` names the settings that took effect at once (by settings-file path, for example
+    ``Storage.Memory.EvictionPolicy``), ``restart_required`` the ones that wait for the next start, and
+    ``warnings`` carries only mode-switch data-loss notices.
+    """
+
+    protocols: List[ProtocolSettings] = field(default_factory=list)
+    storage_driver: str = ""
+    storage_directory: Optional[str] = None
+    verify_checksum_on_read: bool = False
+    database_type: str = ""
+    database_hostname: str = ""
+    database_port: int = 0
+    database_name: str = ""
+    node_id: str = ""
+    delete_coordination_mode: str = ""
+    request_history_enabled: bool = False
+    request_history_retention_days: int = 0
+    request_history_max_request_body_bytes: int = 0
+    request_history_max_response_body_bytes: int = 0
+    request_history_memory_max_entries: int = 0
+    log_minimum_severity: str = ""
+    mode: ServerMode = ServerMode.DURABLE
+    memory: MemorySettings = field(default_factory=MemorySettings)
+    structured_values: StructuredValueSettings = field(default_factory=StructuredValueSettings)
+    resp_data_types: RespDataTypeSettings = field(default_factory=RespDataTypeSettings)
+    applied_live: List[str] = field(default_factory=list)
+    restart_required: List[str] = field(default_factory=list)
+    warnings: List[str] = field(default_factory=list)
+
+    @staticmethod
+    def from_wire(data: Dict[str, Any]) -> "ServerSettings":
+        """Build from the server's JSON representation."""
+        return ServerSettings(
+            protocols=[ProtocolSettings.from_wire(p) for p in (data.get("Protocols") or []) if isinstance(p, dict)],
+            storage_driver=data.get("StorageDriver", ""),
+            storage_directory=data.get("StorageDirectory"),
+            verify_checksum_on_read=bool(data.get("VerifyChecksumOnRead", False)),
+            database_type=data.get("DatabaseType", ""),
+            database_hostname=data.get("DatabaseHostname", ""),
+            database_port=data.get("DatabasePort", 0),
+            database_name=data.get("DatabaseName", ""),
+            node_id=data.get("NodeId", ""),
+            delete_coordination_mode=data.get("DeleteCoordinationMode", ""),
+            request_history_enabled=bool(data.get("RequestHistoryEnabled", False)),
+            request_history_retention_days=data.get("RequestHistoryRetentionDays", 0),
+            request_history_max_request_body_bytes=data.get("RequestHistoryMaxRequestBodyBytes", 0),
+            request_history_max_response_body_bytes=data.get("RequestHistoryMaxResponseBodyBytes", 0),
+            request_history_memory_max_entries=data.get("RequestHistoryMemoryMaxEntries", 0),
+            log_minimum_severity=data.get("LogMinimumSeverity", ""),
+            mode=_parse_mode(data.get("Mode")),
+            memory=MemorySettings.from_wire(data.get("Memory") or {}),
+            structured_values=StructuredValueSettings.from_wire(data.get("StructuredValues") or {}),
+            resp_data_types=RespDataTypeSettings.from_wire(data.get("RespDataTypes") or {}),
+            applied_live=list(data.get("AppliedLive") or []),
+            restart_required=list(data.get("RestartRequired") or []),
+            warnings=list(data.get("Warnings") or []),
+        )
+
+
+_SETTINGS_UPDATE_FIELDS = {
+    "log_minimum_severity": "LogMinimumSeverity",
+    "verify_checksum_on_read": "VerifyChecksumOnRead",
+    "delete_coordination_mode": "DeleteCoordinationMode",
+    "request_history_enabled": "RequestHistoryEnabled",
+    "request_history_retention_days": "RequestHistoryRetentionDays",
+    "request_history_max_request_body_bytes": "RequestHistoryMaxRequestBodyBytes",
+    "request_history_max_response_body_bytes": "RequestHistoryMaxResponseBodyBytes",
+    "request_history_memory_max_entries": "RequestHistoryMemoryMaxEntries",
+    "mode": "Mode",
+    "memory_max_memory_bytes": "MemoryMaxMemoryBytes",
+    "memory_eviction_policy": "MemoryEvictionPolicy",
+    "memory_eviction_sample_size": "MemoryEvictionSampleSize",
+    "memory_active_expiry_interval_ms": "MemoryActiveExpiryIntervalMs",
+    "memory_active_expiry_sample_size": "MemoryActiveExpirySampleSize",
+    "memory_max_object_bytes": "MemoryMaxObjectBytes",
+    "memory_lock_stripes": "MemoryLockStripes",
+    "structured_snapshot_delay_seconds": "StructuredSnapshotDelaySeconds",
+    "max_structured_write_bytes": "MaxStructuredWriteBytes",
+    "max_render_members": "MaxRenderMembers",
+    "max_json_document_bytes": "MaxJsonDocumentBytes",
+    "vector_exact_scan_threshold": "VectorExactScanThreshold",
+    "resp_notify_keyspace_events": "RespNotifyKeyspaceEvents",
+    "resp_max_transaction_commands": "RespMaxTransactionCommands",
+    "resp_max_subscriptions_per_connection": "RespMaxSubscriptionsPerConnection",
+    "resp_pub_sub_output_buffer_bytes": "RespPubSubOutputBufferBytes",
+    "resp_stream_node_max_entries": "RespStreamNodeMaxEntries",
+}
+
+
+@dataclass
+class SettingsUpdateRequest:
+    """A partial settings update for ``PUT /v1.0/admin/settings``.
+
+    Only the fields that are set (not None) are sent. Out-of-range values are refused with a 400
+    naming the field.
+    """
+
+    log_minimum_severity: Optional[str] = None
+    verify_checksum_on_read: Optional[bool] = None
+    delete_coordination_mode: Optional[str] = None
+    request_history_enabled: Optional[bool] = None
+    request_history_retention_days: Optional[int] = None
+    request_history_max_request_body_bytes: Optional[int] = None
+    request_history_max_response_body_bytes: Optional[int] = None
+    request_history_memory_max_entries: Optional[int] = None
+    mode: Optional[Union[ServerMode, str]] = None
+    memory_max_memory_bytes: Optional[int] = None
+    memory_eviction_policy: Optional[str] = None
+    memory_eviction_sample_size: Optional[int] = None
+    memory_active_expiry_interval_ms: Optional[int] = None
+    memory_active_expiry_sample_size: Optional[int] = None
+    memory_max_object_bytes: Optional[int] = None
+    memory_lock_stripes: Optional[int] = None
+    structured_snapshot_delay_seconds: Optional[int] = None
+    max_structured_write_bytes: Optional[int] = None
+    max_render_members: Optional[int] = None
+    max_json_document_bytes: Optional[int] = None
+    vector_exact_scan_threshold: Optional[int] = None
+    resp_notify_keyspace_events: Optional[str] = None
+    resp_max_transaction_commands: Optional[int] = None
+    resp_max_subscriptions_per_connection: Optional[int] = None
+    resp_pub_sub_output_buffer_bytes: Optional[int] = None
+    resp_stream_node_max_entries: Optional[int] = None
+
+    def to_wire(self) -> Dict[str, Any]:
+        """Serialize the set fields to the server's JSON representation."""
+        body: Dict[str, Any] = {}
+        for name, wire in _SETTINGS_UPDATE_FIELDS.items():
+            value = getattr(self, name)
+            if value is None:
+                continue
+            body[wire] = value.value if isinstance(value, Enum) else value
+        return body
+
+
+@dataclass
+class MemoryUpdateRequest:
+    """A live change to a Memory-mode node's limit, eviction policy, or sampling.
+
+    Sent by ``update_memory`` (``PUT /v1.0/admin/memory`` or the WebSocket ``MemoryUpdate``
+    operation). Only the fields that are set are sent. A Durable node refuses it with
+    :class:`~pepperx.NotSupportedInModeError`.
+    """
+
+    max_memory_bytes: Optional[int] = None
+    eviction_policy: Optional[str] = None
+    eviction_sample_size: Optional[int] = None
+    active_expiry_interval_ms: Optional[int] = None
+    active_expiry_sample_size: Optional[int] = None
+
+    def to_wire(self) -> Dict[str, Any]:
+        """Serialize the set fields to the server's JSON representation."""
+        body: Dict[str, Any] = {}
+        if self.max_memory_bytes is not None:
+            body["MaxMemoryBytes"] = self.max_memory_bytes
+        if self.eviction_policy is not None:
+            body["EvictionPolicy"] = self.eviction_policy
+        if self.eviction_sample_size is not None:
+            body["EvictionSampleSize"] = self.eviction_sample_size
+        if self.active_expiry_interval_ms is not None:
+            body["ActiveExpiryIntervalMs"] = self.active_expiry_interval_ms
+        if self.active_expiry_sample_size is not None:
+            body["ActiveExpirySampleSize"] = self.active_expiry_sample_size
+        return body

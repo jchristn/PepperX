@@ -301,6 +301,48 @@ export interface Statistics {
   memory: MemoryStatistics | null;
   /** Backup and extent-reference statistics. */
   backups: BackupStatistics | null;
+  /** Keys by value type name across the node, for example `Hash`. */
+  keysByType: Record<string, number>;
+  /** Structured-value snapshot counters; `applicable` is false in Memory mode. Null before v0.2.0. */
+  snapshots: SnapshotStatistics | null;
+}
+
+/** Structured-value snapshot counters. Durable mode only; a Memory node reports `applicable` false. */
+export interface SnapshotStatistics {
+  /** False in Memory mode, where no snapshots are written. */
+  applicable: boolean;
+  /** Seconds a changed structured value waits before its snapshot is written. */
+  delaySeconds: number;
+  /** Structured values changed since their last snapshot. */
+  dirty: number;
+  /** Age in seconds of the oldest unsnapshotted change. */
+  lagSeconds: number;
+  /** Largest lag observed since start, in seconds. */
+  maxLagSeconds: number;
+  /** Structured values whose snapshot is older than their current version. */
+  stale: number;
+  /** Snapshots written since start. */
+  written: number;
+  /** Snapshot passes skipped because nothing changed. */
+  skipped: number;
+  /** Snapshots abandoned because a newer version arrived while writing. */
+  superseded: number;
+  /** Snapshot writes that failed. */
+  failed: number;
+}
+
+/** Memory used by one container on a Memory-mode node. */
+export interface MemoryContainerUsage {
+  /** Container name. */
+  name: string;
+  /** RESP database index mapped to the container, or null. */
+  respDatabaseIndex: number | null;
+  /** Keys in the container. */
+  keys: number;
+  /** Bytes the container's keys account for. */
+  accountedBytes: number;
+  /** Keys by value type name. */
+  keysByType: Record<string, number>;
 }
 
 /** Health details. */
@@ -338,6 +380,28 @@ export interface MemoryStatistics {
   bytesByType: Record<string, number>;
   /** Eviction policy, for example `noeviction` or `allkeys-lru`. */
   evictionPolicy: string;
+  /** Keys sampled per eviction decision. */
+  evictionSampleSize: number;
+  /** Largest single value in bytes. */
+  maxObjectBytes: number;
+  /** Milliseconds between active expiry passes. */
+  activeExpiryIntervalMs: number;
+  /** Keys sampled per active expiry pass. */
+  activeExpirySampleSize: number;
+  /** Lock stripes. */
+  lockStripes: number;
+  /** Keys per value type. */
+  keysByType: Record<string, number>;
+  /** Memory used per container (on the memory route; empty inside statistics). */
+  containers: MemoryContainerUsage[];
+  /** Entries in the request history ring. */
+  requestHistoryEntries: number;
+  /** Capacity of the request history ring. */
+  requestHistoryCapacity: number;
+  /** Eviction passes run since start. */
+  evictionPasses: number;
+  /** Active expiry passes run since start. */
+  activeExpiryPasses: number;
   /** Keys held. */
   keys: number;
   /** Keys with an expiry. */
@@ -615,4 +679,171 @@ export interface OverflowNotification {
   subscriptionId: string;
   /** Number of events dropped. */
   droppedEvents: number;
+}
+
+/**
+ * A live change to a Memory-mode node's limit, eviction policy, or sampling (`PUT /v1.0/admin/memory`
+ * or the WebSocket `MemoryUpdate` operation). Only the fields that are set are sent. A Durable node
+ * refuses it with `NotSupportedInMode`.
+ */
+export interface MemoryUpdateRequest {
+  /** Memory limit in bytes: 0 (75% of available memory) or 16 MiB to 1 TiB. */
+  maxMemoryBytes?: number;
+  /** Eviction policy, for example `allkeys-lru`. */
+  evictionPolicy?: string;
+  /** Keys sampled per eviction decision, 1 to 64. */
+  evictionSampleSize?: number;
+  /** Milliseconds between active expiry passes, 10 to 10000. */
+  activeExpiryIntervalMs?: number;
+  /** Keys sampled per active expiry pass, 1 to 1000. */
+  activeExpirySampleSize?: number;
+}
+
+/** One protocol listener in the settings response. */
+export interface ProtocolSettings {
+  /** `REST`, `S3`, `RESP`, `WebSockets`, or `MCP`. */
+  name: string;
+  /** Whether the listener is enabled. */
+  enabled: boolean;
+  /** Hostname the listener binds to. */
+  hostname: string;
+  /** Port the listener binds to. */
+  port: number;
+  /** URL scheme, for example `http` or `redis`. */
+  scheme: string;
+}
+
+/** The `Memory` block of the settings response. */
+export interface MemorySettings {
+  /** Memory limit in bytes; 0 means 75% of available memory. */
+  maxMemoryBytes: number;
+  /** Eviction policy. */
+  evictionPolicy: string;
+  /** Keys sampled per eviction decision. */
+  evictionSampleSize: number;
+  /** Largest single value in bytes. */
+  maxObjectBytes: number;
+  /** Milliseconds between active expiry passes. */
+  activeExpiryIntervalMs: number;
+  /** Keys sampled per active expiry pass. */
+  activeExpirySampleSize: number;
+  /** Lock stripes (next start). */
+  lockStripes: number;
+}
+
+/** The `StructuredValues` block of the settings response. */
+export interface StructuredValueSettings {
+  /** Seconds a changed structured value waits before its Durable snapshot is written. */
+  structuredSnapshotDelaySeconds: number;
+  /** Largest envelope write in bytes. */
+  maxStructuredWriteBytes: number;
+  /** Most members rendered in one envelope read. */
+  maxRenderMembers: number;
+  /** Largest JSON document in bytes. */
+  maxJsonDocumentBytes: number;
+  /** Vector sets at or below this size are searched exactly. */
+  vectorExactScanThreshold: number;
+}
+
+/** The `RespDataTypes` block of the settings response. */
+export interface RespDataTypeSettings {
+  /** Keyspace notification flags, as in Redis `notify-keyspace-events`; empty means off. */
+  notifyKeyspaceEvents: string;
+  /** Most commands queued in one MULTI transaction. */
+  maxTransactionCommands: number;
+  /** Most pub/sub subscriptions per connection. */
+  maxSubscriptionsPerConnection: number;
+  /** Pub/sub output buffer per connection in bytes. */
+  pubSubOutputBufferBytes: number;
+  /** Entries per stream node; 0 means no limit. */
+  streamNodeMaxEntries: number;
+}
+
+/**
+ * Node settings from `GET` and `PUT /v1.0/admin/settings`. `mode` is the mode in the settings file,
+ * which applies at the next start. After an update, `appliedLive` names the settings that took effect
+ * at once (by settings-file path, for example `Storage.Memory.EvictionPolicy`), `restartRequired` the
+ * ones that wait for the next start, and `warnings` carries only mode-switch data-loss notices.
+ */
+export interface ServerSettings {
+  /** Protocol listeners. */
+  protocols: ProtocolSettings[];
+  /** Storage driver, `Disk` or `Memory`. */
+  storageDriver: string;
+  /** Extent directory for the disk driver, or null. */
+  storageDirectory: string | null;
+  /** Whether reads verify extent checksums. */
+  verifyChecksumOnRead: boolean;
+  /** Metadata database type, `Postgresql` or `Memory`. */
+  databaseType: string;
+  /** Database hostname. */
+  databaseHostname: string;
+  /** Database port. */
+  databasePort: number;
+  /** Database name. */
+  databaseName: string;
+  /** This node's identifier. */
+  nodeId: string;
+  /** `Cluster` or `Local`. */
+  deleteCoordinationMode: string;
+  /** Whether request history is recorded. */
+  requestHistoryEnabled: boolean;
+  /** Days request history is kept. */
+  requestHistoryRetentionDays: number;
+  /** Most request-body bytes captured per entry. */
+  requestHistoryMaxRequestBodyBytes: number;
+  /** Most response-body bytes captured per entry. */
+  requestHistoryMaxResponseBodyBytes: number;
+  /** Request history ring size in Memory mode. */
+  requestHistoryMemoryMaxEntries: number;
+  /** Minimum log severity. */
+  logMinimumSeverity: string;
+  /** Mode in the settings file (applies at the next start). */
+  mode: ServerMode;
+  /** Memory-mode storage settings. */
+  memory: MemorySettings;
+  /** Structured-value limits and timing. */
+  structuredValues: StructuredValueSettings;
+  /** RESP settings that concern data types. */
+  respDataTypes: RespDataTypeSettings;
+  /** After an update, settings that took effect at once. Empty on a read. */
+  appliedLive: string[];
+  /** After an update, settings that apply at the next start. Empty on a read. */
+  restartRequired: string[];
+  /** Mode-switch data-loss notices. */
+  warnings: string[];
+}
+
+/**
+ * A partial settings update for `PUT /v1.0/admin/settings`. Only the fields that are set are sent;
+ * out-of-range values are refused with 400 naming the field.
+ */
+export interface SettingsUpdateRequest {
+  logMinimumSeverity?: string;
+  verifyChecksumOnRead?: boolean;
+  deleteCoordinationMode?: 'Cluster' | 'Local';
+  requestHistoryEnabled?: boolean;
+  requestHistoryRetentionDays?: number;
+  requestHistoryMaxRequestBodyBytes?: number;
+  requestHistoryMaxResponseBodyBytes?: number;
+  requestHistoryMemoryMaxEntries?: number;
+  /** Mode for the next start; a switch carries a data-loss warning. */
+  mode?: ServerMode;
+  memoryMaxMemoryBytes?: number;
+  memoryEvictionPolicy?: string;
+  memoryEvictionSampleSize?: number;
+  memoryActiveExpiryIntervalMs?: number;
+  memoryActiveExpirySampleSize?: number;
+  memoryMaxObjectBytes?: number;
+  memoryLockStripes?: number;
+  structuredSnapshotDelaySeconds?: number;
+  maxStructuredWriteBytes?: number;
+  maxRenderMembers?: number;
+  maxJsonDocumentBytes?: number;
+  vectorExactScanThreshold?: number;
+  respNotifyKeyspaceEvents?: string;
+  respMaxTransactionCommands?: number;
+  respMaxSubscriptionsPerConnection?: number;
+  respPubSubOutputBufferBytes?: number;
+  respStreamNodeMaxEntries?: number;
 }

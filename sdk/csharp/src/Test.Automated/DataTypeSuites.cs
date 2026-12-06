@@ -23,9 +23,6 @@ namespace PepperX.Sdk.Test.Automated
         #region Private-Members
 
         private static ServerModeEnum? _Mode;
-        private static bool? _MemoryRoutes;
-        private static bool? _WsMemoryOperation;
-        private static bool? _QueryEngine;
 
         #endregion
 
@@ -208,6 +205,33 @@ namespace PepperX.Sdk.Test.Automated
                     SdkSuites.AssertEqual(10L, top.Keys[0].Bytes, "top key bytes");
                     SdkSuites.AssertEqual(ValueTypeEnum.Hash, top.Keys[0].ValueType, "top key type");
                     SdkSuites.AssertEqual(1, TopKeysResponse.Parse(Parse("[{\"Key\":\"k\",\"Bytes\":1}]")).Keys.Count, "bare array");
+                    return Task.CompletedTask;
+                }),
+
+                Unit("SettingsModels", "Settings blocks, AppliedLive, RestartRequired, snapshots, and memory usage deserialize; updates send only set fields", () =>
+                {
+                    JsonSerializerOptions options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
+                    options.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());
+
+                    ServerSettings settings = JsonSerializer.Deserialize<ServerSettings>("{\"Protocols\":[{\"Name\":\"REST\",\"Enabled\":true,\"Hostname\":\"*\",\"Port\":8000,\"Scheme\":\"http\"}],\"Mode\":\"Memory\",\"Memory\":{\"EvictionPolicy\":\"allkeys-lru\",\"LockStripes\":1024},\"StructuredValues\":{\"MaxRenderMembers\":500},\"RespDataTypes\":{\"NotifyKeyspaceEvents\":\"KEA\"},\"AppliedLive\":[\"Storage.Memory.EvictionPolicy\"],\"RestartRequired\":[\"Storage.Memory.LockStripes\"],\"Warnings\":[]}", options)!;
+                    SdkSuites.AssertEqual(ServerModeEnum.Memory, settings.Mode, "mode");
+                    SdkSuites.AssertEqual(8000, settings.Protocols[0].Port, "protocol port");
+                    SdkSuites.AssertEqual("allkeys-lru", settings.Memory.EvictionPolicy, "memory block");
+                    SdkSuites.AssertEqual(500, settings.StructuredValues.MaxRenderMembers, "structured block");
+                    SdkSuites.AssertEqual("KEA", settings.RespDataTypes.NotifyKeyspaceEvents, "resp block");
+                    SdkSuites.AssertEqual("Storage.Memory.EvictionPolicy", settings.AppliedLive[0], "applied live");
+                    SdkSuites.AssertEqual("Storage.Memory.LockStripes", settings.RestartRequired[0], "restart required");
+
+                    string update = JsonSerializer.Serialize(new SettingsUpdateRequest { Mode = ServerModeEnum.Durable, RespStreamNodeMaxEntries = 0 }, options);
+                    SdkSuites.AssertEqual("{\"Mode\":\"Durable\",\"RespStreamNodeMaxEntries\":0}", update, "only set fields");
+                    SdkSuites.AssertEqual("{}", JsonSerializer.Serialize(new MemoryUpdateRequest(), options), "empty memory update");
+
+                    StatisticsResponse stats = JsonSerializer.Deserialize<StatisticsResponse>("{\"KeysByType\":{\"Hash\":2},\"Snapshots\":{\"Applicable\":false,\"LagSeconds\":0.5}}", options)!;
+                    SdkSuites.AssertEqual(2L, stats.KeysByType["Hash"], "keys by type");
+                    SdkSuites.Assert(!stats.Snapshots!.Applicable && stats.Snapshots.LagSeconds == 0.5, "snapshots");
+                    MemoryStatistics memory = JsonSerializer.Deserialize<MemoryStatistics>("{\"Containers\":[{\"Name\":\"c\",\"Keys\":3,\"AccountedBytes\":9,\"KeysByType\":{\"Hash\":3}}],\"LockStripes\":64}", options)!;
+                    SdkSuites.AssertEqual(9L, memory.Containers[0].AccountedBytes, "container usage");
+                    SdkSuites.AssertEqual(64, memory.LockStripes, "lock stripes");
                     return Task.CompletedTask;
                 }),
 
@@ -610,7 +634,7 @@ namespace PepperX.Sdk.Test.Automated
                     }
                 }),
 
-                MemoryRouteCase(S, "MemoryStatistics", "Memory statistics and top keys in Memory mode; Applicable false in Durable mode", async ct =>
+                SdkSuites.Case(S, "MemoryStatistics", "Memory statistics and top keys in Memory mode; Applicable false in Durable mode", async ct =>
                 {
                     using (PepperXRestClient client = Rest())
                     {
@@ -619,8 +643,11 @@ namespace PepperX.Sdk.Test.Automated
                             MemoryStatistics none = await client.MemoryStatisticsAsync(ct);
                             SdkSuites.Assert(!none.Applicable, "memory stats not applicable");
                             SdkSuites.AssertEqual("Durable", none.Mode, "memory stats mode");
-                            TopKeysResponse noKeys = await client.TopKeysAsync(10, null, ct);
+                            TopKeysResponse noKeys = await client.TopKeysAsync(10, null, null, ct);
                             SdkSuites.Assert(!noKeys.Applicable && noKeys.Keys.Count == 0, "top keys not applicable");
+                            await ExpectAsync<NotSupportedInModeException>(() => client.UpdateMemoryAsync(new MemoryUpdateRequest { EvictionSampleSize = 5 }, ct), "memory update in Durable mode");
+                            StatisticsResponse durableStats = await client.StatisticsAsync(ct);
+                            SdkSuites.Assert(durableStats.Snapshots != null && durableStats.Snapshots.Applicable, "snapshots applicable in Durable mode");
                             return;
                         }
 
@@ -631,9 +658,16 @@ namespace PepperX.Sdk.Test.Automated
                             MemoryStatistics memory = await client.MemoryStatisticsAsync(ct);
                             SdkSuites.Assert(memory.Applicable, "memory stats applicable");
                             SdkSuites.Assert(memory.MaxMemoryBytes > 0 && memory.UsedBytes > 0, "memory reported");
-                            TopKeysResponse top = await client.TopKeysAsync(5, c, ct);
+                            TopKeysResponse top = await client.TopKeysAsync(5, c, null, ct);
                             SdkSuites.Assert(top.Applicable, "top keys applicable");
                             SdkSuites.Assert(top.Keys.Exists(k => k.Key == "big" && k.Bytes >= 4096), "largest key listed with its bytes");
+                            SdkSuites.Assert(top.Keys.Exists(k => k.Key == "big" && k.ContainerName == c && k.ValueType == ValueTypeEnum.Hash && k.MemberCount == 1), "entry fields");
+                            SdkSuites.AssertEqual(0, (await client.TopKeysAsync(5, c, ValueTypeEnum.List, ct)).Keys.Count, "value type filter");
+                            SdkSuites.Assert(memory.KeysByType.ContainsKey("Hash") && memory.LockStripes > 0 && memory.EvictionSampleSize > 0, "new memory fields");
+                            SdkSuites.Assert(memory.Containers.Exists(u => u.Name == c && u.Keys == 1 && u.AccountedBytes > 0), "per-container usage");
+                            StatisticsResponse stats = await client.StatisticsAsync(ct);
+                            SdkSuites.Assert(stats.KeysByType.ContainsKey("Hash"), "stats keys by type");
+                            SdkSuites.Assert(stats.Snapshots != null && !stats.Snapshots.Applicable, "snapshots not applicable in Memory mode");
                         }
                         finally
                         {
@@ -642,7 +676,65 @@ namespace PepperX.Sdk.Test.Automated
                     }
                 }),
 
-                QueryEngineCase(S, "SearchWrappers", "Search index wrappers (FT.CREATE, FT.SEARCH, FT.AGGREGATE, FT._LIST, FT.INFO)", async ct =>
+                SdkSuites.Case(S, "MemoryUpdate", "A live memory policy change in Memory mode, restored afterwards", async ct =>
+                {
+                    if (Mode() != ServerModeEnum.Memory) return;
+                    using (PepperXRestClient client = Rest())
+                    {
+                        MemoryStatistics before = await client.MemoryStatisticsAsync(ct);
+                        try
+                        {
+                            MemoryStatistics after = await client.UpdateMemoryAsync(new MemoryUpdateRequest { EvictionPolicy = "allkeys-lru", EvictionSampleSize = 7 }, ct);
+                            SdkSuites.AssertEqual("allkeys-lru", after.EvictionPolicy, "policy applied live");
+                            SdkSuites.AssertEqual(7, after.EvictionSampleSize, "sample size applied live");
+                            await ExpectAsync<PepperXException>(() => client.UpdateMemoryAsync(new MemoryUpdateRequest { EvictionSampleSize = 1000 }, ct), "out of range");
+                        }
+                        finally
+                        {
+                            await client.UpdateMemoryAsync(new MemoryUpdateRequest { EvictionPolicy = before.EvictionPolicy, EvictionSampleSize = before.EvictionSampleSize }, ct);
+                        }
+                    }
+                }),
+
+                SdkSuites.Case(S, "Settings", "Settings blocks, AppliedLive, RestartRequired, and the mode-switch warning", async ct =>
+                {
+                    using (PepperXRestClient client = Rest())
+                    {
+                        ServerSettings settings = await client.ReadSettingsAsync(ct);
+                        SdkSuites.AssertEqual(Mode(), settings.Mode, "mode");
+                        SdkSuites.Assert(settings.Protocols.Exists(p => p.Name == "REST" && p.Port > 0), "protocols");
+                        SdkSuites.Assert(settings.Memory.LockStripes > 0 && !String.IsNullOrEmpty(settings.Memory.EvictionPolicy), "Memory block");
+                        SdkSuites.Assert(settings.StructuredValues.MaxRenderMembers > 0 && settings.StructuredValues.MaxStructuredWriteBytes > 0, "StructuredValues block");
+                        SdkSuites.Assert(settings.RespDataTypes.MaxTransactionCommands > 0, "RespDataTypes block");
+                        SdkSuites.AssertEqual(0, settings.AppliedLive.Count + settings.RestartRequired.Count + settings.Warnings.Count, "a read lists no changes");
+
+                        int render = settings.StructuredValues.MaxRenderMembers;
+                        int stripes = settings.Memory.LockStripes;
+                        try
+                        {
+                            ServerSettings updated = await client.UpdateSettingsAsync(new SettingsUpdateRequest { MaxRenderMembers = render, MemoryLockStripes = stripes }, ct);
+                            SdkSuites.Assert(updated.AppliedLive.Contains("Storage.MaxRenderMembers"), "applied live: " + String.Join(",", updated.AppliedLive));
+                            SdkSuites.Assert(updated.RestartRequired.Contains("Storage.Memory.LockStripes"), "restart required: " + String.Join(",", updated.RestartRequired));
+                            SdkSuites.AssertEqual(0, updated.Warnings.Count, "no warning without a mode switch");
+
+                            ServerModeEnum other = Mode() == ServerModeEnum.Memory ? ServerModeEnum.Durable : ServerModeEnum.Memory;
+                            ServerSettings switched = await client.UpdateSettingsAsync(new SettingsUpdateRequest { Mode = other }, ct);
+                            SdkSuites.AssertEqual(other, switched.Mode, "next-start mode");
+                            SdkSuites.Assert(switched.RestartRequired.Contains("Mode"), "mode waits for a restart");
+                            SdkSuites.AssertEqual(1, switched.Warnings.Count, "data-loss warning");
+                        }
+                        finally
+                        {
+                            ServerSettings back = await client.UpdateSettingsAsync(new SettingsUpdateRequest { Mode = Mode() }, ct);
+                            SdkSuites.AssertEqual(Mode(), back.Mode, "mode restored");
+                            SdkSuites.AssertEqual(0, back.Warnings.Count, "no warning when the file returns to the running mode");
+                        }
+
+                        await ExpectAsync<PepperXException>(() => client.UpdateSettingsAsync(new SettingsUpdateRequest { MemoryEvictionPolicy = "sometimes" }, ct), "bad policy refused");
+                    }
+                }),
+
+                SdkSuites.Case(S, "SearchWrappers", "Search index wrappers (FT.CREATE, FT.SEARCH, FT.AGGREGATE, FT._LIST, FT.INFO)", async ct =>
                 {
                     await WithContainerAsync(async (client, c) =>
                     {
@@ -774,7 +866,7 @@ namespace PepperX.Sdk.Test.Automated
                     }, ct);
                 }),
 
-                WsMemoryCase(S, "MemoryOperation", "The Memory operation in Memory mode; Applicable false in Durable mode", async ct =>
+                SdkSuites.Case(S, "MemoryOperation", "The Memory operation in Memory mode; Applicable false in Durable mode", async ct =>
                 {
                     await using (PepperXWebsocketClient ws = new PepperXWebsocketClient(SdkSuites.WebsocketUrl))
                     {
@@ -788,6 +880,34 @@ namespace PepperX.Sdk.Test.Automated
                         SdkSuites.Assert(memory.Applicable, "memory applicable");
                         SdkSuites.Assert(memory.MaxMemoryBytes > 0, "memory reported");
                     }
+                }),
+
+                SdkSuites.Case(S, "MemoryTopKeysAndUpdate", "MemoryTopKeys and MemoryUpdate over WebSockets in both modes", async ct =>
+                {
+                    await WithWebsocketAsync(async (ws, c) =>
+                    {
+                        await ws.HashSetAsync(c, "big", new Dictionary<string, string> { { "a", new string('x', 2048) } }, ct);
+                        TopKeysResponse top = await ws.TopKeysAsync(5, c, ValueTypeEnum.Hash, ct);
+                        if (Mode() == ServerModeEnum.Durable)
+                        {
+                            SdkSuites.Assert(!top.Applicable && top.Keys.Count == 0, "top keys not applicable");
+                            await ExpectAsync<NotSupportedInModeException>(() => ws.UpdateMemoryAsync(new MemoryUpdateRequest { EvictionSampleSize = 5 }, ct), "memory update refused");
+                            return;
+                        }
+
+                        SdkSuites.Assert(top.Applicable && top.Keys.Exists(k => k.Key == "big" && k.Bytes >= 2048), "top keys");
+                        SdkSuites.AssertEqual(0, (await ws.TopKeysAsync(5, c, ValueTypeEnum.Stream, ct)).Keys.Count, "value type filter");
+                        MemoryStatistics before = await ws.MemoryStatisticsAsync(ct);
+                        try
+                        {
+                            MemoryStatistics after = await ws.UpdateMemoryAsync(new MemoryUpdateRequest { ActiveExpirySampleSize = 25 }, ct);
+                            SdkSuites.AssertEqual(25, after.ActiveExpirySampleSize, "applied live");
+                        }
+                        finally
+                        {
+                            await ws.UpdateMemoryAsync(new MemoryUpdateRequest { ActiveExpirySampleSize = before.ActiveExpirySampleSize }, ct);
+                        }
+                    }, ct);
                 })
             });
         }
@@ -897,36 +1017,6 @@ namespace PepperX.Sdk.Test.Automated
             return new TestCaseDescriptor("SdkUnit", caseId, displayName, _ => body());
         }
 
-        private static TestCaseDescriptor MemoryRouteCase(string suiteId, string caseId, string displayName, Func<CancellationToken, Task> body)
-        {
-            if (SdkSuites.IsAvailable() && !MemoryRoutesAvailable())
-            {
-                return new TestCaseDescriptor(suiteId, caseId, displayName, _ => Task.CompletedTask, skip: true,
-                    skipReason: "GET /v1.0/admin/memory is not on this node yet (V020_PLAN.md M13-03)");
-            }
-            return SdkSuites.Case(suiteId, caseId, displayName, body);
-        }
-
-        private static TestCaseDescriptor WsMemoryCase(string suiteId, string caseId, string displayName, Func<CancellationToken, Task> body)
-        {
-            if (SdkSuites.IsAvailable() && !WsMemoryOperationAvailable())
-            {
-                return new TestCaseDescriptor(suiteId, caseId, displayName, _ => Task.CompletedTask, skip: true,
-                    skipReason: "The WebSocket Memory operation is not on this node yet (V020_PLAN.md M14-02)");
-            }
-            return SdkSuites.Case(suiteId, caseId, displayName, body);
-        }
-
-        private static TestCaseDescriptor QueryEngineCase(string suiteId, string caseId, string displayName, Func<CancellationToken, Task> body)
-        {
-            if (SdkSuites.IsAvailable() && !QueryEngineAvailable())
-            {
-                return new TestCaseDescriptor(suiteId, caseId, displayName, _ => Task.CompletedTask, skip: true,
-                    skipReason: "FT.* is not on the command interface of this node yet (V020_PLAN.md M11E)");
-            }
-            return SdkSuites.Case(suiteId, caseId, displayName, body);
-        }
-
         private static ServerModeEnum Mode()
         {
             if (_Mode.HasValue) return _Mode.Value;
@@ -935,77 +1025,6 @@ namespace PepperX.Sdk.Test.Automated
                 _Mode = client.ServerModeAsync(CancellationToken.None).GetAwaiter().GetResult();
             }
             return _Mode.Value;
-        }
-
-        private static bool MemoryRoutesAvailable()
-        {
-            if (_MemoryRoutes.HasValue) return _MemoryRoutes.Value;
-            try
-            {
-                using (HttpClient http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) })
-                using (HttpResponseMessage response = http.GetAsync(SdkSuites.RestUrl.TrimEnd('/') + "/v1.0/admin/memory").GetAwaiter().GetResult())
-                {
-                    string body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-                    _MemoryRoutes = !body.Contains("No matching route", StringComparison.Ordinal);
-                }
-            }
-            catch (Exception)
-            {
-                _MemoryRoutes = false;
-            }
-            return _MemoryRoutes.Value;
-        }
-
-        private static bool WsMemoryOperationAvailable()
-        {
-            if (_WsMemoryOperation.HasValue) return _WsMemoryOperation.Value;
-            try
-            {
-                PepperXWebsocketClient ws = new PepperXWebsocketClient(SdkSuites.WebsocketUrl) { Timeout = TimeSpan.FromSeconds(3) };
-                try
-                {
-                    ws.ConnectAsync(CancellationToken.None).GetAwaiter().GetResult();
-                    ws.MemoryStatisticsAsync(CancellationToken.None).GetAwaiter().GetResult();
-                    _WsMemoryOperation = true;
-                }
-                catch (PepperXException ex)
-                {
-                    // A typed answer (NotSupportedInMode in Durable mode) means the operation exists; a timeout or an
-                    // unsupported-operation reply means it does not yet.
-                    _WsMemoryOperation = ex.StatusCode != 504 && !ex.Message.Contains("Unsupported operation", StringComparison.OrdinalIgnoreCase);
-                }
-                finally
-                {
-                    ws.DisposeAsync().AsTask().GetAwaiter().GetResult();
-                }
-            }
-            catch (Exception)
-            {
-                _WsMemoryOperation = false;
-            }
-            return _WsMemoryOperation.Value;
-        }
-
-        private static bool QueryEngineAvailable()
-        {
-            if (_QueryEngine.HasValue) return _QueryEngine.Value;
-            try
-            {
-                using (PepperXRestClient client = Rest())
-                {
-                    client.ExecuteCommandAsync(SdkSuites.NewContainerName(), new CommandRequest(null, "FT._LIST"), CancellationToken.None).GetAwaiter().GetResult();
-                    _QueryEngine = true;
-                }
-            }
-            catch (CommandErrorException ex)
-            {
-                _QueryEngine = !ex.Message.Contains("unknown command", StringComparison.OrdinalIgnoreCase);
-            }
-            catch (Exception)
-            {
-                _QueryEngine = false;
-            }
-            return _QueryEngine.Value;
         }
 
         private static PepperXRestClient Rest()

@@ -9,13 +9,18 @@ import type {
   Container,
   EnumerationQuery,
   EnumerationResult,
+  MemoryContainerUsage,
   MemoryStatistics,
+  MemoryUpdateRequest,
   Node,
   ObjectEvent,
   ObjectExpiryResult,
   ObjectMetadata,
   ObjectWriteResult,
   ServerMode,
+  ServerSettings,
+  SettingsUpdateRequest,
+  SnapshotStatistics,
   Statistics,
   TopKeyEntry,
   TopKeysResponse,
@@ -149,6 +154,25 @@ export function toMemoryStatistics(m: Record<string, any>): MemoryStatistics {
     usedMemoryRssBytes: m.UsedMemoryRssBytes ?? 0,
     bytesByType: m.BytesByType ?? {},
     evictionPolicy: m.EvictionPolicy ?? '',
+    evictionSampleSize: m.EvictionSampleSize ?? 0,
+    maxObjectBytes: m.MaxObjectBytes ?? 0,
+    activeExpiryIntervalMs: m.ActiveExpiryIntervalMs ?? 0,
+    activeExpirySampleSize: m.ActiveExpirySampleSize ?? 0,
+    lockStripes: m.LockStripes ?? 0,
+    keysByType: m.KeysByType ?? {},
+    containers: (m.Containers ?? []).map(
+      (c: Record<string, any>): MemoryContainerUsage => ({
+        name: c.Name ?? '',
+        respDatabaseIndex: c.RespDatabaseIndex ?? null,
+        keys: c.Keys ?? 0,
+        accountedBytes: c.AccountedBytes ?? 0,
+        keysByType: c.KeysByType ?? {},
+      }),
+    ),
+    requestHistoryEntries: m.RequestHistoryEntries ?? 0,
+    requestHistoryCapacity: m.RequestHistoryCapacity ?? 0,
+    evictionPasses: m.EvictionPasses ?? 0,
+    activeExpiryPasses: m.ActiveExpiryPasses ?? 0,
     keys: m.Keys ?? 0,
     expiringKeys: m.ExpiringKeys ?? 0,
     evictedKeys: m.EvictedKeys ?? 0,
@@ -197,7 +221,134 @@ export function toStatistics(data: Record<string, any>): Statistics {
     mode: (data.Mode ?? 'Durable') as ServerMode,
     memory: data.Memory ? toMemoryStatistics(data.Memory) : null,
     backups: data.Backups ? toBackupStatistics(data.Backups) : null,
+    keysByType: data.KeysByType ?? {},
+    snapshots: data.Snapshots ? toSnapshotStatistics(data.Snapshots) : null,
   };
+}
+
+/** Map snapshot statistics. */
+export function toSnapshotStatistics(s: Record<string, any>): SnapshotStatistics {
+  return {
+    applicable: s.Applicable ?? true,
+    delaySeconds: s.DelaySeconds ?? 0,
+    dirty: s.Dirty ?? 0,
+    lagSeconds: s.LagSeconds ?? 0,
+    maxLagSeconds: s.MaxLagSeconds ?? 0,
+    stale: s.Stale ?? 0,
+    written: s.Written ?? 0,
+    skipped: s.Skipped ?? 0,
+    superseded: s.Superseded ?? 0,
+    failed: s.Failed ?? 0,
+  };
+}
+
+/** Map the settings response, including the `Memory`, `StructuredValues`, and `RespDataTypes` blocks. */
+export function toServerSettings(d: Record<string, any>): ServerSettings {
+  const m = (d.Memory ?? {}) as Record<string, any>;
+  const sv = (d.StructuredValues ?? {}) as Record<string, any>;
+  const r = (d.RespDataTypes ?? {}) as Record<string, any>;
+  return {
+    protocols: (d.Protocols ?? []).map((p: Record<string, any>) => ({
+      name: p.Name ?? '',
+      enabled: p.Enabled ?? false,
+      hostname: p.Hostname ?? '',
+      port: p.Port ?? 0,
+      scheme: p.Scheme ?? '',
+    })),
+    storageDriver: d.StorageDriver ?? '',
+    storageDirectory: d.StorageDirectory ?? null,
+    verifyChecksumOnRead: d.VerifyChecksumOnRead ?? false,
+    databaseType: d.DatabaseType ?? '',
+    databaseHostname: d.DatabaseHostname ?? '',
+    databasePort: d.DatabasePort ?? 0,
+    databaseName: d.DatabaseName ?? '',
+    nodeId: d.NodeId ?? '',
+    deleteCoordinationMode: d.DeleteCoordinationMode ?? '',
+    requestHistoryEnabled: d.RequestHistoryEnabled ?? false,
+    requestHistoryRetentionDays: d.RequestHistoryRetentionDays ?? 0,
+    requestHistoryMaxRequestBodyBytes: d.RequestHistoryMaxRequestBodyBytes ?? 0,
+    requestHistoryMaxResponseBodyBytes: d.RequestHistoryMaxResponseBodyBytes ?? 0,
+    requestHistoryMemoryMaxEntries: d.RequestHistoryMemoryMaxEntries ?? 0,
+    logMinimumSeverity: d.LogMinimumSeverity ?? '',
+    mode: (d.Mode ?? 'Durable') as ServerMode,
+    memory: {
+      maxMemoryBytes: m.MaxMemoryBytes ?? 0,
+      evictionPolicy: m.EvictionPolicy ?? 'noeviction',
+      evictionSampleSize: m.EvictionSampleSize ?? 5,
+      maxObjectBytes: m.MaxObjectBytes ?? 0,
+      activeExpiryIntervalMs: m.ActiveExpiryIntervalMs ?? 100,
+      activeExpirySampleSize: m.ActiveExpirySampleSize ?? 20,
+      lockStripes: m.LockStripes ?? 4096,
+    },
+    structuredValues: {
+      structuredSnapshotDelaySeconds: sv.StructuredSnapshotDelaySeconds ?? 0,
+      maxStructuredWriteBytes: sv.MaxStructuredWriteBytes ?? 0,
+      maxRenderMembers: sv.MaxRenderMembers ?? 0,
+      maxJsonDocumentBytes: sv.MaxJsonDocumentBytes ?? 0,
+      vectorExactScanThreshold: sv.VectorExactScanThreshold ?? 0,
+    },
+    respDataTypes: {
+      notifyKeyspaceEvents: r.NotifyKeyspaceEvents ?? '',
+      maxTransactionCommands: r.MaxTransactionCommands ?? 0,
+      maxSubscriptionsPerConnection: r.MaxSubscriptionsPerConnection ?? 0,
+      pubSubOutputBufferBytes: r.PubSubOutputBufferBytes ?? 0,
+      streamNodeMaxEntries: r.StreamNodeMaxEntries ?? 0,
+    },
+    appliedLive: d.AppliedLive ?? [],
+    restartRequired: d.RestartRequired ?? [],
+    warnings: d.Warnings ?? [],
+  };
+}
+
+/** Wire names of a settings update, in camelCase to PascalCase pairs. */
+const settingsUpdateNames: Record<keyof SettingsUpdateRequest, string> = {
+  logMinimumSeverity: 'LogMinimumSeverity',
+  verifyChecksumOnRead: 'VerifyChecksumOnRead',
+  deleteCoordinationMode: 'DeleteCoordinationMode',
+  requestHistoryEnabled: 'RequestHistoryEnabled',
+  requestHistoryRetentionDays: 'RequestHistoryRetentionDays',
+  requestHistoryMaxRequestBodyBytes: 'RequestHistoryMaxRequestBodyBytes',
+  requestHistoryMaxResponseBodyBytes: 'RequestHistoryMaxResponseBodyBytes',
+  requestHistoryMemoryMaxEntries: 'RequestHistoryMemoryMaxEntries',
+  mode: 'Mode',
+  memoryMaxMemoryBytes: 'MemoryMaxMemoryBytes',
+  memoryEvictionPolicy: 'MemoryEvictionPolicy',
+  memoryEvictionSampleSize: 'MemoryEvictionSampleSize',
+  memoryActiveExpiryIntervalMs: 'MemoryActiveExpiryIntervalMs',
+  memoryActiveExpirySampleSize: 'MemoryActiveExpirySampleSize',
+  memoryMaxObjectBytes: 'MemoryMaxObjectBytes',
+  memoryLockStripes: 'MemoryLockStripes',
+  structuredSnapshotDelaySeconds: 'StructuredSnapshotDelaySeconds',
+  maxStructuredWriteBytes: 'MaxStructuredWriteBytes',
+  maxRenderMembers: 'MaxRenderMembers',
+  maxJsonDocumentBytes: 'MaxJsonDocumentBytes',
+  vectorExactScanThreshold: 'VectorExactScanThreshold',
+  respNotifyKeyspaceEvents: 'RespNotifyKeyspaceEvents',
+  respMaxTransactionCommands: 'RespMaxTransactionCommands',
+  respMaxSubscriptionsPerConnection: 'RespMaxSubscriptionsPerConnection',
+  respPubSubOutputBufferBytes: 'RespPubSubOutputBufferBytes',
+  respStreamNodeMaxEntries: 'RespStreamNodeMaxEntries',
+};
+
+/** Serialize a settings update: only the fields that are set. */
+export function settingsUpdateToWire(update: SettingsUpdateRequest): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  for (const name of Object.keys(settingsUpdateNames) as (keyof SettingsUpdateRequest)[]) {
+    const value = update[name];
+    if (value !== undefined && value !== null) body[settingsUpdateNames[name]] = value;
+  }
+  return body;
+}
+
+/** Serialize a memory update: only the fields that are set. */
+export function memoryUpdateToWire(update: MemoryUpdateRequest): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (update.maxMemoryBytes != null) body.MaxMemoryBytes = update.maxMemoryBytes;
+  if (update.evictionPolicy != null) body.EvictionPolicy = update.evictionPolicy;
+  if (update.evictionSampleSize != null) body.EvictionSampleSize = update.evictionSampleSize;
+  if (update.activeExpiryIntervalMs != null) body.ActiveExpiryIntervalMs = update.activeExpiryIntervalMs;
+  if (update.activeExpirySampleSize != null) body.ActiveExpirySampleSize = update.activeExpirySampleSize;
+  return body;
 }
 
 /**

@@ -125,7 +125,10 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   confirmations for a mode change and for restarting a Memory node.
 - **SDKs (C#, Python, JavaScript)**: models for every envelope type, typed reads with paging and typed
   writes, `ExecuteCommand` and `ExecuteTransaction` with `Watch`, per-type convenience wrappers,
-  search wrappers, backups, memory statistics and top keys, mode on health, restart with confirmation,
+  search wrappers, backups, memory statistics and top keys (filtered by value type, over REST and
+  WebSockets), live memory changes, settings reads and partial updates with the `Memory`,
+  `StructuredValues`, and `RespDataTypes` blocks and the `AppliedLive` and `RestartRequired` lists,
+  keys by type and snapshot counters in statistics, mode on health, restart with confirmation,
   typed errors for the new error codes, and a data-types walkthrough console app in each language.
 - **Postman**: a `memoryBaseUrl` variable and the folders Data types, Redis 8 types and search, Memory
   mode, and Backups, with saved responses and `pm.test` assertions on every request.
@@ -197,6 +200,9 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   WebSocket body produced a `500`.
 - The Postman request that writes an object through the JSON envelope sent `Data` instead of
   `DataBase64`.
+- Setting `Mode` back to the running mode through `PUT /v1.0/admin/settings` (after an earlier switch)
+  returned a data-loss warning that described the wrong mode; the warning is now judged against the
+  running mode and is absent when the file returns to it.
 
 ### Removed
 

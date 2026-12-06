@@ -42,8 +42,6 @@ const client = new PepperXClient(REST_URL, { timeoutMs: 30000 });
 
 let available = false;
 let mode: ServerMode = 'Durable';
-let memoryRoutes = false;
-let searchAvailable = false;
 const containers: string[] = [];
 const backups: string[] = [];
 
@@ -78,16 +76,6 @@ beforeAll(async () => {
   available = await client.health();
   if (!available) return;
   mode = await client.mode();
-  const probe = await fetch(REST_URL.replace(/\/+$/, '') + '/v1.0/admin/memory');
-  const text = await probe.text();
-  memoryRoutes = !(probe.status === 404 && text.includes('No matching route'));
-  const c = await newContainer();
-  try {
-    await client.listIndexes(c);
-    searchAvailable = true;
-  } catch (error) {
-    searchAvailable = !(error instanceof CommandError && /unknown command/i.test(error.redisMessage));
-  }
 });
 
 afterAll(async () => {
@@ -133,7 +121,6 @@ describe('server mode', () => {
 
   it('reads memory statistics and top keys, or Applicable false in Durable mode', async (ctx) => {
     need(ctx);
-    if (!memoryRoutes) ctx.skip(); // pending M13-03: /v1.0/admin/memory is not on this node
     if (mode === 'Memory') {
       const c = await newContainer();
       await client.hashSet(c, 'big', { a: 'x'.repeat(1000) });
@@ -143,12 +130,68 @@ describe('server mode', () => {
       const top = await client.topKeys(10, c);
       expect(top.applicable).toBe(true);
       expect(top.keys.some((k) => k.key === 'big' && k.bytes >= 1000)).toBe(true);
+      const big = top.keys.find((k) => k.key === 'big')!;
+      expect([big.containerName, big.valueType, big.memberCount]).toEqual([c, 'Hash', 1]);
+      expect((await client.topKeys(10, c, 'List')).keys).toEqual([]);
+      expect(memory.keysByType.Hash).toBeGreaterThan(0);
+      expect(memory.lockStripes).toBeGreaterThan(0);
+      const usage = memory.containers.find((u) => u.name === c)!;
+      expect([usage.keys, usage.accountedBytes > 0]).toEqual([1, true]);
+      const stats = await client.statistics();
+      expect(stats.keysByType.Hash).toBeGreaterThan(0);
+      expect(stats.snapshots?.applicable).toBe(false);
     } else {
       const memory = await client.memoryStatistics();
       expect([memory.applicable, memory.mode]).toEqual([false, 'Durable']);
       const top = await client.topKeys(10);
       expect([top.applicable, top.keys.length]).toEqual([false, 0]);
+      await expect(client.updateMemory({ evictionSampleSize: 5 })).rejects.toBeInstanceOf(NotSupportedInModeError);
+      expect((await client.statistics()).snapshots?.applicable).toBe(true);
     }
+  });
+
+  it('changes the memory policy live in Memory mode', async (ctx) => {
+    need(ctx);
+    if (mode !== 'Memory') ctx.skip(); // the Durable refusal is covered above
+    const before = await client.memoryStatistics();
+    try {
+      const after = await client.updateMemory({ evictionPolicy: 'allkeys-lru', evictionSampleSize: 7 });
+      expect([after.evictionPolicy, after.evictionSampleSize]).toEqual(['allkeys-lru', 7]);
+      const bad = await client.updateMemory({ evictionSampleSize: 1000 }).catch((e: unknown) => e);
+      expect((bad as PepperXError).statusCode).toBe(400);
+    } finally {
+      await client.updateMemory({ evictionPolicy: before.evictionPolicy, evictionSampleSize: before.evictionSampleSize });
+    }
+  });
+
+  it('reads the settings blocks and reports AppliedLive, RestartRequired, and the mode warning', async (ctx) => {
+    need(ctx);
+    const settings = await client.readSettings();
+    expect(settings.mode).toBe(mode);
+    expect(settings.protocols.some((p) => p.name === 'REST' && p.port > 0)).toBe(true);
+    expect(settings.memory.lockStripes).toBeGreaterThan(0);
+    expect(settings.structuredValues.maxRenderMembers).toBeGreaterThan(0);
+    expect(settings.respDataTypes.maxTransactionCommands).toBeGreaterThan(0);
+    expect([settings.appliedLive, settings.restartRequired, settings.warnings]).toEqual([[], [], []]);
+    const other: ServerMode = mode === 'Memory' ? 'Durable' : 'Memory';
+    try {
+      const updated = await client.updateSettings({
+        maxRenderMembers: settings.structuredValues.maxRenderMembers,
+        memoryLockStripes: settings.memory.lockStripes,
+      });
+      expect(updated.appliedLive).toContain('Storage.MaxRenderMembers');
+      expect(updated.restartRequired).toContain('Storage.Memory.LockStripes');
+      expect(updated.warnings).toEqual([]);
+      const switched = await client.updateSettings({ mode: other });
+      expect(switched.mode).toBe(other);
+      expect(switched.restartRequired).toContain('Mode');
+      expect(switched.warnings).toHaveLength(1);
+    } finally {
+      const back = await client.updateSettings({ mode });
+      expect([back.mode, back.warnings]).toEqual([mode, []]);
+    }
+    const bad = await client.updateSettings({ memoryEvictionPolicy: 'sometimes' }).catch((e: unknown) => e);
+    expect((bad as PepperXError).statusCode).toBe(400);
   });
 });
 
@@ -432,9 +475,8 @@ describe('command interface', () => {
     expect((parse as CommandError).redisMessage).toMatch(/^EXECABORT/);
   });
 
-  it('runs the search wrappers when the Query Engine is available', async (ctx) => {
+  it('runs the search wrappers', async (ctx) => {
     need(ctx);
-    if (!searchAvailable) ctx.skip(); // Query Engine (FT.*) is not integrated on this node (M11E)
     const c = await newContainer();
     await client.executeCommand(c, null, 'FT.CREATE', 'idx', 'ON', 'HASH', 'PREFIX', 1, 'doc:', 'SCHEMA', 'title', 'TEXT', 'NOSTEM', 'SORTABLE', 'city', 'TAG', 'SEPARATOR', ';');
     await client.hashSet(c, 'doc:1', { title: 'hello world' });
@@ -576,21 +618,40 @@ describe('typed values over WebSockets', () => {
     need(ctx);
     const ws = await wsClient(3000);
     try {
-      let stats;
-      try {
-        stats = await ws.memoryStatistics();
-      } catch (error) {
-        if (error instanceof PepperXError && error.statusCode === 504) {
-          ctx.skip(); // pending M14-02: the Memory WebSocket operation is not on this node
-        }
-        throw error;
-      }
+      const stats = await ws.memoryStatistics();
       if (mode === 'Durable') {
-        expect(stats!.applicable).toBe(false);
+        expect(stats.applicable).toBe(false);
         return;
       }
-      expect(stats!.applicable).toBe(true);
-      expect(stats!.maxMemoryBytes).toBeGreaterThan(0);
+      expect(stats.applicable).toBe(true);
+      expect(stats.maxMemoryBytes).toBeGreaterThan(0);
+    } finally {
+      await ws.close();
+    }
+  });
+
+  it('reads top keys and changes memory settings with MemoryTopKeys and MemoryUpdate', async (ctx) => {
+    need(ctx);
+    const c = await newContainer();
+    const ws = await wsClient();
+    try {
+      await ws.hashSet(c, 'big', { a: 'x'.repeat(2048) });
+      const top = await ws.topKeys(5, c, 'Hash');
+      if (mode === 'Durable') {
+        expect([top.applicable, top.keys.length]).toEqual([false, 0]);
+        await expect(ws.updateMemory({ evictionSampleSize: 5 })).rejects.toBeInstanceOf(NotSupportedInModeError);
+        return;
+      }
+      expect(top.applicable).toBe(true);
+      expect(top.keys.some((k) => k.key === 'big' && k.bytes >= 2048)).toBe(true);
+      expect((await ws.topKeys(5, c, 'Stream')).keys).toEqual([]);
+      const before = await ws.memoryStatistics();
+      try {
+        const after = await ws.updateMemory({ activeExpirySampleSize: 25 });
+        expect(after.activeExpirySampleSize).toBe(25);
+      } finally {
+        await ws.updateMemory({ activeExpirySampleSize: before.activeExpirySampleSize });
+      }
     } finally {
       await ws.close();
     }

@@ -37,7 +37,18 @@ import {
   transactionFromWire,
   transactionToWire,
 } from '../src/index.js';
-import { toBackup, toMemoryStatistics, toObjectEvent, toObjectMetadata, toStatistics, toTopKeys, toWriteResult } from '../src/mappers.js';
+import {
+  memoryUpdateToWire,
+  settingsUpdateToWire,
+  toBackup,
+  toMemoryStatistics,
+  toObjectEvent,
+  toObjectMetadata,
+  toServerSettings,
+  toStatistics,
+  toTopKeys,
+  toWriteResult,
+} from '../src/mappers.js';
 
 const fixtures = {
   hash: '{"Type":"Hash","Encoding":"Utf8","Count":2,"Value":{"name":"Ada","visits":"42"},"FieldExpiresUtc":{"visits":"2026-12-06T00:00:00.000Z"}}',
@@ -460,5 +471,39 @@ describe('wire models', () => {
     expect((await client.memoryStatistics()).applicable).toBe(false);
     const top = await client.topKeys(10);
     expect([top.applicable, top.keys.length]).toEqual([false, 0]);
+  });
+});
+
+describe('settings and memory update models', () => {
+  it('maps the settings blocks and serializes only the fields that are set', () => {
+    const settings = toServerSettings({
+      Protocols: [{ Name: 'REST', Enabled: true, Hostname: '*', Port: 8000, Scheme: 'http' }],
+      Mode: 'Memory',
+      Memory: { EvictionPolicy: 'allkeys-lru', LockStripes: 1024 },
+      StructuredValues: { MaxRenderMembers: 500 },
+      RespDataTypes: { NotifyKeyspaceEvents: 'KEA', StreamNodeMaxEntries: 0 },
+      AppliedLive: ['Storage.Memory.EvictionPolicy'],
+      RestartRequired: ['Storage.Memory.LockStripes'],
+      Warnings: [],
+    });
+    expect([settings.mode, settings.protocols[0].port]).toEqual(['Memory', 8000]);
+    expect([settings.memory.evictionPolicy, settings.memory.lockStripes]).toEqual(['allkeys-lru', 1024]);
+    expect(settings.structuredValues.maxRenderMembers).toBe(500);
+    expect(settings.respDataTypes.notifyKeyspaceEvents).toBe('KEA');
+    expect([settings.appliedLive, settings.restartRequired]).toEqual([['Storage.Memory.EvictionPolicy'], ['Storage.Memory.LockStripes']]);
+    expect(toServerSettings({}).memory.evictionPolicy).toBe('noeviction');
+
+    expect(settingsUpdateToWire({ mode: 'Durable', memoryEvictionPolicy: 'allkeys-lfu', respStreamNodeMaxEntries: 0 })).toEqual({
+      Mode: 'Durable',
+      MemoryEvictionPolicy: 'allkeys-lfu',
+      RespStreamNodeMaxEntries: 0,
+    });
+    expect(settingsUpdateToWire({})).toEqual({});
+    expect(memoryUpdateToWire({ maxMemoryBytes: 0 })).toEqual({ MaxMemoryBytes: 0 });
+
+    const stats = toStatistics({ KeysByType: { Hash: 2 }, Snapshots: { Applicable: false, LagSeconds: 0.5 } });
+    expect([stats.keysByType, stats.snapshots?.applicable, stats.snapshots?.lagSeconds]).toEqual([{ Hash: 2 }, false, 0.5]);
+    const memory = toMemoryStatistics({ Containers: [{ Name: 'c', Keys: 3, AccountedBytes: 9 }], LockStripes: 64 });
+    expect([memory.containers[0].name, memory.containers[0].accountedBytes, memory.lockStripes]).toEqual(['c', 9, 64]);
   });
 });

@@ -329,7 +329,34 @@ and the WebSocket client's `memoryStatistics` uses the `Memory` operation. A Dur
 them without an error: the result has `applicable: false`, zero counters, and no keys, because
 Durable mode has no memory limit. Check `applicable` before reading the numbers. Restarting a
 Memory-mode node discards its data, so `restart()` there throws `DataLossConfirmationRequiredError`
-unless you pass `restart(true)`.
+unless you pass `restart(true)`. `topKeys(count, container, valueType)` filters by value type, and the
+WebSocket client has `topKeys` too (the `MemoryTopKeys` operation).
+
+`updateMemory` changes a Memory-mode node's limit, eviction policy, or sampling at once, as Redis
+`CONFIG SET` does (REST `PUT /v1.0/admin/memory`, WebSocket `MemoryUpdate`). A Durable node throws
+`NotSupportedInModeError`.
+
+```ts
+const after = await client.updateMemory({ evictionPolicy: 'allkeys-lru' });
+```
+
+### Settings
+
+`readSettings()` returns the node's settings, including the `memory`, `structuredValues`, and
+`respDataTypes` blocks. `updateSettings()` applies a partial update and saves it to the node's
+settings file; only the fields you set are sent. The result lists what took effect at once in
+`appliedLive` and what waits for the next start in `restartRequired` (both by settings-file path,
+such as `Storage.Memory.EvictionPolicy`). `warnings` carries only the data-loss notice of a mode
+switch. `mode` is the mode in the settings file, which can differ from the running mode until the
+node restarts.
+
+```ts
+const updated = await client.updateSettings({ respNotifyKeyspaceEvents: 'KEA', memoryLockStripes: 8192 });
+console.log(updated.appliedLive, updated.restartRequired);
+```
+
+`statistics()` also reports `keysByType` and a `snapshots` section (structured-value snapshot lag and
+counters; `applicable` is false on a Memory-mode node).
 
 ### Errors for data types
 
