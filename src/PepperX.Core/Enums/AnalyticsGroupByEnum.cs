@@ -53,6 +53,11 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// One group per value type (gauges view only).
         /// </summary>
-        ValueType = 9
+        ValueType = 9,
+
+        /// <summary>
+        /// The kind of error: RESP error prefixes such as <c>WRONGTYPE</c> and S3 error codes (breakdown only).
+        /// </summary>
+        ErrorKind = 10
     }
 }

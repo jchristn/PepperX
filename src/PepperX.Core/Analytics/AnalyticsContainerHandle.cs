@@ -37,7 +37,8 @@ namespace PepperX.Core.Analytics
         internal const int BytesOutCell = 3;
         internal const int TotalSumCell = 4;
         internal const int TotalMaxCell = 5;
-        internal const int TotalCells = 6;
+        internal const int ServerErrorCell = 6;
+        internal const int TotalCells = 7;
 
         /// <summary>
         /// Estimated heap bytes of one accumulator, excluding the container id string.

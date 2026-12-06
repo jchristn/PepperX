@@ -32,6 +32,11 @@ namespace PepperX.Core.Analytics
         public long ErrorCount { get; set; } = 0;
 
         /// <summary>
+        /// Requests among <see cref="ErrorCount"/> that were server errors; the rest were client errors.
+        /// </summary>
+        public long ServerErrorCount { get; set; } = 0;
+
+        /// <summary>
         /// Request bytes received.
         /// </summary>
         public long BytesIn { get; set; } = 0;
@@ -74,6 +79,7 @@ namespace PepperX.Core.Analytics
             ArgumentNullException.ThrowIfNull(other);
             RequestCount += other.RequestCount;
             ErrorCount += other.ErrorCount;
+            ServerErrorCount += other.ServerErrorCount;
             BytesIn += other.BytesIn;
             BytesOut += other.BytesOut;
             Total.Merge(other.Total);
