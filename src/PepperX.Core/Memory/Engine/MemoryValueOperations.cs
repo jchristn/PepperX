@@ -107,6 +107,8 @@ namespace PepperX.Core.Memory.Engine
             if (request.Envelope == null) throw new InvalidValueEnvelopeException("$", "the envelope is missing");
             JsonEnvelope? jsonEnvelope = request.Envelope as JsonEnvelope;
             if (jsonEnvelope != null && jsonEnvelope.Document.LongLength > _Core.MaxJsonDocumentBytes) throw new ObjectTooLargeException(JsonEngineSupport.DocumentTooLargeError);
+            PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope? series = request.Envelope as PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope;
+            if (series != null) return await MemoryTimeSeriesOperations.ReplaceAsync(_Core, context, request, series, token).ConfigureAwait(false);
             MemoryValue? value = FromEnvelope(request.Envelope, _Core.Store.Clock.UnixTimeMilliseconds);
             ValueReplaceResult result = new ValueReplaceResult();
 
@@ -213,6 +215,8 @@ namespace PepperX.Core.Memory.Engine
 
                 case MemoryJsonValue json:
                     return json.Document == null ? null : new JsonEnvelope { Document = JsonDocumentCodec.Encode((JsonValue)json.Document) };
+                case MemoryTimeSeriesValue series:
+                    return MemoryTimeSeriesOperations.ToEnvelope(series);
 
                 default:
                     return null;

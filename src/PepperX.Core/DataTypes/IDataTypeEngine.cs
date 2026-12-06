@@ -13,6 +13,7 @@ namespace PepperX.Core.DataTypes
     using PepperX.Core.DataTypes.SortedSets;
     using PepperX.Core.DataTypes.Streams;
     using PepperX.Core.DataTypes.Strings;
+    using PepperX.Core.DataTypes.TimeSeries;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -64,6 +65,7 @@ namespace PepperX.Core.DataTypes
         ISortedSetEngine,
         IGeoEngine,
         IStreamEngine,
+        ITimeSeriesEngine,
         IValueEngine,
         IDataTypeTransactionEngine,
         IJsonEngine,

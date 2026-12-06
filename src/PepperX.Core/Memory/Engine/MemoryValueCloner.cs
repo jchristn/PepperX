@@ -71,6 +71,8 @@ namespace PepperX.Core.Memory.Engine
                 copy.SetSize(json.TextLength, json.MemberCount);
                 return copy;
             }
+            MemoryTimeSeriesValue? series = source as MemoryTimeSeriesValue;
+            if (series != null) return MemoryTimeSeriesOperations.CloneValue(series);
 
             throw new CommandException("ERR COPY of a " + source.ValueType + " value is not supported yet");
         }

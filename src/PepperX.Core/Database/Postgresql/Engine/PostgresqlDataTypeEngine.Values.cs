@@ -4,6 +4,8 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Database.Postgresql.Implementations;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Envelopes;
     using PepperX.Core.DataTypes.Json;
@@ -56,7 +58,7 @@ namespace PepperX.Core.Database.Postgresql
                 // An envelope with no members deletes the key, as Redis deletes an emptied collection; a stream is
                 // kept while it has consumer groups (T-ENV-49), matching the Memory engine.
                 bool emptyStream = envelope is StreamEnvelope se && se.Entries.Count == 0 && se.Groups.Count == 0;
-                if ((envelope.PresentCount() == 0 && envelope.ValueType != ValueTypeEnum.Stream) || emptyStream)
+                if ((envelope.PresentCount() == 0 && envelope.ValueType != ValueTypeEnum.Stream && envelope.ValueType != ValueTypeEnum.TimeSeries) || emptyStream)
                 {
                     if (existing != null) await s.DeleteAsync(context.Container, existing, true, token).ConfigureAwait(false);
                     result.Deleted = true;
@@ -70,9 +72,11 @@ namespace PepperX.Core.Database.Postgresql
                     return result;
                 }
 
+                PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope? series = envelope as PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope;
+                if (series != null) await CheckSeriesEnvelopeAsync(s, context.Container, request.Key, series, token).ConfigureAwait(false);
                 Extent e = await s.CreateAsync(context.Container, request.Key, envelope.ValueType, request.ExpiresUtc, !request.NoDefaultTtl, request.Labels, request.Tags, token).ConfigureAwait(false);
                 MemberCountResult inserted = await InsertEnvelopeAsync(s, e, envelope, token).ConfigureAwait(false);
-                if (inserted.Count == 0 && envelope.ValueType != ValueTypeEnum.Stream)
+                if (inserted.Count == 0 && envelope.ValueType != ValueTypeEnum.Stream && envelope.ValueType != ValueTypeEnum.TimeSeries)
                 {
                     // Every hash field had already expired.
                     await s.DeleteAsync(context.Container, e, false, token).ConfigureAwait(false);
@@ -136,6 +140,8 @@ namespace PepperX.Core.Database.Postgresql
                         byte[]? document = await Pg.Json.ReadAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false);
                         return document == null ? null : new JsonEnvelope { Document = JsonDocumentCodec.StoredText(document) };
                     }
+                case ValueTypeEnum.TimeSeries:
+                    return await PostgresqlTimeSeriesMethods.ReadEnvelopeAsync(s.Connection, s.Transaction, e.Id, e.ContainerId, e.Key, s.Now, token).ConfigureAwait(false);
                 default:
                     return null;
             }
@@ -174,8 +180,30 @@ namespace PepperX.Core.Database.Postgresql
                         await Pg.Json.WriteAsync(s.Connection, s.Transaction, e.Id, document, token).ConfigureAwait(false);
                         return new MemberCountResult(root.NodeCount(), document.LongLength);
                     }
+                case PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope t:
+                    return await PostgresqlTimeSeriesMethods.InsertEnvelopeAsync(s.Connection, s.Transaction, e.Id, e.ContainerId, e.Key, t, false, token).ConfigureAwait(false);
                 default:
                     throw new CommandException("ERR a " + envelope.ValueType + " envelope is not supported in Durable mode yet");
+            }
+        }
+
+        /// <summary>
+        /// A series envelope may name compaction rules only to existing series (other than itself); each such
+        /// destination is then fed by this key alone (rules of other series to it are dropped).
+        /// </summary>
+        private static async Task CheckSeriesEnvelopeAsync(PostgresqlEngineSession s, DataTypeContainer container, string key, PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope envelope, CancellationToken token)
+        {
+            PepperX.Core.DataTypes.TimeSeries.TimeSeriesMeta meta = PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelopeCodec.RestoreMeta(envelope);
+            if (meta.Rules.Count == 0) return;
+            List<string> dests = new List<string>();
+            foreach (PepperX.Core.DataTypes.TimeSeries.CompactionRule r in meta.Rules) dests.Add(r.DestinationKey);
+            await s.LockMoreAsync(KeyLockOrder.Order(KeyLockOrder.LockIds(container.Id, dests)), token).ConfigureAwait(false);
+            for (int i = 0; i < dests.Count; i++)
+            {
+                Extent? d = String.Equals(dests[i], key, StringComparison.Ordinal) ? null : await s.GetAsync(container, dests[i], token).ConfigureAwait(false);
+                if (d == null || d.ValueType != ValueTypeEnum.TimeSeries)
+                    throw new InvalidValueEnvelopeException("$.Rules[" + i + "].DestinationKey", "the destination must be an existing time series");
+                await PostgresqlTimeSeriesMethods.DropRulesToAsync(s.Connection, s.Transaction, container.Id, dests[i], token).ConfigureAwait(false);
             }
         }
 

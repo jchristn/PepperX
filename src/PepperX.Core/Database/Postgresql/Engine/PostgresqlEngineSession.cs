@@ -187,7 +187,7 @@ namespace PepperX.Core.Database.Postgresql
                     QueueEvent(ObjectEventTypeEnum.Modified, change.Container, change.Extent, change.Command);
                 }
 
-                if (counters.MemberCount <= 0 && change.Extent.ValueType != ValueTypeEnum.Stream)
+                if (counters.MemberCount <= 0 && change.Extent.ValueType != ValueTypeEnum.Stream && change.Extent.ValueType != ValueTypeEnum.TimeSeries)
                 {
                     await DeleteAsync(change.Container, change.Extent, true, token).ConfigureAwait(false);
                     continue;

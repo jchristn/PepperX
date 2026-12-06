@@ -137,6 +137,8 @@ namespace PepperX.Core.Services
                 }
 
                 long fields = await SweepHashFieldsAsync(token).ConfigureAwait(false);
+                long samples = await SweepTimeSeriesRetentionAsync(token).ConfigureAwait(false);
+                if (samples > 0) _Logging?.Debug(_Header + "trimmed " + samples + " time series sample(s) outside retention");
 
                 __act?.SetTag("pepperx.swept", claimedTotal);
                 __act?.SetTag("pepperx.swept_hash_fields", fields);
@@ -190,6 +192,46 @@ namespace PepperX.Core.Services
                 }
 
                 if (candidates.Count < _Settings.SweepBatchSize) break;
+            }
+            return removed;
+        }
+
+        /// <summary>
+        /// Trim Durable time series to their retention (PostgreSQL only; a no-op on other drivers). Writes trim as
+        /// they go; this catches series that are no longer written to. Each series is trimmed under its key lock
+        /// (skipped when busy) in its own transaction; no event is published, as in Redis.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The number of samples removed.</returns>
+        public async Task<long> SweepTimeSeriesRetentionAsync(CancellationToken token = default)
+        {
+            PostgresqlMetadataDatabaseDriver? pg = _Db as PostgresqlMetadataDatabaseDriver;
+            if (pg == null) return 0;
+
+            long removed = 0;
+            for (int batch = 0; batch < _Settings.MaxBatchesPerPass; batch++)
+            {
+                token.ThrowIfCancellationRequested();
+                List<Extent> candidates;
+                await using (NpgsqlConnection connection = await pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+                {
+                    candidates = await PostgresqlTimeSeriesMethods.RetentionCandidatesAsync(connection, _Settings.SweepBatchSize, token).ConfigureAwait(false);
+                }
+
+                long batchRemoved = 0;
+                foreach (Extent candidate in candidates)
+                {
+                    try
+                    {
+                        batchRemoved += await SweepSeriesAsync(pg, candidate, token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (!(ex is OperationCanceledException))
+                    {
+                        _Logging?.Debug(_Header + "retention sweep of extent " + candidate.Id + " deferred: " + ex.Message);
+                    }
+                }
+                removed += batchRemoved;
+                if (candidates.Count < _Settings.SweepBatchSize || batchRemoved == 0) break;
             }
             return removed;
         }
@@ -291,7 +333,37 @@ namespace PepperX.Core.Services
             return purged.Count;
         }
 
-        private static ObjectEvent HashEvent(ObjectEventTypeEnum type, Extent candidate, string containerName, string? command, long version, long sizeBytes)
+        private async Task<long> SweepSeriesAsync(PostgresqlMetadataDatabaseDriver pg, Extent candidate, CancellationToken token)
+        {
+            MemberCountResult? trimmed;
+            await using (NpgsqlConnection connection = await pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            {
+                await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+                {
+                    long lockId = KeyLockOrder.LockId(candidate.ContainerId, candidate.Key);
+                    if (!await pg.Hashes.TryKeyLockAsync(connection, tx, lockId, token).ConfigureAwait(false)) return 0;
+                    trimmed = await PostgresqlTimeSeriesMethods.SweepRetentionAsync(connection, tx, candidate, token).ConfigureAwait(false);
+                    if (trimmed == null) return 0;
+                    await pg.Structured.TouchAsync(connection, tx, candidate.Id, -trimmed.Count, trimmed.Bytes, token).ConfigureAwait(false);
+                    await tx.CommitAsync(token).ConfigureAwait(false);
+                }
+            }
+
+            if (_Snapshots != null)
+            {
+                try
+                {
+                    await _Snapshots.NotifyChangedAsync(candidate.Id, token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!(ex is OperationCanceledException))
+                {
+                    _Logging?.Debug(_Header + "snapshot notification for " + candidate.Id + " failed: " + ex.Message);
+                }
+            }
+            return trimmed.Count;
+        }
+
+                private static ObjectEvent HashEvent(ObjectEventTypeEnum type, Extent candidate, string containerName, string? command, long version, long sizeBytes)
         {
             return new ObjectEvent
             {

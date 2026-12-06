@@ -353,6 +353,12 @@ namespace PepperX.Core.Database.Postgresql
                     alignment_ms bigint NOT NULL DEFAULT 0,
                     PRIMARY KEY (source_extent_id, destination_key)
                 );",
+                // M11C-02: a rule's open-bucket state (CompactionRule.WriteState) so compaction continues across
+                // commands and nodes, and the order labels and rules were given in (TS.INFO lists them that way).
+                @"ALTER TABLE ts_rules ADD COLUMN IF NOT EXISTS state bytea;",
+                @"ALTER TABLE ts_rules ADD COLUMN IF NOT EXISTS position integer NOT NULL DEFAULT 0;",
+                @"ALTER TABLE ts_labels ADD COLUMN IF NOT EXISTS position integer NOT NULL DEFAULT 0;",
+                @"CREATE INDEX IF NOT EXISTS ix_ts_rules_destination ON ts_rules (destination_key);",
 
                 // Vector sets (D31).
                 @"CREATE TABLE IF NOT EXISTS vset_meta (

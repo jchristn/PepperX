@@ -1117,7 +1117,7 @@ the reverse.
 - [x] **M11C-01** `TimeSeriesChunk` (Memory), every `Aggregator` (`avg`, `sum`, `min`, `max`, `range`,
   `count`, `first`, `last`, `std.p`, `std.s`, `var.p`, `var.s`, `twa`, and any others in the pinned
   release), `LabelFilter` (`=`, `!=`, `=(a,b)`, `!=(a,b)`, empty-value forms), `CompactionRule`.
-- [ ] **M11C-02** Engine operations in both engines (D30), including duplicate policies, `IGNORE`,
+- [x] **M11C-02** Engine operations in both engines (D30), including duplicate policies, `IGNORE`,
   retention trimming, and compaction inside the write.
 - [ ] **M11C-03** `RespTimeSeriesCommands`; multi-key commands over the container's label index;
   `GROUPBY`/`REDUCE`; envelopes; events and `ts.*` notifications.
@@ -2410,3 +2410,15 @@ deviation from this plan (new decisions go into §2 as well).
   measure (payload bytes in Durable, accounted bytes in Memory). The container default TTL still
   applies to structured writes (resolved in `ObjectWriteService` before the engine call, P2). Merged
   regression on net10.0 (dedicated PostgreSQL): 2569 cases, 2471 passed, 0 failed, 98 skipped.
+- **2026-12-06: M11C-02 (agent track, merged).** Time series in both engines: per-container label
+  index kept current on every insert and removal, compaction writes in the same atomic step as the
+  feeding sample (Memory locks rule-linked keys; Durable commits them in one transaction), retention on
+  write and in the Durable sweeper, `TYPE TSDB-TYPE`, `COPY` (samples and labels, not rules, as Redis),
+  `RENAME` re-pointing rule links, envelopes, snapshots, rehydration, `ts.*` events, and the central
+  parser registration. Migration 7 gains `ts_rules.state`, `position` on `ts_labels` and `ts_rules`
+  (order as given), and an index on `ts_rules.destination_key`. Tests: TimeSeriesEngine 13 passed and 5
+  skipped (blocking `TS.READ` and notification delivery wait for M12), 785 captured commands replayed
+  through both engines in RESP2 and RESP3, T-ENG-TS-01 to 17 on both targets. Deviations: Durable
+  stores samples without chunks, so `TS.INFO` chunk fields are computed; Durable retention trims once
+  per chunk's worth of samples. Merged regression on net10.0: 2608 cases, 2517 passed, 0 failed,
+  91 skipped.

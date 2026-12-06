@@ -2,6 +2,7 @@ namespace Test.Shared.Suites
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Reflection;
     using System.Threading;
     using System.Threading.Tasks;
@@ -18,6 +19,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.DataTypes.SortedSets;
     using PepperX.Core.DataTypes.Streams;
     using PepperX.Core.DataTypes.Strings;
+    using PepperX.Core.DataTypes.TimeSeries;
     using Test.Shared.Suites.EngineContract;
     using Touchstone.Core;
 
@@ -116,6 +118,7 @@ namespace Test.Shared.Suites
             ValueEngineCases.Add(cases);
             TransactionEngineCases.Add(cases);
             JsonEngineCases.Add(cases);
+            TimeSeriesEngineCases.Add(cases);
             return cases;
         }
 
@@ -135,12 +138,48 @@ namespace Test.Shared.Suites
                 typeof(IStreamEngine),
                 typeof(IValueEngine),
                 typeof(IDataTypeTransactionEngine),
-                typeof(IJsonEngine)
+                typeof(IJsonEngine),
+                typeof(ITimeSeriesEngine)
             };
         }
 
-        private static void CheckCoverage(List<EngineCase> cases)
+        /// <summary>
+        /// Families whose cases are numbered on their own (<c>T-ENG-&lt;prefix&gt;-nn</c>) so families added in
+        /// parallel do not collide on the shared sequence.
+        /// </summary>
+        private static Dictionary<Type, string> OwnNumbering()
         {
+            return new Dictionary<Type, string>
+            {
+                { typeof(ITimeSeriesEngine), "T-ENG-TS-" }
+            };
+        }
+
+        private static void CheckCoverage(List<EngineCase> all)
+        {
+            Dictionary<Type, string> own = OwnNumbering();
+            foreach (KeyValuePair<Type, string> family in own)
+            {
+                List<EngineCase> mine = all.FindAll(c => c.Id.StartsWith(family.Value, StringComparison.Ordinal));
+                List<MethodInfo> ops = new List<MethodInfo>();
+                foreach (MethodInfo m in family.Key.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+                {
+                    if (!m.IsSpecialName) ops.Add(m);
+                }
+                ops.Sort((a, b) => a.MetadataToken.CompareTo(b.MetadataToken));
+                Check.Equal(ops.Count, mine.Count, family.Key.Name + ": one case per operation");
+                for (int i = 0; i < mine.Count && i < ops.Count; i++)
+                {
+                    string id = family.Value + (i + 1).ToString("00", System.Globalization.CultureInfo.InvariantCulture);
+                    Check.Equal(id, mine[i].Id, family.Key.Name + " case ids are sequential");
+                    Check.Equal(ops[i].Name, mine[i].Method, id + " covers the operation in interface order");
+                    Check.True(mine[i].Steps.Count > 0 || mine[i].TypedBody != null, id + " has steps or a typed body");
+                    Check.True(mine[i].IsRedisValidated() || !String.IsNullOrEmpty(mine[i].EngineOnlyReason), id + " is Redis-validated or says why not");
+                    foreach (string key in mine[i].GetKeys()) Check.True(key.StartsWith(mine[i].Prefix, StringComparison.Ordinal), id + " key prefix");
+                }
+            }
+            List<EngineCase> cases = all.FindAll(c => !own.Values.Any(p => c.Id.StartsWith(p, StringComparison.Ordinal)));
+
             List<Type> families = FamilyInterfaces();
             foreach (Type t in typeof(IDataTypeEngine).GetInterfaces())
             {
@@ -152,6 +191,7 @@ namespace Test.Shared.Suites
             List<string> methods = new List<string>();
             foreach (Type t in families)
             {
+                if (own.ContainsKey(t)) continue;
                 List<MethodInfo> declared = new List<MethodInfo>();
                 foreach (MethodInfo m in t.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
                 {

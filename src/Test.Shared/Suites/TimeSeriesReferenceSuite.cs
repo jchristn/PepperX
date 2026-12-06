@@ -23,8 +23,8 @@ namespace Test.Shared.Suites
     /// (<c>Fixtures/TimeSeries/tsr_vectors.txt</c>) run through the parser, the reference operations over a test
     /// keyspace, and the reply mappers, and are compared with the Redis wire text in RESP2 and RESP3 (every
     /// aggregator, alignment, empty buckets, duplicate policies, IGNORE, retention, chunk sizes, rules, label
-    /// filters, the multi-series commands, and errors). Further cases cover the library pieces directly. Cases
-    /// that need the engine or the server are skipped until M11C-02.
+    /// filters, the multi-series commands, and errors). Further cases cover the library pieces directly. The
+    /// cases that need an engine (T-TSR-40 onward) are in <see cref="TimeSeriesEngineSuite"/>.
     /// <para>
     /// The vectors were captured in database 0: in any other database RedisTimeSeries 8.12.1 looks compaction keys
     /// up in database 0, so <c>LATEST</c> ignores the open bucket and an upsert into the past drops the rule. The
@@ -35,10 +35,9 @@ namespace Test.Shared.Suites
     public static class TimeSeriesReferenceSuite
     {
         private const string Suite = "TimeSeriesReference";
-        private const string NeedsEngine = "Needs engine integration (M11C-02)";
         private const string VectorResource = "Fixtures/TimeSeries/tsr_vectors.txt";
-        private const long NowThreshold = 1600000000000;
-        private static readonly Regex _MemoryUsage = new Regex("(memoryUsage\r\n:)[0-9]+", RegexOptions.CultureInvariant);
+        internal const long NowThreshold = 1600000000000;
+        internal static readonly Regex _MemoryUsage = new Regex("(memoryUsage\r\n:)[0-9]+", RegexOptions.CultureInvariant);
 
         /// <summary>
         /// Build the suite.
@@ -218,25 +217,6 @@ namespace Test.Shared.Suites
                 Check.True(events.Contains("ts.add:dest:d", StringComparison.Ordinal) || events.Contains(":d", StringComparison.Ordinal), "compaction write (" + events + ")");
             }));
 
-            string[] skipped = new string[]
-            {
-                "TS.* commands through IDataTypeEngine in Memory mode (RESP2 and RESP3 over the server)",
-                "TS.* commands in Durable mode against ts_samples, ts_meta, ts_labels, ts_rules",
-                "TS.READ BLOCK wakes on TS.ADD, TS.MADD, TS.INCRBY, and compaction writes",
-                "TS.READ BLOCK times out with the available samples; DEL of the key flushes the waiter",
-                "TS.READ BLOCK inside MULTI and EVAL replies the deny-blocking error",
-                "DEL, UNLINK, RENAME, FLUSHDB, and expiry update the label index and rule references",
-                "Keyspace notifications (ts.add, ts.add:dest, ts.create, ts.alter, ts.del, ts.createrule, ts.deleterule)",
-                "Memory accounting and eviction of series, including chunk growth and rule state",
-                "REST and S3 envelope GET/PUT of a series, and snapshot rehydration in Durable mode",
-                "TYPE replies TSDB-TYPE; OBJECT ENCODING and MEMORY USAGE of a series",
-                "TS.MRANGE, TS.MGET, TS.QUERYINDEX, TS.QUERYLABELS run container-wide under concurrent writes"
-            };
-            for (int i = 0; i < skipped.Length; i++)
-            {
-                cases.Add(new TestCaseDescriptor(Suite, "T-TSR-" + (40 + i), "T-TSR-" + (40 + i) + ": " + skipped[i], _ => Task.CompletedTask, skipReason: NeedsEngine));
-            }
-
             return new TestSuiteDescriptor(Suite, "T-TSR: time series reference logic vs Redis 8.12.1 vectors", cases);
         }
 
@@ -278,7 +258,7 @@ namespace Test.Shared.Suites
             return line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         }
 
-        private static List<VectorGroup> LoadVectors()
+        internal static List<VectorGroup> LoadVectors()
         {
             List<VectorGroup> groups = new List<VectorGroup>();
             Assembly assembly = typeof(TimeSeriesReferenceSuite).Assembly;
@@ -320,7 +300,7 @@ namespace Test.Shared.Suites
             return new TestCaseDescriptor(Suite, id, id + ": " + name, body);
         }
 
-        private sealed class VectorGroup
+        internal sealed class VectorGroup
         {
             public string Id { get; }
 
@@ -335,7 +315,7 @@ namespace Test.Shared.Suites
             }
         }
 
-        private sealed class VectorCommand
+        internal sealed class VectorCommand
         {
             public string[] Args { get; }
 

@@ -323,12 +323,17 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         count = root.NodeCount();
                         break;
                     }
+                case PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope t:
+                    PepperX.Core.DataTypes.TimeSeries.TimeSeriesMeta meta = PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelopeCodec.RestoreMeta(t);
+                    count = meta.TotalSamples;
+                    bytes = PostgresqlTimeSeriesMethods.AccountedBytes(meta);
+                    break;
                 default:
                     throw new NotSupportedException("Restoring a " + value.ValueType + " is not supported yet.");
             }
 
             // Redis has no empty hashes, lists, sets, or sorted sets; a stream may be empty (XGROUP CREATE MKSTREAM).
-            if (count == 0 && value.ValueType != ValueTypeEnum.Stream) throw new ArgumentException("A " + value.ValueType + " cannot be empty.", nameof(value));
+            if (count == 0 && value.ValueType != ValueTypeEnum.Stream && value.ValueType != ValueTypeEnum.TimeSeries) throw new ArgumentException("A " + value.ValueType + " cannot be empty.", nameof(value));
 
             extent.State = ExtentStateEnum.Active;
             extent.MemberCount = count;
@@ -361,6 +366,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     case JsonEnvelope:
                         await _Json.WriteAsync(connection, tx, extent.Id, jsonDocument!, token).ConfigureAwait(false);
                         break;
+                    case PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope t:
+                        await PostgresqlTimeSeriesMethods.InsertEnvelopeAsync(connection, tx, extent.Id, extent.ContainerId, extent.Key, t, true, token).ConfigureAwait(false);
+                        break;
                 }
                 await PostgresqlExtentMethods.AdjustCountersAsync(connection, tx, extent.ContainerId, 1, bytes, token).ConfigureAwait(false);
                 await tx.CommitAsync(token).ConfigureAwait(false);
@@ -392,8 +400,10 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         byte[]? document = await _Json.ReadAsync(connection, tx, extent.Id, token).ConfigureAwait(false);
                         return document == null ? null : new JsonEnvelope { Document = JsonDocumentCodec.StoredText(document) };
                     }
+                case ValueTypeEnum.TimeSeries:
+                    return await PostgresqlTimeSeriesMethods.ReadEnvelopeAsync(connection, tx, extent.Id, extent.ContainerId, extent.Key, DateTime.UtcNow, token).ConfigureAwait(false);
                 default:
-                    // The Redis 8 types gain snapshots in their own phases (M11A to M11D).
+                    // The other Redis 8 types gain snapshots in their own phases (M11A to M11D).
                     return null;
             }
         }
