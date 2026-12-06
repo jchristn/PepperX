@@ -1330,13 +1330,13 @@ command interface, so an application can use hashes or streams without a Redis c
   `VectorSimilarAsync`, `SearchAsync`, `AggregateAsync`, and so on, each a thin call to the command
   endpoint); index listing and details; memory stats and top keys; restart with confirmation. Same surface over
   WebSockets.
-- [ ] **M17-03** Errors: `InsufficientStorage`, `NotSupportedInMode`, `DataLossConfirmationRequired`,
+- [x] **M17-03** Errors: `InsufficientStorage`, `NotSupportedInMode`, `DataLossConfirmationRequired`,
   `InvalidValueEnvelope` (with JSON path), `CommandError` (with the Redis message),
   `CommandNotAllowed`.
-- [ ] **M17-04** Console apps and examples: a data-types walkthrough (leaderboard, session hash, job
+- [x] **M17-04** Console apps and examples: a data-types walkthrough (leaderboard, session hash, job
   queue with a stream and consumer group, atomic transfer with a transaction) that runs in either
   mode.
-- [ ] **M17-05** SDK READMEs and `sdk/README.md`.
+- [x] **M17-05** SDK READMEs and `sdk/README.md`.
 
 **Tests:** T-SDK-CS-01 to 60, T-SDK-PY-01 to 60, T-SDK-JS-01 to 60, against both modes. **Gate:** all
 SDK suites green; console apps run end to end.

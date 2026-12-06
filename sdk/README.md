@@ -1,14 +1,14 @@
 # PepperX SDKs
 
 Client libraries for the PepperX native REST and WebSocket APIs. All three cover the same surface
-and agree on the wire format — an object written by one reads back identically through the others,
-including binary payloads, labels, tags, and the freeform JSON metadata object.
+and agree on the wire format: an object written by one reads back identically through the others,
+including binary payloads, labels, tags, the freeform JSON metadata object, and structured values.
 
-| Language | Package | Clients | Docs |
-|---|---|---|---|
-| C# | `PepperX.Sdk` | `PepperXRestClient`, `PepperXWebsocketClient` | [csharp/](csharp/README.md) |
-| Python | `pepperx` | `PepperXClient`, `AsyncPepperXClient`, `AsyncPepperXWebsocketClient` | [python/](python/README.md) |
-| JavaScript | `@pepperx/sdk` | `PepperXClient`, `PepperXWebsocketClient` | [js/](js/README.md) |
+| Language | Package | Version | Clients | Docs |
+|---|---|---|---|---|
+| C# | `PepperX.Sdk` | 0.2.0 | `PepperXRestClient`, `PepperXWebsocketClient` | [csharp/](csharp/README.md) |
+| Python | `pepperx` | 0.2.0 | `PepperXClient`, `AsyncPepperXClient`, `AsyncPepperXWebsocketClient` | [python/](python/README.md) |
+| JavaScript | `@pepperx/sdk` | 0.2.0 | `PepperXClient`, `PepperXWebsocketClient` | [js/](js/README.md) |
 
 Shared conventions across all three:
 
@@ -19,11 +19,38 @@ Shared conventions across all three:
 - No credentials: PepperX is unauthenticated backend infrastructure, and access control belongs to
   the application in front of it.
 
+## Data types
+
+Since 0.2.0 every SDK covers the data-type surface, with the same names adjusted to each language's
+conventions:
+
+| Capability | C# | Python | JavaScript |
+|---|---|---|---|
+| Typed read, with member paging | `ReadValueAsync`, `ReadValuePagesAsync` | `read_value`, `read_value_pages` | `readValue`, `readValuePages` |
+| Typed write | `WriteValueAsync` | `write_value` | `writeValue` |
+| One command | `ExecuteCommandAsync` | `execute_command` | `executeCommand` |
+| Transaction with watched keys | `ExecuteTransactionAsync` | `execute_transaction` | `executeTransaction` |
+| Backups | `CreateBackupAsync` and friends | `create_backup` and friends | `createBackup` and friends |
+| Server mode | `ServerModeAsync` | `server_mode` | `mode` |
+
+- Each value type has a typed envelope class: hash, list, set, sorted set, stream, JSON document,
+  Bloom filter, Cuckoo filter, Count-min sketch, Top-K, t-digest, time series, and vector set.
+- Convenience wrappers cover the common commands of each family (hashes, lists, sets, sorted sets,
+  streams, JSON, Bloom filters, time series, vector sets, and search) over REST and WebSockets alike.
+- New typed errors: insufficient storage, not supported in mode, data loss confirmation required,
+  invalid value envelope (with the JSON path of the problem), command error (with the Redis message
+  verbatim), and command not allowed.
+- Each SDK ships a data types walkthrough that runs against a node in either mode.
+
+The memory statistics and top-keys calls are written to the v0.2.0 plan and need a node that serves
+`/v1.0/admin/memory`.
+
 ## Which client to use
 
 Reach for the **REST client** by default. Reach for the **WebSocket client** when you are issuing
-many operations and want to avoid per-request connection overhead — requests are correlated by
-identifier, so many can be in flight on one connection.
+many operations and want to avoid per-request connection overhead. Requests are correlated by
+identifier, so many can be in flight on one connection, and the connection also delivers change
+notifications.
 
 ## S3, Redis, and MCP
 
