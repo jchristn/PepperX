@@ -106,24 +106,45 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string CountKeys = "SELECT count(*) FROM extents WHERE container_id = @cid AND state = 'Active' AND " + Live + ";";
 
         /// <summary>
-        /// A random live key: the first key at or after a random point in key order, wrapping. Parameter
-        /// <c>@at</c> text.
-        /// </summary>
-        internal const string RandomKey =
-            "(SELECT object_key FROM extents WHERE container_id = @cid AND state = 'Active' AND " + Live + " AND object_key >= @at ORDER BY object_key LIMIT 1) " +
-            "UNION ALL (SELECT object_key FROM extents WHERE container_id = @cid AND state = 'Active' AND " + Live + " ORDER BY object_key LIMIT 1) LIMIT 1;";
-
-        /// <summary>
         /// Tombstone every active row of a container; the column list is appended after <c>RETURNING</c>.
         /// </summary>
         internal const string TombstoneContainerReturning =
             "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND state = 'Active' RETURNING ";
 
         /// <summary>
-        /// Copy a hash's fields to another extent. Parameters <c>@src</c>, <c>@dst</c>.
+        /// Encoding statistics of a hash: live field count, longest field or value, and whether any field has an
+        /// expiry.
         /// </summary>
-        internal const string CopyHash =
-            "INSERT INTO hash_fields (extent_id, field, value, expires_utc) SELECT @dst, field, value, expires_utc FROM hash_fields WHERE extent_id = @src AND (expires_utc IS NULL OR expires_utc > @now);";
+        internal const string HashEncodingStats =
+            "SELECT count(*), COALESCE(max(GREATEST(octet_length(field), octet_length(value))), 0), COALESCE(bool_or(expires_utc IS NOT NULL), false) " +
+            "FROM hash_fields WHERE extent_id = @id AND (expires_utc IS NULL OR expires_utc > @now);";
+
+        /// <summary>
+        /// Encoding statistics of a list: element count, longest element, total bytes.
+        /// </summary>
+        internal const string ListEncodingStats = "SELECT count(*), COALESCE(max(octet_length(value)), 0), COALESCE(sum(octet_length(value)), 0) FROM list_items WHERE extent_id = @id;";
+
+        /// <summary>
+        /// Up to <c>@limit</c> members of a set, for the intset and listpack tests.
+        /// </summary>
+        internal const string SetSample = "SELECT member FROM set_members WHERE extent_id = @id LIMIT @limit;";
+
+        /// <summary>
+        /// Encoding statistics of a sorted set: member count and longest member.
+        /// </summary>
+        internal const string SortedSetEncodingStats = "SELECT count(*), COALESCE(max(octet_length(member)), 0) FROM zset_members WHERE extent_id = @id;";
+
+        /// <summary>
+        /// One live hash field's value (SORT BY and GET <c>key-&gt;field</c>). Parameter <c>@field</c> bytea.
+        /// </summary>
+        internal const string HashFieldValue = "SELECT value FROM hash_fields WHERE extent_id = @id AND field = @field AND (expires_utc IS NULL OR expires_utc > @now);";
+
+        /// <summary>
+        /// Copy a hash's live fields to another extent and report how many fields and bytes were copied.
+        /// </summary>
+        internal const string CopyHashCounted =
+            "WITH ins AS (INSERT INTO hash_fields (extent_id, field, value, expires_utc) SELECT @dst, field, value, expires_utc FROM hash_fields " +
+            "WHERE extent_id = @src AND (expires_utc IS NULL OR expires_utc > @now) RETURNING octet_length(field) + octet_length(value) AS b) SELECT count(*), COALESCE(sum(b), 0) FROM ins;";
 
         /// <summary>
         /// Copy a list's items to another extent.

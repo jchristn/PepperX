@@ -659,10 +659,12 @@ namespace PepperX.Core.Database.Postgresql
         /// <param name="expiresUtc">Expiry, or null for none.</param>
         /// <param name="carryFrom">A prior string whose content type, labels, tags, and metadata object carry over (an
         /// in-place change such as APPEND), or null for a fresh value.</param>
+        /// <param name="encodingHint">Encoding hint stored on the row (<c>hyperloglog</c> for HyperLogLog values), or
+        /// null.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The new row.</returns>
         /// <exception cref="CommandException">The value exceeds the string ceiling.</exception>
-        internal async Task<Extent> WriteStringAsync(DataTypeContainer container, string key, byte[] value, DateTime? expiresUtc, Extent? carryFrom, CancellationToken token)
+        internal async Task<Extent> WriteStringAsync(DataTypeContainer container, string key, byte[] value, DateTime? expiresUtc, Extent? carryFrom, string? encodingHint, CancellationToken token)
         {
             Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
             if (value.LongLength > Engine.MaxStringBytes) throw new CommandException(RedisErrors.StringTooLong);
@@ -707,19 +709,19 @@ namespace PepperX.Core.Database.Postgresql
 
             List<Extent> prior2 = await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
             long priorVersion = -1;
-            long priorBytes = 0;
             foreach (Extent p in prior2)
             {
                 priorVersion = Math.Max(priorVersion, p.Version);
-                priorBytes += p.SizeBytes;
                 ChangeRecord? record = Find(p.Id);
                 if (record != null) record.Deleted = true;
             }
 
             Extent extent = staged.Extent;
             extent.Version = PostgresqlExtentMethods.NextVersion(0, priorVersion);
+            extent.EncodingHint = encodingHint;
             await PostgresqlExtentMethods.InsertExtentAsync(Connection, Transaction, extent, token).ConfigureAwait(false);
-            await PostgresqlExtentMethods.AdjustCountersAsync(Connection, Transaction, container.Id, 1 - prior2.Count, extent.SizeBytes - priorBytes, token).ConfigureAwait(false);
+            // TombstoneKeyAsync already took the prior rows off the counters.
+            await PostgresqlExtentMethods.AdjustCountersAsync(Connection, Transaction, container.Id, 1, extent.SizeBytes, token).ConfigureAwait(false);
 
             List<Extent> replaced = new List<Extent>();
             foreach (Extent p in prior2)

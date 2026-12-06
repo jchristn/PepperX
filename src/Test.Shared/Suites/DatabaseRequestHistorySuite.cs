@@ -18,12 +18,23 @@ namespace Test.Shared.Suites
         /// <returns>Suite descriptor.</returns>
         public static TestSuiteDescriptor Build()
         {
+            return Build(TestTargetEnum.Durable);
+        }
+
+        /// <summary>
+        /// Build the suite for a target (D26): the Durable suite keeps its identifier, the Memory suite adds a
+        /// <c>Memory</c> suffix, and both have the same case list.
+        /// </summary>
+        /// <param name="target">Target.</param>
+        /// <returns>Suite descriptor.</returns>
+        public static TestSuiteDescriptor Build(TestTargetEnum target)
+        {
             return new TestSuiteDescriptor(
-                suiteId: "DatabaseRequestHistory",
-                displayName: "Database: request history",
+                suiteId: TestTarget.SuiteId("DatabaseRequestHistory", target),
+                displayName: TestTarget.DisplayName("Database: request history", target),
                 cases: new List<TestCaseDescriptor>
                 {
-                    DbTest.Case("DatabaseRequestHistory", "CreateRead", "Create and read an entry with bodies", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseRequestHistory", "CreateRead", "Create and read an entry with bodies", async (driver, ct) =>
                     {
                         RequestHistoryEntry entry = new RequestHistoryEntry
                         {
@@ -45,7 +56,7 @@ namespace Test.Shared.Suites
                         Check.Equal("application/json", back.RequestHeaders["Content-Type"], "header");
                     }),
 
-                    DbTest.Case("DatabaseRequestHistory", "EnumerateFilter", "Filter and page entries", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseRequestHistory", "EnumerateFilter", "Filter and page entries", async (driver, ct) =>
                     {
                         string marker = "/t/" + Guid.NewGuid().ToString("N") + "/";
                         for (int i = 0; i < 5; i++)
@@ -69,7 +80,7 @@ namespace Test.Shared.Suites
                         Check.Equal(1L, failPage.TotalCount, "one failure");
                     }),
 
-                    DbTest.Case("DatabaseRequestHistory", "SummaryGapFill", "Summary emits every bucket including empty ones", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseRequestHistory", "SummaryGapFill", "Summary emits every bucket including empty ones", async (driver, ct) =>
                     {
                         DateTime from = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
                         DateTime to = from.AddHours(1);
@@ -91,7 +102,7 @@ namespace Test.Shared.Suites
                         Check.Equal(1L, nonEmpty, "exactly one bucket has data");
                     }),
 
-                    DbTest.Case("DatabaseRequestHistory", "DeleteAndPrune", "Delete, bulk delete, and prune", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseRequestHistory", "DeleteAndPrune", "Delete, bulk delete, and prune", async (driver, ct) =>
                     {
                         string marker = "/del/" + Guid.NewGuid().ToString("N") + "/";
                         RequestHistoryEntry one = new RequestHistoryEntry { Method = "GET", Path = marker + "a", Url = "u", StatusCode = 200, DurationMs = 1 };
