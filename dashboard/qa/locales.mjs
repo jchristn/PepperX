@@ -1,13 +1,16 @@
-// Locale QA: German (longest real strings), Japanese (CJK glyphs), pseudo-expansion (layout stress),
-// and pseudo-RTL (direction). Overflow here means a layout that will break on real translation.
+// Locale QA: every shipped locale (en, es, fr, de, zh, ja; German has the longest strings, Chinese and
+// Japanese the CJK glyphs). Overflow here means a layout that breaks in that language. The list and
+// each locale's direction come from the dashboard's locale registry, so a new locale is swept too.
 import { chromium } from 'playwright';
 import fs from 'node:fs';
+
+import { LOCALE_CODES, directionFor } from '../src/i18n/localeRegistry.js';
 
 const OUT = process.argv[2];
 const BASE = 'http://localhost:3000';
 const ENDPOINT = 'http://localhost:8100';
 
-const LOCALES = ['de', 'ja', 'en-XA', 'ar-XB'];
+const LOCALES = LOCALE_CODES;
 const ROUTES = [
   ['home', '/'],
   ['containers', '/containers'],
@@ -46,7 +49,7 @@ for (const locale of LOCALES) {
     if (state.overflow > 1) problems.push(`[overflow ${locale}/${name}] ${state.overflow}px`);
     if (state.lang !== locale) problems.push(`[lang ${locale}/${name}] document.lang is "${state.lang}"`);
 
-    const expectedDir = locale === 'ar-XB' ? 'rtl' : 'ltr';
+    const expectedDir = directionFor(locale);
     if (state.dir !== expectedDir) problems.push(`[dir ${locale}/${name}] expected ${expectedDir}, got "${state.dir}"`);
 
     await page.screenshot({ path: `${OUT}/${locale}-${name}.png`, fullPage: true });
