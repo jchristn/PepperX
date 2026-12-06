@@ -33,6 +33,16 @@ namespace PepperX.Sdk.Models
         /// <summary>Expiry after the change, or null when the object never expires.</summary>
         public DateTime? ExpiresUtc { get; set; } = null;
 
+        /// <summary>Type of the value after the change. Null when talking to a server older than v0.2.0.</summary>
+        public ValueTypeEnum? ValueType { get; set; } = null;
+
+        /// <summary>The command that changed a structured value in place (for example <c>hset</c>), on
+        /// <see cref="ObjectEventTypeEnum.Modified"/> events. May be null.</summary>
+        public string? Command { get; set; } = null;
+
+        /// <summary>The value's version after the change, when the server reports it. May be null.</summary>
+        public long? Version { get; set; } = null;
+
         /// <summary>Identifier of the node that made the change.</summary>
         public string NodeId { get; set; } = String.Empty;
 

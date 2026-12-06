@@ -237,6 +237,173 @@ things to know:
   so a handler can await other calls on the same client. An exception thrown by a handler is caught
   and discarded; it does not stop delivery or break the connection.
 
+## Data types
+
+A key holds a string (raw bytes, everything above) or a structured value: a hash, list, set, sorted
+set, stream, JSON document, Bloom filter, Cuckoo filter, Count-min sketch, Top-K, t-digest, time
+series, or vector set. Both clients implement `IPepperXCommandClient`, and the wrappers below are
+extension methods on that interface, so everything in this section works the same over REST and
+WebSockets.
+
+### Reading and writing values
+
+A structured value travels as a typed envelope (`application/vnd.pepperx.value+json`). Each type has
+a class deriving from `ValueEnvelope`: `HashValue`, `ListValue`, `SetValue`, `SortedSetValue`,
+`StreamValue`, `JsonDocumentValue`, `BloomFilterValue`, `CuckooFilterValue`, `CountMinSketchValue`,
+`TopKValue`, `TDigestValue`, `TimeSeriesValue`, and `VectorSetValue`.
+
+```csharp
+await client.WriteValueAsync("app", "user:42", new HashValue(new Dictionary<string, string>
+{
+    { "name", "Ada" },
+    { "visits", "1" }
+}));
+
+HashValue? user = await client.ReadValueAsync<HashValue>("app", "user:42");
+Console.WriteLine(user!.Fields["name"]);
+
+// Any type, with its version and member count:
+ValueReadResult? result = await client.ReadValueAsync("app", "user:42");
+Console.WriteLine(result!.ValueType + " v" + result.Version + ", " + result.MemberCount + " members");
+```
+
+- Writing an envelope replaces whatever the key held, of any type. An envelope with no members
+  deletes the key, and the response reports `Deleted`.
+- A string key reads back with `ValueType == ValueTypeEnum.String` and its bytes in `Data`.
+- Large values page by member: `ReadValueAsync(container, key, offset, count)` returns one page with
+  the total in `MemberCount`, and `ReadValuePagesAsync(container, key, pageSize)` walks every page as
+  an `IAsyncEnumerable<ValueReadResult>`.
+- Members that are not valid UTF-8 arrive base64-encoded, with `Encoding == "Base64"`.
+- Sorted-set scores of `inf` and `-inf` map to `Double.PositiveInfinity` and `NegativeInfinity`.
+- The five sketch types are kept exactly as read (`Parameters`, `Counters`, `Info`, and the base64
+  `Data`) and write back unchanged, which is how you copy one. Typed accessors such as
+  `BloomFilterValue.Capacity` read from `Info`.
+- `ReadObjectMetadataAsync` and `ReadObjectAsync` also report `ValueType`, `Version`, and
+  `MemberCount`, and `EnumerationQuery.ValueTypes` filters an enumeration by type.
+
+### Commands
+
+`ExecuteCommandAsync` runs one data-type command, written as in Redis, against one key. The container
+is created if it does not exist. The reply is a `CommandReply` with helpers for each shape:
+`AsInteger`, `AsDouble` (which understands `inf` and `nan`), `AsString`, `AsBytes`, `AsBoolean`,
+`AsArray`, `AsMap`, `IsNull`, and `As<T>`.
+
+```csharp
+CommandReply reply = await client.ExecuteCommandAsync("app", "page:home", "INCRBY", 5);
+long views = reply.AsInteger();
+
+// Keyless commands, or binary arguments:
+CommandRequest request = new CommandRequest("blob", "SET", "/w==") { ArgumentEncoding = "Base64" };
+await client.ExecuteCommandAsync("app", request);
+```
+
+Wrappers cover the common operations of each family:
+
+| Family | Methods |
+|---|---|
+| Strings and keys | `IncrementAsync`, `KeyTypeAsync` |
+| Hashes | `HashSetAsync`, `HashGetAsync`, `HashGetAllAsync`, `HashDeleteAsync`, `HashIncrementByAsync` |
+| Lists | `ListPushAsync`, `ListPopAsync`, `ListRangeAsync`, `ListLengthAsync` |
+| Sets | `SetAddAsync`, `SetRemoveAsync`, `SetMembersAsync`, `SetIsMemberAsync` |
+| Sorted sets | `SortedSetAddAsync`, `SortedSetIncrementByAsync`, `SortedSetScoreAsync`, `SortedSetRangeAsync`, `SortedSetRankAsync` |
+| Streams | `StreamAddAsync`, `StreamRangeAsync`, `StreamLengthAsync`, `StreamCreateGroupAsync`, `StreamReadGroupAsync`, `StreamAckAsync` |
+| JSON | `JsonSetAsync`, `JsonGetAsync` |
+| Bloom filters | `BloomReserveAsync`, `BloomAddAsync`, `BloomExistsAsync` |
+| Time series | `TimeSeriesCreateAsync`, `TimeSeriesAddAsync`, `TimeSeriesRangeAsync` |
+| Vector sets | `VectorAddAsync`, `VectorSimilarAsync` (by vector or by element) |
+| Search | `SearchIndexAsync`, `AggregateIndexAsync`, `ListIndexesAsync`, `IndexInfoAsync` |
+
+```csharp
+await client.SortedSetAddAsync("app", "leaderboard", new Dictionary<string, double> { { "ada", 120 }, { "grace", 99.5 } });
+List<SortedSetEntry> top = await client.SortedSetRangeAsync("app", "leaderboard", 0, 9, true);
+```
+
+The search wrappers are named `SearchIndexAsync` and `AggregateIndexAsync` because `SearchAsync`
+already searches objects by label and tag.
+
+### Transactions
+
+`ExecuteTransactionAsync` runs commands atomically, as MULTI/EXEC. Watch a key at the version you
+read; if it changed, nothing runs and `Executed` is false. A watched version of 0 means "the key does
+not exist".
+
+```csharp
+ValueReadResult stock = (await client.ReadValueAsync("shop", "stock:sku1"))!;
+
+TransactionRequest order = new TransactionRequest()
+    .WatchKey("stock:sku1", stock.Version)
+    .Add("stock:sku1", "DECRBY", 1)
+    .Add("orders", "RPUSH", "order-1");
+
+TransactionResult result = await client.ExecuteTransactionAsync("shop", order);
+if (!result.Executed)
+{
+    // Someone changed the stock first: read it again and retry.
+}
+```
+
+As in Redis, a command that fails at run time (for example `WRONGTYPE`) does not roll back the
+others: its reply has `IsError` set and `ErrorMessage` holds the Redis text. A command that does not
+parse discards the whole transaction with `CommandErrorException` (`EXECABORT`).
+
+## Backups
+
+On a Durable node, a backup records the extents of every object at one point in time, so no payload
+is copied. Restoring shares those extents with the backup.
+
+```csharp
+Backup backup = await client.CreateBackupAsync(new BackupCreateRequest { Name = "nightly", Container = "app" });
+EnumerationResult<Backup> page = await client.ListBackupsAsync(maxResults: 50);
+BackupRestoreResult restored = await client.RestoreBackupAsync(backup.Id,
+    new BackupRestoreRequest { TargetContainer = "app-restored" });
+await client.DeleteBackupAsync(backup.Id);
+```
+
+Pass `runAsync: true` to `CreateBackupAsync` to return at once in state `Creating` and follow it with
+`ReadBackupAsync`. `BackupRestoreResult.StructuredRestored` counts the structured values among
+`ObjectsRestored`; it is part of that total, not added to it. The WebSocket client has the same
+methods, except that `CreateBackupAsync` always waits. Backups raise `NotSupportedInModeException`
+on a Memory node.
+
+## Server mode and memory
+
+A node runs in Durable mode (PostgreSQL and disk) or Memory mode (RAM only, nothing survives a
+restart). `ServerModeAsync()` and `HealthInfoAsync()` report it, and `StatisticsAsync()` adds a
+`Memory` section on a Memory node.
+
+```csharp
+if (await client.ServerModeAsync() == ServerModeEnum.Memory)
+{
+    MemoryStatistics memory = await client.MemoryStatisticsAsync();
+    TopKeysResponse largest = await client.TopKeysAsync(count: 10);
+}
+```
+
+`RestartAsync(confirmDataLoss)` asks the node to restart onto its current settings file. A Memory
+node refuses with `DataLossConfirmationRequiredException` unless `confirmDataLoss` is true.
+
+`MemoryStatisticsAsync` and `TopKeysAsync` (REST) and the WebSocket `MemoryStatisticsAsync` follow the
+v0.2.0 plan for `GET /v1.0/admin/memory`, `GET /v1.0/admin/memory/top-keys`, and the WebSocket
+`Memory` operation. A node that predates those routes answers 404 on REST, and on WebSockets the call
+waits until `Timeout`.
+
+## Errors for data types
+
+Each of these derives from `PepperXException`, so existing `catch` blocks still see them:
+
+| Exception | When |
+|---|---|
+| `CommandErrorException` | The command returned a Redis error. `RedisMessage` is the Redis text verbatim and `ErrorCode` its first word, such as `WRONGTYPE`. |
+| `CommandNotAllowedException` | The command runs only over RESP: blocking, pub/sub, connection, server, scripting, and transaction-control commands. |
+| `InvalidValueEnvelopeException` | A written envelope is malformed. `JsonPath` points at the offending member, such as `$.Value[0].Score`. |
+| `InsufficientStorageException` | A Memory node reached its memory limit (507). |
+| `NotSupportedInModeException` | The operation does not apply in this node's mode, such as backups on a Memory node. |
+| `DataLossConfirmationRequiredException` | Restarting a Memory node without confirming data loss. |
+
+Change notifications also report in-place changes: a command that modifies a value raises an event
+with `EventType == ObjectEventTypeEnum.Modified`, plus `ValueType`, `Command`, and `Version`. Event
+types this SDK does not know map to `Unknown` instead of failing.
+
 ## Other protocols
 
 PepperX also speaks S3, Redis RESP, and MCP. Those surfaces are best consumed with their standard
@@ -253,6 +420,12 @@ export PEPPERX_WS_URL=ws://localhost:8002/
 
 dotnet run --project src/Test.Automated     # Touchstone suites
 dotnet run --project src/Sdk.ConsoleApp     # narrated end-to-end walkthrough
+dotnet run --project src/Sdk.ConsoleApp -- datatypes   # data types walkthrough, either mode
 ```
+
+The data types walkthrough builds a leaderboard, a session hash with field expiry, a job queue on a
+stream with a consumer group, an atomic transfer, a JSON document, a Bloom filter, a time series,
+vector similarity search, and a backup and restore (skipped on a Memory node). The `SdkUnit` suite
+needs no node. Run the live suites once against a Durable node and once against a Memory node.
 
 The test suites skip rather than fail when no node is reachable.
