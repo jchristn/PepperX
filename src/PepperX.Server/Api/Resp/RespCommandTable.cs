@@ -183,7 +183,8 @@ namespace PepperX.Server.Api.Resp
             }
 
             List<CommandReply> rebuilt = new List<CommandReply>(infoItems);
-            rebuilt[9] = CommandReply.Arr(keptSubInfo);
+            // Redis replies an empty set (RESP3 ~0) for a command without visible subcommands.
+            rebuilt[9] = keptSubInfo.Count == 0 ? CommandReply.SetOf(keptSubInfo) : CommandReply.Arr(keptSubInfo);
             CommandReply filteredInfo = CommandReply.Arr(rebuilt);
             CommandReply? filteredDocs = docs == null ? null : FilterDocs(docs, implemented);
             return FromInfo(name, filteredInfo, filteredDocs, dataTypeSpec, subs);
