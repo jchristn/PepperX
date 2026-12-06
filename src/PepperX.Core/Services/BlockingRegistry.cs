@@ -204,7 +204,7 @@ namespace PepperX.Core.Services
                 Interlocked.Increment(ref _WaiterCount);
             }
             _ByClient[request.ClientId] = waiter;
-            PepperXTelemetry.BlockedClientsChanged(1);
+            DataTypeTelemetry.BlockedClientsChanged(1);
 
             Timer? timer = null;
             if (request.TimeoutSeconds > 0)
@@ -419,7 +419,7 @@ namespace PepperX.Core.Services
             }
             Waiter? current;
             if (_ByClient.TryGetValue(waiter.Request.ClientId, out current) && ReferenceEquals(current, waiter)) _ByClient.TryRemove(waiter.Request.ClientId, out _);
-            PepperXTelemetry.BlockedClientsChanged(-1);
+            DataTypeTelemetry.BlockedClientsChanged(-1);
             PepperXTelemetry.BlockingCompleted(OutcomeTag(outcome));
             waiter.Completion.TrySetResult(new BlockingResult(outcome, reply));
         }

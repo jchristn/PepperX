@@ -100,22 +100,35 @@ namespace PepperX.Server.Api.Resp
         {
             RespSubscriber? subscriber = state.Subscriber;
             if (subscriber == null) return;
-            long removed = 0;
             foreach (PubSubKindEnum kind in new PubSubKindEnum[] { PubSubKindEnum.Channel, PubSubKindEnum.Pattern, PubSubKindEnum.Shard })
             {
+                long removed = 0;
                 foreach (byte[] name in subscriber.Snapshot(kind))
                 {
                     _Handler.Broker.Unsubscribe(subscriber, kind, name);
                     subscriber.Remove(kind, name);
                     removed++;
                 }
+                DataTypeTelemetry.PubSubSubscribersChanged(KindTag(kind), -removed);
             }
-            if (removed > 0) PepperXTelemetry.PubSubSubscriptionsChanged(-removed);
         }
 
         #endregion
 
         #region Private-Methods
+
+        private static string KindTag(PubSubKindEnum kind)
+        {
+            switch (kind)
+            {
+                case PubSubKindEnum.Pattern:
+                    return "pattern";
+                case PubSubKindEnum.Shard:
+                    return "shard";
+                default:
+                    return "channel";
+            }
+        }
 
         private CommandReply Subscribe(PubSubKindEnum kind, string verb, IReadOnlyList<byte[]> args, RespConnectionState state)
         {
@@ -145,7 +158,7 @@ namespace PepperX.Server.Api.Resp
                     Emit(state, Frame(verbBytes, CommandReply.Bulk(name), count));
                 }
             }
-            if (added > 0) PepperXTelemetry.PubSubSubscriptionsChanged(added);
+            DataTypeTelemetry.PubSubSubscribersChanged(KindTag(kind), added);
             return RespProtocolHandler.NoReply;
         }
 
@@ -181,13 +194,13 @@ namespace PepperX.Server.Api.Resp
                 long count = subscriber == null ? 0 : (kind == PubSubKindEnum.Shard ? subscriber.Shards.Count : subscriber.ChannelAndPatternCount);
                 EmitLocked(state, Frame(verbBytes, CommandReply.Bulk(name), count));
             }
-            if (removed > 0) PepperXTelemetry.PubSubSubscriptionsChanged(-removed);
+            DataTypeTelemetry.PubSubSubscribersChanged(KindTag(kind), -removed);
             return RespProtocolHandler.NoReply;
         }
 
         private async Task<CommandReply> PublishAsync(IReadOnlyList<byte[]> args, bool shard, CancellationToken token)
         {
-            PepperXTelemetry.PubSubPublished(shard ? "shard" : "channel");
+            DataTypeTelemetry.RecordPubSubMessage(shard ? "shard" : "channel");
             long receivers = await _Handler.Broker.PublishAsync(args[1], args[2], shard, token).ConfigureAwait(false);
             return CommandReply.Int(receivers);
         }

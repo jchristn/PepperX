@@ -7,7 +7,6 @@ namespace PepperX.Core.Services
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Settings;
-    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// <c>MULTI</c>/<c>EXEC</c>/<c>WATCH</c> over the mode's <see cref="IDataTypeTransactionEngine"/> (D10), shared by
@@ -134,9 +133,8 @@ namespace PepperX.Core.Services
             state.EndMulti();
             state.Unwatch();
 
-            DataTypeTransactionResult result = await _Engine.TransactionExecuteAsync(context, request, token).ConfigureAwait(false);
-            PepperXTelemetry.TransactionCompleted(result.Executed ? "executed" : "aborted");
-            return result;
+            // The engine records the outcome (pepperx.resp.transactions).
+            return await _Engine.TransactionExecuteAsync(context, request, token).ConfigureAwait(false);
         }
 
         /// <summary>

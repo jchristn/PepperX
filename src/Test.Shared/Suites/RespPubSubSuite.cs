@@ -468,7 +468,7 @@ namespace Test.Shared.Suites
                 {
                     listener.InstrumentPublished = (instrument, l) =>
                     {
-                        if (instrument.Meter.Name == PepperXTelemetry.SourceName && instrument.Name.StartsWith("pepperx.pubsub.", StringComparison.Ordinal)) l.EnableMeasurementEvents(instrument);
+                        if (instrument.Meter.Name == PepperXTelemetry.SourceName && (instrument.Name.StartsWith("pepperx.pubsub.", StringComparison.Ordinal) || instrument.Name.StartsWith("pepperx.resp.pubsub.", StringComparison.Ordinal))) l.EnableMeasurementEvents(instrument);
                     };
                     listener.SetMeasurementEventCallback<long>((instrument, value, tags, state) => totals.AddOrUpdate(instrument.Name, value, (k, v) => v + value));
                     listener.Start();
@@ -479,7 +479,7 @@ namespace Test.Shared.Suites
                         await pub.CommandAsync("PUBLISH", p + "c", "x").ConfigureAwait(false);
                         await a.ReadAsync().ConfigureAwait(false);
                     }
-                    Check.True(await TestWait.UntilAsync(() => totals.ContainsKey("pepperx.pubsub.published") && totals.ContainsKey("pepperx.pubsub.delivered") && totals.ContainsKey("pepperx.pubsub.subscriptions"), ct).ConfigureAwait(false),
+                    Check.True(await TestWait.UntilAsync(() => totals.ContainsKey("pepperx.resp.pubsub.messages") && totals.ContainsKey("pepperx.pubsub.delivered") && totals.ContainsKey("pepperx.resp.pubsub.subscribers"), ct).ConfigureAwait(false),
                         "instruments recorded: " + String.Join(",", totals.Keys));
                 }
             }));

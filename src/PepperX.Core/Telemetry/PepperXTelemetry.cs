@@ -185,21 +185,14 @@ namespace PepperX.Core.Telemetry
         private static readonly UpDownCounter<long> _EventSubscriptions = Meter.CreateUpDownCounter<long>(
             "pepperx.events.subscriptions", "{subscription}", "Active event subscriptions on this node.");
 
-        // RESP pub/sub, keyspace notifications, transactions, and blocking commands (M12).
-        private static readonly Counter<long> _PubSubPublished = Meter.CreateCounter<long>(
-            "pepperx.pubsub.published", "{message}", "Pub/sub messages published on this node, by kind (channel, shard, keyspace).");
+        // RESP pub/sub deliveries and drops, and blocking outcomes (M12); message, subscriber, transaction, and
+        // blocked-client counts are DataTypeTelemetry's pepperx.resp.* instruments (M15).
         private static readonly Counter<long> _PubSubDelivered = Meter.CreateCounter<long>(
             "pepperx.pubsub.delivered", "{message}", "Pub/sub messages delivered to subscribers on this node.");
         private static readonly Counter<long> _PubSubDropped = Meter.CreateCounter<long>(
             "pepperx.pubsub.dropped", "{message}", "Pub/sub messages dropped, by reason (output_buffer, publish_failed).");
-        private static readonly UpDownCounter<long> _PubSubSubscriptions = Meter.CreateUpDownCounter<long>(
-            "pepperx.pubsub.subscriptions", "{subscription}", "Active pub/sub subscriptions on this node.");
-        private static readonly Counter<long> _Transactions = Meter.CreateCounter<long>(
-            "pepperx.transactions", "{transaction}", "MULTI/EXEC transactions, by outcome (executed, aborted, execabort, discarded).");
         private static readonly Counter<long> _BlockingCompleted = Meter.CreateCounter<long>(
             "pepperx.blocking.completed", "{command}", "Blocking commands that waited, by outcome (served, timeout, unblocked, cancelled).");
-        private static readonly UpDownCounter<long> _BlockedClients = Meter.CreateUpDownCounter<long>(
-            "pepperx.blocking.clients", "{client}", "Clients currently blocked on this node.");
 
         private static Func<StorageCapacitySnapshot?>? _CapacityProvider;
 
@@ -542,13 +535,6 @@ namespace PepperX.Core.Telemetry
             _EventSubscriptions.Add(delta);
         }
 
-        /// <summary>Count a published pub/sub message.</summary>
-        /// <param name="kind">channel, shard, or keyspace.</param>
-        public static void PubSubPublished(string kind)
-        {
-            _PubSubPublished.Add(1, new TagList { { "pepperx.pubsub.kind", kind } });
-        }
-
         /// <summary>Count pub/sub deliveries.</summary>
         /// <param name="count">Receivers.</param>
         public static void PubSubDelivered(long count)
@@ -563,20 +549,6 @@ namespace PepperX.Core.Telemetry
             _PubSubDropped.Add(1, new TagList { { TagReason, reason } });
         }
 
-        /// <summary>Track pub/sub subscriptions opening (+n) or closing (-n).</summary>
-        /// <param name="delta">Change.</param>
-        public static void PubSubSubscriptionsChanged(long delta)
-        {
-            _PubSubSubscriptions.Add(delta);
-        }
-
-        /// <summary>Count a transaction outcome.</summary>
-        /// <param name="outcome">executed, aborted, execabort, or discarded.</param>
-        public static void TransactionCompleted(string outcome)
-        {
-            _Transactions.Add(1, new TagList { { "pepperx.transaction.outcome", outcome } });
-        }
-
         /// <summary>Count a blocking command that waited, by outcome.</summary>
         /// <param name="outcome">served, timeout, unblocked, or cancelled.</param>
         public static void BlockingCompleted(string outcome)
@@ -584,12 +556,6 @@ namespace PepperX.Core.Telemetry
             _BlockingCompleted.Add(1, new TagList { { "pepperx.blocking.outcome", outcome } });
         }
 
-        /// <summary>Track clients blocking (+1) or unblocking (-1).</summary>
-        /// <param name="delta">Change.</param>
-        public static void BlockedClientsChanged(long delta)
-        {
-            _BlockedClients.Add(delta);
-        }
 
         /// <summary>Count a captured request-history record.</summary>
         public static void RequestHistoryCaptured()

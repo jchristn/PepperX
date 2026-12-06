@@ -694,7 +694,7 @@ namespace PepperX.Server.Api.Resp
             state.Queued.Clear();
             state.Transaction.EndMulti();
             state.Transaction.Unwatch();
-            PepperXTelemetry.TransactionCompleted("discarded");
+            DataTypeTelemetry.RecordTransaction(DataTypeTelemetry.OutcomeDiscarded);
             return CommandReply.Ok;
         }
 
@@ -718,7 +718,7 @@ namespace PepperX.Server.Api.Resp
             {
                 state.Transaction.EndMulti();
                 state.Transaction.Unwatch();
-                PepperXTelemetry.TransactionCompleted("execabort");
+                DataTypeTelemetry.RecordTransaction(DataTypeTelemetry.OutcomeExecAborted);
                 return CommandReply.Error(TransactionCoordinator.ExecAbortError);
             }
 
@@ -733,7 +733,7 @@ namespace PepperX.Server.Api.Resp
                         _Store.Statistics.RecordOomRejection();
                         state.Transaction.EndMulti();
                         state.Transaction.Unwatch();
-                        PepperXTelemetry.TransactionCompleted("execabort");
+                        DataTypeTelemetry.RecordTransaction(DataTypeTelemetry.OutcomeExecAborted);
                         return CommandReply.Error("EXECABORT Transaction discarded because of: " + RedisErrors.OutOfMemory.Substring(0));
                     }
                 }
@@ -806,7 +806,7 @@ namespace PepperX.Server.Api.Resp
                 state.Transaction.EndMulti();
                 state.Transaction.Unwatch();
                 result = new DataTypeTransactionResult { Executed = hold };
-                PepperXTelemetry.TransactionCompleted(hold ? "executed" : "aborted");
+                DataTypeTelemetry.RecordTransaction(hold ? DataTypeTelemetry.OutcomeExecuted : DataTypeTelemetry.OutcomeWatchAborted);
             }
             if (!result.Executed) return CommandReply.NilArray;
 

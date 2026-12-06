@@ -325,6 +325,13 @@ namespace Test.Shared.Suites
                     await admin.CommandAsync("CONFIG", "SET", "notify-keyspace-events", "KEA").ConfigureAwait(false);
                 }
                 Expect(await p.RunAsync("SET", "k", "x").ConfigureAwait(false), "on again", "KS k set", "KE set k");
+
+                // PUT /v1.0/admin/settings changes the same flags live (M13-04 reports Resp.NotifyKeyspaceEvents as live).
+                await PutSettingsAsync(server, "{\"RespNotifyKeyspaceEvents\":\"\"}", ct).ConfigureAwait(false);
+                await p.Commands.CommandAsync("SET", "k", "y").ConfigureAwait(false);
+                Check.Equal(0, (await p.Subscriber.DrainAsync(TimeSpan.FromMilliseconds(400)).ConfigureAwait(false)).Count, "off through the settings API");
+                await PutSettingsAsync(server, "{\"RespNotifyKeyspaceEvents\":\"KEA\"}", ct).ConfigureAwait(false);
+                Expect(await p.RunAsync("SET", "k", "z").ConfigureAwait(false), "on through the settings API", "KS k set", "KE set k");
             }));
 
             cases.Add(Case("T-KSN-31", "n notifies new before the event of the write that creates a key", "KEAn", async (p, server, ct) =>
@@ -489,6 +496,17 @@ namespace Test.Shared.Suites
                     }
                 }
             }, skipReason: skip);
+        }
+
+        private static async Task PutSettingsAsync(RestTestServer server, string json, CancellationToken ct)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, "/v1.0/admin/settings"))
+            {
+                request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+                HttpResponseMessage response = await server.Client.SendAsync(request, ct).ConfigureAwait(false);
+                string text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                Check.True(response.IsSuccessStatusCode && text.Contains("Resp.NotifyKeyspaceEvents", StringComparison.Ordinal), "settings PUT applied live: " + text);
+            }
         }
 
         private static void Expect(List<string> actual, string what, params string[] expected)

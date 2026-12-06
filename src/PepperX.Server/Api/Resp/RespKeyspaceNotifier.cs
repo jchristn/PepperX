@@ -352,13 +352,13 @@ namespace PepperX.Server.Api.Resp
                 {
                     byte[] channel = Concat("__keyspace@" + dbText + "__:", key);
                     if (_Broker.MayHaveReceivers(channel)) _Broker.PublishLocal(channel, eventName);
-                    PepperXTelemetry.PubSubPublished("keyspace");
+                    DataTypeTelemetry.RecordPubSubMessage("channel");
                 }
                 if ((flags & KeyspaceEventClassEnum.Keyevent) != 0)
                 {
                     byte[] channel = Concat("__keyevent@" + dbText + "__:", eventName);
                     if (_Broker.MayHaveReceivers(channel)) _Broker.PublishLocal(channel, key);
-                    PepperXTelemetry.PubSubPublished("keyspace");
+                    DataTypeTelemetry.RecordPubSubMessage("channel");
                 }
             }
         }

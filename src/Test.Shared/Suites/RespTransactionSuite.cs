@@ -411,6 +411,17 @@ a GET {p}k
                     Check.Equal("-ERR the transaction already has 3 queued commands; the limit is 3 (Resp.MaxTransactionCommands)\r\n", await a.CommandAsync("INCR", "q").ConfigureAwait(false), "over the limit");
                     Check.Equal("-EXECABORT Transaction discarded because of previous errors.\r\n", await a.CommandAsync("EXEC").ConfigureAwait(false), "aborted");
                     Check.Equal("$-1\r\n", await a.CommandAsync("GET", "q").ConfigureAwait(false), "nothing ran");
+
+                    // PUT /v1.0/admin/settings raises the limit live.
+                    using (System.Net.Http.HttpRequestMessage put = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Put, "/v1.0/admin/settings"))
+                    {
+                        put.Content = new System.Net.Http.StringContent("{\"RespMaxTransactionCommands\":5}", Encoding.UTF8, "application/json");
+                        System.Net.Http.HttpResponseMessage response = await server.Client.SendAsync(put, ct).ConfigureAwait(false);
+                        Check.True(response.IsSuccessStatusCode, "settings PUT");
+                    }
+                    await a.CommandAsync("MULTI").ConfigureAwait(false);
+                    for (int i = 0; i < 5; i++) Check.Equal("+QUEUED\r\n", await a.CommandAsync("INCR", "q").ConfigureAwait(false), "queued under the new limit " + i);
+                    Check.Equal("*5\r\n:1\r\n:2\r\n:3\r\n:4\r\n:5\r\n", await a.CommandAsync("EXEC").ConfigureAwait(false), "ran");
                 }
             }, skipReason: PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"));
 
