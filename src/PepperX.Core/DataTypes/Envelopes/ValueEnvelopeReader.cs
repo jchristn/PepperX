@@ -111,7 +111,7 @@ namespace PepperX.Core.DataTypes.Envelopes
                 throw Bad("$.Type", "A String is written as its bytes with any content type other than " + ValueEnvelope.ContentType + ", not as an envelope.");
             }
             if (type != ValueTypeEnum.Hash && type != ValueTypeEnum.List && type != ValueTypeEnum.Set && type != ValueTypeEnum.SortedSet
-                && type != ValueTypeEnum.Stream && type != ValueTypeEnum.Json)
+                && type != ValueTypeEnum.Stream && type != ValueTypeEnum.Json && type != ValueTypeEnum.VectorSet)
             {
                 throw Bad("$.Type", "Envelopes of type " + type + " are not supported yet.");
             }
@@ -128,6 +128,7 @@ namespace PepperX.Core.DataTypes.Envelopes
             ValueEnvelope? result = null;
             StreamEnvelope? stream = type == ValueTypeEnum.Stream ? new StreamEnvelope() : null;
             List<StreamGroupSnapshot>? groups = null;
+            PepperX.Core.DataTypes.Vectors.VectorSetEnvelope? vectors = type == ValueTypeEnum.VectorSet ? new PepperX.Core.DataTypes.Vectors.VectorSetEnvelope() : null;
 
             while (Next(ref r) == JsonTokenType.PropertyName)
             {
@@ -159,6 +160,10 @@ namespace PepperX.Core.DataTypes.Envelopes
                             ReadStreamEntries(ref r, base64, stream!);
                             result = stream;
                             break;
+                        case ValueTypeEnum.VectorSet:
+                            PepperX.Core.DataTypes.Vectors.VectorSetEnvelopeCodec.ReadValue(ref r, json, base64, vectors!);
+                            result = vectors;
+                            break;
                     }
                 }
                 else if (type == ValueTypeEnum.Hash && r.ValueTextEquals("FieldExpiresUtc"))
@@ -171,6 +176,10 @@ namespace PepperX.Core.DataTypes.Envelopes
                     Next(ref r);
                     groups = ReadGroups(ref r, base64);
                 }
+                else if (type == ValueTypeEnum.VectorSet && PepperX.Core.DataTypes.Vectors.VectorSetEnvelopeCodec.IsHeaderProperty(ref r))
+                {
+                    PepperX.Core.DataTypes.Vectors.VectorSetEnvelopeCodec.ReadHeaderProperty(ref r, vectors!);
+                }
                 else
                 {
                     Next(ref r);
@@ -180,6 +189,7 @@ namespace PepperX.Core.DataTypes.Envelopes
 
             if (hash != null && expiries != null) ApplyExpiries(hash, expiries);
             if (stream != null && groups != null) stream.Groups = groups;
+            if (vectors != null) PepperX.Core.DataTypes.Vectors.VectorSetEnvelopeCodec.Validate(vectors);
             result!.Count = result.PresentCount();
             return result;
         }

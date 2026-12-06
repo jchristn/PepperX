@@ -63,6 +63,16 @@ namespace PepperX.Core.DataTypes.Envelopes
                         Groups = x.Groups.OrderBy(g => g.Name, ByteOrder.Instance).ToList()
                     };
                     break;
+                case PepperX.Core.DataTypes.Vectors.VectorSetEnvelope v:
+                    result = new PepperX.Core.DataTypes.Vectors.VectorSetEnvelope
+                    {
+                        Dimensions = v.Dimensions,
+                        Quantization = v.Quantization,
+                        M = v.M,
+                        ProjectionInputDimension = v.ProjectionInputDimension,
+                        Entries = v.Entries.OrderBy(e => e.Element, ByteOrder.Instance).Skip(skip).Take(takeInt).ToList()
+                    };
+                    break;
                 case JsonEnvelope j:
                     result = new JsonEnvelope { Document = j.Document };
                     total = 1;

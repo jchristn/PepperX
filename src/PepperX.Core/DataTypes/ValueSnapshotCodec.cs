@@ -81,6 +81,9 @@ namespace PepperX.Core.DataTypes
                     case StreamEnvelope x:
                         EncodeStream(w, x);
                         break;
+                    case PepperX.Core.DataTypes.Vectors.VectorSetEnvelope v:
+                        PepperX.Core.DataTypes.Vectors.VectorSetSnapshotCodec.Encode(w, v);
+                        break;
                     case JsonEnvelope j:
                         w.Write7BitEncodedInt64(1);
                         WriteBytes(w, j.Document);
@@ -168,6 +171,9 @@ namespace PepperX.Core.DataTypes
                             break;
                         case ValueTypeEnum.Stream:
                             result = DecodeStream(r, count);
+                            break;
+                        case ValueTypeEnum.VectorSet:
+                            result = PepperX.Core.DataTypes.Vectors.VectorSetSnapshotCodec.Decode(r, count);
                             break;
                         case ValueTypeEnum.Json:
                             if (count != 1) throw new ExtentCorruptException("A JSON snapshot holds one document.");
