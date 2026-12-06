@@ -23,6 +23,15 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
 - **There is no downgrade.** Copy the PostgreSQL and extent volumes before upgrading; once migration 7
   has run, the way back to 0.1.x is to restore that copy. See `docker/README.md`, "Upgrading a Durable
   stack to 0.2.0".
+- **Keys become bytes, and migration 7 rewrites `extents`.** `extents.object_key`,
+  `search_changes.object_key`, and `ts_rules.destination_key` change from `varchar(1024)` to `bytea`,
+  converted with each key's exact UTF-8 bytes, so every existing key keeps its name. The conversion
+  rewrites the `extents` table under an exclusive lock, so the first start on a large database takes
+  longer; plan the upgrade window for it. Durable listings ordered by key change from the database's
+  locale order to byte order (uppercase before lowercase). REST `?key=%XX` is now read as octets: valid
+  UTF-8 percent-encoding means what it did, but an invalid sequence such as `%FF` now addresses that
+  byte instead of U+FFFD. All nodes must run 0.2.0 together: an older node would misread the
+  `KeyBase64` fields in events and extent headers.
 - **Settings files need no changes.** Every new setting has a default. `Resp.CasRetryCount` is still
   accepted and ignored.
 - **.NET 10 is required** to build the server or use the C# SDK; .NET 8 is no longer targeted.
@@ -131,7 +140,7 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   keys by type and snapshot counters in statistics, mode on health, restart with confirmation,
   typed errors for the new error codes, and a data-types walkthrough console app in each language.
 - **Postman**: a `memoryBaseUrl` variable and the folders Data types, Redis 8 types and search, Memory
-  mode, and Backups, with saved responses and `pm.test` assertions on every request.
+  mode, Backups, and Binary and empty keys, with saved responses and `pm.test` assertions on every request.
 - **Docker**: `docker/compose.memory.yaml` (one Memory node and its dashboard, optional telemetry, no
   PostgreSQL, `mem_limit` from `PEPPERX_MEMORY_LIMIT`), `docker/config/memory.json`,
   `pepperx.memory.json`, the `PEPPERX_MEMORY_*` variables in `docker/.env`, and `--memory` for the
@@ -141,6 +150,19 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   blocking, two-node cases for every cross-node behavior, a differential fuzz suite, and the
   `tests/redis-py/interop.py`, `tests/ioredis/interop.mjs`, `tests/RedisBenchmark.sh`, and
   `tests/newman.sh` scripts (with `.bat` versions where applicable). 5,384 cases on the console runner.
+- **Binary keys and the empty key.** A key is a byte string, as in Redis, in both modes: keys that
+  are not valid UTF-8 round-trip exactly, `"\xff"`, `"\x80"`, and `"\xef\xbf\xbd"` are three keys,
+  Durable keys may contain NUL, and `""` is a valid key over RESP and the command interface. `SCAN`
+  and `KEYS` patterns match bytes, and keyspace notifications, blocking wake-ups, extent headers,
+  backups, and events keep the exact bytes. JSON carries a key that is not valid UTF-8 as `Key` null
+  plus `KeyBase64` (also `SourceKeyBase64`, `DestinationKeyBase64`, and `PrefixesBase64`); REST object
+  routes take `?keyBase64=`, the command interface `KeyBase64` (and `Watch[i].KeyBase64`), WebSocket
+  envelopes `KeyBase64`, and MCP tools `keyBase64`. The REST, S3, WebSocket, and MCP object operations
+  refuse the empty key with `400` "The empty key is reachable only over RESP and the command
+  interface."; listings show it as `"Key": ""`. S3 listings omit keys that are not valid UTF-8 or that
+  XML 1.0 cannot carry, and S3 refuses a key containing NUL. The dashboard shows such keys in quoted
+  form with a badge, and the SDKs accept byte keys and expose `KeyBytes`, `key_bytes`, and `keyBytes`.
+  See `RESP_API.md` and `REST_API.md`.
 - New documents: `DATA_TYPES.md`, `SEARCH.md`, `MEMORY_MODE.md`, and `BACKUPS.md`.
 
 ### Changed
@@ -185,9 +207,20 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   `linux/amd64` so geospatial results match x86-64 Redis to the last digit.
 - Every protocol's write path, expiry, and eviction now bump a key's `Version`, which `WATCH` and the
   transaction endpoint's `Watch` compare.
+- **Listings ordered by key use unsigned byte order** in both modes (Durable used the database's
+  locale order, Memory UTF-16 order), so the two modes list in the same order for the first time.
+- **REST `?key=` is percent-decoded to octets**, so `?key=%FF` addresses byte 0xFF instead of U+FFFD.
+- **Durable key length.** `Storage.MaxKeyBytes` is clamped to 1..2048 (default 1024, unchanged),
+  counted in bytes, and enforced on every Durable path that creates or renames a key, with
+  `ERR key exceeds Storage.MaxKeyBytes (1024 bytes) in Durable mode`. A long key on the Durable string
+  path no longer reports `StringTooLong`, and structured values no longer fail inside PostgreSQL. Memory
+  mode has no key limit over RESP, as in Redis.
 
 ### Fixed
 
+- Keys with invalid UTF-8 bytes collided: every invalid sequence decoded to U+FFFD, so `SET "\xff" a`
+  then `SET "\x80" b` made `GET "\xff"` return `b`. The empty key failed in Memory mode with the
+  internal message `Value cannot be null. (Parameter 'Key')`.
 - S3 `GetObject` with a suffix range (`Range: bytes=-N`, which `aws s3api get-object --range` and the SDKs
   send) failed with `InternalError`; it now returns the last N bytes with `206` and `Content-Range`.
 - REST `HEAD` on a string object sent `Content-Length: 0`; it now sends the object's size, as a `GET`
@@ -231,9 +264,6 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   test send) are not supported; the node does not answer them.
 - With `OtlpProtocol` set to `http`, the OTLP exporter still posts to the endpoint URL without the
   `/v1/{signal}` path. Use `grpc`.
-- Keys are decoded as UTF-8, so a key with invalid UTF-8 bytes does not round-trip (invalid bytes become
-  U+FFFD, so two such keys can collide), a Durable key may not contain a NUL byte, and the empty key is
-  refused.
 - In Durable mode, `PUBSUB` counts and the reply of `PUBLISH` count only the receiving node's
   subscribers, though delivery reaches every node. Keyspace flags `o`, `c`, and `m` are accepted and
   produce no events. `INFO keyspace` reports `expires=0`.

@@ -164,10 +164,22 @@ namespace PepperX.Server.Api.Rest
             foreach (PropertyInfo p in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
             {
                 if (!p.CanRead || p.GetIndexParameters().Length > 0) continue;
-                if (p.GetCustomAttribute<System.Text.Json.Serialization.JsonIgnoreAttribute>() != null) continue;
+                System.Text.Json.Serialization.JsonIgnoreAttribute? ignore = p.GetCustomAttribute<System.Text.Json.Serialization.JsonIgnoreAttribute>();
+                if (ignore != null && ignore.Condition == System.Text.Json.Serialization.JsonIgnoreCondition.Always) continue;
                 OpenApiSchemaMetadata property = PropertySchema(schemas, p.PropertyType, visiting);
                 NullabilityInfo nullability = _Nullability.Create(p);
                 if (nullability.ReadState == NullabilityState.Nullable || Nullable.GetUnderlyingType(p.PropertyType) != null) property.Nullable = true;
+                // M24.6: a key written through RedisKeyJsonConverter is null when it is not valid UTF-8.
+                System.Text.Json.Serialization.JsonConverterAttribute? converter = p.GetCustomAttribute<System.Text.Json.Serialization.JsonConverterAttribute>();
+                if (converter != null && converter.ConverterType == typeof(PepperX.Core.Serialization.RedisKeyJsonConverter))
+                {
+                    property.Nullable = true;
+                    property.Description = "Key; null when the key is not valid UTF-8, and then " + p.Name + "Base64 holds its bytes";
+                }
+                else if (p.Name.EndsWith("Base64", StringComparison.Ordinal) && type.GetProperty(p.Name.Substring(0, p.Name.Length - 6)) != null)
+                {
+                    property.Description = "The key bytes in standard base64; present only when the key is not valid UTF-8";
+                }
                 schema.Properties[p.Name] = property;
             }
             visiting.Remove(type);

@@ -27,6 +27,10 @@ namespace PepperX.Server.Api.Rest
         #region Private-Members
 
         private const int _ChunkBytes = 65536;
+        // M24.6: the key of an object route, in either form.
+        private const string KeyParameterText = "Object key, percent-decoded to octets (%FF is the byte 0xFF). Give key or keyBase64. The empty key is refused with 400 (\"The empty key is reachable only over RESP and the command interface.\")";
+        private const string KeyBase64ParameterText = "Object key bytes in base64 (standard or URL-safe alphabet, padding optional), for a key that is not valid UTF-8. With key as well, both must name the same bytes, otherwise 400. Invalid base64 and the empty value are 400";
+
         private readonly ObjectWriteService _Writes;
         private readonly ObjectReadService _Reads;
         private readonly ObjectDeleteService _Deletes;
@@ -74,7 +78,8 @@ namespace PepperX.Server.Api.Rest
             server.Put("/v1.0/containers/{container}/object", RawWriteAsync, openApi => openApi
                 .WithTags("Objects", "Data Types").WithDescription("Write an object with the payload as the request body. Metadata via x-pepperx-* headers. Expiry via x-pepperx-ttl-seconds (whole seconds), x-pepperx-expires-utc (ISO 8601), or x-pepperx-no-expiry: true; with none, the container's default TTL applies. With Content-Type: application/vnd.pepperx.value+json the body is a value envelope (the JSON a read of a hash, list, set, sorted set, or stream returns) and the key becomes that structured value, replacing any value of any type; an envelope with no members deletes the key (200, Deleted: true). The envelope is capped by Storage.MaxStructuredWriteBytes (413). Any other content type, including application/json, stores the body as a string.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
-                .WithParameter(OpenApiParameterMetadata.Query("key", "Object key", true))
+                .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("nooverwrite", "Fail if the key exists", false))
                 .WithParameter(OpenApiParameterMetadata.Header(Constants.TtlSecondsHeader, "Time-to-live in whole seconds (greater than zero)", false))
                 .WithParameter(OpenApiParameterMetadata.Header(Constants.ExpiresUtcHeader, "Absolute ISO 8601 UTC expiry (must be in the future)", false))
@@ -82,7 +87,7 @@ namespace PepperX.Server.Api.Rest
                 .WithRequestBody(DataTypeOpenApi.ObjectWriteBody())
                 .WithResponse(201, OpenApiResponseMetadata.Json("Write result", OpenApiSchemaMetadata.CreateRef("ObjectWriteResponse")))
                 .WithResponse(200, OpenApiResponseMetadata.Json("An empty envelope deleted the key (Deleted: true)", OpenApiSchemaMetadata.CreateRef("ObjectWriteResponse")))
-                .WithResponse(400, DataTypeOpenApi.Error("Invalid expiry (BadRequest) or a malformed envelope (InvalidValueEnvelope, naming the JSON path)"))
+                .WithResponse(400, DataTypeOpenApi.Error("Invalid expiry (BadRequest), a malformed envelope (InvalidValueEnvelope, naming the JSON path), or a bad key (BadRequest: missing, key and keyBase64 naming different keys, invalid base64, or the empty key)"))
                 .WithResponse(409, OpenApiResponseMetadata.Create("Key exists"))
                 .WithResponse(413, DataTypeOpenApi.Error("Payload, or envelope over Storage.MaxStructuredWriteBytes (ObjectTooLarge)"))
                 .WithResponse(507, DataTypeOpenApi.Error("Memory mode: the memory limit is reached and nothing can be evicted (InsufficientStorage)")));
@@ -90,42 +95,50 @@ namespace PepperX.Server.Api.Rest
             server.Post<WriteObjectRequest>("/v1.0/containers/{container}/object", EnvelopeWriteAsync, openApi => openApi
                 .WithTags("Objects", "Data Types").WithDescription("Write an object using a JSON request with a base64 payload and metadata. Optional TtlSeconds, ExpiresUtc, or NoExpiry set the expiry; with none, the container's default TTL applies. For a structured value, send Value (the whole value envelope, or with ValueType only the envelope's inner Value) instead of DataBase64; ContentType application/vnd.pepperx.value+json with DataBase64 holding the envelope also works.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
-                .WithParameter(OpenApiParameterMetadata.Query("key", "Object key", true))
+                .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
                 .WithRequestBody(DataTypeOpenApi.WriteObjectRequestBody())
                 .WithResponse(201, OpenApiResponseMetadata.Json("Write result", OpenApiSchemaMetadata.CreateRef("ObjectWriteResponse")))
                 .WithResponse(200, OpenApiResponseMetadata.Json("An empty envelope deleted the key (Deleted: true)", OpenApiSchemaMetadata.CreateRef("ObjectWriteResponse")))
-                .WithResponse(400, DataTypeOpenApi.Error("Malformed request or envelope"))
+                .WithResponse(400, DataTypeOpenApi.Error("Malformed request or envelope, or a bad key (missing, key and keyBase64 naming different keys, invalid base64, or the empty key)"))
                 .WithResponse(413, DataTypeOpenApi.Error("Payload or envelope too large")));
 
             server.Get("/v1.0/containers/{container}/object", ReadAsync, openApi => openApi
                 .WithTags("Objects", "Data Types").WithDescription("Read an object. A string returns its bytes. A structured value (hash, list, set, sorted set, stream) returns its JSON value envelope with Content-Type application/vnd.pepperx.value+json, members in deterministic order, paged by offset and count, and truncated at Storage.MaxRenderMembers (Truncated: true; Count is always the total). Content-Length and ETag describe the JSON body, and the Range header applies to it. x-pepperx-value-type, x-pepperx-version, and (for structured values) x-pepperx-member-count are returned on every read.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
-                .WithParameter(OpenApiParameterMetadata.Query("key", "Object key", true))
+                .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("offset", "Structured values: members to skip (zero or greater). Ignored for strings.", false))
                 .WithParameter(OpenApiParameterMetadata.Query("count", "Structured values: members to return (zero or greater). Ignored for strings.", false))
                 .WithResponse(200, DataTypeOpenApi.ObjectReadResponse())
                 .WithResponse(206, OpenApiResponseMetadata.Binary("Partial content for a Range request"))
-                .WithResponse(400, DataTypeOpenApi.Error("Invalid offset or count"))
+                .WithResponse(400, DataTypeOpenApi.Error("Invalid offset or count, or a bad key (missing, key and keyBase64 naming different keys, invalid base64, or the empty key)"))
                 .WithResponse(404, OpenApiResponseMetadata.NotFound()));
 
             server.Head("/v1.0/containers/{container}/object", HeadAsync, openApi => openApi
                 .WithTags("Objects", "Data Types").WithDescription("Check object existence and return metadata headers, including x-pepperx-value-type, x-pepperx-version, and (for structured values) x-pepperx-member-count.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
-                .WithParameter(OpenApiParameterMetadata.Query("key", "Object key", true))
+                .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
+                .WithResponse(400, OpenApiResponseMetadata.Create("A bad key: missing, key and keyBase64 naming different keys, invalid base64, or the empty key (BadRequest)"))
                 .WithResponse(200, OpenApiResponseMetadata.Create("Exists"))
                 .WithResponse(404, OpenApiResponseMetadata.NotFound()));
 
             server.Get("/v1.0/containers/{container}/object/metadata", ReadMetadataAsync, openApi => openApi
                 .WithTags("Objects", "Data Types").WithDescription("Read an object's full metadata, including labels, tags, the metadata object, and ValueType, Version, MemberCount, MemberBytes, and EncodingHint.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
-                .WithParameter(OpenApiParameterMetadata.Query("key", "Object key", true))
+                .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
+                .WithResponse(400, OpenApiResponseMetadata.Create("A bad key: missing, key and keyBase64 naming different keys, invalid base64, or the empty key (BadRequest)"))
                 .WithResponse(200, OpenApiResponseMetadata.Json("Object metadata", null))
                 .WithResponse(404, OpenApiResponseMetadata.NotFound()));
 
             server.Put<UpdateMetadataRequest>("/v1.0/containers/{container}/object/metadata", UpdateMetadataAsync, openApi => openApi
                 .WithTag("Objects").WithDescription("Update an object's metadata (rewrites the extent, preserving the payload).")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
-                .WithParameter(OpenApiParameterMetadata.Query("key", "Object key", true))
+                .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
+                .WithResponse(400, OpenApiResponseMetadata.Create("A bad key: missing, key and keyBase64 naming different keys, invalid base64, or the empty key (BadRequest)"))
                 .WithRequestBody(OpenApiRequestBodyMetadata.Json(null, "Metadata update", true))
                 .WithResponse(200, OpenApiResponseMetadata.Json("Write result", null))
                 .WithResponse(404, OpenApiResponseMetadata.NotFound()));
@@ -133,16 +146,19 @@ namespace PepperX.Server.Api.Rest
             server.Put<UpdateExpiryRequest>("/v1.0/containers/{container}/object/expiry", UpdateExpiryAsync, openApi => openApi
                 .WithTag("Objects").WithDescription("Set, change, or clear an object's expiry in place (the payload is not rewritten). Send ExpiresUtc or TtlSeconds to set it, or neither to clear it so the object never expires. An expiry at or before now expires the object immediately. Condition (Always, IfNoExpiry, IfHasExpiry, IfGreater, IfLess) mirrors Redis EXPIRE NX/XX/GT/LT; Applied is false when it is not met.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
-                .WithParameter(OpenApiParameterMetadata.Query("key", "Object key", true))
+                .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
                 .WithRequestBody(OpenApiRequestBodyMetadata.Json(null, "Expiry update", true))
                 .WithResponse(200, OpenApiResponseMetadata.Json("Expiry result", null))
-                .WithResponse(400, OpenApiResponseMetadata.Create("Both ExpiresUtc and TtlSeconds set"))
+                .WithResponse(400, OpenApiResponseMetadata.Create("Both ExpiresUtc and TtlSeconds set, or a bad key (missing, key and keyBase64 naming different keys, invalid base64, or the empty key)"))
                 .WithResponse(404, OpenApiResponseMetadata.NotFound()));
 
             server.Delete("/v1.0/containers/{container}/object", DeleteAsync, openApi => openApi
                 .WithTag("Objects").WithDescription("Delete an object. Waits for in-flight reads before destroying the payload.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
-                .WithParameter(OpenApiParameterMetadata.Query("key", "Object key", true))
+                .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
+                .WithResponse(400, OpenApiResponseMetadata.Create("A bad key: missing, key and keyBase64 naming different keys, invalid base64, or the empty key (BadRequest)"))
                 .WithResponse(204, OpenApiResponseMetadata.NoContent())
                 .WithResponse(404, OpenApiResponseMetadata.NotFound()));
 

@@ -2,6 +2,8 @@ namespace PepperX.Core.Requests
 {
     using System;
     using System.Collections.Generic;
+    using System.Text.Json.Serialization;
+    using PepperX.Core.Serialization;
 
     /// <summary>
     /// One data-type command for the command interface (D13): REST <c>POST /v1.0/containers/{c}/command</c>, the
@@ -23,10 +25,29 @@ namespace PepperX.Core.Requests
         #region Public-Members
 
         /// <summary>
-        /// The key, or null for a keyless command. REST carries it in the <c>key</c> query parameter instead; a
-        /// transaction entry carries it here.
+        /// The key, or null for a keyless command; <c>""</c> is the empty key (D40). REST may carry it in the
+        /// <c>key</c> or <c>keyBase64</c> query parameter instead; a transaction entry carries it here. Written as
+        /// null for a key that is not valid UTF-8 (its bytes travel in <see cref="KeyBase64"/>, M24.6).
         /// </summary>
+        [JsonConverter(typeof(RedisKeyJsonConverter))]
         public string? Key { get; set; } = null;
+
+        /// <summary>
+        /// The key's bytes in standard or URL-safe base64, for a key that is not valid UTF-8 (M24.6); <c>""</c> is the
+        /// empty key. When <see cref="Key"/> is also given, both must name the same bytes. Absent when null.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? KeyBase64
+        {
+            get
+            {
+                return _KeyBase64 ?? RedisKeyJsonConverter.GetKeyBase64(Key);
+            }
+            set
+            {
+                _KeyBase64 = value;
+            }
+        }
 
         /// <summary>
         /// Command name, case-insensitive (<c>HSET</c>, <c>xgroup</c>).
@@ -44,6 +65,12 @@ namespace PepperX.Core.Requests
         /// send, for binary members and values. Numbers are unaffected.
         /// </summary>
         public string? ArgumentEncoding { get; set; } = null;
+
+        #endregion
+
+        #region Private-Members
+
+        private string? _KeyBase64 = null;
 
         #endregion
 

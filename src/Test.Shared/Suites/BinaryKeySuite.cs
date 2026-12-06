@@ -26,6 +26,12 @@ namespace Test.Shared.Suites
         /// </summary>
         public static string BaseId => _BaseId;
 
+        /// <summary>
+        /// Why binary-key cases skip on the Durable target, or null once Durable stores keys as <c>bytea</c> (M24-04).
+        /// <see cref="BinaryKeyProtocolSuite"/> uses it too, so one change un-skips both.
+        /// </summary>
+        public static string? DurableSkipReason => _DurableSkip;
+
         #endregion
 
         #region Private-Members

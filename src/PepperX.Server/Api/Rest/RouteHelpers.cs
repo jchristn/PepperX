@@ -98,18 +98,47 @@ namespace PepperX.Server.Api.Rest
         }
 
         /// <summary>
-        /// Get the required object key from the <c>key</c> query parameter.
+        /// Get the required object key of an object route (M24.6): <c>?key=</c>, percent-decoded to octets from the raw
+        /// query string (so <c>%FF</c> is the byte 0xFF), or <c>?keyBase64=</c> (standard or URL-safe alphabet,
+        /// padding optional). Both may be given only when they name the same bytes.
         /// </summary>
         /// <param name="request">API request.</param>
-        /// <returns>The decoded key.</returns>
-        /// <exception cref="ArgumentException">The key query parameter is missing, or names the empty key, which the
-        /// object routes cannot address (D40).</exception>
+        /// <returns>The key.</returns>
+        /// <exception cref="ArgumentException">Neither parameter is given; the two differ; <c>keyBase64</c> is not base64;
+        /// or the key is the empty key, which the object routes cannot address (D40).</exception>
         public static string Key(ApiRequest request)
         {
-            string? value = request.Query["key"];
-            if (value == null) throw new ArgumentException("The 'key' query parameter is required.");
-            if (value.Length == 0) throw new ArgumentException(PepperX.Core.Services.ObjectWriteService.EmptyKeyMessage);
-            return HttpUtility.UrlDecode(value);
+            string? key = QueryKey(request, false);
+            if (key == null) throw new ArgumentException("The 'key' or 'keyBase64' query parameter is required.");
+            if (key.Length == 0) throw new ArgumentException(PepperX.Core.Services.ObjectWriteService.EmptyKeyMessage);
+            return key;
+        }
+
+        /// <summary>
+        /// Get the key named in the query string, if any: <c>?key=</c> (octets) and <c>?keyBase64=</c>, which must
+        /// agree when both are given.
+        /// </summary>
+        /// <param name="request">API request.</param>
+        /// <param name="emptyKeyIsNone">True to read an empty <c>?key=</c> as no key (the command interface, where the
+        /// empty key travels as <c>"Key": ""</c> in the body); false to read it as the empty key. An empty
+        /// <c>?keyBase64=</c> is always the empty key.</param>
+        /// <returns>The key, or null when neither parameter names one.</returns>
+        /// <exception cref="ArgumentException">The two differ, <c>keyBase64</c> is not base64, or a percent escape is malformed.</exception>
+        public static string? QueryKey(ApiRequest request, bool emptyKeyIsNone)
+        {
+            string? raw = RawQuery(request);
+            string? rawKey = RequestKeys.RawQueryValue(raw, "key");
+            string? rawBase64 = RequestKeys.RawQueryValue(raw, "keyBase64");
+            string? key = null;
+            if (rawKey != null && !(rawKey.Length == 0 && emptyKeyIsNone)) key = RequestKeys.PercentDecodeKey(rawKey, true);
+            string? fromBase64 = null;
+            if (rawBase64 != null)
+            {
+                // Percent escapes are undone (%2B, %2F, %3D), but a literal '+' stays '+': it is base64, not a space.
+                byte[] text = RequestKeys.PercentDecode(rawBase64, false);
+                fromBase64 = RequestKeys.FromBase64(System.Text.Encoding.ASCII.GetString(text), "keyBase64");
+            }
+            return RequestKeys.Merge(key, fromBase64);
         }
 
         /// <summary>
@@ -259,6 +288,20 @@ namespace PepperX.Server.Api.Rest
 
             byte[] bytes = Convert.FromBase64String(value);
             return _Serializer.DeserializeJson<object>(System.Text.Encoding.UTF8.GetString(bytes));
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static string? RawQuery(ApiRequest request)
+        {
+            string? query = request.Http.Request.Query?.Querystring;
+            if (query != null) return query;
+            string? full = request.Http.Request.Url?.RawWithQuery;
+            if (full == null) return null;
+            int q = full.IndexOf('?');
+            return q < 0 ? null : full.Substring(q + 1);
         }
 
         #endregion

@@ -3495,7 +3495,7 @@ request has a `pm.test`.
 
 ### T-EXT: Real clients (per target) (`ExternalClientSuite`, D42)
 
-T-EXT-01 to T-EXT-54, each per target, against a server with every listener enabled (S3 keys random per
+T-EXT-01 to T-EXT-58, each per target, against a server with every listener enabled (S3 keys random per
 run, passed to the clients only through their environment). A tool comes from `PEPPERX_CLIENT_<TOOL>`
 (`<path>`, `docker`, or `off`), then the `PATH`, then its pinned image in `tests/clients.env`; a case
 whose tool is unavailable is skipped with a reason that names the tool. AWS CLI (9): `s3 mb`,
@@ -3520,7 +3520,14 @@ the memory routes in each mode; backups in each mode; MCP `initialize` with the 
 write made with cURL. Interop scripts (3): redis-py (`tests/redis-py/interop.py`, strict), ioredis
 (`tests/ioredis/interop.mjs`, strict), and the Postman collection with Newman. The same scenarios, as
 far as a script can check them, are in `tests/*.sh` and `tests/*.bat`, run together by
-`tests/clients.sh` and `tests/clients.bat`.
+`tests/clients.sh` and `tests/clients.bat`. Binary keys and the empty key (4, M24-07/08; the binary cases
+skip on Durable until M24-04): cURL with jq writes a binary key through `KeyBase64` and reads it through
+`?keyBase64=` in both alphabets and octet `?key=`, with `Key` null plus `KeyBase64` in metadata, listing,
+and write results; cURL gets the empty-key refusal on the object routes, 400 for disagreeing key sources,
+invalid base64, and a malformed `%` escape, and `/command` with `"Key": ""`, an empty `?keyBase64=`, and
+an empty `?key=` (no key); the AWS CLI (`list-objects-v2`, `list-objects`, `s3 ls`) and `mc ls
+--recursive` list around keys S3 cannot carry (not UTF-8, NUL, a C0 control, U+FFFE, `""`). The CLIs
+cannot send NUL in a key, so the NUL refusal is T-BIN-88 (SDK).
 
 ### T-BIN and T-EMK: Binary keys and the empty key (per target, with 2N cases) (`BinaryKeySuite`, `EmptyKeySuite`, `KeyCodecSuite`)
 
@@ -3579,7 +3586,8 @@ the backup export holds `KeyBase64` (1, Durable); `Memory`-mode eviction and top
 (1, Memory).
 
 T-BIN-76 to T-BIN-90 (protocols): `/command` with `KeyBase64` writes and reads back the bytes (1);
-`Key` plus `KeyBase64` together, and invalid base64, are 400 (1); a `SCAN` reply holding binary keys
+key sources that name different bytes, invalid base64, and a lone surrogate in `Key` are 400, and
+agreeing sources are accepted (1); a `SCAN` reply holding binary keys
 comes back with `ReplyEncoding: Base64` (1); a transaction watching a `KeyBase64` key aborts after a
 RESP write (1); REST object routes (write, read, head, metadata, expiry, delete) with `keyBase64` (1);
 REST `?key=%FF` addresses byte 0xFF (1); an envelope read of a binary-keyed hash (1); `/objects` and
