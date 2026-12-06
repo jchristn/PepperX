@@ -435,7 +435,7 @@ namespace PepperX.Server.Api.S3
                     if (handle.Extent.ValueType != ValueTypeEnum.String)
                     {
                         StructuredValueRead value = await ReadStructuredAsync(ctx).ConfigureAwait(false);
-                        return EnvelopeObject(ctx, value, null, null);
+                        return EnvelopeObject(ctx, value, null, null, null);
                     }
 
                     AddValueTypeHeader(ctx, ValueTypeEnum.String);
@@ -467,8 +467,10 @@ namespace PepperX.Server.Api.S3
 
         private async Task<S3Object> ObjectReadRangeAsync(S3Context ctx)
         {
-            // No parsed range start means this is not actually a range request; serve the full object.
-            if (ctx.Request.RangeStart == null) return await ObjectReadAsync(ctx).ConfigureAwait(false);
+            // No parsed range start and no suffix length (bytes=-N) means this is not actually a range request; serve the
+            // full object.
+            long? suffix = ctx.Request.RangeSuffixLength;
+            if (ctx.Request.RangeStart == null && suffix == null) return await ObjectReadAsync(ctx).ConfigureAwait(false);
 
             try
             {
@@ -478,13 +480,13 @@ namespace PepperX.Server.Api.S3
                 {
                     // Range requests apply to the envelope's JSON body (5.1).
                     StructuredValueRead value = await ReadStructuredAsync(ctx).ConfigureAwait(false);
-                    return EnvelopeObject(ctx, value, ctx.Request.RangeStart, ctx.Request.RangeEnd);
+                    return EnvelopeObject(ctx, value, ctx.Request.RangeStart, ctx.Request.RangeEnd, suffix);
                 }
                 AddValueTypeHeader(ctx, ValueTypeEnum.String);
 
                 long total = meta.SizeBytes;
-                long start = ctx.Request.RangeStart.Value;
-                long end = ctx.Request.RangeEnd ?? (total - 1);
+                long start = suffix.HasValue ? SuffixStart(ctx, total, suffix.Value) : ctx.Request.RangeStart!.Value;
+                long end = suffix.HasValue ? total - 1 : ctx.Request.RangeEnd ?? (total - 1);
                 if (end > total - 1) end = total - 1;
                 if (start < 0 || start >= total || start > end) throw new S3Exception(new Error(ErrorCode.InvalidRange, ctx.Request.Key));
 
@@ -1120,7 +1122,7 @@ namespace PepperX.Server.Api.S3
             return value;
         }
 
-        private static S3Object EnvelopeObject(S3Context ctx, StructuredValueRead value, long? rangeStart, long? rangeEnd)
+        private static S3Object EnvelopeObject(S3Context ctx, StructuredValueRead value, long? rangeStart, long? rangeEnd, long? suffixLength)
         {
             byte[] body = value.Body!;
             AddExpiryHeader(ctx, value.ExpiresUtc);
@@ -1132,11 +1134,11 @@ namespace PepperX.Server.Api.S3
                 ETag = "\"" + value.Md5 + "\""
             };
 
-            if (rangeStart.HasValue)
+            if (rangeStart.HasValue || suffixLength.HasValue)
             {
                 long total = body.LongLength;
-                long start = rangeStart.Value;
-                long end = rangeEnd ?? (total - 1);
+                long start = suffixLength.HasValue ? SuffixStart(ctx, total, suffixLength.Value) : rangeStart!.Value;
+                long end = suffixLength.HasValue ? total - 1 : rangeEnd ?? (total - 1);
                 if (end > total - 1) end = total - 1;
                 if (start < 0 || start >= total || start > end) throw new S3Exception(new Error(ErrorCode.InvalidRange, ctx.Request.Key));
                 result.Data = new MemoryStream(body, (int)start, (int)(end - start + 1), false);
@@ -1148,6 +1150,16 @@ namespace PepperX.Server.Api.S3
             result.Data = new MemoryStream(body, false);
             result.Size = body.LongLength;
             return result;
+        }
+
+        /// <summary>
+        /// The first byte of a suffix range (<c>bytes=-N</c>): the last N bytes, or the whole object when it is shorter.
+        /// A zero suffix (or an empty object) is not satisfiable, as in Amazon S3.
+        /// </summary>
+        private static long SuffixStart(S3Context ctx, long total, long suffixLength)
+        {
+            if (suffixLength <= 0 || total <= 0) throw new S3Exception(new Error(ErrorCode.InvalidRange, ctx.Request.Key));
+            return Math.Max(0, total - suffixLength);
         }
 
         private static void AddEtagHeader(S3Context ctx, string etag)

@@ -1052,10 +1052,12 @@ namespace Test.Shared.Suites
                 List<string> args = new List<string> { "PFMERGE", dest };
                 byte[] max = new byte[HyperLogLog.Registers];
                 bool useDense = false;
+                List<string> sourceKeys = new List<string>();
                 await c.CommandAsync("DEL", dest);
                 for (int k = 0; k < sizes.Length; k++)
                 {
                     string key = Key("src" + k);
+                    sourceKeys.Add(key);
                     await c.CommandAsync("DEL", key);
                     byte[] hll = HyperLogLog.Create();
                     for (int i = 0; i < sizes[k]; i++)
@@ -1073,7 +1075,7 @@ namespace Test.Shared.Suites
                 Check.True(HyperLogLog.StoreMerged(ref merged, max, useDense), "stored");
                 Check.Equal(Hex(await GetBytesAsync(c, dest)), Hex(merged), "merged bytes");
                 await c.CommandAsync("DEL", dest);
-                for (int k = 0; k < sizes.Length; k++) await c.CommandAsync("DEL", Key("src" + k));
+                foreach (string sourceKey in sourceKeys) await c.CommandAsync("DEL", sourceKey);
             }
         }
 
@@ -1158,6 +1160,7 @@ namespace Test.Shared.Suites
                 using (RawResp c = await SelectAsync())
                 {
                     string dest = Key("bodest");
+                    List<string> sourceKeys = new List<string>();
                     foreach (BitOpEnum op in ops)
                     {
                         for (int t = 0; t < 25; t++)
@@ -1170,6 +1173,7 @@ namespace Test.Shared.Suites
                                 byte[] v = RandomBytes(rnd, rnd.Next(0, 12));
                                 sources.Add(v);
                                 string sk = Key("bos" + k);
+                                sourceKeys.Add(sk);
                                 await c.CommandAsync(new byte[][] { B("SET"), B(sk), v });
                                 args.Add(sk);
                             }
@@ -1180,6 +1184,7 @@ namespace Test.Shared.Suites
                         }
                     }
                     await c.CommandAsync("DEL", dest);
+                    foreach (string sourceKey in sourceKeys) await c.CommandAsync("DEL", sourceKey);
                 }
             }));
 

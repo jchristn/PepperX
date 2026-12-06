@@ -169,7 +169,7 @@ decision in the table and in the Progress Log; do not drift silently.
 | **D39** | Binary keys *(owner: decided)* | **Full binary key support, end to end.** A key is an arbitrary byte string, as in Redis: RESP passes raw bytes, both engines store and compare keys as bytes, and `SCAN`/`KEYS` patterns match bytes. Protocols that carry keys as text (REST, S3, WebSockets, MCP, the command interface, events) use a defined encoding for keys that are not valid UTF-8. Designed in Phase M24. |
 | **D40** | The empty key *(owner: decided)* | **`""` is a valid key over RESP and the command interface in both modes**, as in Redis. The REST, S3, WebSocket, and MCP object operations cannot address it and refuse it with a documented message pointing to the command interface. Designed in Phase M24, which runs before M23. |
 | **D41** | Analytics *(owner: requested and decided)* | **An Analytics page in the dashboard's OBSERVABILITY group, built on pre-aggregated rollups rather than raw request history.** Every request on every protocol (REST, S3, RESP per command, WebSockets, MCP over HTTP and TCP) is recorded into per-node, per-minute accumulators keyed by protocol, operation, and status class: counts, bytes in and out, and mergeable log-linear histograms for time to first byte and total time (p50, p95, p99, p99.9, average, max), plus request and response size histograms. A flusher writes them into four tiers (1, 15, 60, and 360 minutes, matching the dashboard's hour, day, week, and month ranges) with per-tier retention. A sampler records gauges (connections, multipart uploads, capacity, container and object counts, keyspace and cache counters) on the same tiers. Durable mode stores rollups in PostgreSQL (tables added to the unreleased migration 7), one row set per node, merged at query time for a cluster-wide view; Memory mode keeps them in process memory under `Analytics.MemoryMaxBytes` (default 64 MiB), reported separately and never counted against `MaxMemoryBytes`, as D24 does for request history. Recording allocates nothing and costs one volatile read when disabled. REST routes under `/v1.0/admin/analytics`, a WebSocket `Analytics` operation, and an MCP `pepperx_analytics` tool. Keys are captured by default (`Analytics.CaptureKeys`, default on, which operators can turn off) and follow M24's `Key`/`KeyBase64` rule. Recording is on by default, subject to the M25-17 overhead gate. Request history keeps its routes, storage, and REST-only capture and becomes the first Analytics tab; it leaves the sidebar and `/requests` redirects. Designed in Phase M25, which runs before M23. |
-| **D42** | Real clients in the test strategy *(owner: decided)* | **Every protocol is exercised with the real third-party clients people use, whenever they are available, in addition to PepperX's own harness.** S3 with the AWS CLI (`aws s3` and `aws s3api`) and the MinIO client (`mc`); RESP with `redis-cli` (RESP2 and RESP3), `redis-benchmark`, redis-py, and ioredis; REST and MCP over HTTP with cURL (and `jq`); WebSockets with `websocat` or `wscat`; the collection with Newman. A tool is used from the `PATH` first, then from its pinned Docker image (`redis:8.12.1` for `redis-cli` and `redis-benchmark`, `minio/mc`, `amazon/aws-cli`, each pinned to a tag in `tests/clients.env`), and otherwise its cases are skipped with a reason that names the tool. The scenarios run in two forms: cross-platform scripts in `tests/` (`.sh` and `.bat` with the same steps, exiting non-zero on a mismatch) and `ExternalClientSuite`, which runs them from the console, xUnit, and NUnit runners against both targets, asserting exact output. Every phase that adds protocol behavior adds cases here. Phase M20-08 and M20-09. |
+| **D42** | Real clients in the test strategy *(owner: decided)* | **Every protocol is exercised with the real third-party clients people use, whenever they are available, in addition to PepperX's own harness.** S3 with the AWS CLI (`aws s3` and `aws s3api`) and the MinIO client (`mc`); RESP with `redis-cli` (RESP2 and RESP3), `redis-benchmark`, redis-py, and ioredis; REST and MCP over HTTP with cURL (and `jq`); WebSockets with `websocat` or `wscat`; the collection with Newman. A tool is used from the `PATH` first, then from its pinned Docker image (`redis:8.12.1` for `redis-cli` and `redis-benchmark`, `pgsty/mc` for `mc` because `minio/mc` is no longer published, `amazon/aws-cli`, and `ghcr.io/vi/websocat`, each pinned to a tag in `tests/clients.env`), and otherwise its cases are skipped with a reason that names the tool. The scenarios run in two forms: cross-platform scripts in `tests/` (`.sh` and `.bat` with the same steps, exiting non-zero on a mismatch) and `ExternalClientSuite`, which runs them from the console, xUnit, and NUnit runners against both targets, asserting exact output. Every phase that adds protocol behavior adds cases here. Phase M20-08 and M20-09. |
 
 ---
 
@@ -1407,7 +1407,7 @@ Runs alongside M2 onward; each piece lands before the first phase that needs it.
 - [x] **M20-07** External interop scripts in `tests/` (redis-py, ioredis, `redis-benchmark`) and the
   Newman script, each exiting non-zero on a mismatch.
 
-- [ ] **M20-08** Real clients (D42): `Test.Shared/ExternalClients/` resolves each tool (environment
+- [x] **M20-08** Real clients (D42): `Test.Shared/ExternalClients/` resolves each tool (environment
   override `PEPPERX_CLIENT_<TOOL>=<path>|docker|off`, then `PATH`, then the pinned image from
   `tests/clients.env`, run with the server reachable from the container: `host.docker.internal` on
   macOS and Windows, `--network host` on Linux), runs it with a timeout, and captures exit code, stdout,
@@ -1417,7 +1417,7 @@ Runs alongside M2 onward; each piece lands before the first phase that needs it.
   matching its `.bat` step for step (the `.bat` files are brought up to date with the S3 ETag and
   CopyObject, search, memory, backup, and settings routes); `tests/clients.sh`/`.bat` runs them all
   against a base URL and prints one summary.
-- [ ] **M20-09** `ExternalClientSuite` (T-EXT), per target: AWS CLI (bucket create, list, and delete;
+- [x] **M20-09** `ExternalClientSuite` (T-EXT), per target: AWS CLI (bucket create, list, and delete;
   `cp` up and down with a byte-for-byte compare; a multipart upload by size; `s3api put-object` and
   `head-object` ETags; `copy-object` with COPY and REPLACE directives; tagging; ranged `get-object`;
   `delete-objects`; a structured value read as its envelope); MinIO client (`mb`, `cp`, `cat`, `stat`,
@@ -3493,6 +3493,35 @@ Durable-only requests skipped by a variable; T-PST-03 the Data types folder alon
 mode folder alone; T-PST-05 every saved example's status matches the live response; T-PST-06 every
 request has a `pm.test`.
 
+### T-EXT: Real clients (per target) (`ExternalClientSuite`, D42)
+
+T-EXT-01 to T-EXT-54, each per target, against a server with every listener enabled (S3 keys random per
+run, passed to the clients only through their environment). A tool comes from `PEPPERX_CLIENT_<TOOL>`
+(`<path>`, `docker`, or `off`), then the `PATH`, then its pinned image in `tests/clients.env`; a case
+whose tool is unavailable is skipped with a reason that names the tool. AWS CLI (9): `s3 mb`,
+`list-buckets`, `s3 rb`, and `head-bucket` after the delete; `s3 cp` up, down, and to standard output
+byte for byte, with `s3 ls`; a 20 MiB `s3 cp` as a three-part multipart upload with the S3 multipart
+ETag; `put-object`, `head-object`, and `list-objects-v2` ETags, including an envelope put; `copy-object`
+with the COPY and REPLACE directives, tagging REPLACE, and the self-copy rule; object and bucket tagging;
+ranged `get-object`, including a suffix range; `delete-objects`; a hash and a sorted set read as their
+envelopes with the value type metadata. MinIO client (7): `mb`, `ls`, and `rb`; `cp` and `cat`; `stat`;
+`ls --recursive`; `mirror` up and back down; a server-side `cp` across buckets; `rm --recursive`.
+`redis-cli` (15): one script per family under RESP2 and `-3`, compared with what Redis 8.12.1 prints
+for the same script (strings, keys, hashes, lists, sets, sorted sets, streams, HyperLogLog and bits,
+geo, JSON, and `MULTI`/`EXEC`) (11); `--pipe` mass insert of 10,000 keys (1); `--scan --pattern` (1);
+`SUBSCRIBE` with a `redis-cli` publisher (1); `-x` and `--raw` with binary values (1).
+`redis-benchmark` (2): `SET`, `GET`, `INCR`, `LPUSH`, and `HSET`, unpipelined and with `-P 16`, with no
+errors. cURL with jq (15): `GET /`, `HEAD /`, and health; containers; objects (`HEAD` with the
+`Content-Length` a `GET` sends, range, metadata, expiry, JSON writes, `nooverwrite`); listing,
+enumeration, and search indexes; REST multipart; `/command` for each reply kind; `/transaction`;
+envelopes for four types, paging, and a malformed envelope; `/openapi.json`; admin and request history;
+the memory routes in each mode; backups in each mode; MCP `initialize` with the session id; `tools/list`
+(exactly the 28 tools); `tools/call`. websocat (3): `Health`; `Command`; a subscription that sees a
+write made with cURL. Interop scripts (3): redis-py (`tests/redis-py/interop.py`, strict), ioredis
+(`tests/ioredis/interop.mjs`, strict), and the Postman collection with Newman. The same scenarios, as
+far as a script can check them, are in `tests/*.sh` and `tests/*.bat`, run together by
+`tests/clients.sh` and `tests/clients.bat`.
+
 ### T-BIN and T-EMK: Binary keys and the empty key (per target, with 2N cases) (`BinaryKeySuite`, `EmptyKeySuite`, `KeyCodecSuite`)
 
 The "nasty key set" used throughout: a NUL at the start, middle, and end; a lone `\x80` and `\xff`;
@@ -3692,7 +3721,8 @@ T-PST-08 the Analytics folder against a Memory node.
 | Existing suites re-run on the Memory target | about 200 |
 | Binary keys and the empty key (M24) | about 135 (per target) |
 | Analytics (M25) | about 100 (98 ids, most per target, 8 with 2N), plus about 75 in telemetry, the dashboard, SDKs, and Postman |
-| **Server-side Touchstone total** | **about 4,700, up from 257** |
+| Real clients (D42) | 108 (54 ids per target) |
+| **Server-side Touchstone total** | **about 4,800, up from 257** |
 | Dashboard, SDKs, Postman | about 290 |
 
 ---
@@ -4435,3 +4465,44 @@ deviation from this plan (new decisions go into §2 as well).
   peaked at 227 s and recovered with the parallel one; the one-hour soaks on the release machine confirm
   it stays bounded. Merge: no conflicts; the gap note now points to D38 instead of a pending decision.
   Merged regression on net10.0: 5475 cases, 5444 passed, 0 failed, 31 skipped.
+
+- **2026-12-06: M20-08 and M20-09 (agent track, branch `ext-clients`).** `Test.Shared/ExternalClients/`
+  resolves each tool from `PEPPERX_CLIENT_<TOOL>` (`<path>`, `docker`, or `off`), then the `PATH`, then
+  the image pinned in `tests/clients.env`: `redis:8.12.1` (`redis-cli`, `redis-benchmark`),
+  `pgsty/mc:RELEASE.2026-11-12T00-00-00Z` (`minio/mc` is no longer published on Docker Hub or Quay, so
+  D42 now names this community build), `amazon/aws-cli:2.43.3`, `ghcr.io/vi/websocat:v1.14.2`, and
+  `ghcr.io/jqlang/jq:1.7.1` and `curlimages/curl:8.11.1` as fallbacks; redis-py 8.2.0 runs in a cached
+  virtual environment, ioredis from its lock file, Newman 6.2.3 through `npx`. Containers reach the
+  host through `host.docker.internal` (macOS, Windows) or `--network host` (Linux); S3 keys (random per
+  run) travel only in environment variables. `ExternalClientSuite` T-EXT-01 to 54 per target: AWS CLI 9,
+  `mc` 7, `redis-cli` 15 (11 family scripts whose RESP2 and RESP3 output matches Redis 8.12.1 byte for
+  byte), `redis-benchmark` 2, cURL with jq 12, MCP 3, websocat 3, redis-py, ioredis, and Newman 1 each.
+  Memory and Durable: 108 of 108, none skipped. Scripts: `tests/*.sh` beside rewritten `*.bat`
+  (`WebsocketClientTest.bat` new), run by `tests/clients.sh` and `clients.bat` with one summary; on a
+  Memory and a Durable node AWS CLI 39, `mc` 29, `redis-cli` 92, REST 104 (105 in Durable), MCP 49
+  (50), WebSocket 12 steps, all passing (the `.bat` files are not yet run on Windows). Fixed (found by
+  the real clients, with regression cases): S3 suffix ranges (`bytes=-N`) returned `InternalError`;
+  REST `HEAD` sent `Content-Length: 0`; `/indexes/{name}` did not decode `idx%3Ausers`; `Written`
+  events from REST, S3, WebSockets, and MCP had `Created: false` and no `Version`. Open (not fixed):
+  S3 `ListObjectsV2` ignores `delimiter` (no `CommonPrefixes`), sends `IsTruncated` without
+  `NextContinuationToken`, ignores incoming tokens, and reports `KeyCount` 0, so `aws s3 ls` of a
+  prefix lists nested keys and `mc mirror` from a prefix fails (the suite mirrors from the bucket
+  root); `redis-cli --pipe` exits 1 because the RedisRespServer library drops the connection on the
+  blank line before redis-cli's closing `ECHO` (D38; T-EXT-28 asserts that limitation and switches to
+  the full check once a blank line is ignored); the WebSocket listener returns `404` for a `Host` that
+  is not its bound address (scripts use websocat's `--ws-c-uri`); `GetBucketTagging` with no tags
+  returns an empty `TagSet` where S3 returns `NoSuchTagSet`; the S3 self-copy error has a generic
+  message; REST `HEAD` of a structured value sends no `Content-Length`; MCP reports a schema violation
+  as a tool error, where `MCP_API.md` says JSON-RPC error; MCP `initialize` advertises prompts,
+  resources, logging, and completions it does not serve. Full regression on net10.0: 5559 cases, 5528
+  passed, 0 failed, 31 skipped (all skips predate this work).
+- **2026-12-06: M20-08 and M20-09 merged.** Merge: one `V020_PLAN.md` conflict (both sides appended
+  Progress Log entries; both kept). Merged regression on net10.0: 5587 cases, 5555 passed, 1 failed,
+  31 skipped; all 108 T-EXT cases ran (none skipped). The failure is T-TXN-54 (`SCAN 0 MATCH ... COUNT 10`
+  inside `EXEC`): the reference Redis answered cursor 15 because its database 15 held 51,802 leaked
+  `talg:*` keys. `DataTypeAlgorithmSuite` leaked them: its `PFMERGE` case deleted `Key("src" + k)`, which
+  generates a new random name, so the real source keys stayed, and its `BITOP` case never deleted its
+  source keys. Fixed after this merge (each case records the names it created and deletes them); the
+  leaked keys were removed by the `talg:*` pattern (no flush). After the fix: DataTypeAlgorithms 80 of 80
+  with database 15 unchanged afterwards, and RespTransaction 53 passed, 0 failed, 2 skipped (T-TXN-54
+  and T-TXN-24 pass).
