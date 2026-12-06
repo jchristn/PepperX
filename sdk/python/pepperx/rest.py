@@ -15,6 +15,7 @@ from urllib.parse import quote, urlencode
 
 import httpx
 
+from .analytics import AnalyticsRestMethods, AsyncAnalyticsRestMethods
 from .datatypes import DataTypeCommands
 from .errors import create_error
 from .models import (
@@ -291,7 +292,7 @@ def _top_keys_params(
     return params
 
 
-class PepperXClient(DataTypeCommands):
+class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
     """Synchronous client for the PepperX native REST API.
 
     Use as a context manager, or call :meth:`close` when finished.
@@ -770,7 +771,7 @@ class PepperXClient(DataTypeCommands):
         return BackupRestoreResult.from_wire(response.json())
 
 
-class AsyncPepperXClient(DataTypeCommands):
+class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
     """Asynchronous client for the PepperX native REST API.
 
     Mirrors :class:`PepperXClient`. Use as an async context manager, or await :meth:`close`.

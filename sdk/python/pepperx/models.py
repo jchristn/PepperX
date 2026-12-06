@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, Generic, List, Optional, TypeVar, Union
 
+from .analytics import ANALYTICS_SETTINGS_UPDATE_FIELDS, AnalyticsSettings
+
 T = TypeVar("T")
 
 
@@ -1121,6 +1123,7 @@ class ServerSettings:
     memory: MemorySettings = field(default_factory=MemorySettings)
     structured_values: StructuredValueSettings = field(default_factory=StructuredValueSettings)
     resp_data_types: RespDataTypeSettings = field(default_factory=RespDataTypeSettings)
+    analytics: AnalyticsSettings = field(default_factory=AnalyticsSettings)
     applied_live: List[str] = field(default_factory=list)
     restart_required: List[str] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
@@ -1149,6 +1152,7 @@ class ServerSettings:
             memory=MemorySettings.from_wire(data.get("Memory") or {}),
             structured_values=StructuredValueSettings.from_wire(data.get("StructuredValues") or {}),
             resp_data_types=RespDataTypeSettings.from_wire(data.get("RespDataTypes") or {}),
+            analytics=AnalyticsSettings.from_wire(data.get("Analytics")),
             applied_live=list(data.get("AppliedLive") or []),
             restart_required=list(data.get("RestartRequired") or []),
             warnings=list(data.get("Warnings") or []),
@@ -1182,6 +1186,7 @@ _SETTINGS_UPDATE_FIELDS = {
     "resp_max_subscriptions_per_connection": "RespMaxSubscriptionsPerConnection",
     "resp_pub_sub_output_buffer_bytes": "RespPubSubOutputBufferBytes",
     "resp_stream_node_max_entries": "RespStreamNodeMaxEntries",
+    **ANALYTICS_SETTINGS_UPDATE_FIELDS,
 }
 
 
@@ -1219,6 +1224,26 @@ class SettingsUpdateRequest:
     resp_max_subscriptions_per_connection: Optional[int] = None
     resp_pub_sub_output_buffer_bytes: Optional[int] = None
     resp_stream_node_max_entries: Optional[int] = None
+    # Analytics (M25.8): the flat Analytics* fields of the settings API.
+    analytics_enabled: Optional[bool] = None
+    analytics_flush_interval_seconds: Optional[int] = None
+    analytics_sample_interval_seconds: Optional[int] = None
+    analytics_minute_retention_hours: Optional[int] = None
+    analytics_quarter_hour_retention_days: Optional[int] = None
+    analytics_hour_retention_days: Optional[int] = None
+    analytics_six_hour_retention_days: Optional[int] = None
+    analytics_memory_max_bytes: Optional[int] = None
+    analytics_max_series: Optional[int] = None
+    analytics_max_containers: Optional[int] = None
+    analytics_recorder_stripes: Optional[int] = None
+    analytics_exclude_paths: Optional[List[str]] = None
+    analytics_slow_request_threshold_ms: Optional[int] = None
+    analytics_slow_request_max_per_minute: Optional[int] = None
+    analytics_slow_request_retention_days: Optional[int] = None
+    analytics_capture_keys: Optional[bool] = None
+    analytics_key_sample_rate: Optional[int] = None
+    analytics_top_keys_per_container: Optional[int] = None
+    analytics_capture_clients: Optional[bool] = None
 
     def to_wire(self) -> Dict[str, Any]:
         """Serialize the set fields to the server's JSON representation."""
