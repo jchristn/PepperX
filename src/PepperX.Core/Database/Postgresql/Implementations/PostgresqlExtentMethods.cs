@@ -29,6 +29,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private const string _DeadlockDetected = "40P01";
         private const string _SerializationFailure = "40001";
         private readonly NpgsqlDataSource _DataSource;
+        private readonly NpgsqlDataSource _IntentSource;
 
         #endregion
 
@@ -38,10 +39,14 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// Instantiate extent methods.
         /// </summary>
         /// <param name="dataSource">Data source.</param>
+        /// <param name="intentSource">Data source for write-intent rows (D37), or null to use <paramref name="dataSource"/>.
+        /// A separate pool keeps a caller that already holds a connection (the data-type engine, inside its
+        /// key-locked transaction) from starving the main pool when it records an intent before a file write.</param>
         /// <exception cref="ArgumentNullException"><paramref name="dataSource"/> is null.</exception>
-        public PostgresqlExtentMethods(NpgsqlDataSource dataSource)
+        public PostgresqlExtentMethods(NpgsqlDataSource dataSource, NpgsqlDataSource? intentSource = null)
         {
             _DataSource = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
+            _IntentSource = intentSource ?? dataSource;
         }
 
         #endregion
@@ -548,7 +553,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (pending == null) throw new ArgumentNullException(nameof(pending));
             if (String.IsNullOrEmpty(pending.StorageLocation)) throw new ArgumentException("An intent row needs the file's storage location.", nameof(pending));
 
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(Queries.ExtentReferenceQueries.InsertPending))
+            await using (NpgsqlCommand cmd = _IntentSource.CreateCommand(Queries.ExtentReferenceQueries.InsertPending))
             {
                 cmd.Parameters.AddWithValue("id", pending.Id);
                 cmd.Parameters.AddWithValue("cid", pending.ContainerId);
@@ -567,7 +572,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public async Task DiscardPendingAsync(string id, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(Queries.ExtentReferenceQueries.DiscardPending))
+            await using (NpgsqlCommand cmd = _IntentSource.CreateCommand(Queries.ExtentReferenceQueries.DiscardPending))
             {
                 cmd.Parameters.AddWithValue("id", id);
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);

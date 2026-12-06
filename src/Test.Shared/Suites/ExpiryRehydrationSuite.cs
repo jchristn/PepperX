@@ -92,12 +92,15 @@ namespace Test.Shared.Suites
                                 Check.True(await target.Extents.ReadActiveAsync(rebuilt.Id, "lapsed", ct) == null, "lapsed object not restored");
                                 Check.True(await target.Extents.ReadActiveAsync(rebuilt.Id, "expired-later", ct) == null, "object expired after the write not restored");
 
-                                Check.False(File.Exists(ExpiryTestHelper.ExtentPath(root, locations["lapsed"])), "lapsed extent file deleted");
-                                Check.False(File.Exists(ExpiryTestHelper.ExtentPath(root, locations["expired-later"])), "expired extent file deleted");
+                                // D37: rehydration never deletes a file it has no row for (it may belong to a backup
+                                // of another database); it reports it as unreferenced instead.
+                                Check.True(File.Exists(ExpiryTestHelper.ExtentPath(root, locations["lapsed"])), "lapsed extent file kept");
+                                Check.True(File.Exists(ExpiryTestHelper.ExtentPath(root, locations["expired-later"])), "expired extent file kept");
+                                Check.True(report.UnreferencedLocations.Contains(locations["lapsed"]) && report.UnreferencedLocations.Contains(locations["expired-later"]), "both reported as unreferenced");
 
                                 RehydrationReport again = await rehydration.RehydrateAsync(RehydrationModeEnum.Rebuild, ct);
                                 Check.Equal(0L, again.RowsAdded, "a second rebuild adds nothing");
-                                Check.Equal(0L, again.ExpiredRemoved, "a second rebuild finds nothing expired");
+                                Check.Equal(2L, again.ExpiredRemoved, "a second rebuild finds the kept expired files again and still restores neither");
                             }
                         }
                         finally
@@ -128,8 +131,8 @@ namespace Test.Shared.Suites
 
                         RehydrationReport repair = await rehydration.RehydrateAsync(RehydrationModeEnum.Repair, ct);
                         Check.Equal(0L, repair.RowsAdded, "repair does not resurrect the expired object");
-                        Check.Equal(1L, repair.ExpiredRemoved, "repair removes the expired extent");
-                        Check.False(File.Exists(ExpiryTestHelper.ExtentPath(stack.Settings.Storage.Disk.RootDirectory, extent.StorageLocation)), "repair deleted the file");
+                        Check.Equal(1L, repair.ExpiredRemoved, "repair does not restore the expired extent");
+                        Check.True(File.Exists(ExpiryTestHelper.ExtentPath(stack.Settings.Storage.Disk.RootDirectory, extent.StorageLocation)), "repair keeps the file (D37)");
                         Check.False(await stack.Reads.ExistsAsync(c, "k", ct), "object stays gone");
                     }),
 
