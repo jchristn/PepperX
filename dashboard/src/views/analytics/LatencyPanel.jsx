@@ -110,9 +110,9 @@ export default function LatencyPanel() {
     </span>
   );
   const apiColumns = [
-    { key: 'operation', label: header('operation', t('analytics.columns.api')), render: (row) => <span className="mono">{row.Operation}</span> },
-    { key: 'protocol', label: t('analytics.columns.protocol'), render: (row) => protocolLabel(row.Protocol) },
-    { key: 'count', label: header('count', t('analytics.columns.requests')), align: 'right', render: (row) => formatters.number(row.Count) },
+    { key: 'operation', label: header('operation', t('analytics.columns.api')), value: (row) => row.Operation, render: (row) => <span className="mono">{row.Operation}</span> },
+    { key: 'protocol', label: t('analytics.columns.protocol'), value: (row) => row.Protocol, render: (row) => protocolLabel(row.Protocol) },
+    { key: 'count', label: header('count', t('analytics.columns.requests')), value: (row) => row.Count, align: 'right', render: (row) => formatters.number(row.Count) },
     ...['Ttfb', 'Total'].flatMap((stat) =>
       [['avg', 'AverageMs'], ['p50', 'P50Ms'], ['p95', 'P95Ms'], ['p99', 'P99Ms'], ['p999', 'P999Ms']].map(([key, field]) => ({
         key: `${stat}${field}`,
@@ -120,10 +120,12 @@ export default function LatencyPanel() {
           ? header(key, `${t(`analytics.metrics.${stat.toLowerCase()}Short`)} ${t(`analytics.metrics.${key}`)}`)
           : `${t(`analytics.metrics.${stat.toLowerCase()}Short`)} ${t(`analytics.metrics.${key}`)}`,
         align: 'right',
+        unit: 'ms',
+        value: (row) => row[stat]?.[field] ?? null,
         render: (row) => latencyCell(stat, field, row),
       })),
     ),
-    { key: 'max', label: header('max', t('analytics.metrics.max')), align: 'right', render: (row) => latencyCell('Total', 'MaxMs', row) },
+    { key: 'max', label: header('max', t('analytics.metrics.max')), unit: 'ms', value: (row) => row.Total?.MaxMs ?? null, align: 'right', render: (row) => latencyCell('Total', 'MaxMs', row) },
   ];
 
   return (
@@ -152,6 +154,17 @@ export default function LatencyPanel() {
         title={t('analytics.charts.p99ByProtocol')}
         help={t('analytics.charts.p99ByProtocolHelp')}
         state={frameState(perProtocol, catalog, noRequests)}
+        table={timeTable(
+          seriesTimes(perProtocol.data).times,
+          (perProtocol.data?.Series ?? []).filter((item) => item.Points.some((point) => point.Count)).map((item) => ({
+            key: item.Protocol ?? 'all',
+            label: `${t('analytics.metrics.p99')} ${protocolLabel(item.Protocol)}`,
+            values: item.Points.map((point) => (point.Count ? point.P99Ms : null)),
+          })),
+          formatters.latency,
+          t,
+          formatters,
+        )}
       >
         <PanelGrid columns={3}>
           {(perProtocol.data?.Series ?? []).filter((item) => item.Points.some((point) => point.Count)).map((item) => {
@@ -194,8 +207,9 @@ export default function LatencyPanel() {
         summary={histogram.data ? sentence(t('analytics.charts.latencyDistribution', { measure: measureLabel }), windowText, [t('analytics.aria.samples', { count: histogram.data.Count, formatted: formatters.count(histogram.data.Count) })]) : ''}
         table={{
           columns: [
-            { key: 'range', label: t('analytics.columns.range'), render: (bin) => `${formatters.latency(bin.LowerBound)} - ${formatters.latency(bin.UpperBound)}` },
-            { key: 'count', label: t('analytics.chart.count'), align: 'right', render: (bin) => formatters.number(bin.Count) },
+            { key: 'LowerBound', label: t('analytics.columns.from'), unit: 'ms', render: (bin) => formatters.latency(bin.LowerBound) },
+            { key: 'UpperBound', label: t('analytics.columns.to'), unit: 'ms', render: (bin) => formatters.latency(bin.UpperBound) },
+            { key: 'Count', label: t('analytics.chart.count'), align: 'right', render: (bin) => formatters.number(bin.Count) },
           ],
           rows: histogram.data?.Bins ?? [],
           rowId: (bin) => bin.LowerBound,

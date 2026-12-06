@@ -25,6 +25,7 @@ import {
   useGauges,
   useSelectBucket,
   useWindowText,
+  useGaugeNote,
 } from './panelKit.jsx';
 
 const total = (values) => values.reduce((sum, value) => sum + (value ?? 0), 0);
@@ -39,6 +40,7 @@ function CounterBars({ result, metrics, title, windowText }) {
   const { t } = useTranslation();
   const formatters = useFormatters();
   const { catalog } = useAnalytics();
+  const note = useGaugeNote(metrics.map(([metric]) => metric));
   const times = gaugeTimes(result.data);
   const series = metrics.map(([metric, key], index) => ({
     key,
@@ -51,6 +53,7 @@ function CounterBars({ result, metrics, title, windowText }) {
       title={title}
       legend={series.map((item) => ({ key: item.key, label: item.label, color: item.color, area: true }))}
       state={frameState(result, catalog, noReadings)}
+      note={note}
       summary={sentence(title, windowText, series.map((item) => `${item.label} ${formatters.count(Math.round(total(item.values)))}`))}
       table={timeTable(times, series, (value) => formatters.number(Math.round(value)), t, formatters)}
     >
@@ -66,6 +69,7 @@ function MemoryKeyspace() {
   const lookups = useGauges(['KeyspaceHits', 'KeyspaceMisses']);
   const removals = useGauges(['EvictedKeys', 'ExpiredKeys', 'ExpiredFields', 'OomRejections']);
   const windowText = useWindowText(lookups.data);
+  const lookupsNote = useGaugeNote(['KeyspaceHits', 'KeyspaceMisses']);
   const times = gaugeTimes(lookups.data);
   const select = useSelectBucket(times);
   const hits = gaugeValues(gaugeSeries(lookups.data, 'KeyspaceHits')[0], { counter: true });
@@ -89,8 +93,9 @@ function MemoryKeyspace() {
       <ChartFrame
         title={t('analytics.charts.hitRatio')}
         state={frameState(lookups, catalog, noReadings)}
+        note={lookupsNote}
         summary={sentence(t('analytics.charts.hitRatio'), windowText, [formatters.percentOne(hitTotal + missTotal ? hitTotal / (hitTotal + missTotal) : 0)])}
-        table={timeTable(times, hitLine, (value) => formatters.percentOne(value), t, formatters)}
+        table={timeTable(times, hitLine, (value) => formatters.percentOne(value), t, formatters, 'ratio')}
       >
         <MultiLineChart times={times} series={hitLine} formatValue={(value) => formatters.percent(value, 0)} onSelect={select} ariaLabel={t('analytics.charts.hitRatio')} height={200} />
       </ChartFrame>
@@ -112,6 +117,7 @@ function DurableKeyspace() {
   const cache = useGauges(['CacheHits', 'CacheMisses'], { groupBy: 'container', top: 8 });
   const expiry = useGauges(['ExpirySwept', 'ExpiredOnRead']);
   const windowText = useWindowText(cache.data);
+  const cacheNote = useGaugeNote(['CacheHits', 'CacheMisses']);
   const times = gaugeTimes(cache.data);
   const select = useSelectBucket(times);
   const containers = gaugeSeries(cache.data, 'CacheHits').map((item, index) => {
@@ -145,18 +151,19 @@ function DurableKeyspace() {
         help={t('analytics.charts.cacheHitRatioHelp')}
         legend={containers.map((item) => ({ key: item.key, label: item.label, color: item.color, dash: item.dash }))}
         state={frameState(cache, catalog, noReadings)}
+        note={cacheNote}
         summary={sentence(t('analytics.charts.cacheHitRatio'), windowText, containers.slice(0, 3).map((item) => `${item.label} ${formatters.percentOne(item.hits + item.misses ? item.hits / (item.hits + item.misses) : 0)}`))}
-        table={timeTable(times, containers, (value) => formatters.percentOne(value), t, formatters)}
+        table={timeTable(times, containers, (value) => formatters.percentOne(value), t, formatters, 'ratio')}
       >
         <MultiLineChart times={times} series={containers} formatValue={(value) => formatters.percent(value, 0)} onSelect={select} ariaLabel={t('analytics.charts.cacheHitRatio')} />
       </ChartFrame>
-      <ChartFrame title={t('analytics.charts.cacheByContainer')} help={t('analytics.charts.rowSetsContainer')} state={frameState(cache, catalog, noReadings)}>
+      <ChartFrame title={t('analytics.charts.cacheByContainer')} help={t('analytics.charts.rowSetsContainer')} state={frameState(cache, catalog, noReadings)} note={cacheNote}>
         <DataTable
           columns={[
             { key: 'label', label: t('analytics.columns.container'), render: (row) => row.label },
             { key: 'hits', label: t('analytics.metrics.hits'), align: 'right', render: (row) => formatters.number(Math.round(row.hits)) },
             { key: 'misses', label: t('analytics.metrics.misses'), align: 'right', render: (row) => formatters.number(Math.round(row.misses)) },
-            { key: 'ratio', label: t('analytics.metrics.hitRatio'), align: 'right', render: (row) => formatters.percentOne(row.hits + row.misses ? row.hits / (row.hits + row.misses) : null) },
+            { key: 'ratio', label: t('analytics.metrics.hitRatio'), unit: 'ratio', value: (row) => (row.hits + row.misses ? row.hits / (row.hits + row.misses) : null), align: 'right', render: (row) => formatters.percentOne(row.hits + row.misses ? row.hits / (row.hits + row.misses) : null) },
           ]}
           items={containers}
           rowId={(row) => row.key}

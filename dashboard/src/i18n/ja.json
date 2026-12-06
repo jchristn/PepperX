@@ -1074,7 +1074,6 @@
     "mock": "モックデータ ({{scenario}})",
     "mockHint": "開発用モックモード: 分析のルートにはノードではなくダッシュボードが応答します。無効にするには、ローカルストレージから pepperx.analyticsMock を削除してください。",
     "tabs": {
-      "label": "分析のビュー",
       "requests": "リクエスト履歴",
       "protocols": "プロトコル別リクエスト",
       "latency": "レイテンシ",
@@ -1101,8 +1100,8 @@
       "ServerError": "サーバーエラー"
     },
     "filters": {
-      "toolbar": "期間とフィルター",
-      "range": "このタブのすべてのグラフの期間",
+      "toolbar": "ビュー、期間、フィルター",
+      "range": "このビューのすべてのグラフの期間",
       "window": "{{from}} から {{to}}",
       "clearWindow": "カスタム期間を解除",
       "protocol": "プロトコル",
@@ -1115,7 +1114,12 @@
       "anyNode": "すべてのノード",
       "latency": "レイテンシの指標",
       "restOnly": "リクエスト履歴は REST リクエストを記録し、下に専用のフィルターがあります。",
-      "hide404": "404 を非表示"
+      "hide404": "404 を非表示",
+      "nodeNotLive": "{{name}}（非稼働）",
+      "active": "適用中のフィルター",
+      "remove": "フィルターを解除 {{name}}: {{value}}",
+      "clearAll": "フィルターをクリア",
+      "notApplied": "{{filters}} では絞り込まれません。このグラフはサンプリングされたゲージを表示しており、その次元を持ちません。"
     },
     "metrics": {
       "requests": "リクエスト",
@@ -1203,14 +1207,14 @@
       "latencyDistribution": "{{measure}} の分布",
       "distributionHelp": "対数スケールです。パーセンタイルでは 2 つのピークを持つ分布が見えなくなりますが、ここでは表示されます。",
       "errorsOverTime": "エラーの推移",
-      "hide404ChartNote": "404 はタイルとステータスコード表では非表示です。ロールアップはエラーをコードではなくクラス別に保存するため、グラフでは引き続きカウントされます。",
+      "hide404ChartNote": "404 応答はグラフ、タイル、ステータスコード表から除外されます。",
       "errorsByProtocol": "プロトコル別エラー",
       "errorsByApi": "API 別エラー",
       "rowSetsOperation": "行を選択すると、すべてのグラフをその操作で絞り込みます。",
       "rowSetsContainer": "行を選択すると、すべてのグラフをそのコンテナーで絞り込みます。",
       "statusCodes": "ステータスコード",
-      "respErrorKinds": "RESP エラーの種類",
-      "respErrorKindsHelp": "各 RESP エラー応答の最初の単語 (WRONGTYPE、ERR、OOM など) です。",
+      "respErrorKinds": "エラーの種類",
+      "respErrorKindsHelp": "RESP のエラープレフィックス (WRONGTYPE、ERR、OOM など) と S3 のエラーコード (NoSuchKey、AccessDenied など) です。",
       "bytesInPerSecond": "プロトコル別の毎秒受信バイト",
       "bytesOutPerSecond": "プロトコル別の毎秒送信バイト",
       "requestSizes": "リクエストサイズ",
@@ -1228,8 +1232,6 @@
       "liveUploads": "進行中のアップロード",
       "liveUploadsHelp": "現在の値です。コンテナーを選択すると、そのアップロードを管理できます。",
       "capacityPageNote": "ここには履歴を表示します。現在の状態や再構築などの操作は容量ページにあります:",
-      "diskPerNode": "ノード別のディスク使用量と空き容量",
-      "diskPerNodeHelp": "各ノードのエクステントボリュームを個別に表示します。2 つのノードが同じボリュームを共有している場合もあります。",
       "bytesByContainer": "コンテナー別バイト",
       "bytesByContainerHelp": "サイズの大きいコンテナーです。残りは (other) にまとめられます。",
       "memoryOverTime": "上限に対するメモリー使用量",
@@ -1249,7 +1251,12 @@
       "clients": "クライアント",
       "clientsHelp": "RESP ライブラリ名、HTTP User-Agent の製品、MCP クライアント名です。",
       "slowRequests": "低速リクエスト",
-      "slowRequestsHelp": "{{threshold}} より遅いリクエストを新しい順に表示します。"
+      "slowRequestsHelp": "{{threshold}} より遅いリクエストを新しい順に表示します。",
+      "diskUsedFree": "ディスクの使用量と空き容量、{{node}}",
+      "disk": "ディスクの使用量と空き容量",
+      "allNodes": "すべてのノード",
+      "diskAllHelp": "すべてのノードの使用量と空き容量の合計です。1 つのボリュームを共有するノードはそれぞれ 1 回ずつ数えるため、合計が実際のディスクを超えることがあります。",
+      "diskNodeHelp": "このノードのエクステントボリュームです。ツールバーのノードフィルターとこのセレクターは同じ設定です。"
     },
     "columns": {
       "protocol": "プロトコル",
@@ -1259,7 +1266,6 @@
       "peakRate": "ピーク / 秒",
       "errorRate": "エラー率",
       "api": "API",
-      "range": "範囲",
       "statusCode": "ステータスコード",
       "errorKind": "エラーの種類",
       "requestAvg": "リクエスト平均",
@@ -1284,7 +1290,9 @@
       "errorBound": "誤差範囲",
       "when": "日時",
       "status": "状態",
-      "bytesInOut": "受信 / 送信"
+      "from": "開始",
+      "to": "終了",
+      "name": "名前"
     },
     "chart": {
       "total": "合計",
@@ -1318,7 +1326,9 @@
       "keysOffTitle": "キーは記録されていません",
       "keysOff": "キーの記録 (Analytics.CaptureKeys) がオフのため、分析機能はキーを保存しません。最もリクエストの多いキーを表示するには、設定でオンにしてください。",
       "noUploads": "進行中のマルチパートアップロードはありません。",
-      "noSlow": "しきい値より遅いリクエストはありません。"
+      "noSlow": "しきい値より遅いリクエストはありません。",
+      "diskMemory": "Memory モードではデータを 1 つのノードのメモリーに保持するため、グラフにするディスクボリュームはありません。",
+      "kindsFiltered": "プロトコルフィルターで RESP と S3 が除外されています。"
     },
     "aria": {
       "chartHelp": "左右の矢印キーでバケット間を移動します。",
@@ -1385,6 +1395,28 @@
         "KeySampleRate": "N 件に 1 件のリクエストを上位キーのスケッチに使います。1 から 1,000,000。",
         "TopKeysPerContainer": "コンテナーごとに追跡するキー数です。8 から 1,024。"
       }
+    },
+    "view": {
+      "label": "ビュー",
+      "groups": {
+        "traffic": "トラフィック",
+        "performance": "パフォーマンス",
+        "resources": "リソース",
+        "insights": "インサイト"
+      }
+    },
+    "units": {
+      "bytes": "バイト",
+      "ms": "ミリ秒",
+      "perSecond": "毎秒",
+      "bytesPerSecond": "バイト毎秒",
+      "ratio": "0 から 1 の比率",
+      "percent": "パーセント"
+    },
+    "share": {
+      "label": "共有またはダウンロード",
+      "csv": "CSV をダウンロード",
+      "png": "PNG をダウンロード"
     }
   }
 }

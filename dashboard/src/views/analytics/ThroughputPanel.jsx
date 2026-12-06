@@ -13,6 +13,7 @@ import StackedBarChart from '@components/analytics/StackedBarChart.jsx';
 import MultiLineChart from '@components/analytics/MultiLineChart.jsx';
 import HistogramChart from '@components/analytics/HistogramChart.jsx';
 import { frameState, useAnalytics } from '@components/analytics/AnalyticsContext.jsx';
+import { bucketMinutesOf } from '@utils/analytics.js';
 import {
   KpiRow,
   PanelGrid,
@@ -49,7 +50,7 @@ export default function ThroughputPanel() {
   const series = chartSeries(throughput.data, field, protocolLabel);
   const totals = requests.data?.Totals;
   const windowText = useWindowText(throughput.data);
-  const seconds = (throughput.data?.BucketMinutes ?? 15) * 60 * Math.max(1, times.length);
+  const seconds = bucketMinutesOf(throughput.data) * 60 * Math.max(1, times.length);
 
   const rate = seriesTimes(requests.data);
   const rateLine = [{
@@ -69,13 +70,15 @@ export default function ThroughputPanel() {
     { key: 'Operation', label: t('analytics.columns.api'), render: (row) => <span className="mono">{row.Operation}</span> },
     { key: 'Protocol', label: t('analytics.columns.protocol'), render: (row) => protocolLabel(row.Protocol) },
     { key: 'Count', label: t('analytics.columns.requests'), align: 'right', render: (row) => formatters.number(row.Count) },
-    { key: 'reqAvg', label: t('analytics.columns.requestAvg'), align: 'right', render: (row) => formatters.bytes(row.RequestBytesAverage === null ? null : Math.round(row.RequestBytesAverage)) },
-    { key: 'reqP95', label: t('analytics.columns.requestP95'), align: 'right', render: (row) => formatters.bytes(row.RequestBytesP95 === null ? null : Math.round(row.RequestBytesP95)) },
-    { key: 'resAvg', label: t('analytics.columns.responseAvg'), align: 'right', render: (row) => formatters.bytes(row.ResponseBytesAverage === null ? null : Math.round(row.ResponseBytesAverage)) },
-    { key: 'resP95', label: t('analytics.columns.responseP95'), align: 'right', render: (row) => formatters.bytes(row.ResponseBytesP95 === null ? null : Math.round(row.ResponseBytesP95)) },
+    { key: 'reqAvg', label: t('analytics.columns.requestAvg'), unit: 'bytes', value: (row) => row.RequestBytesAverage, align: 'right', render: (row) => formatters.bytes(row.RequestBytesAverage === null ? null : Math.round(row.RequestBytesAverage)) },
+    { key: 'reqP95', label: t('analytics.columns.requestP95'), unit: 'bytes', value: (row) => row.RequestBytesP95, align: 'right', render: (row) => formatters.bytes(row.RequestBytesP95 === null ? null : Math.round(row.RequestBytesP95)) },
+    { key: 'resAvg', label: t('analytics.columns.responseAvg'), unit: 'bytes', value: (row) => row.ResponseBytesAverage, align: 'right', render: (row) => formatters.bytes(row.ResponseBytesAverage === null ? null : Math.round(row.ResponseBytesAverage)) },
+    { key: 'resP95', label: t('analytics.columns.responseP95'), unit: 'bytes', value: (row) => row.ResponseBytesP95, align: 'right', render: (row) => formatters.bytes(row.ResponseBytesP95 === null ? null : Math.round(row.ResponseBytesP95)) },
     {
       key: 'bytes',
       label: t('analytics.columns.totalBytes'),
+      unit: 'bytes',
+      value: (row) => row.BytesIn + row.BytesOut,
       align: 'right',
       render: (row) => (
         <span title={row.BytesMeasured === false ? t('analytics.metrics.bytesNotMeasured') : undefined}>
@@ -94,8 +97,9 @@ export default function ThroughputPanel() {
       summary={result.data ? sentence(t(`analytics.charts.${key}`), windowText, [t('analytics.aria.samples', { count: result.data.Count, formatted: formatters.count(result.data.Count) })]) : ''}
       table={{
         columns: [
-          { key: 'range', label: t('analytics.columns.range'), render: (bin) => `${formatters.bytes(Math.round(bin.LowerBound))} - ${formatters.bytes(Math.round(bin.UpperBound))}` },
-          { key: 'count', label: t('analytics.chart.count'), align: 'right', render: (bin) => formatters.number(bin.Count) },
+          { key: 'LowerBound', label: t('analytics.columns.from'), unit: 'bytes', render: (bin) => formatters.bytes(Math.round(bin.LowerBound)) },
+          { key: 'UpperBound', label: t('analytics.columns.to'), unit: 'bytes', render: (bin) => formatters.bytes(Math.round(bin.UpperBound)) },
+          { key: 'Count', label: t('analytics.chart.count'), align: 'right', render: (bin) => formatters.number(bin.Count) },
         ],
         rows: result.data?.Bins ?? [],
         rowId: (bin) => bin.LowerBound,

@@ -39,6 +39,12 @@ export default function useAnalyticsParams() {
 
   const setFilter = useCallback((name, value) => update({ [name]: value || null }, { replace: true }), [update]);
 
+  /** Remove every filter at once (one history entry), keeping the range and the view. */
+  const clearFilters = useCallback(
+    () => update({ protocol: null, operation: null, container: null, node: null }, { replace: true }),
+    [update],
+  );
+
   return {
     params,
     search,
@@ -47,6 +53,7 @@ export default function useAnalyticsParams() {
     setWindow,
     clearWindow,
     setFilter,
+    clearFilters,
     /** The common query parameters for an API call, plus route-specific overrides. */
     query: useCallback((overrides = {}) => analyticsQuery(params, overrides), [params]),
     /** The window in milliseconds and its bucket width, for skeletons and summaries. */

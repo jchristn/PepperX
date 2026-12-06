@@ -119,3 +119,6 @@ export default function StackedAreaChart({
     </ChartCanvas>
   );
 }
+
+/** `ChartFrame` offers a PNG download for frames that hold an SVG chart. */
+StackedAreaChart.isSvgChart = true;

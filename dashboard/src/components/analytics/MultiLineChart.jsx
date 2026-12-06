@@ -106,3 +106,6 @@ export default function MultiLineChart({
     </ChartCanvas>
   );
 }
+
+/** `ChartFrame` offers a PNG download for frames that hold an SVG chart. */
+MultiLineChart.isSvgChart = true;

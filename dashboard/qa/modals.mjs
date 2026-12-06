@@ -180,33 +180,72 @@ for (const theme of ['light', 'dark']) {
   ]);
   await modeSelect.selectOption(current);
 
-  // Analytics tabs (M25.10): the WAI-ARIA tabs pattern by keyboard. Arrow keys move selection and focus
-  // together, Home and End jump to the ends, and the query string (range and filters) survives.
+  // Analytics view selector (M25.10, owner decision): a labelled native select with four groups, no tab
+  // roles. Choosing a view navigates, keeps the query string, leaves focus on the select, and the back
+  // button returns to the previous view.
   await page.goto(`${BASE}/analytics/latency?range=week&protocol=Resp`, { waitUntil: 'networkidle' });
-  const selected = page.locator('[role="tab"][aria-selected="true"]');
-  if ((await selected.count()) !== 1) problems.push(`[tabs ${theme}] expected one selected tab, found ${await selected.count()}`);
-  await selected.focus();
-  const tabSteps = [
-    ['ArrowRight', 'errors'],
-    ['ArrowLeft', 'latency'],
-    ['End', 'hotspots'],
-    ['Home', 'requests'],
-    ['ArrowLeft', 'hotspots'],
-  ];
-  for (const [key, expected] of tabSteps) {
-    await page.keyboard.press(key);
-    await page.waitForTimeout(250);
-    const state = await page.evaluate(() => ({
-      path: window.location.pathname,
-      search: window.location.search,
-      focused: document.activeElement?.getAttribute('role') === 'tab' ? document.activeElement.id : null,
-      selected: document.querySelector('[role="tab"][aria-selected="true"]')?.id,
-      panel: document.querySelector('[role="tabpanel"]')?.getAttribute('aria-labelledby'),
-    }));
-    if (state.path !== `/analytics/${expected}`) problems.push(`[tabs ${theme}] ${key}: at ${state.path}, expected /analytics/${expected}`);
-    if (state.focused !== `analytics-tab-${expected}`) problems.push(`[tabs ${theme}] ${key}: focus on ${state.focused}`);
-    if (state.selected !== state.focused || state.panel !== state.selected) problems.push(`[tabs ${theme}] ${key}: selected ${state.selected}, panel labelled by ${state.panel}`);
-    if (!state.search.includes('range=week') || !state.search.includes('protocol=Resp')) problems.push(`[tabs ${theme}] ${key}: query string lost (${state.search})`);
+  const viewSelect = page.getByLabel('View', { exact: true });
+  const shape = await page.evaluate(() => {
+    const select = document.getElementById('analytics-view');
+    return {
+      groups: select ? [...select.querySelectorAll('optgroup')].map((group) => `${group.label}:${group.querySelectorAll('option').length}`) : [],
+      tabs: document.querySelectorAll('[role="tab"], [role="tablist"], [role="tabpanel"]').length,
+      region: document.getElementById('analytics-panel')?.getAttribute('aria-labelledby'),
+      heading: document.getElementById('analytics-view-heading')?.textContent,
+    };
+  });
+  if (shape.groups.join(',') !== 'Traffic:3,Performance:2,Resources:4,Insights:2') problems.push(`[views ${theme}] groups ${shape.groups.join(',')}`);
+  if (shape.tabs) problems.push(`[views ${theme}] ${shape.tabs} tab roles left`);
+  if (shape.region !== 'analytics-view-heading' || shape.heading !== 'Latency') problems.push(`[views ${theme}] region labelled by ${shape.region}, heading ${shape.heading}`);
+  // Focus the select first, as a keyboard or pointer user would; the change must not move it.
+  for (const view of ['errors', 'hotspots', 'requests']) {
+    await viewSelect.focus();
+    await viewSelect.selectOption(view);
+    await page.waitForTimeout(400);
+    const state = await page.evaluate(() => ({ path: location.pathname, search: location.search, focused: document.activeElement?.id }));
+    if (state.path !== `/analytics/${view}`) problems.push(`[views ${theme}] at ${state.path}, expected /analytics/${view}`);
+    if (!state.search.includes('range=week') || !state.search.includes('protocol=Resp')) problems.push(`[views ${theme}] query string lost (${state.search})`);
+    if (state.focused !== 'analytics-view') problems.push(`[views ${theme}] focus moved to ${state.focused}`);
+  }
+  // Keyboard: focus the select and type the first letters of a view (a native select's type-ahead).
+  await viewSelect.focus();
+  await page.keyboard.type('Lat');
+  await page.waitForTimeout(400);
+  const typed = await page.evaluate(() => location.pathname);
+  if (typed !== '/analytics/latency') problems.push(`[views ${theme}] type-ahead went to ${typed}`);
+  await page.goBack();
+  await page.waitForTimeout(400);
+  const back = await page.evaluate(() => ({ path: location.pathname, value: document.getElementById('analytics-view')?.value }));
+  if (back.path !== '/analytics/requests' || back.value !== 'requests') problems.push(`[views ${theme}] back went to ${back.path} (${back.value})`);
+
+  // The protocol filter narrows what a chart draws: after choosing REST, the data table of "Requests by
+  // protocol" has the bucket column and REST only, and the filter shows as a chip.
+  if (ANALYTICS_MOCK) {
+    await page.goto(`${BASE}/analytics/protocols?range=hour`, { waitUntil: 'networkidle' });
+    await page.getByLabel('Protocol', { exact: true }).selectOption('Rest');
+    await page.waitForTimeout(800);
+    const frame = page.locator('figure', { has: page.locator('h3', { hasText: /^Requests by protocol$/ }) });
+    await frame.getByRole('button', { name: 'Show data table' }).click();
+    const headers = await frame.locator('th').allTextContents(); // text, not the CSS uppercase rendering
+    if (headers.map((text) => text.trim()).join('|') !== 'Bucket|REST') problems.push(`[filter ${theme}] table columns ${headers.join('|')}`);
+    const chip = await page.getByRole('group', { name: 'Active filters' }).innerText().catch(() => '');
+    if (!chip.includes('Protocol: REST')) problems.push(`[filter ${theme}] no protocol chip (${chip})`);
+    await page.screenshot({ path: `${OUT}/${PREFIX}${theme}-analytics-protocol-filter.png` });
+
+    // The disk chart's node selector writes the shared `node` parameter (Durable only).
+    await page.goto(`${BASE}/analytics/capacity?range=day`, { waitUntil: 'networkidle' });
+    const diskNode = page.locator('#analytics-disk-node');
+    if (ANALYTICS_MOCK_MODE === 'Durable') {
+      const options = await diskNode.locator('option').allInnerTexts();
+      if (options[0] !== 'All nodes' || options.length < 3) problems.push(`[disk ${theme}] options ${options.join('|')}`);
+      await diskNode.selectOption('node-b');
+      await page.waitForTimeout(600);
+      const disk = await page.evaluate(() => ({ search: location.search, toolbar: document.getElementById('analytics-node')?.value, title: [...document.querySelectorAll('h3')].map((h) => h.textContent).find((text) => text.startsWith('Disk used')) }));
+      if (!disk.search.includes('node=node-b') || disk.toolbar !== 'node-b' || !/pepperx-b/.test(disk.title || '')) problems.push(`[disk ${theme}] ${JSON.stringify(disk)}`);
+      await page.screenshot({ path: `${OUT}/${PREFIX}${theme}-analytics-disk-node.png` });
+    } else if (await diskNode.count()) {
+      problems.push(`[disk ${theme}] a node selector in Memory mode`);
+    }
   }
 
   // A chart's buckets by keyboard: Tab reaches one bucket, arrows move, the tooltip follows, Enter narrows

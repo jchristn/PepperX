@@ -28,21 +28,30 @@ import {
   useProtocolLabel,
   useSelectBucket,
   useWindowText,
+  chosenProtocols,
+  useGaugeNote,
 } from './panelKit.jsx';
 
 export default function ConnectionsPanel() {
   const { t } = useTranslation();
   const formatters = useFormatters();
-  const { catalog, mode } = useAnalytics();
+  const { catalog, mode, params } = useAnalytics();
+  // Connection gauges carry a protocol dimension, so this panel narrows them to the chosen protocols
+  // itself (the gauges route takes no protocol filter); the live table follows protocol and node.
+  const protocols = chosenProtocols(params);
+  const keepProtocol = (protocol) => !protocols || protocols.includes(protocol);
   const protocolLabel = useProtocolLabel();
 
   const connections = useGauges(['Connections', 'ConnectionsPeak'], { groupBy: 'protocol' });
-  const churn = useGauges(['ConnectionsOpened', 'ConnectionsClosed']);
+  const churn = useGauges(['ConnectionsOpened', 'ConnectionsClosed'], protocols ? { groupBy: 'protocol' } : {});
+  const connectionsNote = useGaugeNote(['Connections', 'ConnectionsPeak'], { protocol: true });
+  const churnNote = useGaugeNote(['ConnectionsOpened', 'ConnectionsClosed'], { protocol: true });
   const live = useLive();
 
   const times = gaugeTimes(connections.data);
   const select = useSelectBucket(times);
   const lines = gaugeSeries(connections.data, 'Connections')
+    .filter((item) => keepProtocol(item.Dimension))
     .sort((a, b) => PROTOCOLS.indexOf(a.Dimension) - PROTOCOLS.indexOf(b.Dimension))
     .map((item, index) => ({
       key: item.Dimension ?? 'all',
@@ -51,14 +60,22 @@ export default function ConnectionsPanel() {
       values: gaugeValues(item),
     }));
   const churnTimes = gaugeTimes(churn.data);
+  // Bucket totals over the kept protocols (or the ungrouped series when no protocol is chosen).
+  const churnValues = (metric) => {
+    const kept = gaugeSeries(churn.data, metric).filter((item) => !protocols || keepProtocol(item.Dimension));
+    return churnTimes.map((_, index) => {
+      const values = kept.map((item) => gaugeValues(item, { counter: true })[index]).filter((value) => value !== null && value !== undefined);
+      return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
+    });
+  };
   const churnSeries = [
-    { key: 'opened', label: t('analytics.metrics.opened'), color: 'var(--color-chart-2)', values: gaugeValues(gaugeSeries(churn.data, 'ConnectionsOpened')[0], { counter: true }) },
-    { key: 'closed', label: t('analytics.metrics.closed'), color: 'var(--color-chart-6)', values: gaugeValues(gaugeSeries(churn.data, 'ConnectionsClosed')[0], { counter: true }) },
+    { key: 'opened', label: t('analytics.metrics.opened'), color: 'var(--color-chart-2)', values: churnValues('ConnectionsOpened') },
+    { key: 'closed', label: t('analytics.metrics.closed'), color: 'var(--color-chart-6)', values: churnValues('ConnectionsClosed') },
   ];
   const windowText = useWindowText(connections.data);
-  const liveRows = live.data?.Connections ?? [];
+  const liveRows = (live.data?.Connections ?? []).filter((row) => keepProtocol(row.Protocol) && (!params.node || row.NodeId === params.node));
   const current = liveRows.reduce((sum, row) => sum + row.Current, 0);
-  const peak = gaugeSeries(connections.data, 'ConnectionsPeak').reduce(
+  const peak = gaugeSeries(connections.data, 'ConnectionsPeak').filter((item) => keepProtocol(item.Dimension)).reduce(
     (best, item) => Math.max(best, ...item.Points.map((point) => (point.SampleCount ? point.Max ?? point.Last ?? 0 : 0))),
     0,
   );
@@ -85,6 +102,7 @@ export default function ConnectionsPanel() {
         legend={lines.map((line) => ({ key: line.key, label: line.label, color: line.color, dash: line.dash }))}
         summary={summary}
         state={frameState(connections, catalog, noReadings)}
+        note={connectionsNote}
         table={timeTable(times, lines, formatters.number, t, formatters)}
       >
         <MultiLineChart times={times} series={lines} formatValue={formatters.count} onSelect={select} ariaLabel={t('analytics.charts.connections')} />
@@ -94,6 +112,7 @@ export default function ConnectionsPanel() {
         title={t('analytics.charts.connectionChurn')}
         legend={churnSeries.map((item) => ({ key: item.key, label: item.label, color: item.color, area: true }))}
         state={frameState(churn, catalog, noReadings)}
+        note={churnNote}
         summary={sentence(t('analytics.charts.connectionChurn'), windowText, churnSeries.map((item) => `${item.label} ${formatters.count(item.values.reduce((sum, value) => sum + (value ?? 0), 0))}`))}
         table={timeTable(churnTimes, churnSeries, (value) => formatters.number(Math.round(value)), t, formatters)}
       >
@@ -119,7 +138,7 @@ export default function ConnectionsPanel() {
             columns={[
               { key: 'Client', label: t('analytics.columns.client'), render: (row) => <span className="mono">{row.Client}</span> },
               { key: 'Connections', label: t('analytics.columns.connections'), align: 'right', render: (row) => formatters.number(row.Connections) },
-              { key: 'CommandsPerSecond', label: t('analytics.columns.commandsPerSecond'), align: 'right', render: (row) => formatters.rate(row.CommandsPerSecond) },
+              { key: 'CommandsPerSecond', label: t('analytics.columns.commandsPerSecond'), unit: 'perSecond', align: 'right', render: (row) => formatters.rate(row.CommandsPerSecond) },
             ]}
             items={live.data?.RespClients ?? []}
             rowId={(row) => row.Client}

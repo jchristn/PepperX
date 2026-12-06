@@ -8,7 +8,7 @@
  * one click. Method, status, and path filters stay here: request history records REST only.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
@@ -20,6 +20,8 @@ import ConfirmModal from '@components/ConfirmModal.jsx';
 import Modal from '@components/Modal.jsx';
 import { Card, Metric } from '@components/PageHeader.jsx';
 import { useAnalytics } from '@components/analytics/AnalyticsContext.jsx';
+import ShareMenu from '@components/analytics/ShareMenu.jsx';
+import { useChartExport } from '@components/analytics/ChartFrame.jsx';
 import TableFrame from '@components/TableFrame.jsx';
 import CopyButton, { CopyableId } from '@components/CopyButton.jsx';
 import { ErrorBanner } from '@components/EmptyState.jsx';
@@ -33,6 +35,7 @@ const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH'];
 const DEFAULT_FILTERS = { method: '', statusCode: '', pathContains: '' };
 
 export default function RequestHistoryPanel() {
+  const chartRef = useRef(null);
   const { t } = useTranslation();
   const { client, notify } = useApp();
   const formatters = useFormatters();
@@ -181,6 +184,32 @@ export default function RequestHistoryPanel() {
     },
   ];
 
+  // The chart's buckets as a table, for the CSV download (the PNG draws the chart itself).
+  const bucketRows = summary?.Buckets ?? summary?.buckets ?? [];
+  const shareItems = useChartExport({
+    title: t('home.activity'),
+    exportName: 'requests',
+    legend: [
+      { label: t('chart.success'), color: 'var(--color-success)' },
+      { label: t('chart.failure'), color: 'var(--color-danger)' },
+    ],
+    table: bucketRows.length
+      ? {
+        columns: [
+          { key: 'BucketStartUtc', label: t('analytics.chart.bucket'), value: (row) => new Date(row.BucketStartUtc ?? row.bucketStartUtc).toISOString() },
+          { key: 'SuccessCount', label: t('chart.success'), value: (row) => row.SuccessCount ?? row.successCount ?? 0 },
+          { key: 'FailureCount', label: t('chart.failure'), value: (row) => row.FailureCount ?? row.failureCount ?? 0 },
+          { key: 'AverageDurationMs', label: t('chart.avgDuration'), unit: 'ms', value: (row) => row.AverageDurationMs ?? row.averageDurationMs ?? null },
+        ],
+        rows: bucketRows,
+      }
+      : null,
+    png: true,
+    frameRef: chartRef,
+    bodyRef: chartRef,
+    svgSelector: 'svg',
+  });
+
   return (
     <div className="analytics-requests">
       <p className="analytics-note">{t('requests.subtitle')}</p>
@@ -198,7 +227,8 @@ export default function RequestHistoryPanel() {
         <Metric label={t('requests.avgDuration')} value={formatters.duration(summary?.AverageDurationMs ?? 0)} />
       </div>
 
-      <Card>
+      <Card title={t('home.activity')} actions={<ShareMenu items={shareItems} />}>
+        <div ref={chartRef} className="analytics-requests-chart">
         <ActivityChart
           summary={summary}
           rangeId={params.range}
@@ -208,6 +238,7 @@ export default function RequestHistoryPanel() {
           loading={loading}
           showStats={false}
         />
+        </div>
       </Card>
 
       <Card

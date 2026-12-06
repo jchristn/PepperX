@@ -51,8 +51,29 @@ const CONTAINER_WEIGHTS = [0.31, 0.22, 0.14, 0.1, 0.08, 0.05, 0.04, 0.03, 0.02, 
 const VALUE_TYPES = ['String', 'Hash', 'List', 'Set', 'SortedSet', 'Stream', 'Json'];
 
 function nodesFor(mode) {
-  return mode === 'Memory' ? ['memory-1'] : ['node-a', 'node-b'];
+  return mode === 'Memory' ? ['memory-1'] : ['node-a', 'node-b', 'node-c'];
 }
+
+/** Display names, and the node that has stopped flushing (not live) for its last two hours. */
+const NODE_NAMES = { 'memory-1': 'memory-1', 'node-a': 'pepperx-a', 'node-b': 'pepperx-b', 'node-c': 'pepperx-c' };
+const NOT_LIVE = 'node-c';
+const NOT_LIVE_FOR_MS = 2 * 3_600_000;
+/** Each node's disk usage relative to the base level, so the per-node charts differ. */
+const NODE_DISK = { 'node-a': 1, 'node-b': 0.72, 'node-c': 1.3 };
+
+/** Gauges sampled once for the cluster (M25.5 scope), which a node filter does not narrow. */
+const CLUSTER_GAUGES = new Set([
+  'MultipartUploadsActive', 'MultipartStagedBytes', 'ContainerCount', 'ObjectCount', 'ContainerObjects', 'ContainerBytes', 'KeysByType', 'DatabaseBytes',
+]);
+
+/** The share of client errors that are 404s, so `excludeStatus=404` and the status code table agree. */
+const NOT_FOUND_SHARE = 0.63;
+
+/** Error kinds (`groupBy=errorKind`): RESP error prefixes and S3 error codes, with their share. */
+const ERROR_KINDS = {
+  Resp: [['WRONGTYPE', 0.52], ['ERR', 0.31], ['NOSCRIPT', 0.09], ['OOM', 0.05], ['BUSYGROUP', 0.03]],
+  S3: [['NoSuchKey', 0.58], ['AccessDenied', 0.17], ['NoSuchUpload', 0.12], ['InvalidRange', 0.08], ['SlowDown', 0.05]],
+};
 
 /** A stable pseudo-random number in [0, 1) for a string seed. */
 export function noise(seed) {
@@ -88,6 +109,7 @@ function parseQuery(query) {
     container: value('container'),
     node: value('node'),
     statusClass: value('statusClass'),
+    excludeStatus: csv('excludeStatus'),
     groupBy: value('groupBy') || 'none',
     top: Math.min(50, Math.max(1, Number(value('top')) || 8)),
     latency: value('latency') === 'ttfb' ? 'ttfb' : 'total',
@@ -95,6 +117,7 @@ function parseQuery(query) {
     measure: value('measure'),
     orderBy: value('orderBy') || 'count',
     limit: Math.max(1, Number(value('limit')) || 50),
+    maxUploads: value('maxUploads'),
   };
 }
 
@@ -126,14 +149,15 @@ function windowOf(params, now) {
 function envelope(window, mode, scenario, now) {
   const nodes = nodesFor(mode).map((nodeId, index) => ({
     NodeId: nodeId,
-    LastFlushUtc: new Date(Math.floor(now / 60_000) * 60_000 - index * 60_000).toISOString(),
-    IsAlive: true,
+    LastFlushUtc: new Date(Math.floor(now / 60_000) * 60_000 - index * 60_000 - (nodeId === NOT_LIVE ? NOT_LIVE_FOR_MS : 0)).toISOString(),
+    IsAlive: nodeId !== NOT_LIVE,
   }));
   return {
     Mode: mode,
     FromUtc: new Date(window.fromMs).toISOString(),
     ToUtc: new Date(window.toMs).toISOString(),
     BucketMinutes: window.bucket,
+    BucketSeconds: window.bucket * 60,
     Resolution: resolutionFor(window.bucket),
     Partial: scenario === 'partial',
     Nodes: nodes,
@@ -236,6 +260,39 @@ function seriesFields(groupBy, name) {
   };
 }
 
+/**
+ * Status filters, applied to a cell before aggregation as the server applies them: `excludeStatus=404`
+ * drops the 404s (a fixed share of client errors), `statusClass` keeps one class.
+ */
+function filterStatus(part, params) {
+  let result = part;
+  if (params.excludeStatus.includes('404') && part.client > 0) {
+    const notFound = Math.round(part.client * NOT_FOUND_SHARE);
+    const keep = part.count ? (part.count - notFound) / part.count : 1;
+    result = {
+      ...part,
+      count: part.count - notFound,
+      client: part.client - notFound,
+      bytesIn: Math.round(part.bytesIn * keep),
+      bytesOut: Math.round(part.bytesOut * keep),
+    };
+  }
+  if (params.statusClass) {
+    const success = result.count - result.client - result.server;
+    const kept = params.statusClass === 'ClientError' ? result.client : params.statusClass === 'ServerError' ? result.server : success;
+    const share = result.count ? kept / result.count : 0;
+    result = {
+      ...result,
+      count: kept,
+      client: params.statusClass === 'ClientError' ? kept : 0,
+      server: params.statusClass === 'ServerError' ? kept : 0,
+      bytesIn: Math.round(result.bytesIn * share),
+      bytesOut: Math.round(result.bytesOut * share),
+    };
+  }
+  return result;
+}
+
 /** Accumulate cells into groups per bucket. */
 function accumulate(params, mode, window, scenario, now) {
   const groups = new Map();
@@ -255,7 +312,7 @@ function accumulate(params, mode, window, scenario, now) {
 
   for (const cell of cells(params, mode)) {
     for (const bucketMs of window.buckets) {
-      const part = cellBucket(cell, bucketMs, window.bucket, scenario, now, window.openBucket);
+      const part = filterStatus(cellBucket(cell, bucketMs, window.bucket, scenario, now, window.openBucket), params);
       if (params.groupBy === 'statusClass') {
         const success = part.count - part.client - part.server;
         add('Success', bucketMs, { ...part, count: success, client: 0, server: 0 }, cell);
@@ -369,12 +426,21 @@ function seriesResponse(params, mode, scenario, now) {
 
 function breakdownResponse(params, mode, scenario, now) {
   const window = windowOf(params, now);
+  if (params.groupBy === 'errorKind') {
+    // Error kinds exist for RESP and S3 only; each protocol's errors are split by its kinds.
+    const byProtocol = accumulate({ ...params, groupBy: 'protocol' }, mode, window, scenario, now);
+    const counts = new Map();
+    for (const [protocol, kinds] of Object.entries(ERROR_KINDS)) {
+      const errors = [...(byProtocol.get(protocol)?.values() ?? [])].reduce((sum, entry) => sum + entry.client + entry.server, 0);
+      for (const [kind, share] of kinds) counts.set(kind, (counts.get(kind) ?? 0) + Math.round(errors * share));
+    }
+    const rows = [...counts.entries()].filter(([, count]) => count > 0).sort((a, b) => b[1] - a[1]).map(([value, count]) => ({ Value: value, Count: count }));
+    return { ...envelope(window, mode, scenario, now), Rows: rows.slice(0, Math.min(params.limit, 50)) };
+  }
   if (params.groupBy === 'statusCode' || params.groupBy === 'client') {
     const values = params.groupBy === 'client'
       ? [['redis-py', 0.41], ['go-redis', 0.27], ['Jedis', 0.12], ['curl', 0.08], ['PepperX.Sdk', 0.07], ['unknown', 0.05]]
-      : params.protocols.length === 1 && params.protocols[0] === 'Resp'
-        ? [['WRONGTYPE', 0.52], ['ERR', 0.31], ['NOSCRIPT', 0.09], ['OOM', 0.05], ['BUSYGROUP', 0.03]]
-        : [['200', 0.82], ['201', 0.06], ['204', 0.04], ['404', 0.045], ['409', 0.012], ['400', 0.01], ['412', 0.004], ['500', 0.002], ['503', 0.001]];
+      : [['200', 0.82], ['201', 0.06], ['204', 0.04], ['404', 0.045], ['409', 0.012], ['400', 0.01], ['412', 0.004], ['500', 0.002], ['503', 0.001]];
     const groups = accumulate({ ...params, groupBy: 'none' }, mode, window, scenario, now);
     const total = [...(groups.get('')?.values() ?? [])].reduce((sum, entry) => sum + entry.count, 0);
     return {
@@ -525,6 +591,7 @@ function gaugeLevel(metric, bucketMs, now) {
 
 function gaugesResponse(params, mode, scenario, now) {
   const window = windowOf(params, now);
+  const keepNode = (node) => !params.node || node === params.node;
   const metrics = params.metric.split(',').map((entry) => entry.trim()).filter(Boolean);
   const series = [];
   // A short stretch with no readings a third of the way in: a restart, drawn as a gap.
@@ -533,15 +600,22 @@ function gaugesResponse(params, mode, scenario, now) {
   for (const metric of metrics) {
     if ((mode === 'Durable' && MEMORY_ONLY.has(metric)) || (mode === 'Memory' && DURABLE_ONLY.has(metric))) continue;
     const perNode = params.groupBy === 'node' || ['DiskTotalBytes', 'DiskFreeBytes'].includes(metric);
-    const dimensions = perNode ? nodesFor(mode).map((node) => [node, 1]) : gaugeDimensions(metric, params.groupBy, mode);
+    let dimensions = perNode ? nodesFor(mode).filter(keepNode).map((node) => [node, 1]) : gaugeDimensions(metric, params.groupBy, mode);
+    if (!perNode && params.groupBy === 'container' && params.container) {
+      const found = dimensions.find(([name]) => name === params.container);
+      dimensions = [[params.container, found ? found[1] : 0.01]];
+    }
+    // A node filter on a node-scoped gauge leaves that node's share.
+    const nodeShare = !perNode && params.node && mode === 'Durable' && !CLUSTER_GAUGES.has(metric) ? 1 / nodesFor(mode).length : 1;
     for (const [dimension, weight] of dimensions) {
       const points = window.buckets.map((bucketMs) => {
-        const gap = scenario === 'empty' || scenario === 'disabled' || (bucketMs >= gapStart && bucketMs <= gapEnd && window.buckets.length > 6);
+        const stopped = perNode && dimension === NOT_LIVE && bucketMs > now - NOT_LIVE_FOR_MS;
+        const gap = stopped || scenario === 'empty' || scenario === 'disabled' || (bucketMs >= gapStart && bucketMs <= gapEnd && window.buckets.length > 6);
         const samples = gap ? 0 : bucketMs === window.openBucket ? 1 : Math.max(1, window.bucket);
         if (samples === 0) {
           return { BucketStartUtc: new Date(bucketMs).toISOString(), Last: null, Min: null, Max: null, Average: null, SampleCount: 0 };
         }
-        const level = gaugeLevel(metric, bucketMs, now) * weight * (0.92 + 0.16 * noise(`${metric}|${dimension}|${bucketMs}`));
+        const level = gaugeLevel(metric, bucketMs, now) * weight * nodeShare * (perNode ? NODE_DISK[dimension] ?? 1 : 1) * (0.92 + 0.16 * noise(`${metric}|${dimension}|${bucketMs}`));
         const value = COUNTERS.has(metric) ? level : Math.round(level);
         return {
           BucketStartUtc: new Date(bucketMs).toISOString(),
@@ -549,10 +623,19 @@ function gaugesResponse(params, mode, scenario, now) {
           Min: Math.round(value * (COUNTERS.has(metric) ? 0.4 : 0.9)),
           Max: Math.round(value * (COUNTERS.has(metric) ? 2.2 : 1.12)),
           Average: value,
+          Sum: value * samples,
           SampleCount: samples,
         };
       });
-      series.push({ Metric: metric, Dimension: dimension || null, NodeId: perNode ? dimension : null, Points: points });
+      const containerDimension = params.groupBy === 'container' && !perNode;
+      series.push({
+        Metric: metric,
+        Dimension: dimension || null,
+        NodeId: perNode ? dimension : null,
+        ContainerId: containerDimension && dimension !== OTHER_GROUP ? `ctr-${dimension}` : null,
+        ContainerName: containerDimension ? dimension : null,
+        Points: points,
+      });
     }
   }
   const capacity = metrics.some((metric) => ['DiskFreeBytes', 'DatabaseBytes', 'MemoryUsedBytes', 'ContainerBytes'].includes(metric));
@@ -567,6 +650,7 @@ function gaugesResponse(params, mode, scenario, now) {
 
 function liveResponse(params, mode, scenario, now) {
   const window = windowOf({ ...params, range: 'hour' }, now);
+  const maxUploads = Math.min(100, Math.max(1, Number(params.maxUploads) || 20));
   const empty = scenario === 'empty' || scenario === 'disabled';
   const connections = [];
   for (const node of nodesFor(mode)) {
@@ -585,8 +669,13 @@ function liveResponse(params, mode, scenario, now) {
     PartCount: 3 + index * 2,
     StagedBytes: (3 + index * 2) * 8_388_608,
   }));
+  const { Mode, Nodes } = envelope(window, mode, scenario, now);
   return {
-    ...envelope(window, mode, scenario, now),
+    Mode,
+    Nodes,
+    AsOfUtc: new Date(now).toISOString(),
+    RequestHistoryBytes: mode === 'Memory' ? (empty ? 0 : 3_400_000) : null,
+    AnalyticsBytes: mode === 'Memory' ? 18_400_000 : null,
     Connections: connections,
     WebsocketSubscriptions: empty ? 0 : 23,
     RespClients: empty ? [] : [
@@ -595,7 +684,7 @@ function liveResponse(params, mode, scenario, now) {
       { Client: 'Jedis', Connections: 9, CommandsPerSecond: 42.7 },
       { Client: 'unknown', Connections: 4, CommandsPerSecond: 1.2 },
     ],
-    MultipartUploads: uploads,
+    MultipartUploads: uploads.slice(0, maxUploads),
     MultipartUploadCount: uploads.length,
     Capacity: {
       DiskTotalBytes: mode === 'Durable' ? 500_000_000_000 : null,
@@ -613,9 +702,10 @@ function liveResponse(params, mode, scenario, now) {
 function slowRequestsResponse(params, mode, scenario, now) {
   const empty = scenario === 'empty' || scenario === 'disabled';
   const nodes = nodesFor(mode);
-  const entries = empty ? [] : Array.from({ length: Math.min(params.limit, 12) }, (_, index) => {
+  // A pool of candidates, filtered exactly as the server filters (protocol, operation, container, node).
+  const pool = empty ? [] : Array.from({ length: 72 }, (_, index) => {
     const protocol = PROTOCOLS[index % PROTOCOLS.length];
-    const operation = MOCK_OPERATIONS[protocol][index % MOCK_OPERATIONS[protocol].length];
+    const operation = MOCK_OPERATIONS[protocol][Math.floor(index / PROTOCOLS.length) % MOCK_OPERATIONS[protocol].length];
     const total = 120 + noise(`slow${index}`) * 2400;
     return {
       Id: `slow-${index + 1}`,
@@ -624,6 +714,7 @@ function slowRequestsResponse(params, mode, scenario, now) {
       Protocol: protocol,
       Operation: operation,
       ContainerName: MOCK_CONTAINERS[index % 5],
+      ContainerId: `ctr-${MOCK_CONTAINERS[index % 5]}`,
       Key: index === 3 ? '' : `orders/${1000 + index}`,
       KeyBase64: null,
       StatusClass: index === 4 ? 'ServerError' : index === 7 ? 'ClientError' : 'Success',
@@ -635,21 +726,36 @@ function slowRequestsResponse(params, mode, scenario, now) {
       Client: ['redis-py', 'curl', 'PepperX.Sdk', null][index % 4],
     };
   });
-  return { Entries: entries };
+  const entries = pool
+    .filter((entry) => !params.protocols.length || params.protocols.includes(entry.Protocol))
+    .filter((entry) => !params.operations.length || params.operations.some((wanted) => wanted.toLowerCase() === entry.Operation.toLowerCase()))
+    .filter((entry) => !params.container || entry.ContainerName === params.container)
+    .filter((entry) => !params.node || entry.NodeId === params.node)
+    .sort((a, b) => b.TotalMs - a.TotalMs)
+    .slice(0, Math.min(params.limit, 50));
+  return { ...envelope(windowOf(params, now), mode, scenario, now), Entries: entries };
 }
 
-function topKeysResponse(params, mode, scenario) {
+function topKeysResponse(params, mode, scenario, now) {
+  const window = windowOf(params, now);
+  const base = { ...envelope(window, mode, scenario, now), SampleRate: 100 };
   const empty = scenario === 'empty' || scenario === 'disabled';
-  if (scenario === 'nokeys') return { Applicable: false, SampleRate: 100, Keys: [] };
+  if (scenario === 'nokeys') return { ...base, Applicable: false, Keys: [] };
   const containers = params.container ? [params.container] : MOCK_CONTAINERS.slice(0, 4);
-  const keys = empty ? [] : Array.from({ length: Math.min(params.limit, 20) }, (_, index) => ({
+  // Keys touched by the protocols and operations the filters keep, counted from those requests only.
+  const selected = cells(params, mode);
+  const share = selected.length ? selected.reduce((sum, cell) => sum + cell.weight * BASE_RATE[cell.protocol], 0) / cells({ ...params, protocols: [], operations: [], node: '', container: params.container }, mode).reduce((sum, cell) => sum + cell.weight * BASE_RATE[cell.protocol], 0) : 0;
+  const prefix = params.protocols.length === 1 ? `${params.protocols[0].toLowerCase()}:` : '';
+  const count = Math.min(params.limit, 20);
+  const keys = empty || share === 0 ? [] : Array.from({ length: count }, (_, index) => ({
     ContainerName: containers[index % containers.length],
-    Key: index === 6 ? null : `session:${(48213 + index * 7).toString(16)}`,
+    ContainerId: `ctr-${containers[index % containers.length]}`,
+    Key: index === 6 ? null : `${prefix}session:${(48213 + index * 7).toString(16)}`,
     KeyBase64: index === 6 ? '3q2+7w==' : null,
-    EstimatedCount: Math.round(84_000 / (index + 1)),
-    ErrorBound: Math.round(310 / (index + 1)),
+    EstimatedCount: Math.max(1, Math.round((84_000 * share) / (index + 1))),
+    ErrorBound: Math.max(1, Math.round((310 * share) / (index + 1))),
   }));
-  return { Applicable: true, SampleRate: 100, Keys: keys };
+  return { ...base, Applicable: true, Keys: keys };
 }
 
 function catalogResponse(params, mode, scenario, now) {
@@ -666,8 +772,8 @@ function catalogResponse(params, mode, scenario, now) {
         Operation: operation,
         Count: Math.round(BASE_RATE[protocol] * 1440 * (OPERATION_WEIGHTS[index] ?? 0.02)),
       }))),
-    Containers: MOCK_CONTAINERS,
-    Nodes: nodesFor(mode),
+    Containers: MOCK_CONTAINERS.map((name) => ({ Id: `ctr-${name}`, Name: name })),
+    Nodes: nodesFor(mode).map((id) => ({ Id: id, Name: NODE_NAMES[id] ?? id, Live: id !== NOT_LIVE })),
     Tiers: [
       { BucketMinutes: 1, RetentionHours: 26, OldestBucketUtc: new Date(now - 26 * 3_600_000).toISOString() },
       { BucketMinutes: 15, RetentionHours: 192, OldestBucketUtc: new Date(now - 8 * 86_400_000).toISOString() },
@@ -676,7 +782,7 @@ function catalogResponse(params, mode, scenario, now) {
     ],
     StoredBytes: 18_400_000,
     MaxBytes: mode === 'Memory' ? 67_108_864 : null,
-    Series: 212,
+    SeriesCount: 212,
     OverflowedSeries: 0,
     Settings: { ...MOCK_SETTINGS, Enabled: scenario !== 'disabled' },
   };
@@ -719,7 +825,7 @@ export function mockAnalyticsResponse(method, path, { mode = 'Durable', scenario
     return { status: 400, body: { Error: 'BadRequest', Message: 'Use range or fromUtc and toUtc, not both.' } };
   }
   if (method === 'DELETE' && sub === '') {
-    if (query.get('confirm') !== 'true') return { status: 400, body: { Error: 'ConfirmationRequired', Message: 'Pass confirm=true to clear analytics.' } };
+    if (query.get('confirm') !== 'true') return { status: 400, body: { Error: 'BadRequest', Message: 'Pass confirm=true to clear analytics.' } };
     return { status: 200, body: { DeletedRows: 48213 } };
   }
   if (method !== 'GET') return { status: 404, body: { Error: 'NotFound', Message: 'No matching route.' } };
@@ -728,7 +834,12 @@ export function mockAnalyticsResponse(method, path, { mode = 'Durable', scenario
     case 'series': return { status: 200, body: seriesResponse(params, mode, scenario, now) };
     case 'breakdown': return { status: 200, body: breakdownResponse(params, mode, scenario, now) };
     case 'histogram': return { status: 200, body: histogramResponse(params, mode, scenario, now) };
-    case 'gauges': return { status: 200, body: gaugesResponse(params, mode, scenario, now) };
+    case 'gauges':
+      // Clarification 22: gauges have no protocol or operation; asking for one is a 400.
+      if (params.protocols.length || params.operations.length) {
+        return { status: 400, body: { Error: 'BadRequest', Message: 'Gauges accept only the container and node filters.' } };
+      }
+      return { status: 200, body: gaugesResponse(params, mode, scenario, now) };
     case 'live': return { status: 200, body: liveResponse(params, mode, scenario, now) };
     case 'slow-requests': return { status: 200, body: slowRequestsResponse(params, mode, scenario, now) };
     case 'top-keys': return { status: 200, body: topKeysResponse(params, mode, scenario, now) };

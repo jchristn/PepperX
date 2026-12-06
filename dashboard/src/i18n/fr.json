@@ -1074,7 +1074,6 @@
     "mock": "Données fictives ({{scenario}})",
     "mockHint": "Mode de simulation pour le développement : les routes d'analytique sont servies par le tableau de bord, pas par le nœud. Désactivez-le en supprimant pepperx.analyticsMock du stockage local.",
     "tabs": {
-      "label": "Vues Analytique",
       "requests": "Historique des requêtes",
       "protocols": "Requêtes par protocole",
       "latency": "Latence",
@@ -1101,8 +1100,8 @@
       "ServerError": "Erreur serveur"
     },
     "filters": {
-      "toolbar": "Période et filtres",
-      "range": "Période de tous les graphiques de cet onglet",
+      "toolbar": "Vue, période et filtres",
+      "range": "Période pour tous les graphiques de cette vue",
       "window": "Du {{from}} au {{to}}",
       "clearWindow": "Supprimer la période personnalisée",
       "protocol": "Protocole",
@@ -1115,7 +1114,12 @@
       "anyNode": "Tous les nœuds",
       "latency": "Mesure de latence",
       "restOnly": "L'historique des requêtes enregistre les requêtes REST et possède ses propres filtres ci-dessous.",
-      "hide404": "Masquer les 404"
+      "hide404": "Masquer les 404",
+      "nodeNotLive": "{{name}} (inactif)",
+      "active": "Filtres actifs",
+      "remove": "Retirer le filtre {{name}} : {{value}}",
+      "clearAll": "Effacer les filtres",
+      "notApplied": "Non filtré par {{filters}} : ce graphique affiche des jauges échantillonnées, qui n’ont pas cette dimension."
     },
     "metrics": {
       "requests": "Requêtes",
@@ -1203,14 +1207,14 @@
       "latencyDistribution": "Distribution de {{measure}}",
       "distributionHelp": "Échelle logarithmique. Les percentiles masquent les distributions à deux pics ; cette vue les montre.",
       "errorsOverTime": "Erreurs au fil du temps",
-      "hide404ChartNote": "Les 404 sont masquées dans les tuiles et dans le tableau des codes d'état. Le graphique les compte toujours : les agrégats stockent les erreurs par classe, pas par code.",
+      "hide404ChartNote": "Les réponses 404 sont exclues du graphique, des tuiles et du tableau des codes d’état.",
       "errorsByProtocol": "Erreurs par protocole",
       "errorsByApi": "Erreurs par API",
       "rowSetsOperation": "Sélectionnez une ligne pour filtrer tous les graphiques sur cette opération.",
       "rowSetsContainer": "Sélectionnez une ligne pour filtrer tous les graphiques sur ce conteneur.",
       "statusCodes": "Codes d'état",
-      "respErrorKinds": "Types d'erreur RESP",
-      "respErrorKindsHelp": "Le premier mot de chaque réponse d'erreur RESP (WRONGTYPE, ERR, OOM, ...).",
+      "respErrorKinds": "Types d’erreur",
+      "respErrorKindsHelp": "Préfixes d’erreur RESP (WRONGTYPE, ERR, OOM, ...) et codes d’erreur S3 (NoSuchKey, AccessDenied, ...).",
       "bytesInPerSecond": "Octets entrants par seconde par protocole",
       "bytesOutPerSecond": "Octets sortants par seconde par protocole",
       "requestSizes": "Tailles des requêtes",
@@ -1228,8 +1232,6 @@
       "liveUploads": "Téléversements en cours",
       "liveUploadsHelp": "Lu maintenant. Sélectionnez un conteneur pour gérer ses téléversements.",
       "capacityPageNote": "L'historique est ici ; l'état actuel et les actions comme la réhydratation se trouvent sur la page Capacité :",
-      "diskPerNode": "Disque utilisé et libre par nœud",
-      "diskPerNodeHelp": "Le volume d'extents de chaque nœud, affiché séparément : deux nœuds peuvent partager ou non le même volume.",
       "bytesByContainer": "Octets par conteneur",
       "bytesByContainerHelp": "Les plus gros conteneurs ; les autres sont regroupés dans (other).",
       "memoryOverTime": "Mémoire utilisée par rapport à la limite",
@@ -1249,7 +1251,12 @@
       "clients": "Clients",
       "clientsHelp": "Noms de bibliothèques RESP, produits User-Agent HTTP et noms de clients MCP.",
       "slowRequests": "Requêtes lentes",
-      "slowRequestsHelp": "Requêtes plus lentes que {{threshold}}, les plus récentes en premier."
+      "slowRequestsHelp": "Requêtes plus lentes que {{threshold}}, les plus récentes en premier.",
+      "diskUsedFree": "Disque utilisé et libre, {{node}}",
+      "disk": "Disque utilisé et libre",
+      "allNodes": "Tous les nœuds",
+      "diskAllHelp": "La somme de l’espace utilisé et libre sur tous les nœuds. Des nœuds qui partagent un volume le comptent chacun une fois : la somme peut dépasser le disque réel.",
+      "diskNodeHelp": "Le volume d’extents de ce nœud. Le filtre Nœud de la barre d’outils et ce sélecteur sont le même réglage."
     },
     "columns": {
       "protocol": "Protocole",
@@ -1259,7 +1266,6 @@
       "peakRate": "Pic / s",
       "errorRate": "Taux d'erreur",
       "api": "API",
-      "range": "Plage",
       "statusCode": "Code d'état",
       "errorKind": "Type d'erreur",
       "requestAvg": "Requête moy.",
@@ -1284,7 +1290,9 @@
       "errorBound": "Marge d'erreur",
       "when": "Quand",
       "status": "État",
-      "bytesInOut": "Entrée / sortie"
+      "from": "De",
+      "to": "À",
+      "name": "Nom"
     },
     "chart": {
       "total": "Total",
@@ -1318,7 +1326,9 @@
       "keysOffTitle": "Les clés ne sont pas capturées",
       "keysOff": "La capture des clés (Analytics.CaptureKeys) est désactivée : l'analytique ne stocke donc aucune clé. Activez-la dans Paramètres pour voir les clés les plus demandées.",
       "noUploads": "Aucun téléversement multipartite en cours.",
-      "noSlow": "Aucune requête n'a dépassé le seuil."
+      "noSlow": "Aucune requête n'a dépassé le seuil.",
+      "diskMemory": "Le mode Memory garde les données en mémoire sur un seul nœud : il n’y a pas de volume disque à afficher.",
+      "kindsFiltered": "Le filtre de protocole exclut RESP et S3."
     },
     "aria": {
       "chartHelp": "Utilisez les flèches gauche et droite pour passer d'un intervalle à l'autre.",
@@ -1385,6 +1395,28 @@
         "KeySampleRate": "Une requête sur N alimente l'esquisse des principales clés. De 1 à 1 000 000.",
         "TopKeysPerContainer": "Clés suivies par conteneur. De 8 à 1 024."
       }
+    },
+    "view": {
+      "label": "Vue",
+      "groups": {
+        "traffic": "Trafic",
+        "performance": "Performances",
+        "resources": "Ressources",
+        "insights": "Analyses"
+      }
+    },
+    "units": {
+      "bytes": "octets",
+      "ms": "ms",
+      "perSecond": "par seconde",
+      "bytesPerSecond": "octets par seconde",
+      "ratio": "fraction de 0 à 1",
+      "percent": "pourcentage"
+    },
+    "share": {
+      "label": "Partager ou télécharger",
+      "csv": "Télécharger le CSV",
+      "png": "Télécharger le PNG"
     }
   }
 }

@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import useFormatters from '@hooks/useFormatters.js';
 import { Metric } from '@components/PageHeader.jsx';
 import { useAnalytics, useAnalyticsData } from '@components/analytics/AnalyticsContext.jsx';
-import { gaugeBucketSum, gaugeValue, seriesName, styleForSeries } from '@utils/analytics.js';
+import { bucketMinutesOf, gaugeBucketSum, gaugeValue, seriesName, styleForSeries } from '@utils/analytics.js';
 
 /** `GET /series` for the toolbar's window and filters. */
 export function useSeries(metric, extra = {}) {
@@ -31,14 +31,57 @@ export function useHistogram(measure, extra = {}) {
   return useAnalyticsData((client) => client.analyticsHistogram(request), ['histogram', request]);
 }
 
-/** `GET /gauges`. Gauges are sampled per node or cluster, so only the window and node filter apply. */
+/** Gauges with a container dimension (M25.5): the only ones the container filter narrows. */
+export const CONTAINER_GAUGES = new Set([
+  'MultipartUploadsActive', 'MultipartStagedBytes', 'ContainerObjects', 'ContainerBytes', 'CacheHits', 'CacheMisses', 'CacheEvictions',
+]);
+
+/** Gauges sampled once for the cluster (M25.5 scope): the node filter does not narrow them. */
+export const CLUSTER_GAUGES = new Set([
+  'MultipartUploadsActive', 'MultipartStagedBytes', 'ContainerCount', 'ObjectCount', 'ContainerObjects', 'ContainerBytes', 'KeysByType', 'DatabaseBytes',
+]);
+
+/** Gauges with a protocol dimension (M25.5), which a panel can narrow to the chosen protocols itself. */
+export const PROTOCOL_GAUGES = new Set(['Connections', 'ConnectionsPeak', 'ConnectionsOpened', 'ConnectionsClosed']);
+
+/**
+ * `GET /gauges`. On gauges only the `container` and `node` filters apply (contract clarification 22:
+ * `protocol` or `operation` is a 400), so they are never sent; `container` is sent where the gauge has
+ * a container dimension. `useGaugeNote` tells the reader which of the set filters a chart ignores.
+ */
+export function gaugeRequest(params, query, metrics, extra = {}) {
+  const request = query({ metric: metrics.join(','), ...extra });
+  delete request.protocol;
+  delete request.operation;
+  const containerApplies = extra.groupBy === 'container' || metrics.some((metric) => CONTAINER_GAUGES.has(metric));
+  if (!containerApplies || !params.container) delete request.container;
+  return Object.fromEntries(Object.entries(request).filter(([, value]) => value !== undefined && value !== ''));
+}
+
 export function useGauges(metrics, extra = {}) {
   const { params, query } = useAnalytics();
-  const base = query({ metric: metrics.join(','), ...extra });
-  const request = { ...base, protocol: undefined, operation: undefined };
-  if (!params.container) delete request.container;
-  const clean = Object.fromEntries(Object.entries(request).filter(([, value]) => value !== undefined));
-  return useAnalyticsData((client) => client.analyticsGauges(clean), ['gauges', clean]);
+  const request = gaugeRequest(params, query, metrics, extra);
+  return useAnalyticsData((client) => client.analyticsGauges(request), ['gauges', request]);
+}
+
+/** The chosen protocols, or null when the protocol filter is not set. */
+export function chosenProtocols(params) {
+  return params.protocol ? params.protocol.split(',').filter(Boolean) : null;
+}
+
+/**
+ * The note for a gauge chart when a set filter does not apply to it: "Not narrowed by Protocol,
+ * Operation: ...". `protocol: true` when the panel narrows a protocol-dimension gauge itself.
+ */
+export function useGaugeNote(metrics, { protocol = false } = {}) {
+  const { t } = useTranslation();
+  const { params, mode } = useAnalytics();
+  const ignored = [];
+  if (params.protocol && !(protocol && metrics.every((metric) => PROTOCOL_GAUGES.has(metric)))) ignored.push(t('analytics.filters.protocol'));
+  if (params.operation) ignored.push(t('analytics.filters.operation'));
+  if (params.container && !metrics.some((metric) => CONTAINER_GAUGES.has(metric))) ignored.push(t('analytics.filters.container'));
+  if (params.node && mode === 'Durable' && metrics.every((metric) => CLUSTER_GAUGES.has(metric))) ignored.push(t('analytics.filters.node'));
+  return ignored.length ? t('analytics.filters.notApplied', { filters: ignored.join(', ') }) : null;
 }
 
 export function useLive(extra = {}) {
@@ -116,7 +159,7 @@ export function useWindowText(response) {
   const { t } = useTranslation();
   const formatters = useFormatters();
   const { params, window } = useAnalytics();
-  const minutes = response?.BucketMinutes ?? window.bucketMinutes;
+  const minutes = bucketMinutesOf(response, window.bucketMinutes);
   if (params.from && params.to) {
     return t('analytics.aria.windowCustom', {
       from: formatters.dateTimeShort(params.from),
@@ -133,14 +176,29 @@ export function sentence(title, windowText, parts) {
   return body ? `${title}, ${windowText}: ${body}.` : `${title}, ${windowText}.`;
 }
 
-/** Data-table rows for a time chart: one row per bucket, one column per series. */
-export function timeTable(times, series, format, t, formatters) {
+/** The CSV unit of a time table from its display formatter, when the caller does not name one. */
+function unitOf(format, formatters) {
+  if (format === formatters.bytes) return 'bytes';
+  if (format === formatters.latency) return 'ms';
+  if (format === formatters.byteRate) return 'bytesPerSecond';
+  if (format === formatters.rate) return 'perSecond';
+  return null;
+}
+
+/**
+ * Data-table rows for a time chart: one row per bucket, one column per series. Each column carries its
+ * raw `value` and `unit` too, which the CSV download uses (ISO 8601 UTC times, unformatted numbers).
+ */
+export function timeTable(times, series, format, t, formatters, unit = null) {
+  const tableUnit = unit ?? unitOf(format, formatters);
   return {
     columns: [
-      { key: 'time', label: t('analytics.chart.bucket'), render: (row) => formatters.dateTimeShort(row.time) },
+      { key: 'time', label: t('analytics.chart.bucket'), value: (row) => new Date(row.time).toISOString(), render: (row) => formatters.dateTimeShort(row.time) },
       ...series.map((item) => ({
         key: item.key,
         label: item.label,
+        unit: item.unit ?? (item.format ? unitOf(item.format, formatters) : tableUnit),
+        value: (row) => row.values[item.key] ?? null,
         align: 'right',
         render: (row) => (row.values[item.key] === null || row.values[item.key] === undefined ? t('analytics.chart.gap') : (item.format ?? format)(row.values[item.key])),
       })),
@@ -212,6 +270,19 @@ export function ShareBars({ rows, label, formatValue }) {
     </ul>
   );
 }
+
+/** The rows of a share-bar list as a table, for CSV downloads (`ChartFrame` finds it). */
+ShareBars.csvTable = (props, t) => ({
+  columns: [
+    { key: 'label', label: t('analytics.columns.name') },
+    { key: 'value', label: t('analytics.chart.count') },
+    { key: 'share', label: t('analytics.columns.share'), unit: 'ratio', value: (row) => row.share },
+  ],
+  rows: (() => {
+    const total = props.rows.reduce((sum, row) => sum + row.value, 0);
+    return props.rows.map((row) => ({ label: row.label, value: row.value, share: total ? row.value / total : 0 }));
+  })(),
+});
 
 /** A table header button that sorts by a column (`aria-sort` is set on the `th` by the caller's label). */
 export function SortHeader({ label, column, sort, onSort }) {

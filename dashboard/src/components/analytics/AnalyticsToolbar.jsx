@@ -1,7 +1,9 @@
 /**
- * The Analytics toolbar: the shared range control, the custom window chip, the filters filled from
- * `/catalog`, the TTFB/Total switch on the Latency tab, auto refresh, and a refresh button. It sits
- * between the tab list and the panel, outside every chart, and every chart on the tab reads from it.
+ * The Analytics toolbar, one wrapping row: the view selector, the shared range control, the custom
+ * window chip, the TTFB/Total switch on the Latency view, the filters filled from `/catalog`, auto
+ * refresh, and a refresh button. Below it, every filter that is set shows as a removable chip, with
+ * "Clear filters". It sits above the panel, outside every chart, and every chart on the view reads
+ * from it; all of it lives in the URL.
  */
 
 import React from 'react';
@@ -16,9 +18,11 @@ import { PROTOCOLS } from '@utils/analytics.js';
 function FilterSelect({ id, label, value, options, onChange, anyLabel, disabled = false, title = undefined }) {
   const known = options.some((option) => option.value === value);
   return (
-    <label className="analytics-filter" htmlFor={id} title={title}>
-      <span className="analytics-filter-label">{label}</span>
-      <select id={id} value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled}>
+    <label className={`analytics-filter${value ? ' is-set' : ''}`} htmlFor={id} title={title}>
+      <span className="analytics-filter-label" id={`${id}-label`}>
+        {label}
+      </span>
+      <select id={id} aria-labelledby={`${id}-label`} value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled}>
         <option value="">{anyLabel}</option>
         {value && !known ? <option value={value}>{value}</option> : null}
         {options.map((option) => (
@@ -31,14 +35,29 @@ function FilterSelect({ id, label, value, options, onChange, anyLabel, disabled 
   );
 }
 
-/** Names from a catalog list that may hold strings or objects (`{ Name }`, `{ NodeId }`). */
-function names(list, field) {
-  return (list ?? [])
-    .map((entry) => (typeof entry === 'string' ? entry : entry?.[field] ?? entry?.Name ?? null))
+/**
+ * Catalog nodes as select options: `{ Id, Name, Live }` (contract clarification 17); the filter value
+ * is the id, the label the name, with a marker for a node that is not live.
+ */
+export function nodeOptions(catalog, t) {
+  return (catalog?.Nodes ?? [])
+    .map((entry) => (typeof entry === 'string' ? { Id: entry, Name: entry, Live: true } : entry))
+    .filter((entry) => entry?.Id)
+    .map((entry) => ({
+      value: entry.Id,
+      label: entry.Live === false ? t('analytics.filters.nodeNotLive', { name: entry.Name || entry.Id }) : entry.Name || entry.Id,
+    }));
+}
+
+/** Catalog containers (`{ Id, Name }`, clarification 7) by name, which is what the filter takes. */
+function containerNames(catalog) {
+  return (catalog?.Containers ?? [])
+    .map((entry) => (typeof entry === 'string' ? entry : entry?.Name ?? null))
     .filter(Boolean);
 }
 
 export default function AnalyticsToolbar({
+  view = null,
   tab,
   params,
   catalog,
@@ -47,6 +66,7 @@ export default function AnalyticsToolbar({
   onRange,
   onClearWindow,
   onFilter,
+  onClearFilters = null,
   onRefresh,
 }) {
   const { t } = useTranslation();
@@ -54,7 +74,7 @@ export default function AnalyticsToolbar({
   const restOnly = tab === 'requests';
   const restOnlyTitle = restOnly ? t('analytics.filters.restOnly') : undefined;
 
-  const protocols = (catalog?.Protocols?.length ? names(catalog.Protocols, 'Protocol') : PROTOCOLS).map((value) => ({
+  const protocols = (catalog?.Protocols?.length ? catalog.Protocols.filter((value) => typeof value === 'string' && value !== 'All') : PROTOCOLS).map((value) => ({
     value,
     label: t(`analytics.protocols.${value}`, { defaultValue: value }),
   }));
@@ -62,12 +82,23 @@ export default function AnalyticsToolbar({
     .filter((entry) => !params.protocol || params.protocol.split(',').includes(entry.Protocol))
     .map((entry) => ({ value: entry.Operation, label: params.protocol ? entry.Operation : `${entry.Operation} (${t(`analytics.protocols.${entry.Protocol}`, { defaultValue: entry.Protocol })})` }))
     .filter((entry, index, all) => all.findIndex((other) => other.value === entry.value) === index);
-  const containers = names(catalog?.Containers, 'ContainerName').map((value) => ({ value, label: value }));
-  const nodes = names(catalog?.Nodes, 'NodeId').map((value) => ({ value, label: value }));
+  const containers = containerNames(catalog).map((value) => ({ value, label: value }));
+  const nodes = nodeOptions(catalog, t);
+
+  // The filters that are set, as chips. On the request history view they do not apply (REST only).
+  const chips = restOnly
+    ? []
+    : [
+      ['protocol', params.protocol ? params.protocol.split(',').map((value) => t(`analytics.protocols.${value}`, { defaultValue: value })).join(', ') : ''],
+      ['operation', params.operation],
+      ['container', params.container],
+      ['node', mode === 'Durable' && params.node ? nodes.find((option) => option.value === params.node)?.label ?? params.node : ''],
+    ].filter(([, value]) => value);
 
   return (
     <div className="analytics-toolbar" role="toolbar" aria-label={t('analytics.filters.toolbar')}>
       <div className="analytics-toolbar-row">
+        {view}
         <TimeRangeControl
           value={params.from ? null : params.range}
           onChange={onRange}
@@ -102,20 +133,6 @@ export default function AnalyticsToolbar({
             ))}
           </div>
         ) : null}
-        <span className="analytics-toolbar-spacer" />
-        <AutoRefresh onRefresh={onRefresh} storageKey="analytics" busy={busy} />
-        <button
-          type="button"
-          className="button-icon"
-          onClick={onRefresh}
-          disabled={busy}
-          title={t('common.refresh')}
-          aria-label={t('common.refresh')}
-        >
-          <RefreshIcon size={16} />
-        </button>
-      </div>
-      <div className="analytics-toolbar-row analytics-filters">
         <FilterSelect
           id="analytics-protocol"
           label={t('analytics.filters.protocol')}
@@ -158,7 +175,43 @@ export default function AnalyticsToolbar({
             title={restOnlyTitle}
           />
         ) : null}
+        <span className="analytics-toolbar-spacer" />
+        <AutoRefresh onRefresh={onRefresh} storageKey="analytics" busy={busy} />
+        <button
+          type="button"
+          className="button-icon"
+          onClick={onRefresh}
+          disabled={busy}
+          title={t('common.refresh')}
+          aria-label={t('common.refresh')}
+        >
+          <RefreshIcon size={16} />
+        </button>
       </div>
+      {chips.length ? (
+        <div className="analytics-toolbar-row analytics-chips" aria-label={t('analytics.filters.active')} role="group">
+          {chips.map(([name, value]) => (
+            <span key={name} className="chip analytics-filter-chip">
+              <span>
+                {t(`analytics.filters.${name}`)}: {value}
+              </span>
+              <button
+                type="button"
+                onClick={() => onFilter(name, '')}
+                aria-label={t('analytics.filters.remove', { name: t(`analytics.filters.${name}`), value })}
+                title={t('analytics.filters.remove', { name: t(`analytics.filters.${name}`), value })}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          {chips.length > 1 && onClearFilters ? (
+            <button type="button" className="button-secondary button-small" onClick={onClearFilters}>
+              {t('analytics.filters.clearAll')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

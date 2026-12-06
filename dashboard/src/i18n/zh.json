@@ -1074,7 +1074,6 @@
     "mock": "模拟数据（{{scenario}}）",
     "mockHint": "开发模拟模式：分析路由由仪表板而非节点响应。从本地存储中删除 pepperx.analyticsMock 即可关闭。",
     "tabs": {
-      "label": "分析视图",
       "requests": "请求历史",
       "protocols": "按协议统计请求",
       "latency": "延迟",
@@ -1101,8 +1100,8 @@
       "ServerError": "服务器错误"
     },
     "filters": {
-      "toolbar": "时间范围和筛选",
-      "range": "此标签页上所有图表的时间范围",
+      "toolbar": "视图、时间范围和筛选",
+      "range": "此视图中所有图表的时间范围",
       "window": "{{from}} 至 {{to}}",
       "clearWindow": "移除自定义时间段",
       "protocol": "协议",
@@ -1115,7 +1114,12 @@
       "anyNode": "所有节点",
       "latency": "延迟指标",
       "restOnly": "请求历史记录 REST 请求，并在下方有自己的筛选条件。",
-      "hide404": "隐藏 404"
+      "hide404": "隐藏 404",
+      "nodeNotLive": "{{name}}（未在线）",
+      "active": "已应用的筛选",
+      "remove": "移除筛选 {{name}}：{{value}}",
+      "clearAll": "清除筛选",
+      "notApplied": "未按 {{filters}} 筛选：此图表显示采样指标，这些指标没有该维度。"
     },
     "metrics": {
       "requests": "请求",
@@ -1203,14 +1207,14 @@
       "latencyDistribution": "{{measure}} 分布",
       "distributionHelp": "对数刻度。百分位数会掩盖双峰分布；此图可将其显示出来。",
       "errorsOverTime": "错误随时间变化",
-      "hide404ChartNote": "404 已在指标卡和状态码表中隐藏。图表仍会计入：汇总按类别而非状态码存储错误。",
+      "hide404ChartNote": "图表、指标卡和状态码表均不包含 404 响应。",
       "errorsByProtocol": "按协议统计错误",
       "errorsByApi": "按 API 统计错误",
       "rowSetsOperation": "选择一行可将所有图表筛选为该操作。",
       "rowSetsContainer": "选择一行可将所有图表筛选为该容器。",
       "statusCodes": "状态码",
-      "respErrorKinds": "RESP 错误类型",
-      "respErrorKindsHelp": "每个 RESP 错误回复的第一个单词（WRONGTYPE、ERR、OOM 等）。",
+      "respErrorKinds": "错误类型",
+      "respErrorKindsHelp": "RESP 错误前缀（WRONGTYPE、ERR、OOM 等）和 S3 错误代码（NoSuchKey、AccessDenied 等）。",
       "bytesInPerSecond": "按协议统计每秒入站字节",
       "bytesOutPerSecond": "按协议统计每秒出站字节",
       "requestSizes": "请求大小",
@@ -1228,8 +1232,6 @@
       "liveUploads": "进行中的上传",
       "liveUploadsHelp": "当前读取。选择一个容器以管理其上传。",
       "capacityPageNote": "此处显示历史；当前状态以及重建等操作位于容量页面：",
-      "diskPerNode": "每个节点的磁盘已用和可用空间",
-      "diskPerNodeHelp": "分别显示每个节点的区段卷：两个节点可能共享同一个卷，也可能不共享。",
       "bytesByContainer": "按容器统计字节",
       "bytesByContainerHelp": "最大的几个容器；其余合并为 (other)。",
       "memoryOverTime": "已用内存与上限对比",
@@ -1249,7 +1251,12 @@
       "clients": "客户端",
       "clientsHelp": "RESP 库名称、HTTP User-Agent 产品和 MCP 客户端名称。",
       "slowRequests": "慢请求",
-      "slowRequestsHelp": "慢于 {{threshold}} 的请求，最新的在前。"
+      "slowRequestsHelp": "慢于 {{threshold}} 的请求，最新的在前。",
+      "diskUsedFree": "磁盘已用和可用，{{node}}",
+      "disk": "磁盘已用和可用",
+      "allNodes": "所有节点",
+      "diskAllHelp": "所有节点已用与可用空间之和。共享同一卷的节点会各计一次，因此总和可能超过实际磁盘。",
+      "diskNodeHelp": "此节点的 extent 卷。工具栏中的节点筛选与此选择器是同一设置。"
     },
     "columns": {
       "protocol": "协议",
@@ -1259,7 +1266,6 @@
       "peakRate": "峰值 / 秒",
       "errorRate": "错误率",
       "api": "API",
-      "range": "范围",
       "statusCode": "状态码",
       "errorKind": "错误类型",
       "requestAvg": "请求平均",
@@ -1284,7 +1290,9 @@
       "errorBound": "误差界限",
       "when": "时间",
       "status": "状态",
-      "bytesInOut": "入 / 出"
+      "from": "从",
+      "to": "到",
+      "name": "名称"
     },
     "chart": {
       "total": "总计",
@@ -1318,7 +1326,9 @@
       "keysOffTitle": "未捕获键",
       "keysOff": "键捕获（Analytics.CaptureKeys）已关闭，因此分析功能不存储任何键。在设置中开启后即可查看请求最多的键。",
       "noUploads": "没有进行中的分段上传。",
-      "noSlow": "没有请求慢于阈值。"
+      "noSlow": "没有请求慢于阈值。",
+      "diskMemory": "Memory 模式将数据保存在单个节点的内存中，没有可绘制的磁盘卷。",
+      "kindsFiltered": "协议筛选排除了 RESP 和 S3。"
     },
     "aria": {
       "chartHelp": "使用左右方向键在时间桶之间移动。",
@@ -1385,6 +1395,28 @@
         "KeySampleRate": "每 N 个请求中有一个用于热门键草图。1 到 1,000,000。",
         "TopKeysPerContainer": "每个容器跟踪的键数。8 到 1,024。"
       }
+    },
+    "view": {
+      "label": "视图",
+      "groups": {
+        "traffic": "流量",
+        "performance": "性能",
+        "resources": "资源",
+        "insights": "洞察"
+      }
+    },
+    "units": {
+      "bytes": "字节",
+      "ms": "毫秒",
+      "perSecond": "每秒",
+      "bytesPerSecond": "字节每秒",
+      "ratio": "0 到 1 的比例",
+      "percent": "百分比"
+    },
+    "share": {
+      "label": "分享或下载",
+      "csv": "下载 CSV",
+      "png": "下载 PNG"
     }
   }
 }

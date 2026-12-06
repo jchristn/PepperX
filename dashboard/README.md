@@ -104,25 +104,43 @@ rollups of Phase M25 from `GET /v1.0/admin/analytics/{series,breakdown,histogram
 slow-requests,top-keys,catalog}` through `ApiClient.analytics*()` methods, one per route, with the
 field names of the M25.6 contract.
 
-**Routes.** `/analytics` redirects to `/analytics/protocols`, and an unknown tab does too. `/requests`
+**Routes.** `/analytics` redirects to `/analytics/protocols`, and an unknown view does too. `/requests`
 redirects to `/analytics/requests`; both keep the query string, so old links land on the same data.
-The tabs, in order: `requests` (request history, today's view as a panel), `protocols`, `latency`,
-`errors`, `throughput`, `connections`, `uploads`, `capacity`, `inventory`, `keyspace`, and `hotspots`.
+The view is part of the route, so back and forward move between views.
 
-**One range control per tab.** The layout is header, tab list, toolbar, panel. The toolbar holds the
-range control, the custom window chip, the protocol, operation, container, and node (Durable only)
-filters filled from `/catalog`, the TTFB/Total switch on the Latency tab, auto refresh (key
-`analytics`, default 30 s, skipping a tick while a load is running), and a refresh button. Every chart
-on a tab reads its window and filters from the toolbar through `AnalyticsContext`; no chart has a
-range control of its own. Range and filters live in the query string (`range`, `from`, `to`,
-`protocol`, `operation`, `container`, `node`, `latency`), parsed and written by
-`hooks/useAnalyticsParams.js`, so switching tabs keeps them and a link such as
+**View selector.** A native, labelled `<select>` (`components/analytics/AnalyticsViewSelect.jsx`,
+label "View") replaces a row of tabs, with the eleven views in four `<optgroup>`s: Traffic (request
+history, requests by protocol, throughput and payloads), Performance (latency, error rates), Resources
+(active connections, multipart uploads, capacity, containers and objects), and Insights (keyspace, hot
+spots). Changing it navigates to `/analytics/<view>` with the same query string; focus stays on the
+select. The page heading names the current view, and the content region (`<section
+aria-labelledby>`) is labelled by that heading. Only the active panel mounts, and each is `React.lazy`.
+
+**One toolbar, outside every chart.** The layout is header, toolbar, panel. The toolbar is one
+wrapping row: the view selector, the range control, the custom window chip, the TTFB/Total switch on
+Latency, the protocol, operation, container, and node (Durable only) filters filled from `/catalog`,
+auto refresh (key `analytics`, default 30 s, skipping a tick while a load is running), and a refresh
+button. A filter that is set is outlined and shows as a removable chip under the row, with "Clear
+filters". Every chart on a view reads its window and filters from the toolbar through
+`AnalyticsContext`; no chart has a range control of its own. Range and filters live in the query
+string (`range`, `from`, `to`, `protocol`, `operation`, `container`, `node`, `latency`), parsed and
+written by `hooks/useAnalyticsParams.js`, so switching views keeps them and a link such as
 `/analytics/latency?range=week&protocol=Resp&operation=GET` pins all of it. Clicking a bar (or Enter on
-a focused bucket) narrows the window to that bucket; a table row sets a filter.
+a focused bucket) narrows the window to that bucket; a table row sets a filter. Nothing on the page
+scrolls sideways at any width except a data table wider than a phone, inside its own frame.
 
-**Tabs pattern.** `components/analytics/AnalyticsTabs.jsx` implements WAI-ARIA tabs: `role="tablist"`,
-`aria-selected`, `aria-controls`, roving `tabIndex`, Left/Right/Home/End, and a `role="tabpanel"`
-labelled by its tab. Only the active panel mounts, and each panel is `React.lazy`.
+**Filters on every request.** Series, breakdown, histogram, slow requests, and top keys get every
+toolbar filter. Gauges take only `container` (where the gauge has a container dimension) and `node`
+(contract clarification 22: `protocol` there is a 400), so a gauge chart that a set filter cannot
+narrow says so in a note ("Not narrowed by Protocol: ..."). Connection gauges carry a protocol
+dimension, so the Connections view narrows them to the chosen protocols itself. Hide 404 on Error rates
+sends `excludeStatus=404`, so chart, tiles, and table agree.
+
+**Disk per node.** On Capacity (Durable), "Disk used and free" shows one node or, under "All nodes"
+(the default), the per-bucket sum of used and of free over every node, with a note that nodes sharing
+a volume count it once each. Its node selector writes the same `node` URL parameter as the toolbar's
+Node filter, so the two can never disagree; nodes that are not live are marked. Memory mode shows the
+chart's not-applicable state and no selector.
 
 **Charts.** Hand-drawn SVG, no chart dependency: `StackedBarChart`, `MultiLineChart` (percentile
 lines and a dashed average, gaps for missing readings, optional limit line), `HistogramChart` (log
@@ -130,12 +148,27 @@ scale), and `StackedAreaChart`, sharing `chartKit.jsx`. Each bucket is focusable
 `tabIndex` and an HTML tooltip with `role="tooltip"`, so no chart needs a mouse. Protocols keep one
 color and dash pattern on every tab (`PROTOCOL_STYLE`, `--color-chart-1..8` in both themes).
 
+**Charts size to their container.** `ChartCanvas` measures the chart with a `ResizeObserver` and uses
+that width as its coordinate space, so labels keep their size on a phone and no chart scrolls sideways.
+
 **ChartFrame.** Every chart sits in `components/analytics/ChartFrame.jsx`: a `<figure>` with title,
-legend, a `<figcaption>` summary sentence built from the data, a "Show data table" toggle, and the
-states: loading, error with retry, no data in the window, analytics disabled (with a link to
+legend, a `<figcaption>` summary sentence built from the data, a "Show data table" toggle, a share
+menu, and the states: loading, error with retry, no data in the window, analytics disabled (with a link to
 Settings), not applicable in this mode, partial (`Partial: true`), and not available on this node (the
 node answers 404 for the analytics routes, for example a build without them). Gaps (`SampleCount: 0`)
 are drawn as gaps, never as zeros.
+
+**Share menu.** Each frame's header has a share button (`components/analytics/ShareMenu.jsx`,
+`aria-haspopup="menu"`, label "Share or download") with "Download CSV" wherever the frame has tabular
+data and "Download PNG" wherever it draws an SVG chart. Up, Down, Home, and End move in the menu;
+Escape closes it and returns focus to the button; a click outside closes it. Downloads use a `Blob`,
+an object URL, and a temporary `<a download>` (`utils/chartExport.js`); nothing needs a secure
+context, so they work over plain http on any host. The CSV is the data table's rows and columns (RFC
+4180 quoting, UTF-8 with a byte order mark, ISO 8601 UTC times, raw numbers with units in the headers,
+the current range and filters). The PNG inlines the computed styles of the chart's SVG (the current
+theme's colors, system fonts), draws it on a canvas at the device pixel ratio (at least 2x) on the
+theme's background, with the title, range, filters, and legend as a caption. Files are named
+`pepperx-<view>-<chart>-<range>-<yyyyMMdd-HHmmss>.csv` or `.png`.
 
 **Settings.** `components/AnalyticsSettings.jsx` adds an Analytics section to Settings (recording,
 intervals, retention per tier, the Memory-mode limit, slow requests, key and client capture), saved
@@ -150,9 +183,12 @@ VITE_PEPPERX_ANALYTICS_MOCK=1 npm run dev     # or, in the browser console:
 localStorage.setItem('pepperx.analyticsMock', 'data')   # data, empty, disabled, partial, nokeys
 ```
 
-`?analyticsMock=data` in the URL works too. The page shows a "Mock data" badge while it is on. The
-production build compiles the check to `null` and never bundles the mock. Everything else (request
-history, Settings) still talks to the node.
+`?analyticsMock=data` in the URL works too, and `localStorage.setItem('pepperx.analyticsMockMode',
+'Durable')` makes it answer as a three-node Durable cluster (one node not live) on a Memory node. The
+mock applies every filter before aggregating, exactly as the server will (groups restricted to the
+chosen protocols, totals and percentiles recomputed, `excludeStatus`, a 400 for `protocol` on gauges).
+The page shows a "Mock data" badge while it is on. The production build compiles the check to `null`
+and never bundles the mock. Everything else (request history, Settings) still talks to the node.
 
 ---
 
@@ -184,7 +220,8 @@ need a running node and dev server:
 npm install --no-save playwright
 node qa/visual.mjs ./qa-output           # every route, Analytics tabs included, × 3 widths × 2 themes
 node qa/locales.mjs ./qa-output-locales  # all six locales
-node qa/modals.mjs ./qa-output-modals    # dialogs and the Analytics tabs by keyboard, both themes
+node qa/modals.mjs ./qa-output-modals    # dialogs, the Analytics view selector, filters, both themes
+node qa/downloads.mjs ./qa-output-dl      # CSV and PNG downloads on every Analytics view, both themes
 ```
 
 Both fail on console errors and horizontal overflow. Review the screenshots even when the report is

@@ -1074,7 +1074,6 @@
     "mock": "Testdaten ({{scenario}})",
     "mockHint": "Mock-Modus für die Entwicklung: Analytics-Routen beantwortet das Dashboard, nicht der Knoten. Zum Deaktivieren pepperx.analyticsMock aus dem lokalen Speicher entfernen.",
     "tabs": {
-      "label": "Analytics-Ansichten",
       "requests": "Anfrageverlauf",
       "protocols": "Nach Protokoll",
       "latency": "Latenz",
@@ -1101,8 +1100,8 @@
       "ServerError": "Serverfehler"
     },
     "filters": {
-      "toolbar": "Zeitraum und Filter",
-      "range": "Zeitraum für alle Diagramme dieses Tabs",
+      "toolbar": "Ansicht, Zeitraum und Filter",
+      "range": "Zeitraum für alle Diagramme dieser Ansicht",
       "window": "{{from}} bis {{to}}",
       "clearWindow": "Eigenen Zeitraum entfernen",
       "protocol": "Protokoll",
@@ -1115,7 +1114,12 @@
       "anyNode": "Alle Knoten",
       "latency": "Latenzmaß",
       "restOnly": "Der Anfrageverlauf erfasst REST-Anfragen und hat unten eigene Filter.",
-      "hide404": "404 ausblenden"
+      "hide404": "404 ausblenden",
+      "nodeNotLive": "{{name}} (nicht aktiv)",
+      "active": "Aktive Filter",
+      "remove": "Filter entfernen {{name}}: {{value}}",
+      "clearAll": "Filter zurücksetzen",
+      "notApplied": "Nicht gefiltert nach {{filters}}: Dieses Diagramm zeigt abgetastete Messwerte, die diese Dimension nicht haben."
     },
     "metrics": {
       "requests": "Anfragen",
@@ -1203,14 +1207,14 @@
       "latencyDistribution": "Verteilung: {{measure}}",
       "distributionHelp": "Logarithmische Skala. Perzentile verbergen Verteilungen mit zwei Spitzen; diese Ansicht zeigt sie.",
       "errorsOverTime": "Fehler im Zeitverlauf",
-      "hide404ChartNote": "404 ist in den Kacheln und der Statuscode-Tabelle ausgeblendet. Das Diagramm zählt sie weiterhin: Rollups speichern Fehler nach Klasse, nicht nach Code.",
+      "hide404ChartNote": "404-Antworten sind aus Diagramm, Kacheln und Statuscode-Tabelle ausgeblendet.",
       "errorsByProtocol": "Fehler nach Protokoll",
       "errorsByApi": "Fehler nach API",
       "rowSetsOperation": "Wählen Sie eine Zeile, um alle Diagramme auf diese Operation zu filtern.",
       "rowSetsContainer": "Wählen Sie eine Zeile, um alle Diagramme auf diesen Container zu filtern.",
       "statusCodes": "Statuscodes",
-      "respErrorKinds": "RESP-Fehlerarten",
-      "respErrorKindsHelp": "Das erste Wort jeder RESP-Fehlerantwort (WRONGTYPE, ERR, OOM, ...).",
+      "respErrorKinds": "Fehlerarten",
+      "respErrorKindsHelp": "RESP-Fehlerpräfixe (WRONGTYPE, ERR, OOM, ...) und S3-Fehlercodes (NoSuchKey, AccessDenied, ...).",
       "bytesInPerSecond": "Eingehende Bytes pro Sekunde nach Protokoll",
       "bytesOutPerSecond": "Ausgehende Bytes pro Sekunde nach Protokoll",
       "requestSizes": "Anfragegrößen",
@@ -1228,8 +1232,6 @@
       "liveUploads": "Laufende Uploads",
       "liveUploadsHelp": "Jetzt gelesen. Wählen Sie einen Container, um seine Uploads zu verwalten.",
       "capacityPageNote": "Hier steht der Verlauf; der aktuelle Zustand und Aktionen wie Rehydrieren finden sich auf der Seite Kapazität:",
-      "diskPerNode": "Datenträger belegt und frei pro Knoten",
-      "diskPerNodeHelp": "Das Extent-Volume jedes Knotens, getrennt dargestellt: Zwei Knoten können sich ein Volume teilen, müssen es aber nicht.",
       "bytesByContainer": "Bytes nach Container",
       "bytesByContainerHelp": "Die größten Container; der Rest wird unter (other) zusammengefasst.",
       "memoryOverTime": "Genutzter Arbeitsspeicher im Verhältnis zum Limit",
@@ -1249,7 +1251,12 @@
       "clients": "Clients",
       "clientsHelp": "RESP-Bibliotheksnamen, HTTP-User-Agent-Produkte und MCP-Clientnamen.",
       "slowRequests": "Langsame Anfragen",
-      "slowRequestsHelp": "Anfragen langsamer als {{threshold}}, neueste zuerst."
+      "slowRequestsHelp": "Anfragen langsamer als {{threshold}}, neueste zuerst.",
+      "diskUsedFree": "Datenträger belegt und frei, {{node}}",
+      "disk": "Datenträger belegt und frei",
+      "allNodes": "Alle Knoten",
+      "diskAllHelp": "Die Summe von belegt und frei über alle Knoten. Knoten, die sich ein Volume teilen, zählen es je einmal, daher kann die Summe den echten Datenträger übersteigen.",
+      "diskNodeHelp": "Das Extent-Volume dieses Knotens. Der Knotenfilter in der Werkzeugleiste und diese Auswahl sind dieselbe Einstellung."
     },
     "columns": {
       "protocol": "Protokoll",
@@ -1259,7 +1266,6 @@
       "peakRate": "Spitze / s",
       "errorRate": "Fehlerrate",
       "api": "API",
-      "range": "Bereich",
       "statusCode": "Statuscode",
       "errorKind": "Fehlerart",
       "requestAvg": "Anfrage Ø",
@@ -1284,7 +1290,9 @@
       "errorBound": "Fehlergrenze",
       "when": "Zeitpunkt",
       "status": "Status",
-      "bytesInOut": "Ein / aus"
+      "from": "Von",
+      "to": "Bis",
+      "name": "Name"
     },
     "chart": {
       "total": "Gesamt",
@@ -1318,7 +1326,9 @@
       "keysOffTitle": "Schlüssel werden nicht erfasst",
       "keysOff": "Die Schlüsselerfassung (Analytics.CaptureKeys) ist ausgeschaltet, daher speichert Analytics keine Schlüssel. Schalten Sie sie in den Einstellungen ein, um die meistangefragten Schlüssel zu sehen.",
       "noUploads": "Keine laufenden Multipart-Uploads.",
-      "noSlow": "Keine Anfrage war langsamer als der Schwellenwert."
+      "noSlow": "Keine Anfrage war langsamer als der Schwellenwert.",
+      "diskMemory": "Im Memory-Modus liegen die Daten im Arbeitsspeicher eines Knotens; es gibt kein Datenträger-Volume für ein Diagramm.",
+      "kindsFiltered": "Der Protokollfilter schließt RESP und S3 aus."
     },
     "aria": {
       "chartHelp": "Mit den Pfeiltasten links und rechts zwischen Intervallen wechseln.",
@@ -1385,6 +1395,28 @@
         "KeySampleRate": "Eine von N Anfragen fließt in den Top-Schlüssel-Sketch ein. 1 bis 1.000.000.",
         "TopKeysPerContainer": "Verfolgte Schlüssel pro Container. 8 bis 1.024."
       }
+    },
+    "view": {
+      "label": "Ansicht",
+      "groups": {
+        "traffic": "Traffic",
+        "performance": "Leistung",
+        "resources": "Ressourcen",
+        "insights": "Einblicke"
+      }
+    },
+    "units": {
+      "bytes": "Bytes",
+      "ms": "ms",
+      "perSecond": "pro Sekunde",
+      "bytesPerSecond": "Bytes pro Sekunde",
+      "ratio": "Anteil 0 bis 1",
+      "percent": "Prozent"
+    },
+    "share": {
+      "label": "Teilen oder herunterladen",
+      "csv": "CSV herunterladen",
+      "png": "PNG herunterladen"
     }
   }
 }

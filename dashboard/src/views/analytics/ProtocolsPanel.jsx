@@ -12,7 +12,7 @@ import DataTable from '@components/DataTable.jsx';
 import ChartFrame from '@components/analytics/ChartFrame.jsx';
 import StackedBarChart from '@components/analytics/StackedBarChart.jsx';
 import { frameState, useAnalytics } from '@components/analytics/AnalyticsContext.jsx';
-import { argMax } from '@utils/analytics.js';
+import { argMax, bucketMinutesOf } from '@utils/analytics.js';
 import {
   KpiRow,
   ShareBars,
@@ -55,7 +55,7 @@ export default function ProtocolsPanel() {
 
   const totals = requests.data?.Totals;
   const windowText = useWindowText(requests.data);
-  const seconds = ((requests.data?.BucketMinutes ?? window.bucketMinutes) * 60) * Math.max(1, times.length);
+  const seconds = (bucketMinutesOf(requests.data, window.bucketMinutes) * 60) * Math.max(1, times.length);
   const top = [...(byProtocol.data?.Rows ?? [])].sort((a, b) => b.Count - a.Count)[0];
   const summary = sentence(t('analytics.charts.requestsByProtocol'), windowText, [
     t('analytics.aria.requests', { count: totals?.Count ?? 0, formatted: formatters.count(totals?.Count ?? 0) }),
@@ -75,10 +75,10 @@ export default function ProtocolsPanel() {
   const tableColumns = [
     { key: 'Protocol', label: t('analytics.columns.protocol'), render: (row) => protocolLabel(row.Protocol) },
     { key: 'Count', label: t('analytics.columns.requests'), align: 'right', render: (row) => formatters.number(row.Count) },
-    { key: 'SharePercent', label: t('analytics.columns.share'), align: 'right', render: (row) => formatters.percentOne(row.SharePercent, { percent: true }) },
-    { key: 'avg', label: t('analytics.columns.avgRate'), align: 'right', render: (row) => formatters.rate(row.Count / seconds) },
-    { key: 'peak', label: t('analytics.columns.peakRate'), align: 'right', render: (row) => formatters.rate(peakFor(row.Protocol)) },
-    { key: 'ErrorRate', label: t('analytics.columns.errorRate'), align: 'right', render: (row) => formatters.percentOne(row.ErrorRate) },
+    { key: 'SharePercent', label: t('analytics.columns.share'), unit: 'percent', align: 'right', render: (row) => formatters.percentOne(row.SharePercent, { percent: true }) },
+    { key: 'avg', label: t('analytics.columns.avgRate'), unit: 'perSecond', value: (row) => row.Count / seconds, align: 'right', render: (row) => formatters.rate(row.Count / seconds) },
+    { key: 'peak', label: t('analytics.columns.peakRate'), unit: 'perSecond', value: (row) => peakFor(row.Protocol), align: 'right', render: (row) => formatters.rate(peakFor(row.Protocol)) },
+    { key: 'ErrorRate', label: t('analytics.columns.errorRate'), unit: 'ratio', align: 'right', render: (row) => formatters.percentOne(row.ErrorRate) },
   ];
 
   const familyRows = (families.data?.Rows ?? []).map((row) => ({ key: row.Operation ?? '?', label: row.Operation ?? '?', value: row.Count }));

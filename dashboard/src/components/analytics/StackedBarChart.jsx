@@ -101,3 +101,6 @@ export default function StackedBarChart({
     </ChartCanvas>
   );
 }
+
+/** `ChartFrame` offers a PNG download for frames that hold an SVG chart. */
+StackedBarChart.isSvgChart = true;

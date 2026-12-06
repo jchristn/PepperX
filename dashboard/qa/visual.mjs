@@ -98,6 +98,23 @@ for (const theme of ['light', 'dark']) {
       );
       if (overflow > 1) problems.push(`[overflow ${theme}/${viewport.name}/${name}] ${overflow}px horizontal scroll`);
 
+      // Analytics: nothing on the page scrolls sideways, at any width (owner requirement), except a
+      // data table that is wider than a phone, which is reported as a note.
+      if (name.startsWith('analytics-')) {
+        const scrollers = await page.evaluate(() =>
+          [...document.querySelectorAll('.analytics-page *')]
+            .filter((element) => {
+              const style = getComputedStyle(element);
+              return ['auto', 'scroll'].includes(style.overflowX) && element.scrollWidth > element.clientWidth + 1;
+            })
+            .map((element) => ({ table: Boolean(element.closest('.table-wrapper, .chart-frame-table')), name: element.className || element.tagName })),
+        );
+        for (const scroller of scrollers) {
+          if (scroller.table) notes.push(`[table-scroll ${theme}/${viewport.name}/${name}] ${scroller.name}`);
+          else problems.push(`[scroll ${theme}/${viewport.name}/${name}] ${scroller.name} scrolls sideways`);
+        }
+      }
+
       await page.screenshot({ path: `${OUT}/${PREFIX}${theme}-${viewport.name}-${name}.png`, fullPage: true });
     }
 
@@ -118,6 +135,9 @@ for (const theme of ['light', 'dark']) {
 await browser.close();
 
 const report = [problems.join('\n') || 'no problems detected'];
-if (notes.length) report.push('', `Expected analytics 404s (node without analytics routes): ${notes.length}`);
+const notFound = notes.filter((note) => note.startsWith('[analytics-404'));
+const tableScroll = notes.filter((note) => note.startsWith('[table-scroll'));
+if (notFound.length) report.push('', `Expected analytics 404s (node without analytics routes): ${notFound.length}`);
+if (tableScroll.length) report.push('', `Data tables wider than the viewport (they scroll inside their frame): ${tableScroll.length}`, ...tableScroll);
 fs.writeFileSync(`${OUT}/${PREFIX}visual-report.txt`, report.join('\n'));
 console.log(problems.length ? problems.join('\n') : 'CLEAN: no console errors or overflow');

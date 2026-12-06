@@ -236,7 +236,6 @@ export const ActivityIcon = (props) => (
   </Icon>
 );
 
-/** Search indexes: a magnifier over lines of text. */
 /** A bar chart with a trend line, for Analytics. */
 export const AnalyticsIcon = (props) => (
   <Icon {...props}>
@@ -245,6 +244,16 @@ export const AnalyticsIcon = (props) => (
   </Icon>
 );
 
+/** Share or download: a tray with an arrow out of it. */
+export const ShareIcon = (props) => (
+  <Icon {...props}>
+    <path d="M12 3v12" />
+    <path d="m7 8 5-5 5 5" />
+    <path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
+  </Icon>
+);
+
+/** Search indexes: a magnifier over lines of text. */
 export const QueryIcon = (props) => (
   <Icon {...props}>
     <path d="M4 6h10M4 10h6M4 14h5" />

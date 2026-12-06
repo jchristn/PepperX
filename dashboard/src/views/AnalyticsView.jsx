@@ -2,9 +2,10 @@
  * Analytics (Phase M25, D41): request history plus pre-aggregated rollups of every request on every
  * protocol, and sampled gauges, over the last hour, day, week, or month.
  *
- * Layout, top to bottom: the page header, the tab list, the toolbar (one range control and the
- * filters, outside every chart), and the active tab's panel. Range and filters live in the query
- * string (`useAnalyticsParams`), so switching tabs keeps them and one link pins all of it.
+ * Layout, top to bottom: the page header (its heading names the current view), the toolbar (the view
+ * selector, one range control, and the filters, outside every chart), and the active view's panel.
+ * The view is in the route (`/analytics/:tab`); range and filters live in the query string
+ * (`useAnalyticsParams`), so switching views keeps them and one link pins all of it.
  */
 
 import React, { Suspense, lazy, useCallback, useMemo, useRef, useState } from 'react';
@@ -18,7 +19,7 @@ import PageHeader from '@components/PageHeader.jsx';
 import { Badge } from '@components/Badges.jsx';
 import { LoadingState } from '@components/EmptyState.jsx';
 import { ExternalIcon, InfoIcon } from '@components/Icons.jsx';
-import AnalyticsTabs from '@components/analytics/AnalyticsTabs.jsx';
+import AnalyticsViewSelect from '@components/analytics/AnalyticsViewSelect.jsx';
 import AnalyticsToolbar from '@components/analytics/AnalyticsToolbar.jsx';
 import { AnalyticsContext } from '@components/analytics/AnalyticsContext.jsx';
 import { ANALYTICS_TABS, DEFAULT_TAB, windowFor } from '@utils/analytics.js';
@@ -60,7 +61,7 @@ function AnalyticsPage({ tab }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { client, mode: nodeMode, endpoint } = useApp();
-  const { params, search, setRange, setWindow, clearWindow, setFilter, query } = useAnalyticsParams();
+  const { params, search, setRange, setWindow, clearWindow, setFilter, clearFilters, query } = useAnalyticsParams();
 
   const [refreshKey, setRefreshKey] = useState(0);
   const pending = useRef(0);
@@ -113,14 +114,15 @@ function AnalyticsPage({ tab }) {
     [params, query, timeWindow, refreshKey, track, catalog, catalogResult.error, mode, setWindow, setFilter, setRange, tab],
   );
 
-  const tabs = ANALYTICS_TABS.map((key) => ({ key, label: t(`analytics.tabs.${key}`) }));
   const Panel = PANELS[tab];
   const mock = analyticsMockScenario();
 
   return (
     <div className="page analytics-page">
       <PageHeader
-        title={t('analytics.title')}
+        breadcrumb={t('analytics.title')}
+        title={t(`analytics.tabs.${tab}`)}
+        titleId="analytics-view-heading"
         subtitle={t('analytics.subtitle')}
         actions={
           <div className="row analytics-header-actions">
@@ -145,29 +147,26 @@ function AnalyticsPage({ tab }) {
       ) : null}
 
       <AnalyticsContext.Provider value={context}>
-        <AnalyticsTabs
-          tabs={tabs}
-          activeKey={tab}
-          label={t('analytics.tabs.label')}
-          onSelect={(key) => navigate(`/analytics/${key}${search ? `?${search}` : ''}`)}
-          between={
-            <AnalyticsToolbar
-              tab={tab}
-              params={params}
-              catalog={catalog}
-              mode={mode}
-              busy={busy}
-              onRange={setRange}
-              onClearWindow={clearWindow}
-              onFilter={setFilter}
-              onRefresh={refresh}
-            />
-          }
-        >
-          <Suspense fallback={<LoadingState />}>
-            <Panel />
-          </Suspense>
-        </AnalyticsTabs>
+        <div className="analytics-layout">
+          <AnalyticsToolbar
+            view={<AnalyticsViewSelect value={tab} onChange={(key) => navigate(`/analytics/${key}${search ? `?${search}` : ''}`)} />}
+            tab={tab}
+            params={params}
+            catalog={catalog}
+            mode={mode}
+            busy={busy}
+            onRange={setRange}
+            onClearWindow={clearWindow}
+            onFilter={setFilter}
+            onClearFilters={clearFilters}
+            onRefresh={refresh}
+          />
+          <section id="analytics-panel" className="analytics-panel" aria-labelledby="analytics-view-heading">
+            <Suspense fallback={<LoadingState />}>
+              <Panel />
+            </Suspense>
+          </section>
+        </div>
       </AnalyticsContext.Provider>
     </div>
   );

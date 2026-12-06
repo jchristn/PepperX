@@ -1,14 +1,16 @@
 /**
  * Shared pieces of the Analytics charts: geometry, axis ticks, and the keyboard and tooltip layer.
  *
- * Every chart is hand-rolled SVG like `ActivityChart` and `values/LineChart`: a fixed coordinate space
- * with `width="100%"`, so it is fluid without a resize observer, and colors only from theme tokens.
+ * Every chart is hand-rolled SVG like `ActivityChart` and `values/LineChart`, with colors only from
+ * theme tokens. The coordinate space is the chart's measured width in pixels (a `ResizeObserver`), so
+ * labels keep their size on a phone and the chart never needs to scroll sideways; before the first
+ * measurement (and in tests) it is `WIDTH` wide and scales.
  * `ChartCanvas` adds what those two lack: each bucket is a focusable column with roving `tabIndex`,
  * Left/Right/Home/End move between buckets, Enter selects one, and an HTML tooltip with
  * `role="tooltip"` describes it (Armada's `UsageOverTimeChart`), so no chart depends on a mouse.
  */
 
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import useFormatters from '@hooks/useFormatters.js';
@@ -16,14 +18,14 @@ import useFormatters from '@hooks/useFormatters.js';
 export const WIDTH = 1000;
 export const PAD = { top: 14, right: 16, bottom: 26, left: 64 };
 
-export function plotBox(height, { rightAxis = false } = {}) {
+export function plotBox(height, { rightAxis = false, width = WIDTH } = {}) {
   const right = rightAxis ? 56 : PAD.right;
   return {
     left: PAD.left,
-    right: WIDTH - right,
+    right: width - right,
     top: PAD.top,
     bottom: height - PAD.bottom,
-    width: WIDTH - PAD.left - right,
+    width: width - PAD.left - right,
     height: height - PAD.top - PAD.bottom,
   };
 }
@@ -97,7 +99,22 @@ export function ChartCanvas({
   columnWidthOf = null,
 }) {
   const { t } = useTranslation();
-  const box = plotBox(height, { rightAxis: Boolean(rightTicks) });
+  const svgRef = useRef(null);
+  const [measured, setMeasured] = useState(null);
+  useLayoutEffect(() => {
+    const element = svgRef.current;
+    if (!element || typeof ResizeObserver === 'undefined') return undefined;
+    const update = () => {
+      const width = Math.round(element.getBoundingClientRect().width);
+      if (width > 0) setMeasured((previous) => (previous === width ? previous : width));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const viewWidth = measured ? Math.max(240, measured) : WIDTH;
+  const box = plotBox(height, { rightAxis: Boolean(rightTicks), width: viewWidth });
   const [cursor, setCursor] = useState(Math.max(0, count - 1));
   const [hover, setHover] = useState(null);
   const [focused, setFocused] = useState(false);
@@ -119,8 +136,8 @@ export function ChartCanvas({
   }, [cursor]);
 
   const columnWidth = box.width / Math.max(1, count);
-  const xOf = columnX ?? ((index) => box.left + index * columnWidth);
-  const widthOf = columnWidthOf ?? (() => columnWidth);
+  const xOf = columnX ? (index) => columnX(index, box) : (index) => box.left + index * columnWidth;
+  const widthOf = columnWidthOf ? (index) => columnWidthOf(index, box) : () => columnWidth;
   const y = (value) => box.bottom - (Math.max(0, value) / yCeiling) * box.height;
 
   const onKeyDown = (event) => {
@@ -154,9 +171,10 @@ export function ChartCanvas({
         {onSelect ? t('analytics.aria.chartHelpSelect') : t('analytics.aria.chartHelp')}
       </p>
       <svg
+        ref={svgRef}
         className="analytics-chart"
         width="100%"
-        viewBox={`0 0 ${WIDTH} ${height}`}
+        viewBox={`0 0 ${viewWidth} ${height}`}
         preserveAspectRatio="xMidYMid meet"
         role="group"
         aria-label={ariaLabel}
@@ -242,7 +260,7 @@ export function ChartCanvas({
           id={tooltipId}
           role="tooltip"
           className="analytics-chart-tooltip"
-          style={{ left: `${Math.min(88, Math.max(12, ((xOf(shown) + widthOf(shown) / 2) / WIDTH) * 100))}%` }}
+          style={{ left: `${Math.min(88, Math.max(12, ((xOf(shown) + widthOf(shown) / 2) / viewWidth) * 100))}%` }}
         >
           <div className="analytics-chart-tooltip-title">{info.title}</div>
           {info.rows.map((row) => (

@@ -27,6 +27,7 @@ import {
   useLive,
   useSelectBucket,
   useWindowText,
+  useGaugeNote,
 } from './panelKit.jsx';
 
 const EVENTS = [
@@ -39,11 +40,14 @@ const EVENTS = [
 export default function UploadsPanel() {
   const { t } = useTranslation();
   const formatters = useFormatters();
-  const { catalog } = useAnalytics();
+  const { catalog, params } = useAnalytics();
 
   const levels = useGauges(['MultipartUploadsActive', 'MultipartStagedBytes']);
   const events = useGauges(EVENTS.map(([metric]) => metric));
-  const live = useLive({ maxUploads: 200 });
+  // `maxUploads` is 1 to 100 (contract clarification 21).
+  const live = useLive({ maxUploads: 100 });
+  const levelsNote = useGaugeNote(['MultipartUploadsActive', 'MultipartStagedBytes']);
+  const eventsNote = useGaugeNote(EVENTS.map(([metric]) => metric));
 
   const times = gaugeTimes(levels.data);
   const select = useSelectBucket(times);
@@ -57,14 +61,15 @@ export default function UploadsPanel() {
     values: gaugeValues(gaugeSeries(events.data, metric)[0], { counter: true }),
   }));
   const windowText = useWindowText(levels.data);
-  const uploads = live.data?.MultipartUploads ?? [];
+  // `live` takes no filters, so the list follows the container filter here.
+  const uploads = (live.data?.MultipartUploads ?? []).filter((upload) => !params.container || upload.ContainerName === params.container);
   const stagedNow = uploads.reduce((sum, upload) => sum + (upload.StagedBytes ?? 0), 0);
 
   return (
     <>
       <KpiRow
         items={[
-          { key: 'active', label: t('analytics.metrics.activeUploads'), value: formatters.number(live.data?.MultipartUploadCount) },
+          { key: 'active', label: t('analytics.metrics.activeUploads'), value: formatters.number(live.data ? (params.container ? uploads.length : live.data.MultipartUploadCount) : null) },
           { key: 'staged', label: t('analytics.metrics.stagedBytes'), value: formatters.bytes(live.data ? stagedNow : null) },
           ...eventSeries.slice(0, 2).map((item) => ({ key: item.key, label: item.label, value: formatters.count(events.data ? Math.round(item.values.reduce((sum, value) => sum + (value ?? 0), 0)) : null) })),
         ]}
@@ -74,6 +79,7 @@ export default function UploadsPanel() {
         <ChartFrame
           title={t('analytics.metrics.activeUploads')}
           state={frameState(levels, catalog, noReadings)}
+          note={levelsNote}
           summary={sentence(t('analytics.metrics.activeUploads'), windowText, [t('analytics.aria.uploadsNow', { count: live.data?.MultipartUploadCount ?? 0, formatted: formatters.number(live.data?.MultipartUploadCount ?? 0) })])}
           table={timeTable(times, active, formatters.number, t, formatters)}
         >
@@ -82,6 +88,7 @@ export default function UploadsPanel() {
         <ChartFrame
           title={t('analytics.metrics.stagedBytes')}
           state={frameState(levels, catalog, noReadings)}
+          note={levelsNote}
           summary={sentence(t('analytics.metrics.stagedBytes'), windowText, [formatters.bytes(stagedNow)])}
           table={timeTable(times, staged, formatters.bytes, t, formatters)}
         >
@@ -93,6 +100,7 @@ export default function UploadsPanel() {
         title={t('analytics.charts.uploadEvents')}
         legend={eventSeries.map((item) => ({ key: item.key, label: item.label, color: item.color, area: true }))}
         state={frameState(events, catalog, noReadings)}
+        note={eventsNote}
         summary={sentence(t('analytics.charts.uploadEvents'), windowText, eventSeries.map((item) => `${item.label} ${formatters.count(Math.round(item.values.reduce((sum, value) => sum + (value ?? 0), 0)))}`))}
         table={timeTable(eventTimes, eventSeries, (value) => formatters.number(Math.round(value)), t, formatters)}
       >
@@ -121,7 +129,7 @@ export default function UploadsPanel() {
             { key: 'InitiatedUtc', label: t('analytics.columns.initiated'), render: (row) => formatters.relative(row.InitiatedUtc) },
             { key: 'ExpiresUtc', label: t('analytics.columns.expires'), render: (row) => formatters.dateTimeShort(row.ExpiresUtc) },
             { key: 'PartCount', label: t('analytics.columns.parts'), align: 'right', render: (row) => formatters.number(row.PartCount) },
-            { key: 'StagedBytes', label: t('analytics.columns.bytes'), align: 'right', render: (row) => formatters.bytes(row.StagedBytes) },
+            { key: 'StagedBytes', label: t('analytics.columns.bytes'), unit: 'bytes', align: 'right', render: (row) => formatters.bytes(row.StagedBytes) },
           ]}
           items={uploads}
           rowId={(row) => row.UploadId}

@@ -34,12 +34,14 @@ export default function ErrorsPanel() {
   const protocolLabel = useProtocolLabel();
   const [hide404, setHide404] = useState(false);
 
-  const errors = useSeries('errors');
+  // `excludeStatus=404` is applied by the server before aggregation, so chart, tiles, and table agree.
+  const errors = useSeries('errors', hide404 ? { excludeStatus: '404' } : {});
   const byProtocol = useBreakdown({ groupBy: 'protocol', orderBy: 'errors', limit: 50 });
   const byApi = useBreakdown({ groupBy: 'operation', orderBy: 'errors', limit: 25 });
   const statusCodes = useBreakdown({ groupBy: 'statusCode', limit: 50 });
-  const respIncluded = !params.protocol || params.protocol.split(',').includes('Resp');
-  const respKinds = useBreakdown({ groupBy: 'statusCode', protocol: 'Resp', limit: 50 });
+  // Error kinds exist for RESP (error prefixes) and S3 (error codes); the toolbar's filters apply.
+  const kindsApply = !params.protocol || params.protocol.split(',').some((protocol) => protocol === 'Resp' || protocol === 'S3');
+  const errorKinds = useBreakdown({ groupBy: 'errorKind', limit: 50 });
 
   const { times, openIndex } = seriesTimes(errors.data);
   const select = useSelectBucket(times);
@@ -60,8 +62,7 @@ export default function ErrorsPanel() {
   const count = sum('Count');
   const clientErrors = sum('ClientErrorCount');
   const serverErrors = sum('ServerErrorCount');
-  const notFound = hide404 ? (statusCodes.data?.Rows ?? []).filter((row) => String(row.Value) === '404').reduce((total, row) => total + row.Count, 0) : 0;
-  const shownClient = Math.max(0, clientErrors - notFound);
+  const shownClient = clientErrors;
   const windowText = useWindowText(errors.data);
 
   const summary = sentence(t('analytics.charts.errorsOverTime'), windowText, [
@@ -72,9 +73,9 @@ export default function ErrorsPanel() {
   const errorColumns = (nameColumn) => [
     nameColumn,
     { key: 'Count', label: t('analytics.columns.requests'), align: 'right', render: (row) => formatters.number(row.Count) },
-    { key: 'client', label: t('analytics.metrics.clientErrors'), align: 'right', render: (row) => formatters.number(row.ClientErrorCount) },
-    { key: 'server', label: t('analytics.metrics.serverErrors'), align: 'right', render: (row) => formatters.number(row.ServerErrorCount) },
-    { key: 'ErrorRate', label: t('analytics.columns.errorRate'), align: 'right', render: (row) => formatters.percentOne(row.ErrorRate) },
+    { key: 'client', label: t('analytics.metrics.clientErrors'), value: (row) => row.ClientErrorCount, align: 'right', render: (row) => formatters.number(row.ClientErrorCount) },
+    { key: 'server', label: t('analytics.metrics.serverErrors'), value: (row) => row.ServerErrorCount, align: 'right', render: (row) => formatters.number(row.ServerErrorCount) },
+    { key: 'ErrorRate', label: t('analytics.columns.errorRate'), unit: 'ratio', align: 'right', render: (row) => formatters.percentOne(row.ErrorRate) },
   ];
 
   const codeRows = (statusCodes.data?.Rows ?? []).filter((row) => !hide404 || String(row.Value) !== '404');
@@ -82,7 +83,7 @@ export default function ErrorsPanel() {
   const valueColumns = (label, badge, total) => [
     { key: 'Value', label, render: (row) => (badge && /^\d+$/.test(String(row.Value)) ? <StatusBadge status={row.Value} /> : <span className="mono">{row.Value}</span>) },
     { key: 'Count', label: t('analytics.chart.count'), align: 'right', render: (row) => formatters.number(row.Count) },
-    { key: 'share', label: t('analytics.columns.share'), align: 'right', render: (row) => formatters.percentOne(total ? row.Count / total : 0) },
+    { key: 'share', label: t('analytics.columns.share'), unit: 'ratio', value: (row) => (total ? row.Count / total : 0), align: 'right', render: (row) => formatters.percentOne(total ? row.Count / total : 0) },
   ];
 
   return (
@@ -111,7 +112,7 @@ export default function ErrorsPanel() {
             {t('analytics.filters.hide404')}
           </label>
         }
-        table={timeTable(times, [...series, { key: 'rate', label: rateLine.label, values: rateLine.values, format: rateLine.format }], formatters.number, t, formatters)}
+        table={timeTable(times, [...series, { key: 'rate', label: rateLine.label, values: rateLine.values, format: rateLine.format, unit: 'ratio' }], formatters.number, t, formatters)}
       >
         <StackedBarChart
           times={times}
@@ -152,11 +153,11 @@ export default function ErrorsPanel() {
       <ChartFrame
         title={t('analytics.charts.respErrorKinds')}
         help={t('analytics.charts.respErrorKindsHelp')}
-        state={frameState(respKinds, catalog, (data) => !data.Rows?.length)}
-        notApplicable={!respIncluded}
-        notApplicableMessage={t('analytics.empty.respFiltered')}
+        state={frameState(errorKinds, catalog, (data) => !data.Rows?.length)}
+        notApplicable={!kindsApply}
+        notApplicableMessage={t('analytics.empty.kindsFiltered')}
       >
-        <DataTable columns={valueColumns(t('analytics.columns.errorKind'), false, (respKinds.data?.Rows ?? []).reduce((total, row) => total + row.Count, 0))} items={respKinds.data?.Rows ?? []} rowId={(row) => row.Value} attached />
+        <DataTable columns={valueColumns(t('analytics.columns.errorKind'), false, (errorKinds.data?.Rows ?? []).reduce((total, row) => total + row.Count, 0))} items={errorKinds.data?.Rows ?? []} rowId={(row) => row.Value} attached />
       </ChartFrame>
     </>
   );

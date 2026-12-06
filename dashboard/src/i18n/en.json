@@ -1074,7 +1074,6 @@
     "mock": "Mock data ({{scenario}})",
     "mockHint": "Development mock mode: analytics routes are answered by the dashboard, not the node. Turn it off by removing pepperx.analyticsMock from local storage.",
     "tabs": {
-      "label": "Analytics views",
       "requests": "Request history",
       "protocols": "Requests by protocol",
       "latency": "Latency",
@@ -1101,8 +1100,8 @@
       "ServerError": "Server error"
     },
     "filters": {
-      "toolbar": "Time range and filters",
-      "range": "Time range for every chart on this tab",
+      "toolbar": "View, time range, and filters",
+      "range": "Time range for every chart on this view",
       "window": "{{from}} to {{to}}",
       "clearWindow": "Remove the custom window",
       "protocol": "Protocol",
@@ -1115,7 +1114,12 @@
       "anyNode": "All nodes",
       "latency": "Latency measure",
       "restOnly": "Request history records REST requests and has its own filters below.",
-      "hide404": "Hide 404"
+      "hide404": "Hide 404",
+      "nodeNotLive": "{{name}} (not live)",
+      "active": "Active filters",
+      "remove": "Remove filter {{name}}: {{value}}",
+      "clearAll": "Clear filters",
+      "notApplied": "Not narrowed by {{filters}}: this chart shows sampled gauges, which do not carry that dimension."
     },
     "metrics": {
       "requests": "Requests",
@@ -1203,14 +1207,14 @@
       "latencyDistribution": "{{measure}} distribution",
       "distributionHelp": "Logarithmic scale. Percentiles hide shapes with two peaks; this shows them.",
       "errorsOverTime": "Errors over time",
-      "hide404ChartNote": "404s are hidden in the tiles and the status code table. The chart still counts them: rollups store errors by class, not by code.",
+      "hide404ChartNote": "404 responses are left out of the chart, the tiles, and the status code table.",
       "errorsByProtocol": "Errors by protocol",
       "errorsByApi": "Errors by API",
       "rowSetsOperation": "Select a row to filter every chart to that operation.",
       "rowSetsContainer": "Select a row to filter every chart to that container.",
       "statusCodes": "Status codes",
-      "respErrorKinds": "RESP error kinds",
-      "respErrorKindsHelp": "The first word of each RESP error reply (WRONGTYPE, ERR, OOM, ...).",
+      "respErrorKinds": "Error kinds",
+      "respErrorKindsHelp": "RESP error prefixes (WRONGTYPE, ERR, OOM, ...) and S3 error codes (NoSuchKey, AccessDenied, ...).",
       "bytesInPerSecond": "Bytes in per second by protocol",
       "bytesOutPerSecond": "Bytes out per second by protocol",
       "requestSizes": "Request sizes",
@@ -1228,8 +1232,6 @@
       "liveUploads": "In-progress uploads",
       "liveUploadsHelp": "Read now. Select a container to manage its uploads.",
       "capacityPageNote": "History is here; the present state and actions such as rehydrate are on the Capacity page:",
-      "diskPerNode": "Disk used and free per node",
-      "diskPerNodeHelp": "Each node's extent volume, shown separately: two nodes may or may not share one volume.",
       "bytesByContainer": "Bytes by container",
       "bytesByContainerHelp": "The largest containers; the rest are merged into (other).",
       "memoryOverTime": "Memory used against the limit",
@@ -1249,7 +1251,12 @@
       "clients": "Clients",
       "clientsHelp": "RESP library names, HTTP User-Agent products, and MCP client names.",
       "slowRequests": "Slow requests",
-      "slowRequestsHelp": "Requests slower than {{threshold}}, newest first."
+      "slowRequestsHelp": "Requests slower than {{threshold}}, newest first.",
+      "diskUsedFree": "Disk used and free, {{node}}",
+      "disk": "Disk used and free",
+      "allNodes": "All nodes",
+      "diskAllHelp": "The sum of used and free over every node. Nodes that share one volume count it once each, so the sum can exceed the real disk.",
+      "diskNodeHelp": "This node’s extent volume. The Node filter in the toolbar and this selector are the same setting."
     },
     "columns": {
       "protocol": "Protocol",
@@ -1259,7 +1266,6 @@
       "peakRate": "Peak / s",
       "errorRate": "Error rate",
       "api": "API",
-      "range": "Range",
       "statusCode": "Status code",
       "errorKind": "Error kind",
       "requestAvg": "Request avg",
@@ -1284,7 +1290,9 @@
       "errorBound": "Error bound",
       "when": "When",
       "status": "Status",
-      "bytesInOut": "In / out"
+      "from": "From",
+      "to": "To",
+      "name": "Name"
     },
     "chart": {
       "total": "Total",
@@ -1318,7 +1326,9 @@
       "keysOffTitle": "Keys are not captured",
       "keysOff": "Key capture (Analytics.CaptureKeys) is turned off, so analytics stores no keys. Turn it on in Settings to see the most requested keys.",
       "noUploads": "No multipart uploads are in progress.",
-      "noSlow": "No request was slower than the threshold."
+      "noSlow": "No request was slower than the threshold.",
+      "diskMemory": "Memory mode keeps data in memory on one node; there is no disk volume to chart.",
+      "kindsFiltered": "The protocol filter excludes RESP and S3."
     },
     "aria": {
       "chartHelp": "Use the left and right arrow keys to move between buckets.",
@@ -1385,6 +1395,28 @@
         "KeySampleRate": "One request in N feeds the top-keys sketch. 1 to 1,000,000.",
         "TopKeysPerContainer": "Keys tracked per container. 8 to 1,024."
       }
+    },
+    "view": {
+      "label": "View",
+      "groups": {
+        "traffic": "Traffic",
+        "performance": "Performance",
+        "resources": "Resources",
+        "insights": "Insights"
+      }
+    },
+    "units": {
+      "bytes": "bytes",
+      "ms": "ms",
+      "perSecond": "per second",
+      "bytesPerSecond": "bytes per second",
+      "ratio": "fraction 0 to 1",
+      "percent": "percent"
+    },
+    "share": {
+      "label": "Share or download",
+      "csv": "Download CSV",
+      "png": "Download PNG"
     }
   }
 }

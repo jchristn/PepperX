@@ -8,7 +8,7 @@
 
 import { TIME_RANGES, getTimeRange } from '@components/TimeRangeControl.jsx';
 
-/** Tab keys in display order. `requests` is today's request history, embedded as the first tab. */
+/** View (tab) keys in display order. `requests` is today's request history, embedded as the first tab. */
 export const ANALYTICS_TABS = [
   'requests',
   'protocols',
@@ -21,6 +21,14 @@ export const ANALYTICS_TABS = [
   'inventory',
   'keyspace',
   'hotspots',
+];
+
+/** The view selector's groups (owner decision: a grouped select instead of a row of 11 tabs). */
+export const ANALYTICS_VIEW_GROUPS = [
+  { key: 'traffic', views: ['requests', 'protocols', 'throughput'] },
+  { key: 'performance', views: ['latency', 'errors'] },
+  { key: 'resources', views: ['connections', 'uploads', 'capacity', 'inventory'] },
+  { key: 'insights', views: ['keyspace', 'hotspots'] },
 ];
 
 /** Where `/analytics` and an unknown tab land. */
@@ -177,6 +185,15 @@ export function analyticsQuery(params, overrides = {}) {
   if (params.container) query.container = params.container;
   if (params.node) query.node = params.node;
   return { ...query, ...overrides };
+}
+
+/**
+ * A response's bucket width in minutes. Clarification 5 names the field `BucketSeconds`; the M25.6
+ * body still says `BucketMinutes`, so both are read.
+ */
+export function bucketMinutesOf(response, fallback = 15) {
+  if (response?.BucketSeconds) return response.BucketSeconds / 60;
+  return response?.BucketMinutes ?? fallback;
 }
 
 /** Whether an analytics call failed because the node has no analytics routes (an older build). */

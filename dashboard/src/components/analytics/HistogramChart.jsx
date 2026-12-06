@@ -8,7 +8,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 
 import useFormatters from '@hooks/useFormatters.js';
-import { ChartCanvas, plotBox, niceTicks } from './chartKit.jsx';
+import { ChartCanvas, niceTicks } from './chartKit.jsx';
 
 /**
  * @param {{LowerBound:number,UpperBound:number,Count:number}[]} bins
@@ -19,12 +19,12 @@ export default function HistogramChart({ bins, unit, ariaLabel, height = 220 }) 
   const formatters = useFormatters();
   const formatBound = unit === 'bytes' ? formatters.bytes : formatters.latency;
   const usable = (bins ?? []).filter((bin) => bin.UpperBound > 0);
-  const box = plotBox(height);
   const floor = Math.max(1e-6, Math.min(...usable.map((bin) => (bin.LowerBound > 0 ? bin.LowerBound : bin.UpperBound / 2))));
   const top = Math.max(...usable.map((bin) => bin.UpperBound), floor * 10);
   const logMin = Math.log10(floor);
   const logMax = Math.log10(top);
-  const xOfValue = (value) => box.left + ((Math.log10(Math.max(floor, value)) - logMin) / Math.max(1e-9, logMax - logMin)) * box.width;
+  // The plot box comes from ChartCanvas, which sizes it to the chart's measured width.
+  const xIn = (box) => (value) => box.left + ((Math.log10(Math.max(floor, value)) - logMin) / Math.max(1e-9, logMax - logMin)) * box.width;
   const { ceiling, ticks } = niceTicks(Math.max(0, ...usable.map((bin) => bin.Count)));
   const total = usable.reduce((sum, bin) => sum + bin.Count, 0);
 
@@ -53,10 +53,12 @@ export default function HistogramChart({ bins, unit, ariaLabel, height = 220 }) 
       describe={describe}
       ariaLabel={ariaLabel}
       xLabels={usable.map(() => '')}
-      columnX={(index) => xOfValue(usable[index].LowerBound > 0 ? usable[index].LowerBound : floor)}
-      columnWidthOf={(index) => xOfValue(usable[index].UpperBound) - xOfValue(usable[index].LowerBound > 0 ? usable[index].LowerBound : floor)}
+      columnX={(index, box) => xIn(box)(usable[index].LowerBound > 0 ? usable[index].LowerBound : floor)}
+      columnWidthOf={(index, box) => xIn(box)(usable[index].UpperBound) - xIn(box)(usable[index].LowerBound > 0 ? usable[index].LowerBound : floor)}
     >
-      {({ y, active }) => (
+      {({ box, y, active }) => {
+        const xOfValue = xIn(box);
+        return (
         <>
           {usable.map((bin, index) => {
             const x1 = xOfValue(bin.LowerBound > 0 ? bin.LowerBound : floor);
@@ -79,7 +81,11 @@ export default function HistogramChart({ bins, unit, ariaLabel, height = 220 }) 
             </text>
           ))}
         </>
-      )}
+        );
+      }}
     </ChartCanvas>
   );
 }
+
+/** `ChartFrame` offers a PNG download for frames that hold an SVG chart. */
+HistogramChart.isSvgChart = true;
