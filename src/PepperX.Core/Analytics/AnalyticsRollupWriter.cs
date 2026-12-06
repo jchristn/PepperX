@@ -48,6 +48,7 @@ namespace PepperX.Core.Analytics
         private readonly AnalyticsMinuteRollup?[] _Completed = new AnalyticsMinuteRollup?[4];
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CachedId> _ContainerIds = new System.Collections.Concurrent.ConcurrentDictionary<string, CachedId>(StringComparer.Ordinal);
         private long _BucketsWritten = 0;
+        private long _DiscardThroughTicks = 0;
 
         #endregion
 
@@ -108,6 +109,7 @@ namespace PepperX.Core.Analytics
         public async Task WriteMinuteAsync(AnalyticsMinuteRollup minute, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(minute);
+            if (minute.BucketUtc.Ticks <= Interlocked.Read(ref _DiscardThroughTicks)) return;
             AnalyticsMinuteRollup resolved = await ResolveAsync(minute, token).ConfigureAwait(false);
 
             AnalyticsMinuteRollup?[] nextCompleted = new AnalyticsMinuteRollup?[4];
@@ -158,11 +160,14 @@ namespace PepperX.Core.Analytics
         }
 
         /// <summary>
-        /// Forget the completed parts (after a reset of the store).
+        /// Forget the completed parts after a reset of the store, and discard every minute up to and including the
+        /// one in progress at <paramref name="nowUtc"/> (the flusher still holds its earlier part).
         /// </summary>
-        public void Clear()
+        /// <param name="nowUtc">When the store was reset.</param>
+        public void Clear(DateTime nowUtc)
         {
             for (int i = 0; i < 4; i++) _Completed[i] = null;
+            Interlocked.Exchange(ref _DiscardThroughTicks, AnalyticsMinuteRollup.FloorToMinute(nowUtc).Ticks);
         }
 
         /// <summary>
