@@ -45,6 +45,31 @@ namespace PepperX.Sdk
             Body = body;
         }
 
+        /// <summary>
+        /// Create the exception type that matches an error classification: <see cref="InsufficientStorageException"/>,
+        /// <see cref="NotSupportedInModeException"/>, <see cref="DataLossConfirmationRequiredException"/>,
+        /// <see cref="InvalidValueEnvelopeException"/>, <see cref="CommandErrorException"/>,
+        /// <see cref="CommandNotAllowedException"/>, or this base type for the rest.
+        /// </summary>
+        /// <param name="errorType">Error classification.</param>
+        /// <param name="statusCode">HTTP status code.</param>
+        /// <param name="message">Human-readable message.</param>
+        /// <param name="body">Raw response body, when available.</param>
+        /// <returns>The exception to throw.</returns>
+        public static PepperXException Create(ApiErrorEnum errorType, int statusCode, string message, string? body = null)
+        {
+            switch (errorType)
+            {
+                case ApiErrorEnum.InsufficientStorage: return new InsufficientStorageException(statusCode, message, body);
+                case ApiErrorEnum.NotSupportedInMode: return new NotSupportedInModeException(statusCode, message, body);
+                case ApiErrorEnum.DataLossConfirmationRequired: return new DataLossConfirmationRequiredException(statusCode, message, body);
+                case ApiErrorEnum.InvalidValueEnvelope: return new InvalidValueEnvelopeException(statusCode, message, body);
+                case ApiErrorEnum.CommandError: return new CommandErrorException(statusCode, message, body);
+                case ApiErrorEnum.CommandNotAllowed: return new CommandNotAllowedException(statusCode, message, body);
+                default: return new PepperXException(errorType, statusCode, message, body);
+            }
+        }
+
         #endregion
     }
 }

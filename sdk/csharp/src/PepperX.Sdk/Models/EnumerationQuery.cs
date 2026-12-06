@@ -92,6 +92,11 @@ namespace PepperX.Sdk.Models
         /// </summary>
         public List<string>? Containers { get; set; } = null;
 
+        /// <summary>
+        /// Value types to keep, for example only hashes and streams. Null keeps every type.
+        /// </summary>
+        public List<ValueTypeEnum>? ValueTypes { get; set; } = null;
+
         #endregion
 
         #region Private-Members

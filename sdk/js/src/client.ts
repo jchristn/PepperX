@@ -4,23 +4,62 @@
  * PepperX is unauthenticated by design, so there are no credentials to configure.
  */
 
-import { PepperXError } from './errors.js';
+import { PepperXDataTypeClient } from './datatypes.js';
+import { createPepperXError } from './errors.js';
+import {
+  toBackup,
+  toContainer,
+  toExpiryResult,
+  toMemoryStatistics,
+  toNode,
+  toObjectMetadata,
+  toOptionalDate,
+  toPage,
+  toRestoreResult,
+  toStatistics,
+  toTopKeys,
+  toWireQuery,
+  toWireTime,
+  toWriteResult,
+} from './mappers.js';
 import type {
-  ApiError,
+  Backup,
+  BackupCreateRequest,
+  BackupRestoreRequest,
+  BackupRestoreResult,
   Container,
   CreateContainerOptions,
   EnumerationQuery,
   EnumerationResult,
+  HealthInfo,
+  MemoryStatistics,
   Node,
   ObjectExpiryResult,
   ObjectMetadata,
   ObjectReadResult,
   ObjectWriteResult,
+  ServerMode,
   Statistics,
+  TopKeysResponse,
   UpdateExpiryOptions,
   UpdateMetadataOptions,
   WriteObjectOptions,
 } from './types.js';
+import {
+  CommandReply,
+  VALUE_ENVELOPE_CONTENT_TYPE,
+  commandToWire,
+  parseValueEnvelope,
+  transactionFromWire,
+  transactionToWire,
+  type CommandRequest,
+  type TransactionRequest,
+  type TransactionResult,
+  type ValueEnvelope,
+  type ValuePaging,
+  type ValueReadResult,
+  type ValueType,
+} from './values.js';
 
 /** Payload types accepted when writing an object. */
 export type ObjectPayload = Uint8Array | ArrayBuffer | string | Blob | ReadableStream<Uint8Array>;
@@ -33,115 +72,8 @@ export interface PepperXClientOptions {
   fetch?: typeof globalThis.fetch;
 }
 
-interface WireEnumerationResult<T> {
-  Success?: boolean;
-  MaxResults?: number;
-  ContinuationToken?: string | null;
-  EndOfResults?: boolean;
-  TotalRecords?: number;
-  RecordsRemaining?: number;
-  Objects?: T[];
-}
-
-function toDate(value: unknown): Date {
-  return typeof value === 'string' ? new Date(value) : new Date(0);
-}
-
-function toOptionalDate(value: unknown): Date | null {
-  return typeof value === 'string' && value ? new Date(value) : null;
-}
-
-function toWireTime(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : value;
-}
-
-function toContainer(data: Record<string, any>): Container {
-  return {
-    id: data.Id ?? '',
-    name: data.Name ?? '',
-    tags: data.Tags ?? {},
-    objectCount: data.ObjectCount ?? 0,
-    totalBytes: data.TotalBytes ?? 0,
-    createdUtc: toDate(data.CreatedUtc),
-    lastUpdateUtc: toDate(data.LastUpdateUtc),
-    defaultTtlSeconds: data.DefaultTtlSeconds ?? null,
-  };
-}
-
-function toObjectMetadata(data: Record<string, any>): ObjectMetadata {
-  return {
-    key: data.Key ?? '',
-    extentId: data.ExtentId ?? '',
-    containerId: data.ContainerId ?? '',
-    containerName: data.ContainerName ?? null,
-    sizeBytes: data.SizeBytes ?? 0,
-    sha256: data.Sha256 ?? '',
-    contentType: data.ContentType ?? null,
-    labels: data.Labels ?? [],
-    tags: data.Tags ?? {},
-    metadataObject: data.Object ?? null,
-    hasMetadataObject: data.HasMetadataObject ?? false,
-    createdUtc: toDate(data.CreatedUtc),
-    expiresUtc: toOptionalDate(data.ExpiresUtc),
-  };
-}
-
-function toWriteResult(data: Record<string, any>): ObjectWriteResult {
-  return {
-    extentId: data.ExtentId ?? '',
-    key: data.Key ?? '',
-    containerId: data.ContainerId ?? '',
-    sizeBytes: data.SizeBytes ?? 0,
-    sha256: data.Sha256 ?? '',
-    contentType: data.ContentType ?? null,
-    replaced: data.Replaced ?? false,
-    expiresUtc: toOptionalDate(data.ExpiresUtc),
-  };
-}
-
-function toExpiryResult(data: Record<string, any>): ObjectExpiryResult {
-  return {
-    containerName: data.ContainerName ?? '',
-    key: data.Key ?? '',
-    extentId: data.ExtentId ?? '',
-    applied: data.Applied ?? false,
-    previousExpiresUtc: toOptionalDate(data.PreviousExpiresUtc),
-    expiresUtc: toOptionalDate(data.ExpiresUtc),
-  };
-}
-
-function toPage<TWire, TResult>(
-  payload: WireEnumerationResult<TWire>,
-  map: (item: TWire) => TResult,
-): EnumerationResult<TResult> {
-  return {
-    success: payload.Success ?? true,
-    maxResults: payload.MaxResults ?? 100,
-    continuationToken: payload.ContinuationToken ?? null,
-    endOfResults: payload.EndOfResults ?? true,
-    totalRecords: payload.TotalRecords ?? 0,
-    recordsRemaining: payload.RecordsRemaining ?? 0,
-    objects: (payload.Objects ?? []).map(map),
-  };
-}
-
-function toWireQuery(query: EnumerationQuery = {}): Record<string, unknown> {
-  const body: Record<string, unknown> = {
-    MaxResults: query.maxResults ?? 100,
-    Skip: query.skip ?? 0,
-    Ordering: query.ordering ?? 'CreatedDescending',
-    CaseInsensitive: query.caseInsensitive ?? false,
-  };
-  if (query.continuationToken != null) body.ContinuationToken = query.continuationToken;
-  if (query.prefix != null) body.Prefix = query.prefix;
-  if (query.suffix != null) body.Suffix = query.suffix;
-  if (query.createdAfterUtc) body.CreatedAfterUtc = query.createdAfterUtc.toISOString();
-  if (query.createdBeforeUtc) body.CreatedBeforeUtc = query.createdBeforeUtc.toISOString();
-  if (query.labels?.length) body.Labels = query.labels;
-  if (query.tags && Object.keys(query.tags).length > 0) body.Tags = query.tags;
-  if (query.containers?.length) body.Containers = query.containers;
-  return body;
-}
+/** Write options for a structured value (the content type is always the envelope type). */
+export type WriteValueOptions = Omit<WriteObjectOptions, 'contentType'>;
 
 function encodeTags(tags: Record<string, string>): string {
   return Object.entries(tags)
@@ -156,13 +88,50 @@ function toBase64(text: string): string {
   return Buffer.from(text, 'utf-8').toString('base64');
 }
 
+function writeHeaders(contentType: string, options: WriteValueOptions): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': contentType };
+  if (options.labels?.length) headers['x-pepperx-labels'] = options.labels.join(',');
+  if (options.tags && Object.keys(options.tags).length > 0) {
+    headers['x-pepperx-tags'] = encodeTags(options.tags);
+  }
+  if (options.metadataObject !== undefined) {
+    headers['x-pepperx-object'] = toBase64(JSON.stringify(options.metadataObject));
+  }
+  if (options.ttlSeconds != null) headers['x-pepperx-ttl-seconds'] = String(options.ttlSeconds);
+  if (options.expiresUtc != null) headers['x-pepperx-expires-utc'] = toWireTime(options.expiresUtc);
+  if (options.noExpiry) headers['x-pepperx-no-expiry'] = 'true';
+  return headers;
+}
+
+/** Whether a value is a typed envelope rather than plain envelope JSON. */
+export function isEnvelope(value: unknown): value is ValueEnvelope {
+  return value !== null && typeof value === 'object' && typeof (value as ValueEnvelope).toWire === 'function';
+}
+
+/** Wire form of a backup request. */
+export function backupCreateToWire(request: BackupCreateRequest): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (request.name != null) body.Name = request.name;
+  if (request.container != null) body.Container = request.container;
+  if (request.retentionDays != null) body.RetentionDays = request.retentionDays;
+  return body;
+}
+
+/** Wire form of a restore request. */
+export function backupRestoreToWire(request: BackupRestoreRequest): Record<string, unknown> {
+  const body: Record<string, unknown> = { ClearTarget: request.clearTarget ?? false };
+  if (request.targetContainer != null) body.TargetContainer = request.targetContainer;
+  if (request.sourceContainer != null) body.SourceContainer = request.sourceContainer;
+  return body;
+}
+
 /**
  * Typed client for the PepperX native REST API.
  *
- * Every method returns a typed object. Failures raise {@link PepperXError}; reads of missing
- * resources resolve to `null` instead.
+ * Every method returns a typed object. Failures raise {@link PepperXError} (or one of its
+ * subclasses); reads of missing resources resolve to `null` instead.
  */
-export class PepperXClient {
+export class PepperXClient extends PepperXDataTypeClient {
   /** Base URL of the target node. */
   readonly baseUrl: string;
 
@@ -174,6 +143,7 @@ export class PepperXClient {
    * @param options Optional timeout and fetch overrides.
    */
   constructor(baseUrl = 'http://localhost:8000', options: PepperXClientOptions = {}) {
+    super();
     if (!baseUrl) throw new Error('baseUrl is required.');
     this.baseUrl = baseUrl.replace(/\/+$/, '');
     this.timeoutMs = options.timeoutMs ?? 100000;
@@ -192,6 +162,24 @@ export class PepperXClient {
     } catch {
       return false;
     }
+  }
+
+  /** Read health details, including the server mode. */
+  async healthInfo(): Promise<HealthInfo> {
+    const response = await this.send('GET', '/v1.0/api/health');
+    await this.throwIfError(response);
+    const data = await response.json();
+    return {
+      status: data.Status ?? '',
+      product: data.Product ?? '',
+      version: data.Version ?? '',
+      mode: (data.Mode ?? 'Durable') as ServerMode,
+    };
+  }
+
+  /** The server mode, `Durable` or `Memory`. */
+  async mode(): Promise<ServerMode> {
+    return (await this.healthInfo()).mode;
   }
 
   // ----------------------------------------------------------------- containers
@@ -286,26 +274,16 @@ export class PepperXClient {
     let path = this.objectPath(container, key);
     if (options.noOverwrite) path += '&nooverwrite=true';
 
-    const headers: Record<string, string> = {
-      'Content-Type': options.contentType ?? 'application/octet-stream',
-    };
-    if (options.labels?.length) headers['x-pepperx-labels'] = options.labels.join(',');
-    if (options.tags && Object.keys(options.tags).length > 0) {
-      headers['x-pepperx-tags'] = encodeTags(options.tags);
-    }
-    if (options.metadataObject !== undefined) {
-      headers['x-pepperx-object'] = toBase64(JSON.stringify(options.metadataObject));
-    }
-    if (options.ttlSeconds != null) headers['x-pepperx-ttl-seconds'] = String(options.ttlSeconds);
-    if (options.expiresUtc != null) headers['x-pepperx-expires-utc'] = toWireTime(options.expiresUtc);
-    if (options.noExpiry) headers['x-pepperx-no-expiry'] = 'true';
-
+    const headers = writeHeaders(options.contentType ?? 'application/octet-stream', options);
     const response = await this.send('PUT', path, { body: payload as BodyInit, headers });
     await this.throwIfError(response);
     return toWriteResult(await response.json());
   }
 
-  /** Read an object into memory, or resolve null when it does not exist. */
+  /**
+   * Read an object into memory, or resolve null when it does not exist. A structured value reads as
+   * its JSON envelope bytes; use {@link readValue} to get it typed.
+   */
   async readObject(container: string, key: string): Promise<ObjectReadResult | null> {
     const response = await this.send('GET', this.objectPath(container, key));
     if (response.status === 404) return null;
@@ -318,6 +296,9 @@ export class PepperXClient {
       sha256: response.headers.get('x-pepperx-sha256'),
       hasMetadataObject: response.headers.get('x-pepperx-object-available') === 'true',
       expiresUtc: toOptionalDate(response.headers.get('x-pepperx-expires-utc')),
+      valueType: (response.headers.get('x-pepperx-value-type') ?? 'String') as ValueType,
+      version: Number(response.headers.get('x-pepperx-version') ?? 0),
+      memberCount: Number(response.headers.get('x-pepperx-member-count') ?? 0),
     };
   }
 
@@ -414,35 +395,137 @@ export class PepperXClient {
     return toPage(await response.json(), toObjectMetadata);
   }
 
+  // ---------------------------------------------------------------- data types
+
+  /**
+   * Read a key. A structured value returns its typed envelope, paged by `offset` and `count`; a
+   * string returns its bytes in `data`. Resolves null when the key does not exist.
+   */
+  async readValue(container: string, key: string, paging: ValuePaging = {}): Promise<ValueReadResult | null> {
+    let path = this.objectPath(container, key);
+    if (paging.offset != null) path += `&offset=${paging.offset}`;
+    if (paging.count != null) path += `&count=${paging.count}`;
+    const response = await this.send('GET', path);
+    if (response.status === 404) return null;
+    await this.throwIfError(response);
+
+    const valueType = (response.headers.get('x-pepperx-value-type') ?? 'String') as ValueType;
+    const contentType = response.headers.get('content-type') ?? '';
+    const base = {
+      key,
+      valueType,
+      version: Number(response.headers.get('x-pepperx-version') ?? 0),
+      memberCount: Number(response.headers.get('x-pepperx-member-count') ?? 0),
+      expiresUtc: toOptionalDate(response.headers.get('x-pepperx-expires-utc')),
+      extentId: response.headers.get('x-pepperx-extent-id'),
+    };
+    if (valueType === 'String' || !contentType.startsWith(VALUE_ENVELOPE_CONTENT_TYPE)) {
+      return { ...base, truncated: false, value: null, data: new Uint8Array(await response.arrayBuffer()) };
+    }
+    const value = parseValueEnvelope(await response.json());
+    return { ...base, truncated: value.truncated, value, data: null };
+  }
+
+  /**
+   * Create or replace a structured value from an envelope; a value of any type at the key is
+   * replaced. An envelope with no members deletes the key, and the result has `deleted` true.
+   * @throws {InvalidValueEnvelopeError} When the server rejects the envelope.
+   */
+  async writeValue(
+    container: string,
+    key: string,
+    value: ValueEnvelope | Record<string, unknown>,
+    options: WriteValueOptions = {},
+  ): Promise<ObjectWriteResult> {
+    let path = this.objectPath(container, key);
+    if (options.noOverwrite) path += '&nooverwrite=true';
+    const body = JSON.stringify(isEnvelope(value) ? value.toWire() : value);
+    const response = await this.send('PUT', path, { body, headers: writeHeaders(VALUE_ENVELOPE_CONTENT_TYPE, options) });
+    await this.throwIfError(response);
+    return toWriteResult(await response.json());
+  }
+
+  /** Run one command (`POST /command`). The container is created when it does not exist. */
+  async executeCommandRequest(container: string, request: CommandRequest): Promise<CommandReply> {
+    let path = `/v1.0/containers/${encodeURIComponent(container)}/command`;
+    if (request.key != null) path += `?key=${encodeURIComponent(request.key)}`;
+    const body = commandToWire(request);
+    delete body.Key;
+    const response = await this.send('POST', path, { json: body });
+    await this.throwIfError(response);
+    return CommandReply.fromWire(await response.json());
+  }
+
+  /** Run commands atomically (`POST /transaction`). */
+  async executeTransaction(container: string, request: TransactionRequest): Promise<TransactionResult> {
+    const response = await this.send('POST', `/v1.0/containers/${encodeURIComponent(container)}/transaction`, {
+      json: transactionToWire(request),
+    });
+    await this.throwIfError(response);
+    return transactionFromWire(await response.json());
+  }
+
+  // ------------------------------------------------------------------- backups
+
+  /**
+   * Take a backup of one container, or of the whole node when `container` is omitted. With
+   * `async`, resolves at once with the record in state `Creating`.
+   * @throws {NotSupportedInModeError} In Memory mode.
+   */
+  async createBackup(request: BackupCreateRequest = {}, async = false): Promise<Backup> {
+    const response = await this.send('POST', '/v1.0/backups' + (async ? '?async=true' : ''), {
+      json: backupCreateToWire(request),
+    });
+    await this.throwIfError(response);
+    return toBackup(await response.json());
+  }
+
+  /** List backups, newest first. */
+  async listBackups(
+    maxResults = 100,
+    continuationToken?: string | null,
+    container?: string,
+  ): Promise<EnumerationResult<Backup>> {
+    const query = [`maxResults=${maxResults}`];
+    if (continuationToken) query.push(`continuationToken=${encodeURIComponent(continuationToken)}`);
+    if (container) query.push(`container=${encodeURIComponent(container)}`);
+    const response = await this.send('GET', '/v1.0/backups?' + query.join('&'));
+    await this.throwIfError(response);
+    return toPage(await response.json(), toBackup);
+  }
+
+  /** Read a backup, or resolve null when it does not exist. */
+  async readBackup(id: string): Promise<Backup | null> {
+    const response = await this.send('GET', `/v1.0/backups/${encodeURIComponent(id)}`);
+    if (response.status === 404) return null;
+    await this.throwIfError(response);
+    return toBackup(await response.json());
+  }
+
+  /** Delete a backup. Resolves false when it did not exist. */
+  async deleteBackup(id: string): Promise<boolean> {
+    const response = await this.send('DELETE', `/v1.0/backups/${encodeURIComponent(id)}`);
+    if (response.status === 404) return false;
+    await this.throwIfError(response);
+    return true;
+  }
+
+  /** Restore a backup into its original containers, or into `targetContainer`. */
+  async restoreBackup(id: string, request: BackupRestoreRequest = {}): Promise<BackupRestoreResult> {
+    const response = await this.send('POST', `/v1.0/backups/${encodeURIComponent(id)}/restore`, {
+      json: backupRestoreToWire(request),
+    });
+    await this.throwIfError(response);
+    return toRestoreResult(await response.json());
+  }
+
   // ---------------------------------------------------------------------- admin
 
-  /** Read aggregate statistics. */
+  /** Read aggregate statistics, including the server mode and, in Memory mode, memory use. */
   async statistics(): Promise<Statistics> {
     const response = await this.send('GET', '/v1.0/admin/stats');
     await this.throwIfError(response);
-    const data = await response.json();
-    return {
-      containerCount: data.ContainerCount ?? 0,
-      objectCount: data.ObjectCount ?? 0,
-      totalBytes: data.TotalBytes ?? 0,
-      containers: (data.Containers ?? []).map((c: Record<string, any>) => ({
-        id: c.Id ?? '',
-        name: c.Name ?? '',
-        objectCount: c.ObjectCount ?? 0,
-        totalBytes: c.TotalBytes ?? 0,
-      })),
-      storageTotalBytes: data.StorageTotalBytes ?? 0,
-      storageFreeBytes: data.StorageFreeBytes ?? 0,
-      databaseSizeBytes: data.DatabaseSizeBytes ?? 0,
-      nodes: (data.Nodes ?? []).map(
-        (n: Record<string, any>): Node => ({
-          id: n.Id ?? '',
-          hostname: n.Hostname ?? null,
-          heartbeatAgeSeconds: n.HeartbeatAgeSeconds ?? 0,
-          isAlive: n.IsAlive ?? true,
-        }),
-      ),
-    };
+    return toStatistics(await response.json());
   }
 
   /** List cluster nodes. */
@@ -450,14 +533,45 @@ export class PepperXClient {
     const response = await this.send('GET', '/v1.0/admin/nodes');
     await this.throwIfError(response);
     const data = await response.json();
-    return (data ?? []).map(
-      (n: Record<string, any>): Node => ({
-        id: n.Id ?? '',
-        hostname: n.Hostname ?? null,
-        heartbeatAgeSeconds: n.HeartbeatAgeSeconds ?? 0,
-        isAlive: n.IsAlive ?? true,
-      }),
-    );
+    return (data ?? []).map((n: Record<string, any>): Node => toNode(n));
+  }
+
+  /**
+   * Read the Memory-mode memory section.
+   *
+   * Pending M13-03: `GET /v1.0/admin/memory`, shape from V020_PLAN.md; verify at merge.
+   * @throws {NotSupportedInModeError} On a Durable node.
+   */
+  async memoryStatistics(): Promise<MemoryStatistics> {
+    const response = await this.send('GET', '/v1.0/admin/memory');
+    await this.throwIfError(response);
+    return toMemoryStatistics(await response.json());
+  }
+
+  /**
+   * Read the largest keys on a Memory-mode node.
+   *
+   * Pending M13-03: `GET /v1.0/admin/memory/top-keys`, shape from V020_PLAN.md; verify at merge.
+   * @throws {NotSupportedInModeError} On a Durable node.
+   */
+  async topKeys(count?: number, container?: string): Promise<TopKeysResponse> {
+    const query: string[] = [];
+    if (count != null) query.push(`count=${count}`);
+    if (container) query.push(`container=${encodeURIComponent(container)}`);
+    const path = '/v1.0/admin/memory/top-keys' + (query.length > 0 ? '?' + query.join('&') : '');
+    const response = await this.send('GET', path);
+    await this.throwIfError(response);
+    return toTopKeys(await response.json());
+  }
+
+  /**
+   * Ask the node to exit so its restart policy brings it back up. A Memory-mode node loses every
+   * key, so it requires `confirmDataLoss`.
+   * @throws {DataLossConfirmationRequiredError} In Memory mode without `confirmDataLoss`.
+   */
+  async restart(confirmDataLoss = false): Promise<void> {
+    const response = await this.send('POST', '/v1.0/admin/restart' + (confirmDataLoss ? '?confirmDataLoss=true' : ''));
+    await this.throwIfError(response);
   }
 
   // -------------------------------------------------------------------- private
@@ -502,19 +616,19 @@ export class PepperXClient {
     if (response.ok) return;
 
     const body = await response.text().catch(() => '');
-    let errorType: ApiError = 'InternalError';
+    let errorType = 'InternalError';
     let message = `Request failed with status ${response.status}.`;
 
     if (body) {
       try {
         const parsed = JSON.parse(body);
-        if (parsed?.Error) errorType = parsed.Error as ApiError;
+        if (parsed?.Error) errorType = String(parsed.Error);
         if (parsed?.Message) message = parsed.Message;
       } catch {
         // Not a typed error payload; keep the status-derived message.
       }
     }
 
-    throw new PepperXError(errorType, response.status, message, body || null);
+    throw createPepperXError(errorType, response.status, message, body || null);
   }
 }

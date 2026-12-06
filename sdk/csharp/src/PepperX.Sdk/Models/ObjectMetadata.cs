@@ -70,6 +70,31 @@ namespace PepperX.Sdk.Models
         /// <summary>UTC expiry, or null when the object never expires.</summary>
         public DateTime? ExpiresUtc { get; set; } = null;
 
+        /// <summary>Lowercase hex MD5 of the payload, when the server reports it.</summary>
+        public string? Md5 { get; set; } = null;
+
+        /// <summary>Entity tag, when the server reports it.</summary>
+        public string? Etag { get; set; } = null;
+
+        /// <summary>Type of the value the key holds.</summary>
+        public ValueTypeEnum ValueType { get; set; } = ValueTypeEnum.String;
+
+        /// <summary>
+        /// Version of the value. It changes on every write or command that changes the value; pass it as a
+        /// transaction <see cref="TransactionWatch.Version"/> to run commands only if the value is unchanged.
+        /// </summary>
+        public long Version { get; set; } = 0;
+
+        /// <summary>Member count of a structured value (fields, elements, members, or entries); zero for strings.</summary>
+        public long MemberCount { get; set; } = 0;
+
+        /// <summary>Total bytes of a structured value's members; for strings, the payload size.</summary>
+        public long MemberBytes { get; set; } = 0;
+
+        /// <summary>Encoding hint: <c>geo</c> for a geospatial sorted set, <c>hyperloglog</c> for a HyperLogLog string,
+        /// otherwise null.</summary>
+        public string? EncodingHint { get; set; } = null;
+
         /// <summary>UTC creation timestamp.</summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
 

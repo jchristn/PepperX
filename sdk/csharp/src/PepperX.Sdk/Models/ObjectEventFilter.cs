@@ -19,6 +19,10 @@ namespace PepperX.Sdk.Models
         /// <summary>Event types to receive, or null for every type.</summary>
         public List<ObjectEventTypeEnum>? EventTypes { get; set; } = null;
 
+        /// <summary>Value types to receive events for, or null for every type. Requires a server with the
+        /// <c>ValueTypes</c> subscription filter (V020_PLAN.md M14-02); older servers ignore it.</summary>
+        public List<ValueTypeEnum>? ValueTypes { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

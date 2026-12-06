@@ -1330,13 +1330,13 @@ command interface, so an application can use hashes or streams without a Redis c
   `VectorSimilarAsync`, `SearchAsync`, `AggregateAsync`, and so on, each a thin call to the command
   endpoint); index listing and details; memory stats and top keys; restart with confirmation. Same surface over
   WebSockets.
-- [ ] **M17-03** Errors: `InsufficientStorage`, `NotSupportedInMode`, `DataLossConfirmationRequired`,
+- [x] **M17-03** Errors: `InsufficientStorage`, `NotSupportedInMode`, `DataLossConfirmationRequired`,
   `InvalidValueEnvelope` (with JSON path), `CommandError` (with the Redis message),
   `CommandNotAllowed`.
-- [ ] **M17-04** Console apps and examples: a data-types walkthrough (leaderboard, session hash, job
+- [x] **M17-04** Console apps and examples: a data-types walkthrough (leaderboard, session hash, job
   queue with a stream and consumer group, atomic transfer with a transaction) that runs in either
   mode.
-- [ ] **M17-05** SDK READMEs and `sdk/README.md`.
+- [x] **M17-05** SDK READMEs and `sdk/README.md`.
 
 **Tests:** T-SDK-CS-01 to 60, T-SDK-PY-01 to 60, T-SDK-JS-01 to 60, against both modes. **Gate:** all
 SDK suites green; console apps run end to end.
@@ -2529,3 +2529,16 @@ deviation from this plan (new decisions go into §2 as well).
   `DataBase64`. Open: S3 UploadPartCopy returns 501 because the S3 library refuses it before PepperX's
   handler. M18-02A and M18-03 tick once M11E and M13-03 land. Merged regression on net10.0: 4239
   cases, 4150 passed, 0 failed, 89 skipped.
+- **2026-12-06: M17 SDKs (agent track, merged).** C#, Python, and JavaScript at 0.2.0: models for
+  every envelope type (C# names the JSON envelope `JsonDocumentValue` to avoid clashing with
+  `System.Text.Json.Nodes.JsonValue`), command and transaction with WATCH, typed reads with paging and a
+  page walker, typed writes, per-type wrappers, backups, health and mode, restart with confirmation, six
+  typed errors, unknown event types mapped to a fallback, data-types walkthroughs in all three, READMEs.
+  Search wrappers are `SearchIndexAsync`/`AggregateIndexAsync`. Tests against a Durable and a Memory
+  node: C# 38 passed and 3 skipped on each, Python 64 and 65 passed, JS 57 and 58 passed; skips are
+  the M13-03 memory routes, the WebSocket `Memory` operation, and search. Written from the plan and to
+  be checked when M13-03 lands: `GET /v1.0/admin/memory`, `/admin/memory/top-keys`, the WebSocket
+  `Memory` operation, `ValueTypes` on the event filter. M17-01 and M17-02 stay open for those and a
+  `SearchIndexInfo` model. Server findings passed to the M13 to M15 track: an unknown WebSocket
+  operation gets no reply; WebSocket `Health` lacks `Mode`. SDK-only merge; server regression
+  unchanged (4239 cases, 0 failed).
