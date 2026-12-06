@@ -308,6 +308,20 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
+        /// Refuse a key longer than <c>Storage.MaxKeyBytes</c> in codec bytes with
+        /// <see cref="RedisErrors.KeyTooLongDurable"/>. Called by every path that creates or renames a key (M24-05).
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <exception cref="CommandException">The key is too long.</exception>
+        internal void EnsureKeyLength(string key)
+        {
+            int max = Engine.MaxKeyBytes;
+            // A key of at most max / 3 chars cannot exceed max bytes (three bytes per char at most); skip the count.
+            if (key.Length * 3 <= max) return;
+            if (RedisKeyCodec.GetByteCount(key) > max) throw new CommandException(RedisErrors.KeyTooLongDurable(max));
+        }
+
+        /// <summary>
         /// The live row of a key, or null when the key is missing or expired.
         /// </summary>
         /// <param name="container">Container.</param>
@@ -489,6 +503,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>Row.</returns>
         internal async Task<Extent> CreateAsync(DataTypeContainer container, string key, ValueTypeEnum type, DateTime? expiresUtc, bool useDefaultTtl, List<string>? labels, Dictionary<string, string>? tags, CancellationToken token)
         {
+            EnsureKeyLength(key);
             Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
             List<Extent> prior = await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
             long priorVersion = -1;
@@ -889,6 +904,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <exception cref="CommandException">The value exceeds the string ceiling.</exception>
         internal async Task<Extent> WriteStringAsync(DataTypeContainer container, string key, byte[] value, DateTime? expiresUtc, Extent? carryFrom, string? encodingHint, string? command, CancellationToken token)
         {
+            EnsureKeyLength(key);
             Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
             if (value.LongLength > Engine.MaxStringBytes) throw new CommandException(RedisErrors.StringTooLong);
 
@@ -925,6 +941,7 @@ namespace PepperX.Core.Database.Postgresql
             }
             catch (ObjectTooLargeException)
             {
+                // The key was checked above with its own error; what is left is the value or its carried metadata.
                 throw new CommandException(RedisErrors.StringTooLong);
             }
             staged.Command = command;

@@ -481,6 +481,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             string fromCommand = move ? "move_from" : "rename_from";
             string toCommand = move ? "move_to" : "rename_to";
+            s.EnsureKeyLength(destinationKey);
             if (source.ValueType == ValueTypeEnum.String)
             {
                 byte[] payload = await s.ReadStringAsync(from, source, token).ConfigureAwait(false);

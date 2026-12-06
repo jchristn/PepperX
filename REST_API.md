@@ -1269,6 +1269,7 @@ database location, node identity, mode, request-history retention, and the 0.2.0
   "Protocols": [ { "Name": "REST", "Enabled": true, "Hostname": "*", "Port": 8000, "Scheme": "http" } ],
   "StorageDriver": "Memory",
   "DatabaseType": "Memory",
+  "MaxKeyBytes": 1024,
   "NodeId": "nod_...",
   "Mode": "Memory",
   "MemoryMaxMemoryBytes": 0,
@@ -1302,6 +1303,11 @@ database location, node identity, mode, request-history retention, and the 0.2.0
   "Warnings": []
 }
 ```
+
+`MaxKeyBytes` is `Storage.MaxKeyBytes` (default 1024, clamped to 1..2048), the longest key in bytes.
+Object writes check it in both modes; in Durable mode every command that creates or renames a key
+checks it too, and a longer key fails with `ERR key exceeds Storage.MaxKeyBytes (1024 bytes) in
+Durable mode`. It is set in the settings file and applies after a restart.
 
 The example omits the fields that predate 0.2.0. The database password and the S3 static keys are
 deliberately absent. This endpoint is unauthenticated like everything else, and serving credentials

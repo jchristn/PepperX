@@ -165,7 +165,11 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
-        /// Maximum object key length in bytes. Clamped to the range 1 to 4096. Default 1024.
+        /// Maximum key length in bytes (the key's bytes, as RESP carries them). Clamped to the range 1 to 2048, which
+        /// keeps a key inside PostgreSQL's B-tree tuple limit (about 2704 bytes with the container id). Default 1024.
+        /// Enforced on every object write (REST, S3, WebSockets, MCP) in both modes, and on every Durable command that
+        /// creates or renames a key; Memory-mode RESP and command-interface writes are bounded only by
+        /// <c>Resp.MaxValueBytes</c>, as in Redis.
         /// </summary>
         public int MaxKeyBytes
         {
@@ -175,7 +179,7 @@ namespace PepperX.Core.Settings
             }
             set
             {
-                _MaxKeyBytes = Math.Clamp(value, 1, 4096);
+                _MaxKeyBytes = Math.Clamp(value, 1, 2048);
             }
         }
 

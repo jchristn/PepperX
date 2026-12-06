@@ -96,6 +96,9 @@ namespace PepperX.Core.Database.Postgresql
         /// <summary>The string ceiling: the smaller of <c>Storage.MaxObjectBytes</c> and Redis's 512 MiB.</summary>
         internal long MaxStringBytes { get; }
 
+        /// <summary>The key ceiling in bytes, <c>Storage.MaxKeyBytes</c> (read live), for every key-creating and renaming path (M24-05).</summary>
+        internal int MaxKeyBytes => _Settings.Storage.MaxKeyBytes;
+
         /// <summary>
         /// Test hook: runs after a single command's body and bookkeeping, just before its transaction commits, with
         /// the command's connection (fault injection and connection-drop tests). Null in production.

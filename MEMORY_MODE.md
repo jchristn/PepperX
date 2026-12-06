@@ -589,9 +589,6 @@ What a Redis user is most likely to meet in Memory mode:
   the point at which eviction starts differs from Redis for the same data.
 - **`HINCRBYFLOAT` and `INCRBYFLOAT`** use 64-bit doubles where Redis uses long double, so results
   can differ in the last digits.
-- **Keys are text.** Keys are decoded as UTF-8. Invalid UTF-8 bytes are replaced with U+FFFD, so such
-  a key does not round-trip and two different invalid keys can name the same value. The empty key is
-  refused. Values and members are binary-safe.
 - **`stream-node-max-entries`** is read live, as in Redis, but changing it also re-lays existing
   streams for approximate trimming and `XINFO`, where Redis keeps the node boundaries it already has.
   `stream-node-max-bytes` is fixed at 4096. `CONFIG SET` accepts 0 to 1,000,000 (Redis accepts any

@@ -135,6 +135,17 @@ namespace PepperX.Core.DataTypes.Engine
         }
 
         /// <summary>
+        /// <c>ERR key exceeds Storage.MaxKeyBytes (&lt;n&gt; bytes) in Durable mode</c>: a Durable command that would
+        /// create or rename a key longer than <c>Storage.MaxKeyBytes</c> in codec bytes (M24-05).
+        /// </summary>
+        /// <param name="maxKeyBytes">The limit in bytes.</param>
+        /// <returns>Message.</returns>
+        public static string KeyTooLongDurable(int maxKeyBytes)
+        {
+            return "ERR key exceeds Storage.MaxKeyBytes (" + maxKeyBytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + " bytes) in Durable mode";
+        }
+
+        /// <summary>
         /// <c>ERR invalid expire time in '&lt;command&gt;' command</c>.
         /// </summary>
         /// <param name="command">Command name, any case.</param>

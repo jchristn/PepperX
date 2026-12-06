@@ -2062,7 +2062,7 @@ verify against a server built from B. About 9 agent-days in total, about 4 elaps
   `Queries/`, `Implementations/`, `Engine/`, and `Converters`; prefix ranges and byte-form `LIKE`
   escaping; the `SCAN`/`RANDOMKEY` hash expression; `ORDER BY` byte order. Durable NUL and binary keys
   work; Durable T-BIN cases un-skipped.
-- [ ] **M24-05** Key length (owner: confirmed): `Storage.MaxKeyBytes` clamped 1..2048,
+- [x] **M24-05** Key length (owner: confirmed): `Storage.MaxKeyBytes` clamped 1..2048,
   counted in codec bytes, enforced on every Durable key-creating and renaming path with the M24.3
   error; `StageAsync` no longer maps it to `StringTooLong`; settings docs and OpenAPI updated.
 - [ ] **M24-06** Persisted text formats: PXE1 header `KeyBase64` (writer and reader, rehydration),
