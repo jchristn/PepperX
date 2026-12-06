@@ -29,8 +29,6 @@ namespace Test.Shared.Suites.Probabilistic
 
         internal const string NotificationsLater = "Keyspace notifications: M12-03 (RespKeyspaceNotifier); the Modified events they map are covered above";
 
-        internal const string DumpRestoreLater = "DUMP and RESTORE: M11F-02";
-
         #endregion
 
         #region Internal-Methods
@@ -76,7 +74,45 @@ namespace Test.Shared.Suites.Probabilistic
         internal static void AddLater(List<TestCaseDescriptor> cases, string suite, SketchFamily f, ref int number)
         {
             cases.Add(Skip(suite, f, ref number, "Keyspace notifications for " + f.Display + " writes", NotificationsLater));
-            cases.Add(Skip(suite, f, ref number, "DUMP/RESTORE of a " + f.Display + " value", DumpRestoreLater));
+            cases.Add(Both(suite, f, ref number, "DUMP/RESTORE of a " + f.Display + " value: the copy answers as the original, and Redis restores the payload to the same answers", (s, ct) => DumpRestoreAsync(s, f, ct)));
+        }
+
+        /// <summary>
+        /// DUMP a sketch, RESTORE it under another key (and, when the reference Redis is reachable, into Redis under
+        /// a test prefix), and compare the reads.
+        /// </summary>
+        internal static async Task DumpRestoreAsync(SketchEngineScope s, SketchFamily f, CancellationToken token)
+        {
+            await BuildAsync(s, f, "d").ConfigureAwait(false);
+            string dump = await s.RunAsync("DUMP", "d").ConfigureAwait(false);
+            Check.True(dump.StartsWith("$", StringComparison.Ordinal), "DUMP of a " + f.Display + " on " + s.Target + ": " + dump.TrimEnd());
+            int nl = dump.IndexOf("\r\n", StringComparison.Ordinal);
+            int length = Int32.Parse(dump.Substring(1, nl - 1), CultureInfo.InvariantCulture);
+            byte[] payload = System.Text.Encoding.Latin1.GetBytes(dump.Substring(nl + 2, length));
+            byte[] restoreArgs0 = System.Text.Encoding.UTF8.GetBytes("RESTORE");
+            Check.Equal("+OK\r\n", await s.RunBytesAsync(new byte[][] { restoreArgs0, System.Text.Encoding.UTF8.GetBytes("d2"), System.Text.Encoding.UTF8.GetBytes("0"), payload }, token).ConfigureAwait(false), "RESTORE on " + s.Target);
+            string expected = await ReadsAsync(s, f, "d", false).ConfigureAwait(false);
+            Check.Equal(expected, await ReadsAsync(s, f, "d2", false).ConfigureAwait(false), "restored " + f.Display + " answers as the original on " + s.Target);
+            Check.Equal("+" + f.TypeName + "\r\n", await s.RunAsync("TYPE", "d2").ConfigureAwait(false), "TYPE of the copy");
+
+            if (!RedisReference.IsAvailable()) return;
+            string key = "teng:m11f:" + f.Code + ":" + Guid.NewGuid().ToString("N").Substring(0, 8);
+            using (RawResp redis = await RawResp.ConnectAsync(RedisReference.Endpoint, token).ConfigureAwait(false))
+            {
+                await redis.CommandAsync("HELLO", "3").ConfigureAwait(false);
+                await redis.CommandAsync("SELECT", "15").ConfigureAwait(false);
+                try
+                {
+                    Check.Equal("+OK\r\n", await redis.CommandAsync(new byte[][] { restoreArgs0, System.Text.Encoding.UTF8.GetBytes(key), System.Text.Encoding.UTF8.GetBytes("0"), payload }).ConfigureAwait(false), "Redis restores the " + s.Target + " payload");
+                    List<string> parts = new List<string>();
+                    foreach (string[] c in SketchFamily.At(f.Reads, key)) parts.Add(await redis.CommandAsync(c).ConfigureAwait(false));
+                    Check.Equal(expected, String.Join("|", parts), "Redis answers as " + s.Target + " for the restored " + f.Display);
+                }
+                finally
+                {
+                    await redis.CommandAsync("DEL", key).ConfigureAwait(false);
+                }
+            }
         }
 
         /// <summary>

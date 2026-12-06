@@ -1177,14 +1177,14 @@ nodes; 1,000,000-document index built and searched within the Appendix B targets
 
 ## Phase M11F: DUMP and RESTORE (D36)
 
-- [ ] **M11F-01** `RdbValueCodec` in Core: Redis's RDB value encoding for every type (strings with
+- [x] **M11F-01** `RdbValueCodec` in Core: Redis's RDB value encoding for every type (strings with
   integer and LZF forms, listpack and quicklist lists, intset and listpack sets, listpack and skiplist
   sorted sets, listpack and hashtable hashes with field expiry, stream listpacks with groups, and the
   module types JSON, Bloom, Cuckoo, CMS, Top-K, t-digest, time series, and vector sets in the module
   value format the pinned Redis writes), the RDB version trailer, and CRC64 (Jones).
-- [ ] **M11F-02** `DUMP` and `RESTORE` (`REPLACE`, `ABSTTL`, `IDLETIME`, `FREQ`) on the contract and
+- [x] **M11F-02** `DUMP` and `RESTORE` (`REPLACE`, `ABSTTL`, `IDLETIME`, `FREQ`) on the contract and
   both engines, with the payload-version and checksum errors Redis gives.
-- [ ] **M11F-03** Round trips in both directions against Redis 8.12.1: a value dumped from Redis
+- [x] **M11F-03** Round trips in both directions against Redis 8.12.1: a value dumped from Redis
   restores into PepperX and reads back identically, and the reverse, for every type and encoding.
 
 **Tests:** T-RDB-01 to T-RDB-60. **Gate:** byte-for-byte `DUMP` equality with Redis where Redis's
