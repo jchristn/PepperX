@@ -197,6 +197,10 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
 - S3 `GetBucketTagging` on a bucket without tags returned an empty `TagSet`; it now fails with
   `404 NoSuchTagSet`, as Amazon S3 does.
 - The S3 error for a copy onto itself without `REPLACE` now carries Amazon S3's message.
+- Durable `FT.AGGREGATE` over many matches read their documents on one connection: 1,000 documents of
+  a 1,000,000-document index took 15 ms on average (p99 46.5 ms for a `GROUPBY` on a non-sortable
+  tag). Document loads of more than 100 keys now run in up to 8 parallel chunks: 4.5 ms on average, p99
+  26.5 ms.
 - Typed Memory engine calls stored the caller's byte arrays and returned the stored ones, so code calling
   the engine in process (and REST, WebSockets, and MCP) could change a stored value by changing an array
   it passed in or got back. Every typed call now copies both ways, as envelopes already did; the RESP

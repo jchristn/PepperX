@@ -51,6 +51,10 @@ namespace PepperX.Core.Database.Postgresql
 
         #region Private-Members
 
+        // Most connections one document load uses at once, and the fewest keys worth a connection of their own.
+        private const int _LoadParallelism = 8;
+        private const int _LoadChunkKeys = 100;
+
         private readonly PostgresqlDataTypeEngine _Engine;
         private readonly ConcurrentDictionary<string, SearchContainerState> _States = new ConcurrentDictionary<string, SearchContainerState>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, long> _Versions = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
@@ -172,20 +176,52 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <inheritdoc/>
-        protected override async Task<Dictionary<string, SearchLoadedDocument>> LoadAsync(DataTypeContext context, IReadOnlyList<string> keys, CancellationToken token)
+        protected override Task<Dictionary<string, SearchLoadedDocument>> LoadAsync(DataTypeContext context, IReadOnlyList<string> keys, CancellationToken token)
         {
-            await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
-            {
-                return await LoadRowsAsync(conn, null, context.Container.Id, keys, token).ConfigureAwait(false);
-            }
+            return LoadChunkedAsync(context.Container.Id, keys, null, token);
         }
 
         /// <inheritdoc/>
-        protected override async Task<Dictionary<string, SearchLoadedDocument>> LoadAsync(DataTypeContext context, IReadOnlyList<string> keys, HashSet<string>? hashFields, CancellationToken token)
+        protected override Task<Dictionary<string, SearchLoadedDocument>> LoadAsync(DataTypeContext context, IReadOnlyList<string> keys, HashSet<string>? hashFields, CancellationToken token)
+        {
+            return LoadChunkedAsync(context.Container.Id, keys, hashFields, token);
+        }
+
+        /// <summary>
+        /// Load documents, splitting a large set of keys over up to <see cref="_LoadParallelism"/> connections. Each
+        /// document costs PostgreSQL a few random index and heap pages whichever way it is read (1,000 documents of
+        /// a 1,000,000-document index took about 12 ms warm in two statements on one connection, more when the pages
+        /// are not in shared buffers), so the chunks run at once to cut the latency of an aggregate or a large page.
+        /// </summary>
+        private async Task<Dictionary<string, SearchLoadedDocument>> LoadChunkedAsync(string containerId, IReadOnlyList<string> keys, HashSet<string>? hashFields, CancellationToken token)
+        {
+            int chunks = Math.Min(_LoadParallelism, (keys.Count + _LoadChunkKeys - 1) / _LoadChunkKeys);
+            if (chunks <= 1) return await LoadOnConnectionAsync(containerId, keys, hashFields, token).ConfigureAwait(false);
+
+            int per = (keys.Count + chunks - 1) / chunks;
+            List<Task<Dictionary<string, SearchLoadedDocument>>> tasks = new List<Task<Dictionary<string, SearchLoadedDocument>>>(chunks);
+            for (int start = 0; start < keys.Count; start += per)
+            {
+                int count = Math.Min(per, keys.Count - start);
+                List<string> slice = new List<string>(count);
+                for (int i = start; i < start + count; i++) slice.Add(keys[i]);
+                tasks.Add(LoadOnConnectionAsync(containerId, slice, hashFields, token));
+            }
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+
+            Dictionary<string, SearchLoadedDocument> docs = new Dictionary<string, SearchLoadedDocument>(keys.Count, StringComparer.Ordinal);
+            foreach (Task<Dictionary<string, SearchLoadedDocument>> task in tasks)
+            {
+                foreach (KeyValuePair<string, SearchLoadedDocument> pair in task.Result) docs[pair.Key] = pair.Value;
+            }
+            return docs;
+        }
+
+        private async Task<Dictionary<string, SearchLoadedDocument>> LoadOnConnectionAsync(string containerId, IReadOnlyList<string> keys, HashSet<string>? hashFields, CancellationToken token)
         {
             await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
-                return await LoadRowsAsync(conn, null, context.Container.Id, keys, token, hashFields).ConfigureAwait(false);
+                return await LoadRowsAsync(conn, null, containerId, keys, token, hashFields).ConfigureAwait(false);
             }
         }
 
