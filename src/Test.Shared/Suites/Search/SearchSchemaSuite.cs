@@ -29,7 +29,7 @@ namespace Test.Shared.Suites
         /// </summary>
         private static readonly string[][] _CreateErrors = new string[][]
         {
-            new string[] { "ERR wrong number of arguments for 'ft.create' command", "SCHEMA", "t" },
+            new string[] { "ERR wrong number of arguments for 'FT.CREATE' command", "SCHEMA", "t" },
             new string[] { "SEARCH_PARSE_ARGS Fields arguments are missing", "ON", "HASH", "SCHEMA" },
             new string[] { "SEARCH_ARG_UNRECOGNIZED Unknown argument `FOO`", "FOO", "SCHEMA", "t", "TEXT" },
             new string[] { "SEARCH_ARG_UNRECOGNIZED Unknown argument `t`", "NOOFFSETS", "t", "TEXT" },
@@ -288,7 +288,7 @@ namespace Test.Shared.Suites
             cases.Add(Fixed("SCH-013", "FT.ALTER: errors", () =>
             {
                 SearchIndexDefinition d = Create("FT.CREATE", "ix", "SCHEMA", "t", "TEXT");
-                ExpectAlterError(d, new string[] { "FT.ALTER", "ix", "SCHEMA", "ADD" }, "ERR wrong number of arguments for 'ft.alter' command");
+                ExpectAlterError(d, new string[] { "FT.ALTER", "ix", "SCHEMA", "ADD" }, "ERR wrong number of arguments for 'FT.ALTER' command");
                 ExpectAlterError(d, new string[] { "FT.ALTER", "ix", "FOO", "ADD", "x", "TEXT" }, "ALTER must be followed by SCHEMA");
                 ExpectAlterError(d, new string[] { "FT.ALTER", "ix", "SCHEMA", "DROP", "x", "TEXT" }, "Unknown action passed to ALTER SCHEMA");
                 ExpectAlterError(d, new string[] { "FT.ALTER", "ix", "SKIPINITIALSCAN", "SCHEMA", "ADD" }, "No fields provided");

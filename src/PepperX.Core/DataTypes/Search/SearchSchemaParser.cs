@@ -98,7 +98,7 @@ namespace PepperX.Core.DataTypes.Search
         public static SearchIndexDefinition ParseCreate(CommandArguments args)
         {
             if (args == null) throw new ArgumentNullException(nameof(args));
-            if (args.Count < 5) throw new CommandException(RedisErrors.WrongArgumentCount("FT.CREATE"));
+            if (args.Count < 5) throw new CommandException(SearchErrors.WrongArity("FT.CREATE"));
 
             SearchIndexDefinition def = new SearchIndexDefinition();
             def.Name = args.Text(1);
@@ -283,7 +283,7 @@ namespace PepperX.Core.DataTypes.Search
         {
             if (existing == null) throw new ArgumentNullException(nameof(existing));
             if (args == null) throw new ArgumentNullException(nameof(args));
-            if (args.Count < 5) throw new CommandException(RedisErrors.WrongArgumentCount("FT.ALTER"));
+            if (args.Count < 5) throw new CommandException(SearchErrors.WrongArity("FT.ALTER"));
 
             ArgCursor ac = new ArgCursor(args, 2, args.Count);
             ac.AdvanceIfMatch("SKIPINITIALSCAN");
