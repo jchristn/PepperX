@@ -329,6 +329,14 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 parameters.Add(new NpgsqlParameter("before", Converters.AsUtc(query.CreatedBeforeUtc.Value)));
             }
 
+            if (query.ValueTypes != null && query.ValueTypes.Count > 0)
+            {
+                short[] types = new short[query.ValueTypes.Count];
+                for (int i = 0; i < types.Length; i++) types[i] = (short)query.ValueTypes[i];
+                where.Append(" AND e.value_type = ANY(@vtypes)");
+                parameters.Add(new NpgsqlParameter("vtypes", types));
+            }
+
             AppendLabelFilter(where, parameters, query);
             AppendTagFilter(where, parameters, query);
 
