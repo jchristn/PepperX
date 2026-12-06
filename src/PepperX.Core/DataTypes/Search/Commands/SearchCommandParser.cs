@@ -136,7 +136,7 @@ namespace PepperX.Core.DataTypes.Search
             {
                 new DataTypeCommandSpec("FT.CURSOR|READ", -4, f, _Read, ParseCursorRead),
                 new DataTypeCommandSpec("FT.CURSOR|DEL", -4, f, _Read, ParseCursorDel),
-                new DataTypeCommandSpec("FT.CURSOR|GC", -4, f, _Read, ParseCursorGc)
+                new DataTypeCommandSpec("FT.CURSOR|GC", -2, f, _Read, ParseCursorGc)
             };
             List<DataTypeCommandSpec> configSubs = new List<DataTypeCommandSpec>
             {
@@ -372,6 +372,8 @@ namespace PepperX.Core.DataTypes.Search
 
         private static DataTypeCommand ParseCursorGc(CommandArguments args, DataTypeCommandSpec spec)
         {
+            // COMMAND INFO advertises -2, but the handler needs the index and a cursor id (Redis 8.12.1).
+            if (args.Count < 4) throw new CommandException(SearchErrors.WrongArity(spec.Name));
             SearchIndexNameRequest request = new SearchIndexNameRequest { IndexName = args.Text(2) };
             return Command<SearchIndexNameRequest, CountResult>(spec, request, (e, c, r, t) => e.SearchCursorGcAsync(c, r, t), SearchReplies.Count);
         }

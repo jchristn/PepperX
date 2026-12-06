@@ -74,6 +74,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
             SearchContainerState state = await StateAsync(context, token).ConfigureAwait(false);
             SearchIndexHandle handle = Require(state, request.IndexName);
             request.ThrowIfArgumentError();
+            if (request.DeleteDocuments) await PrepareAsync(context, state, handle, token).ConfigureAwait(false);
             List<string> keys = request.DeleteDocuments ? KeysInDocumentOrder(handle) : new List<string>();
             lock (state.Sync) state.RemoveLocked(handle.Name);
             handle.CancelBuild();

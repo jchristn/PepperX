@@ -49,7 +49,7 @@ namespace Test.Shared.Suites.Search
                 }
                 Dictionary<string, int> subs = new Dictionary<string, int>
                 {
-                    { "FT.CURSOR|READ", -4 }, { "FT.CURSOR|DEL", -4 }, { "FT.CURSOR|GC", -4 },
+                    { "FT.CURSOR|READ", -4 }, { "FT.CURSOR|DEL", -4 }, { "FT.CURSOR|GC", -2 },
                     { "FT.CONFIG|GET", -3 }, { "FT.CONFIG|SET", -3 }, { "FT.CONFIG|HELP", -3 }
                 };
                 int seen = 0;
