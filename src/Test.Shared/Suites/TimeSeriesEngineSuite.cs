@@ -114,7 +114,8 @@ namespace Test.Shared.Suites
                 Check.True((await Run(engine, c, "TS.INFO d2", ct)).Contains("sourceKey\r\n$-1\r\n", StringComparison.Ordinal), "it is not fed by the old source");
 
                 Check.Equal(":1\r\n", await Run(engine, c, "PEXPIRE cp 30", ct), "PEXPIRE");
-                await Task.Delay(120, ct).ConfigureAwait(false);
+                // Durable judges expiry on the PostgreSQL clock: wait until the key has expired.
+                Check.True(await TestWait.UntilAsync(async () => await Run(engine, c, "EXISTS cp", ct).ConfigureAwait(false) == ":0\r\n", ct).ConfigureAwait(false), "cp expired");
                 await ExpectKeysAsync(engine, c, "t=x", ct, "a2");
                 Check.Equal("+OK\r\n", await Run(engine, c, "FLUSHDB", ct), "FLUSHDB");
                 await ExpectKeysAsync(engine, c, "t=x", ct);

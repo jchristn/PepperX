@@ -79,9 +79,14 @@ namespace Test.Shared.Suites
                         Extent extent = DbTest.MakeExtent(c.Id, "k", 10);
                         await driver.Extents.CreateAsync(extent, ct);
                         await driver.ReadLeases.AcquireForActiveExtentAsync(c.Id, "k", "nodeA", 1, ct);
-                        await Task.Delay(1300, ct);
-                        await driver.ReadLeases.PurgeExpiredAsync(ct);
-                        Check.Equal(0L, await driver.ReadLeases.CountActiveForExtentAsync(extent.Id, ct), "expired lease purged");
+                        await Task.Delay(1100, ct);
+                        // Lease expiry is judged on the database clock: purge until the lease is gone.
+                        bool purged = await TestWait.UntilAsync(async () =>
+                        {
+                            await driver.ReadLeases.PurgeExpiredAsync(ct);
+                            return await driver.ReadLeases.CountActiveForExtentAsync(extent.Id, ct) == 0L;
+                        }, ct);
+                        Check.True(purged, "expired lease purged");
                     }),
 
                     DbTest.Case(target, "DatabaseLease", "PurgeForNode", "Leases for a dead node are purged", async (driver, ct) =>

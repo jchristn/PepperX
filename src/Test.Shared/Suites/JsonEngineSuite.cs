@@ -415,7 +415,8 @@ namespace Test.Shared.Suites
                 CommandReply ttl = await RunAsync(engine, context, token, "TTL", "m").ConfigureAwait(false);
                 Check.True(ttl.Kind == CommandReplyKindEnum.Integer && ttl.Integer > 990, "writes keep the expiry, root replacement included");
                 await ExpectAsync(engine, context, ":1\r\n", token, "PEXPIRE", "m", "1").ConfigureAwait(false);
-                await Task.Delay(50, token).ConfigureAwait(false);
+                // Durable judges expiry on the PostgreSQL clock: wait until the key has expired.
+                Check.True(await TestWait.UntilAsync(async () => (await RunAsync(engine, context, token, "EXISTS", "m").ConfigureAwait(false)).Integer == 0, token).ConfigureAwait(false), "m expired");
                 await ExpectAsync(engine, context, "$-1\r\n", token, "JSON.GET", "m").ConfigureAwait(false);
                 await ExpectAsync(engine, context, "+OK\r\n", token, "JSON.SET", "m", "$", "1").ConfigureAwait(false);
                 await ExpectAsync(engine, context, ":-1\r\n", token, "TTL", "m").ConfigureAwait(false);

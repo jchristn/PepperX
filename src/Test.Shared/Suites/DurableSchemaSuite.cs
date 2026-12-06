@@ -296,7 +296,8 @@ namespace Test.Shared.Suites
                         Check.Equal(v3 + 1, deleting!.Version, "delete bumps");
 
                         Extent again = await driver.Extents.CreateAsync(DbTest.MakeExtent(container.Id, "k2", 1), ct);
-                        await driver.Extents.UpdateExpiryAsync(container.Id, "k2", DateTime.UtcNow.AddMilliseconds(-1), ExpiryConditionEnum.Always, null, ct);
+                        // Well in the past, so the PostgreSQL clock sees it expired whatever its skew from the local clock.
+                        await driver.Extents.UpdateExpiryAsync(container.Id, "k2", DateTime.UtcNow.AddSeconds(-60), ExpiryConditionEnum.Always, null, ct);
                         long beforeClaim = (long)(await DurableTestHelper.ScalarAsync(driver, "SELECT version FROM extents WHERE id = @p0;", ct, again.Id))!;
                         Extent fresh = await driver.Extents.CreateAsync(DbTest.MakeExtent(container.Id, "k2", 1), ct);
                         Check.Equal(beforeClaim + 2, fresh.Version, "create over an expired row continues the version");

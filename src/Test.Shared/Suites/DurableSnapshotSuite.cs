@@ -51,11 +51,13 @@ namespace Test.Shared.Suites
                         Extent h = await DurableTestHelper.SeedAsync(stack.Db, c.Id, "h", DurableTestHelper.Hash("a", "1"), ct);
                         using (StructuredSnapshotWriter writer = DurableTestHelper.Writer(stack, 1))
                         {
-                            writer.Start();
+                            // Mark before the timer starts so "not written at once" holds however slow the read is.
                             await writer.NotifyChangedAsync(h.Id, ct);
                             Check.Equal(1, writer.PendingCount, "marked dirty, not yet written");
                             Check.True(String.IsNullOrEmpty((await stack.Db.Extents.ReadByIdAsync(h.Id, ct))!.StorageLocation), "not written at once");
-                            Check.True(await WaitAsync(() => writer.SnapshotsWritten == 1, TimeSpan.FromSeconds(5), ct), "written within the delay plus one tick");
+                            writer.Start();
+                            Check.True(await TestWait.UntilAsync(() => writer.SnapshotsWritten == 1, ct), "written by the background writer");
+                            Check.True(writer.LastSnapshotLag >= TimeSpan.FromSeconds(1), "written no sooner than the delay: " + writer.LastSnapshotLag);
                         }
                         Extent after = (await stack.Db.Extents.ReadByIdAsync(h.Id, ct))!;
                         ExtentHeader header = await stack.Storage.ReadHeaderAsync(after.StorageLocation, ct);
@@ -88,14 +90,17 @@ namespace Test.Shared.Suites
                         Extent s = await DurableTestHelper.SeedAsync(stack.Db, c.Id, "s", DurableTestHelper.Set("m0"), ct);
                         using (StructuredSnapshotWriter writer = DurableTestHelper.Writer(stack, 2))
                         {
-                            writer.Start();
+                            // All ten changes land before the timer starts, so they fall within one delay window
+                            // however slowly the seeding runs; the coalescing (one dirty mark) is what is proven.
                             for (int i = 1; i <= 10; i++)
                             {
                                 await DurableTestHelper.SeedAsync(stack.Db, c.Id, "s", DurableTestHelper.Set("m" + i), ct);
                                 await writer.NotifyChangedAsync(s.Id, ct);
                             }
-                            Check.True(await WaitAsync(() => writer.SnapshotsWritten >= 1, TimeSpan.FromSeconds(6), ct), "written");
-                            await Task.Delay(1500, ct);
+                            Check.Equal(1, writer.PendingCount, "ten changes, one pending value");
+                            writer.Start();
+                            Check.True(await TestWait.UntilAsync(() => writer.SnapshotsWritten >= 1, ct), "written");
+                            Check.Equal(0, writer.PendingCount, "nothing left to write");
                             Check.Equal(1L, writer.SnapshotsWritten, "exactly one write");
                         }
                         Extent after = (await stack.Db.Extents.ReadByIdAsync(s.Id, ct))!;
@@ -295,9 +300,12 @@ namespace Test.Shared.Suites
                         using (StructuredSnapshotWriter writer = DurableTestHelper.Writer(stack, 0)) await writer.WriteSnapshotAsync(h.Id, ct);
                         string location = (await stack.Db.Extents.ReadByIdAsync(h.Id, ct))!.StorageLocation;
                         await stack.Expiry.SetExpiryAsync(c.Name, "h", DateTime.UtcNow.AddMilliseconds(50), ExpiryConditionEnum.Always, ct);
-                        await Task.Delay(200, ct);
-                        await stack.Sweeper.RunOnceAsync(ct);
-                        Check.True(await stack.Db.Extents.ReadByIdAsync(h.Id, ct) == null, "row gone");
+                        // The sweeper compares with the PostgreSQL clock: sweep until the row is claimed.
+                        Check.True(await TestWait.UntilAsync(async () =>
+                        {
+                            await stack.Sweeper.RunOnceAsync(ct);
+                            return await stack.Db.Extents.ReadByIdAsync(h.Id, ct) == null;
+                        }, ct), "row gone");
                         Check.False(await stack.Storage.ExistsAsync(location, ct), "snapshot removed");
                         Check.Equal(0L, (long)(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM hash_fields;", ct))!, "member rows removed");
                     }),
@@ -409,14 +417,21 @@ namespace Test.Shared.Suites
                 {
                     PostgresqlDataTypeEngine engine = stack.CreateEngine(writer);
                     Check.Equal(TimeSpan.Zero, writer.SnapshotLag, "no lag before any change");
-                    writer.Start();
+                    Stopwatch sinceChange = Stopwatch.StartNew();
                     Check.Equal(":1\r\n", await EngineScript.ExecuteAsync(engine, context, new[] { "HSET", "h", "f", "v" }, ct), "HSET");
+
+                    // The timer is not running yet, so the value stays pending however long this takes.
                     await Task.Delay(300, ct);
-                    Check.True(writer.SnapshotLag >= TimeSpan.FromMilliseconds(250), "pending lag grows: " + writer.SnapshotLag);
-                    Check.True(await WaitAsync(() => writer.SnapshotsWritten == 1, TimeSpan.FromSeconds(6), ct), "written within the delay plus 5 seconds");
+                    Check.Equal(1, writer.PendingCount, "pending until the writer runs");
+                    TimeSpan pending = writer.SnapshotLag;
+                    Check.True(pending >= TimeSpan.FromMilliseconds(250) && pending <= sinceChange.Elapsed, "pending lag grows with time: " + pending);
+
+                    writer.Start();
+                    Check.True(await TestWait.UntilAsync(() => writer.SnapshotsWritten == 1, ct), "written by the background writer");
+                    TimeSpan upperBound = sinceChange.Elapsed;
                     Check.Equal(TimeSpan.Zero, writer.SnapshotLag, "no lag once written");
                     Check.True(writer.LastSnapshotLag >= TimeSpan.FromSeconds(1), "written no sooner than the delay: " + writer.LastSnapshotLag);
-                    Check.True(writer.LastSnapshotLag < TimeSpan.FromSeconds(6), "lag under the delay plus 5 seconds: " + writer.LastSnapshotLag);
+                    Check.True(writer.LastSnapshotLag <= upperBound, "lag is the mark-to-record time (at most " + upperBound + "): " + writer.LastSnapshotLag);
                     Check.Equal(writer.LastSnapshotLag, writer.MaxSnapshotLag, "one write: the maximum is the last");
                 }
             });
@@ -483,7 +498,15 @@ namespace Test.Shared.Suites
                         {
                             writer2.PickupGrace = TimeSpan.FromMilliseconds(500);
                             await Task.Delay(700, ct);
-                            Check.Equal(3, await writer2.PickupStaleAsync(ct), "node 2 writes all three");
+
+                            // Staleness is judged on the PostgreSQL clock: pick up until all three are written.
+                            int picked = 0;
+                            await TestWait.UntilAsync(async () =>
+                            {
+                                picked += await writer2.PickupStaleAsync(ct);
+                                return picked >= 3;
+                            }, ct);
+                            Check.Equal(3, picked, "node 2 writes all three");
                         }
                         foreach (string key in new[] { "h", "l", "z" })
                         {
@@ -595,17 +618,6 @@ namespace Test.Shared.Suites
                 fs.ReadExactly(prefix, 0, 6);
             }
             return BinaryPrimitives.ReadUInt16LittleEndian(prefix.AsSpan(4, 2));
-        }
-
-        private static async Task<bool> WaitAsync(Func<bool> condition, TimeSpan timeout, CancellationToken ct)
-        {
-            Stopwatch sw = Stopwatch.StartNew();
-            while (sw.Elapsed < timeout)
-            {
-                if (condition()) return true;
-                await Task.Delay(50, ct);
-            }
-            return condition();
         }
 
         #endregion

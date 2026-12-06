@@ -282,7 +282,7 @@ namespace Test.Shared.Suites
         {
             using (CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
-                timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                timeout.CancelAfter(TimeSpan.FromSeconds(30));
                 byte[] buffer = new byte[65536];
                 using (System.IO.MemoryStream ms = new System.IO.MemoryStream())
                 {

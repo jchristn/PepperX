@@ -41,8 +41,8 @@ namespace Test.Shared.Suites
                         using (PostgresqlDataTypeEngine engine = stack.CreateEngine())
                         {
                             await ExpectAsync(engine, context, ":3\r\n", ct, "HSET", "h", "a", "1", "b", "2", "c", "3");
-                            await ExpectAsync(engine, context, "*2\r\n:1\r\n:1\r\n", ct, "HPEXPIREAT", "h", SoonMs(300), "FIELDS", "2", "a", "b");
-                            await Task.Delay(600, ct);
+                            await ExpireSoonAsync(engine, context, "*2\r\n:1\r\n:1\r\n", ct, "h", "a", "b");
+                            await WaitExpiredAsync(engine, context, "h", "a", ct);
                             await ExpectAsync(engine, context, "_\r\n", ct, "HGET", "h", "a");
                             await ExpectAsync(engine, context, ":0\r\n", ct, "HEXISTS", "h", "b");
                             await ExpectAsync(engine, context, "%1\r\n$1\r\nc\r\n$1\r\n3\r\n", ct, "HGETALL", "h");
@@ -66,9 +66,9 @@ namespace Test.Shared.Suites
                         using (ObjectEventSubscription sub = stack.Events.Subscribe(new ObjectEventFilter { Containers = new List<string> { context.Container.Name } }))
                         {
                             await ExpectAsync(engine, context, ":3\r\n", ct, "HSET", "h", "a", "1", "b", "22", "c", "3");
-                            await ExpectAsync(engine, context, "*2\r\n:1\r\n:1\r\n", ct, "HPEXPIREAT", "h", SoonMs(300), "FIELDS", "2", "a", "b");
+                            await ExpireSoonAsync(engine, context, "*2\r\n:1\r\n:1\r\n", ct, "h", "a", "b");
                             Extent before = (await stack.Db.Extents.ReadActiveAsync(context.Container.Id, "h", ct))!;
-                            await Task.Delay(600, ct);
+                            await WaitExpiredAsync(engine, context, "h", "b", ct);
 
                             long removed = await stack.Sweeper.SweepHashFieldsAsync(ct);
                             Check.True(removed >= 2, "at least the two expired fields were removed");
@@ -95,8 +95,8 @@ namespace Test.Shared.Suites
                         using (ObjectEventSubscription sub = stack.Events.Subscribe(new ObjectEventFilter { Containers = new List<string> { context.Container.Name } }))
                         {
                             await ExpectAsync(engine, context, ":1\r\n", ct, "HSET", "gone", "a", "1");
-                            await ExpectAsync(engine, context, "*1\r\n:1\r\n", ct, "HPEXPIREAT", "gone", SoonMs(300), "FIELDS", "1", "a");
-                            await Task.Delay(600, ct);
+                            await ExpireSoonAsync(engine, context, "*1\r\n:1\r\n", ct, "gone", "a");
+                            await WaitExpiredAsync(engine, context, "gone", "a", ct);
                             await stack.Sweeper.SweepHashFieldsAsync(ct);
 
                             Check.True(await stack.Db.Extents.ReadActiveAsync(context.Container.Id, "gone", ct) == null, "the key is gone");
@@ -113,8 +113,8 @@ namespace Test.Shared.Suites
                         using (PostgresqlDataTypeEngine engine = stack.CreateEngine())
                         {
                             await ExpectAsync(engine, context, ":2\r\n", ct, "HSET", "busy", "a", "1", "b", "2");
-                            await ExpectAsync(engine, context, "*1\r\n:1\r\n", ct, "HPEXPIREAT", "busy", SoonMs(300), "FIELDS", "1", "a");
-                            await Task.Delay(600, ct);
+                            await ExpireSoonAsync(engine, context, "*1\r\n:1\r\n", ct, "busy", "a");
+                            await WaitExpiredAsync(engine, context, "busy", "a", ct);
 
                             await using (NpgsqlConnection conn = await pg.DataSource.OpenConnectionAsync(ct))
                             await using (NpgsqlTransaction tx = await conn.BeginTransactionAsync(ct))
@@ -187,9 +187,34 @@ namespace Test.Shared.Suites
             return null;
         }
 
-        private static string SoonMs(long ms)
+        /// <summary>
+        /// HPEXPIREAT the fields 300 ms ahead. The command runs with its time frozen at the moment the target was
+        /// computed, so a slow call cannot turn the target into a past time (which Redis answers with 2, deleted).
+        /// </summary>
+        private static async Task ExpireSoonAsync(PostgresqlDataTypeEngine engine, DataTypeContext context, string expected, CancellationToken token, string key, params string[] fields)
         {
-            return (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + ms).ToString(CultureInfo.InvariantCulture);
+            DateTime now = DateTime.UtcNow;
+            string at = (new DateTimeOffset(now).ToUnixTimeMilliseconds() + 300).ToString(CultureInfo.InvariantCulture);
+            List<string> args = new List<string> { "HPEXPIREAT", key, at, "FIELDS", fields.Length.ToString(CultureInfo.InvariantCulture) };
+            args.AddRange(fields);
+            context.NowUtc = now;
+            try
+            {
+                await ExpectAsync(engine, context, expected, token, args.ToArray()).ConfigureAwait(false);
+            }
+            finally
+            {
+                context.NowUtc = null;
+            }
+        }
+
+        /// <summary>
+        /// Wait until a field has expired on the engine's clock (PostgreSQL's), which the sweeper also uses.
+        /// </summary>
+        private static async Task WaitExpiredAsync(PostgresqlDataTypeEngine engine, DataTypeContext context, string key, string field, CancellationToken token)
+        {
+            bool expired = await TestWait.UntilAsync(async () => await EngineScript.ExecuteAsync(engine, context, new[] { "HEXISTS", key, field }, token).ConfigureAwait(false) == ":0\r\n", token).ConfigureAwait(false);
+            Check.True(expired, key + " field " + field + " expired");
         }
 
         private static async Task ExpectAsync(PostgresqlDataTypeEngine engine, DataTypeContext context, string expected, CancellationToken token, params string[] args)

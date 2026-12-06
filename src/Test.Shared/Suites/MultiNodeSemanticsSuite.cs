@@ -43,6 +43,15 @@ namespace Test.Shared.Suites
                         Check.NotNull(reader, "node1 reader open");
 
                         Task<bool> deleteTask = Task.Run(() => node2.Deletes.DeleteAsync(container, "k", ct), ct);
+
+                        // Wait until node 2's delete has placed its tombstone (the task may start late under load).
+                        Check.True(await TestWait.UntilAsync(async () =>
+                        {
+                            ObjectReadHandle? probe = await node1.Reads.ReadAsync(container, "k", null, null, ct);
+                            if (probe == null) return true;
+                            await probe.DisposeAsync();
+                            return false;
+                        }, ct), "new read on node1 blocked by tombstone");
                         await Task.Delay(300, ct);
 
                         Check.False(deleteTask.IsCompleted, "node2 delete blocked by node1 read");
