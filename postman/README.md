@@ -28,6 +28,9 @@ behavior worth knowing: why object keys are a query parameter, why deletes wait,
 | `serverMode` | *(set by Server info)* | `Durable` or `Memory`. Set it yourself to force the expectations. |
 | `allowRestart` | `false` | `true` lets **Memory mode > Restart with confirmation** end the Memory node process |
 | `requestId` | *(captured)* | A request-history record id, captured by **Request history > List requests** |
+| `analyticsFrom`, `analyticsTo`, `analyticsMonthAgo` | *(set)* | Window bounds the Analytics custom-window and too-many-points requests set before they run |
+| `analyticsCaptureKeys` | *(captured)* | `Analytics.CaptureKeys`, captured by **Analytics > Catalog** for the top-keys check |
+| `analyticsCapacityGauge` | *(set)* | `MemoryUsedBytes` or `DatabaseBytes`, set from `serverMode` by **Analytics > Gauges: capacity** |
 
 Upload ids, part ETags, backup ids, key versions, and sketch envelopes are captured into collection
 variables by the requests that produce them, so nothing needs pasting by hand.
@@ -35,7 +38,7 @@ variables by the requests that produce them, so nothing needs pasting by hand.
 ## Folders
 
 **REST** runs in this order: Health, Containers, Objects, Search, Data types, Redis 8 types and
-search, Backups, Admin, Request history, Multipart, Memory mode, Cleanup. The destructive deletes live
+search, Backups, Admin, Request history, Analytics, Multipart, Memory mode, Cleanup. The destructive deletes live
 in **Cleanup** at the end (which also empties the container with `FLUSHDB` through the command
 interface), so running straight through does not delete what later folders depend on.
 
@@ -68,6 +71,17 @@ interface), so running straight through does not delete what later folders depen
   `StructuredValues`, and `RespDataTypes` blocks; a partial update that writes back the values it
   read and reports `AppliedLive` and `RestartRequired`; an out-of-range update refused with `400`.
 
+- **Analytics**: the built-in analytics routes under `/v1.0/admin/analytics` (see
+  [ANALYTICS.md](../ANALYTICS.md)): the catalog, a series for each metric over each preset range
+  (requests over the last hour, errors over the day, latency with time to first byte over the week,
+  throughput over the month), a custom `fromUtc`/`toUtc` window, breakdowns by operation and by
+  status code, the latency histogram, connection and capacity gauges (the capacity gauge is
+  `MemoryUsedBytes` or `DatabaseBytes` by mode), the live view, slow requests, top keys (checked
+  against the catalog's `CaptureKeys`), the `400` cases (range together with a window, more than
+  1,000 points, an unknown metric), and reset without and then with `confirm=true`. The reset is
+  last in the folder because it clears what the other requests read. Every request has a saved
+  example written from the M25 contract; until a node serves these routes they answer `404`.
+
 The **S3** folder mirrors the S3-compatible surface (`{{s3BaseUrl}}`): Buckets, Objects, Multipart,
 then its own Cleanup.
 
@@ -88,6 +102,10 @@ tests/newman.sh http://localhost:8100
 
 # One folder
 tests/newman.sh http://localhost:8000 --folder "Data types"
+
+# The Analytics folder alone (T-PST-07), and against a Memory node (T-PST-08)
+tests/newman.sh http://localhost:8000 --folder "Analytics"
+tests/newman.sh http://localhost:8100 --folder "Analytics"
 ```
 
 The script derives the S3 endpoint from the REST port (+1) unless `--s3-endpoint` is given, and
