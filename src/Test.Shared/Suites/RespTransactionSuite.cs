@@ -162,9 +162,9 @@ a GET {p}k
                 Check.True(reply.Contains("\"result\"", StringComparison.Ordinal) && !reply.Contains("\"isError\":true", StringComparison.Ordinal), "MCP SET: " + reply);
             }));
             Parity(cases, "T-TXN-16", "Expiry of a watched key aborts EXEC", @"
-a SET {p}k v PX 100
+a SET {p}k v PX 1000
 a WATCH {p}k
-SLEEP 300
+SLEEP 1300
 a MULTI
 a SET {p}x 1
 a EXEC
@@ -303,14 +303,13 @@ a GET {p}k
                     {
                         await writer.CommandAsync("SELECT", "9").ConfigureAwait(false);
                         await reader.CommandAsync("SELECT", "9").ConfigureAwait(false);
-                        // A round with no reader first: the cost of the transaction alone, to compare with the
-                        // rounds under reader contention.
-                        Stopwatch alone = Stopwatch.StartNew();
-                        await writer.CommandAsync("MULTI").ConfigureAwait(false);
-                        foreach (string name in names) await writer.SendAsync("SET", name, "r-1").ConfigureAwait(false);
-                        for (int i = 0; i < keys; i++) Check.Equal("+QUEUED\r\n", await writer.ReadAsync().ConfigureAwait(false), "queued");
-                        Check.True((await writer.CommandAsync("EXEC").ConfigureAwait(false)).StartsWith("*1000\r\n", StringComparison.Ordinal), "1,000 replies");
-                        alone.Stop();
+                        // A Durable EXEC of 1,000 SETs takes 3 to 5 s on an idle laptop and has taken 20 s when other
+                        // Durable workloads shared the disk, and a reader's MGET waits for it, so the reply limits are
+                        // generous. Whether the readers slow the transaction is checked instead against rounds with no
+                        // reader, one before and one after.
+                        writer.ReplyTimeout = TimeSpan.FromSeconds(120);
+                        reader.ReplyTimeout = TimeSpan.FromSeconds(120);
+                        double aloneBefore = await TimedExecAsync(writer, names, "r-1").ConfigureAwait(false);
                         List<double> execMs = new List<double>();
                         int reads = 0;
                         using (CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(token))
@@ -330,20 +329,19 @@ a GET {p}k
                             });
                             for (int round = 0; round < 5; round++)
                             {
-                                await writer.CommandAsync("MULTI").ConfigureAwait(false);
-                                foreach (string name in names) await writer.SendAsync("SET", name, "r" + round).ConfigureAwait(false);
-                                for (int i = 0; i < keys; i++) Check.Equal("+QUEUED\r\n", await writer.ReadAsync().ConfigureAwait(false), "queued");
-                                Stopwatch sw = Stopwatch.StartNew();
-                                string exec = await writer.CommandAsync("EXEC").ConfigureAwait(false);
-                                execMs.Add(sw.Elapsed.TotalMilliseconds);
-                                Check.True(exec.StartsWith("*1000\r\n", StringComparison.Ordinal), "1,000 replies");
+                                execMs.Add(await TimedExecAsync(writer, names, "r" + round).ConfigureAwait(false));
                             }
                             stop.Cancel();
                             await reading.ConfigureAwait(false);
                         }
-                        Console.WriteLine("  T-TXN-24 " + TestTarget.Current + ": EXEC alone " + alone.Elapsed.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture)
-                            + " ms (with MULTI and queueing); EXEC under MGET readers ms " + String.Join(", ", execMs.ConvertAll(m => m.ToString("F0", CultureInfo.InvariantCulture))) + "; " + reads + " reads");
+                        double aloneAfter = await TimedExecAsync(writer, names, "r-2").ConfigureAwait(false);
+                        Console.WriteLine("  T-TXN-24 " + TestTarget.Current + ": EXEC alone ms " + aloneBefore.ToString("F0", CultureInfo.InvariantCulture) + " and " + aloneAfter.ToString("F0", CultureInfo.InvariantCulture)
+                            + "; EXEC under MGET readers ms " + String.Join(", ", execMs.ConvertAll(m => m.ToString("F0", CultureInfo.InvariantCulture))) + "; " + reads + " reads");
                         Check.True(reads > 0, "the reader ran (" + reads + " reads)");
+                        execMs.Sort();
+                        double median = execMs[execMs.Count / 2];
+                        double ceiling = Math.Max(aloneBefore, aloneAfter) * 4 + 5000;
+                        Check.True(median <= ceiling, "median EXEC under readers " + median.ToString("F0", CultureInfo.InvariantCulture) + " ms is within 4 times EXEC alone plus 5 s (" + ceiling.ToString("F0", CultureInfo.InvariantCulture) + " ms)");
                         List<string> del = new List<string> { "DEL" };
                         del.AddRange(names);
                         await writer.CommandAsync(del.ToArray()).ConfigureAwait(false);
@@ -839,6 +837,18 @@ a MGET {p}a {p}b {p}c
                     Check.Equal("*1\r\n+OK\r\n", await a.CommandAsync("EXEC").ConfigureAwait(false), "runs without a change");
                 }
             });
+        }
+
+        private static async Task<double> TimedExecAsync(RespPushClient writer, string[] names, string value)
+        {
+            await writer.CommandAsync("MULTI").ConfigureAwait(false);
+            foreach (string name in names) await writer.SendAsync("SET", name, value).ConfigureAwait(false);
+            for (int i = 0; i < names.Length; i++) Check.Equal("+QUEUED\r\n", await writer.ReadAsync().ConfigureAwait(false), "queued");
+            Stopwatch sw = Stopwatch.StartNew();
+            string exec = await writer.CommandAsync("EXEC").ConfigureAwait(false);
+            double ms = sw.Elapsed.TotalMilliseconds;
+            Check.True(exec.StartsWith("*" + names.Length + "\r\n", StringComparison.Ordinal), names.Length + " replies");
+            return ms;
         }
 
         private static async Task OnNodesAsync(RestTestServer server, CancellationToken ct, Func<List<int>, CancellationToken, Task> body)
