@@ -85,7 +85,7 @@ namespace PepperX.Server
             string serviceInstanceId = String.IsNullOrEmpty(settings.Cluster.NodeId)
                 ? Environment.MachineName
                 : settings.Cluster.NodeId;
-            TelemetryModule telemetry = TelemetryModule.Start(settings.Telemetry, serviceInstanceId, logging);
+            TelemetryModule telemetry = TelemetryModule.Start(settings.Telemetry, serviceInstanceId, logging, settings.GetMode());
 
             using (CancellationTokenSource cts = new CancellationTokenSource())
             {

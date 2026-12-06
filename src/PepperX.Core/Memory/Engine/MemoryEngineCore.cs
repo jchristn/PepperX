@@ -524,7 +524,13 @@ namespace PepperX.Core.Memory.Engine
             long growth = value.ValueBytes - entry.ChargedValueBytes;
             long reserved = growth > 0 ? Store.ReserveBytes(growth) : 0;
             long oldSize = entry.Metadata.SizeBytes;
+            ValueTypeEnum oldType = entry.ValueType;
             entry.SetValue(value);
+            if (oldType != value.ValueType)
+            {
+                container.AdjustTypeCount(oldType, -1);
+                container.AdjustTypeCount(value.ValueType, 1);
+            }
             Store.ApplyEntryDelta(entry, reserved);
             long newSize = SizeOf(value);
             entry.Metadata.SizeBytes = newSize;

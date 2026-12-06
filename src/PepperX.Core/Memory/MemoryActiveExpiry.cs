@@ -124,6 +124,7 @@ namespace PepperX.Core.Memory
         {
             lock (_PassSync)
             {
+                DateTime startUtc = DateTime.UtcNow;
                 Stopwatch watch = Stopwatch.StartNew();
                 MemoryActiveExpiryResult result = new MemoryActiveExpiryResult();
                 bool ok = true;
@@ -143,6 +144,7 @@ namespace PepperX.Core.Memory
                     result.ElapsedMs = watch.Elapsed.TotalMilliseconds;
                     _Store.Statistics.RecordActiveExpiryPass();
                     PepperXTelemetry.RecordExpirySweep(watch.Elapsed.TotalSeconds, result.Expired + result.KeysRemovedByFields, ok);
+                    MemoryTelemetry.RecordActiveExpiryPass(startUtc, watch.Elapsed, result);
                 }
 
                 return result;

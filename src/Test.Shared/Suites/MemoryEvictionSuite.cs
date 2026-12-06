@@ -4,6 +4,7 @@ namespace Test.Shared.Suites
     using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.IO;
+    using System.Linq;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -373,7 +374,23 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(Skip("T-EVI-27", "Eviction telemetry (pepperx.memory.evictions by policy)", "Needs the Memory instruments (M15-01)"));
+            cases.Add(Case("T-EVI-27", "Eviction telemetry (pepperx.memory.evictions by policy)", async ct =>
+            {
+                using (TelemetryCapture capture = new TelemetryCapture())
+                using (MemoryStore store = MemoryTestHelper.NewStore(MemoryTestHelper.SixteenMiB, "allkeys-lfu"))
+                {
+                    MemoryContainer c = MemoryTestHelper.NewContainer(store);
+                    await FillAsync(store, c, "k", 16, null, ct).ConfigureAwait(false);
+                    for (int i = 0; i < 2; i++) await PutMbAsync(store, c, "n" + i, null, ct).ConfigureAwait(false);
+                    await Check.ThrowsAsync<InsufficientStorageException>(() => MemoryTestHelper.PutAsync(store, c, "huge", new MemoryStringValue(20 * Mb), null, null, null, 0, ct), "larger than the limit").ConfigureAwait(false);
+
+                    Check.True(capture.Sum("pepperx.memory.evictions", "pepperx.eviction_policy", "allkeys-lfu") >= 2, "evictions by policy");
+                    Check.True(capture.Sum("pepperx.memory.evicted_bytes", "pepperx.eviction_policy", "allkeys-lfu") > 2 * Mb, "evicted bytes by policy");
+                    Check.True(capture.Sum("pepperx.memory.oom_rejections") >= 1, "OOM refusal counted");
+                    Check.Equal("{key}", capture.Instrument("pepperx.memory.evictions")!.Unit, "unit");
+                    Check.True(capture.Spans.Any(span => span.OperationName == "memory.eviction" && (span.GetTagItem("pepperx.eviction_policy") as string) == "allkeys-lfu"), "an eviction pass span");
+                }
+            }));
 
             cases.Add(Case("T-EVI-28", "Lowering the limit evicts in the background (allkeys family)", async ct =>
             {

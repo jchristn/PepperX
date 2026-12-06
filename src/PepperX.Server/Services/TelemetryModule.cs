@@ -2,6 +2,7 @@ namespace PepperX.Server.Services
 {
     using System;
     using PepperX.Core;
+    using PepperX.Core.Enums;
     using PepperX.Core.Settings;
     using Radiant;
     using RedisResp;
@@ -49,6 +50,13 @@ namespace PepperX.Server.Services
 
         private readonly string _Header = "[TelemetryModule] ";
         private readonly LoggingModule _Logging;
+        /// <summary>
+        /// Resource attribute carrying the storage mode (Durable or Memory).
+        /// </summary>
+        public const string ModeAttribute = "pepperx.mode";
+
+        private const string ResourceAttributesVariable = "OTEL_RESOURCE_ATTRIBUTES";
+        private static readonly object _ResourceLock = new object();
         private readonly RadiantHost? _Host;
         private readonly OtlpLogBridge? _LogBridge;
 
@@ -74,6 +82,21 @@ namespace PepperX.Server.Services
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
         public static TelemetryModule Start(TelemetrySettings settings, string serviceInstanceId, LoggingModule logging)
         {
+            return Start(settings, serviceInstanceId, logging, null);
+        }
+
+        /// <summary>
+        /// Start telemetry with the node's storage mode stamped on every signal as the resource attribute
+        /// <c>pepperx.mode</c> (M15-02), so one collector can tell Durable and Memory nodes apart.
+        /// </summary>
+        /// <param name="settings">Telemetry settings.</param>
+        /// <param name="serviceInstanceId">Stable per-instance identifier (the node id) stamped as service.instance.id.</param>
+        /// <param name="logging">Logging module.</param>
+        /// <param name="mode">Storage mode, or null to omit the attribute.</param>
+        /// <returns>A telemetry module.</returns>
+        /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        public static TelemetryModule Start(TelemetrySettings settings, string serviceInstanceId, LoggingModule logging, ServerModeEnum? mode)
+        {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             if (logging == null) throw new ArgumentNullException(nameof(logging));
 
@@ -83,28 +106,49 @@ namespace PepperX.Server.Services
                 return new TelemetryModule(logging, null, null);
             }
 
-            try
+            // Radiant builds its resource from ResourceBuilder.CreateDefault(), whose environment detector reads
+            // OTEL_RESOURCE_ATTRIBUTES when each signal's provider is built (some lazily, on the first logger), and it
+            // has no setting of its own for extra attributes. Append pepperx.mode while the pipeline is built and its
+            // first line is logged, then restore the variable.
+            lock (_ResourceLock)
             {
-                RadiantSettings radiant = BuildRadiantSettings(settings, serviceInstanceId, logging);
-                RadiantHost host = RadiantHost.Start(radiant);
-
-                // Attach before the first line below so the startup line itself is exported.
-                OtlpLogBridge? bridge = null;
-                if (settings.Logs && host.LoggerFactory != null)
+                string? previous = Environment.GetEnvironmentVariable(ResourceAttributesVariable);
+                if (mode.HasValue)
                 {
-                    bridge = new OtlpLogBridge(logging, host.CreateLogger(Constants.ProductName));
+                    string attribute = ModeAttribute + "=" + mode.Value.ToString();
+                    Environment.SetEnvironmentVariable(ResourceAttributesVariable, String.IsNullOrWhiteSpace(previous) ? attribute : previous + "," + attribute);
                 }
 
-                logging.Info("[TelemetryModule] telemetry started; exporting OTLP (" + settings.OtlpProtocol +
-                    ") to " + settings.OtlpEndpoint +
-                    (settings.PrometheusEnabled ? ", Prometheus scrape on :" + settings.PrometheusPort : String.Empty));
+                try
+                {
+                    try
+                    {
+                        RadiantSettings radiant = BuildRadiantSettings(settings, serviceInstanceId, logging);
+                        RadiantHost host = RadiantHost.Start(radiant);
 
-                return new TelemetryModule(logging, host, bridge);
-            }
-            catch (Exception e)
-            {
-                logging.Warn("[TelemetryModule] failed to start telemetry pipeline; continuing without it: " + e.Message);
-                return new TelemetryModule(logging, null, null);
+                        // Attach before the first line below so the startup line itself is exported.
+                        OtlpLogBridge? bridge = null;
+                        if (settings.Logs && host.LoggerFactory != null)
+                        {
+                            bridge = new OtlpLogBridge(logging, host.CreateLogger(Constants.ProductName));
+                        }
+
+                        logging.Info("[TelemetryModule] telemetry started; exporting OTLP (" + settings.OtlpProtocol +
+                            ") to " + settings.OtlpEndpoint +
+                            (settings.PrometheusEnabled ? ", Prometheus scrape on :" + settings.PrometheusPort : String.Empty));
+
+                        return new TelemetryModule(logging, host, bridge);
+                    }
+                    catch (Exception e)
+                    {
+                        logging.Warn("[TelemetryModule] failed to start telemetry pipeline; continuing without it: " + e.Message);
+                        return new TelemetryModule(logging, null, null);
+                    }
+                }
+                finally
+                {
+                    if (mode.HasValue) Environment.SetEnvironmentVariable(ResourceAttributesVariable, previous);
+                }
             }
         }
 
@@ -138,6 +182,7 @@ namespace PepperX.Server.Services
         #endregion
 
         #region Private-Methods
+
 
         private static RadiantSettings BuildRadiantSettings(TelemetrySettings settings, string serviceInstanceId, LoggingModule logging)
         {

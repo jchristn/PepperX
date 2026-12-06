@@ -5,6 +5,7 @@ namespace PepperX.Core.Database.Interfaces
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.Enums;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -63,6 +64,17 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="token">Cancellation token.</param>
         /// <returns>Count.</returns>
         Task<long> CountStaleSnapshotsAsync(CancellationToken token = default);
+
+        /// <summary>
+        /// Count live keys by value type, cluster-wide (statistics and <c>pepperx.keyspace.keys</c>, M13-03). The
+        /// default implementation reports nothing.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Value type to key count; types without keys are absent.</returns>
+        Task<Dictionary<ValueTypeEnum, long>> CountKeysByTypeAsync(CancellationToken token = default)
+        {
+            return Task.FromResult(new Dictionary<ValueTypeEnum, long>());
+        }
 
         /// <summary>
         /// Try to become the only writer of a value's snapshot, cluster-wide. The returned handle holds the
