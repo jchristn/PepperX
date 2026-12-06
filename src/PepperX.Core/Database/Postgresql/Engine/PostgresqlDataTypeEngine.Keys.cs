@@ -563,6 +563,7 @@ namespace PepperX.Core.Database.Postgresql
             switch (e.ValueType)
             {
                 case ValueTypeEnum.String:
+                    // HyperLogLogs and strings changed in place are raw in Redis.
                     if (e.EncodingHint != null) return "raw";
                     if (e.SizeBytes <= 20)
                     {
