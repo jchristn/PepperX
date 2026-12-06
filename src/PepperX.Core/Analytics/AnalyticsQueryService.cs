@@ -462,7 +462,7 @@ namespace PepperX.Core.Analytics
             {
                 string key = row.ScopeNodeId + "\u001f" + row.Dimension;
                 long peak;
-                long value = row.Metric == AnalyticsGaugeEnum.ConnectionsPeak ? row.Max : row.Max;
+                long value = row.Max;
                 if (!peaks.TryGetValue(key, out peak) || value > peak) peaks[key] = value;
                 if (row.Metric != AnalyticsGaugeEnum.Connections) continue;
                 AnalyticsSampleRow? existing;
@@ -477,6 +477,8 @@ namespace PepperX.Core.Analytics
                 string key = NodeId + "\u001f" + protocol;
                 long peak;
                 if (!peaks.TryGetValue(key, out peak)) peak = 0;
+                // The recorder's peak since the last sample has not reached a gauge row yet.
+                peak = Math.Max(peak, _Recorder.GetConnectionPeak(protocol));
                 response.Connections.Add(new AnalyticsConnectionCount { Protocol = protocol, NodeId = NodeId, Current = value, PeakLastHour = Math.Max(peak, value) });
             }
             foreach (KeyValuePair<string, AnalyticsSampleRow> pair in latest)

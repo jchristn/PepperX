@@ -710,6 +710,16 @@ namespace PepperX.Core.Analytics
         }
 
         /// <summary>
+        /// The most connections of a protocol open at once since the sampler last drained the counters.
+        /// </summary>
+        /// <param name="protocol">Protocol.</param>
+        /// <returns>Peak.</returns>
+        public long GetConnectionPeak(AnalyticsProtocolEnum protocol)
+        {
+            return Interlocked.Read(ref _ConnectionsPeak[ProtocolIndex(protocol)]);
+        }
+
+        /// <summary>
         /// Take a protocol's connection counters and reset the interval ones: the peak restarts at the current
         /// count, and opens and closes restart at zero. Meant for the gauge sampler.
         /// </summary>

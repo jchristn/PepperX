@@ -85,6 +85,28 @@ namespace Test.Shared
         }
 
         /// <summary>
+        /// Send several commands in one write (a pipeline); read the replies with <see cref="ReadAsync"/>.
+        /// </summary>
+        /// <param name="commands">Commands, each as its arguments.</param>
+        /// <returns>Task.</returns>
+        public async Task SendPipelineAsync(IReadOnlyList<byte[][]> commands)
+        {
+            MemoryStream ms = new MemoryStream();
+            foreach (byte[][] args in commands)
+            {
+                WriteAscii(ms, "*" + args.Length + "\r\n");
+                foreach (byte[] a in args)
+                {
+                    WriteAscii(ms, "$" + a.Length + "\r\n");
+                    ms.Write(a, 0, a.Length);
+                    WriteAscii(ms, "\r\n");
+                }
+            }
+            byte[] frame = ms.ToArray();
+            await _Stream.WriteAsync(frame, 0, frame.Length).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// Read the next frame without sending (a pushed pub/sub message, or a blocked command's reply).
         /// </summary>
         /// <returns>Wire text.</returns>
