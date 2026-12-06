@@ -1947,7 +1947,7 @@ verify against a server built from B. About 9 agent-days in total, about 4 elaps
 
 ---
 
-- [ ] **M24-01** `RedisKeyCodec` (`Core/DataTypes/RedisKeyCodec.cs`: `Decode`, `Encode` to array and
+- [x] **M24-01** `RedisKeyCodec` (`Core/DataTypes/RedisKeyCodec.cs`: `Decode`, `Encode` to array and
   span, `GetByteCount`, `IsText`, `ValidateText`, `StartsWith`, `ToBase64`, `FromBase64`, `Display`
   for logs and errors), `RedisKeyComparer` (`Core/DataTypes/RedisKeyComparer.cs`, byte order with the
   `CommonPrefixLength` fast path), and `RedisKeyJsonConverter` (`Core/Serialization/RedisKeyJsonConverter.cs`,
