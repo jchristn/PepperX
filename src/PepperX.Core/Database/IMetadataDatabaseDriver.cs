@@ -53,6 +53,13 @@ namespace PepperX.Core.Database
         IEventMethods Events { get; }
 
         /// <summary>
+        /// Whole-value access to structured values for snapshots, rehydration, and the janitor, or null when
+        /// the driver does not persist structured values (Memory mode). Added in v0.2.0 with a default
+        /// implementation so existing drivers keep their shape.
+        /// </summary>
+        IStructuredValueMethods? StructuredValues => null;
+
+        /// <summary>
         /// Initialize the driver: open the connection pool and apply pending migrations.
         /// </summary>
         /// <param name="token">Cancellation token.</param>

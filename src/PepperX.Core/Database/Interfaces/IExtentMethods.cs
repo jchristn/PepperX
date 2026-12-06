@@ -163,5 +163,24 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="token">Cancellation token.</param>
         /// <returns>Count of active extents.</returns>
         Task<long> CountActiveAsync(string? containerId, CancellationToken token = default);
+
+        /// <summary>
+        /// Of the given extent identifiers, return those that have a row in any state. Used by the janitor to
+        /// find orphan extent files. The default reads each id; drivers may override it with one query.
+        /// </summary>
+        /// <param name="ids">Extent identifiers.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The identifiers that exist.</returns>
+        async Task<HashSet<string>> ReadExistingIdsAsync(IReadOnlyCollection<string> ids, CancellationToken token = default)
+        {
+            if (ids == null) throw new ArgumentNullException(nameof(ids));
+            HashSet<string> found = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string id in ids)
+            {
+                if (String.IsNullOrEmpty(id)) continue;
+                if (await ReadByIdAsync(id, token).ConfigureAwait(false) != null) found.Add(id);
+            }
+            return found;
+        }
     }
 }

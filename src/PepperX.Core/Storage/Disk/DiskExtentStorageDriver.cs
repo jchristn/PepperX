@@ -372,6 +372,19 @@ namespace PepperX.Core.Storage.Disk
         }
 
         /// <summary>
+        /// When a stored extent was last written.
+        /// </summary>
+        /// <param name="location">Driver-relative location.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The last write time in UTC, or null when the file does not exist.</returns>
+        public Task<DateTime?> GetLastWriteUtcAsync(string location, CancellationToken token = default)
+        {
+            string path = Resolve(location);
+            if (!File.Exists(path)) return Task.FromResult<DateTime?>(null);
+            return Task.FromResult<DateTime?>(File.GetLastWriteTimeUtc(path));
+        }
+
+        /// <summary>
         /// Determine whether a stored extent exists.
         /// </summary>
         /// <param name="location">Driver-relative location.</param>

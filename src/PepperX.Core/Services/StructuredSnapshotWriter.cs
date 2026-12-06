@@ -1,0 +1,485 @@
+namespace PepperX.Core.Services
+{
+    using System;
+    using System.Collections.Concurrent;
+    using System.Collections.Generic;
+    using System.IO;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.Database;
+    using PepperX.Core.Database.Interfaces;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Models;
+    using PepperX.Core.Settings;
+    using PepperX.Core.Storage;
+    using PepperX.Core.Storage.Format;
+    using SyslogLogging;
+
+    /// <summary>
+    /// Writes version 2 extent snapshots of Durable-mode structured values (M8-06). The database rows are the
+    /// truth; the snapshot is what rehydration rebuilds from. After a change the engine calls
+    /// <see cref="NotifyChangedAsync"/>: with <c>StructuredSnapshotDelaySeconds</c> at 0 the snapshot is written
+    /// before the call returns, otherwise the value is marked dirty and written once the delay has passed,
+    /// coalescing every change in between. A periodic pickup writes any value whose snapshot is still stale
+    /// (another node's dirty set lost in a crash, a version-gated mark that lost a race), so nothing depends on
+    /// the dirty set surviving. Only one node writes a given value at a time (a cluster-wide claim), and a
+    /// snapshot is recorded only if the value has not changed since it was read.
+    /// </summary>
+    public sealed class StructuredSnapshotWriter : IDisposable
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// How often stale snapshots are picked up from the database. Default 30 seconds.
+        /// </summary>
+        public TimeSpan PickupInterval
+        {
+            get
+            {
+                return _PickupInterval;
+            }
+            set
+            {
+                if (value <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(PickupInterval));
+                _PickupInterval = value;
+            }
+        }
+
+        /// <summary>
+        /// How long a stale value must have gone unchanged before the pickup writes it, so values still being
+        /// changed are left to the node changing them. Default: the snapshot delay plus 5 seconds.
+        /// </summary>
+        public TimeSpan PickupGrace
+        {
+            get
+            {
+                return _PickupGrace;
+            }
+            set
+            {
+                if (value < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(PickupGrace));
+                _PickupGrace = value;
+            }
+        }
+
+        /// <summary>
+        /// Most stale values written per pickup pass. Default 100.
+        /// </summary>
+        public int PickupBatchSize
+        {
+            get
+            {
+                return _PickupBatchSize;
+            }
+            set
+            {
+                if (value < 1) throw new ArgumentOutOfRangeException(nameof(PickupBatchSize));
+                _PickupBatchSize = value;
+            }
+        }
+
+        /// <summary>
+        /// The delay between a change and its snapshot.
+        /// </summary>
+        public TimeSpan Delay
+        {
+            get
+            {
+                return _Delay;
+            }
+        }
+
+        /// <summary>
+        /// Values marked dirty and not yet written.
+        /// </summary>
+        public int PendingCount
+        {
+            get
+            {
+                return _Dirty.Count;
+            }
+        }
+
+        /// <summary>
+        /// Snapshots written and recorded since start.
+        /// </summary>
+        public long SnapshotsWritten
+        {
+            get
+            {
+                return Interlocked.Read(ref _Written);
+            }
+        }
+
+        /// <summary>
+        /// Snapshot attempts skipped: another node held the claim, the value was already current, gone, or of
+        /// a type without member tables yet.
+        /// </summary>
+        public long SnapshotsSkipped
+        {
+            get
+            {
+                return Interlocked.Read(ref _Skipped);
+            }
+        }
+
+        /// <summary>
+        /// Snapshots written whose record lost a race with a newer change; the value stays stale and is
+        /// written again.
+        /// </summary>
+        public long SnapshotsSuperseded
+        {
+            get
+            {
+                return Interlocked.Read(ref _Superseded);
+            }
+        }
+
+        /// <summary>
+        /// Snapshot attempts that failed with an error.
+        /// </summary>
+        public long SnapshotsFailed
+        {
+            get
+            {
+                return Interlocked.Read(ref _Failed);
+            }
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        private readonly string _Header = "[StructuredSnapshotWriter] ";
+        private readonly IMetadataDatabaseDriver _Db;
+        private readonly IStructuredValueMethods _Values;
+        private readonly IExtentStorageDriver _Storage;
+        private readonly LoggingModule? _Logging;
+        private readonly TimeSpan _Delay;
+        private readonly ConcurrentDictionary<string, DateTime> _Dirty = new ConcurrentDictionary<string, DateTime>(StringComparer.Ordinal);
+        private readonly TimeSpan _TickInterval;
+        private TimeSpan _PickupInterval = TimeSpan.FromSeconds(30);
+        private TimeSpan _PickupGrace;
+        private int _PickupBatchSize = 100;
+        private DateTime _LastPickupUtc = DateTime.MinValue;
+        private Timer? _Timer;
+        private int _Running;
+        private long _Written;
+        private long _Skipped;
+        private long _Superseded;
+        private long _Failed;
+        private bool _Disposed;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate the snapshot writer.
+        /// </summary>
+        /// <param name="db">Metadata database driver; must offer <see cref="IMetadataDatabaseDriver.StructuredValues"/>.</param>
+        /// <param name="storage">Extent storage driver.</param>
+        /// <param name="settings">Storage settings (the snapshot delay).</param>
+        /// <param name="logging">Optional logging module.</param>
+        /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        /// <exception cref="ArgumentException">The driver does not store structured values.</exception>
+        public StructuredSnapshotWriter(IMetadataDatabaseDriver db, IExtentStorageDriver storage, StorageSettings settings, LoggingModule? logging = null)
+        {
+            if (settings == null) throw new ArgumentNullException(nameof(settings));
+            _Db = db ?? throw new ArgumentNullException(nameof(db));
+            _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
+            _Values = db.StructuredValues ?? throw new ArgumentException("The metadata database driver does not store structured values.", nameof(db));
+            _Logging = logging;
+            _Delay = TimeSpan.FromSeconds(settings.StructuredSnapshotDelaySeconds);
+            _PickupGrace = _Delay + TimeSpan.FromSeconds(5);
+            _TickInterval = TimeSpan.FromMilliseconds(Math.Clamp(_Delay.TotalMilliseconds / 4, 250, 1000));
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Start the background timer that writes due dirty values and picks up stale ones.
+        /// </summary>
+        public void Start()
+        {
+            if (_Disposed) throw new ObjectDisposedException(nameof(StructuredSnapshotWriter));
+            _Timer = new Timer(_ => Tick(), null, _TickInterval, _TickInterval);
+        }
+
+        /// <summary>
+        /// Mark a value dirty; it is written once the snapshot delay has passed since it was first marked.
+        /// </summary>
+        /// <param name="extentId">Extent id of the changed value.</param>
+        public void MarkDirty(string extentId)
+        {
+            if (String.IsNullOrEmpty(extentId)) throw new ArgumentNullException(nameof(extentId));
+            _Dirty.TryAdd(extentId, DateTime.UtcNow);
+        }
+
+        /// <summary>
+        /// Record that a value changed (call after the change committed). With a zero delay the snapshot is
+        /// written before this returns; otherwise the value is marked dirty.
+        /// </summary>
+        /// <param name="extentId">Extent id of the changed value.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public async Task NotifyChangedAsync(string extentId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(extentId)) throw new ArgumentNullException(nameof(extentId));
+            if (_Delay > TimeSpan.Zero)
+            {
+                MarkDirty(extentId);
+                return;
+            }
+            await WriteSnapshotAsync(extentId, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Write one value's snapshot now, if it is stale.
+        /// </summary>
+        /// <param name="extentId">Extent id.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when a snapshot was written and recorded.</returns>
+        public async Task<bool> WriteSnapshotAsync(string extentId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(extentId)) throw new ArgumentNullException(nameof(extentId));
+
+            IAsyncDisposable? claim = await _Values.TryClaimSnapshotAsync(extentId, token).ConfigureAwait(false);
+            if (claim == null)
+            {
+                // Another node is writing it; if that write loses a race the value stays stale for the pickup.
+                Interlocked.Increment(ref _Skipped);
+                return false;
+            }
+
+            try
+            {
+                StructuredValueSnapshot? snapshot = await _Values.ReadSnapshotAsync(extentId, token).ConfigureAwait(false);
+                if (snapshot == null)
+                {
+                    Interlocked.Increment(ref _Skipped);
+                    return false;
+                }
+
+                Extent extent = snapshot.Extent;
+
+                // An empty value never gets a snapshot: Redis has no empty keys except streams, so an empty
+                // hash, list, set, or sorted set row is one the engine is about to delete.
+                if (extent.MemberCount == 0 && extent.ValueType != ValueTypeEnum.Stream)
+                {
+                    Interlocked.Increment(ref _Skipped);
+                    return false;
+                }
+
+                if (extent.SnapshotUtc.HasValue && extent.SnapshotUtc.Value >= extent.LastUpdateUtc && !String.IsNullOrEmpty(extent.StorageLocation))
+                {
+                    Interlocked.Increment(ref _Skipped);
+                    return false;
+                }
+
+                Container? container = await _Db.Containers.ReadByIdAsync(extent.ContainerId, token).ConfigureAwait(false);
+                if (container == null)
+                {
+                    Interlocked.Increment(ref _Skipped);
+                    return false;
+                }
+
+                object? metadataObject = null;
+                if (extent.HasMetadataObject && !String.IsNullOrEmpty(extent.StorageLocation))
+                {
+                    try
+                    {
+                        metadataObject = (await _Storage.ReadHeaderAsync(extent.StorageLocation, token).ConfigureAwait(false)).Object;
+                    }
+                    catch (Exception ex)
+                    {
+                        _Logging?.Debug(_Header + "could not carry the metadata object of " + extent.Id + ": " + ex.Message);
+                    }
+                }
+
+                ExtentHeader header = new ExtentHeader
+                {
+                    ExtentId = extent.Id,
+                    ContainerId = extent.ContainerId,
+                    ContainerName = container.Name,
+                    Key = extent.Key,
+                    ContentType = extent.ContentType,
+                    Labels = new List<string>(extent.Labels),
+                    Tags = new Dictionary<string, string>(extent.Tags),
+                    Object = metadataObject,
+                    ExpiresUtc = extent.ExpiresUtc,
+                    CreatedUtc = extent.CreatedUtc,
+                    ValueType = extent.ValueType,
+                    Version = extent.Version,
+                    MemberCount = extent.MemberCount,
+                    MemberBytes = extent.MemberBytes,
+                    EncodingHint = extent.EncodingHint
+                };
+
+                byte[] payload = ValueSnapshotCodec.Encode(snapshot.Value);
+                ExtentWriteResult result;
+                using (MemoryStream ms = new MemoryStream(payload, false))
+                {
+                    result = await _Storage.WriteAsync(header, ms, token).ConfigureAwait(false);
+                }
+
+                bool marked = await _Values.MarkSnapshotWrittenAsync(extent.Id, extent.Version, result.Location, token).ConfigureAwait(false);
+                if (marked)
+                {
+                    Interlocked.Increment(ref _Written);
+                    return true;
+                }
+
+                // The value changed (it stays stale and is written again) or is gone. A file for a value that
+                // no longer exists must not linger: nothing else knows about it.
+                Extent? row = await _Db.Extents.ReadByIdAsync(extent.Id, token).ConfigureAwait(false);
+                if (row == null || row.State != ExtentStateEnum.Active)
+                {
+                    await _Storage.DeleteAsync(result.Location, token).ConfigureAwait(false);
+                }
+                Interlocked.Increment(ref _Superseded);
+                return false;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                Interlocked.Increment(ref _Failed);
+                throw;
+            }
+            finally
+            {
+                await claim.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Write every dirty value now, regardless of the delay.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Snapshots written.</returns>
+        public async Task<int> FlushAsync(CancellationToken token = default)
+        {
+            return await WriteDirtyAsync(DateTime.MaxValue, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Write stale values that have gone unchanged for <see cref="PickupGrace"/>, up to
+        /// <see cref="PickupBatchSize"/>.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Snapshots written.</returns>
+        public async Task<int> PickupStaleAsync(CancellationToken token = default)
+        {
+            IReadOnlyList<Extent> stale = await _Values.ListStaleSnapshotsAsync(_PickupGrace, _PickupBatchSize, token).ConfigureAwait(false);
+            int written = 0;
+            foreach (Extent extent in stale)
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    if (await WriteSnapshotAsync(extent.Id, token).ConfigureAwait(false)) written++;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _Logging?.Warn(_Header + "snapshot of " + extent.Id + " failed: " + ex.Message);
+                }
+            }
+            return written;
+        }
+
+        /// <summary>
+        /// Stop the timer and write every dirty value.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public async Task StopAsync(CancellationToken token = default)
+        {
+            _Timer?.Dispose();
+            _Timer = null;
+            while (Interlocked.CompareExchange(ref _Running, 1, 0) != 0)
+            {
+                await Task.Delay(10, token).ConfigureAwait(false);
+            }
+            try
+            {
+                await FlushAsync(token).ConfigureAwait(false);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _Running, 0);
+            }
+        }
+
+        /// <summary>
+        /// Stop the timer. Dirty values not yet written are left to the stale pickup.
+        /// </summary>
+        public void Dispose()
+        {
+            if (_Disposed) return;
+            _Timer?.Dispose();
+            _Timer = null;
+            _Disposed = true;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private void Tick()
+        {
+            if (Interlocked.CompareExchange(ref _Running, 1, 0) != 0) return;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await WriteDirtyAsync(DateTime.UtcNow - _Delay, CancellationToken.None).ConfigureAwait(false);
+                    if (DateTime.UtcNow - _LastPickupUtc >= _PickupInterval)
+                    {
+                        _LastPickupUtc = DateTime.UtcNow;
+                        await PickupStaleAsync(CancellationToken.None).ConfigureAwait(false);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _Logging?.Warn(_Header + "snapshot pass failed: " + ex.Message);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _Running, 0);
+                }
+            });
+        }
+
+        private async Task<int> WriteDirtyAsync(DateTime markedAtOrBefore, CancellationToken token)
+        {
+            int written = 0;
+            foreach (KeyValuePair<string, DateTime> entry in _Dirty)
+            {
+                token.ThrowIfCancellationRequested();
+                if (entry.Value > markedAtOrBefore) continue;
+
+                // Remove before writing: a change committed during the write marks the value dirty again.
+                if (!_Dirty.TryRemove(entry)) continue;
+                try
+                {
+                    if (await WriteSnapshotAsync(entry.Key, token).ConfigureAwait(false)) written++;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _Logging?.Warn(_Header + "snapshot of " + entry.Key + " failed: " + ex.Message);
+                }
+            }
+            return written;
+        }
+
+        #endregion
+    }
+}

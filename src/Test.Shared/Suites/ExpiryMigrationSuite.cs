@@ -89,7 +89,7 @@ namespace Test.Shared.Suites
                                 }
                                 await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT max(version) FROM schema_migrations;", conn))
                                 {
-                                    Check.Equal(6, (int)(await cmd.ExecuteScalarAsync(ct))!, "schema at v6");
+                                    Check.True((int)(await cmd.ExecuteScalarAsync(ct))! >= 6, "schema at v6 or later");
                                 }
                             }
                         }

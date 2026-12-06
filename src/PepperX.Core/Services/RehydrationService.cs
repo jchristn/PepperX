@@ -5,7 +5,11 @@ namespace PepperX.Core.Services
     using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
+    using System.IO;
     using PepperX.Core.Database;
+    using PepperX.Core.Database.Interfaces;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Envelopes;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
@@ -19,6 +23,9 @@ namespace PepperX.Core.Services
     /// Reconciles the metadata database with raw extent storage. Verify reports drift only; Repair and
     /// Rebuild add database rows for extents present in storage, remove rows whose backing file is gone, and
     /// recompute container counters. On an empty database, Rebuild is a full reconstruction from storage.
+    /// In Durable mode, version 2 extents are snapshots of structured values: a missing value is restored
+    /// with its member rows as of the snapshot, a structured row without a snapshot file is kept (its member
+    /// rows are the truth) and marked for a new snapshot, and stale snapshots are reported.
     /// </summary>
     public sealed class RehydrationService
     {
@@ -28,6 +35,7 @@ namespace PepperX.Core.Services
         private readonly IMetadataDatabaseDriver _Db;
         private readonly IExtentStorageDriver _Storage;
         private readonly LoggingModule? _Logging;
+        private const int _StaleDriftLimit = 100;
 
         #endregion
 
@@ -71,6 +79,7 @@ namespace PepperX.Core.Services
 
                 Dictionary<string, long> targetCount = new Dictionary<string, long>();
                 Dictionary<string, long> targetBytes = new Dictionary<string, long>();
+                HashSet<string> counted = new HashSet<string>(StringComparer.Ordinal);
 
                 IReadOnlyList<ContainerManifest> manifests = await _Storage.ReadAllContainerManifestsAsync(token).ConfigureAwait(false);
                 report.ContainersDiscovered = manifests.Count;
@@ -122,9 +131,16 @@ namespace PepperX.Core.Services
                         continue;
                     }
 
+                    if (header.ValueType != ValueTypeEnum.String)
+                    {
+                        await RehydrateStructuredAsync(location, header, existing, expiresUtc, mutate, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
+                        continue;
+                    }
+
                     if (!targetCount.ContainsKey(header.ContainerId)) { targetCount[header.ContainerId] = 0; targetBytes[header.ContainerId] = 0; }
                     targetCount[header.ContainerId] += 1;
                     targetBytes[header.ContainerId] += header.SizeBytes;
+                    counted.Add(header.ExtentId);
 
                     if (existing == null)
                     {
@@ -142,7 +158,8 @@ namespace PepperX.Core.Services
                     }
                 }
 
-                await RemoveOrphansAsync(mutate, report, token).ConfigureAwait(false);
+                await RemoveOrphansAsync(mutate, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
+                await ReportStaleSnapshotsAsync(report, token).ConfigureAwait(false);
                 await ReconcileCountersAsync(targetCount, targetBytes, mutate, report, token).ConfigureAwait(false);
 
                 stopwatch.Stop();
@@ -238,7 +255,90 @@ namespace PepperX.Core.Services
             }
         }
 
-        private async Task RemoveOrphansAsync(bool mutate, RehydrationReport report, CancellationToken token)
+        private async Task RehydrateStructuredAsync(string location, ExtentHeader header, Extent? existing, DateTime? expiresUtc, bool mutate, RehydrationReport report, Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, CancellationToken token)
+        {
+            IStructuredValueMethods? values = _Db.StructuredValues;
+
+            if (existing != null)
+            {
+                // The member rows are the truth; the snapshot only matters if they are lost. Count the row as it is.
+                if (existing.State == ExtentStateEnum.Active && counted.Add(existing.Id)) AddTarget(targetCount, targetBytes, existing.ContainerId, existing.SizeBytes);
+                return;
+            }
+
+            if (values == null)
+            {
+                report.Drift.Add("Extent " + header.ExtentId + " (" + header.Key + ") is a " + header.ValueType + " snapshot; this database driver has no member tables to restore it into.");
+                return;
+            }
+
+            if (!mutate)
+            {
+                AddTarget(targetCount, targetBytes, header.ContainerId, header.MemberBytes);
+                report.Drift.Add("Structured value " + header.ExtentId + " (" + header.Key + ", " + header.ValueType + ") present in storage but missing from database.");
+                return;
+            }
+
+            ValueEnvelope value;
+            try
+            {
+                byte[] payload;
+                await using (ExtentPayloadStream stream = await _Storage.OpenReadAsync(location, true, token).ConfigureAwait(false))
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    await stream.CopyToAsync(ms, token).ConfigureAwait(false);
+                    payload = ms.ToArray();
+                }
+                value = ValueSnapshotCodec.Decode(payload);
+                if (value.ValueType != header.ValueType) throw new InvalidDataException("snapshot holds a " + value.ValueType + ", header says " + header.ValueType);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                report.Drift.Add("Snapshot " + header.ExtentId + " (" + header.Key + ") could not be decoded: " + ex.Message);
+                return;
+            }
+
+            Extent rebuilt = BuildExtent(header, location);
+            rebuilt.ExpiresUtc = expiresUtc;
+            try
+            {
+                Extent restored = await values.RestoreAsync(rebuilt, value, token).ConfigureAwait(false);
+                counted.Add(restored.Id);
+                AddTarget(targetCount, targetBytes, restored.ContainerId, restored.SizeBytes);
+                report.RowsAdded++;
+                report.StructuredRestored++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                report.Drift.Add("Structured value " + header.ExtentId + " (" + header.Key + ") could not be restored: " + ex.Message);
+            }
+        }
+
+        private async Task ReportStaleSnapshotsAsync(RehydrationReport report, CancellationToken token)
+        {
+            IStructuredValueMethods? values = _Db.StructuredValues;
+            if (values == null) return;
+
+            report.StaleSnapshots = await values.CountStaleSnapshotsAsync(token).ConfigureAwait(false);
+            if (report.StaleSnapshots == 0) return;
+
+            IReadOnlyList<Extent> stale = await values.ListStaleSnapshotsAsync(TimeSpan.Zero, _StaleDriftLimit, token).ConfigureAwait(false);
+            foreach (Extent extent in stale)
+            {
+                string when = extent.SnapshotUtc.HasValue ? "last written " + extent.SnapshotUtc.Value.ToString("o") : "never written";
+                report.Drift.Add("Structured value " + extent.Id + " (" + extent.Key + ") has a stale snapshot (" + when + ", changed " + extent.LastUpdateUtc.ToString("o") + ").");
+            }
+            if (report.StaleSnapshots > stale.Count) report.Drift.Add((report.StaleSnapshots - stale.Count) + " more stale snapshot(s) not listed.");
+        }
+
+        private static void AddTarget(Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, string containerId, long bytes)
+        {
+            if (!targetCount.ContainsKey(containerId)) { targetCount[containerId] = 0; targetBytes[containerId] = 0; }
+            targetCount[containerId] += 1;
+            targetBytes[containerId] += bytes;
+        }
+
+        private async Task RemoveOrphansAsync(bool mutate, RehydrationReport report, Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, CancellationToken token)
         {
             string? continuation = null;
             while (true)
@@ -249,6 +349,20 @@ namespace PepperX.Core.Services
 
                 foreach (Extent extent in page.Objects)
                 {
+                    if (extent.ValueType != ValueTypeEnum.String)
+                    {
+                        // A structured value lives in its member rows; a missing snapshot file is not data loss.
+                        // Count it, and have the snapshot writer write it again.
+                        if (counted.Add(extent.Id)) AddTarget(targetCount, targetBytes, extent.ContainerId, extent.SizeBytes);
+                        bool hasFile = !String.IsNullOrEmpty(extent.StorageLocation) && await _Storage.ExistsAsync(extent.StorageLocation, token).ConfigureAwait(false);
+                        if (!hasFile)
+                        {
+                            report.Drift.Add("Structured value " + extent.Id + " (" + extent.Key + ") has no snapshot file" + (mutate ? "; marked for a new snapshot." : "."));
+                            if (mutate && _Db.StructuredValues != null) await _Db.StructuredValues.MarkSnapshotStaleAsync(extent.Id, token).ConfigureAwait(false);
+                        }
+                        continue;
+                    }
+
                     bool exists = await _Storage.ExistsAsync(extent.StorageLocation, token).ConfigureAwait(false);
                     if (exists) continue;
 

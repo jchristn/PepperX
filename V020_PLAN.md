@@ -925,13 +925,13 @@ Memory target. **Gate:** the whole existing product works in Memory mode before 
 
 ## Phase M7: Durable schema
 
-- [ ] **M7-01** Migration 7 per [§3.4](#34-durable-mode-structured-values): idempotent, version-gated,
+- [x] **M7-01** Migration 7 per [§3.4](#34-durable-mode-structured-values): idempotent, version-gated,
   a no-op on a second start, and safe on a database with v0.1.4 data (existing extents become
   `value_type = String`, `version = 0`).
-- [ ] **M7-02** `Converters` and `PostgresqlExtentMethods` read and write the new columns; every
+- [x] **M7-02** `Converters` and `PostgresqlExtentMethods` read and write the new columns; every
   write path bumps `version`.
-- [ ] **M7-03** Queries for each member table, in `Queries/`.
-- [ ] **M7-04** The Redis 8 type tables (JSON, sketches, time series, vector sets, search) in the same
+- [x] **M7-03** Queries for each member table, in `Queries/`.
+- [x] **M7-04** The Redis 8 type tables (JSON, sketches, time series, vector sets, search) in the same
   migration, so a v0.2.0 database has one schema version; their queries land with each type's phase.
 
 **Tests:** T-DMG-01 to T-DMG-15. **Gate:** migration clean on a fresh database and on a copy of a
@@ -941,7 +941,7 @@ v0.1.4 database (fixture dump committed under `src/Test.Shared/Fixtures/`).
 
 ## Phase M8: Durable engine
 
-- [ ] **M8-01** `PostgresqlKeyLockMethods`: 64-bit lock ids from container id and key, ascending
+- [x] **M8-01** `PostgresqlKeyLockMethods`: 64-bit lock ids from container id and key, ascending
   acquisition, transaction scope.
 - [ ] **M8-02** `PostgresqlDataTypeEngine` for every operation in `IDataTypeEngine`, one transaction
   per command (D8), using the member tables. String commands run the existing services inside the
@@ -953,15 +953,15 @@ v0.1.4 database (fixture dump committed under `src/Test.Shared/Fixtures/`).
 - [ ] **M8-05** Hash field expiry: lazy checks in every hash query (`expires_utc > now()`), and the
   sweeper extended to delete expired fields (and the key when the last field expires), with
   `hexpired` notifications.
-- [ ] **M8-06** `StructuredSnapshotWriter` (D7): dirty tracking, debounced writes, synchronous mode at
+- [x] **M8-06** `StructuredSnapshotWriter` (D7): dirty tracking, debounced writes, synchronous mode at
   `0`, pickup of dirty values left by a dead node, and the `snapshot_utc` column.
-- [ ] **M8-07** `RehydrationService`: version 2 snapshots rebuild member rows; `Verify` reports stale
+- [x] **M8-07** `RehydrationService`: version 2 snapshots rebuild member rows; `Verify` reports stale
   snapshots; `Rebuild` restores values as of their snapshot.
 - [ ] **M8-08** Replacement between string and structured values through the existing replace path;
   janitor purges member rows (cascade) and snapshot files.
-- [ ] **M8-09** Janitor removes extent files with no `extents` row older than one hour (orphans from
+- [x] **M8-09** Janitor removes extent files with no `extents` row older than one hour (orphans from
   aborted Durable transactions, D10), logged at Info.
-- [ ] **M8-10** Cache manager bypass for structured values (D21).
+- [x] **M8-10** Cache manager bypass for structured values (D21).
 
 **Tests:** T-DEN-01 to T-DEN-60, T-DSN-01 to T-DSN-25. **Gate:** every engine operation passes the
 same engine contract suite (T-ENG) as the Memory engine; two-node atomicity cases green.
@@ -2111,3 +2111,34 @@ deviation from this plan (new decisions go into §2 as well).
   T-ENV-45 to T-ENV-50 need the engine and object routes and are skipped with that reason until M6 and
   M14).
 - **2026-12-05: .NET 8 dropped (D34).** Owner: remove net8.0 from the entire solution. Both `Directory.Build.props` files (server solution and C# SDK) now set `TargetFramework` to `net10.0`; the server image builds on `sdk:10.0-alpine` and runs on `runtime:10.0-alpine`; CI runs net10.0 only. The net8.0-only `System.IO.Hashing` NuGet warning is gone with it, so the whole solution builds with zero warnings. Console runner on net10.0: 438 cases, 431 passed, 0 failed, 7 skipped.
+- **2026-12-05: M7 closed (agent track, merged).** Migration 7 ("Native data types"), version-gated and
+  idempotent: six new `extents` columns plus a partial stale-snapshot index, the core member tables, and
+  the Redis 8 tables, all cascading from `extents`. `Converters` and `PostgresqlExtentMethods` carry the
+  new columns, and every write path bumps `version` (create, replace, expiry change, mark deleting,
+  sweeper claim, expired tombstone). New SQL is in `Queries/`; row methods are
+  `Postgresql{Hash,List,Set,SortedSet,Stream,KeyLock,StructuredValue}Methods`. The v0.1.4 fixture is a
+  `pg_dump --inserts` of a database written by a real v0.1.4 node over REST and RESP, with its extent
+  files, under `src/Test.Shared/Fixtures/v014/`. Tests: DurableSchema 17 of 17 (T-DMG-01 to T-DMG-15
+  plus two), DurableMemberQuery 6 of 6. Deviations: (1) the elided column lists were filled from D28 to
+  D32; (2) stream id parts are stored in `bigint` with the sign bit flipped so ids above 2^63 sort as in
+  Redis, and entry fields are one varint-framed `bytea`; (3) a structured value's `size_bytes` equals
+  `member_bytes`; (4) older implementation files keep their inline SQL, only new tables' SQL is in
+  `Queries/`; (5) `IMetadataDatabaseDriver.StructuredValues` (default null) and `Extent.SnapshotUtc`;
+  (6) `ExpiryMigrationSuite` accepts schema v6 or later; (7) upserts' prior-state CTEs are
+  `MATERIALIZED` without `FOR UPDATE` (the key lock serializes writers, and `FOR UPDATE` hid the prior
+  row from `RETURNING`).
+- **2026-12-05: M8 part 1 (agent track, merged).** M8-01 (`KeyLockOrder`, `PostgresqlKeyLockMethods`),
+  M8-06 (`StructuredSnapshotWriter`, started only when `StructuredValues` is present, flushed on
+  shutdown), M8-07 (version 2 rehydration, `StaleSnapshots` and `StructuredRestored` in the report),
+  M8-09 (`JanitorService.RemoveOrphanExtentsAsync`, hourly, Info), and M8-10 (cache bypass in the read
+  and write services). M8-08's janitor half is done; the replacement half waits for the engine. Tests:
+  DurableEngine 10 passed and 11 skipped, DurableSnapshot 24 passed and 4 skipped, skipped cases marked
+  "Needs the Durable engine (M8-02)". Deviations: (1) an orphan file is removed only when its container
+  exists in the database and the extent is newer than the container row, so a fresh database pointed at
+  existing storage keeps files rehydration needs (a restored older backup with newer storage can still
+  lose files of containers that existed at backup time; documented in M22); (2) file age comes from a new
+  default member `IExtentStorageDriver.GetLastWriteUtcAsync` (null skips the file);
+  (3) `IExtentMethods.ReadExistingIdsAsync` is a default member; (4) a structured value with no snapshot
+  yet has no expiry sidecar, and its first snapshot carries the expiry; (5) the snapshot payload is
+  encoded in memory, not paged. Merged regression on net10.0: 510 cases, 488 passed, 0 failed,
+  22 skipped.

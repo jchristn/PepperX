@@ -57,6 +57,50 @@ namespace PepperX.Core.Database.Postgresql
         /// <inheritdoc />
         public IEventMethods Events => _Events ?? throw new InvalidOperationException("Driver is not initialized.");
 
+        /// <summary>
+        /// The pooled data source. The Durable data-type engine opens one connection and transaction per command
+        /// from it and composes the member-table methods below on that transaction.
+        /// </summary>
+        public NpgsqlDataSource DataSource => _DataSource ?? throw new InvalidOperationException("Driver is not initialized.");
+
+        /// <summary>
+        /// Per-key advisory locks (D8).
+        /// </summary>
+        public PostgresqlKeyLockMethods KeyLocks { get; } = new PostgresqlKeyLockMethods();
+
+        /// <summary>
+        /// Hash field rows.
+        /// </summary>
+        public PostgresqlHashMethods Hashes { get; } = new PostgresqlHashMethods();
+
+        /// <summary>
+        /// List element rows.
+        /// </summary>
+        public PostgresqlListMethods Lists { get; } = new PostgresqlListMethods();
+
+        /// <summary>
+        /// Set member rows.
+        /// </summary>
+        public PostgresqlSetMethods Sets { get; } = new PostgresqlSetMethods();
+
+        /// <summary>
+        /// Sorted-set member rows.
+        /// </summary>
+        public PostgresqlSortedSetMethods SortedSets { get; } = new PostgresqlSortedSetMethods();
+
+        /// <summary>
+        /// Stream rows.
+        /// </summary>
+        public PostgresqlStreamMethods Streams { get; } = new PostgresqlStreamMethods();
+
+        /// <summary>
+        /// The extents-row side of structured values: create, record a change, snapshot reads, and restore.
+        /// </summary>
+        public PostgresqlStructuredValueMethods Structured => _Structured ?? throw new InvalidOperationException("Driver is not initialized.");
+
+        /// <inheritdoc />
+        IStructuredValueMethods? IMetadataDatabaseDriver.StructuredValues => _Structured;
+
         #endregion
 
         #region Private-Members
@@ -73,6 +117,7 @@ namespace PepperX.Core.Database.Postgresql
         private IRequestHistoryMethods? _RequestHistory;
         private IMultipartMethods? _MultipartUploads;
         private IEventMethods? _Events;
+        private PostgresqlStructuredValueMethods? _Structured;
         private bool _Disposed;
 
         #endregion
@@ -113,6 +158,7 @@ namespace PepperX.Core.Database.Postgresql
             _RequestHistory = new PostgresqlRequestHistoryMethods(_DataSource);
             _MultipartUploads = new PostgresqlMultipartMethods(_DataSource);
             _Events = new PostgresqlEventMethods(_DataSource);
+            _Structured = new PostgresqlStructuredValueMethods(_DataSource, Hashes, Lists, Sets, SortedSets, Streams);
 
             _Logging?.Info(_Header + "initialized");
         }
