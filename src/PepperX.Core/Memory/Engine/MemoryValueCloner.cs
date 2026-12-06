@@ -77,7 +77,8 @@ namespace PepperX.Core.Memory.Engine
             MemoryTimeSeriesValue? series = source as MemoryTimeSeriesValue;
             if (series != null) return MemoryTimeSeriesOperations.CloneValue(series);
             MemorySketchValue? sketch = source as MemorySketchValue;
-            if (sketch != null) return MemorySketchOperations.Clone(sketch);
+            // Redis's probabilistic module types (Bloom, Cuckoo, Count-min, Top-K, t-digest) have no copy callback.
+            if (sketch != null) throw new CommandException(VectorSetErrors.CopyNotSupported);
             // Redis's vector set module type has no copy callback.
             if (source is MemoryVectorSetValue) throw new CommandException(VectorSetErrors.CopyNotSupported);
 

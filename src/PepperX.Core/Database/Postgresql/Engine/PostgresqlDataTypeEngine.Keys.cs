@@ -571,8 +571,12 @@ namespace PepperX.Core.Database.Postgresql
                 return;
             }
 
-            // Redis's vector set module type has no copy callback.
-            if (source.ValueType == ValueTypeEnum.VectorSet) throw new CommandException(VectorSetErrors.CopyNotSupported);
+            // Redis's vector set and probabilistic module types have no copy callback.
+            if (source.ValueType == ValueTypeEnum.VectorSet || source.ValueType == ValueTypeEnum.BloomFilter || source.ValueType == ValueTypeEnum.CuckooFilter
+                || source.ValueType == ValueTypeEnum.CountMinSketch || source.ValueType == ValueTypeEnum.TopK || source.ValueType == ValueTypeEnum.TDigest)
+            {
+                throw new CommandException(VectorSetErrors.CopyNotSupported);
+            }
             Extent copy = await s.CreateAsync(to, destinationKey, source.ValueType, source.ExpiresUtc, false, token).ConfigureAwait(false);
             long count = source.MemberCount;
             long bytes = source.MemberBytes;

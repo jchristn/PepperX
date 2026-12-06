@@ -389,14 +389,18 @@ namespace Test.Shared.Suites.Probabilistic
             await s.Engine.ValueReplaceAsync(s.Context, new ValueReplaceRequest { Key = "env", Envelope = again.Envelope }, token).ConfigureAwait(false);
             Check.Equal(expected, await ReadsAsync(s, f, "env", false).ConfigureAwait(false), "replace overwrites on " + s.Target);
 
-            // COPY is a deep copy; RENAME moves the sketch.
-            Check.Equal(":1\r\n", await s.RunAsync("COPY", "k", "c").ConfigureAwait(false), "COPY");
-            Check.Equal(expected, await ReadsAsync(s, f, "c", true).ConfigureAwait(false), "the copy answers the same on " + s.Target);
+            // Redis's probabilistic module types have no copy callback: COPY is refused and creates nothing (Redis
+            // 8.12.1 replies the same for all five, found by the differential fuzzer). RENAME moves the sketch.
+            Check.Equal("-ERR not supported for this module key\r\n", await s.RunAsync("COPY", "k", "c").ConfigureAwait(false), "COPY refused");
+            Check.Equal("-ERR not supported for this module key\r\n", await s.RunAsync("COPY", "k", "c", "REPLACE").ConfigureAwait(false), "COPY REPLACE refused");
+            Check.Equal(":0\r\n", await s.RunAsync("EXISTS", "c").ConfigureAwait(false), "a refused COPY creates nothing");
+            await s.Engine.ValueReplaceAsync(s.Context, new ValueReplaceRequest { Key = "c", Envelope = again.Envelope }, token).ConfigureAwait(false);
+            Check.Equal(expected, await ReadsAsync(s, f, "c", true).ConfigureAwait(false), "an envelope copy answers the same on " + s.Target);
             await s.OkAsync(SketchFamily.At(f.Write, "c")).ConfigureAwait(false);
-            Check.Equal(expected, await ReadsAsync(s, f, "k", true).ConfigureAwait(false), "writing the copy leaves the source alone");
-            Check.Equal(":0\r\n", await s.RunAsync("COPY", "k", "c").ConfigureAwait(false), "COPY onto an existing key");
-            Check.Equal(":1\r\n", await s.RunAsync("COPY", "k", "c", "REPLACE").ConfigureAwait(false), "COPY REPLACE");
-            Check.Equal(expected, await ReadsAsync(s, f, "c", true).ConfigureAwait(false), "COPY REPLACE restores the source's sketch");
+            Check.Equal(expected, await ReadsAsync(s, f, "k", true).ConfigureAwait(false), "writing the envelope copy leaves the source alone");
+            ValueReadResult restore = await s.Engine.ValueReadAsync(s.Context, new ValueReadRequest { Key = "k" }, token).ConfigureAwait(false);
+            await s.Engine.ValueReplaceAsync(s.Context, new ValueReplaceRequest { Key = "c", Envelope = restore.Envelope }, token).ConfigureAwait(false);
+            Check.Equal(expected, await ReadsAsync(s, f, "c", true).ConfigureAwait(false), "a second envelope copy restores the source's sketch on " + s.Target);
             Check.Equal("+OK\r\n", await s.RunAsync("RENAME", "c", "r").ConfigureAwait(false), "RENAME");
             Check.Equal(":0\r\n", await s.RunAsync("EXISTS", "c").ConfigureAwait(false), "renamed away");
             Check.Equal(expected, await ReadsAsync(s, f, "r", true).ConfigureAwait(false), "the renamed key answers the same on " + s.Target);

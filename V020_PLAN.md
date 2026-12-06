@@ -1366,12 +1366,12 @@ SDK suites green; console apps run end to end.
 
 ## Phase M19: Docker and deployment
 
-- [ ] **M19-01** `docker/config/memory.json`, root `pepperx.memory.json`.
-- [ ] **M19-02** `docker/compose.memory.yaml`: one Memory node, the dashboard, optional bundled
+- [x] **M19-01** `docker/config/memory.json`, root `pepperx.memory.json`.
+- [x] **M19-02** `docker/compose.memory.yaml`: one Memory node, the dashboard, optional bundled
   telemetry, no PostgreSQL, `mem_limit` from `PEPPERX_MEMORY_LIMIT` (default `2g`).
-- [ ] **M19-03** `docker/.env` additions; factory reset scripts handle Memory mode.
-- [ ] **M19-04** Durable compose: confirm migration 7 runs on the existing volume on upgrade.
-- [ ] **M19-05** `docker/README.md`: Memory mode, upgrading a Durable stack to 0.2.0 (all nodes
+- [x] **M19-03** `docker/.env` additions; factory reset scripts handle Memory mode.
+- [x] **M19-04** Durable compose: confirm migration 7 runs on the existing volume on upgrade.
+- [x] **M19-05** `docker/README.md`: Memory mode, upgrading a Durable stack to 0.2.0 (all nodes
   together, D7), the RedisInsight checklist, and running Memory mode beside the Durable stack.
 
 **Gate:** both compose files come up healthy from a clean machine; redis-cli, the dashboard, and
@@ -1393,7 +1393,7 @@ Runs alongside M2 onward; each piece lands before the first phase that needs it.
   per-step tolerances only for wall-clock values and stream ids generated from time).
 - [ ] **M20-04** Engine contract suite (T-ENG): every `IDataTypeEngine` operation tested directly
   against both engines with identical expectations.
-- [ ] **M20-05** `RespDifferentialFuzzSuite`: seeded random commands over the whole command table,
+- [x] **M20-05** `RespDifferentialFuzzSuite`: seeded random commands over the whole command table,
   compared with Redis, printing the seed and the first divergent command.
 - [ ] **M20-06** Register every suite in `PepperXSuites.All`; xUnit and NUnit pick them up through
   `PepperXSuiteProvider`.
@@ -2559,3 +2559,17 @@ deviation from this plan (new decisions go into §2 as well).
   `Command`. M15-04 awaits the compose repro; M12 must call the pub/sub and blocked-client telemetry hooks
   and read the RESP settings live. Merged regression on net10.0: 4419 cases, 4338 passed, 0 failed,
   81 skipped.
+- **2026-12-06: M19, M20-05, and the interop scripts of M20-07 (agent track, merged).** Memory-mode
+  config files, `docker/compose.memory.yaml` (`mem_limit` from `PEPPERX_MEMORY_LIMIT`), `.env`
+  additions, reset scripts with `--memory`, docker README sections, T-SRV-31 (runs when
+  `PEPPERX_DOCKER_SMOKE_IMAGE` is set). M19-04 verified: a v0.1.4 two-node stack upgraded with a local
+  test image; one node applied migration 7, data stayed readable and writable. `RespDifferentialFuzzSuite`
+  T-FUZ-01..20 on both targets (25 commands per seed by default; `PEPPERX_FUZZ_COMMANDS`, `_SEED`,
+  `_PROTOCOL`, `_TRACE`), clean at 10,000 commands per seed. `tests/redis-py/interop.py`,
+  `tests/ioredis/interop.mjs`, `tests/RedisBenchmark.sh`/`.bat`. Fuzz fixes: COPY of sketch keys refused
+  as Redis does; Memory SORT treats an empty element as not a number. Found: inline commands are not
+  supported (`PING_INLINE` hangs; fix in progress), a possible Memory envelope aliasing in
+  `ValueReplaceAsync` (fix in progress), Redis's time series label index goes stale after RENAME over a
+  key. Debug-build benchmark in Memory mode: unpipelined SET 0.96 and GET 0.85 of Redis; 16-deep
+  pipelines 0.29 and 0.33 (target 0.40), to recheck on Release in M21. Merged regression on net10.0:
+  4459 cases, 4378 passed, 0 failed, 81 skipped.

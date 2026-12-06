@@ -1,0 +1,13 @@
+{
+  "name": "pepperx-ioredis-interop",
+  "version": "0.2.0",
+  "private": true,
+  "description": "ioredis interop check for PepperX (M20-07, T-RIO).",
+  "type": "module",
+  "scripts": {
+    "interop": "node interop.mjs"
+  },
+  "dependencies": {
+    "ioredis": "^5.11.1"
+  }
+}
