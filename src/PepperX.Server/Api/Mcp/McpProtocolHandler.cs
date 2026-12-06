@@ -56,6 +56,11 @@ namespace PepperX.Server.Api.Mcp
         private readonly LoggingModule? _Logging;
         private readonly DataTypeService? _DataTypes;
 
+        private static readonly JsonSerializerOptions _ResultOptions = new JsonSerializerOptions
+        {
+            Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+        };
+
         private McpHttpServer? _Http;
         private McpTcpServer? _Tcp;
         private CancellationTokenSource? _Cts;
@@ -298,7 +303,7 @@ namespace PepperX.Server.Api.Mcp
                     return Ok(DataTypeService.ToElement(CommandReplyJsonMapper.ToResponseJson(reply)));
                 });
 
-                Reg("pepperx_transaction", "Run several Redis data-type commands atomically and isolated, like MULTI/EXEC: no other client sees a partial result. Each entry of commands has key, command, and arguments as in pepperx_command. With watch ([{\"key\",\"version\"}], the version from pepperx_object_read or pepperx_object_read_metadata, 0 for a key that did not exist), the commands run only if no watched key changed; otherwise executed is false and nothing ran, so read again and retry. A command's runtime error (for example WRONGTYPE) is returned in its place and the others still run, as in Redis; a command that does not parse cancels the whole transaction (EXECABORT). The container is created if it does not exist. " + mode, SchemaTransaction(), async (a, ct) =>
+                Reg("pepperx_transaction", "Run several Redis data-type commands (on strings, hashes, lists, sets, sorted sets, streams, and the other native Redis types) atomically and isolated, like MULTI/EXEC: no other client sees a partial result. Each entry of commands has key, command, and arguments as in pepperx_command. With watch ([{\"key\",\"version\"}], the version from pepperx_object_read or pepperx_object_read_metadata, 0 for a key that did not exist), the commands run only if no watched key changed; otherwise executed is false and nothing ran, so read again and retry. A command's runtime error (for example WRONGTYPE) is returned in its place and the others still run, as in Redis; a command that does not parse cancels the whole transaction (EXECABORT). The container is created if it does not exist. " + mode, SchemaTransaction(), async (a, ct) =>
                 {
                     TransactionRequest request = new TransactionRequest { Watch = a.Watch, Commands = a.Commands };
                     DataTypeTransactionResult result = await _DataTypes.TransactionAsync(a.Container ?? string.Empty, request, CommandSourceEnum.Mcp, ct).ConfigureAwait(false);
@@ -676,7 +681,9 @@ namespace PepperX.Server.Api.Mcp
 
         private McpToolCallResult Ok(object result)
         {
-            return McpToolCallResult.FromStructured(result);
+            // Enums render as their names (ValueType "Hash", not 1), as they do on REST, so an agent can read them.
+            if (result is JsonElement) return McpToolCallResult.FromStructured(result);
+            return McpToolCallResult.FromStructured(JsonSerializer.SerializeToElement(result, result.GetType(), _ResultOptions));
         }
 
         private static McpToolCallResult Err(string message)

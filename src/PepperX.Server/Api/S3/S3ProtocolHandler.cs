@@ -324,7 +324,7 @@ namespace PepperX.Server.Api.S3
 
                 foreach (PepperX.Core.Models.ObjectMetadata meta in page.Objects)
                 {
-                    result.Contents.Add(new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + ResolveEtag(meta.Etag, meta.Md5, meta.Sha256) + "\"", meta.SizeBytes, _Owner));
+                    result.Contents.Add(new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + ResolveEtag(meta.Etag, meta.Md5, meta.Sha256) + "\"", meta.ValueType == ValueTypeEnum.String ? meta.SizeBytes : meta.MemberBytes, _Owner));
                 }
 
                 return result;

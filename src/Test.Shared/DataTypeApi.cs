@@ -206,6 +206,8 @@ namespace Test.Shared
             int? index = null;
             if (meta.TryGetProperty("RespDatabaseIndex", out JsonElement idx) && idx.ValueKind == JsonValueKind.Number) index = idx.GetInt32();
             DataTypeContext context = new DataTypeContext(new DataTypeContainer(meta.GetProperty("Id").GetString()!, container, index));
+            // RESP3 (HELLO 3), the shape the JSON mapping follows.
+            context.ReplyProtocol = PepperX.Core.Enums.ReplyProtocolEnum.Resp3;
             List<ReadOnlyMemory<byte>> parts = new List<ReadOnlyMemory<byte>>();
             foreach (object a in args) parts.Add(a is byte[] b ? b : Encoding.UTF8.GetBytes(Convert.ToString(a, System.Globalization.CultureInfo.InvariantCulture)!));
             DataTypeCommand command = DataTypeCommandParser.Parse(parts);

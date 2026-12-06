@@ -52,7 +52,10 @@ namespace PepperX.Core.Database.Postgresql
                 if (existing != null && request.NoOverwrite) throw new ObjectAlreadyExistsException(context.Container.Name, request.Key);
 
                 ValueReplaceResult result = new ValueReplaceResult();
-                if (envelope.PresentCount() == 0 && envelope.ValueType != ValueTypeEnum.Stream)
+                // An envelope with no members deletes the key, as Redis deletes an emptied collection; a stream is
+                // kept while it has consumer groups (T-ENV-49), matching the Memory engine.
+                bool emptyStream = envelope is StreamEnvelope se && se.Entries.Count == 0 && se.Groups.Count == 0;
+                if ((envelope.PresentCount() == 0 && envelope.ValueType != ValueTypeEnum.Stream) || emptyStream)
                 {
                     if (existing != null) await s.DeleteAsync(context.Container, existing, true, token).ConfigureAwait(false);
                     result.Deleted = true;

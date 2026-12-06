@@ -86,7 +86,7 @@ namespace Test.Shared.Suites
                 });
         }
 
-        private static async Task<AmazonS3Client> NewClientAsync(CancellationToken ct)
+        internal static async Task<AmazonS3Client> NewClientAsync(CancellationToken ct)
         {
             RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
             AmazonS3Config config = new AmazonS3Config
