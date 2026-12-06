@@ -1,0 +1,21 @@
+OK
+(integer) 1
+(integer) 0
+(integer) 3
+(integer) 1
+OK
+(integer) 4
+(integer) 0
+(integer) 1
+(integer) 0
+(integer) 1
+(integer) 7
+OK
+(integer) 26
+(integer) 6
+(integer) 6
+(integer) 6
+"\x01"
+1) (integer) 0
+2) (integer) 255
+3) (integer) 9

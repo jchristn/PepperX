@@ -1,17 +1,24 @@
 @echo off
 setlocal enabledelayedexpansion
 ::============================================================================
-:: RestClientTest.bat - exercises the PepperX native REST API surface via curl.
+:: RestClientTest.bat - exercises the PepperX native REST API surface via cURL
+:: and jq. Matches RestClientTest.sh step for step.
 ::
 :: Usage:
 ::   RestClientTest.bat [--endpoint URL]
 ::
-:: Arguments (all optional; system defaults are assumed when omitted):
+:: Arguments (all optional):
 ::   --endpoint URL   Base REST endpoint. Default: http://localhost:8000
 ::
 :: PepperX REST is unauthenticated by design, so no credentials are required.
+:: The node's mode (Durable or Memory) is read from GET / and picks the
+:: expectations for the memory and backup routes. cURL and jq come from
+:: PEPPERX_CLIENT_CURL / PEPPERX_CLIENT_JQ, the PATH, or the images pinned in
+:: tests\clients.env. Exits 0 when every step passes, 1 on a mismatch, 2 on bad
+:: arguments, and 3 when cURL or jq is unavailable.
 ::============================================================================
 
+set "PXLIB=%~dp0clients-lib.bat"
 set "ENDPOINT=http://localhost:8000"
 
 :parse
@@ -21,293 +28,429 @@ if /i "%~1"=="--help"     ( goto usage )
 echo Unknown argument: %~1
 goto usage
 :parsed
-
-:: strip a trailing slash from the endpoint
 if "%ENDPOINT:~-1%"=="/" set "ENDPOINT=%ENDPOINT:~0,-1%"
 
-:: --- dependency check -------------------------------------------------------
-where curl >nul 2>nul
-if errorlevel 1 (
-    echo.
-    echo Missing dependency: 'curl' command not found.
-    echo Install curl ^(bundled with Windows 10/11^) and ensure it is on PATH.
-    echo.
-    exit /b 2
-)
-
-:: --- workspace --------------------------------------------------------------
-set "WORK=%TEMP%\pxrest_%RANDOM%%RANDOM%"
-mkdir "%WORK%" 2>nul
-set "BODYF=%WORK%\body.out"
-set "CODEF=%WORK%\code.out"
-set "JSONF=%WORK%\req.json"
-set "PAYLOADF=%WORK%\payload.bin"
-set "FAILF=%WORK%\fails.txt"
-type nul > "%FAILF%"
-
+call "%PXLIB%" :loadenv
+call "%PXLIB%" :work
+call "%PXLIB%" :require CURL || exit /b 3
+call "%PXLIB%" :require JQ || exit /b 3
+call "%PXLIB%" :url CURL "%ENDPOINT%"
+set "EP=!PX_URL!"
+set "CURL=!PX_CMD_CURL!"
+set "JQ=!PX_CMD_JQ!"
+set "EXTRA="
 set "CT=resttest%RANDOM%%RANDOM%"
-set /a PASS=0
-set /a FAIL=0
 
+call "%PXLIB%" :describe CURL
+set "DCURL=!PX_DESC!"
+call "%PXLIB%" :describe JQ
 echo Running REST client tests against %ENDPOINT%
+echo curl: !DCURL!    jq: !PX_DESC!
 echo Test container: %CT%
 echo.
 
-:: --- health / discovery -----------------------------------------------------
+:: --- health / discovery -------------------------------------------------------
 set "EXTRA="
-call :req "GET / (server info)" "/" 200
-call :contains "GET / body contains PepperX" "PepperX"
-
+call :req "GET / (server info)" 200 GET "/"
+> f.jq echo .Name
+call :jb -r
+set "EXP=PepperX"
+call "%PXLIB%" :eq "GET / names PepperX"
+> f.jq echo .Mode
+call :jb -r
+set "MODE=!OUT!"
+echo        node mode: !MODE!
 set "EXTRA="
-call :req "GET /v1.0/api/health" "/v1.0/api/health" 200
-
-:: --- container lifecycle ----------------------------------------------------
-> "%JSONF%" echo {"Name":"%CT%","Tags":{"team":"platform"}}
-set "EXTRA=-X PUT -H "Content-Type: application/json" --data-binary "@%JSONF%""
-call :req "PUT /v1.0/containers (create)" "/v1.0/containers" 201
-
+call :req "GET /v1.0/api/health" 200 GET "/v1.0/api/health"
+> f.jq echo "\(.Status) \(.Mode)"
+call :jb -r
+set "EXP=Healthy !MODE!"
+call "%PXLIB%" :eq "health is Healthy in the node's mode"
 set "EXTRA="
-call :req "GET /v1.0/containers/{c}" "/v1.0/containers/%CT%" 200
+call :req "GET /openapi.json" 200 GET "/openapi.json"
+> f.jq echo .openapi ^| split(".")[0]
+call :jb -r
+set "EXP=3"
+call "%PXLIB%" :eq "OpenAPI is version 3"
+> f.jq echo .paths ^| has("/v1.0/containers/{container}/command")
+call :jb -r
+set "EXP=true"
+call "%PXLIB%" :eq "OpenAPI lists the command route"
 
-set "EXTRA=--head"
-call :req "HEAD /v1.0/containers/{c}" "/v1.0/containers/%CT%" 200
-
+:: --- container lifecycle ------------------------------------------------------
+> req.json echo {"Name":"%CT%","Tags":{"team":"platform"}}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "PUT /v1.0/containers (create)" 201 PUT "/v1.0/containers"
+> f.jq echo .Name
+call :jb -r
+set "EXP=%CT%"
+call "%PXLIB%" :eq "created container name"
 set "EXTRA="
-call :req "GET /v1.0/containers (list)" "/v1.0/containers" 200
-
-> "%JSONF%" echo {"MaxResults":10}
-set "EXTRA=-X POST -H "Content-Type: application/json" --data-binary "@%JSONF%""
-call :req "POST /v1.0/containers/enumerate" "/v1.0/containers/enumerate" 200
-
-> "%JSONF%" echo {"team":"platform","env":"staging"}
-set "EXTRA=-X PUT -H "Content-Type: application/json" --data-binary "@%JSONF%""
-call :req "PUT /v1.0/containers/{c}/tags" "/v1.0/containers/%CT%/tags" 200
-
-:: --- per-container caching ---------------------------------------------------
+call :req "GET /v1.0/containers/{c}" 200 GET "/v1.0/containers/%CT%"
+> f.jq echo .Tags.team
+call :jb -r
+set "EXP=platform"
+call "%PXLIB%" :eq "container tags"
 set "EXTRA="
-call :req "GET /v1.0/containers/{c}/cache" "/v1.0/containers/%CT%/cache" 200
-
-> "%JSONF%" echo {"Enabled":true,"Policy":"LRU","MaxObjects":500,"MaxMemoryBytes":0,"EvictCount":5,"MaxCacheableObjectBytes":1048576}
-set "EXTRA=-X PUT -H "Content-Type: application/json" --data-binary "@%JSONF%""
-call :req "PUT /v1.0/containers/{c}/cache" "/v1.0/containers/%CT%/cache" 200
-
-:: --- object lifecycle -------------------------------------------------------
-> "%PAYLOADF%" echo hello pepperx
-set "EXTRA=-X PUT --data-binary "@%PAYLOADF%""
-call :req "PUT object (raw body)" "/v1.0/containers/%CT%/object?key=hello.txt" 201
-
+call :req "HEAD /v1.0/containers/{c}" 200 HEAD "/v1.0/containers/%CT%"
 set "EXTRA="
-call :req "GET object" "/v1.0/containers/%CT%/object?key=hello.txt" 200
-call :contains "GET object body matches" "hello pepperx"
-
-set "EXTRA=--head"
-call :req "HEAD object" "/v1.0/containers/%CT%/object?key=hello.txt" 200
-
+call :req "GET /v1.0/containers (list)" 200 GET "/v1.0/containers"
+> f.jq echo .Objects[] ^| select(.Name == $c) ^| .Name
+call :jb -r --arg c %CT%
+set "EXP=%CT%"
+call "%PXLIB%" :eq "list includes the container"
+> req.json echo {"MaxResults":10}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "POST /v1.0/containers/enumerate" 200 POST "/v1.0/containers/enumerate"
+> req.json echo {"team":"platform","env":"staging"}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "PUT /v1.0/containers/{c}/tags" 200 PUT "/v1.0/containers/%CT%/tags"
 set "EXTRA="
-call :req "GET object metadata" "/v1.0/containers/%CT%/object/metadata?key=hello.txt" 200
+call :req "GET /v1.0/containers/{c}/cache" 200 GET "/v1.0/containers/%CT%/cache"
+> req.json echo {"Enabled":true,"Policy":"LRU","MaxObjects":500,"MaxMemoryBytes":0,"EvictCount":5,"MaxCacheableObjectBytes":1048576}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "PUT /v1.0/containers/{c}/cache" 200 PUT "/v1.0/containers/%CT%/cache"
+> f.jq echo .MaxObjects
+call :jb -r
+set "EXP=500"
+call "%PXLIB%" :eq "cache MaxObjects applied"
 
-> "%JSONF%" echo {"Labels":["metric","cpu"],"Tags":{"reviewed":"true"},"ClearObject":false}
-set "EXTRA=-X PUT -H "Content-Type: application/json" --data-binary "@%JSONF%""
-call :req "PUT object metadata (update)" "/v1.0/containers/%CT%/object/metadata?key=hello.txt" 200
-
-> "%JSONF%" echo {"ContentType":"text/plain","DataBase64":"aGVsbG8="}
-set "EXTRA=-X POST -H "Content-Type: application/json" --data-binary "@%JSONF%""
-call :req "POST object (JSON envelope)" "/v1.0/containers/%CT%/object?key=json1" 201
-
+:: --- object lifecycle ---------------------------------------------------------
+> payload.bin echo hello pepperx
+call "%PXLIB%" :md5 payload.bin PAYLOAD_MD5
+set "EXTRA=-H "Content-Type: text/plain" --data-binary @payload.bin"
+call :req "PUT object (raw body)" 201 PUT "/v1.0/containers/%CT%/object?key=hello.txt"
+> f.jq echo "\(.Md5) \(.ValueType)"
+call :jb -r
+set "EXP=!PAYLOAD_MD5! String"
+call "%PXLIB%" :eq "write result Md5 and ValueType"
 set "EXTRA="
-call :req "GET objects (list)" "/v1.0/containers/%CT%/objects?maxResults=10" 200
-
-> "%JSONF%" echo {"MaxResults":10}
-set "EXTRA=-X POST -H "Content-Type: application/json" --data-binary "@%JSONF%""
-call :req "POST search in container" "/v1.0/containers/%CT%/objects/enumerate" 200
-
-> "%JSONF%" echo {"MaxResults":10}
-set "EXTRA=-X POST -H "Content-Type: application/json" --data-binary "@%JSONF%""
-call :req "POST search all containers" "/v1.0/objects/enumerate" 200
-
-:: --- multipart uploads (native REST) ----------------------------------------
-:: Single-part uploads exercise the full lifecycle without needing a 5 MiB part
-:: (only non-final parts have a minimum size).
-> "%WORK%\mppart.bin" echo REST multipart body
-
-set "UPLOADID="
-set "EXTRA=-X POST"
-call :req "POST initiate multipart" "/v1.0/containers/%CT%/multipart-uploads?key=mpkey&contentType=application/octet-stream" 201
-call :jsonprop UPLOADID UploadId
-
-if defined UPLOADID (
-    set "EXTRA=-X PUT --data-binary "@%WORK%\mppart.bin""
-    call :req "PUT upload part 1" "/v1.0/containers/%CT%/multipart-uploads/!UPLOADID!/parts/1" 200
-    call :jsonprop PARTETAG ETag
-
-    set "EXTRA="
-    call :req "GET list parts" "/v1.0/containers/%CT%/multipart-uploads/!UPLOADID!/parts" 200
-    call :contains "list parts shows part 1" "\"PartNumber\":1"
-
-    > "%JSONF%" echo {"Parts":[{"PartNumber":1,"ETag":"!PARTETAG!"}]}
-    set "EXTRA=-X POST -H "Content-Type: application/json" --data-binary "@%JSONF%""
-    call :req "POST complete multipart" "/v1.0/containers/%CT%/multipart-uploads/!UPLOADID!/complete" 200
-
-    set "EXTRA="
-    call :req "GET assembled object" "/v1.0/containers/%CT%/object?key=mpkey" 200
-    call :contains "assembled object body matches" "REST multipart body"
-
-    set "EXTRA=-X DELETE"
-    call :req "DELETE assembled object" "/v1.0/containers/%CT%/object?key=mpkey" 204
-) else (
-    echo [SKIP] multipart lifecycle ^(server did not return an UploadId^)
-)
-
-:: copy-part flow: a source object copied as the only (last) part
-> "%WORK%\mpsrc.bin" echo copied via rest
-set "EXTRA=-X PUT --data-binary "@%WORK%\mpsrc.bin""
-call :req "PUT copy source object" "/v1.0/containers/%CT%/object?key=mpsrc" 201
-
-set "UPLOADID2="
-set "EXTRA=-X POST"
-call :req "POST initiate multipart (copy)" "/v1.0/containers/%CT%/multipart-uploads?key=mpcopy" 201
-call :jsonprop UPLOADID2 UploadId
-
-if defined UPLOADID2 (
-    set "EXTRA=-X PUT -H "x-pepperx-copy-source: %CT%/mpsrc""
-    call :req "PUT upload part (copy)" "/v1.0/containers/%CT%/multipart-uploads/!UPLOADID2!/parts/1" 200
-    call :jsonprop COPYETAG ETag
-
-    > "%JSONF%" echo {"Parts":[{"PartNumber":1,"ETag":"!COPYETAG!"}]}
-    set "EXTRA=-X POST -H "Content-Type: application/json" --data-binary "@%JSONF%""
-    call :req "POST complete multipart (copy)" "/v1.0/containers/%CT%/multipart-uploads/!UPLOADID2!/complete" 200
-
-    set "EXTRA="
-    call :req "GET copied object" "/v1.0/containers/%CT%/object?key=mpcopy" 200
-    call :contains "copied object body matches" "copied via rest"
-
-    set "EXTRA=-X DELETE"
-    call :req "DELETE copied object" "/v1.0/containers/%CT%/object?key=mpcopy" 204
-)
-
-:: abort flow: initiate, list, abort, list-gone
-set "UPLOADID3="
-set "EXTRA=-X POST"
-call :req "POST initiate multipart (abort)" "/v1.0/containers/%CT%/multipart-uploads?key=mpabort" 201
-call :jsonprop UPLOADID3 UploadId
-
-if defined UPLOADID3 (
-    set "EXTRA="
-    call :req "GET list-uploads (present)" "/v1.0/containers/%CT%/multipart-uploads" 200
-    call :contains "list-uploads shows mpabort" "mpabort"
-
-    set "EXTRA=-X DELETE"
-    call :req "DELETE abort upload" "/v1.0/containers/%CT%/multipart-uploads/!UPLOADID3!" 204
-
-    set "EXTRA="
-    call :req "GET list-uploads (after abort)" "/v1.0/containers/%CT%/multipart-uploads" 200
-    call :notcontains "list-uploads no longer shows mpabort" "mpabort"
-)
-
+call :req "GET object" 200 GET "/v1.0/containers/%CT%/object?key=hello.txt"
+fc /b payload.bin body.out >nul 2>&1
+call "%PXLIB%" :ok "GET object body matches" !errorlevel!
+set "EXTRA=-H "Range: bytes=0-4""
+call :req "GET object (Range)" 206 GET "/v1.0/containers/%CT%/object?key=hello.txt"
+set "C=type body.out"
+call "%PXLIB%" :cap
+set "EXP=hello"
+call "%PXLIB%" :eq "ranged body"
 set "EXTRA="
-call :req "GET multipart-uploads missing container 404" "/v1.0/containers/no-such-mpu-zzz/multipart-uploads" 404
-
-:: --- admin (read-only + safe rehydrate) -------------------------------------
+call :req "HEAD object" 200 HEAD "/v1.0/containers/%CT%/object?key=hello.txt"
+call :hdr x-pepperx-md5
+set "OUT=!HV!"
+set "EXP=!PAYLOAD_MD5!"
+call "%PXLIB%" :eq "HEAD x-pepperx-md5"
 set "EXTRA="
-call :req "GET /v1.0/admin/stats" "/v1.0/admin/stats" 200
+call :req "GET object metadata" 200 GET "/v1.0/containers/%CT%/object/metadata?key=hello.txt"
+> f.jq echo .ContentType
+call :jb -r
+set "EXP=text/plain"
+call "%PXLIB%" :eq "metadata ContentType"
+> req.json echo {"Labels":["metric","cpu"],"Tags":{"reviewed":"true"},"ClearObject":false}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "PUT object metadata (update)" 200 PUT "/v1.0/containers/%CT%/object/metadata?key=hello.txt"
 set "EXTRA="
-call :req "GET /v1.0/admin/nodes" "/v1.0/admin/nodes" 200
+call :req "GET object metadata (after update)" 200 GET "/v1.0/containers/%CT%/object/metadata?key=hello.txt"
+> f.jq echo .Labels ^| join(",")
+call :jb -r
+set "EXP=metric,cpu"
+call "%PXLIB%" :eq "metadata labels"
+> req.json echo {"ContentType":"text/plain","DataBase64":"aGVsbG8="}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "POST object (JSON body)" 201 POST "/v1.0/containers/%CT%/object?key=json1"
 set "EXTRA="
-call :req "GET /v1.0/admin/settings" "/v1.0/admin/settings" 200
-
-> "%JSONF%" echo {"Mode":"Verify"}
-set "EXTRA=-X POST -H "Content-Type: application/json" --data-binary "@%JSONF%""
-call :req "POST /v1.0/admin/rehydrate (Verify)" "/v1.0/admin/rehydrate" 200
-
-:: NOTE: POST /v1.0/admin/restart is intentionally NOT exercised here; it would
-:: terminate the node under test.
-
-:: --- request history --------------------------------------------------------
+call :req "GET object (JSON body result)" 200 GET "/v1.0/containers/%CT%/object?key=json1"
+set "C=type body.out"
+call "%PXLIB%" :cap
+set "EXP=hello"
+call "%PXLIB%" :eq "JSON body stored the decoded bytes"
 set "EXTRA="
-call :req "GET /v1.0/api/request-history" "/v1.0/api/request-history" 200
+call :req "GET objects (list)" 200 GET "/v1.0/containers/%CT%/objects?maxResults=10"
+
+:: --- structured values (envelopes) --------------------------------------------
+> req.json echo {"Type":"Hash","Value":{"name":"Ada","visits":"42"}}
+set "EXTRA=-H "Content-Type: application/vnd.pepperx.value+json" --data-binary @req.json"
+call :req "PUT hash envelope" 201 PUT "/v1.0/containers/%CT%/object?key=user:1"
+> f.jq echo "\(.ValueType) \(.MemberCount)"
+call :jb -r
+set "EXP=Hash 2"
+call "%PXLIB%" :eq "envelope write result"
 set "EXTRA="
-call :req "GET /v1.0/api/request-history/summary" "/v1.0/api/request-history/summary" 200
-
-:: --- negative path ----------------------------------------------------------
+call :req "GET hash envelope" 200 GET "/v1.0/containers/%CT%/object?key=user:1"
+set "C=type body.out"
+call "%PXLIB%" :cap
+set "EXP={"Type":"Hash","Encoding":"Utf8","Count":2,"Value":{"name":"Ada","visits":"42"}}"
+call "%PXLIB%" :eq "envelope read is exact"
 set "EXTRA="
-call :req "GET missing container is 404" "/v1.0/containers/no-such-container-zzz" 404
+call :req "HEAD hash" 200 HEAD "/v1.0/containers/%CT%/object?key=user:1"
+call :hdr x-pepperx-value-type
+set "OUT=!HV!"
+call :hdr x-pepperx-member-count
+set "OUT=!OUT! !HV!"
+set "EXP=Hash 2"
+call "%PXLIB%" :eq "HEAD value type and member count"
+> req.json echo {"ValueType":"List","Value":["a","b","c"]}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "POST list (inner Value)" 201 POST "/v1.0/containers/%CT%/object?key=queue"
+set "EXTRA="
+call :req "GET list page" 200 GET "/v1.0/containers/%CT%/object?key=queue&offset=1&count=1"
+set "C=type body.out"
+call "%PXLIB%" :cap
+set "EXP={"Type":"List","Encoding":"Utf8","Count":3,"Value":["b"]}"
+call "%PXLIB%" :eq "list page is exact"
 
-:: --- cleanup / delete surface -----------------------------------------------
-set "EXTRA=-X DELETE"
-call :req "DELETE object" "/v1.0/containers/%CT%/object?key=hello.txt" 204
-set "EXTRA=-X DELETE"
-call :req "DELETE object (json1)" "/v1.0/containers/%CT%/object?key=json1" 204
-set "EXTRA=-X DELETE"
-call :req "DELETE container (force)" "/v1.0/containers/%CT%?force=true" 204
+:: --- command interface --------------------------------------------------------
+> req.json echo {"Command":"HINCRBY","Arguments":["visits",1]}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "POST command HINCRBY" 200 POST "/v1.0/containers/%CT%/command?key=user:1"
+> f.jq echo .
+call :jb -c
+set "EXP={"Reply":43}"
+call "%PXLIB%" :eq "HINCRBY reply"
+> req.json echo {"Command":"HGETALL"}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "POST command HGETALL" 200 POST "/v1.0/containers/%CT%/command?key=user:1"
+> f.jq echo .
+call :jb -c
+set "EXP={"Reply":{"name":"Ada","visits":"43"}}"
+call "%PXLIB%" :eq "HGETALL reply is a map"
+> req.json echo {"Command":"GET"}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "POST command WRONGTYPE is 400" 400 POST "/v1.0/containers/%CT%/command?key=user:1"
+> f.jq echo "\(.Error) \(.Message)"
+call :jb -r
+set "EXP=CommandError WRONGTYPE Operation against a key holding the wrong kind of value"
+call "%PXLIB%" :eq "WRONGTYPE text"
+> req.json echo {"Command":"PING"}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "POST command PING is not allowed" 400 POST "/v1.0/containers/%CT%/command"
+> f.jq echo .Error
+call :jb -r
+set "EXP=CommandNotAllowed"
+call "%PXLIB%" :eq "PING refusal"
+> req.json echo {"Commands":[{"Key":"tx","Command":"SET","Arguments":["5"]},{"Key":"tx","Command":"INCRBY","Arguments":[2]}]}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "POST transaction (commit)" 200 POST "/v1.0/containers/%CT%/transaction"
+> f.jq echo .
+call :jb -c
+set "EXP={"Executed":true,"Replies":["OK",7]}"
+call "%PXLIB%" :eq "transaction replies"
+> req.json echo {"Watch":[{"Key":"tx","Version":0}],"Commands":[{"Key":"tx","Command":"INCR"}]}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "POST transaction (stale watch)" 200 POST "/v1.0/containers/%CT%/transaction"
+> f.jq echo .
+call :jb -c
+set "EXP={"Executed":false,"Replies":null}"
+call "%PXLIB%" :eq "stale watch does not execute"
 
-goto summary
+:: --- search -------------------------------------------------------------------
+> req.json echo {"MaxResults":100}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "POST search in container" 200 POST "/v1.0/containers/%CT%/objects/enumerate"
+> f.jq echo [.Objects[].Key] ^| sort ^| join(" ")
+call :jb -r
+set "EXP=hello.txt json1 queue tx user:1"
+call "%PXLIB%" :eq "search in container keys"
+> req.json echo {"MaxResults":10,"Prefix":"user:"}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "POST search all containers" 200 POST "/v1.0/objects/enumerate"
+set "EXTRA="
+call :req "GET indexes (none)" 200 GET "/v1.0/containers/%CT%/indexes"
+> f.jq echo .
+call :jb -c
+set "EXP={"Indexes":[]}"
+call "%PXLIB%" :eq "no indexes"
+> req.json echo {"Command":"FT.CREATE","Arguments":["idx:users","ON","HASH","PREFIX","1","user:","SCHEMA","name","TEXT"]}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "FT.CREATE via command" 200 POST "/v1.0/containers/%CT%/command"
+set "EXTRA="
+call :req "GET indexes" 200 GET "/v1.0/containers/%CT%/indexes"
+> f.jq echo .
+call :jb -c
+set "EXP={"Indexes":["idx:users"]}"
+call "%PXLIB%" :eq "index listed"
+set "EXTRA="
+call :req "GET index details" 200 GET "/v1.0/containers/%CT%/indexes/idx:users"
+> f.jq echo .index_name
+call :jb -r
+set "EXP=idx:users"
+call "%PXLIB%" :eq "index name"
+set "EXTRA="
+call :req "GET missing index is 404" 404 GET "/v1.0/containers/%CT%/indexes/idx:nosuch"
+> req.json echo {"Command":"FT.DROPINDEX","Arguments":["idx:users"]}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "FT.DROPINDEX via command" 200 POST "/v1.0/containers/%CT%/command"
+
+:: --- multipart uploads (native REST) ------------------------------------------
+> mppart.bin echo REST multipart body
+set "EXTRA="
+call :req "POST initiate multipart" 201 POST "/v1.0/containers/%CT%/multipart-uploads?key=mpkey&contentType=application/octet-stream"
+> f.jq echo .UploadId
+call :jb -r
+set "UPLOADID=!OUT!"
+set "EXTRA=--data-binary @mppart.bin"
+call :req "PUT upload part 1" 200 PUT "/v1.0/containers/%CT%/multipart-uploads/!UPLOADID!/parts/1"
+> f.jq echo .ETag
+call :jb -r
+set "PARTETAG=!OUT!"
+set "EXTRA="
+call :req "GET list parts" 200 GET "/v1.0/containers/%CT%/multipart-uploads/!UPLOADID!/parts"
+> f.jq echo [.Parts[].PartNumber] ^| join(",")
+call :jb -r
+set "EXP=1"
+call "%PXLIB%" :eq "list parts shows part 1"
+> req.json echo {"Parts":[{"PartNumber":1,"ETag":"!PARTETAG!"}]}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "POST complete multipart" 200 POST "/v1.0/containers/%CT%/multipart-uploads/!UPLOADID!/complete"
+set "EXTRA="
+call :req "GET assembled object" 200 GET "/v1.0/containers/%CT%/object?key=mpkey"
+fc /b mppart.bin body.out >nul 2>&1
+call "%PXLIB%" :ok "assembled object body matches" !errorlevel!
+set "EXTRA="
+call :req "DELETE assembled object" 204 DELETE "/v1.0/containers/%CT%/object?key=mpkey"
+set "EXTRA="
+call :req "POST initiate multipart (abort)" 201 POST "/v1.0/containers/%CT%/multipart-uploads?key=mpabort"
+> f.jq echo .UploadId
+call :jb -r
+set "UPLOADID3=!OUT!"
+set "EXTRA="
+call :req "GET list-uploads (present)" 200 GET "/v1.0/containers/%CT%/multipart-uploads"
+set "HAYFILE=body.out"
+set "EXP=mpabort"
+call "%PXLIB%" :has "list-uploads shows mpabort"
+set "EXTRA="
+call :req "DELETE abort upload" 204 DELETE "/v1.0/containers/%CT%/multipart-uploads/!UPLOADID3!"
+set "EXTRA="
+call :req "GET list-uploads (after abort)" 200 GET "/v1.0/containers/%CT%/multipart-uploads"
+set "HAYFILE=body.out"
+set "EXP=mpabort"
+call "%PXLIB%" :hasnt "list-uploads no longer shows mpabort"
+set "EXTRA="
+call :req "GET multipart-uploads missing container 404" 404 GET "/v1.0/containers/no-such-mpu-zzz/multipart-uploads"
+
+:: --- admin, settings, memory --------------------------------------------------
+set "EXTRA="
+call :req "GET /v1.0/admin/stats" 200 GET "/v1.0/admin/stats"
+set "EXTRA="
+call :req "GET /v1.0/admin/nodes" 200 GET "/v1.0/admin/nodes"
+set "EXTRA="
+call :req "GET /v1.0/admin/settings" 200 GET "/v1.0/admin/settings"
+> f.jq echo .Mode
+call :jb -r
+set "EXP=!MODE!"
+call "%PXLIB%" :eq "settings report the mode"
+set "HAYFILE=body.out"
+set "EXP=SecretKey"
+call "%PXLIB%" :hasnt "settings carry no S3 secret key"
+set "HAYFILE=body.out"
+set "EXP=AccessKey"
+call "%PXLIB%" :hasnt "settings carry no S3 access key"
+set "EXTRA="
+call :req "GET /v1.0/admin/memory" 200 GET "/v1.0/admin/memory"
+set "EXTRA="
+call :req "GET /v1.0/admin/memory/top-keys" 200 GET "/v1.0/admin/memory/top-keys?count=5"
+if not "!MODE!"=="Memory" goto topkeys_durable
+> f.jq echo .Applicable
+call :jb -r
+set "EXP=true"
+call "%PXLIB%" :eq "top-keys Applicable on a Memory node"
+goto topkeys_done
+:topkeys_durable
+> f.jq echo .Applicable
+call :jb -r
+set "EXP=false"
+call "%PXLIB%" :eq "top-keys not Applicable on a Durable node"
+:topkeys_done
+
+:: --- backups (Durable only; Memory answers 409) -------------------------------
+if not "!MODE!"=="Durable" goto backups_memory
+> req.json echo {"Name":"rest-test","Container":"%CT%"}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "POST /v1.0/backups (create)" 201 POST "/v1.0/backups"
+> f.jq echo .Id
+call :jb -r
+set "BACKUPID=!OUT!"
+> f.jq echo .State
+call :jb -r
+set "EXP=Completed"
+call "%PXLIB%" :eq "backup completed"
+set "EXTRA="
+call :req "GET /v1.0/backups (list)" 200 GET "/v1.0/backups?container=%CT%"
+> f.jq echo .Objects[0].Id
+call :jb -r
+set "EXP=!BACKUPID!"
+call "%PXLIB%" :eq "backup listed"
+set "EXTRA="
+call :req "GET /v1.0/backups/{id}" 200 GET "/v1.0/backups/!BACKUPID!"
+set "EXTRA="
+call :req "DELETE /v1.0/backups/{id}" 204 DELETE "/v1.0/backups/!BACKUPID!"
+goto backups_done
+:backups_memory
+> req.json echo {"Container":"%CT%"}
+set "EXTRA=-H "Content-Type: application/json" --data-binary @req.json"
+call :req "POST /v1.0/backups is refused" 409 POST "/v1.0/backups"
+> f.jq echo .Error
+call :jb -r
+set "EXP=NotSupportedInMode"
+call "%PXLIB%" :eq "refusal names the mode"
+set "EXTRA="
+call :req "GET /v1.0/backups is refused" 409 GET "/v1.0/backups"
+set "EXTRA="
+call :req "GET /v1.0/backups/{id} is refused" 409 GET "/v1.0/backups/bkp_none"
+set "EXTRA="
+call :req "DELETE /v1.0/backups/{id} is refused" 409 DELETE "/v1.0/backups/bkp_none"
+:backups_done
+
+:: --- request history ----------------------------------------------------------
+set "EXTRA="
+call :req "GET /v1.0/api/request-history" 200 GET "/v1.0/api/request-history"
+set "EXTRA="
+call :req "GET /v1.0/api/request-history/summary" 200 GET "/v1.0/api/request-history/summary"
+
+:: --- negative path ------------------------------------------------------------
+set "EXTRA="
+call :req "GET missing container is 404" 404 GET "/v1.0/containers/no-such-container-zzz"
+
+:: --- cleanup ------------------------------------------------------------------
+set "EXTRA="
+call :req "DELETE object" 204 DELETE "/v1.0/containers/%CT%/object?key=hello.txt"
+set "EXTRA="
+call :req "GET deleted object is 404" 404 GET "/v1.0/containers/%CT%/object?key=hello.txt"
+set "EXTRA="
+call :req "DELETE container (force)" 204 DELETE "/v1.0/containers/%CT%?force=true"
+
+call "%PXLIB%" :summary
+exit /b !errorlevel!
 
 ::============================================================================
 :: Subroutines
 ::============================================================================
 
 :req
-:: %1 = test name, %2 = path, %3 = expected HTTP status
-:: NOTE: test names may contain parentheses, so the result is never echoed inside a
-:: ( ) block -- an expanded ')' would close the block early. Echo at statement level.
-curl -s -o "%BODYF%" -w "%%{http_code}" %EXTRA% "%ENDPOINT%%~2" > "%CODEF%" 2>nul
-set /p CODE=<"%CODEF%"
-set "STATUS=FAIL"
-if "!CODE!"=="%~3" set "STATUS=PASS"
-if "!STATUS!"=="PASS" set /a PASS+=1
-if "!STATUS!"=="FAIL" set /a FAIL+=1
-echo [!STATUS!] %~1
-if "!STATUS!"=="FAIL" call :recordfail "  - %~1 [expected %~3, got !CODE!]"
+:: %1 = step name, %2 = expected HTTP status, %3 = method, %4 = path.
+:: Extra curl arguments come from EXTRA. Body in body.out, headers in headers.out.
+set "M=-X %~3"
+if /i "%~3"=="HEAD" set "M=--head"
+set "CODE="
+for /f "usebackq delims=" %%c in (`!CURL! -s -o body.out -D headers.out -w "%%{http_code}" !M! !EXTRA! "!EP!%~4" 2^>nul`) do set "CODE=%%c"
+set "OUT=!CODE!"
+set "EXP=%~2"
+call "%PXLIB%" :eq "%~1"
 set "EXTRA="
 exit /b 0
 
-:contains
-:: %1 = test name, %2 = substring expected in the last response body
-findstr /C:"%~2" "%BODYF%" >nul 2>nul
-set "STATUS=PASS"
-if errorlevel 1 set "STATUS=FAIL"
-if "!STATUS!"=="PASS" set /a PASS+=1
-if "!STATUS!"=="FAIL" set /a FAIL+=1
-echo [!STATUS!] %~1
-if "!STATUS!"=="FAIL" call :recordfail "  - %~1 [substring not found: %~2]"
+:jb
+:: jq over body.out with the filter in f.jq; %* are jq flags. Sets OUT.
+set "C=!JQ! %* -f f.jq < body.out 2>nul"
+call "%PXLIB%" :cap
 exit /b 0
 
-:notcontains
-:: %1 = test name, %2 = substring that must NOT be present in the last response body
-findstr /C:"%~2" "%BODYF%" >nul 2>nul
-set "STATUS=FAIL"
-if errorlevel 1 set "STATUS=PASS"
-if "!STATUS!"=="PASS" set /a PASS+=1
-if "!STATUS!"=="FAIL" set /a FAIL+=1
-echo [!STATUS!] %~1
-if "!STATUS!"=="FAIL" call :recordfail "  - %~1 [unexpected substring present: %~2]"
+:hdr
+:: %1 = header name. Sets HV to its value in headers.out.
+set "HV="
+for /f "usebackq tokens=1,* delims=:" %%a in (`findstr /i /b /c:"%~1:" headers.out`) do set "HV=%%b"
+if defined HV set "HV=!HV:~1!"
 exit /b 0
-
-:jsonprop
-:: %1 = variable name to set, %2 = JSON property to read from the last response body
-set "%~1="
-powershell -NoProfile -Command "try { (ConvertFrom-Json (Get-Content -Raw -LiteralPath '%BODYF%')).%~2 } catch { }" > "%WORK%\jsonprop.txt" 2>nul
-set /p %~1=<"%WORK%\jsonprop.txt"
-exit /b 0
-
-:recordfail
-:: %1 = fully-formed failure line (quoted). Written at statement level so a ')' in the
-:: test name is harmless.
->> "%FAILF%" echo %~1
-exit /b 0
-
-:summary
-echo.
-echo ============================================================
-echo   Passed: !PASS!    Failed: !FAIL!
-if !FAIL! GTR 0 (
-    echo   Failed tests:
-    type "%FAILF%"
-)
-echo ============================================================
-echo.
-rd /s /q "%WORK%" 2>nul
-exit /b !FAIL!
 
 :usage
 echo Usage: RestClientTest.bat [--endpoint URL]

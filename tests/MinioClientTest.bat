@@ -2,24 +2,31 @@
 setlocal enabledelayedexpansion
 ::============================================================================
 :: MinioClientTest.bat - exercises the PepperX S3 surface via the MinIO client (mc).
+:: Matches MinioClientTest.sh step for step.
 ::
 :: Usage:
 ::   MinioClientTest.bat [--endpoint URL] [--access-key KEY] [--secret-key KEY]
 ::
-:: Arguments (all optional; system defaults are assumed when omitted):
+:: Arguments (all optional):
 ::   --endpoint URL    S3 endpoint.        Default: http://localhost:8001
-::   --access-key KEY  S3 access key.      Default: pepperx
-::   --secret-key KEY  S3 secret key.      Default: pepperx
+::   --access-key KEY  S3 access key.      Default: %PEPPERX_S3_ACCESS_KEY% or pepperx
+::   --secret-key KEY  S3 secret key.      Default: %PEPPERX_S3_SECRET_KEY%
+::
+:: mc refuses a secret key shorter than 8 characters, and the node's default
+:: (pepperx) is 7, so give the node a longer S3.StaticSecretKey and pass it here.
+:: The keys reach mc through MC_HOST_<alias> in the environment, never on a
+:: command line. mc comes from PEPPERX_CLIENT_MC, the PATH, or the image pinned
+:: in tests\clients.env; jq likewise (PEPPERX_CLIENT_JQ). Exits 0 when every step
+:: passes, 1 on a mismatch, 2 on bad arguments, and 3 when mc or jq is
+:: unavailable.
 ::============================================================================
 
+set "PXLIB=%~dp0clients-lib.bat"
 set "ENDPOINT=http://localhost:8001"
 set "ACCESSKEY=pepperx"
-:: mc requires a secret of at least 8 characters, and PepperX accepts S3 signatures
-:: without verifying them (the static keys are a client affordance, not a credential
-:: check), so any >=8-char secret works against a default node. The node's actual
-:: default secret is "pepperx" (7 chars) which mc refuses; override with --secret-key
-:: if your node genuinely verifies credentials.
-set "SECRETKEY=pepperxsecret"
+set "SECRETKEY="
+if defined PEPPERX_S3_ACCESS_KEY set "ACCESSKEY=%PEPPERX_S3_ACCESS_KEY%"
+if defined PEPPERX_S3_SECRET_KEY set "SECRETKEY=%PEPPERX_S3_SECRET_KEY%"
 
 :parse
 if "%~1"=="" goto parsed
@@ -30,165 +37,160 @@ if /i "%~1"=="--help"       ( goto usage )
 echo Unknown argument: %~1
 goto usage
 :parsed
-
-:: --- dependency check -------------------------------------------------------
-where mc >nul 2>nul
-if errorlevel 1 (
-    echo.
-    echo Missing dependency: 'mc' command not found.
-    echo Install the MinIO Client ^(mc^) and ensure it is on PATH.
-    echo   https://min.io/docs/minio/linux/reference/minio-mc.html
-    echo.
+if "%ENDPOINT:~-1%"=="/" set "ENDPOINT=%ENDPOINT:~0,-1%"
+if "!SECRETKEY:~7,1!"=="" (
+    echo mc needs a secret key of at least 8 characters: pass --secret-key ^(or PEPPERX_S3_SECRET_KEY^) matching the node's S3.StaticSecretKey.
     exit /b 2
 )
 
-:: --- workspace --------------------------------------------------------------
-set "WORK=%TEMP%\pxmc_%RANDOM%%RANDOM%"
-mkdir "%WORK%" 2>nul
-set "PAYLOADF=%WORK%\payload.txt"
-set "OUTF=%WORK%\download.txt"
-set "FAILF=%WORK%\fails.txt"
-type nul > "%FAILF%"
-> "%PAYLOADF%" echo hello pepperx over mc
+set "ALIAS=pxtest%RANDOM%%RANDOM%"
+set "PX_DOCKER_ENV=MC_HOST_%ALIAS%"
+call "%PXLIB%" :loadenv
+call "%PXLIB%" :work
+call "%PXLIB%" :require MC || exit /b 3
+call "%PXLIB%" :require JQ || exit /b 3
+call "%PXLIB%" :url MC "%ENDPOINT%"
+set "EP=!PX_URL!"
+for /f "tokens=1,* delims=:" %%a in ("!EP!") do (
+    set "SCHEME=%%a"
+    set "REST=%%b"
+)
+set "REST=!REST:~2!"
+set "MC_HOST_%ALIAS%=!SCHEME!://!ACCESSKEY!:!SECRETKEY!@!REST!"
+set "MC=!PX_CMD_MC! --no-color"
+set "JQ=!PX_CMD_JQ! -r"
 
-set "ALIAS=pxtest%RANDOM%"
+> payload.txt echo hello pepperx over mc
+call "%PXLIB%" :md5 payload.txt PAYLOAD_MD5
+call "%PXLIB%" :size payload.txt PAYLOAD_LEN
+mkdir tree\a\b back 2>nul
+<nul set /p "=one" > tree\one.txt
+<nul set /p "=two" > tree\a\two.txt
+<nul set /p "=three" > tree\a\b\three.txt
+
 set "BUCKET=mctest%RANDOM%%RANDOM%"
-set /a PASS=0
-set /a FAIL=0
+set "B=%ALIAS%/%BUCKET%"
 
+call "%PXLIB%" :describe MC
+set "DMC=!PX_DESC!"
+call "%PXLIB%" :describe JQ
 echo Running MinIO client (mc) tests against %ENDPOINT%
-echo Test bucket: %BUCKET%   alias: %ALIAS%
+echo mc: !DMC!    jq: !PX_DESC!
+echo Test bucket: %BUCKET%
 echo.
 
-:: --- connect (alias) --------------------------------------------------------
-:: Note: the MinIO client enforces its own credential rules -- the secret key must
-:: be at least 8 characters. PepperX's default S3 secret ("pepperx") is 7, so mc
-:: rejects it client-side; pass a compliant --secret-key (and configure the node to
-:: match) when testing with mc.
-mc alias set %ALIAS% %ENDPOINT% %ACCESSKEY% %SECRETKEY% --api S3v4 > "%WORK%\alias.out" 2>&1
-if errorlevel 1 (
-    echo.
-    echo Could not configure mc alias for %ENDPOINT%. mc reported:
-    type "%WORK%\alias.out"
-    echo.
-    echo If the message mentions the secret key, note that mc requires a secret of at
-    echo least 8 characters; re-run with --access-key/--secret-key values that satisfy
-    echo mc and that the target node accepts.
-    echo.
-    rd /s /q "%WORK%" 2>nul
-    exit /b 3
-)
+!MC! mb %B% >nul 2>&1
+call "%PXLIB%" :ok "mb (make bucket)" !errorlevel!
+> f.jq echo select(.key == $b) ^| .key
+set "C=!MC! ls --json %ALIAS% 2>nul | !JQ! --arg b %BUCKET%/ -f f.jq"
+call "%PXLIB%" :cap
+set "EXP=%BUCKET%/"
+call "%PXLIB%" :eq "ls (list buckets) shows the bucket"
 
-mc mb %ALIAS%/%BUCKET% >nul 2>&1
-call :res "mb (make bucket)" %errorlevel%
+!MC! cp payload.txt %B%/hello.txt >nul 2>&1
+call "%PXLIB%" :ok "cp (put object)" !errorlevel!
+> f.jq echo "\(.size) \(.etag)"
+set "C=!MC! stat --json %B%/hello.txt 2>nul | !JQ! -f f.jq"
+call "%PXLIB%" :cap
+set "EXP=!PAYLOAD_LEN! !PAYLOAD_MD5!"
+call "%PXLIB%" :eq "stat (size and ETag)"
+> f2.jq echo .metadata["X-Amz-Meta-Pepperx-Value-Type"]
+set "C=!MC! stat --json %B%/hello.txt 2>nul | !JQ! -f f2.jq"
+call "%PXLIB%" :cap
+set "EXP=String"
+call "%PXLIB%" :eq "stat (value type metadata)"
 
-mc ls %ALIAS% >nul 2>&1
-call :res "ls (list buckets)" %errorlevel%
+!MC! cp %B%/hello.txt download.txt >nul 2>&1
+call "%PXLIB%" :ok "cp (get object)" !errorlevel!
+fc /b payload.txt download.txt >nul 2>&1
+call "%PXLIB%" :ok "cp (get) byte-identical" !errorlevel!
 
-mc cp "%PAYLOADF%" %ALIAS%/%BUCKET%/hello.txt >nul 2>&1
-call :res "cp (put object)" %errorlevel%
+set "C=!MC! cat %B%/hello.txt 2>&1"
+call "%PXLIB%" :cap
+set "EXP=hello pepperx over mc"
+call "%PXLIB%" :eq "cat (read object)"
 
-mc ls %ALIAS%/%BUCKET% >nul 2>&1
-call :res "ls (list objects)" %errorlevel%
+!MC! cp %B%/hello.txt %B%/copy.txt >nul 2>&1
+call "%PXLIB%" :ok "cp (server-side copy)" !errorlevel!
+set "C=!MC! stat --json %B%/copy.txt 2>nul | !JQ! -f f.jq"
+call "%PXLIB%" :cap
+set "EXP=!PAYLOAD_LEN! !PAYLOAD_MD5!"
+call "%PXLIB%" :eq "stat (copy has the same size and ETag)"
+!MC! rm %B%/copy.txt >nul 2>&1
+call "%PXLIB%" :ok "rm (copied object)" !errorlevel!
 
-mc stat %ALIAS%/%BUCKET%/hello.txt >nul 2>&1
-call :res "stat (head object)" %errorlevel%
+!MC! mirror tree %B%/tree >nul 2>&1
+call "%PXLIB%" :ok "mirror (local to bucket)" !errorlevel!
+> f3.jq echo "\(.key):\(.size)"
+set "C=!MC! ls --recursive --json %B% 2>nul | !JQ! -f f3.jq"
+call "%PXLIB%" :cap
+set "EXP=hello.txt:!PAYLOAD_LEN! tree/a/b/three.txt:5 tree/a/two.txt:3 tree/one.txt:3"
+call "%PXLIB%" :eq "ls --recursive (keys and sizes)"
+!MC! cp --recursive %B%/tree/ back/ >nul 2>&1
+call "%PXLIB%" :ok "cp --recursive (bucket to local)" !errorlevel!
+set "RT=0"
+fc /b tree\one.txt back\one.txt >nul 2>&1 || set "RT=1"
+fc /b tree\a\two.txt back\a\two.txt >nul 2>&1 || set "RT=1"
+fc /b tree\a\b\three.txt back\a\b\three.txt >nul 2>&1 || set "RT=1"
+call "%PXLIB%" :ok "round-trip identical" !RT!
 
-del "%OUTF%" 2>nul
-mc cp %ALIAS%/%BUCKET%/hello.txt "%OUTF%" >nul 2>&1
-call :res "cp (get object)" %errorlevel%
+:: --- multipart (mc cp splits a large object into parts) --------------------
+fsutil file createnew big.bin 41943040 >nul 2>&1
+!MC! cp big.bin %B%/big.bin >nul 2>&1
+call "%PXLIB%" :ok "cp (multipart put, 40 MiB)" !errorlevel!
+> f4.jq echo .etag
+set "C=!MC! stat --json %B%/big.bin 2>nul | !JQ! -f f4.jq"
+call "%PXLIB%" :cap
+set "OUT=!OUT:~32,1!"
+set "EXP=-"
+call "%PXLIB%" :eq "stat (multipart ETag has the -N suffix)"
+!MC! cp %B%/big.bin big.out >nul 2>&1
+call "%PXLIB%" :ok "cp (multipart get)" !errorlevel!
+fc /b big.bin big.out >nul 2>&1
+call "%PXLIB%" :ok "multipart round-trip byte-identical" !errorlevel!
+!MC! rm %B%/big.bin >nul 2>&1
+call "%PXLIB%" :ok "rm (multipart result)" !errorlevel!
 
-mc cp %ALIAS%/%BUCKET%/hello.txt %ALIAS%/%BUCKET%/copy.txt >nul 2>&1
-call :res "cp (server-side copy)" %errorlevel%
+:: --- tags -------------------------------------------------------------------
+!MC! tag set %B% "team=platform" >nul 2>&1
+call "%PXLIB%" :ok "tag set (bucket)" !errorlevel!
+> f5.jq echo .tagset.team
+set "C=!MC! tag list --json %B% 2>nul | !JQ! -f f5.jq"
+call "%PXLIB%" :cap
+set "EXP=platform"
+call "%PXLIB%" :eq "tag list (bucket)"
+!MC! tag remove %B% >nul 2>&1
+call "%PXLIB%" :ok "tag remove (bucket)" !errorlevel!
+!MC! tag set %B%/hello.txt "env=prod" >nul 2>&1
+call "%PXLIB%" :ok "tag set (object)" !errorlevel!
+> f6.jq echo .tagset.env
+set "C=!MC! tag list --json %B%/hello.txt 2>nul | !JQ! -f f6.jq"
+call "%PXLIB%" :cap
+set "EXP=prod"
+call "%PXLIB%" :eq "tag list (object)"
+!MC! tag remove %B%/hello.txt >nul 2>&1
+call "%PXLIB%" :ok "tag remove (object)" !errorlevel!
 
-mc rm %ALIAS%/%BUCKET%/copy.txt >nul 2>&1
-call :res "rm (copied object)" %errorlevel%
+:: --- cleanup ----------------------------------------------------------------
+> f7.jq echo [.[] ^| select(.status == "success")] ^| length
+set "C=!MC! rm --recursive --force --json %B% 2>nul | !JQ! -s -f f7.jq"
+call "%PXLIB%" :cap
+set "EXP=4"
+call "%PXLIB%" :eq "rm --recursive removes 4 objects"
+> f8.jq echo length
+set "C=!MC! ls --recursive --json %B% 2>nul | !JQ! -s -f f8.jq"
+call "%PXLIB%" :cap
+set "EXP=0"
+call "%PXLIB%" :eq "bucket is empty"
+!MC! rb %B% >nul 2>&1
+call "%PXLIB%" :ok "rb (remove bucket)" !errorlevel!
 
-mc cat %ALIAS%/%BUCKET%/hello.txt >nul 2>&1
-call :res "cat (read object)" %errorlevel%
-
-:: --- multipart (mc cp auto-multiparts a large object) -----------------------
-set "BIGF=%WORK%\big.bin"
-set "BIGOUT=%WORK%\big.out"
-fsutil file createnew "%BIGF%" 20971520 >nul 2>&1
-mc cp "%BIGF%" %ALIAS%/%BUCKET%/big.bin >nul 2>&1
-call :res "cp (multipart put, 20 MiB)" %errorlevel%
-
-del "%BIGOUT%" 2>nul
-mc cp %ALIAS%/%BUCKET%/big.bin "%BIGOUT%" >nul 2>&1
-call :res "cp (multipart get)" %errorlevel%
-
-fc /b "%BIGF%" "%BIGOUT%" >nul 2>&1
-call :res "multipart round-trip byte-identical" %errorlevel%
-
-mc rm %ALIAS%/%BUCKET%/big.bin >nul 2>&1
-call :res "rm (multipart result)" %errorlevel%
-
-
-mc tag set %ALIAS%/%BUCKET% "team=platform" >nul 2>&1
-call :res "tag set (bucket)" %errorlevel%
-
-mc tag list %ALIAS%/%BUCKET% >nul 2>&1
-call :res "tag list (bucket)" %errorlevel%
-
-mc tag remove %ALIAS%/%BUCKET% >nul 2>&1
-call :res "tag remove (bucket)" %errorlevel%
-
-mc tag set %ALIAS%/%BUCKET%/hello.txt "env=prod" >nul 2>&1
-call :res "tag set (object)" %errorlevel%
-
-mc tag list %ALIAS%/%BUCKET%/hello.txt >nul 2>&1
-call :res "tag list (object)" %errorlevel%
-
-mc tag remove %ALIAS%/%BUCKET%/hello.txt >nul 2>&1
-call :res "tag remove (object)" %errorlevel%
-
-mc rm %ALIAS%/%BUCKET%/hello.txt >nul 2>&1
-call :res "rm (delete object)" %errorlevel%
-
-mc rb --force %ALIAS%/%BUCKET% >nul 2>&1
-call :res "rb (remove bucket)" %errorlevel%
-
-:: cleanup alias (not counted)
-mc alias remove %ALIAS% >nul 2>&1
-
-goto summary
-
-::============================================================================
-:: Subroutines
-::============================================================================
-
-:res
-:: %1 = test name, %2 = errorlevel (0 = success)
-:: Result echoed at statement level so a ')' in a test name cannot close a block early.
-set "STATUS=FAIL"
-if "%~2"=="0" set "STATUS=PASS"
-if "!STATUS!"=="PASS" set /a PASS+=1
-if "!STATUS!"=="FAIL" set /a FAIL+=1
-echo [!STATUS!] %~1
-if "!STATUS!"=="FAIL" call :recordfail "  - %~1 [mc exit code %~2]"
-exit /b 0
-
-:recordfail
->> "%FAILF%" echo %~1
-exit /b 0
-
-:summary
-echo.
-echo ============================================================
-echo   Passed: !PASS!    Failed: !FAIL!
-if !FAIL! GTR 0 (
-    echo   Failed tests:
-    type "%FAILF%"
-)
-echo ============================================================
-echo.
-rd /s /q "%WORK%" 2>nul
-exit /b !FAIL!
+call "%PXLIB%" :summary
+exit /b !errorlevel!
 
 :usage
 echo Usage: MinioClientTest.bat [--endpoint URL] [--access-key KEY] [--secret-key KEY]
 echo   --endpoint URL    S3 endpoint   ^(default http://localhost:8001^)
-echo   --access-key KEY  S3 access key ^(default pepperx^)
-echo   --secret-key KEY  S3 secret key ^(default pepperx^)
+echo   --access-key KEY  S3 access key ^(default PEPPERX_S3_ACCESS_KEY or pepperx^)
+echo   --secret-key KEY  S3 secret key, at least 8 characters ^(default PEPPERX_S3_SECRET_KEY^)
 exit /b 2

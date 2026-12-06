@@ -450,6 +450,37 @@ namespace Test.Shared.Suites
                                 await DeleteBucketWithObjectsAsync(s3, bucket, ct);
                             }
                         }
+                    }),
+
+                    new TestCaseDescriptor("S3Multipart", "SuffixRange", "GetObject with a suffix range returns the last bytes with Content-Range", async ct =>
+                    {
+                        using (AmazonS3Client s3 = await NewClientAsync(ct))
+                        {
+                            string bucket = DbTest.NewContainerName();
+                            await s3.PutBucketAsync(new PutBucketRequest { BucketName = bucket }, ct);
+                            try
+                            {
+                                await s3.PutObjectAsync(new PutObjectRequest { BucketName = bucket, Key = "s", ContentBody = "hello world" }, ct);
+                                foreach ((string range, string expected, string contentRange) in new[]
+                                {
+                                    ("bytes=-3", "rld", "bytes 8-10/11"),
+                                    ("bytes=-100", "hello world", "bytes 0-10/11")
+                                })
+                                {
+                                    using (GetObjectResponse get = await s3.GetObjectAsync(new GetObjectRequest { BucketName = bucket, Key = "s", ByteRange = new ByteRange(range) }, ct))
+                                    using (StreamReader reader = new StreamReader(get.ResponseStream))
+                                    {
+                                        Check.Equal(206, (int)get.HttpStatusCode, range + ": status");
+                                        Check.Equal(expected, await reader.ReadToEndAsync(ct), range + ": body");
+                                        Check.Equal(contentRange, get.ContentRange, range + ": Content-Range");
+                                    }
+                                }
+                            }
+                            finally
+                            {
+                                await DeleteBucketWithObjectsAsync(s3, bucket, ct);
+                            }
+                        }
                     })
                 });
         }
