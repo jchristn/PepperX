@@ -163,7 +163,6 @@ export function ObjectExpiryEditor({ container, objectKey, currentExpiresUtc = n
 export function ObjectDetailModal({ detail, container, onClose, onDelete = null, onExpiryChanged = null }) {
   const { t } = useTranslation();
   const { client } = useApp();
-  const formatters = useFormatters();
 
   if (!detail) return null;
 
@@ -193,6 +192,21 @@ export function ObjectDetailModal({ detail, container, onClose, onDelete = null,
         </>
       }
     >
+      <ObjectDetailBody detail={detail} container={container} onExpiryChanged={onExpiryChanged} />
+    </Modal>
+  );
+}
+
+/**
+ * The body of the object detail: identity, size, checksum, expiry (with its editor), labels, tags, and
+ * the metadata object. Shared by the detail modal and the value modal's Details tab.
+ */
+export function ObjectDetailBody({ detail, container, onExpiryChanged = null }) {
+  const { t } = useTranslation();
+  const formatters = useFormatters();
+
+  return (
+    <>
       <dl className="detail-grid">
         <dt>{t('objects.key')}</dt>
         <dd className="mono">{detail.Key}</dd>
@@ -256,7 +270,7 @@ export function ObjectDetailModal({ detail, container, onClose, onDelete = null,
 
       <h3 className="detail-heading">{t('objects.metadataObject')}</h3>
       <JsonViewer value={detail.Object} emptyMessage={t('objects.noMetadataObject')} maxHeight="320px" />
-    </Modal>
+    </>
   );
 }
 

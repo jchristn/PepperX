@@ -1,0 +1,184 @@
+/**
+ * Pure helpers for the Query Engine view (M16-05A): building FT.SEARCH and FT.AGGREGATE arguments from
+ * the form state, reading the FT.INFO fields the view shows, and splitting highlighted text.
+ */
+
+import { infoToObject } from './valueTypes.js';
+
+/** Query dialects the pinned Redis supports. */
+export const DIALECTS = [1, 2, 3, 4];
+
+/** The scorers FT.SEARCH accepts. */
+export const SCORERS = ['TFIDF', 'TFIDF.DOCNORM', 'BM25', 'BM25STD', 'BM25STD.NORM', 'DISMAX', 'DOCSCORE', 'HAMMING'];
+
+/** The reducers GROUPBY accepts, with how many arguments each takes before `AS`. */
+export const REDUCERS = {
+  COUNT: 0,
+  COUNT_DISTINCT: 1,
+  COUNT_DISTINCTISH: 1,
+  SUM: 1,
+  MIN: 1,
+  MAX: 1,
+  AVG: 1,
+  STDDEV: 1,
+  QUANTILE: 2,
+  TOLIST: 1,
+  FIRST_VALUE: 1,
+  RANDOM_SAMPLE: 2,
+  HLL: 1,
+  HLL_SUM: 1,
+};
+
+/** Split a field list typed as `a, b @c` into names, each prefixed with `@` when the caller asks. */
+export function fieldList(text, { at = false } = {}) {
+  return String(text || '')
+    .split(/[\s,]+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => (at && !part.startsWith('@') ? `@${part}` : part));
+}
+
+/** Build FT.SEARCH's options (everything after the index and the query) from the form state. */
+export function buildSearchOptions({
+  dialect = 2,
+  noContent = false,
+  verbatim = false,
+  noStopWords = false,
+  withScores = false,
+  inOrder = false,
+  highlight = false,
+  scorer = '',
+  returnFields = '',
+  sortBy = '',
+  sortDescending = false,
+  offset = 0,
+  limit = 10,
+  extra = [],
+} = {}) {
+  const options = [];
+  if (noContent) options.push('NOCONTENT');
+  if (verbatim) options.push('VERBATIM');
+  if (noStopWords) options.push('NOSTOPWORDS');
+  if (withScores) options.push('WITHSCORES');
+  if (inOrder) options.push('INORDER');
+  const fields = fieldList(returnFields);
+  if (fields.length > 0 && !noContent) options.push('RETURN', fields.length, ...fields);
+  if (highlight && !noContent) options.push('HIGHLIGHT');
+  if (scorer) options.push('SCORER', scorer);
+  if (sortBy) options.push('SORTBY', sortBy, sortDescending ? 'DESC' : 'ASC');
+  options.push('LIMIT', Math.max(0, Number(offset) || 0), Math.max(0, Number(limit) || 0));
+  options.push(...extra);
+  if (dialect) options.push('DIALECT', Number(dialect));
+  return options;
+}
+
+/**
+ * Build FT.AGGREGATE's pipeline from the builder's steps. Each step is one of
+ * `{ kind: 'LOAD', fields }`, `{ kind: 'GROUPBY', fields, reducers: [{ name, args, as }] }`,
+ * `{ kind: 'APPLY', expression, as }`, `{ kind: 'FILTER', expression }`,
+ * `{ kind: 'SORTBY', field, descending, max }`, or `{ kind: 'LIMIT', offset, count }`.
+ */
+export function buildAggregatePipeline(steps = [], { dialect = 2 } = {}) {
+  const pipeline = [];
+  for (const step of steps) {
+    switch (step.kind) {
+      case 'LOAD': {
+        const fields = fieldList(step.fields, { at: true });
+        if (fields.length) pipeline.push('LOAD', fields.length, ...fields);
+        break;
+      }
+      case 'GROUPBY': {
+        const fields = fieldList(step.fields, { at: true });
+        pipeline.push('GROUPBY', fields.length, ...fields);
+        for (const reducer of step.reducers ?? []) {
+          // Every reducer that takes arguments takes a property first; numbers after it stay as typed.
+          const args = fieldList(reducer.args).map((arg, index) =>
+            index === 0 && !arg.startsWith('@') && !/^-?\d/.test(arg) ? `@${arg}` : arg,
+          );
+          pipeline.push('REDUCE', reducer.name, args.length, ...args);
+          if (reducer.as) pipeline.push('AS', reducer.as);
+        }
+        break;
+      }
+      case 'APPLY':
+        if (step.expression) pipeline.push('APPLY', step.expression, 'AS', step.as || 'value');
+        break;
+      case 'FILTER':
+        if (step.expression) pipeline.push('FILTER', step.expression);
+        break;
+      case 'SORTBY': {
+        const field = step.field?.startsWith('@') ? step.field : `@${step.field}`;
+        if (step.field) {
+          pipeline.push('SORTBY', 2, field, step.descending ? 'DESC' : 'ASC');
+          if (step.max) pipeline.push('MAX', Number(step.max));
+        }
+        break;
+      }
+      case 'LIMIT':
+        pipeline.push('LIMIT', Math.max(0, Number(step.offset) || 0), Math.max(0, Number(step.count) || 10));
+        break;
+      default:
+        break;
+    }
+  }
+  if (dialect) pipeline.push('DIALECT', Number(dialect));
+  return pipeline;
+}
+
+/**
+ * The FT.INFO facts the view shows, from either the REST route's JSON or the command reply. Numbers
+ * arrive as numbers or strings depending on the source, so they are coerced here.
+ */
+export function indexSummary(info) {
+  const object = infoToObject(info) ?? {};
+  const definition = infoToObject(object.index_definition ?? object.IndexDefinition) ?? {};
+  const number = (value) => (value === undefined || value === null || value === '' ? null : Number(value));
+  const attributes = (object.attributes ?? object.Attributes ?? []).map((attribute) => {
+    const entry = infoToObject(attribute) ?? {};
+    return {
+      identifier: entry.identifier ?? entry.Identifier ?? entry.attribute ?? '',
+      attribute: entry.attribute ?? entry.Attribute ?? entry.identifier ?? '',
+      type: entry.type ?? entry.Type ?? '',
+      options: Object.entries(entry)
+        .filter(([name]) => !['identifier', 'attribute', 'type', 'Identifier', 'Attribute', 'Type'].includes(name))
+        .map(([name, value]) => (value === true || value === name ? name : `${name}=${Array.isArray(value) ? value.join(',') : value}`)),
+    };
+  });
+  return {
+    name: object.index_name ?? object.IndexName ?? object.Name ?? '',
+    keyType: definition.key_type ?? definition.KeyType ?? '',
+    prefixes: definition.prefixes ?? definition.Prefixes ?? [],
+    documents: number(object.num_docs ?? object.NumDocs),
+    terms: number(object.num_terms ?? object.NumTerms),
+    records: number(object.num_records ?? object.NumRecords),
+    failures: number(object.hash_indexing_failures ?? object.HashIndexingFailures),
+    indexing: Boolean(Number(object.indexing ?? object.Indexing ?? 0)),
+    percentIndexed: number(object.percent_indexed ?? object.PercentIndexed),
+    attributes,
+  };
+}
+
+/**
+ * Split text the server highlighted (`HIGHLIGHT` wraps matches in `<b>` and `</b>` by default) into
+ * `{ text, match }` parts, so the view renders matches as marks without ever injecting HTML.
+ */
+export function highlightParts(text, open = '<b>', close = '</b>') {
+  const parts = [];
+  let rest = String(text ?? '');
+  while (rest.length > 0) {
+    const start = rest.indexOf(open);
+    if (start < 0) {
+      parts.push({ text: rest, match: false });
+      break;
+    }
+    if (start > 0) parts.push({ text: rest.slice(0, start), match: false });
+    const end = rest.indexOf(close, start + open.length);
+    if (end < 0) {
+      parts.push({ text: rest.slice(start), match: false });
+      break;
+    }
+    parts.push({ text: rest.slice(start + open.length, end), match: true });
+    rest = rest.slice(end + close.length);
+  }
+  return parts;
+}

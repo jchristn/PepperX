@@ -23,8 +23,12 @@ export default defineConfig({
     sourcemap: true,
     rollupOptions: {
       output: {
-        manualChunks: {
-          vendor: ['react', 'react-dom', 'react-router-dom'],
+        // The six translation catalogs are a large share of the bundle and change on a different rhythm
+        // from the code, so they get their own chunk.
+        manualChunks(id) {
+          if (/node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\//.test(id)) return 'vendor';
+          if (id.includes('/src/i18n/') && id.endsWith('.json')) return 'locales';
+          return undefined;
         },
       },
     },

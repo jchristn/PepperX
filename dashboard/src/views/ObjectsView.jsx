@@ -17,20 +17,28 @@ import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
+import { MISSING_VALUE } from '../i18n/formatters.js';
 import ActionMenu from '@components/ActionMenu.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
 import { JsonViewerModal } from '@components/JsonViewer.jsx';
-import { EditMetadataModal, ExpiryValue, ObjectDetailModal } from '@components/ObjectModals.jsx';
+import { EditMetadataModal, ExpiryValue } from '@components/ObjectModals.jsx';
+import ObjectValueModal from '@components/values/ObjectValueModal.jsx';
+import EnvelopeEditor from '@components/values/EnvelopeEditor.jsx';
+import CommandConsole from '@components/values/CommandConsole.jsx';
+import Collapsible from '@components/Collapsible.jsx';
+import { Badge } from '@components/Badges.jsx';
+import { useValueTypeLabel } from '@components/DataTypePanels.jsx';
+import { VALUE_TYPES } from '@utils/valueTypes.js';
 import Modal from '@components/Modal.jsx';
 import PageHeader, { Card, Metric } from '@components/PageHeader.jsx';
 import TableFrame from '@components/TableFrame.jsx';
 import EmptyState, { ErrorBanner } from '@components/EmptyState.jsx';
 import { ChipInput, Field, FilterActions, FilterGrid, TagEditor, cleanTags } from '@components/FilterBar.jsx';
-import { ContainerIcon, UploadIcon } from '@components/Icons.jsx';
+import { ContainerIcon, PlusIcon, UploadIcon } from '@components/Icons.jsx';
 import { persistedPageSize } from '@components/TablePagination.jsx';
 import { writeExpiryOptions } from '@utils/expiry.js';
 
-const EMPTY_FILTERS = { prefix: '', labels: [], tags: {} };
+const EMPTY_FILTERS = { prefix: '', labels: [], tags: {}, valueType: '' };
 
 export default function ObjectsView() {
   const { t } = useTranslation();
@@ -43,8 +51,14 @@ export default function ObjectsView() {
 
   const { client, notify } = useApp();
   const formatters = useFormatters();
+  const typeLabel = useValueTypeLabel();
 
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  // `?valueType=` presets the type filter (the Home and Capacity tiles link here with it) and `?key=`
+  // opens that key's viewer (the top-keys table links here with it).
+  const linkedType = VALUE_TYPES.includes(searchParams.get('valueType')) ? searchParams.get('valueType') : '';
+  const linkedKey = searchParams.get('key');
+
+  const [filters, setFilters] = useState(() => ({ ...EMPTY_FILTERS, valueType: linkedType }));
   const [page, setPage] = useState({ items: [], totalCount: 0 });
   const [pageNumber, setPageNumber] = useState(1);
   const [pageSize, setPageSize] = useState(() => persistedPageSize('objects', 25));
@@ -71,6 +85,7 @@ export default function ObjectsView() {
         const result = await client.enumerateObjects(container, {
           ...nextFilters,
           tags: cleanTags(nextFilters.tags),
+          valueTypes: nextFilters.valueType ? [nextFilters.valueType] : undefined,
           pageSize: nextPageSize,
           skip: (nextPageNumber - 1) * nextPageSize,
           ordering: 'CreatedDescending',
@@ -106,10 +121,22 @@ export default function ObjectsView() {
   };
 
   useEffect(() => {
-    setFilters(EMPTY_FILTERS);
+    setFilters({ ...EMPTY_FILTERS, valueType: linkedType });
     setPageNumber(1);
     // Reload from scratch when the container changes; the filter state above is intentionally reset.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [container]);
+
+  // Open the linked key once its container is known. Its metadata carries the value type.
+  useEffect(() => {
+    if (!client || !container || !linkedKey) return;
+    client
+      .readObjectMetadata(container, linkedKey)
+      .then(setDetail)
+      .catch((caught) => notify(caught.message, 'danger'));
+  }, [client, container, linkedKey, notify]);
+
+  const [editorTarget, setEditorTarget] = useState(null);
 
   useEffect(() => {
     void load(filters, pageNumber, pageSize);
@@ -156,6 +183,30 @@ export default function ObjectsView() {
     }
   };
 
+  // The editor replaces the whole value, so it starts from a full read (every member), not a page.
+  const openValueEditor = async (item) => {
+    try {
+      const value = await client.readValue(container, item.Key, { valueType: item.ValueType });
+      if (value.kind !== 'envelope') return;
+      if (value.envelope?.Truncated) {
+        notify(t('editor.tooLarge'), 'warning');
+        return;
+      }
+      setEditorTarget({ key: item.Key, envelope: value.envelope });
+    } catch (caught) {
+      notify(caught.message, 'danger');
+    }
+  };
+
+  const closeDetail = () => {
+    setDetail(null);
+    if (linkedKey) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('key');
+      setSearchParams(next, { replace: true });
+    }
+  };
+
   const submitDelete = async () => {
     try {
       await client.deleteObject(container, deleteTarget.Key);
@@ -169,6 +220,18 @@ export default function ObjectsView() {
 
   const columns = [
     { key: 'Key', label: t('objects.key'), render: (item) => <span className="mono link-text">{item.Key}</span> },
+    {
+      key: 'ValueType',
+      label: t('objects.valueType'),
+      render: (item) => <Badge tone={item.ValueType && item.ValueType !== 'String' ? 'info' : 'neutral'}>{typeLabel(item.ValueType || 'String')}</Badge>,
+    },
+    {
+      key: 'MemberCount',
+      label: t('objects.members'),
+      align: 'right',
+      render: (item) =>
+        item.ValueType && item.ValueType !== 'String' ? formatters.number(item.MemberCount) : <span className="muted">{MISSING_VALUE}</span>,
+    },
     {
       key: 'SizeBytes',
       label: t('objects.size'),
@@ -211,6 +274,9 @@ export default function ObjectsView() {
         <ActionMenu
           items={[
             { key: 'view', label: t('common.view'), onClick: () => void openDetail(item) },
+            ...(item.ValueType && item.ValueType !== 'String'
+              ? [{ key: 'editValue', label: t('editor.editValue'), onClick: () => void openValueEditor(item) }]
+              : []),
             { key: 'edit', label: t('common.edit'), onClick: () => void openEdit(item) },
             { key: 'json', label: t('common.viewJson'), onClick: () => void openJson(item) },
             {
@@ -237,10 +303,16 @@ export default function ObjectsView() {
         subtitle={t('objects.subtitle')}
         actions={
           container ? (
-            <button type="button" className="button-primary" onClick={() => setUploadOpen(true)}>
-              <UploadIcon size={16} />
-              {t('objects.upload')}
-            </button>
+            <>
+              <button type="button" className="button-secondary" onClick={() => setEditorTarget({ key: null, envelope: null })}>
+                <PlusIcon size={16} />
+                {t('editor.newValue')}
+              </button>
+              <button type="button" className="button-primary" onClick={() => setUploadOpen(true)}>
+                <UploadIcon size={16} />
+                {t('objects.upload')}
+              </button>
+            </>
           ) : null
         }
       />
@@ -313,6 +385,26 @@ export default function ObjectsView() {
                   onChange={(event) => setFilters({ ...filters, prefix: event.target.value })}
                 />
               </Field>
+              <Field id="filter-type" label={t('objects.filterType')}>
+                <select
+                  id="filter-type"
+                  value={filters.valueType}
+                  onChange={(event) => {
+                    // A type is a single choice, so it applies at once rather than waiting for Apply.
+                    const next = { ...filters, valueType: event.target.value };
+                    setFilters(next);
+                    setPageNumber(1);
+                    void load(next, 1, pageSize);
+                  }}
+                >
+                  <option value="">{t('valueTypes.all')}</option>
+                  {VALUE_TYPES.map((type) => (
+                    <option key={type} value={type}>
+                      {typeLabel(type)}
+                    </option>
+                  ))}
+                </select>
+              </Field>
               <Field id="filter-labels" label={t('objects.filterLabels')}>
                 <ChipInput
                   id="filter-labels"
@@ -333,6 +425,12 @@ export default function ObjectsView() {
             </FilterGrid>
           </Card>
 
+          <Card>
+            <Collapsible title={t('console.title')} meta={t('console.containerMeta', { container })} defaultOpen={false}>
+              <CommandConsole container={container} onExecuted={() => void load()} />
+            </Collapsible>
+          </Card>
+
           <TableFrame
             columns={columns}
             items={page.items}
@@ -347,7 +445,7 @@ export default function ObjectsView() {
             onRefresh={() => void load()}
             loading={loading}
             storageKey="objects"
-            emptyMessage={filters.prefix || filters.labels.length ? t('objects.noMatches') : t('objects.empty')}
+            emptyMessage={filters.prefix || filters.labels.length || filters.valueType ? t('objects.noMatches') : t('objects.empty')}
             rowId={(item) => item.Key}
             onRowClick={(item) => void openDetail(item)}
           />
@@ -365,15 +463,30 @@ export default function ObjectsView() {
         }}
       />
 
-      <ObjectDetailModal
+      <ObjectValueModal
         detail={detail}
         container={container}
-        onClose={() => setDetail(null)}
+        onClose={closeDetail}
         onDelete={(item) => {
-          setDetail(null);
+          closeDetail();
           setDeleteTarget(item);
         }}
+        onEditValue={(item) => void openValueEditor(item)}
         onExpiryChanged={() => refreshDetail(detail.Key)}
+        onChanged={() => void load()}
+      />
+
+      <EnvelopeEditor
+        open={Boolean(editorTarget)}
+        container={container}
+        objectKey={editorTarget?.key ?? null}
+        envelope={editorTarget?.envelope ?? null}
+        onClose={() => setEditorTarget(null)}
+        onSaved={async (savedKey) => {
+          setEditorTarget(null);
+          await load();
+          if (detail && detail.Key === savedKey) await refreshDetail(savedKey);
+        }}
       />
 
       <EditMetadataModal

@@ -7,6 +7,9 @@
 
 import { DEFAULT_LOCALE, normalizeLocale } from './localeRegistry.js';
 
+/** What a formatter shows for a missing value: the dash every table and tile uses. */
+export const MISSING_VALUE = '\u2014';
+
 const numberCache = new Map();
 const dateCache = new Map();
 
@@ -162,6 +165,41 @@ export function formatTtl(seconds, locale = DEFAULT_LOCALE) {
   const whole = Math.round(value);
   const [unit, size] = TTL_UNITS.find(([, unitSize]) => whole >= unitSize && whole % unitSize === 0) ?? ['second', 1];
   return numberFormatter(normalizeLocale(locale), { style: 'unit', unit, unitDisplay: 'long' }).format(whole / size);
+}
+
+/**
+ * Format a count compactly for tiles ("12K", "3.4M" in English). Counts below 10,000 are written in full.
+ */
+export function formatCount(value, locale = DEFAULT_LOCALE) {
+  if (value === null || value === undefined || value === '') return MISSING_VALUE;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return MISSING_VALUE;
+  if (Math.abs(number) < 10000) return formatNumber(number, locale);
+  return numberFormatter(normalizeLocale(locale), { notation: 'compact', maximumFractionDigits: 1 }).format(number);
+}
+
+/**
+ * Format a sorted-set score or a sample value. Redis scores are doubles: up to 17 significant digits
+ * are kept so two different scores never print the same, and `inf`, `-inf`, and `nan` (the server's
+ * spelling) are written as Redis writes them.
+ */
+export function formatScore(value, locale = DEFAULT_LOCALE) {
+  if (value === null || value === undefined || value === '') return MISSING_VALUE;
+  if (value === 'inf' || value === '+inf' || value === Infinity) return 'inf';
+  if (value === '-inf' || value === -Infinity) return '-inf';
+  const number = Number(value);
+  if (Number.isNaN(number)) return 'nan';
+  return numberFormatter(normalizeLocale(locale), { maximumSignificantDigits: 17, useGrouping: false }).format(number);
+}
+
+/**
+ * Format a stream entry id. The id itself is never localized (it is what a client types back), so this
+ * returns `{ id, time }`: the id verbatim and its millisecond part as a localized date and time.
+ */
+export function formatStreamId(id, locale = DEFAULT_LOCALE) {
+  const match = /^(\d+)-(\d+)$/.exec(String(id ?? ''));
+  if (!match) return { id: id === null || id === undefined ? MISSING_VALUE : String(id), time: null };
+  return { id: String(id), time: formatDateTime(Number(match[1]), locale) };
 }
 
 /**

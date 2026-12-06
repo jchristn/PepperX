@@ -31,6 +31,9 @@ export default function useFormatters() {
       percent: (value, digits) => format.formatPercent(value, locale, digits),
       list: (items, type) => format.formatList(items, locale, type),
       ttl: (seconds) => format.formatTtl(seconds, locale),
+      count: (value) => format.formatCount(value, locale),
+      score: (value) => format.formatScore(value, locale),
+      streamId: (id) => format.formatStreamId(id, locale),
     }),
     [locale],
   );
