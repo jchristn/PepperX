@@ -26,7 +26,7 @@ namespace Test.Shared.Suites
             {
                 return new TestSuiteDescriptor("RestApi", "REST API", new List<TestCaseDescriptor>
                 {
-                    new TestCaseDescriptor("RestApi", "Unavailable", "REST API (database unavailable)", _ => Task.CompletedTask, skip: true, skipReason: "PostgreSQL test database unavailable")
+                    new TestCaseDescriptor("RestApi", "Unavailable", "REST API (database unavailable)", _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable")
                 });
             }
 

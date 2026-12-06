@@ -6,9 +6,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="AWSSDK.S3" Version="4.0.104.1" />
-    <PackageReference Include="StackExchange.Redis" Version="3.3.1" />
-    <PackageReference Include="Touchstone.Core" Version="0.2.0" />
+    <PackageReference Include="AWSSDK.S3" Version="4.1.4" />
+    <PackageReference Include="StackExchange.Redis" Version="3.5.0" />
+    <PackageReference Include="Touchstone.Core" Version="1.1.0" />
   </ItemGroup>
 
   <ItemGroup>

@@ -7,7 +7,7 @@
   **A protocol-agnostic storage backend: durable, recoverable key-value storage with extensive, searchable metadata, reachable over REST, S3, Redis RESP, WebSockets, and MCP from one namespace.**
 
   [![Status](https://img.shields.io/badge/status-alpha-orange)](#status)
-  [![Version](https://img.shields.io/badge/version-0.1.3-blue)](CHANGELOG.md)
+  [![Version](https://img.shields.io/badge/version-0.1.4-blue)](CHANGELOG.md)
   [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE.md)
   [![.NET](https://img.shields.io/badge/.NET-8.0%20%7C%2010.0-512BD4)](https://dotnet.microsoft.com/)
 
@@ -17,7 +17,7 @@
 
 ## Status
 
-**Alpha, v0.1.3.** Everything documented here works and is covered by tests — 254 backend tests
+**Alpha, v0.1.4.** Everything documented here works and is covered by tests — 257 backend tests
 across three runners (console, xUnit, NUnit), on .NET 8 and .NET 10 — but it has not been run in
 production. Interfaces and the on-disk extent format may change before 1.0. Pin your versions.
 
@@ -221,10 +221,10 @@ and MCP, use the standard client for that protocol; there is nothing PepperX-spe
 `docker/compose.yaml` pulls published images. To build and push your own:
 
 ```bat
-build-all.bat v0.1.3
+build-all.bat v0.1.4
 ```
 
-On macOS or Linux, use `./build-all.sh v0.1.3` (and `build-server.sh` / `build-dashboard.sh`).
+On macOS or Linux, use `./build-all.sh v0.1.4` (and `build-server.sh` / `build-dashboard.sh`).
 
 This produces multi-architecture images — `linux/amd64` and `linux/arm64/v8` — for
 `jchristn77/pepperx-server` and `jchristn77/pepperx-dashboard`, tagged with the version and `latest`.

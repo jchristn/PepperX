@@ -4,7 +4,7 @@
 
 # PepperX
 
-> **Alpha — v0.1.3.** Interfaces and on-disk formats may change between releases.
+> **Alpha — v0.1.4.** Interfaces and on-disk formats may change between releases.
 
 A high-performance, horizontally scalable key-value store with rich metadata and immutable,
 self-describing storage — reachable over five protocols at once: **REST**, **S3**, **Redis RESP**,
@@ -27,7 +27,7 @@ the internet.
 | `jchristn77/pepperx-server` | Server node |
 | `jchristn77/pepperx-dashboard` | React admin dashboard (static, served by nginx) |
 
-Tags: `v0.1.3` for a pinned version, `latest` for the newest build. Pin the version in anything you
+Tags: `v0.1.4` for a pinned version, `latest` for the newest build. Pin the version in anything you
 depend on — this is alpha software and `latest` will move under you.
 
 Both images are multi-architecture: `linux/amd64` and `linux/arm64/v8`, so they run on Intel/AMD
@@ -58,7 +58,7 @@ services:
       retries: 20
 
   pepperx:
-    image: jchristn77/pepperx-server:v0.1.3
+    image: jchristn77/pepperx-server:v0.1.4
     depends_on:
       postgres: { condition: service_healthy }
     ports:
@@ -73,7 +73,7 @@ services:
       - extent-data:/app/data/extents
 
   dashboard:
-    image: jchristn77/pepperx-dashboard:v0.1.3
+    image: jchristn77/pepperx-dashboard:v0.1.4
     environment:
       # Pre-filled on the connect screen. Resolved by the browser, not the container.
       PEPPERX_SERVER_URL: http://localhost:8000

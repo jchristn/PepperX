@@ -277,7 +277,7 @@ namespace Test.Shared.Suites
             if (!PostgresTestFixture.IsAvailable())
             {
                 return new TestCaseDescriptor("ContainerCacheConsistency", caseId, displayName, _ => Task.CompletedTask,
-                    skip: true, skipReason: "PostgreSQL test database unavailable");
+                    skipReason: "PostgreSQL test database unavailable");
             }
 
             return new TestCaseDescriptor("ContainerCacheConsistency", caseId, displayName, async ct =>

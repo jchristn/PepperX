@@ -26,7 +26,7 @@ namespace Test.Shared.Suites
             {
                 return new TestSuiteDescriptor("S3Protocol", "S3 protocol", new List<TestCaseDescriptor>
                 {
-                    new TestCaseDescriptor("S3Protocol", "Unavailable", "S3 protocol (database unavailable)", _ => Task.CompletedTask, skip: true, skipReason: "PostgreSQL test database unavailable")
+                    new TestCaseDescriptor("S3Protocol", "Unavailable", "S3 protocol (database unavailable)", _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable")
                 });
             }
 

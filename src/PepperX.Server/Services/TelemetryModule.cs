@@ -16,6 +16,12 @@ namespace PepperX.Server.Services
     /// S3Server, RedisRespServer, and Voltaic protocol libraries' instrumentation, then exports
     /// metrics, traces, and logs over OTLP to a collector.
     /// <para>
+    /// Logs: Radiant exports only records written to its own <c>ILoggerFactory</c>, while PepperX writes every
+    /// line through SyslogLogging's <see cref="LoggingModule"/>. An <see cref="OtlpLogBridge"/> forwards each
+    /// line the module emits (at or above its minimum severity) into that factory, with the active trace and
+    /// span ids, so the logs pillar actually carries PepperX's log output.
+    /// </para>
+    /// <para>
     /// Emit never depends on this type: <see cref="PepperX.Core.Telemetry.PepperXTelemetry"/> records through
     /// the .NET base class library and stays a no-op until this host subscribes. Failure to start the pipeline
     /// (for example a collector that is down or a scrape-port conflict) is logged and swallowed — telemetry is
@@ -44,15 +50,17 @@ namespace PepperX.Server.Services
         private readonly string _Header = "[TelemetryModule] ";
         private readonly LoggingModule _Logging;
         private readonly RadiantHost? _Host;
+        private readonly OtlpLogBridge? _LogBridge;
 
         #endregion
 
         #region Constructors-and-Factories
 
-        private TelemetryModule(LoggingModule logging, RadiantHost? host)
+        private TelemetryModule(LoggingModule logging, RadiantHost? host, OtlpLogBridge? logBridge)
         {
             _Logging = logging;
             _Host = host;
+            _LogBridge = logBridge;
         }
 
         /// <summary>
@@ -72,7 +80,7 @@ namespace PepperX.Server.Services
             if (!settings.Enabled)
             {
                 logging.Debug("[TelemetryModule] telemetry disabled; instruments are inert");
-                return new TelemetryModule(logging, null);
+                return new TelemetryModule(logging, null, null);
             }
 
             try
@@ -80,16 +88,23 @@ namespace PepperX.Server.Services
                 RadiantSettings radiant = BuildRadiantSettings(settings, serviceInstanceId, logging);
                 RadiantHost host = RadiantHost.Start(radiant);
 
+                // Attach before the first line below so the startup line itself is exported.
+                OtlpLogBridge? bridge = null;
+                if (settings.Logs && host.LoggerFactory != null)
+                {
+                    bridge = new OtlpLogBridge(logging, host.CreateLogger(Constants.ProductName));
+                }
+
                 logging.Info("[TelemetryModule] telemetry started; exporting OTLP (" + settings.OtlpProtocol +
                     ") to " + settings.OtlpEndpoint +
                     (settings.PrometheusEnabled ? ", Prometheus scrape on :" + settings.PrometheusPort : String.Empty));
 
-                return new TelemetryModule(logging, host);
+                return new TelemetryModule(logging, host, bridge);
             }
             catch (Exception e)
             {
                 logging.Warn("[TelemetryModule] failed to start telemetry pipeline; continuing without it: " + e.Message);
-                return new TelemetryModule(logging, null);
+                return new TelemetryModule(logging, null, null);
             }
         }
 
@@ -98,7 +113,8 @@ namespace PepperX.Server.Services
         #region Public-Methods
 
         /// <summary>
-        /// Flush pending metrics and traces to the exporter. No-op when telemetry is not running.
+        /// Flush pending metrics and traces to the exporter. No-op when telemetry is not running. Log records are
+        /// exported on the batch processor's schedule and flushed by <see cref="Dispose"/>.
         /// </summary>
         /// <param name="timeoutMs">Flush timeout in milliseconds.</param>
         public void ForceFlush(int timeoutMs = 5000)
@@ -112,6 +128,9 @@ namespace PepperX.Server.Services
         /// </summary>
         public void Dispose()
         {
+            try { _LogBridge?.Dispose(); }
+            catch (Exception e) { _Logging.Debug(_Header + "log bridge dispose raised " + e.GetType().Name); }
+
             try { _Host?.Dispose(); }
             catch (Exception e) { _Logging.Debug(_Header + "dispose raised " + e.GetType().Name); }
         }
@@ -124,7 +143,9 @@ namespace PepperX.Server.Services
         {
             RadiantSettings radiant = new RadiantSettings(Constants.ProductName);
             radiant.ServiceInstanceId = String.IsNullOrWhiteSpace(serviceInstanceId) ? null : serviceInstanceId;
-            radiant.DiagnosticCallback = message => logging.Debug("[Radiant] " + message);
+            // Diagnostics about the pipeline itself are not forwarded into it: an exporter failure would
+            // otherwise enqueue a log record that the failing exporter then tries to send.
+            radiant.DiagnosticCallback = message => OtlpLogBridge.Suppressed(() => logging.Debug("[Radiant] " + message));
 
             radiant.Otlp.Enable = true;
             radiant.Otlp.Endpoint = settings.OtlpEndpoint;

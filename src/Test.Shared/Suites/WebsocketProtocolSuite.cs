@@ -27,7 +27,7 @@ namespace Test.Shared.Suites
             {
                 return new TestSuiteDescriptor("WebsocketProtocol", "WebSocket protocol", new List<TestCaseDescriptor>
                 {
-                    new TestCaseDescriptor("WebsocketProtocol", "Unavailable", "WebSocket protocol (database unavailable)", _ => Task.CompletedTask, skip: true, skipReason: "PostgreSQL test database unavailable")
+                    new TestCaseDescriptor("WebsocketProtocol", "Unavailable", "WebSocket protocol (database unavailable)", _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable")
                 });
             }
 

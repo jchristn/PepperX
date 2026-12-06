@@ -4,12 +4,12 @@ namespace Test.Xunit
     using System.Threading.Tasks;
     using Test.Shared;
     using Touchstone.Core;
-    using Touchstone.XunitAdapter;
+    using Touchstone.Xunit2Adapter;
 
     /// <summary>
     /// Runs every PepperX descriptor sequentially through the Touchstone executor in one fact.
     /// </summary>
-    public sealed class PepperXFactTests : TouchstoneFactBase
+    public sealed class PepperXFactTests : TouchstoneXunit2FactBase
     {
         /// <summary>
         /// Suites under test.

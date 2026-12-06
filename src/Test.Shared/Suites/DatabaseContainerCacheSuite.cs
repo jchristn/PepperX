@@ -91,7 +91,7 @@ namespace Test.Shared.Suites
             if (!PostgresTestFixture.IsAvailable())
             {
                 return new TestCaseDescriptor("DatabaseContainerCache", "NormalizeBadRow", "Out-of-range stored row is normalized on read",
-                    _ => Task.CompletedTask, skip: true, skipReason: "PostgreSQL test database unavailable");
+                    _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable");
             }
 
             return new TestCaseDescriptor("DatabaseContainerCache", "NormalizeBadRow", "Out-of-range stored row is normalized on read", async ct =>

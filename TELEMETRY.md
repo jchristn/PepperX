@@ -32,7 +32,7 @@ observability stack, at your own collector, or turn it off entirely.
  ┌────────────────┐                   ┌───────────────────────┐          ┌───────────────┐    ┌──────────┐
  │ Meter          │  metrics ─┐       │ receivers: otlp        │  metrics │ Prometheus    │◄───┤          │
  │ ActivitySource │  traces ──┼─OTLP─►│ processors: batch      │─────────►│ (scrape :8889)│    │  reads   │
- │ ILogger        │  logs ────┘ gRPC  │ exporters: prom/tempo/ │  traces  │ Tempo         │◄───┤  all 3   │
+ │ LoggingModule  │  logs ────┘ gRPC  │ exporters: prom/tempo/ │  traces  │ Tempo         │◄───┤  all 3   │
  │ (+ Npgsql,     │       :4317       │           loki         │─────────►│               │    │  sources │
  │  runtime)      │                   └───────────────────────┘   logs   │ Loki          │◄───┤          │
  └────────────────┘                                              ────────►└───────────────┘    └──────────┘
@@ -233,9 +233,26 @@ is propagated; sampling is head-based via `SamplingRatio`.
 
 ### Logs
 
-PepperX's log records are shipped over OTLP to Loki with **trace correlation** — each record carries
-the active `trace_id` / `span_id`, so in Grafana you can pivot from a trace to its logs and back. Query
-logs in Grafana with `{service_name="PepperX"}`.
+Every line PepperX writes through its logger (the same lines you see on the console and in the log
+file) is also exported over OTLP, and from the collector to Loki. PepperX logs through SyslogLogging's
+`LoggingModule`, not `Microsoft.Extensions.Logging`; when `Telemetry.Logs` is on, the telemetry
+module forwards each line the logger emits into the OpenTelemetry logs pipeline. Query logs in Grafana
+with `{service_name="PepperX"}`.
+
+- **Level.** `Logging.MinimumSeverity` (default `Info`) governs every destination, including OTLP. A
+  line below it is not written anywhere and is not exported.
+- **Severity.** `Debug` → DEBUG (5), `Info` → INFO (9), `Warn` → WARN (13), `Error` → ERROR (17),
+  `Alert` / `Critical` / `Emergency` → FATAL (21). The original name is kept in the
+  `pepperx.log.severity` attribute, because those three share one OTLP level.
+- **Trace correlation.** A line written while a span is active carries that span's `trace_id` and
+  `span_id`, so in Grafana you can pivot from a trace to its logs and back.
+- **Attributes.** `pepperx.log.component` holds the `[Component]` prefix of the line (for example
+  `TelemetryModule`). Resource attributes match the other pillars: `service.name=PepperX` and
+  `service.instance.id=<node id>`.
+- **Delivery.** Records are batched and sent about once a second, and flushed on shutdown. Lines written
+  before the telemetry module starts (the startup banner and settings load) are not exported. The
+  pipeline's own diagnostics (`[Radiant] ...`) are written locally but not exported, so a failing exporter
+  cannot feed records back into itself.
 
 ---
 
@@ -257,6 +274,11 @@ or OTLP/HTTP:
 PEPPERX_TELEMETRY_OTLP_ENDPOINT=http://your-collector.internal:4318
 PEPPERX_TELEMETRY_OTLP_PROTOCOL=http
 ```
+
+> **Known issue (0.1.4): use gRPC.** In `http` mode the exporter posts every signal to the endpoint URL
+> exactly as given, without appending `/v1/metrics`, `/v1/traces`, or `/v1/logs`. A collector answers
+> `404` on `/`, so nothing arrives. The endpoint is shared by all three signals, so no single URL works
+> for all of them. Use `grpc` (port 4317) until this is fixed in the Radiant telemetry SDK.
 
 Most vendors (Grafana Cloud, Honeycomb, Datadog, New Relic, Dynatrace, Jaeger, …) accept OTLP directly
 or via the collector. Route the collector's exporters to your backends of choice; the PepperX side does
@@ -354,7 +376,8 @@ A dashboard variable `instance` filters by `service_instance_id` (node). To add 
 | Symptom | Check |
 |---|---|
 | No data in Grafana | Is `Telemetry.Enabled` (or `PEPPERX_TELEMETRY_ENABLED`) true? Does `OtlpEndpoint` resolve from *inside* the node's network (`otel-collector:4317`, not `localhost`)? |
-| Metrics but no traces/logs | `Traces` / `Logs` enabled? Collector `traces`/`logs` pipelines wired? For logs, query `{service_name="PepperX"}` in Loki. |
+| Metrics but no traces/logs | `Traces` / `Logs` enabled? Collector `traces`/`logs` pipelines wired? For logs, query `{service_name="PepperX"}` in Loki. Before 0.1.4, PepperX exported no log records at all; upgrade. The collector's `otelcol_receiver_accepted_log_records` (on its `:8888/metrics`) shows whether records arrive. |
+| Expected log lines missing | `Logging.MinimumSeverity` filters OTLP export as well as the console and file. Set it to `Debug` to export everything. |
 | Some dashboard panels empty | Runtime/Npgsql metric names vary by library version; those panels populate once the underlying instrumentation emits. The `PepperX - *` panels use the exact names above. |
 | Slow shutdown when telemetry on | Expected if the collector is unreachable — the flush waits a bounded time. Point at a live collector or disable telemetry. |
 | Port already in use | The stack avoids the data-plane ports; if you changed node ports, re-check against the [ports table](#services-and-ports). Grafana is `3001`, not `3000`. |

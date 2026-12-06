@@ -59,6 +59,7 @@ namespace Test.Shared
                     RespRedisParitySuite.Build(),
                     ProtocolParitySuite.Build(),
                     LibraryTelemetrySuite.Build(),
+                    OtlpLogExportSuite.Build(),
                     RobustnessSuite.Build()
                 };
             }

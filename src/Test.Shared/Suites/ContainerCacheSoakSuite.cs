@@ -155,7 +155,7 @@ namespace Test.Shared.Suites
             if (!enabled || !PostgresTestFixture.IsAvailable())
             {
                 string reason = !enabled ? "set PEPPERX_SOAK to run the soak suite" : "PostgreSQL test database unavailable";
-                return new TestCaseDescriptor("ContainerCacheSoak", caseId, displayName, _ => Task.CompletedTask, skip: true, skipReason: reason);
+                return new TestCaseDescriptor("ContainerCacheSoak", caseId, displayName, _ => Task.CompletedTask, skipReason: reason);
             }
 
             return new TestCaseDescriptor("ContainerCacheSoak", caseId, displayName, async ct =>

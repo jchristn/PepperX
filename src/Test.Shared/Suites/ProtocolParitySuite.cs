@@ -36,7 +36,7 @@ namespace Test.Shared.Suites
             {
                 return new TestSuiteDescriptor("ProtocolParity", "Protocol parity", new List<TestCaseDescriptor>
                 {
-                    new TestCaseDescriptor("ProtocolParity", "Unavailable", "Protocol parity (database unavailable)", _ => Task.CompletedTask, skip: true, skipReason: "PostgreSQL test database unavailable")
+                    new TestCaseDescriptor("ProtocolParity", "Unavailable", "Protocol parity (database unavailable)", _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable")
                 });
             }
 

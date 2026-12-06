@@ -10,7 +10,7 @@ namespace Test.Nunit
     /// Runs every PepperX descriptor sequentially through the Touchstone executor in one NUnit test.
     /// </summary>
     [TestFixture]
-    public sealed class PepperXNunitFactTests : TouchstoneNunitBase
+    public sealed class PepperXNunitFactTests : TouchstoneNunitFactBase
     {
         /// <summary>
         /// Suites under test.

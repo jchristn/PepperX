@@ -38,8 +38,8 @@ docker compose up -d
 
 | Service | Image |
 |---|---|
-| node1, node2 | `jchristn77/pepperx-server:v0.1.3` |
-| dashboard | `jchristn77/pepperx-dashboard:v0.1.3` |
+| node1, node2 | `jchristn77/pepperx-server:v0.1.4` |
+| dashboard | `jchristn77/pepperx-dashboard:v0.1.4` |
 
 That means this directory works from a bare checkout of just `docker/`, and that everyone running the
 stack gets the same bits rather than whatever their local build produced.
@@ -49,9 +49,9 @@ stack gets the same bits rather than whatever their local build produced.
 From the **repository root**, not from `docker/`:
 
 ```bat
-build-all.bat v0.1.3          :: both images
-build-server.bat v0.1.3       :: just the server
-build-dashboard.bat v0.1.3    :: just the dashboard
+build-all.bat v0.1.4          :: both images
+build-server.bat v0.1.4       :: just the server
+build-dashboard.bat v0.1.4    :: just the dashboard
 ```
 
 These build for `linux/amd64` and `linux/arm64/v8` on Docker Build Cloud and push both the version tag
@@ -102,7 +102,7 @@ leaving it alone changes nothing. A variable set in the shell overrides the file
 |---|---|---|
 | `COMPOSE_PROFILES` | `cluster,telemetry` | See above |
 | `PEPPERX_PROJECT_NAME` | `pepperx` | Compose project name; prefixes volumes and the network |
-| `PEPPERX_VERSION` | `v0.1.3` | Image tag for `pepperx-server` and `pepperx-dashboard` |
+| `PEPPERX_VERSION` | `v0.1.4` | Image tag for `pepperx-server` and `pepperx-dashboard` |
 | `PEPPERX_TELEMETRY_ENABLED` | `true` | Whether nodes export OTLP at all |
 | `PEPPERX_OTLP_ENDPOINT` | `http://otel-collector:4317` | Where nodes send metrics, traces, and logs |
 | `PEPPERX_OTLP_PROTOCOL` | `grpc` | `grpc` (4317) or `http/protobuf` (4318) |

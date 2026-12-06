@@ -1,7 +1,6 @@
 namespace Test.Nunit
 {
-    using System.Collections;
-    using System.Threading;
+    using System.Collections.Generic;
     using System.Threading.Tasks;
     using Test.Shared;
     using Touchstone.Core;
@@ -13,9 +12,9 @@ namespace Test.Nunit
     [TestFixture]
     public sealed class PepperXNunitTests
     {
-        private static IEnumerable TestCases()
+        private static IEnumerable<TestCaseData> TestCases()
         {
-            return new TouchstoneTestCaseSource(PepperXSuites.All);
+            return TouchstoneNunitCases.From(PepperXSuites.All);
         }
 
         /// <summary>
@@ -27,7 +26,7 @@ namespace Test.Nunit
         [TestCaseSource(nameof(TestCases))]
         public async Task RunTest(TestCaseDescriptor testCase)
         {
-            await testCase.ExecuteAsync(CancellationToken.None).ConfigureAwait(false);
+            await TouchstoneNunit.ExecuteAsync(testCase, null, null, TestContext.CurrentContext.CancellationToken).ConfigureAwait(false);
         }
     }
 }

@@ -33,7 +33,7 @@ namespace Test.Shared.Suites
             {
                 return new TestSuiteDescriptor("S3Multipart", "S3 multipart", new List<TestCaseDescriptor>
                 {
-                    new TestCaseDescriptor("S3Multipart", "Unavailable", "S3 multipart (database unavailable)", _ => Task.CompletedTask, skip: true, skipReason: "PostgreSQL test database unavailable")
+                    new TestCaseDescriptor("S3Multipart", "Unavailable", "S3 multipart (database unavailable)", _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable")
                 });
             }
 

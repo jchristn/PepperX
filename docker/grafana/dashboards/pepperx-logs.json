@@ -78,8 +78,8 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (level) (count_over_time({service_name=\"PepperX\"} | json [$__interval]))",
-          "legendFormat": "{{level}}"
+          "expr": "sum by (detected_level) (count_over_time({service_name=\"PepperX\"} | severity_text=~\"(?i)${level:regex}\" [$__interval]))",
+          "legendFormat": "{{detected_level}}"
         }
       ],
       "fieldConfig": {
@@ -138,7 +138,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service_name=\"PepperX\"} | json"
+          "expr": "{service_name=\"PepperX\"} | severity_text=~\"(?i)${level:regex}\""
         }
       ],
       "options": {

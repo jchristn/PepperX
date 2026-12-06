@@ -109,14 +109,31 @@ namespace PepperX.Server
 
         private static LoggingModule CreateLogging(PepperX.Core.Settings.LoggingSettings settings)
         {
+            LoggingModule logging;
             if (settings.FileLogging)
             {
                 if (!Directory.Exists(settings.LogDirectory)) Directory.CreateDirectory(settings.LogDirectory);
                 string path = Path.Combine(settings.LogDirectory, settings.LogFilename);
-                return new LoggingModule(path, FileLoggingMode.SingleLogFile, settings.ConsoleLogging);
+                logging = new LoggingModule(path, FileLoggingMode.SingleLogFile, settings.ConsoleLogging);
+            }
+            else
+            {
+                logging = new LoggingModule();
             }
 
-            return new LoggingModule();
+            // The module filters every destination (console, file, syslog, and the OTLP log bridge) by this level.
+            Severity minimum;
+            if (Enum.TryParse(settings.MinimumSeverity, ignoreCase: true, out minimum) && Enum.IsDefined(typeof(Severity), minimum))
+            {
+                logging.Settings.MinimumSeverity = minimum;
+            }
+            else
+            {
+                logging.Settings.MinimumSeverity = Severity.Info;
+                logging.Warn("[Bootstrapper] unrecognized Logging.MinimumSeverity '" + settings.MinimumSeverity + "'; using Info");
+            }
+
+            return logging;
         }
 
         #endregion

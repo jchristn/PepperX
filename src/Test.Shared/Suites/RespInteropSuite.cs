@@ -25,7 +25,7 @@ namespace Test.Shared.Suites
             {
                 return new TestSuiteDescriptor("RespInterop", "RESP interop", new List<TestCaseDescriptor>
                 {
-                    new TestCaseDescriptor("RespInterop", "Unavailable", "RESP interop (database unavailable)", _ => Task.CompletedTask, skip: true, skipReason: "PostgreSQL test database unavailable")
+                    new TestCaseDescriptor("RespInterop", "Unavailable", "RESP interop (database unavailable)", _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable")
                 });
             }
 

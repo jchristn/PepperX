@@ -1,13 +1,13 @@
 namespace Test.Xunit
 {
-    using System.Threading;
     using System.Threading.Tasks;
     using Test.Shared;
-    using Touchstone.Core;
+    using Touchstone.Xunit2Adapter;
     using global::Xunit.Abstractions;
 
     /// <summary>
-    /// Runs each non-skipped PepperX descriptor as an individual xUnit theory row.
+    /// Runs each PepperX descriptor as an individual xUnit theory row. xUnit v2 cannot skip a row at run time,
+    /// so a skipped descriptor passes and writes its skip reason to the test output.
     /// </summary>
     public sealed class PepperXTheoryTests
     {
@@ -23,22 +23,12 @@ namespace Test.Xunit
         }
 
         /// <summary>
-        /// Theory data: one row per non-skipped descriptor.
+        /// Theory data: one row per descriptor.
         /// </summary>
         /// <returns>Theory data.</returns>
-        public static TheoryData<TestCaseDescriptor> TestCases()
+        public static TheoryData<TouchstoneXunit2Case> TestCases()
         {
-            TheoryData<TestCaseDescriptor> data = new TheoryData<TestCaseDescriptor>();
-
-            foreach (TestSuiteDescriptor suite in PepperXSuites.All)
-            {
-                foreach (TestCaseDescriptor testCase in suite.Cases)
-                {
-                    if (!testCase.Skip) data.Add(testCase);
-                }
-            }
-
-            return data;
+            return TouchstoneXunit2Cases.From<PepperXSuiteProvider>();
         }
 
         /// <summary>
@@ -48,10 +38,9 @@ namespace Test.Xunit
         /// <returns>Task.</returns>
         [Theory]
         [MemberData(nameof(TestCases))]
-        public async Task RunTest(TestCaseDescriptor testCase)
+        public Task RunTest(TouchstoneXunit2Case testCase)
         {
-            _Output.WriteLine("Running: " + testCase.DisplayName);
-            await testCase.ExecuteAsync(CancellationToken.None);
+            return TouchstoneXunit2.ExecuteAsync(testCase, _Output);
         }
     }
 }

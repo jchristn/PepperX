@@ -49,7 +49,7 @@ namespace Test.Shared.Suites
             {
                 return new TestSuiteDescriptor("McpProtocol", "MCP protocol", new List<TestCaseDescriptor>
                 {
-                    new TestCaseDescriptor("McpProtocol", "Unavailable", "MCP protocol (database unavailable)", _ => Task.CompletedTask, skip: true, skipReason: "PostgreSQL test database unavailable")
+                    new TestCaseDescriptor("McpProtocol", "Unavailable", "MCP protocol (database unavailable)", _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable")
                 });
             }
 

@@ -47,7 +47,7 @@ namespace Test.Shared.Suites
             if (!PostgresTestFixture.IsAvailable() || !Reachable(redisEndpoint))
             {
                 cases.Add(new TestCaseDescriptor(SuiteId, "MatchesRealRedis", "PepperX and a real Redis give the same replies to the expiry command script", _ => Task.CompletedTask,
-                    skip: true, skipReason: "No Redis at " + redisEndpoint + " (start it with docker compose -f docker/compose.test.yaml up -d --wait)"));
+                    skipReason: "No Redis at " + redisEndpoint + " (start it with docker compose -f docker/compose.test.yaml up -d --wait)"));
             }
             else
             {

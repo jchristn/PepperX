@@ -6,6 +6,42 @@ All notable changes to PepperX are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-05
+
+### Fixed
+
+- **OTLP log export.** With `Telemetry.Logs` on, PepperX exported no log records at all, so
+  `{service_name="PepperX"}` in Loki and the `PepperX - Logs` dashboard stayed empty while metrics and
+  traces worked. Radiant's logs pipeline only exports records written to its own `ILoggerFactory`, and
+  PepperX logs only through SyslogLogging's `LoggingModule`, which nothing connected to it. The telemetry
+  module now forwards every line the logger emits into the OTLP pipeline, with `service.name`, the
+  active `trace_id` / `span_id`, and mapped severity (`Debug`→DEBUG, `Info`→INFO, `Warn`→WARN,
+  `Error`→ERROR, `Alert`/`Critical`/`Emergency`→FATAL, with the original name kept in
+  `pepperx.log.severity`). The new `OtlpLogExport` suite checks this against an in-process OTLP/HTTP
+  receiver.
+- **`Logging.MinimumSeverity` is applied.** The setting was read but never given to the logger, which
+  therefore wrote `Debug` lines regardless. It now filters the console, the log file, syslog, and OTLP
+  export. An unrecognized value falls back to `Info` with a warning. With the default (`Info`), `Debug`
+  lines no longer appear.
+- **`PepperX - Logs` dashboard.** "Log Volume by Level" failed with a Loki `JSONParserErr` because it ran
+  `| json` over plain-text log lines, and the `Level` variable was not used by either panel. Both panels
+  now filter on the record's `severity_text` by the selected levels, and volume is grouped by
+  `detected_level`.
+
+### Changed
+
+- Dependencies: Caching 5.1.5, Npgsql 10.0.4 (11.x drops .NET 8), PrettyId 2.0.3, SyslogLogging 2.4.2,
+  Radiant 0.1.4, RedisRespServer 0.2.2, S3Server 8.1.2, Voltaic 2.4.1, Watson 8.0.0.
+- Tests: Touchstone 1.1 (the xUnit runner moves to `Touchstone.Xunit2Adapter`), AWSSDK.S3 4.1.4,
+  StackExchange.Redis 3.5.0, Microsoft.NET.Test.Sdk 18.12.0, NUnit3TestAdapter 6.4.0,
+  xunit.runner.visualstudio 4.0.2, coverlet.collector 10.1.1. The console runner now takes Touchstone's
+  standard options (`--suite`, `--test`, `--tag`, `--results`, `--html`, `--help`, ...).
+
+### Known issues
+
+- With `OtlpProtocol` set to `http`, the OTLP exporter posts to the endpoint URL as given, without the
+  `/v1/{signal}` path, and the collector answers `404`. Use `grpc`. See [TELEMETRY.md](TELEMETRY.md).
+
 ## [0.1.3] - 2026-12-05
 
 ### Added
@@ -244,7 +280,8 @@ All five share one namespace: an object written over any protocol is readable ov
 PepperX is **unauthenticated by design**. It is backend infrastructure meant to sit behind a service
 that performs its own access control. See [Security](README.md#security) before deploying.
 
-[Unreleased]: https://github.com/jchristn/PepperX/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/jchristn/PepperX/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/jchristn/PepperX/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/jchristn/PepperX/compare/v0.1.1...v0.1.3
 [0.1.1]: https://github.com/jchristn/PepperX/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/jchristn/PepperX/releases/tag/v0.1.0

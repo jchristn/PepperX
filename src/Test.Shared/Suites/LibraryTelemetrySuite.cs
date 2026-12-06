@@ -33,7 +33,7 @@ namespace Test.Shared.Suites
             {
                 return new TestSuiteDescriptor("LibraryTelemetry", "Library telemetry", new List<TestCaseDescriptor>
                 {
-                    new TestCaseDescriptor("LibraryTelemetry", "Unavailable", "Library telemetry (database unavailable)", _ => Task.CompletedTask, skip: true, skipReason: "PostgreSQL test database unavailable")
+                    new TestCaseDescriptor("LibraryTelemetry", "Unavailable", "Library telemetry (database unavailable)", _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable")
                 });
             }
 
