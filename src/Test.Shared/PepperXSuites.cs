@@ -26,6 +26,7 @@ namespace Test.Shared
                     ModelValidationSuite.Build(),
                     EnumerationQuerySuite.Build(),
                     SerializationSuite.Build(),
+                    KeyCodecSuite.Build(),
                     SettingsSuite.Build(),
                     ModeSettingsSuite.Build(),
                     DataTypeAlgorithmSuite.Build(),

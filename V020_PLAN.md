@@ -1947,7 +1947,7 @@ verify against a server built from B. About 9 agent-days in total, about 4 elaps
 
 ---
 
-- [ ] **M24-01** `RedisKeyCodec` (`Core/DataTypes/RedisKeyCodec.cs`: `Decode`, `Encode` to array and
+- [x] **M24-01** `RedisKeyCodec` (`Core/DataTypes/RedisKeyCodec.cs`: `Decode`, `Encode` to array and
   span, `GetByteCount`, `IsText`, `ValidateText`, `StartsWith`, `ToBase64`, `FromBase64`, `Display`
   for logs and errors), `RedisKeyComparer` (`Core/DataTypes/RedisKeyComparer.cs`, byte order with the
   `CommonPrefixLength` fast path), and `RedisKeyJsonConverter` (`Core/Serialization/RedisKeyJsonConverter.cs`,
@@ -4207,3 +4207,20 @@ deviation from this plan (new decisions go into §2 as well).
   entries, both kept, CRLF preserved); the Postman collection auto-merged with the S3 branch's requests and
   parses; the C# SDK builds with zero warnings. Merged regression on net10.0: 5436 cases, 5406 passed,
   0 failed, 30 skipped.
+- **2026-12-06: M24-01 (agent track, merged).** `RedisKeyCodec` (Python-style escaping of ill-formed
+  bytes as U+DC80..U+DCFF; `Decode` through `Utf8.ToUtf16` with the escaping path only on `InvalidData`;
+  `Encode` to array and span, `GetByteCount`, `IsText`, `ValidateText`, byte-prefix `StartsWith`, strict
+  `FromBase64` over both alphabets, `Display`), `RedisKeyComparer` (unsigned byte order with the
+  common-prefix fast path), and `RedisKeyJsonConverter` (`Key` null for non-text keys; models resolve
+  `Key` and `KeyBase64` in `OnDeserialized` with `ResolveKey`, and a sample model shows the pattern).
+  Pure additions; no call site changed. `KeyCodecSuite` T-BIN-01 to 10: 10 passed, 1 skipped (T-BIN-08B,
+  distinct lock ids for binary keys, waits for M24-02 because `KeyLockOrder` still maps every invalid byte
+  to U+FFFD). Allocations: `Decode` allocates only its result string on both paths; `Encode` into a
+  span, `Compare`, `IsText`, `GetByteCount`, and `StartsWith` allocate nothing. Notes for M24-07: read
+  `?keyBase64=` from the raw query string, since a decoded `+` becomes a space. Merged regression on
+  net10.0: 5447 cases, 5416 passed, 1 failed, 30 skipped. The failure is T-TXN-24 (a 1,000-command
+  `EXEC` on one Durable node while the other node loops `MGET` over the same keys): "No reply to EXEC"
+  after the client's 30 s timeout. Rerun alone three times: passed, passed (about 60 s each), failed
+  again at 31 s. The merge adds no code on that path, so the flake predates it; a passing round still
+  spends about 12 s per `EXEC` under reader contention, which is recorded as an open item to investigate
+  after M21 (Durable lock contention between a large transaction and repeated multi-key readers).
