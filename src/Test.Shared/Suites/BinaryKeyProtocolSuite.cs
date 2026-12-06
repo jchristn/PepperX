@@ -61,25 +61,23 @@ namespace Test.Shared.Suites
         /// <returns>Suite descriptor.</returns>
         public static TestSuiteDescriptor Build(TestTargetEnum target)
         {
-            bool durable = target == TestTargetEnum.Durable;
-            string? binarySkip = durable ? BinaryKeySuite.DurableSkipReason : null;
             List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
 
-            cases.Add(Case("T-BIN-76", "/command with KeyBase64 and ?keyBase64= writes and reads back the key bytes; \"KeyBase64\": \"\" is the empty key", binarySkip, CommandKeyBase64Async));
+            cases.Add(Case("T-BIN-76", "/command with KeyBase64 and ?keyBase64= writes and reads back the key bytes; \"KeyBase64\": \"\" is the empty key", null, CommandKeyBase64Async));
             cases.Add(Case("T-BIN-77", "Disagreeing key sources and invalid base64 are 400 on REST, WebSocket, and MCP; agreeing sources are accepted", null, KeySourcesAsync));
-            cases.Add(Case("T-BIN-78", "SCAN and KEYS replies holding binary keys come back with ReplyEncoding Base64", binarySkip, ScanReplyAsync));
-            cases.Add(Case("T-BIN-79", "A transaction watching a KeyBase64 key commits when unchanged and aborts after another write", binarySkip, WatchAsync));
-            cases.Add(Case("T-BIN-80", "REST object routes (write, read, head, metadata, expiry, delete) with ?keyBase64=, and Key null plus KeyBase64 in their results", binarySkip, ObjectRoutesAsync));
-            cases.Add(Case("T-BIN-81", "REST ?key= is percent-decoded to octets: %FF addresses the byte 0xFF, UTF-8 escapes are text as before", binarySkip, OctetKeyAsync));
-            cases.Add(Case("T-BIN-82", "Envelope read and write of a binary-keyed hash, and time series SourceKeyBase64 and DestinationKeyBase64", binarySkip, EnvelopeAsync));
-            cases.Add(Case("T-BIN-83", "/objects, /objects/enumerate, /v1.0/objects/enumerate, and Memory top keys return Key null plus KeyBase64", binarySkip, ListingsAsync));
-            cases.Add(Case("T-BIN-84", "WebSocket Command and object operations with KeyBase64", binarySkip, WebsocketAsync));
-            cases.Add(Case("T-BIN-85", "A WebSocket subscription event for a binary key carries Key null plus KeyBase64", binarySkip ?? EventSkip(), EventAsync));
-            cases.Add(Case("T-BIN-86", "MCP pepperx_command, pepperx_transaction, and the object tools with keyBase64; \"key\": null passes the schemas", binarySkip, McpAsync));
-            cases.Add(Case("T-BIN-87", "S3 ListObjects and ListObjectsV2 omit keys that are not text or hold XML-invalid characters, and stay valid XML", binarySkip, S3ListingAsync));
+            cases.Add(Case("T-BIN-78", "SCAN and KEYS replies holding binary keys come back with ReplyEncoding Base64", null, ScanReplyAsync));
+            cases.Add(Case("T-BIN-79", "A transaction watching a KeyBase64 key commits when unchanged and aborts after another write", null, WatchAsync));
+            cases.Add(Case("T-BIN-80", "REST object routes (write, read, head, metadata, expiry, delete) with ?keyBase64=, and Key null plus KeyBase64 in their results", null, ObjectRoutesAsync));
+            cases.Add(Case("T-BIN-81", "REST ?key= is percent-decoded to octets: %FF addresses the byte 0xFF, UTF-8 escapes are text as before", null, OctetKeyAsync));
+            cases.Add(Case("T-BIN-82", "Envelope read and write of a binary-keyed hash, and time series SourceKeyBase64 and DestinationKeyBase64", null, EnvelopeAsync));
+            cases.Add(Case("T-BIN-83", "/objects, /objects/enumerate, /v1.0/objects/enumerate, and Memory top keys return Key null plus KeyBase64", null, ListingsAsync));
+            cases.Add(Case("T-BIN-84", "WebSocket Command and object operations with KeyBase64", null, WebsocketAsync));
+            cases.Add(Case("T-BIN-85", "A WebSocket subscription event for a binary key carries Key null plus KeyBase64", null, EventAsync));
+            cases.Add(Case("T-BIN-86", "MCP pepperx_command, pepperx_transaction, and the object tools with keyBase64; \"key\": null passes the schemas", null, McpAsync));
+            cases.Add(Case("T-BIN-87", "S3 ListObjects and ListObjectsV2 omit keys that are not text or hold XML-invalid characters, and stay valid XML", null, S3ListingAsync));
             cases.Add(Case("T-BIN-88", "S3 PutObject, CreateMultipartUpload, and CopyObject refuse a key containing NUL with 400 InvalidArgument", null, S3NulAsync));
-            cases.Add(Case("T-BIN-89", "Parity rows P9 and P13 (and P4 once events carry KeyBase64) with a binary key written over REST and read through the engine, and the reverse", binarySkip, ParityRowsAsync));
-            cases.Add(Case("T-BIN-90", "/indexes/{name} reports PrefixesBase64 for a prefix that is not valid UTF-8", binarySkip, IndexPrefixesAsync));
+            cases.Add(Case("T-BIN-89", "Parity rows P4, P9, and P13 with a binary key written over REST and read through the engine, and the reverse", null, ParityRowsAsync));
+            cases.Add(Case("T-BIN-90", "/indexes/{name} reports PrefixesBase64 for a prefix that is not valid UTF-8", null, IndexPrefixesAsync));
 
             return TestTarget.Retarget(new TestSuiteDescriptor(_BaseId, "Binary keys on the text protocols (T-BIN-76 to T-BIN-90)", cases), target);
         }
@@ -465,11 +463,8 @@ namespace Test.Shared.Suites
             JsonElement envelope = DataTypeApi.Parse(Encoding.UTF8.GetString((await SendRawAsync(HttpMethod.Get, "/v1.0/containers/" + c + "/object?keyBase64=" + UrlSafe(hash), null, null, ct)).Body));
             Same("{\"a\":\"1\",\"b\":\"2\",\"c\":\"3\"}", envelope.GetProperty("Value"), "P13: engine to REST");
 
-            // P4: object events name the binary key (once ObjectEvent carries KeyBase64, M24-06).
-            if (EventSkip() == null)
-            {
-                await EventAsync(c, ct);
-            }
+            // P4: object events name the binary key.
+            await EventAsync(c, ct);
         }
 
         private static async Task IndexPrefixesAsync(string c, CancellationToken ct)
@@ -511,12 +506,6 @@ namespace Test.Shared.Suites
                     await DataTypeApi.DeleteContainerAsync(container, ct);
                 }
             }, skipReason: skipReason);
-        }
-
-        private static string? EventSkip()
-        {
-            // Events carry the key through ObjectEvent, whose KeyBase64 lands with the persisted formats (M24-06).
-            return typeof(ObjectEvent).GetProperty("KeyBase64") == null ? "ObjectEvent gains KeyBase64 in M24-06" : null;
         }
 
         private static string B64(byte[] bytes)

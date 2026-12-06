@@ -44,6 +44,12 @@ namespace PepperX.Core.Responses
         public bool VerifyChecksumOnRead { get; set; } = false;
 
         /// <summary>
+        /// Longest key in bytes (<c>Storage.MaxKeyBytes</c>, 1 to 2048): object writes in both modes, and every
+        /// command that creates or renames a key in Durable mode.
+        /// </summary>
+        public int MaxKeyBytes { get; set; } = 1024;
+
+        /// <summary>
         /// Database engine in use.
         /// </summary>
         public string DatabaseType { get; set; } = String.Empty;
@@ -249,6 +255,7 @@ namespace PepperX.Core.Responses
                 StorageDriver = settings.Storage.Driver.ToString(),
                 StorageDirectory = settings.Storage.Disk.RootDirectory,
                 VerifyChecksumOnRead = settings.Storage.VerifyChecksumOnRead,
+                MaxKeyBytes = settings.Storage.MaxKeyBytes,
                 DatabaseType = settings.Database.Type.ToString(),
                 DatabaseHostname = settings.Database.Hostname,
                 DatabasePort = settings.Database.Port,

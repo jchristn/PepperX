@@ -7,6 +7,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using Npgsql;
     using NpgsqlTypes;
     using PepperX.Core.Database.Postgresql.Queries;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.TimeSeries;
     using PepperX.Core.Enums;
 
@@ -85,7 +86,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     {
                         TimeSeriesAggregationEnum agg;
                         if (!TimeSeriesAggregator.TryParse(r.GetString(1), out agg)) continue;
-                        CompactionRule rule = new CompactionRule(r.GetString(0), agg, r.GetInt64(2), r.GetInt64(3));
+                        CompactionRule rule = new CompactionRule(PostgresqlKeys.Read(r, 0), agg, r.GetInt64(2), r.GetInt64(3));
                         if (!r.IsDBNull(4)) rule.ReadState((byte[])r.GetValue(4));
                         meta.Rules.Add(rule);
                     }
@@ -95,10 +96,10 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlCommand cmd = new NpgsqlCommand(TimeSeriesQueries.ReadSourceKey, connection, transaction))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
-                cmd.Parameters.AddWithValue("key", key);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
                 AddLive(cmd, now);
                 object? source = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
-                if (source is string s) meta.SourceKey = s;
+                if (source is byte[] s) meta.SourceKey = RedisKeyCodec.Decode(s);
             }
             return meta;
         }
@@ -152,7 +153,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
 
             int n = meta.Rules.Count;
-            string[] dests = new string[n];
+            byte[][] dests = new byte[n][];
             string[] aggs = new string[n];
             long[] buckets = new long[n];
             long[] aligns = new long[n];
@@ -160,7 +161,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             for (int i = 0; i < n; i++)
             {
                 CompactionRule rule = meta.Rules[i];
-                dests[i] = rule.DestinationKey;
+                dests[i] = RedisKeyCodec.Encode(rule.DestinationKey);
                 aggs[i] = TimeSeriesAggregator.LowerName(rule.Aggregation);
                 buckets[i] = rule.BucketDurationMs;
                 aligns[i] = rule.AlignmentMs;
@@ -169,7 +170,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlCommand cmd = new NpgsqlCommand(TimeSeriesQueries.ReplaceRules, connection, transaction))
             {
                 cmd.Parameters.AddWithValue("id", extentId);
-                cmd.Parameters.Add(new NpgsqlParameter("dests", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = dests });
+                cmd.Parameters.Add(new NpgsqlParameter("dests", NpgsqlDbType.Array | NpgsqlDbType.Bytea) { Value = dests });
                 cmd.Parameters.Add(new NpgsqlParameter("aggs", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = aggs });
                 cmd.Parameters.Add(new NpgsqlParameter("buckets", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = buckets });
                 cmd.Parameters.Add(new NpgsqlParameter("aligns", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = aligns });
@@ -295,7 +296,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlCommand cmd = new NpgsqlCommand(TimeSeriesQueries.DropRulesTo, connection, transaction))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
-                cmd.Parameters.AddWithValue("key", key);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
         }
@@ -322,8 +323,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 await using (NpgsqlCommand cmd = new NpgsqlCommand(TimeSeriesQueries.RenameRuleDestination, connection, transaction))
                 {
                     cmd.Parameters.AddWithValue("cid", toContainerId);
-                    cmd.Parameters.AddWithValue("old", oldKey);
-                    cmd.Parameters.AddWithValue("new", newKey);
+                    cmd.Parameters.Add(PostgresqlKeys.Param("old", oldKey));
+                    cmd.Parameters.Add(PostgresqlKeys.Param("new", newKey));
                     await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                 }
             }
@@ -388,12 +389,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 await using (NpgsqlCommand cmd = new NpgsqlCommand(TimeSeriesQueries.LinkedKeys, connection, transaction))
                 {
                     cmd.Parameters.AddWithValue("cid", containerId);
-                    cmd.Parameters.Add(new NpgsqlParameter("keys", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = frontier.ToArray() });
+                    cmd.Parameters.Add(PostgresqlKeys.Array("keys", frontier));
                     await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
                         while (await r.ReadAsync(token).ConfigureAwait(false))
                         {
-                            string k = r.GetString(0);
+                            string k = PostgresqlKeys.Read(r, 0);
                             if (!all.Contains(k))
                             {
                                 all.Add(k);
@@ -434,7 +435,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 if (matcher == null) return new List<string>();
             }
 
-            SortedDictionary<string, List<TimeSeriesLabel>> series = new SortedDictionary<string, List<TimeSeriesLabel>>(StringComparer.Ordinal);
+            SortedDictionary<string, List<TimeSeriesLabel>> series = new SortedDictionary<string, List<TimeSeriesLabel>>(RedisKeyComparer.Instance);
             await using (NpgsqlCommand cmd = new NpgsqlCommand(matcher == null ? TimeSeriesQueries.AllLabels : TimeSeriesQueries.LabelsMatching, connection, transaction))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
@@ -450,7 +451,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 {
                     while (await r.ReadAsync(token).ConfigureAwait(false))
                     {
-                        string key = r.GetString(0);
+                        string key = PostgresqlKeys.Read(r, 0);
                         List<TimeSeriesLabel>? labels;
                         if (!series.TryGetValue(key, out labels))
                         {
@@ -487,7 +488,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 {
                     while (await r.ReadAsync(token).ConfigureAwait(false))
                     {
-                        results.Add(new PepperX.Core.Models.Extent { Id = r.GetString(0), ContainerId = r.GetString(1), Key = r.GetString(2), ValueType = ValueTypeEnum.TimeSeries });
+                        results.Add(new PepperX.Core.Models.Extent { Id = r.GetString(0), ContainerId = r.GetString(1), Key = PostgresqlKeys.Read(r, 2), ValueType = ValueTypeEnum.TimeSeries });
                     }
                 }
             }

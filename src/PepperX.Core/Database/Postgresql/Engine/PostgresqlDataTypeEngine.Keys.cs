@@ -219,7 +219,7 @@ namespace PepperX.Core.Database.Postgresql
                     s.AddNow(cmd);
                     await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
-                        while (await reader.ReadAsync(token).ConfigureAwait(false)) page.Add(new ScannedKey(reader.GetString(0), (ValueTypeEnum)reader.GetInt16(1), reader.GetInt64(2)));
+                        while (await reader.ReadAsync(token).ConfigureAwait(false)) page.Add(new ScannedKey(PostgresqlKeys.Read(reader, 0), (ValueTypeEnum)reader.GetInt16(1), reader.GetInt64(2)));
                     }
                 }
 
@@ -241,7 +241,7 @@ namespace PepperX.Core.Database.Postgresql
                         {
                             while (await reader.ReadAsync(token).ConfigureAwait(false))
                             {
-                                string k = reader.GetString(0);
+                                string k = PostgresqlKeys.Read(reader, 0);
                                 if (have.Add(k)) page.Add(new ScannedKey(k, (ValueTypeEnum)reader.GetInt16(1), last));
                             }
                         }
@@ -266,24 +266,25 @@ namespace PepperX.Core.Database.Postgresql
             {
                 KeyListResult result = new KeyListResult();
                 bool all = request.Pattern.Length == 1 && request.Pattern[0] == (byte)'*';
-                string? after = null;
+                byte[]? after = null;
                 while (true)
                 {
                     int read = 0;
                     await using (NpgsqlCommand cmd = s.Command(EngineQueries.ListKeys))
                     {
                         cmd.Parameters.AddWithValue("cid", context.Container.Id);
-                        cmd.Parameters.Add(new NpgsqlParameter("after", NpgsqlDbType.Text) { Value = (object?)after ?? DBNull.Value });
+                        cmd.Parameters.Add(PostgresqlKeys.Bytes("after", after));
                         cmd.Parameters.AddWithValue("limit", 10000);
                         s.AddNow(cmd);
                         await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                         {
                             while (await reader.ReadAsync(token).ConfigureAwait(false))
                             {
-                                string key = reader.GetString(0);
-                                after = key;
+                                // The pattern matches the stored bytes; only a matching key is decoded.
+                                byte[] bytes = reader.GetFieldValue<byte[]>(0);
+                                after = bytes;
                                 read++;
-                                if (all || GlobPattern.IsMatch(request.Pattern, PostgresqlEngineHelpers.KeyBytes(key))) result.Keys.Add(key);
+                                if (all || GlobPattern.IsMatch(request.Pattern, bytes)) result.Keys.Add(RedisKeyCodec.Decode(bytes));
                             }
                         }
                     }
@@ -463,7 +464,7 @@ namespace PepperX.Core.Database.Postgresql
                 s.AddNow(cmd);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
-                    if (await reader.ReadAsync(token).ConfigureAwait(false)) return reader.GetString(0);
+                    if (await reader.ReadAsync(token).ConfigureAwait(false)) return PostgresqlKeys.Read(reader, 0);
                 }
             }
             return null;
@@ -480,6 +481,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             string fromCommand = move ? "move_from" : "rename_from";
             string toCommand = move ? "move_to" : "rename_to";
+            s.EnsureKeyLength(destinationKey);
             if (source.ValueType == ValueTypeEnum.String)
             {
                 byte[] payload = await s.ReadStringAsync(from, source, token).ConfigureAwait(false);
@@ -500,7 +502,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 cmd.Parameters.AddWithValue("id", source.Id);
                 cmd.Parameters.AddWithValue("dcid", to.Id);
-                cmd.Parameters.AddWithValue("dkey", destinationKey);
+                cmd.Parameters.Add(PostgresqlKeys.Param("dkey", destinationKey));
                 cmd.Parameters.AddWithValue("ver", version);
                 object? v = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
                 if (v is long nv) source.Version = nv;

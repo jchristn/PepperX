@@ -10,6 +10,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.Caching;
     using PepperX.Core.Database.Postgresql.Implementations;
     using PepperX.Core.Database.Postgresql.Queries;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
@@ -307,6 +308,20 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
+        /// Refuse a key longer than <c>Storage.MaxKeyBytes</c> in codec bytes with
+        /// <see cref="RedisErrors.KeyTooLongDurable"/>. Called by every path that creates or renames a key (M24-05).
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <exception cref="CommandException">The key is too long.</exception>
+        internal void EnsureKeyLength(string key)
+        {
+            int max = Engine.MaxKeyBytes;
+            // A key of at most max / 3 chars cannot exceed max bytes (three bytes per char at most); skip the count.
+            if (key.Length * 3 <= max) return;
+            if (RedisKeyCodec.GetByteCount(key) > max) throw new CommandException(RedisErrors.KeyTooLongDurable(max));
+        }
+
+        /// <summary>
         /// The live row of a key, or null when the key is missing or expired.
         /// </summary>
         /// <param name="container">Container.</param>
@@ -318,7 +333,7 @@ namespace PepperX.Core.Database.Postgresql
             await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.Columns + EngineQueries.ReadLiveWhere))
             {
                 cmd.Parameters.AddWithValue("cid", container.Id);
-                cmd.Parameters.AddWithValue("key", key);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
                 AddNow(cmd);
                 Extent? found = null;
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
@@ -342,13 +357,13 @@ namespace PepperX.Core.Database.Postgresql
         {
             Dictionary<string, Extent> rows = new Dictionary<string, Extent>(StringComparer.Ordinal);
             if (keys.Count == 0) return rows;
-            string[] array = new string[keys.Count];
+            byte[][] array = new byte[keys.Count][];
             int i = 0;
-            foreach (string k in keys) array[i++] = k;
+            foreach (string k in keys) array[i++] = RedisKeyCodec.Encode(k);
             await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.Columns + EngineQueries.ReadLiveManyWhere))
             {
                 cmd.Parameters.AddWithValue("cid", container.Id);
-                cmd.Parameters.Add(new NpgsqlParameter("keys", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = array });
+                cmd.Parameters.Add(new NpgsqlParameter("keys", NpgsqlDbType.Array | NpgsqlDbType.Bytea) { Value = array });
                 AddNow(cmd);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
@@ -488,6 +503,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>Row.</returns>
         internal async Task<Extent> CreateAsync(DataTypeContainer container, string key, ValueTypeEnum type, DateTime? expiresUtc, bool useDefaultTtl, List<string>? labels, Dictionary<string, string>? tags, CancellationToken token)
         {
+            EnsureKeyLength(key);
             Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
             List<Extent> prior = await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
             long priorVersion = -1;
@@ -888,6 +904,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <exception cref="CommandException">The value exceeds the string ceiling.</exception>
         internal async Task<Extent> WriteStringAsync(DataTypeContainer container, string key, byte[] value, DateTime? expiresUtc, Extent? carryFrom, string? encodingHint, string? command, CancellationToken token)
         {
+            EnsureKeyLength(key);
             Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
             if (value.LongLength > Engine.MaxStringBytes) throw new CommandException(RedisErrors.StringTooLong);
 
@@ -924,6 +941,7 @@ namespace PepperX.Core.Database.Postgresql
             }
             catch (ObjectTooLargeException)
             {
+                // The key was checked above with its own error; what is left is the value or its carried metadata.
                 throw new CommandException(RedisErrors.StringTooLong);
             }
             staged.Command = command;
@@ -1040,7 +1058,7 @@ namespace PepperX.Core.Database.Postgresql
             await using (NpgsqlCommand cmd = Command(EngineQueries.TombstoneKeyReturning + PostgresqlExtentMethods.Columns + ";"))
             {
                 cmd.Parameters.AddWithValue("cid", container.Id);
-                cmd.Parameters.AddWithValue("key", key);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     while (await reader.ReadAsync(token).ConfigureAwait(false)) prior.Add(Converters.ReadExtent(reader));

@@ -214,7 +214,7 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   counted in bytes, and enforced on every Durable path that creates or renames a key, with
   `ERR key exceeds Storage.MaxKeyBytes (1024 bytes) in Durable mode`. A long key on the Durable string
   path no longer reports `StringTooLong`, and structured values no longer fail inside PostgreSQL. Memory
-  mode has no key limit over RESP, as in Redis.
+  mode has no key limit over RESP, as in Redis. `GET /v1.0/admin/settings` reports it as `MaxKeyBytes`.
 
 ### Fixed
 

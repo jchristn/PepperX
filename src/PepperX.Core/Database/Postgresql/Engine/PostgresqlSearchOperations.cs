@@ -656,12 +656,14 @@ namespace PepperX.Core.Database.Postgresql
                         {
                             cmd.Parameters.AddWithValue("c", cid);
                             cmd.Parameters.AddWithValue("t", (short)type);
-                            cmd.Parameters.AddWithValue("p", EscapeLike(prefix) + "%");
+                            byte[] low = PostgresqlKeys.PrefixLow(prefix);
+                            cmd.Parameters.Add(PostgresqlKeys.Bytes("lo", low));
+                            cmd.Parameters.Add(PostgresqlKeys.Bytes("hi", PostgresqlKeys.PrefixHigh(low)));
                             await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                             {
                                 while (await r.ReadAsync(token).ConfigureAwait(false))
                                 {
-                                    string key = r.GetString(1);
+                                    string key = PostgresqlKeys.Read(r, 1);
                                     if (seen.Add(key)) keys.Add(key);
                                 }
                             }
@@ -760,7 +762,7 @@ namespace PepperX.Core.Database.Postgresql
                         {
                             while (await r.ReadAsync(token).ConfigureAwait(false))
                             {
-                                string key = r.GetString(0);
+                                string key = PostgresqlKeys.Read(r, 0);
                                 if (handle.CoversKey(key)) changed.Add(key);
                             }
                         }
@@ -821,11 +823,6 @@ namespace PepperX.Core.Database.Postgresql
             }
         }
 
-        private static string EscapeLike(string s)
-        {
-            return s.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
-        }
-
         private static async Task<Dictionary<string, SearchLoadedDocument>> LoadRowsAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, string cid, IReadOnlyList<string> keys, CancellationToken token, HashSet<string>? hashFields = null)
         {
             Dictionary<string, SearchLoadedDocument> docs = new Dictionary<string, SearchLoadedDocument>(StringComparer.Ordinal);
@@ -833,18 +830,16 @@ namespace PepperX.Core.Database.Postgresql
             Dictionary<string, SearchLoadedDocument> byId = new Dictionary<string, SearchLoadedDocument>(StringComparer.Ordinal);
             List<string> hashIds = new List<string>();
             List<string> jsonIds = new List<string>();
-            string[] keyArray = new string[keys.Count];
-            for (int i = 0; i < keys.Count; i++) keyArray[i] = keys[i];
             await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.RowsForKeys, conn, tx))
             {
                 cmd.Parameters.AddWithValue("c", cid);
-                cmd.Parameters.AddWithValue("keys", keyArray);
+                cmd.Parameters.Add(PostgresqlKeys.Array("keys", keys));
                 await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     while (await r.ReadAsync(token).ConfigureAwait(false))
                     {
                         string id = r.GetString(0);
-                        string key = r.GetString(1);
+                        string key = PostgresqlKeys.Read(r, 1);
                         ValueTypeEnum type = (ValueTypeEnum)r.GetInt16(2);
                         if (type != ValueTypeEnum.Hash && type != ValueTypeEnum.Json) continue;
                         SearchLoadedDocument doc = new SearchLoadedDocument(key, type);

@@ -749,6 +749,11 @@ of the members, not JSON) within `Storage.StructuredSnapshotDelaySeconds` of the
   `pepperx.snapshot.lag_seconds` and `pepperx.snapshot.dirty` metrics.
 - Strings are unchanged: their extent file is the value, and they still write PXE1 version 1.
 - Nodes older than 0.2.0 skip version 2 files, so upgrade every Durable node together.
+- Every extent file's JSON header names its key. A key that is valid UTF-8 is written as `Key`; any
+  other key is written as `"Key": null` plus `KeyBase64` (the key's bytes in base64), and readers
+  prefer `KeyBase64`. A time series snapshot stores its rule destinations and source key as their
+  exact bytes. So rehydration restores binary keys exactly; headers written before 0.2.0 carry only
+  `Key` and still read.
 
 ---
 

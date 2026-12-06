@@ -38,12 +38,7 @@ namespace Test.Shared.Suites
 
             void Add(string id, string name, ExternalToolEnum[] tools, Func<Ctx, Task> body)
             {
-                AddSkippable(id, name, tools, body, null);
-            }
-
-            void AddSkippable(string id, string name, ExternalToolEnum[] tools, Func<Ctx, Task> body, string? caseSkip)
-            {
-                string? skip = databaseSkip ?? caseSkip ?? ExternalToolResolver.SkipReason(tools);
+                string? skip = databaseSkip ?? ExternalToolResolver.SkipReason(tools);
                 cases.Add(new TestCaseDescriptor(suite, id, TestTarget.DisplayName(id + ": " + name, target), async ct =>
                 {
                     RestTestServer server = await ExternalClientServer.GetAsync(target, ct).ConfigureAwait(false);
@@ -60,7 +55,7 @@ namespace Test.Shared.Suites
             AddHttpCases(Add);
             AddWebsocketCases(Add);
             AddInteropCases(Add);
-            AddKeyCases(AddSkippable, target == TestTargetEnum.Durable ? BinaryKeySuite.DurableSkipReason : null);
+            AddKeyCases(Add);
 
             return new TestSuiteDescriptor(suite, TestTarget.DisplayName("External clients (D42, T-EXT)", target), cases, null, async ct =>
             {
