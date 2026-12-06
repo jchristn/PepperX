@@ -33,6 +33,9 @@ namespace Test.Shared.Suites
         private readonly SemaphoreSlim[]? _Gates;
         private readonly string _Prefix;
 
+        // Two Durable nodes share one PostgreSQL server: at most 16 engine calls at once keeps the pools small.
+        private readonly SemaphoreSlim _EngineGate = new SemaphoreSlim(16, 16);
+
         #endregion
 
         #region Constructors-and-Factories
@@ -78,7 +81,15 @@ namespace Test.Shared.Suites
         {
             if (_Engine1 != null && _Engine2 != null && _Context != null)
             {
-                return await EngineScript.ExecuteAsync(i % 2 == 0 ? _Engine1 : _Engine2, _Context, args, ct).ConfigureAwait(false);
+                await _EngineGate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    return await EngineScript.ExecuteAsync(i % 2 == 0 ? _Engine1 : _Engine2, _Context, args, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _EngineGate.Release();
+                }
             }
             if (_Clients == null || _Gates == null) throw new InvalidOperationException("No workers.");
             int slot = i % _Clients.Count;
