@@ -53,7 +53,7 @@ owner has approved this version and its label; the bump itself happens in M23.
 
 ## 0. How to use this document
 
-Work the phases in order, **M0 through M23** (with M11A to M11E after M11). The dependency graph is:
+Work the phases in order, **M0 through M23** (with M11A to M11E after M11, and M24 and M25 before M23). The dependency graph is:
 
 ```
 M0 -> M1 -> (M2 -> M3 -> M4 -> M5 -> M6)        Memory mode engine
@@ -64,7 +64,7 @@ M11 -> M11A -> (M11B, M11C, M11D) -> M11E -> M11F Redis 8 types; Query Engine; D
 M11E + M12 -> M13 to M19                         (parallel) API, protocols, telemetry,
                                                   dashboard, SDKs, Postman, docker
 M20 runs alongside from M2 onward                 test infrastructure and cross-cutting suites
-M21 -> M22 -> M23                                 performance, documentation, release
+M21 -> M24 -> M25 -> M22 -> M23                   performance, binary keys, analytics, docs, release
 ```
 
 Each task is a checkbox, `- [ ] **Mxx-yy**`; flip it to `- [x]` when done and append an entry to the
@@ -168,6 +168,7 @@ decision in the table and in the Progress Log; do not drift silently.
 | **D38** | RESP request framing *(owner: decided)* | **Fix the RedisRespServer library rather than replace it.** The library only recognises RESP type prefixes, so an inline command stalls the connection. The fix (inline commands per Redis's `processInlineBuffer`/`sdssplitargs`, Redis's protocol errors ordered behind earlier pipelined replies, the `POST`/`Host:` guard, `proto-max-bulk-len`, byte-based parsing) is planned in `~/Code/RedisRespServer/BUG_FROM_PEPPERX.md` and done by the owner in the library (0.2.3). PepperX's own parser (held branch, commit `7349fee`) is the reference; PepperX adopts the library release, restores `PING_INLINE` in the benchmark scripts, and ports tests T-INL-01..15. |
 | **D39** | Binary keys *(owner: decided)* | **Full binary key support, end to end.** A key is an arbitrary byte string, as in Redis: RESP passes raw bytes, both engines store and compare keys as bytes, and `SCAN`/`KEYS` patterns match bytes. Protocols that carry keys as text (REST, S3, WebSockets, MCP, the command interface, events) use a defined encoding for keys that are not valid UTF-8. Designed in Phase M24. |
 | **D40** | The empty key *(owner: decided)* | **`""` is a valid key over RESP and the command interface in both modes**, as in Redis. The REST, S3, WebSocket, and MCP object operations cannot address it and refuse it with a documented message pointing to the command interface. Designed in Phase M24, which runs before M23. |
+| **D41** | Analytics *(owner: requested; defaults below need confirmation)* | **An Analytics page in the dashboard's OBSERVABILITY group, built on pre-aggregated rollups rather than raw request history.** Every request on every protocol (REST, S3, RESP per command, WebSockets, MCP over HTTP and TCP) is recorded into per-node, per-minute accumulators keyed by protocol, operation, and status class: counts, bytes in and out, and mergeable log-linear histograms for time to first byte and total time (p50, p95, p99, p99.9, average, max), plus request and response size histograms. A flusher writes them into four tiers (1, 15, 60, and 360 minutes, matching the dashboard's hour, day, week, and month ranges) with per-tier retention. A sampler records gauges (connections, multipart uploads, capacity, container and object counts, keyspace and cache counters) on the same tiers. Durable mode stores rollups in PostgreSQL (tables added to the unreleased migration 7), one row set per node, merged at query time for a cluster-wide view; Memory mode keeps them in process memory under `Analytics.MemoryMaxBytes` (default 64 MiB), reported separately and never counted against `MaxMemoryBytes`, as D24 does for request history. Recording allocates nothing and costs one volatile read when disabled. REST routes under `/v1.0/admin/analytics`, a WebSocket `Analytics` operation, and an MCP `pepperx_analytics` tool. Keys appear only when `Analytics.CaptureKeys` is on (default off) and follow M24's `Key`/`KeyBase64` rule. Request history keeps its routes, storage, and REST-only capture and becomes the first tab. Designed in Phase M25, which runs before M23. |
 
 ---
 
@@ -2011,6 +2012,788 @@ rehydration keep key bytes exactly; T-STR-51 runs; M21 workloads unchanged; full
 
 ---
 
+## Phase M25: Analytics (D41)
+
+The dashboard gains an **Analytics** page in the OBSERVABILITY group, with tabs for request history,
+requests by protocol, latency, error rates, throughput and payloads, active connections, active
+multipart uploads, capacity, and containers and objects, plus two extra tabs (keyspace activity
+and hot spots, M25.12). One time range control, outside every chart and above the tab content,
+drives every chart in the active tab. The server gains a recorder on every protocol, rollups in
+both modes, a gauge sampler, query routes on REST, WebSockets, and MCP, settings, telemetry for the
+recorder itself, SDK methods, a Postman folder, and documentation.
+
+Dependencies: M21 merged (the RESP hook is written against M21's reply batching), M24-01 (the key
+codec and `RedisKeyJsonConverter`, for the opt-in key outputs). Runs before M23.
+
+### M25.1 Current behavior (evidence)
+
+- **Request history is REST only, per request, with bodies.** `RequestHistoryCaptureService.Capture`
+  (`src/PepperX.Server/Services/RequestHistoryCaptureService.cs`) is called from the REST server's
+  PostRouting hook (`src/PepperX.Server/PepperXServer.cs`, `PostRoutingAsync`, about line 649); S3,
+  RESP, WebSockets, and MCP record nothing there. Each `RequestHistoryEntry`
+  (`src/PepperX.Core/Models/RequestHistoryEntry.cs`) holds method, `Path` (the raw path; its XML doc
+  says "matched route template", but `Build` stores `Url.RawWithoutQuery`), URL, status code,
+  `DurationMs` (Watson `Timestamp.TotalMs`, set in PreRouting and PostRouting), source IP, redacted
+  headers, bodies truncated to `MaxRequestBodyBytes`/`MaxResponseBodyBytes`, body byte counts, and
+  created and completed times. There is no protocol, container, time to first byte, or route template.
+- **Storage.** Durable: the `request_history` table from migration 1
+  (`src/PepperX.Core/Database/Postgresql/PostgresqlMigrations.cs`, lines 92 to 113), pruned by
+  `JanitorService` at `RequestHistory.RetentionDays` (default 30, `JanitorService.cs:166`). Its SQL
+  lives in `Implementations/PostgresqlRequestHistoryMethods.cs`, not in `Queries/` (it predates §9).
+  Memory: `MemoryRequestHistoryMethods` keeps a linked list capped by `MemoryStore.RequestHistoryCapacity`
+  (`RequestHistory.MemoryMaxEntries`, default 10,000, D24), reported as `RequestHistoryEntries` and
+  `RequestHistoryCapacity` in `MemoryStatisticsResponse`. At 1,000 REST requests per second the ring
+  holds ten seconds, so analytics cannot be computed from it.
+- **Routes.** `GET /v1.0/api/request-history` (paged, filters `method`, `statusCode`, `pathContains`,
+  `fromUtc`, `toUtc`), `GET .../summary` (`fromUtc`, `toUtc`, `bucketMinutes`, returning
+  `TotalCount`, `TotalSuccess`, `TotalFailure`, `AverageDurationMs`, `Buckets[]` of
+  `BucketStartUtc`, `BucketEndUtc`, `SuccessCount`, `FailureCount`, `AverageDurationMs`),
+  `GET`/`DELETE .../{id}`, and bulk `DELETE` (`src/PepperX.Server/Api/Rest/RequestHistoryRoutes.cs`).
+  Request history is not exposed over WebSockets or MCP; admin stats and memory are
+  (`WsOperationEnum.AdminStats`, `Memory`, `MemoryTopKeys`; MCP `pepperx_stats`,
+  `pepperx_memory_stats`, `pepperx_memory_top_keys`).
+- **Telemetry already measures durations, but each protocol measures something different**
+  (`src/PepperX.Core/Telemetry/PepperXTelemetry.cs`):
+  - REST: `pepperx.http.server.request.duration` from PreRouting to PostRouting, tagged method,
+    normalized route (`NormalizeRoute` in `PepperXServer.cs`), and status. `RecordHttpMetrics` passes
+    `-1` for the response size, so `pepperx.http.server.response.body.size` is never recorded.
+  - S3: `pepperx.s3.operation.duration` around the S3Server callback only
+    (`S3ProtocolHandler.cs`, the four `Instrument*` wrappers, lines 150 to 250). A GetObject callback
+    returns an `S3Object` whose `Data` stream S3Server sends afterwards, so the send is not timed.
+  - RESP: `pepperx.resp.command.duration` around `ExecuteAsync` in `PumpAsync`
+    (`RespProtocolHandler.cs`, about line 1022): queue wait and the reply write are excluded.
+    `RespCommandStatistics` keeps Redis's `commandstats` and `errorstats`.
+  - WebSockets: `pepperx.ws.operation.duration` around `DispatchAsync`; serialization and
+    `SendAsync` in `OnMessageReceived` are excluded.
+  - MCP: `pepperx.mcp.tool.duration` around the tool handler in `Wrap` (`McpProtocolHandler.cs:710`),
+    tagged transport; Voltaic serializes and sends afterwards.
+- **Connections.** RESP: `_States` (one `RespConnectionState` per client, with `LibraryName` from
+  `CLIENT SETINFO`, `RemoteAddress`, `BytesIn`, `BytesOut`) and the `pepperx.resp.connections`
+  up-down counter. WebSockets: `ClientConnected`/`ClientDisconnected` on `WatsonWsServer` and the
+  `_Subscriptions` map (`WebsocketProtocolHandler.cs:73`). MCP: Voltaic 2.4.1's `McpHttpServer`
+  exposes `GetActiveSessions()`, `ClientConnected`, `ClientDisconnected`, `RequestReceived`, and
+  `ResponseSent`; Voltaic's `JsonRpcServer` has `ClientConnected`, `ClientDisconnected`,
+  `GetConnectedClients()`, and `ResponseSent`, which `McpTcpServer` is expected to inherit (M25-03
+  confirms). Nothing samples any of these over time.
+- **Multipart uploads.** `IMultipartMethods.ListActiveUploadIdsAsync` (all containers) and
+  `ListUploadsAsync` (one container) exist in both modes (`MemoryMultipartMethods`); the dashboard's
+  `UploadsView` lists uploads per container only.
+- **Capacity and counts.** `StatisticsService.GetAsync` returns `ContainerCount`, `ObjectCount`,
+  `TotalBytes`, per-container `ObjectCount` and `TotalBytes`, `StorageTotalBytes`,
+  `StorageFreeBytes` (extent volume), `DatabaseSizeBytes`, `KeysByType`, and in Memory mode
+  `MemoryStatisticsResponse` (`MaxMemoryBytes`, `UsedBytes`, `UsedMemoryRssBytes`, per-container
+  `AccountedBytes`, `KeyspaceHits`/`Misses`, `EvictedKeys`, `ExpiredKeys`, `ExpiredFields`,
+  `OomRejections`). Durable per-container cache counters are in `ContainerCacheResponse`
+  (`HitCount`, `MissCount`, `EvictionCount`). All are point-in-time; nothing is kept over time except
+  in Prometheus.
+- **Dashboard.** No chart library: `ActivityChart.jsx` (stacked success/failure bars, SVG),
+  `values/LineChart.jsx`, and CSS usage bars. The range control is a segmented group built into
+  `ActivityChart.jsx` (lines 178 to 190), and `TIME_RANGES` there pairs hour, day, week, and month
+  with 1, 15, 60, and 360-minute buckets. OBSERVABILITY in `components/Sidebar.jsx` (lines 42 to 49)
+  holds Capacity, Request History (`/requests`), and Observability (Grafana links). There is no
+  shared tab component; `.tabs`/`.tab`/`.tab-panel` CSS exists (`styles/components.css`, about line
+  1747) and `values/ObjectValueModal.jsx` (lines 70 to 87) has the ARIA roles without arrow keys.
+- **Libraries checked for timing hooks.** Watson 8.0.0 has `Events.ResponseStarting`,
+  `ResponseSent`, and `ResponseCompleted` with `ResponseEventArgs.TotalMs` and
+  `ResponseContentLength`, plus `HttpContextBase.Route` and `Metadata`. S3Server 8.1.2 exposes its
+  `Webserver` and a `PostRequestHandler`. These are described in the packages' XML docs; M25-03 starts
+  by confirming that `ResponseStarting` fires when the status line and headers are flushed.
+
+### M25.2 What is measured, and what "first byte" means per protocol
+
+Each request produces one record: protocol, operation, status class, container (when known), start
+timestamp, first-byte timestamp, end timestamp, bytes in, bytes out. Times use
+`Stopwatch.GetTimestamp()`.
+
+| Protocol | Start | First byte (TTFB) | Total | Bytes in / out |
+|---|---|---|---|---|
+| REST | Watson PreRouting (request line and headers parsed) | Watson `ResponseStarting` (status line and headers handed to the socket) | PostRouting, after the handler's `Send` returns | `Request.ContentLength` / `ResponseEventArgs.ResponseContentLength` |
+| S3 | Same events on `S3Server.Webserver` | Same | Same; covers the `S3Object.Data` send that telemetry misses today | Same |
+| RESP | The command parsed off the socket (`Enqueue`; the timestamp travels with the arguments) | Reply ready: the reply appended to the connection's output buffer (M21's batch writer) | The flush carrying the reply has been handed to `RespOutbound`; commands pipelined into one flush share its end time | Argument bytes of the command / reply bytes |
+| WebSocket | `OnMessageReceived` | Response serialized, `SendAsync` begins | `SendAsync` returns | Message length / UTF-8 bytes sent |
+| MCP HTTP, MCP TCP | Voltaic `RequestReceived` if it carries a correlatable id, else the tool wrapper's start | Not observable separately: Voltaic serializes after the handler, so TTFB is recorded as handler completion | Voltaic `ResponseSent` when it can be matched to the call; otherwise total equals TTFB and the series is marked `TotalMeasured: false` | Request and response sizes when Voltaic's events carry them; otherwise 0 and `BytesMeasured: false` |
+
+Honest limits, stated in `ANALYTICS.md` and in the dashboard's tooltips:
+
+- RESP and WebSockets have no headers, so "first byte" means "the reply is ready to send". For RESP
+  with pipelining, the difference between TTFB and total is the time to fill and flush the batch;
+  neither includes network transit or the client's read.
+- **Blocking and push traffic is not latency.** RESP commands with the `@blocking` ACL category
+  (`BLPOP`, `XREAD BLOCK`, and the rest) include their wait; they are counted but excluded from
+  latency percentiles by default (`excludeBlocking=true`). Pub/sub messages, keyspace notifications,
+  and WebSocket event deliveries are not requests and are not counted; `SUBSCRIBE` and
+  `Subscribe` themselves are.
+- MCP requests that Voltaic refuses before the handler (schema validation) are not seen.
+- Durations are server-side only. The analytics total is never shorter than the matching Prometheus
+  duration, which covers processing only (M25.9).
+
+**Operation names** (low cardinality, from fixed sets): REST `METHOD template` from one shared
+normalizer (`RestRouteNormalizer`, moved out of `PepperXServer.NormalizeRoute`, preferring Watson's
+matched `HttpContextBase.Route` when present), for example `GET /v1.0/containers/{container}/object`;
+S3 the existing operation names (`ObjectRead`, `UploadPart`); RESP the command table name, with
+subcommands as Redis's `commandstats` writes them (`CONFIG|GET`), and `(unknown)` for anything not in
+`RespCommandTable`; WebSockets the `WsOperationEnum` name; MCP the tool name.
+
+**Status classes** (`AnalyticsStatusClassEnum`: `Success`, `ClientError`, `ServerError`): HTTP status
+below 400, 400 to 499, and 500 and up (S3 and REST; `503 SlowDown` and `507` are server errors).
+RESP: `-OOM` and replies built from a caught non-`PepperXException` are server errors; every other
+error reply is a client error; nil is success. WebSockets and MCP use the `StatusCode` of the
+`PepperXException` they map, and any other exception is a server error. A `404` on an object read is a
+client error, as in HTTP; the Errors tab has a toggle that hides `404` (M25.10).
+
+**Excluded paths:** `Analytics.ExcludePaths` (default `["/v1.0/admin/analytics*"]`), so watching the
+Analytics page does not change what it shows. Request history keeps capturing them as today.
+
+### M25.3 Recording on the hot path
+
+New Core types in `src/PepperX.Core/Analytics/` (one public type per file):
+
+- **`AnalyticsHistogram`**: log-linear buckets over microseconds, 16 sub-buckets per power of two
+  (the HDR layout with 4 significant bits), linear below 16 µs, clamped at 2^37 µs (about 38 hours):
+  560 buckets. The index comes from `BitOperations.Log2` and a shift, with no floating point. Reported
+  percentiles use the bucket midpoint, so the relative error is at most 1/32 (3.2%); average and max
+  are exact (kept as a sum and a max beside the buckets). Merging is element-wise addition, so it is
+  associative and commutative, and a merge of minute histograms equals the histogram of the
+  union. **`AnalyticsSizeHistogram`**: the same idea for bytes with power-of-two buckets (0 to 2^40,
+  42 buckets). **`AnalyticsHistogramCodec`**: sparse varint encoding (index delta, count) for storage;
+  a typical minute of one series encodes in 60 to 200 bytes.
+- **`AnalyticsRecorder`**: the only type the protocols call.
+  `Record(AnalyticsSeriesHandle series, long startTicks, long firstByteTicks, long endTicks, long
+  bytesIn, long bytesOut)` plus `RecordContainer(...)`. A series handle is resolved once per
+  operation: RESP keeps one per `RespCommandSpec` (an `AnalyticsOperationId` assigned when
+  `RespCommandTable` is built), S3, WebSockets, and MCP one per operation name at registration, and
+  REST one per route template, cached. Each handle owns three status-class slots; each slot owns
+  `Analytics.RecorderStripes` stripes (default `min(8, ProcessorCount)`, rounded to a power of two),
+  chosen by `Thread.GetCurrentProcessorId()`. A stripe holds `int` bucket counts for both histograms,
+  the two size histograms, and `long` sums, updated with `Interlocked`. Stripe arrays are allocated
+  the first time a series is recorded on that stripe and reused for the life of the process, so
+  steady-state recording allocates nothing. With `Analytics.Enabled` false, `Record` is one volatile
+  read and a return.
+- **Containers** are a second, smaller accumulator per (container id, protocol): count, errors,
+  bytes, total-time histogram. RESP caches the accumulator on `RespConnectionState` with the
+  recorder's epoch, so a RESP command does no lookup; other protocols use a `ConcurrentDictionary`
+  lookup by container id. `Analytics.MaxContainers` (default 500) bounds them; the rest go to an
+  `(other)` accumulator.
+- **Bounds:** `Analytics.MaxSeries` (default 2,000 handles across protocols) caps the number of
+  series; anything past the cap (which only a route bug could produce) maps to `(other)`. A stripe is
+  about 4.8 KB (`int` counts), and stripes are allocated per slot only on the cores that actually
+  record it, so a slot used from one core holds one stripe. The theoretical worst case (every series,
+  every class, every stripe) is far above what real traffic touches; the recorder reports its own
+  bytes (`pepperx.analytics.recorder.bytes`) and T-ANL-22 measures a storm of `MaxSeries` series.
+- **Draining.** `AnalyticsFlushService` runs every `Analytics.FlushIntervalSeconds` (default 15). It
+  drains each stripe with `Interlocked.Exchange(ref cell, 0)` and merges the result into the open
+  buckets of all four tiers that it holds in its own memory. No count is lost; a record that races
+  the drain lands in the next interval, which can blur attribution at a minute boundary by at most
+  the drain time (milliseconds).
+- **§9 conformance on the Memory hot path.** RESP recording uses no LINQ, no closures, no strings
+  (the operation id is resolved from the spec, and M21's `RespCommandNames` already interns names),
+  and no allocation. Budget: under 50 ns per command and 0 extra bytes allocated per operation,
+  measured in M25-17 with the M21 workloads.
+
+### M25.4 Rollups, retention, and storage
+
+**Tiers** match the dashboard's ranges, so each range reads one tier with no re-bucketing:
+
+| Tier (bucket) | Serves | Points per range | Default retention | Setting |
+|---|---|---|---|---|
+| 1 minute | hour, and custom windows under 6 hours | 60 | 26 hours | `Analytics.MinuteRetentionHours` (1 to 168) |
+| 15 minutes | day | 96 | 8 days | `Analytics.QuarterHourRetentionDays` (1 to 90) |
+| 60 minutes | week | 168 | 35 days | `Analytics.HourRetentionDays` (1 to 400) |
+| 360 minutes | month, and longer custom windows | 120 | 90 days | `Analytics.SixHourRetentionDays` (1 to 3,650) |
+
+Buckets are aligned to UTC multiples of their width (six-hour buckets start at 00, 06, 12, and 18
+UTC). The flusher keeps one open bucket per tier and writes all four on every flush, so no separate
+compaction job exists and a minute row and its hour row can never disagree.
+
+**Cube rows.** Each flush also writes per-protocol rows (`operation = ''`) and an all-protocol row
+(`protocol = 0`), so the Protocols tab and the page totals read a handful of rows instead of merging
+every operation.
+
+**Durable mode.** Tables join migration 7 (unreleased), appended in their own method
+(`AnalyticsTables()`) after `NativeDataTypesWithBackups()` so the diff does not overlap M24's
+migration 7 edits. A development database that already applied migration 7 needs a reset, as M24.3
+notes for its own changes. All SQL in `src/PepperX.Core/Database/Postgresql/Queries/AnalyticsQueries.cs`.
+
+```sql
+CREATE TABLE IF NOT EXISTS analytics_rollups (
+    tier smallint NOT NULL,                 -- bucket width in minutes: 1, 15, 60, 360
+    bucket_utc timestamptz NOT NULL,
+    node_id varchar(64) NOT NULL,
+    protocol smallint NOT NULL,             -- AnalyticsProtocolEnum; 0 = every protocol (cube row)
+    operation varchar(160) NOT NULL,        -- '' = every operation of the protocol (cube row)
+    status_class smallint NOT NULL,
+    request_count bigint NOT NULL,
+    bytes_in bigint NOT NULL,
+    bytes_out bigint NOT NULL,
+    ttfb_sum_us bigint NOT NULL,
+    total_sum_us bigint NOT NULL,
+    total_max_us bigint NOT NULL,
+    ttfb_histogram bytea NOT NULL,
+    total_histogram bytea NOT NULL,
+    request_size_histogram bytea NOT NULL,
+    response_size_histogram bytea NOT NULL,
+    PRIMARY KEY (tier, bucket_utc, node_id, protocol, operation, status_class)
+);
+CREATE TABLE IF NOT EXISTS analytics_container_rollups (
+    tier smallint NOT NULL, bucket_utc timestamptz NOT NULL, node_id varchar(64) NOT NULL,
+    container_id varchar(64) NOT NULL, protocol smallint NOT NULL,
+    request_count bigint NOT NULL, error_count bigint NOT NULL,
+    bytes_in bigint NOT NULL, bytes_out bigint NOT NULL,
+    total_sum_us bigint NOT NULL, total_histogram bytea NOT NULL,
+    PRIMARY KEY (tier, bucket_utc, node_id, container_id, protocol)
+);
+CREATE TABLE IF NOT EXISTS analytics_samples (
+    tier smallint NOT NULL, bucket_utc timestamptz NOT NULL,
+    scope_node_id varchar(64) NOT NULL,     -- '' = cluster scope
+    metric smallint NOT NULL,               -- AnalyticsGaugeEnum
+    dimension varchar(160) NOT NULL DEFAULT '',   -- protocol, container id, or value type
+    value_last bigint NOT NULL, value_min bigint NOT NULL, value_max bigint NOT NULL,
+    value_sum bigint NOT NULL, sample_count int NOT NULL,
+    PRIMARY KEY (tier, bucket_utc, scope_node_id, metric, dimension)
+);
+CREATE TABLE IF NOT EXISTS analytics_dimension_counts (
+    tier smallint NOT NULL, bucket_utc timestamptz NOT NULL, node_id varchar(64) NOT NULL,
+    kind smallint NOT NULL,                 -- StatusCode, RespErrorKind, Client
+    protocol smallint NOT NULL, value varchar(160) NOT NULL, count bigint NOT NULL,
+    PRIMARY KEY (tier, bucket_utc, node_id, kind, protocol, value)
+);
+CREATE TABLE IF NOT EXISTS analytics_slow_requests (
+    id varchar(64) PRIMARY KEY, node_id varchar(64) NOT NULL, created_utc timestamptz NOT NULL,
+    protocol smallint NOT NULL, operation varchar(160) NOT NULL, container_id varchar(64),
+    object_key bytea,                       -- only with Analytics.CaptureKeys; bytes per M24
+    status_class smallint NOT NULL, status_code int NOT NULL,
+    ttfb_us bigint NOT NULL, total_us bigint NOT NULL, bytes_in bigint NOT NULL, bytes_out bigint NOT NULL,
+    client varchar(160)
+);
+CREATE INDEX IF NOT EXISTS ix_analytics_slow_created ON analytics_slow_requests (created_utc DESC);
+CREATE TABLE IF NOT EXISTS analytics_top_keys (
+    tier smallint NOT NULL, bucket_utc timestamptz NOT NULL, node_id varchar(64) NOT NULL,
+    container_id varchar(64) NOT NULL, object_key bytea NOT NULL,
+    count bigint NOT NULL, error_bound bigint NOT NULL,
+    PRIMARY KEY (tier, bucket_utc, node_id, container_id, object_key)
+);
+```
+
+- **Writes.** Each flush is one transaction per node: `INSERT ... ON CONFLICT DO UPDATE` that replaces
+  the open buckets' values (only the owning node writes rows with its `node_id`, so a replace is safe
+  and there are no cross-node conflicts). Rows are sent as arrays through `unnest`, one statement per
+  table. At 200 active series that is about 3,200 row upserts a minute per node.
+- **Restart.** On start, a node reads back its own rows for the open bucket of each tier and seeds the
+  flusher, so a restart mid-hour neither drops nor double counts (T-ANL-34).
+- **Cluster view.** Queries read every node's rows and merge histograms in C#; percentiles of the
+  merge equal percentiles of the union. `node` filters to one node. Each response lists
+  `Nodes[]` with `NodeId`, `LastFlushUtc` (the newest 1-minute bucket of that node), and `IsAlive`
+  (from the `nodes` heartbeat); `Partial` is true when a live node's last flush is older than two
+  flush intervals, or when the window starts before the tier's retention.
+- **Cluster-scope gauges** (capacity of the shared database, container and object counts,
+  multipart uploads) are sampled by one node only: the live node with the lowest id in `nodes`. If it
+  dies, the next takes over within one heartbeat interval. Node-scope gauges (disk of that node's
+  extent volume, connections) are sampled by every node.
+- **Pruning** by `JanitorService` per tier, beside the request history prune, with
+  `DELETE ... WHERE tier = @t AND bucket_utc < @cutoff` (the primary key's leading columns), in batches.
+- **Memory mode.** `MemoryAnalyticsStore` holds the same rows per tier in sorted bucket lists. It
+  estimates its own size (fixed row overhead plus encoded histogram bytes) and enforces
+  `Analytics.MemoryMaxBytes` (default 64 MiB, 1 MiB to 4 GiB): when over, it drops the oldest 1-minute
+  buckets first, then the oldest 15-minute, then hour, then six-hour, so long ranges survive longest.
+  The size is reported as `AnalyticsBytes` and `AnalyticsMaxBytes` in `MemoryStatisticsResponse`,
+  beside `RequestHistoryEntries`, and is never counted against `MaxMemoryBytes`: analytics cannot cause
+  an eviction or an OOM refusal. Analytics in Memory mode is lost on restart, like the data (D14).
+  Sizing: 50 active series at about 350 bytes a row for 26 hours of minutes is about 27 MB; the coarser
+  tiers add under 10 MB.
+- **New interface, not a change to an old one.** `IAnalyticsStore` (`WriteAsync`, `ReadRollupsAsync`,
+  `ReadContainerRollupsAsync`, `ReadSamplesAsync`, `ReadDimensionCountsAsync`, `ReadSlowRequestsAsync`,
+  `ReadTopKeysAsync`, `PruneAsync`, `ResetAsync`, `SizeBytesAsync`) with `MemoryAnalyticsStore` and
+  `PostgresqlAnalyticsStore`, chosen in `PepperXServer` by mode. `IMetadataDatabaseDriver` keeps its
+  shape. `IMultipartMethods` gains `ListActiveUploadsAsync(int maxUploads, CancellationToken)` with a
+  default implementation over `ListActiveUploadIdsAsync` and `ReadUploadAsync` (Progress Log note, §9).
+
+### M25.5 Sampled gauges
+
+`AnalyticsSampler` runs every `Analytics.SampleIntervalSeconds` (default 60, 10 to 3,600) and folds each
+reading into the open bucket of every tier as last, min, max, sum, and count. Readings come from
+counters and statistics that already exist; nothing new runs on a request path.
+
+| Gauge (`AnalyticsGaugeEnum`) | Dimension | Scope | Source |
+|---|---|---|---|
+| `Connections` | protocol | node | RESP `_States.Count`; WebSocket connected clients; MCP HTTP `GetActiveSessions().Count`; MCP TCP `GetConnectedClients().Count` |
+| `ConnectionsPeak`, `ConnectionsOpened`, `ConnectionsClosed` | protocol | node | Counted by the recorder on connect and disconnect events, so the peak inside an interval is exact rather than sampled |
+| `WebsocketSubscriptions` | none | node | `_Subscriptions` |
+| `MultipartUploadsActive`, `MultipartStagedBytes` | container | cluster | `ListActiveUploadsAsync` and part sizes |
+| `MultipartInitiated`, `Completed`, `Aborted`, `Expired` | none | node | Counted by `MultipartUploadService` and the janitor's purge |
+| `ContainerCount`, `ObjectCount` | none | cluster | `StatisticsService` |
+| `ContainerObjects`, `ContainerBytes` | container (top `MaxContainers` by bytes, rest `(other)`) | cluster | `ReadAllStatisticsAsync` (Durable), `MemoryContainerUsage` (Memory: keys and `AccountedBytes`) |
+| `KeysByType` | value type | cluster | `KeysByType` |
+| `DiskTotalBytes`, `DiskFreeBytes` | none | node | `_Storage.GetCapacityAsync` (Durable) |
+| `DatabaseBytes` | none | cluster | `GetDatabaseSizeBytesAsync` (Durable) |
+| `MemoryLimitBytes`, `MemoryUsedBytes`, `MemoryRssBytes` | none | node | `MemoryStatisticsResponse` (Memory) |
+| `KeyspaceHits`, `KeyspaceMisses`, `EvictedKeys`, `ExpiredKeys`, `ExpiredFields`, `OomRejections` | none | node | Memory counters, stored as deltas per interval |
+| `CacheHits`, `CacheMisses`, `CacheEvictions` | container | node | Durable per-container cache (`ContainerCacheResponse` counters), as deltas |
+| `ExpirySwept`, `ExpiredOnRead` | none | node | New read-only counters on `ExpirySweeperService` and `ObjectReadService` next to the existing telemetry calls |
+
+Disk gauges are per node and never summed: two Durable nodes may or may not share one extent volume,
+and PepperX cannot tell. The capacity tab shows each node's volume separately.
+
+### M25.6 REST API and OpenAPI
+
+All routes are `GET` under `/v1.0/admin/analytics` (the admin family, like `/admin/stats` and
+`/admin/memory`), tag **Analytics** in `AnalyticsOpenApi.cs` with parameter docs, response schemas, and
+an example per route. JSON is PascalCase like every other PepperX body.
+
+**Common query parameters:**
+
+| Parameter | Values | Notes |
+|---|---|---|
+| `range` | `hour`, `day`, `week`, `month` | Default `day`. Picks the tier and bucket in the table above |
+| `fromUtc`, `toUtc` | ISO-8601 | Instead of `range` (both at once is `400`). Bucket = the smallest of 1, 15, 60, 360 minutes giving at most 360 points; raised to the next tier if the window starts before the finer tier's retention. More than 1,000 points is `400` |
+| `bucketMinutes` | 1, 15, 60, 360 | Optional override, validated against the window and retention |
+| `protocol` | `Rest`, `S3`, `Resp`, `Websocket`, `McpHttp`, `McpTcp`; comma-separated | Filter |
+| `operation` | operation name; comma-separated | Filter (case-insensitive for RESP) |
+| `container` | container name | Filter; resolved to its id |
+| `node` | node id | Filter; Durable only |
+| `statusClass` | `Success`, `ClientError`, `ServerError` | Filter |
+| `groupBy` | `none`, `protocol`, `operation`, `container`, `node`, `statusClass`, `commandFamily` | `commandFamily` groups RESP commands by their data-type ACL category (`@string`, `@hash`, ...), derived at query time |
+| `top` | 1 to 50, default 8 | Groups past `top` (by request count) are merged into one `(other)` group, so groups always sum to the total |
+| `latency` | `ttfb`, `total` | Default `total` |
+| `excludeBlocking` | `true`/`false` | Default `true`: `@blocking` RESP commands leave latency percentiles (still counted) |
+
+**Routes and responses** (every response also carries `Mode`, `FromUtc`, `ToUtc` (aligned),
+`BucketMinutes`, `Resolution` (`Minute`, `QuarterHour`, `Hour`, `SixHour`), `Partial`, and `Nodes[]`):
+
+1. `GET /v1.0/admin/analytics/series?metric=requests|errors|latency|throughput` returns
+   `AnalyticsSeriesResponse`: `Metric`, `Latency`, `Totals` (`AnalyticsSummary`), `Series[]`
+   (`AnalyticsSeries`: `Name`, `Protocol`, `Operation`, `ContainerName`, `NodeId`, `StatusClass`, each
+   null unless grouped by it, and `Points[]`). Every bucket in the window is present (empty buckets
+   are zeros), and the last point carries `Open: true` while its bucket is still filling.
+   `AnalyticsPoint`: `BucketStartUtc`, `Count`, `SuccessCount`, `ClientErrorCount`, `ServerErrorCount`,
+   `ErrorRate`, `RequestsPerSecond`, `BytesIn`, `BytesOut`, `BytesInPerSecond`, `BytesOutPerSecond`,
+   and for `metric=latency` `AverageMs`, `P50Ms`, `P95Ms`, `P99Ms`, `P999Ms`, `MaxMs` (null when
+   `Count` is 0), plus `Open`.
+   `AnalyticsSummary`: `Count`, `ErrorRate`, `PeakRequestsPerSecond`, `PeakBucketStartUtc`, `BytesIn`,
+   `BytesOut`, `TtfbAverageMs`, `TtfbP50Ms`, `TtfbP95Ms`, `TtfbP99Ms`, `TtfbP999Ms`, `TotalAverageMs`,
+   `TotalP50Ms`, `TotalP95Ms`, `TotalP99Ms`, `TotalP999Ms`, `TotalMaxMs`.
+2. `GET /v1.0/admin/analytics/breakdown?groupBy=...&orderBy=count|errors|errorRate|p99|bytes&limit=50`
+   returns `AnalyticsBreakdownResponse`: `Rows[]` of `AnalyticsBreakdownRow`: `Protocol`, `Operation`,
+   `ContainerName`, `NodeId`, `StatusClass`, `Count`, `SharePercent`, `ClientErrorCount`,
+   `ServerErrorCount`, `ErrorRate`, `BytesIn`, `BytesOut`, `RequestBytesAverage`, `RequestBytesP95`,
+   `ResponseBytesAverage`, `ResponseBytesP95`, `Ttfb` and `Total` (each an `AnalyticsLatencyStats`:
+   `AverageMs`, `P50Ms`, `P95Ms`, `P99Ms`, `P999Ms`, `MaxMs`), `TotalMeasured`, `BytesMeasured`.
+   `groupBy=statusCode` and `groupBy=client` read `analytics_dimension_counts` and return `Value` and
+   `Count` only.
+3. `GET /v1.0/admin/analytics/histogram?measure=ttfb|total|requestBytes|responseBytes` returns
+   `AnalyticsHistogramResponse`: `Measure`, `Unit` (`ms` or `bytes`), `Count`, `Bins[]` of
+   `AnalyticsHistogramBin` (`LowerBound`, `UpperBound`, `Count`), adjacent empty bins coalesced, at
+   most 120 bins.
+4. `GET /v1.0/admin/analytics/gauges?metric=<AnalyticsGaugeEnum>[,...]&groupBy=none|protocol|container|node|valueType`
+   returns `AnalyticsGaugeResponse`: `Series[]` of `AnalyticsGaugeSeries` (`Metric`, `Dimension`,
+   `NodeId`, `Points[]` of `AnalyticsGaugePoint`: `BucketStartUtc`, `Last`, `Min`, `Max`, `Average`,
+   `SampleCount`; `SampleCount: 0` means no reading, which the dashboard draws as a gap, not a zero),
+   and for capacity metrics `Projection` (`AnalyticsCapacityProjection`: `GrowthBytesPerDay`,
+   `ProjectedFullUtc`, null when flat or shrinking; extra E8).
+5. `GET /v1.0/admin/analytics/live` returns `AnalyticsLiveResponse`, read now rather than from rollups:
+   `Connections[]` (`AnalyticsConnectionCount`: `Protocol`, `NodeId`, `Current`, `PeakLastHour`),
+   `WebsocketSubscriptions`, `RespClients[]` (`AnalyticsClientGroup`: `Client` (lib-name or
+   `unknown`), `Connections`, `CommandsPerSecond`), `MultipartUploads[]` (`AnalyticsUploadInfo`:
+   `UploadId`, `ContainerName`, `Key`, `KeyBase64`, `InitiatedUtc`, `ExpiresUtc`, `PartCount`,
+   `StagedBytes`; at most `maxUploads`, default 200), `MultipartUploadCount`, and `Capacity`
+   (`AnalyticsCapacityNow`: `DiskTotalBytes`, `DiskFreeBytes`, `DatabaseBytes`, `MemoryLimitBytes`,
+   `MemoryUsedBytes`, `LogicalBytes`, `ContainerCount`, `ObjectCount`). In Durable mode the connection
+   counts are this node's live values plus the other nodes' latest samples (no cross-node call).
+6. `GET /v1.0/admin/analytics/slow-requests?limit=100` returns `AnalyticsSlowRequestPage`: `Entries[]`
+   of `AnalyticsSlowRequest` (`Id`, `NodeId`, `CreatedUtc`, `Protocol`, `Operation`, `ContainerName`,
+   `Key`, `KeyBase64`, `StatusClass`, `StatusCode`, `TtfbMs`, `TotalMs`, `BytesIn`, `BytesOut`, `Client`).
+7. `GET /v1.0/admin/analytics/top-keys?container=&limit=20` returns `AnalyticsTopKeysResponse`:
+   `Applicable` (false while `CaptureKeys` is off, as `/admin/memory/top-keys` does on Durable),
+   `SampleRate`, `Keys[]` of `AnalyticsTopKey` (`ContainerName`, `Key`, `KeyBase64`, `EstimatedCount`,
+   `ErrorBound`).
+8. `GET /v1.0/admin/analytics/catalog` returns `AnalyticsCatalog`: `Enabled`, `Protocols[]`,
+   `Operations[]` seen in the window (`Protocol`, `Operation`, `Count`), `Containers[]`, `Nodes[]`,
+   `Tiers[]` (`BucketMinutes`, `RetentionHours`, `OldestBucketUtc`), `StoredBytes`, `MaxBytes`
+   (Memory), `Series`, `OverflowedSeries`, `Settings` (the `AnalyticsSettingsView`). The dashboard
+   fills its filter lists from it.
+9. `DELETE /v1.0/admin/analytics?confirm=true` clears every tier on every node (Durable) or the node
+   (Memory); without `confirm`, `400` with `ConfirmationRequired`. Returns `DeletedRows`.
+
+Errors use the existing `ApiErrorEnum` and `RouteHelpers` mapping (`400 BadRequest` with the parameter
+named). While `Analytics.Enabled` is false, routes still answer from whatever is stored, with
+`Enabled: false` in the catalog.
+
+### M25.7 WebSockets and MCP
+
+Admin stats and memory are on both protocols, so analytics is too, with one entry point each:
+
+- WebSocket operation **`Analytics`** (`WsOperationEnum`, next value after `MemoryUpdate`), body
+  `WsAnalyticsRequest`: `View` (`Series`, `Breakdown`, `Histogram`, `Gauges`, `Live`, `SlowRequests`,
+  `TopKeys`, `Catalog`) and the same fields as the REST query parameters. The `Result` is the REST
+  response body for that view. Reset is not offered over WebSockets.
+- MCP tool **`pepperx_analytics`** with `view` and the same arguments in camelCase, every schema with
+  `additionalProperties: false`; the description explains each view, the ranges, the TTFB definitions,
+  and that keys appear only with `CaptureKeys`, so an agent can use it without the docs. Read-only;
+  no reset tool.
+
+### M25.8 Settings
+
+`AnalyticsSettings` (`src/PepperX.Core/Settings/AnalyticsSettings.cs`, clamped setters, `Validate`,
+`Clone`), block `Analytics` in `pepperx.json`:
+
+| Setting | Default | Range | Live |
+|---|---|---|---|
+| `Enabled` | `true` | | yes |
+| `FlushIntervalSeconds` | 15 | 5 to 60 | yes |
+| `SampleIntervalSeconds` | 60 | 10 to 3,600 | yes |
+| `MinuteRetentionHours`, `QuarterHourRetentionDays`, `HourRetentionDays`, `SixHourRetentionDays` | 26, 8, 35, 90 | see M25.4 | yes (next prune) |
+| `MemoryMaxBytes` | 67108864 | 1 MiB to 4 GiB | yes; Memory mode only |
+| `MaxSeries` | 2,000 | 100 to 100,000 | new series only |
+| `MaxContainers` | 500 | 10 to 100,000 | new containers only |
+| `RecorderStripes` | 0 (auto) | 0, or 1 to 64 rounded to a power of two | restart |
+| `ExcludePaths` | `["/v1.0/admin/analytics*"]` | globs, as `RequestHistory.ExcludeBodyPaths` | yes |
+| `SlowRequestThresholdMs` | 100 | 1 to 600,000 | yes |
+| `SlowRequestMaxPerMinute` | 60 | 0 to 10,000 (0 disables) | yes |
+| `SlowRequestRetentionDays` | 7 | 1 to 90; Memory keeps at most 1,000 entries | yes |
+| `CaptureKeys` | `false` | | yes |
+| `KeySampleRate` | 100 (one in 100) | 1 to 1,000,000 | yes |
+| `TopKeysPerContainer` | 32 | 8 to 1,024 | yes |
+| `CaptureClients` | `true` | | yes |
+
+Exposure follows M13-04: flat optional fields on `UpdateSettingsRequest` (`AnalyticsEnabled`,
+`AnalyticsFlushIntervalSeconds`, ... `AnalyticsCaptureClients`), a block view `Analytics`
+(`AnalyticsSettingsView`) on `ServerSettingsResponse`, names such as `Analytics.Enabled` in
+`AppliedLive` and `RestartRequired`, the same through WebSocket and MCP settings paths where settings
+are exposed today, environment override `PEPPERX_ANALYTICS_ENABLED`, SDK settings models in all three
+SDKs, and an Analytics section in the dashboard's Settings view. §4 gains these rows.
+
+### M25.9 Relationship with telemetry and Grafana
+
+- **Different jobs.** Prometheus and Grafana (M15) are the operator's fleet tooling: cumulative
+  instruments scraped every few seconds, long retention under Prometheus's control, alerting, and
+  correlation with traces and logs. Analytics is built in: it works with no telemetry stack (the
+  common case for a single Memory node), it splits latency into first byte and total, it has
+  per-container and per-key views Prometheus cannot hold without a cardinality explosion, and it
+  covers request history in the same place. The dashboard keeps linking to Grafana; no Grafana
+  dashboard is added for analytics data, and Prometheus gains no per-container or per-key labels.
+- **They agree on counts.** Analytics counts exactly the requests that `pepperx.http.server.requests`,
+  `pepperx.s3.operations`, `pepperx.resp.commands`, `pepperx.ws.operations`, and
+  `pepperx.mcp.tool.calls` count (minus `ExcludePaths` and `OPTIONS`), with the same error split.
+  T-ANL-62 checks this with a `MeterListener`. Durations differ by definition, and `ANALYTICS.md` and
+  `TELEMETRY.md` give the mapping: the Prometheus duration is processing time, at most the analytics
+  TTFB.
+- **Fixes and additions to telemetry.** REST response sizes are recorded from
+  `ResponseEventArgs.ResponseContentLength` (today `-1`). New instruments for the recorder itself:
+  `pepperx.analytics.series` (gauge), `pepperx.analytics.recorder.bytes` (gauge),
+  `pepperx.analytics.stored.bytes` (gauge), `pepperx.analytics.flushes` (counter, by outcome),
+  `pepperx.analytics.flush.duration` (histogram, seconds, with the M15-04 bucket advice),
+  `pepperx.analytics.overflow` (counter, by kind: series, container). One "Analytics recorder" row on
+  `docker/grafana/dashboards/pepperx-overview.json` for those. No new per-request instrument, so the
+  hot path does not pay twice.
+
+### M25.10 Dashboard
+
+**Navigation and routes.** In `components/Sidebar.jsx`, OBSERVABILITY becomes Capacity, **Analytics**
+(`/analytics`, `nav.analytics`, a chart icon added to `Icons.jsx`), and Observability. Request History
+leaves the sidebar; `/requests` redirects to `/analytics/requests`, keeping its query string, so old
+links and the Home chart's bar click (`HomeView.jsx`) still land on the same data. The Capacity page
+stays: it shows the present and holds actions (rehydrate); the Analytics capacity tab shows history
+and links to it.
+
+Routes in `App.jsx`: `analytics/:tab` with `analytics` redirecting to `analytics/protocols`. Tab keys:
+`requests`, `protocols`, `latency`, `errors`, `throughput`, `connections`, `uploads`, `capacity`,
+`inventory`, `keyspace` (extra), `hotspots` (extra). An unknown tab falls back to `protocols`.
+Range and filters live in the query string (`range`, `from`, `to`, `protocol`, `operation`,
+`container`, `node`, `latency`), parsed and written by one hook, `hooks/useAnalyticsParams.js`, with the
+`URLSearchParams` pattern from `ObjectsView.jsx` (lines 48 to 59). Switching tabs keeps the query
+string, so one deep link pins a tab, a range, and filters: `/analytics/latency?range=week&protocol=Resp&operation=GET`.
+
+**Layout and the shared range control.**
+
+```
+PageHeader: Analytics                              [mode badge] [Grafana link]
+AnalyticsTabs (role=tablist, scrolls horizontally on narrow screens)
+AnalyticsToolbar  [Hour|Day|Week|Month] [custom window chip x]  Protocol  Operation  Container  Node
+                  [TTFB|Total] (latency tab only)   AutoRefresh  Refresh
+Tab panel (role=tabpanel): KPI tiles, charts, tables; every chart reads the toolbar's state
+```
+
+- `components/TimeRangeControl.jsx` is extracted from `ActivityChart.jsx` (lines 178 to 190): the
+  same `TIME_RANGES`, now an `aria-pressed` button group inside `role="group"` with an `aria-label`
+  (not a tablist; Pneuma's `ChartRangeControls.jsx` misuses that role). `ActivityChart` keeps an
+  optional built-in control (`showRangeControl`, default true) so Home is unchanged; inside Analytics
+  it is always off. The toolbar sits between the tab list and the panel, outside every chart, and
+  every chart in a tab takes `from`, `to`, and bucket from it. A bar click or a table row sets the
+  custom window or a filter in the URL, shown as a removable chip.
+- `components/analytics/AnalyticsTabs.jsx` implements the WAI-ARIA tabs pattern as Armada's
+  `src/Armada.Dashboard/src/components/shared/Tabs.tsx` does (lines 57 to 120): `role="tablist"` with
+  `aria-label`, `role="tab"`, `aria-selected`, `aria-controls`, roving `tabIndex`, Left/Right/Home/End,
+  and a `role="tabpanel"` with `aria-labelledby`; styled with the existing `.tabs`, `.tab`,
+  `.tab.is-active`, `.tab-panel` CSS. Only the active panel mounts; each panel is `React.lazy`.
+- `AnalyticsToolbar.jsx`: the range control, filters filled from `/catalog` (Node only in Durable
+  mode), `AutoRefresh` with key `analytics` (existing component, default 30 s), and a refresh button.
+  Refresh skips a tick while the previous load is still running, as Pneuma's
+  `AutoRefreshControl.jsx` does with `busyRef`, and every load goes through `hooks/useAsync.js` so a
+  slow response never overwrites a newer one.
+
+**Charts** (hand-rolled SVG, no new dependency, following `ActivityChart.jsx` and
+`values/LineChart.jsx`, fixed viewBox with `width="100%"`):
+
+- `ChartFrame.jsx`: a `<figure>` with title, legend, the chart, `<figcaption>`; loading, empty, and
+  error states from `EmptyState.jsx` (`LoadingState`, `EmptyState`, `ErrorBanner` with retry); a
+  "Show data table" toggle that renders the same points in `DataTable`; and an aria summary sentence
+  built from the data ("Requests by protocol, last day in 15-minute buckets: 1.2 million requests,
+  peak 1,240 per second at 14:15, RESP 82%."). Empty states distinguish "analytics is disabled" (link
+  to Settings), "no requests in this window", "older than retention" (`Partial`), "not applicable in
+  this mode", and gaps (`SampleCount: 0`) from real zeros, as Armada's `UsageOverTimeChart.tsx` does.
+- `StackedBarChart.jsx` (N series per bucket; generalizes `ActivityChart`'s success/failure stack),
+  `MultiLineChart.jsx` (percentile lines p50, p95, p99, p99.9 and a dashed average; generalizes
+  `LineChart.jsx`'s `chartGeometry`; optional reference line for a limit), `HistogramChart.jsx`
+  (log-scale bins), `StackedAreaChart.jsx` (used versus free capacity). Data points are focusable with
+  arrow-key movement and an HTML tooltip with `role="tooltip"` (Armada `UsageOverTimeChart.tsx`, lines
+  217 to 260 and 489), so the charts do not depend on a mouse.
+- Colors: `--color-chart-1..4` exist in `src/index.css` (light lines 38 to 42, dark 104 to 108); add
+  `--color-chart-5..8` in both themes, and a fixed protocol-to-color map so REST, S3, RESP, WebSocket,
+  MCP HTTP, and MCP TCP keep their colors on every tab. Lines also differ by dash pattern, and every
+  chart has its table, so color never carries meaning alone.
+
+**Tabs.**
+
+| Tab | Contents |
+|---|---|
+| Request history | Today's `RequestHistoryView` as a panel: metric grid, `ActivityChart` (range control off), filters, table, detail modal, bulk delete. The toolbar's range and custom window replace its own `rangeId` state (line 51) and its from/to fields; method, status, and path filters stay in the tab. Protocol and container filters are disabled with a tooltip ("Request history records REST requests") |
+| Requests by protocol | Stacked bars of requests per bucket by protocol; toggle requests or bytes; table by protocol (count, share, average and peak requests per second, error rate); RESP command family mix (extra E4) |
+| Latency | KPI tiles (avg, p50, p95, p99, p99.9 for the selected measure); percentile lines over time; small multiples of p99 per protocol; table by API (count, TTFB and total each with avg, p50, p95, p99, p99.9, max), sortable, a row click sets the `operation` filter; latency distribution histogram (extra E9) |
+| Error rates | Stacked client and server errors per bucket with an error-rate line; tables by protocol and by API (errors, error rate); status codes and RESP error kinds (extra E1); "hide 404" toggle |
+| Throughput and payloads | Bytes in and out per second by protocol; requests per second; request and response size histograms; per-API average and p95 sizes; largest payloads |
+| Active connections | Connections per protocol over time (last and peak), opened and closed per bucket; live table per protocol and node; RESP clients by library and WebSocket subscriptions (extra E7) |
+| Multipart uploads | Active uploads and staged bytes over time; initiated, completed, aborted, expired per bucket; live list (container, key, upload id, initiated, expires, parts, bytes) linking to `/uploads?container=` |
+| Capacity | Durable: each node's disk used and free (stacked area), database size, logical bytes by container (top 8 and other), projected full date (extra E8). Memory: used against `MaxMemoryBytes` (limit line), RSS, bytes by container; analytics and request-history overhead shown separately, as the server reports it |
+| Containers and objects | Container count and object (key) count over time; objects and bytes by container; keys by value type over time |
+| Keyspace (extra) | Memory: hit ratio, hits and misses, evictions, expired keys and fields, OOM refusals per bucket. Durable: per-container cache hit ratio (strings only, D21), expiry sweeper deletions, expirations on read |
+| Hot spots (extra) | Top containers by requests, bytes, and errors; top keys (when `CaptureKeys` is on; otherwise an explanation with a link to Settings); slow requests; clients |
+
+Keys display through M24's `formatKey(key, keyBase64)` with its binary and empty-key badges.
+
+**i18n, themes, tests.** Every string under `analytics.*` (`analytics.tabs.*`, `analytics.filters.*`,
+`analytics.metrics.*`, `analytics.empty.*`, `analytics.aria.*`, `analytics.settings.*`) in all six
+locale files (`src/i18n/{en,es,fr,de,zh,ja}.json`), counts with `_one`/`_other` and `{{count, number}}`;
+the existing key parity test in `components/__tests__/components.test.jsx` (lines 90 to 124) covers
+them. Formatters in `hooks/useFormatters.js` gain latency with automatic units (µs, ms, s), rates per
+second, and percent with one decimal. Both themes use tokens only. Vitest cases use the
+`routedFetch` and `renderWithApp` helpers in `datatypes.components.test.jsx` (lines 36 to 91). The
+Playwright scripts `qa/visual.mjs` (routes at lines 18 to 35) and `qa/locales.mjs` (lines 15 to 25)
+list routes by hand, so each tab gets an entry (`['analytics-latency', '/analytics/latency?range=day']`,
+and so on), and `qa/modals.mjs` gains a tab keyboard check. Sweeps run in both modes, both themes, and
+six locales.
+
+### M25.11 SDKs, Postman, documentation
+
+- **SDKs** (REST and WebSockets, as M17). C# (`sdk/csharp/src/PepperX.Sdk`): `AnalyticsQuery`
+  (range or from/to, bucket, filters, groupBy, top, latency, excludeBlocking), and on
+  `PepperXRestClient` `AnalyticsSeriesAsync`, `AnalyticsBreakdownAsync`, `AnalyticsHistogramAsync`,
+  `AnalyticsGaugesAsync`, `AnalyticsLiveAsync`, `AnalyticsSlowRequestsAsync`, `AnalyticsTopKeysAsync`,
+  `AnalyticsCatalogAsync`, `ResetAnalyticsAsync(bool confirm)`, the same reads on
+  `PepperXWebsocketClient` through the `Analytics` operation, and the models of M25.6 with enums
+  `AnalyticsProtocolEnum`, `AnalyticsRangeEnum`, `AnalyticsMetricEnum`, `AnalyticsGroupByEnum`,
+  `AnalyticsStatusClassEnum`, `AnalyticsLatencyMeasureEnum`, `AnalyticsGaugeEnum`,
+  `AnalyticsResolutionEnum`, plus `KeyBytes` on the key-bearing models (M24.7). Python
+  (`sdk/python/pepperx/rest.py`, `websocket.py`, `models.py`): `analytics_series(...)` and the rest in
+  snake_case, models with `key` and `key_bytes`. JavaScript (`sdk/js/src/client.ts`, `websocket.ts`,
+  `types.ts`, `mappers.ts`): `analyticsSeries(query)` and the rest, typed, with `keyBytes`. Settings
+  models gain the Analytics fields. Tests against a Durable and a Memory node; a short "watch your
+  traffic" example in each SDK README.
+- **Postman** (`postman/PepperX.postman_collection.json`): folder **Analytics** under REST, after
+  Request history: catalog, series for each metric and each range, a custom from/to window, breakdown
+  by operation and by status code, histogram, gauges for connections and capacity, live, slow
+  requests, top keys (asserting `Applicable: false` by default), the `400` cases (range with from/to,
+  too many points, unknown metric), and reset without and with `confirm` (last, like restart). Each
+  request has a saved example and `pm.test` assertions on shape and on `Mode`-dependent fields; Newman
+  green against a Durable stack and a Memory node.
+- **Documentation**: **`ANALYTICS.md`** (new): what is recorded and what is not, the TTFB table per
+  protocol with its limits, status classes, tiers, retention and resolution, percentile accuracy
+  (3.2%), Memory bounds and why they do not count against `MaxMemoryBytes`, cluster aggregation and
+  `Partial`, privacy (`CaptureKeys`, `CaptureClients`, no bodies), settings, every route with curl,
+  the WebSocket and MCP forms, the difference from Grafana and the duration mapping, measured
+  overhead from M25-17, and troubleshooting. Updates: `REST_API.md` (an Analytics section linking to
+  `ANALYTICS.md`), `WEBSOCKETS_API.md` (`Analytics`), `MCP_API.md` (`pepperx_analytics`), `TELEMETRY.md`
+  (relationship, new instruments, REST response size now recorded), `MEMORY_MODE.md` (analytics memory
+  is separate and lost on restart), `dashboard/README.md` and `dashboard/qa/README.md` (the page and
+  the sweep routes), the SDK READMEs, `README.md` (one Capabilities line), `CHANGELOG.md` 0.2.0 (Added:
+  analytics; Changed: Request History moved into Analytics with a redirect, REST response size metric
+  recorded). Humanizer pass; no em-dashes.
+
+### M25.12 Extras beyond the owner's list
+
+Each is cheap given the rollups, or opt-in where it is not.
+
+| # | Extra | Why it earns its place | Cost |
+|---|---|---|---|
+| E1 | Status code and RESP error kind distribution (Errors tab) | "Errors went up" is not actionable; "409s on PUT" or "WRONGTYPE on HGET" is | `analytics_dimension_counts`, capped at 64 values per bucket |
+| E2 | Top containers by requests, bytes, errors (Hot spots) | Finds the tenant or workload behind a spike | Container rollups, already needed for the container filter |
+| E3 | Top keys by traffic (Hot spots), **opt-in** | Hot keys are the classic Redis performance problem | Space-Saving sketch per container on a 1-in-`KeySampleRate` sample; the sampled path may allocate (key copy), which is why it is off by default; keys are user data |
+| E4 | RESP command family mix (Protocols tab) | Shows which data types carry the load | None stored: derived from the command table's ACL categories at query time |
+| E5 | Keyspace hit ratio, evictions, expirations (Memory) and cache hit ratio (Durable) (Keyspace tab) | The first questions about a cache | Deltas of counters that exist |
+| E6 | Slow requests (Hot spots) | Percentiles say that something was slow; this says what | Rate-limited ring (Memory) or table (Durable); keys only with `CaptureKeys` |
+| E7 | Clients: RESP `lib-name`, HTTP `User-Agent` product token, MCP client name (Connections and Hot spots) | Tells an operator which application changed behavior | `analytics_dimension_counts`, capped at 32 per bucket, `CaptureClients` to turn off |
+| E8 | Capacity projection (Capacity tab) | "Full in 12 days" is what capacity history is for | Least-squares slope over the window, server-side |
+| E9 | Latency and payload size distributions (Latency, Throughput tabs) | Percentiles hide bimodal shapes | Histograms already stored |
+| E10 | Node split (every tab, Durable) | Two nodes behind a balancer should look alike; when they do not, it shows | `groupBy=node`, rows already per node |
+
+### M25.13 Conflicts with M21 and M24
+
+- **M21** (`worktree-agent-a965d6bafa75a7a2c`, now at `3fffbdf`): it rewrites `PumpAsync` in
+  `RespProtocolHandler.cs` (reply batching into an `ArrayBufferWriter`, `Flush`), changes
+  `RespOutbound.cs`, adds `RespCommandNames` (interned command names), and changes `MemoryStore.cs`,
+  `MemoryEvictor.cs`, `ObjectEventBus.cs`, and `Test.Performance` (`Program.cs`, `PerfOptions.cs`,
+  `WorkloadCatalog.cs`, `AllocationSampler.cs`). The RESP hook (reply-ready and flush timestamps)
+  only makes sense on M21's batching, so **merge M21 first**; M25-01, M25-02, M25-04, the dashboard,
+  SDK, and docs tracks can start before. Analytics keeps out of `MemoryStore.cs` and
+  `MemoryEvictor.cs`: its bytes are read from `MemoryAnalyticsStore` by `StatisticsService` and
+  `MemoryStatisticsResponse`, not stored on the store. M25-17 adds an `--analytics on|off` option to
+  M21's harness and reuses its `AllocationSampler`.
+- **M24**: keys in analytics output (top keys, slow requests, the live upload list) follow M24.6's
+  `Key`/`KeyBase64` rule through `RedisKeyJsonConverter` (M24-01) and are stored as `bytea`, matching
+  M24-04. The dashboard uses M24's `formatKey`. Both phases add to migration 7; analytics adds only new
+  tables in a separate method and never touches `extents`, so the edits do not overlap. If M24-07 has
+  not landed, the key-bearing outputs (E3, E6, the upload list) wait for it; everything else does not.
+- **Shared files** with other open work: `PepperXServer.cs` (wiring and the shared route normalizer),
+  `S3ProtocolHandler.cs`, `WebsocketProtocolHandler.cs`, `McpProtocolHandler.cs`, `JanitorService.cs`,
+  `UpdateSettingsRequest.cs`, `ServerSettingsResponse.cs`, `SettingsUpdateService.cs`, `api.js`,
+  `Sidebar.jsx`, `App.jsx`, the six locale files, and the Postman collection. Additions only, each in
+  its own region.
+
+### M25.14 Risks and owner decisions
+
+Risks:
+
+1. **Hot-path overhead in Memory mode.** Mitigated by the allocation-free recorder, striping, and a
+   measured gate (M25-17: under 2% throughput, no change in allocated bytes per operation). If the gate
+   fails, the fallback is to record RESP TTFB only and take total from the flush per batch, not per
+   command.
+2. **Library hooks behave differently than their docs say** (Watson `ResponseStarting`, Voltaic
+   `ResponseSent` correlation). M25-03 starts with a spike; where a hook is missing, TTFB falls back to
+   the first `Send` call (REST, S3) or to handler completion (MCP), and `TotalMeasured` or
+   `BytesMeasured` say so in every response.
+3. **Durable write load.** About 3,200 small upserts a minute per node at 200 series; measured in M25-17
+   on the two-node stack; `FlushIntervalSeconds` raises the interval if needed.
+4. **Cardinality.** Operations come from fixed tables; containers and dimension values are capped with
+   `(other)`; keys are sampled and capped.
+5. **Privacy.** No bodies, no headers, no keys unless `CaptureKeys`; client names can be turned off.
+
+Owner decisions needed:
+
+1. **Navigation:** Request History leaves the sidebar and becomes the first Analytics tab, with
+   `/requests` redirecting (recommended), or stays as its own entry too.
+2. **On by default** with the M25-17 overhead gate (recommended), or off by default.
+3. **Defaults:** `MemoryMaxBytes` 64 MiB outside `MaxMemoryBytes` (as D24), retention 26 hours, 8 days,
+   35 days, 90 days.
+4. **Keys:** top keys and keys on slow requests opt-in through `CaptureKeys` (recommended), or on.
+5. **Route family:** `/v1.0/admin/analytics` (recommended, beside stats and memory) or
+   `/v1.0/api/analytics` (beside request history).
+6. **Migration 7** (recommended, unreleased) or a new migration 8.
+7. **MCP limits:** accept "TTFB equals handler completion" for MCP, or ask for a Voltaic change exposing
+   send timing and sizes per call.
+
+### M25.15 Order, size, and parallel tracks
+
+Sizes are agent-days for one agent, including tests.
+
+| Step | Depends on | Size | Track |
+|---|---|---|---|
+| M25-01 histograms, codec, sketch, enums, settings | none | 0.75 | Serial |
+| M25-02 recorder, registry, flusher, Memory store with bounds | 01 | 1.25 | Serial |
+| M25-03 protocol hooks (REST, S3, WebSockets, MCP; RESP after M21) | 02, M21 merged | 1.5 | A |
+| M25-04 Durable store, migration 7 tables, queries, election, pruning | 02 | 1.25 | B |
+| M25-05 gauge sampler and new counters | 02 | 0.75 | B |
+| M25-06 query service (tiers, merge, top-N, percentiles, cluster, projection) | 02 (Memory), 04 (Durable) | 1.0 | B |
+| M25-07 REST routes, OpenAPI, settings API, stats fields | 06 | 0.75 | B |
+| M25-08 WebSocket `Analytics`, MCP `pepperx_analytics` | 07 | 0.5 | B |
+| M25-09 telemetry instruments, response size fix, Grafana row | 03 | 0.25 | A |
+| M25-10 dashboard foundation (range control, tabs, toolbar, URL state, chart kit, colors) | contract in M25.6 | 1.5 | D |
+| M25-11 dashboard tabs and Settings section | 10 | 2.0 | D |
+| M25-12 dashboard i18n, vitest, Playwright sweeps | 11, server from 07 | 1.0 | D |
+| M25-13 SDKs (one agent per language possible) | contract in M25.6 | 1.25 | E |
+| M25-14 Postman folder, Newman | 07 | 0.25 | F |
+| M25-15 documentation | 07 | 0.75 | F |
+| M25-16 server suites T-ANL (unit cases from 01; per-target and 2N as steps land) | 01 onward | 1.25 | C |
+| M25-17 performance gate with the M21 workloads | 03, 04 | 0.5 | Serial |
+| M25-18 extras needing keys (E3, E6 keys, upload list keys), full regression | M24-07, all | 0.5 | Serial |
+
+M25-01 and M25-02 define the recorder and store contracts and run on one agent. Then A (protocol
+files), B (`Database/Postgresql/**`, `Core/Analytics` queries, `Api/Rest`, WebSocket and MCP admin
+paths), and C (new suites in `Test.Shared`) run in parallel; A and B meet only in `PepperXServer.cs`
+wiring, which B owns. D, E, and F work from the contract in M25.6 and verify against a server built
+from B. About 17 agent-days in total, about 6 elapsed with five agents.
+
+---
+
+- [ ] **M25-01** `AnalyticsHistogram` (log-linear, 16 sub-buckets per octave, 560 buckets, midpoint
+  percentiles, exact sum and max, merge), `AnalyticsSizeHistogram`, `AnalyticsHistogramCodec` (sparse
+  varint, refuses corrupt input), `SpaceSavingSketch` (top keys, mergeable), the enums of M25.6, and
+  `AnalyticsSettings` with clamped setters, `Validate`, `Clone`, and `PepperXSettings.Analytics`.
+  T-ANL-01 to 12.
+- [ ] **M25-02** `AnalyticsRecorder` (series handles, status-class slots, lazy stripes, `Interlocked`
+  updates, container accumulators with cap, connection counters, a disabled fast path),
+  `AnalyticsOperationRegistry` (REST templates through `RestRouteNormalizer`, S3, WebSocket, MCP names;
+  an `AnalyticsOperationId` on `RespCommandSpec`), `AnalyticsFlushService` (drain, four open tiers,
+  cube rows), `IAnalyticsStore`, and `MemoryAnalyticsStore` with `MemoryMaxBytes` and oldest-finest-first
+  dropping. T-ANL-13 to 22, T-ANL-35 to 39 on the Memory target.
+- [ ] **M25-03** Protocol hooks per M25.2: REST and S3 on Watson `ResponseStarting` and
+  `ResponseCompleted` (S3 through `S3Server.Webserver`), with the spike recorded in the Progress Log
+  and the documented fallbacks; RESP on M21's pump (start in `Enqueue`, reply-ready, flush end;
+  `@blocking` flagged; status classes); WebSockets around serialization and `SendAsync`; MCP on the
+  wrapper plus Voltaic events with `TotalMeasured` and `BytesMeasured`; connection open and close
+  counters on all four; multipart counters; `ExcludePaths`; slow request capture with the per-minute
+  limit; client names. T-ANL-51 to 61.
+- [ ] **M25-04** Durable store: the migration 7 tables of M25.4 in `AnalyticsTables()`,
+  `Queries/AnalyticsQueries.cs`, `PostgresqlAnalyticsStore` (unnest upserts, read-back of open buckets
+  on start, node flush times), cluster-scope sampler election from `nodes`, per-tier pruning and slow
+  request pruning in `JanitorService`. T-ANL-23 to 39 on the Durable target, T-ANL-43 to 50 (2N).
+- [ ] **M25-05** `AnalyticsSampler` and the gauges of M25.5, including `ListActiveUploadsAsync` (default
+  implementation, Progress Log note) and the new read-only counters on `ExpirySweeperService` and
+  `ObjectReadService`. T-ANL-63 to 72.
+- [ ] **M25-06** `AnalyticsQueryService`: tier and bucket choice, alignment, empty-bucket fill, open
+  bucket from local accumulators, filters, groupBy (including `commandFamily`), top-N with `(other)`,
+  histogram merges and percentiles, node merge, `Partial`, `Nodes[]`, and the capacity projection.
+- [ ] **M25-07** REST routes and `AnalyticsOpenApi` per M25.6 (tag **Analytics**, schemas, examples, the
+  `400` cases); settings fields and block view with `AppliedLive`/`RestartRequired` and the environment
+  override; `AnalyticsBytes`/`AnalyticsMaxBytes` in Memory statistics. T-ANL-73 to 88.
+- [ ] **M25-08** WebSocket `Analytics` operation (`WsAnalyticsRequest`) and MCP `pepperx_analytics`
+  (camelCase schema, descriptive text), both answering with the REST body for each view.
+- [ ] **M25-09** Telemetry per M25.9: REST response sizes recorded, the six recorder instruments,
+  the overview dashboard row. T-TEL-31 to 37.
+- [ ] **M25-10** Dashboard foundation: `TimeRangeControl` extracted (Home unchanged),
+  `AnalyticsView`, `AnalyticsTabs` (WAI-ARIA, keyboard), `AnalyticsToolbar`, `useAnalyticsParams`,
+  routes and the `/requests` redirect, sidebar entry, `ChartFrame`, `StackedBarChart`,
+  `MultiLineChart`, `HistogramChart`, `StackedAreaChart`, chart colors 5 to 8 in both themes, `api.js`
+  functions for every route.
+- [ ] **M25-11** Dashboard tabs per M25.10 (eleven panels, request history embedded with the shared
+  range), formatters, empty, loading, error, and gap states, and an Analytics section in Settings.
+- [ ] **M25-12** i18n for every new string in all six locales with key parity and plural forms; vitest
+  cases T-DSH-101 to 130; `qa/visual.mjs`, `qa/locales.mjs`, and `qa/modals.mjs` cover every tab; sweeps
+  in both modes, both themes, six locales, screenshots reviewed.
+- [ ] **M25-13** SDKs per M25.11 in C#, Python, and JavaScript, with settings models, README examples,
+  and tests against both modes. T-SDK-CS/PY/JS-61 to 72.
+- [ ] **M25-14** Postman **Analytics** folder per M25.11 with saved examples and `pm.test` assertions.
+  T-PST-07, T-PST-08.
+- [ ] **M25-15** Documentation per M25.11: `ANALYTICS.md` and the listed updates, §4 settings rows, §8
+  file list, humanizer pass, no em-dashes.
+- [ ] **M25-16** Server suites `AnalyticsHistogramSuite`, `AnalyticsRecorderSuite`,
+  `AnalyticsRollupSuite`, `AnalyticsClusterSuite`, `AnalyticsProtocolSuite`, `AnalyticsApiSuite`,
+  registered in `PepperXSuites.All` and green on the console runner, xUnit, and NUnit.
+- [ ] **M25-17** Performance gate: M21 workloads `get-set-small`, `pipeline-16`, `hash-session`,
+  `rest-command`, and `mixed-protocol` with analytics on and off, Memory and Durable (two nodes);
+  throughput within 2%, p99 within run-to-run noise, allocated bytes per operation unchanged; Durable
+  flush cost recorded. T-ANL-95 to 98. Results in the Progress Log and in `ANALYTICS.md`.
+- [ ] **M25-18** Key-bearing outputs (top keys, keys on slow requests, keys in the live upload list)
+  with `Key`/`KeyBase64` once M24-07 has landed; T-ANL-89 to 94; full regression on net10.0.
+
+**Tests:** T-ANL-01 to 98 (per target where marked, with 2N cases); T-TEL-31 to 37; T-DSH-101 to 130
+and the Playwright sweeps in both modes, both themes, and six locales; T-SDK-CS/PY/JS-61 to 72 against
+both modes; T-PST-07 and T-PST-08. **Gate:** every tab shows live data from a Durable two-node stack and
+a Memory node; analytics counts match the Prometheus counters for the same window; percentiles
+within 3.2% of exact on the reference distributions; Memory analytics stays under `MemoryMaxBytes`
+and never triggers an eviction; M21 workloads within the M25-17 budget; `/openapi.json` validates;
+dashboard lint, test, and build clean; SDK suites and Newman green; no em-dashes in changed documents;
+full regression green.
+
+---
+
 ## Appendix A: Test catalog
 
 Each ID is one Touchstone case unless marked **per target** (one case for Durable and one for
@@ -2649,6 +3432,91 @@ the scripts run in database 13 under the cross-run lock and leave it empty (1).
 Additions elsewhere: T-DSH binary and empty key display, `keyBase64` calls, and action gating (4);
 T-SDK binary and empty keys in each SDK against both modes (3 per SDK); T-PST the new folder (1).
 
+### T-ANL: Analytics (per target, with 2N cases) (`AnalyticsHistogramSuite`, `AnalyticsRecorderSuite`, `AnalyticsRollupSuite`, `AnalyticsClusterSuite`, `AnalyticsProtocolSuite`, `AnalyticsApiSuite`)
+
+T-ANL-01 to T-ANL-12, histograms and sketches (`AnalyticsHistogramSuite`): bucket index and bounds at
+every power of two and the clamps at both ends (2); p50, p95, p99, and p99.9 within 3.2% of the exact
+value for uniform, log-normal, bimodal, and constant samples from 1 µs to one hour (4); merge is
+associative and commutative, and merging per-minute histograms equals recording the union (2); codec
+round trip including empty, single-bucket, and maximum counts, and corrupt input refused (2); average
+and max exact (1); Space-Saving top-K recall above 0.95 for Zipf traffic, and merge keeps the error
+bound (1).
+
+T-ANL-13 to T-ANL-22, recorder (`AnalyticsRecorderSuite`): 64 threads recording for 10 seconds give
+exact totals (1); draining during recording loses no count (1); status class mapping for every
+protocol (1); series cap sends new series to `(other)` and counts the overflow (1);
+container cap likewise (1); disabled recording records nothing and allocates nothing (1); zero bytes
+allocated per RESP `Record`, measured with `GC.GetAllocatedBytesForCurrentThread` (1); unknown RESP
+command maps to `(unknown)` and REST paths map to templates (1); stripes merge to the same result as one
+stripe (1); a storm of `MaxSeries` series stays within the reported recorder bytes (1).
+
+T-ANL-23 to T-ANL-34, rollups and queries (per target, `AnalyticsRollupSuite`): every tier equals a
+direct aggregation of the same records (2); bucket alignment and point count for hour, day, week, and
+month (4); custom from/to picks the documented bucket and `Resolution` (1); a window older than
+retention sets `Partial` (1); top-N plus `(other)` sums to the total (1); filters by protocol,
+operation, container, node, and status class (1); cube rows equal the sum of detail rows (1); a restart
+mid-hour neither drops nor double counts (1, Durable).
+
+T-ANL-35 to T-ANL-42, retention and bounds (per target): each tier pruned at its retention (2); a
+shorter retention applies at the next prune (1); under a series storm Memory stays under
+`MemoryMaxBytes`, dropping the oldest minute buckets first and keeping coarser tiers (2, Memory);
+analytics bytes are reported separately and never cause an eviction or OOM refusal at a full
+`MaxMemoryBytes` (1, Memory); request history routes and capture unchanged (1); reset with and without
+`confirm` (1).
+
+T-ANL-43 to T-ANL-50, cluster (2N, Durable, `AnalyticsClusterSuite`): different loads on two nodes sum
+exactly (1); the node filter isolates one node (1); cluster-scope gauges written once per interval with
+two nodes (1); the sampler moves to the other node when the first stops (1); a stopped node's rows still
+count until retention, and a lagging live node sets `Partial` (1); two seconds of clock skew stays
+within one bucket (1); percentiles of the merged nodes equal those of the union (1); concurrent flushes
+from both nodes raise no conflict (1).
+
+T-ANL-51 to T-ANL-62, protocol instrumentation (per target, `AnalyticsProtocolSuite`): REST TTFB at the
+headers and below total on a deliberately slow streamed body (1); REST bytes in and out (1); S3
+GetObject of a large object with TTFB below total (1); S3 operation names (1); RESP per-command counts
+equal `INFO commandstats` calls (1); RESP pipeline of 16 shares one flush end time (1); RESP error kinds
+and `@blocking` exclusion from percentiles (1); WebSocket TTFB, total, and sizes (1); MCP over HTTP and
+TCP with `TotalMeasured` and `BytesMeasured` as documented (1); connections opened, closed, and peak per
+protocol (1); multipart initiated, completed, aborted, and expired counts (1); counts agree with the
+Prometheus instruments through a `MeterListener` (1).
+
+T-ANL-63 to T-ANL-72, gauges (per target): Durable disk, database, and per-container bytes (1, Durable);
+Memory used, limit, RSS, and per-container bytes (1, Memory); container and object counts (1); keyspace
+hits, misses, evictions, and expirations as deltas (1, Memory); per-container cache hit ratio (1,
+Durable); active multipart uploads and staged bytes (1); connections gauge with gaps where no sample
+exists (1); capacity projection for growing, flat, and shrinking data (1); deleted and renamed
+containers display correctly (1); container cap folds the rest into `(other)` (1).
+
+T-ANL-73 to T-ANL-88, API contract (per target, `AnalyticsApiSuite`): each of the eight read routes
+returns its documented schema (8); `400` for `range` with `fromUtc`, `fromUtc` after `toUtc`, more than
+1,000 points, an unknown metric, groupBy, or protocol (1); top keys `Applicable: false` while
+`CaptureKeys` is off (1); keys in top keys and slow requests use `Key`/`KeyBase64` with binary and empty
+keys (1); OpenAPI lists every route with examples (1); WebSocket `Analytics` matches REST for each view
+(1); MCP `pepperx_analytics` matches REST over HTTP and TCP (1); settings GET and PUT of every Analytics
+field with `AppliedLive` and `RestartRequired` (1); `ExcludePaths` keeps the analytics routes out of the
+data (1).
+
+T-ANL-89 to T-ANL-94, extras (per target): slow requests honor the threshold, the per-minute limit, the
+Memory ring size, and Durable pruning (2); top keys find the hot keys of a Zipf workload on a 1-in-100
+sample (1); RESP command families (1); status code and RESP error kind distribution with its cap (1);
+client names from `lib-name`, `User-Agent`, and MCP with the cap and `CaptureClients` off (1).
+
+T-ANL-95 to T-ANL-98, overhead (`Test.Performance`, M21 harness): `get-set-small`, `pipeline-16`,
+`hash-session`, and `rest-command` with analytics on and off: throughput within 2%, p99 within noise,
+allocated bytes per operation unchanged (4).
+
+Additions elsewhere: T-TEL-31 to 37 (the six recorder instruments and the REST response size); T-DSH-101
+to 130: URL state parse and write, deep links per tab, and the `/requests` redirect (4); tab keyboard
+navigation and ARIA (2); one range control drives every chart in a tab, and a tab switch keeps range and
+filters (3); each chart kind renders loading, empty, gap, error, and data (4); data table toggle and aria
+summary (2); request history embedded with the shared range (2); Durable-only and Memory-only panels per
+mode (3); filters from the catalog and row clicks setting filters (3); top keys disabled state (1);
+formatters for latency units, rates, and percent (3); Settings Analytics section validation (2); locale
+parity covers `analytics.*` (1); T-SDK-CS/PY/JS-61 to 72 in each language against both modes: each read
+method (8), WebSocket `Analytics` (1), reset with confirmation (1), settings round trip (1), model
+deserialization from recorded fixtures including `KeyBase64` (1); T-PST-07 the Analytics folder alone,
+T-PST-08 the Analytics folder against a Memory node.
+
 ### Totals
 
 | Group | Minimum new cases |
@@ -2666,6 +3534,7 @@ T-SDK binary and empty keys in each SDK against both modes (3 per SDK); T-PST th
 | REST, command interface, S3, WebSockets, MCP, telemetry | about 380 |
 | Existing suites re-run on the Memory target | about 200 |
 | Binary keys and the empty key (M24) | about 135 (per target) |
+| Analytics (M25) | about 100 (98 ids, most per target, 8 with 2N), plus about 75 in telemetry, the dashboard, SDKs, and Postman |
 | **Server-side Touchstone total** | **about 4,700, up from 257** |
 | Dashboard, SDKs, Postman | about 290 |
 
