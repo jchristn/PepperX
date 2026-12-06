@@ -52,8 +52,28 @@ namespace PepperX.Sdk.Models
             }
         }
 
-        /// <summary>The source series when this series is a compaction destination, or null.</summary>
+        /// <summary>The source series when this series is a compaction destination, or null. Null also when the
+        /// source key is not valid UTF-8; <see cref="SourceKeyBase64"/> then carries it.</summary>
         public string? SourceKey { get; set; } = null;
+
+        /// <summary>Standard base64 of the source key when it is not valid UTF-8; otherwise null.</summary>
+        public string? SourceKeyBase64 { get; set; } = null;
+
+        /// <summary>The source key as bytes, or null when there is none. Setting fills <see cref="SourceKey"/> or
+        /// <see cref="SourceKeyBase64"/>.</summary>
+        public byte[]? SourceKeyBytes
+        {
+            get
+            {
+                return PepperXKey.FromWire(SourceKey, SourceKeyBase64);
+            }
+            set
+            {
+                PepperXKey.ToWire(value, out string? key, out string? keyBase64);
+                SourceKey = key;
+                SourceKeyBase64 = keyBase64;
+            }
+        }
 
         /// <summary>Compaction rules.</summary>
         public List<TimeSeriesRule> Rules
@@ -114,6 +134,7 @@ namespace PepperX.Sdk.Models
             IgnoreMaxTimeDiff = EnvelopeJson.Long(json, "IgnoreMaxTimeDiff");
             IgnoreMaxValDiff = EnvelopeJson.Double(json, "IgnoreMaxValDiff");
             SourceKey = EnvelopeJson.String(json, "SourceKey");
+            SourceKeyBase64 = EnvelopeJson.String(json, "SourceKeyBase64");
 
             if (EnvelopeJson.TryGet(json, "Labels", out JsonElement labels) && labels.ValueKind == JsonValueKind.Object)
             {
@@ -126,7 +147,8 @@ namespace PepperX.Sdk.Models
                 {
                     _Rules.Add(new TimeSeriesRule
                     {
-                        DestinationKey = EnvelopeJson.String(item, "DestinationKey") ?? String.Empty,
+                        DestinationKey = EnvelopeJson.String(item, "DestinationKey"),
+                        DestinationKeyBase64 = EnvelopeJson.String(item, "DestinationKeyBase64"),
                         Aggregation = EnvelopeJson.String(item, "Aggregation") ?? String.Empty,
                         BucketDuration = EnvelopeJson.Long(item, "BucketDuration") ?? 0,
                         AlignTimestamp = EnvelopeJson.Long(item, "AlignTimestamp") ?? 0,
@@ -161,18 +183,18 @@ namespace PepperX.Sdk.Models
             foreach (KeyValuePair<string, string> label in _Labels) labels[label.Key] = label.Value;
             obj["Labels"] = labels;
 
-            if (!String.IsNullOrEmpty(SourceKey)) obj["SourceKey"] = SourceKey;
+            if (SourceKeyBase64 != null) obj["SourceKeyBase64"] = SourceKeyBase64;
+            else if (SourceKey != null) obj["SourceKey"] = SourceKey;
 
             JsonArray rules = new JsonArray();
             foreach (TimeSeriesRule rule in _Rules)
             {
-                JsonObject r = new JsonObject
-                {
-                    ["DestinationKey"] = rule.DestinationKey,
-                    ["Aggregation"] = rule.Aggregation,
-                    ["BucketDuration"] = rule.BucketDuration,
-                    ["AlignTimestamp"] = rule.AlignTimestamp
-                };
+                JsonObject r = new JsonObject();
+                if (rule.DestinationKeyBase64 != null) r["DestinationKeyBase64"] = rule.DestinationKeyBase64;
+                else r["DestinationKey"] = rule.DestinationKey ?? String.Empty;
+                r["Aggregation"] = rule.Aggregation;
+                r["BucketDuration"] = rule.BucketDuration;
+                r["AlignTimestamp"] = rule.AlignTimestamp;
                 if (!String.IsNullOrEmpty(rule.State)) r["State"] = rule.State;
                 rules.Add(r);
             }

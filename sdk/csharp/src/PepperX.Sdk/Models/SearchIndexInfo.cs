@@ -45,6 +45,23 @@ namespace PepperX.Sdk.Models
             }
         }
 
+        /// <summary>
+        /// The key prefixes as exact bytes, in the order of <see cref="Prefixes"/>. Taken from
+        /// <c>PrefixesBase64</c> where the server sends it (for prefixes that are not valid UTF-8), from the
+        /// base64 reply of the command interface, and otherwise from the UTF-8 bytes of <see cref="Prefixes"/>.
+        /// </summary>
+        public List<byte[]> PrefixBytes
+        {
+            get
+            {
+                return _PrefixBytes;
+            }
+            set
+            {
+                _PrefixBytes = value ?? new List<byte[]>();
+            }
+        }
+
         /// <summary>The <c>FILTER</c> expression, or null.</summary>
         public string? Filter { get; set; } = null;
 
@@ -116,6 +133,7 @@ namespace PepperX.Sdk.Models
 
         private List<string> _IndexOptions = new List<string>();
         private List<string> _Prefixes = new List<string>();
+        private List<byte[]> _PrefixBytes = new List<byte[]>();
         private List<SearchIndexAttribute> _Attributes = new List<SearchIndexAttribute>();
         private Dictionary<string, CommandReply> _Fields = new Dictionary<string, CommandReply>(StringComparer.Ordinal);
 
@@ -153,6 +171,7 @@ namespace PepperX.Sdk.Models
                 Dictionary<string, CommandReply> def = definition.AsMap();
                 info.KeyType = Text(def, "key_type") ?? String.Empty;
                 info.Prefixes = Strings(Get(def, "prefixes"));
+                info.PrefixBytes = PrefixByteList(Get(def, "prefixes"), Get(def, "PrefixesBase64") ?? Get(info.Fields, "PrefixesBase64"));
                 info.Filter = Text(def, "filter");
                 info.DefaultLanguage = Text(def, "default_language");
                 info.DefaultScore = Double(def, "default_score") ?? 1;
@@ -235,6 +254,34 @@ namespace PepperX.Sdk.Models
                 return result;
             }
             foreach (CommandReply item in reply.AsArray()) result.Add(item.AsString() ?? String.Empty);
+            return result;
+        }
+
+        private static List<byte[]> PrefixByteList(CommandReply? prefixes, CommandReply? prefixesBase64)
+        {
+            List<byte[]> result = new List<byte[]>();
+            List<CommandReply> items = new List<CommandReply>();
+            if (prefixes != null && !prefixes.IsNull)
+            {
+                if (prefixes.ValueKind == JsonValueKind.Array) items.AddRange(prefixes.AsArray());
+                else items.Add(prefixes);
+            }
+
+            List<CommandReply> encoded = new List<CommandReply>();
+            if (prefixesBase64 != null && !prefixesBase64.IsNull && prefixesBase64.ValueKind == JsonValueKind.Array) encoded.AddRange(prefixesBase64.AsArray());
+
+            int count = Math.Max(items.Count, encoded.Count);
+            for (int i = 0; i < count; i++)
+            {
+                CommandReply? base64 = i < encoded.Count ? encoded[i] : null;
+                if (base64 != null && !base64.IsNull && base64.Raw.ValueKind == JsonValueKind.String)
+                {
+                    result.Add(PepperXKey.FromBase64(base64.Raw.GetString() ?? String.Empty));
+                    continue;
+                }
+                CommandReply? item = i < items.Count ? items[i] : null;
+                result.Add(item == null || item.IsNull ? Array.Empty<byte>() : item.AsBytes() ?? Array.Empty<byte>());
+            }
             return result;
         }
 

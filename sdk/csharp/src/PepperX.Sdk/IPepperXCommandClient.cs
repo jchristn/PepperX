@@ -1,5 +1,6 @@
 namespace PepperX.Sdk
 {
+    using System;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Sdk.Models;
@@ -59,5 +60,44 @@ namespace PepperX.Sdk
         /// <returns>The write result.</returns>
         /// <exception cref="InvalidValueEnvelopeException">The envelope is malformed.</exception>
         Task<ObjectWriteResponse> WriteValueAsync(string container, string key, ValueEnvelope value, WriteObjectRequest? options = null, CancellationToken token = default);
+
+        /// <summary>
+        /// Read a value whose key is given as bytes. Bytes that are valid UTF-8 address the same key as the text
+        /// overload; other bytes are sent as base64. The default implementation handles text keys only; both
+        /// PepperX clients override it.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes.</param>
+        /// <param name="offset">Members to skip; null for none.</param>
+        /// <param name="count">Members to return; null for all.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The value, or null when the key does not exist.</returns>
+        /// <exception cref="NotSupportedException">The client cannot address keys that are not valid UTF-8.</exception>
+        Task<ValueReadResult?> ReadValueAsync(string container, byte[] key, long? offset = null, long? count = null, CancellationToken token = default)
+        {
+            return ReadValueAsync(container, TextOnly(key), offset, count, token);
+        }
+
+        /// <summary>
+        /// Create or replace a structured value whose key is given as bytes. The default implementation handles text
+        /// keys only; both PepperX clients override it.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes.</param>
+        /// <param name="value">The envelope.</param>
+        /// <param name="options">Optional labels, tags, metadata object, overwrite behavior, and expiry.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The write result.</returns>
+        /// <exception cref="NotSupportedException">The client cannot address keys that are not valid UTF-8.</exception>
+        Task<ObjectWriteResponse> WriteValueAsync(string container, byte[] key, ValueEnvelope value, WriteObjectRequest? options = null, CancellationToken token = default)
+        {
+            return WriteValueAsync(container, TextOnly(key), value, options, token);
+        }
+
+        private static string TextOnly(byte[] key)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return PepperXKey.ToText(key) ?? throw new NotSupportedException("This client cannot address a key that is not valid UTF-8.");
+        }
     }
 }

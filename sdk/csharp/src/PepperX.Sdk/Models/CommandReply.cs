@@ -210,6 +210,20 @@ namespace PepperX.Sdk.Models
         }
 
         /// <summary>
+        /// The reply as a list of byte strings, for replies that hold keys (<c>KEYS</c>, the key list of
+        /// <c>SCAN</c>, <c>FT.SEARCH</c> document ids): exact bytes when <see cref="ReplyEncoding"/> is
+        /// <c>Base64</c>, which the server uses whenever a key is not valid UTF-8. Nil items stay null.
+        /// </summary>
+        /// <returns>The items.</returns>
+        /// <exception cref="InvalidOperationException">The reply is not an array.</exception>
+        public List<byte[]?> AsBytesList()
+        {
+            List<byte[]?> items = new List<byte[]?>();
+            foreach (CommandReply item in AsArray()) items.Add(item.AsBytes());
+            return items;
+        }
+
+        /// <summary>
         /// The reply as a boolean. Accepts a JSON boolean or the integers 0 and 1.
         /// </summary>
         /// <returns>The boolean.</returns>

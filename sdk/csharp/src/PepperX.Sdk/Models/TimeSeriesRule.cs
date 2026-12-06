@@ -9,8 +9,28 @@ namespace PepperX.Sdk.Models
     {
         #region Public-Members
 
-        /// <summary>The key that receives the compacted samples.</summary>
-        public string DestinationKey { get; set; } = String.Empty;
+        /// <summary>The key that receives the compacted samples, as text; null when it is not valid UTF-8 and
+        /// <see cref="DestinationKeyBase64"/> carries it.</summary>
+        public string? DestinationKey { get; set; } = String.Empty;
+
+        /// <summary>Standard base64 of the destination key when it is not valid UTF-8; otherwise null.</summary>
+        public string? DestinationKeyBase64 { get; set; } = null;
+
+        /// <summary>The destination key as bytes. Setting fills <see cref="DestinationKey"/> or
+        /// <see cref="DestinationKeyBase64"/>.</summary>
+        public byte[]? DestinationKeyBytes
+        {
+            get
+            {
+                return PepperXKey.FromWire(DestinationKey, DestinationKeyBase64);
+            }
+            set
+            {
+                PepperXKey.ToWire(value, out string? key, out string? keyBase64);
+                DestinationKey = key;
+                DestinationKeyBase64 = keyBase64;
+            }
+        }
 
         /// <summary>The aggregation, for example <c>avg</c>, <c>sum</c>, or <c>max</c>.</summary>
         public string Aggregation { get; set; } = String.Empty;

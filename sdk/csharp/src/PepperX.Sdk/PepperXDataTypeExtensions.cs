@@ -24,7 +24,7 @@ namespace PepperX.Sdk
         /// </summary>
         /// <param name="client">Client.</param>
         /// <param name="container">Container name.</param>
-        /// <param name="key">Key, or null for a keyless command.</param>
+        /// <param name="key">Key (<c>""</c> is the empty key), or null for a keyless command.</param>
         /// <param name="command">Command name, for example <c>HINCRBY</c>.</param>
         /// <param name="arguments">Remaining arguments: strings or numbers.</param>
         /// <returns>The typed reply.</returns>
@@ -82,6 +82,60 @@ namespace PepperX.Sdk
                 offset += returned;
                 if (returned == 0 || offset >= page.MemberCount) yield break;
             }
+        }
+
+        /// <summary>
+        /// Run one command against a key given as bytes. Bytes that are valid UTF-8 travel as <c>Key</c>, others as
+        /// <c>KeyBase64</c>; an empty array is the empty key. The typed helpers in this class take text keys; use this
+        /// method, <see cref="ReadValueAsync{T}(IPepperXCommandClient, string, byte[], long?, long?, CancellationToken)"/>,
+        /// or <see cref="IPepperXCommandClient.WriteValueAsync(string, byte[], ValueEnvelope, WriteObjectRequest?, CancellationToken)"/>
+        /// for a key that is not valid UTF-8.
+        /// </summary>
+        /// <param name="client">Client.</param>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes.</param>
+        /// <param name="command">Command name, for example <c>HINCRBY</c>.</param>
+        /// <param name="arguments">Remaining arguments: strings or numbers.</param>
+        /// <returns>The typed reply.</returns>
+        public static Task<CommandReply> ExecuteKeyBytesCommandAsync(this IPepperXCommandClient client, string container, byte[] key, string command, params object?[] arguments)
+        {
+            if (client == null) throw new ArgumentNullException(nameof(client));
+            return client.ExecuteCommandAsync(container, CommandRequest.ForKeyBytes(key, command, arguments), CancellationToken.None);
+        }
+
+        /// <summary>
+        /// Read a value whose key is given as bytes as a specific envelope type.
+        /// </summary>
+        /// <typeparam name="T">Envelope type, for example <see cref="HashValue"/>.</typeparam>
+        /// <param name="client">Client.</param>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes.</param>
+        /// <param name="offset">Members to skip; null for none.</param>
+        /// <param name="count">Members to return; null for all.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The envelope, or null when the key does not exist.</returns>
+        /// <exception cref="InvalidOperationException">The key holds another type.</exception>
+        public static async Task<T?> ReadValueAsync<T>(this IPepperXCommandClient client, string container, byte[] key, long? offset = null, long? count = null, CancellationToken token = default) where T : ValueEnvelope
+        {
+            if (client == null) throw new ArgumentNullException(nameof(client));
+            ValueReadResult? result = await client.ReadValueAsync(container, key, offset, count, token).ConfigureAwait(false);
+            if (result == null) return null;
+            return result.As<T>();
+        }
+
+        /// <summary>
+        /// The Redis type name of a key given as bytes (TYPE); <c>none</c> when missing.
+        /// </summary>
+        /// <param name="client">Client.</param>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes; an empty array is the empty key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The type name.</returns>
+        public static async Task<string> KeyTypeAsync(this IPepperXCommandClient client, string container, byte[] key, CancellationToken token = default)
+        {
+            if (client == null) throw new ArgumentNullException(nameof(client));
+            CommandReply reply = await client.ExecuteCommandAsync(container, CommandRequest.ForKeyBytes(key, "TYPE"), token).ConfigureAwait(false);
+            return reply.AsString() ?? "none";
         }
 
         #endregion

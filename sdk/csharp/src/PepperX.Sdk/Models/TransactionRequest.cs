@@ -50,7 +50,7 @@ namespace PepperX.Sdk.Models
         /// <summary>
         /// Add a command.
         /// </summary>
-        /// <param name="key">The key, or null for a keyless command.</param>
+        /// <param name="key">The key (<c>""</c> is the empty key), or null for a keyless command.</param>
         /// <param name="command">The command name.</param>
         /// <param name="arguments">The remaining arguments.</param>
         /// <returns>This request, for chaining.</returns>
@@ -67,6 +67,32 @@ namespace PepperX.Sdk.Models
         /// <param name="version">The version it must still have; zero for a key that must not exist.</param>
         /// <returns>This request, for chaining.</returns>
         public TransactionRequest WatchKey(string key, long version)
+        {
+            if (Watch == null) Watch = new List<TransactionWatch>();
+            Watch.Add(new TransactionWatch(key, version));
+            return this;
+        }
+
+        /// <summary>
+        /// Add a command addressing a key given as bytes (an empty array is the empty key).
+        /// </summary>
+        /// <param name="key">The key bytes.</param>
+        /// <param name="command">The command name.</param>
+        /// <param name="arguments">The remaining arguments.</param>
+        /// <returns>This request, for chaining.</returns>
+        public TransactionRequest AddKeyBytes(byte[] key, string command, params object?[] arguments)
+        {
+            _Commands.Add(CommandRequest.ForKeyBytes(key, command, arguments));
+            return this;
+        }
+
+        /// <summary>
+        /// Watch a key given as bytes at a version.
+        /// </summary>
+        /// <param name="key">The key bytes; an empty array is the empty key.</param>
+        /// <param name="version">The version it must still have; zero for a key that must not exist.</param>
+        /// <returns>This request, for chaining.</returns>
+        public TransactionRequest WatchKey(byte[] key, long version)
         {
             if (Watch == null) Watch = new List<TransactionWatch>();
             Watch.Add(new TransactionWatch(key, version));

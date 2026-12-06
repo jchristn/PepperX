@@ -1,6 +1,7 @@
 namespace PepperX.Sdk.Models
 {
     using System;
+    using System.Text.Json.Serialization;
 
     /// <summary>
     /// The result of a typed read: a structured value's envelope (<see cref="Value"/>), or a string's bytes
@@ -10,8 +11,23 @@ namespace PepperX.Sdk.Models
     {
         #region Public-Members
 
-        /// <summary>The key.</summary>
-        public string Key { get; set; } = String.Empty;
+        /// <summary>The key when its bytes are valid UTF-8 text (<c>""</c> is the empty key); null for a binary key, which
+        /// <see cref="KeyBase64"/> carries.</summary>
+        public string? Key { get; set; } = String.Empty;
+
+        /// <summary>Standard base64 of the key bytes when the key is not valid UTF-8; otherwise null.</summary>
+        public string? KeyBase64 { get; set; } = null;
+
+        /// <summary>The key bytes, from <see cref="KeyBase64"/> when present and otherwise from <see cref="Key"/>;
+        /// null when neither is set.</summary>
+        [JsonIgnore]
+        public byte[]? KeyBytes
+        {
+            get
+            {
+                return PepperXKey.FromWire(Key, KeyBase64);
+            }
+        }
 
         /// <summary>Type of the value.</summary>
         public ValueTypeEnum ValueType { get; set; } = ValueTypeEnum.String;
@@ -64,7 +80,7 @@ namespace PepperX.Sdk.Models
         public T As<T>() where T : ValueEnvelope
         {
             if (Value is T typed) return typed;
-            throw new InvalidOperationException("The key '" + Key + "' holds a " + ValueType + ", not a " + typeof(T).Name + ".");
+            throw new InvalidOperationException("The key " + PepperXKey.Display(Key, KeyBase64) + " holds a " + ValueType + ", not a " + typeof(T).Name + ".");
         }
 
         #endregion
