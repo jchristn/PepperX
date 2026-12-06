@@ -1241,6 +1241,9 @@ namespace Test.Shared.Suites
                 Check.False(BitFieldType.TryParse("i0", out t), "i0 refused");
                 Check.False(BitFieldType.TryParse("x8", out t), "x8 refused");
                 Check.False(BitFieldType.TryParse("i", out t), "no width");
+                Check.False(BitFieldType.TryParse("I8", out t), "upper case refused (Redis)");
+                Check.False(BitFieldType.TryParse("u+8", out t), "plus sign refused (Redis)");
+                Check.False(BitFieldType.TryParse("u08", out t), "leading zero refused (Redis)");
             }));
 
             cases.Add(Diff("T-ALG-77", "BITFIELD GET of random types and offsets over random strings", async r =>

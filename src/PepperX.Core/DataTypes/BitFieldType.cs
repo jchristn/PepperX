@@ -1,7 +1,6 @@
 namespace PepperX.Core.DataTypes
 {
     using System;
-    using System.Globalization;
 
     /// <summary>
     /// A BITFIELD integer type: <c>i1</c> to <c>i64</c> or <c>u1</c> to <c>u63</c>.
@@ -51,12 +50,12 @@ namespace PepperX.Core.DataTypes
             if (String.IsNullOrEmpty(text) || text.Length < 2) return false;
             char c = text[0];
             bool signed;
-            if (c == 'i' || c == 'I') signed = true;
-            else if (c == 'u' || c == 'U') signed = false;
+            if (c == 'i') signed = true;
+            else if (c == 'u') signed = false;
             else return false;
 
             long bits;
-            if (!Int64.TryParse(text.Substring(1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out bits)) return false;
+            if (!PepperX.Core.DataTypes.Parsing.CommandArguments.TryParseLong(System.Text.Encoding.ASCII.GetBytes(text.Substring(1)), out bits)) return false;
             if (bits < 1 || (signed && bits > 64) || (!signed && bits > 63)) return false;
             type = new BitFieldType(signed, (int)bits);
             return true;

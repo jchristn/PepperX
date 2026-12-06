@@ -2142,3 +2142,28 @@ deviation from this plan (new decisions go into §2 as well).
   yet has no expiry sidecar, and its first snapshot carries the expiry; (5) the snapshot payload is
   encoded in memory, not paged. Merged regression on net10.0: 510 cases, 488 passed, 0 failed,
   22 skipped.
+- **2026-12-05: Engine contract (agent track, merged; M1-02 completed for the core types).**
+  `IDataTypeEngine` composes `IStringEngine` (16 operations), `IBitEngine` (7), `IHyperLogLogEngine`
+  (3), `IKeyEngine` (18), `IHashEngine` (17), `IListEngine` (13), `ISetEngine` (12), `ISortedSetEngine`
+  (19), `IGeoEngine` (6), `IStreamEngine` (24), `IValueEngine` (envelope read and replace, version for
+  `WATCH`; 3), and `IDataTypeTransactionEngine` (a batch under every key's lock). Every operation is
+  `Task<TResult> XAsync(DataTypeContext, TRequest, CancellationToken)`; `DataTypeContext` carries the
+  container, source, reply protocol, an optional frozen clock, `NoTouch`, and a database resolver.
+  Errors are `CommandException` with Redis's exact text (`RedisErrors`). Argument parsing is shared in
+  Core: `DataTypeCommandParser.Parse` turns arguments into a `DataTypeCommand` (request, engine call,
+  and reply mapper), and each family's `*Replies` class builds the exact RESP2 or RESP3 reply, so RESP,
+  REST, WebSockets, and MCP parse and reply identically (the non-RESP surfaces use the RESP3 shapes).
+  About 210 commands parse, with arity and flags matching `COMMAND INFO`. Tests: the parser suite 64 of
+  64 against Redis 8.12.1; `DataTypeEngineContractSuite` (T-ENG) has one case per operation (130 with
+  replies captured from Redis, 9 engine-only), and its 139 engine cases are skipped until M6 and M8.
+  Deviations: (1) Redis 8.12 core additions are in (`DELEX`, `DIGEST`, `MSETEX`, `INCREX`, `SET IFEQ`
+  and related, `LMOVEM`, `ZMOVE`, `XNACK`), plus `SORT` and `SORT_RO`; (2) out: set-member expiry,
+  `AR*` arrays, `HIMPORT`, `HOTKEYS`, `XCFGSET`, `XIDMPRECORD`, `DUMP`, `RESTORE`, `FLUSHALL`, and
+  `MEMORY` other than `USAGE`; `XADD IDMP` and `IDMPAUTO` are refused; (3) argument errors are raised
+  before key checks, so a command wrong both ways reports the argument error where Redis may report
+  `WRONGTYPE`; (4) `SET ... IFDEQ <bad digest> GET` on a string replies once with the error, where
+  Redis 8.12.1 sends two replies; (5) `INCRBYFLOAT` and `INCREX` beyond the double range give
+  infinity. Finding: Redis 8.12.1 crashes on `XAUTOCLAIM ... COUNT 9999999999999` and on
+  `ZRANDMEMBER` or `HRANDFIELD` with a huge negative count against an existing key; tests send such
+  counts only to missing keys. Merged regression on net10.0: 715 cases, 554 passed, 0 failed,
+  161 skipped (139 T-ENG engine cases and the 22 before).

@@ -1,0 +1,120 @@
+namespace PepperX.Core.DataTypes.Engine
+{
+    using System;
+    using PepperX.Core.Enums;
+
+    /// <summary>
+    /// What every engine operation receives besides its request: the container, who is calling, the reply shape
+    /// they want, and the command's notion of now. Keys are in the request (their roles differ per command); the
+    /// cancellation token is a separate parameter on every method (§9).
+    /// <para>
+    /// A context is cheap and may be reused for many commands on one connection; set <see cref="NowUtc"/> only
+    /// for one command or one transaction.
+    /// </para>
+    /// </summary>
+    public sealed class DataTypeContext
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// The container the keys live in.
+        /// </summary>
+        public DataTypeContainer Container { get; }
+
+        /// <summary>
+        /// Calling protocol, for events, telemetry, and request history.
+        /// </summary>
+        public CommandSourceEnum Source { get; set; } = CommandSourceEnum.Resp;
+
+        /// <summary>
+        /// Reply shape for <see cref="DataTypeCommand.ExecuteAsync"/> and the family reply mappers. The JSON
+        /// command endpoints use <see cref="ReplyProtocolEnum.Resp3"/>.
+        /// </summary>
+        public ReplyProtocolEnum ReplyProtocol { get; set; } = ReplyProtocolEnum.Resp2;
+
+        /// <summary>
+        /// The command's notion of now (UTC), or null for the engine's clock (Memory: the node's UTC clock;
+        /// Durable: PostgreSQL's <c>now()</c>). When set, both engines must use it for every expiry decision and
+        /// time-based reply (TTL, stream ids for <c>*</c>, idle times), so tests and transactions are
+        /// deterministic. The transaction hook sets one value for every command of a transaction, as Redis freezes
+        /// its command time during <c>EXEC</c>.
+        /// </summary>
+        public DateTime? NowUtc
+        {
+            get
+            {
+                return _NowUtc;
+            }
+            set
+            {
+                if (value.HasValue && value.Value.Kind != DateTimeKind.Utc) throw new ArgumentException("NowUtc must be a UTC time.", nameof(NowUtc));
+                _NowUtc = value;
+            }
+        }
+
+        /// <summary>
+        /// Do not update the access clock or LFU counter of keys read (Redis <c>CLIENT NO-TOUCH</c>; also set for
+        /// reads by the dashboard and other introspection).
+        /// </summary>
+        public bool NoTouch { get; set; } = false;
+
+        /// <summary>
+        /// Resolves RESP database indexes for <c>COPY ... DB</c> and <c>MOVE</c>, or null when the caller has no
+        /// database mapping. With no resolver, <c>COPY ... DB</c> and <c>MOVE</c> fail with
+        /// <see cref="RedisErrors.DatabaseIndexOutOfRange"/>, as for an unmapped index.
+        /// </summary>
+        public IDataTypeContainerResolver? ContainerResolver { get; set; } = null;
+
+        #endregion
+
+        #region Private-Members
+
+        private DateTime? _NowUtc = null;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        public DataTypeContext(DataTypeContainer container)
+        {
+            Container = container ?? throw new ArgumentNullException(nameof(container));
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// A copy of this context with every setting, for a transaction entry or a second container.
+        /// </summary>
+        /// <param name="container">Container for the copy, or null to keep this one.</param>
+        /// <returns>Copy.</returns>
+        public DataTypeContext Clone(DataTypeContainer? container = null)
+        {
+            DataTypeContext copy = new DataTypeContext(container ?? Container);
+            copy.Source = Source;
+            copy.ReplyProtocol = ReplyProtocol;
+            copy._NowUtc = _NowUtc;
+            copy.NoTouch = NoTouch;
+            copy.ContainerResolver = ContainerResolver;
+            return copy;
+        }
+
+        /// <summary>
+        /// <see cref="NowUtc"/> as Unix milliseconds, or the fallback when it is not set.
+        /// </summary>
+        /// <param name="fallbackUnixMs">The engine's own clock.</param>
+        /// <returns>Unix milliseconds.</returns>
+        public long NowUnixMs(long fallbackUnixMs)
+        {
+            if (!_NowUtc.HasValue) return fallbackUnixMs;
+            return new DateTimeOffset(_NowUtc.Value).ToUnixTimeMilliseconds();
+        }
+
+        #endregion
+    }
+}

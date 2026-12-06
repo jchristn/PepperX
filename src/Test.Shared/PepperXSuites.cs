@@ -27,6 +27,8 @@ namespace Test.Shared
                     ModeSettingsSuite.Build(),
                     DataTypeAlgorithmSuite.Build(),
                     ValueEnvelopeSuite.Build(),
+                    DataTypeParserSuite.Build(),
+                    DataTypeEngineContractSuite.Build(),
                     ExtentFormatSuite.Build(),
                     DiskStorageDriverSuite.Build(),
                     ContainerCacheSettingsValidationSuite.Build(),
