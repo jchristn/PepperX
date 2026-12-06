@@ -1434,7 +1434,7 @@ prose document. **The data-type documentation has to be clear enough that a read
 used PepperX knows, for any type and any protocol, exactly what a read returns and exactly what a
 write does.**
 
-- [ ] **M22-01** **`DATA_TYPES.md`** (new): each type, how it is stored in each mode, the JSON
+- [x] **M22-01** **`DATA_TYPES.md`** (new): each type, how it is stored in each mode, the JSON
   envelope with a full example per type, the encoding, ordering, paging, and truncation rules, how
   to write each type from REST, S3, WebSockets, and MCP (with curl, AWS CLI, and SDK examples), what
   happens when the type changes, the command interface with the full reply-mapping table, the
@@ -1443,11 +1443,11 @@ write does.**
   modes, and a "which protocol for which job" section. Covers every Redis 8 type with the same
   depth: JSON paths and formatting, sketch envelopes and dump portability with Redis, time-series
   envelopes and rules, vector quantization on round-trip.
-- [ ] **M22-01A** **`SEARCH.md`** (new): the Query Engine in PepperX: creating indexes on hashes and JSON,
+- [x] **M22-01A** **`SEARCH.md`** (new): the Query Engine in PepperX: creating indexes on hashes and JSON,
   field types, how and when the index is updated (atomically with the write, on every protocol, in
   both modes), query syntax by dialect, scoring, aggregation, cursors, vector search, consistency
   across Durable nodes, limits, and differences from Redis (if any remain at release).
-- [ ] **M22-02** **`MEMORY_MODE.md`** (new): what Memory mode is, choosing between the modes and
+- [x] **M22-02** **`MEMORY_MODE.md`** (new): what Memory mode is, choosing between the modes and
   Redis, configuration, the accounting formula, eviction policies with guidance, expiry and the node
   clock, single-node constraints, what restart does, operating and sizing it, and moving a workload
   from Redis.
@@ -1456,12 +1456,12 @@ write does.**
   and what is not supported (Lua, loading third-party modules, cluster protocol, Memory-mode
   persistence); the Redis 8 types and search listed under Capabilities; Capabilities
   and Deployment shapes updated; test count updated.
-- [ ] **M22-04** **RESP_API.md**: rewritten around [§6](#6-resp-command-coverage): one section per
+- [x] **M22-04** **RESP_API.md**: rewritten around [§6](#6-resp-command-coverage): one section per
   family, mode notes, semantics notes (atomicity per mode, Durable complexity differences, blocking
   fairness per node, pub/sub size cap in Durable mode, `OBJECT`/`MEMORY` per mode), the parity
   claim and how it is tested; the old "INCR is compare-and-swap" and "Only strings" sections
   removed.
-- [ ] **M22-05** **REST_API.md**, **S3_API.md**, **WEBSOCKETS_API.md**, **MCP_API.md**: typed reads and
+- [x] **M22-05** **REST_API.md**, **S3_API.md**, **WEBSOCKETS_API.md**, **MCP_API.md**: typed reads and
   writes, the command and transaction interfaces, new headers, errors, events, operations, tools,
   and admin endpoints, each linking to `DATA_TYPES.md` rather than restating it.
 - [x] **M22-06** **TELEMETRY.md** (new instruments, dashboards, troubleshooting), **CACHING.md** (strings
