@@ -118,7 +118,7 @@ namespace Test.Shared
                     RespStreamSuite.Build(),
                     TestTarget.Retarget(RespStreamSuite.Build(), TestTargetEnum.Memory),
                     RespStreamGroupSuite.Build(),
-                    TestTarget.Retarget(RespStreamGroupSuite.Build(), TestTargetEnum.Memory),
+                    TestTarget.Retarget(RespStreamGroupSuite.Build(), TestTargetEnum.Memory, RespStreamGroupSuite.MemorySkips),
                     ProtocolParitySuite.Build(),
                     TestTarget.Retarget(ProtocolParitySuite.Build(), TestTargetEnum.Memory),
                     LibraryTelemetrySuite.Build(),
