@@ -42,6 +42,21 @@ namespace PepperX.Core.DataTypes.Json
         }
 
         /// <summary>
+        /// The canonical text of a document (the Durable <c>json_documents.document</c> encoding and the basis of the
+        /// accounting estimate): compact JSON in which every double, including elements of typed float arrays,
+        /// prints at full double precision so the stored values survive a reload.
+        /// </summary>
+        /// <param name="value">Value.</param>
+        /// <returns>JSON text.</returns>
+        public static string SerializeCanonical(JsonValue value)
+        {
+            if (value == null) throw new ArgumentNullException(nameof(value));
+            Writer w = new Writer(null, null, null, true);
+            w.Write(value, JsonArrayTagEnum.Heterogeneous);
+            return w.ToString();
+        }
+
+        /// <summary>
         /// A list of values written as a plain JSON array (elements print as standalone values, so an element taken
         /// from a typed array prints at full double precision), with formatting options.
         /// </summary>
@@ -166,14 +181,16 @@ namespace PepperX.Core.DataTypes.Json
             private readonly string? _Indent;
             private readonly string? _Newline;
             private readonly string? _Space;
+            private readonly bool _Canonical;
             private int _CurrentIndent = 0;
             private bool _HasValue = false;
 
-            public Writer(string? indent, string? newline, string? space)
+            public Writer(string? indent, string? newline, string? space, bool canonical = false)
             {
                 _Indent = indent;
                 _Newline = newline;
                 _Space = space;
+                _Canonical = canonical;
             }
 
             public void Write(JsonValue v, JsonArrayTagEnum parentTag)
@@ -184,7 +201,7 @@ namespace PepperX.Core.DataTypes.Json
                     case JsonValueKindEnum.Boolean: _Sb.Append(v.Boolean ? "true" : "false"); break;
                     case JsonValueKindEnum.Integer: _Sb.Append(v.Integer.ToString(CultureInfo.InvariantCulture)); break;
                     case JsonValueKindEnum.Unsigned: _Sb.Append(v.Unsigned.ToString(CultureInfo.InvariantCulture)); break;
-                    case JsonValueKindEnum.Double: _Sb.Append(JsonNumbers.FormatTypedElement(v.Double, parentTag)); break;
+                    case JsonValueKindEnum.Double: _Sb.Append(JsonNumbers.FormatTypedElement(v.Double, _Canonical ? JsonArrayTagEnum.Heterogeneous : parentTag)); break;
                     case JsonValueKindEnum.String: AppendQuoted(_Sb, v.String); break;
                     case JsonValueKindEnum.Array: WriteArray(v.Array); break;
                     default: WriteObject(v.Object); break;

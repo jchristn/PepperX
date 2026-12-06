@@ -53,6 +53,11 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// Streams and consumer groups.
         /// </summary>
-        Stream
+        Stream,
+
+        /// <summary>
+        /// JSON documents (RedisJSON).
+        /// </summary>
+        Json
     }
 }
