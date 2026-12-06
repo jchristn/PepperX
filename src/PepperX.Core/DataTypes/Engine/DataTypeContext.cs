@@ -59,11 +59,12 @@ namespace PepperX.Core.DataTypes.Engine
         public bool NoTouch { get; set; } = false;
 
         /// <summary>
-        /// The caller can park the command in the blocking registry (RESP outside <c>MULTI</c>). Commands whose
-        /// blocking form Redis refuses in a deny-blocking context (<c>TS.READ ... BLOCK</c>) reply that error when
-        /// this is false; list, sorted-set, and stream blocking commands simply run their non-blocking try.
+        /// False in a deny-blocking context (a command inside <c>EXEC</c>). Commands whose blocking form Redis refuses
+        /// there (<c>TS.READ ... BLOCK</c>) reply that error when this is false; list, sorted-set, and stream blocking
+        /// commands simply run their non-blocking try. Default true: a caller that cannot park a command (the engine
+        /// directly, REST, WebSockets, MCP) still gets the non-blocking try.
         /// </summary>
-        public bool CanBlock { get; set; } = false;
+        public bool CanBlock { get; set; } = true;
 
         /// <summary>
         /// The block timed out: a command with a timeout reply of its own (<c>TS.READ</c>) replies with what is

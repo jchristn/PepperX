@@ -158,7 +158,7 @@ a GET {p}k
             cases.Add(WatchCase("T-TXN-15", "An MCP change to a watched key aborts EXEC", async (p, server, ct) =>
             {
                 string reply = await McpProtocolSuite.CallToolAsync("pepperx_command", "{\"container\":\"" + Container + "\",\"key\":\"" + p + "k\",\"command\":\"SET\",\"arguments\":[\"mcp\"]}", ct).ConfigureAwait(false);
-                Check.False(reply.Contains("\"isError\":true", StringComparison.Ordinal), "MCP SET: " + reply);
+                Check.True(reply.Contains("\"result\"", StringComparison.Ordinal) && !reply.Contains("\"isError\":true", StringComparison.Ordinal), "MCP SET: " + reply);
             }));
             Parity(cases, "T-TXN-16", "Expiry of a watched key aborts EXEC", @"
 a SET {p}k v PX 100

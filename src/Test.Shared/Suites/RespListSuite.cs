@@ -760,7 +760,7 @@ XLEN {p}x
                         new string[] { "lpop", "LPOP", "l" },
                         new string[] { "rpop", "RPOP", "l" },
                         new string[] { "lpop", "LMOVE", "l", "m", "LEFT", "RIGHT" },
-                        new string[] { "rpush", "RPOPLPUSH", "l", "m" },
+                        new string[] { "rpop", "RPOPLPUSH", "l", "m" },
                         new string[] { "lpop", "LMOVE", "l", "m", "LEFT", "LEFT" }
                     };
                     foreach (string[] step in steps)

@@ -508,6 +508,25 @@ namespace Test.Shared.Suites
         {
             HttpClient http = await HttpAsync(ct).ConfigureAwait(false);
             string payload = "{\"jsonrpc\":\"2.0\",\"id\":" + Random.Shared.Next(2, 100000) + ",\"method\":\"" + method + "\",\"params\":" + paramsJson + "}";
+            string body;
+            using (HttpRequestMessage request = NewRequest(payload))
+            using (HttpResponseMessage response = await http.SendAsync(request, ct).ConfigureAwait(false))
+            {
+                body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            }
+            if (!body.Contains("Session not found", StringComparison.Ordinal)) return body;
+
+            // The cached session expired (an idle session is dropped while long suites run): start a new one.
+            await _McpGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                CachedSessionId = null;
+                await InitializeAsync(ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                _McpGate.Release();
+            }
             using (HttpRequestMessage request = NewRequest(payload))
             using (HttpResponseMessage response = await http.SendAsync(request, ct).ConfigureAwait(false))
             {
