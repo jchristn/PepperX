@@ -882,13 +882,13 @@ metadata contract suites green on both drivers with identical case lists.
 
 ## Phase M4: Memory accounting and eviction
 
-- [ ] **M4-01** `MemoryAccountant` with the formula in [§3.3](#33-memory-mode), and `MemoryStatistics`.
-- [ ] **M4-02** Admission under the key stripe: reserve, evict if needed, retry once, else
+- [x] **M4-01** `MemoryAccountant` with the formula in [§3.3](#33-memory-mode), and `MemoryStatistics`.
+- [x] **M4-02** Admission under the key stripe: reserve, evict if needed, retry once, else
   `InsufficientStorageException`. Shrinking writes never fail.
-- [ ] **M4-03** `MemoryEvictor` and `EvictionPool` with all eight policies, Redis-style LRU clock and
+- [x] **M4-03** `MemoryEvictor` and `EvictionPool` with all eight policies, Redis-style LRU clock and
   logarithmic LFU counter with decay (`lfu-log-factor` 10, `lfu-decay-time` 1). Eviction publishes
   `Deleted` with reason `Evicted` and the `evicted` notification.
-- [ ] **M4-04** Live limit and policy changes; background eviction after lowering the limit.
+- [x] **M4-04** Live limit and policy changes; background eviction after lowering the limit.
 
 **Tests:** T-ACC-01 to T-ACC-30, T-EVI-01 to T-EVI-45. **Gate:** exact accounting for every type;
 each policy picks the right victims.

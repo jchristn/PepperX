@@ -93,6 +93,28 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Eviction, expiry, OOM, and keyspace counters.
+        /// </summary>
+        public MemoryStatistics Statistics
+        {
+            get
+            {
+                return _Statistics;
+            }
+        }
+
+        /// <summary>
+        /// The evictor that admission uses when a write does not fit.
+        /// </summary>
+        public MemoryEvictor Evictor
+        {
+            get
+            {
+                return _Evictor;
+            }
+        }
+
+        /// <summary>
         /// The memory limit in effect, in bytes.
         /// </summary>
         public long MaxMemoryBytes
@@ -224,6 +246,8 @@ namespace PepperX.Core.Memory
 
         private readonly IMemoryClock _Clock;
         private readonly MemoryAccountant _Accountant = new MemoryAccountant();
+        private readonly MemoryStatistics _Statistics = new MemoryStatistics();
+        private readonly MemoryEvictor _Evictor;
         private readonly MemoryLockTable _Locks;
         private readonly MemorySampleSet _Keys = new MemorySampleSet(false);
         private readonly MemorySampleSet _Expiring = new MemorySampleSet(true);
@@ -261,6 +285,7 @@ namespace PepperX.Core.Memory
             MemoryStorageSettings resolved = settings ?? new MemoryStorageSettings();
             _Clock = clock ?? SystemMemoryClock.Instance;
             _Locks = new MemoryLockTable(resolved.LockStripes);
+            _Evictor = new MemoryEvictor(this);
             ApplySettings(resolved);
         }
 
@@ -270,18 +295,23 @@ namespace PepperX.Core.Memory
 
         /// <summary>
         /// Apply Memory-mode settings. The memory limit, policy, sample sizes, and expiry interval change live;
-        /// the stripe count is fixed at construction.
+        /// the stripe count is fixed at construction. When usage is above a lowered limit and the policy evicts,
+        /// background eviction starts (<see cref="MemoryEvictor.BackgroundTask"/>); under <c>noeviction</c>,
+        /// growth is refused until usage falls below the limit.
         /// </summary>
         /// <param name="settings">Settings.</param>
         public void ApplySettings(MemoryStorageSettings settings)
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
+            EvictionPolicyEnum previous = EvictionPolicy;
             Volatile.Write(ref _MaxMemoryBytes, settings.ResolveMaxMemoryBytes());
             Volatile.Write(ref _MaxObjectBytes, settings.MaxObjectBytes);
             Volatile.Write(ref _EvictionPolicy, (int)settings.GetEvictionPolicy());
             Volatile.Write(ref _EvictionSampleSize, settings.EvictionSampleSize);
             Volatile.Write(ref _ActiveExpiryIntervalMs, settings.ActiveExpiryIntervalMs);
             Volatile.Write(ref _ActiveExpirySampleSize, settings.ActiveExpirySampleSize);
+            if (previous != EvictionPolicy) _Evictor.ResetPool();
+            if (EvictionPolicy != EvictionPolicyEnum.NoEviction && _Accountant.UsedBytes > MaxMemoryBytes) _Evictor.StartBackground();
         }
 
         /// <summary>
@@ -295,7 +325,12 @@ namespace PepperX.Core.Memory
 
 
         /// <summary>
-        /// Reserve bytes for growth against the memory limit. Growth of zero or less always succeeds.
+        /// Reserve bytes for growth against the memory limit (admission). When the growth does not fit and the
+        /// policy evicts, entries are evicted to make room and the reservation is retried once; otherwise the
+        /// write is refused. Growth of zero or less (reads, deletes, shrinking writes) always succeeds. Eviction
+        /// is skipped when it could not make room anyway (the growth plus bytes that are not evictable exceed the
+        /// limit), so an oversized value never empties the store. Called while holding the key's stripe; eviction
+        /// never waits on a stripe, so this cannot deadlock.
         /// </summary>
         /// <param name="growthBytes">Bytes the caller is about to add.</param>
         /// <returns>The bytes reserved (zero when <paramref name="growthBytes"/> is zero or less). The caller
@@ -304,7 +339,28 @@ namespace PepperX.Core.Memory
         public long ReserveBytes(long growthBytes)
         {
             if (growthBytes <= 0) return 0;
-            if (_Accountant.TryReserve(growthBytes, MaxMemoryBytes)) return growthBytes;
+            long limit = MaxMemoryBytes;
+            if (_Accountant.TryReserve(growthBytes, limit)) return growthBytes;
+
+            if (EvictionPolicy != EvictionPolicyEnum.NoEviction && CouldFitAfterEviction(growthBytes, limit))
+            {
+                _Evictor.EvictFor(growthBytes);
+                if (_Accountant.TryReserve(growthBytes, MaxMemoryBytes)) return growthBytes;
+            }
+
+            _Statistics.RecordOomRejection();
+            throw new InsufficientStorageException(_OutOfMemoryMessage);
+        }
+
+        /// <summary>
+        /// Refuse up front a value that could never fit: one whose accounted size alone exceeds the memory limit.
+        /// </summary>
+        /// <param name="accountedBytes">The value's accounted bytes.</param>
+        /// <exception cref="InsufficientStorageException">The value is larger than the limit.</exception>
+        public void EnsureCanEverFit(long accountedBytes)
+        {
+            if (accountedBytes <= MaxMemoryBytes) return;
+            _Statistics.RecordOomRejection();
             throw new InsufficientStorageException(_OutOfMemoryMessage);
         }
 
@@ -706,6 +762,9 @@ namespace PepperX.Core.Memory
             container.AddAccountedBytes(-accounted);
             ReleaseEntryBytes(entry, freePayload);
 
+            if (reason == MemoryRemovalReasonEnum.Expired) _Statistics.RecordExpiredKey();
+            else if (reason == MemoryRemovalReasonEnum.Evicted) _Statistics.RecordEviction(accounted);
+
             if (reason != MemoryRemovalReasonEnum.Deleted)
             {
                 EventHandler<MemoryEntryRemovedEventArgs>? handler = EntryRemoved;
@@ -1027,12 +1086,27 @@ namespace PepperX.Core.Memory
         {
             if (_Disposed) return;
             _Disposed = true;
+            _Evictor.Stop();
+            try
+            {
+                _Evictor.BackgroundTask.Wait(1000);
+            }
+            catch (Exception)
+            {
+                // A stopped background pass ends quietly; nothing to report at disposal.
+            }
             _Locks.Dispose();
         }
 
         #endregion
 
         #region Private-Methods
+
+        private bool CouldFitAfterEviction(long growthBytes, long limit)
+        {
+            long pinned = _Accountant.UsedBytes - _Accountant.EntryBytes;
+            return pinned + growthBytes <= limit;
+        }
 
         private void ReleaseEntryBytes(MemoryEntry entry, bool freePayload)
         {

@@ -557,6 +557,7 @@ namespace PepperX.Core.Storage.Memory
             {
                 long remaining = payload.Length - payload.Position;
                 if (remaining > max) throw new ObjectTooLargeException("Payload exceeds the maximum object size of " + max + " bytes.");
+                _Store.EnsureCanEverFit(MemoryAccountant.StringValueBytes(remaining));
             }
 
             MemoryPayloadBuilder builder = new MemoryPayloadBuilder();

@@ -32,6 +32,8 @@ namespace Test.Shared
                     DiskStorageDriverSuite.Build(TestTargetEnum.Memory),
                     MemoryStorageDriverSuite.Build(),
                     MemoryMetadataDriverSuite.Build(),
+                    MemoryAccountingSuite.Build(),
+                    MemoryEvictionSuite.Build(),
                     ContainerCacheSettingsValidationSuite.Build(),
                     DatabaseMigrationSuite.Build(),
                     DatabaseContainerSuite.Build(),
