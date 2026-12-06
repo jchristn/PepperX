@@ -230,12 +230,13 @@ lists the top-level commands PepperX answers; subcommands are in parentheses. `C
 - **`CONFIG SET`** changes the running node only. It is not written to the settings file and, in
   Durable mode, does not reach other nodes. To change a setting durably, use
   `PUT /v1.0/admin/settings` ([`REST_API.md`](REST_API.md)). Parameters that change behavior:
-  `notify-keyspace-events`, `stream-node-max-entries` (0 to 1,000,000), `proto-max-bulk-len`, and in
+  `notify-keyspace-events`, `stream-node-max-entries` (0 to 1,000,000), `stream-node-max-bytes`
+  (a memory value, 0 to 9223372036854775807, as in Redis), `proto-max-bulk-len`, and in
   Memory mode `maxmemory`, `maxmemory-policy`, `maxmemory-samples`, `lfu-log-factor`, and
   `lfu-decay-time`. In Durable mode `CONFIG SET maxmemory` and `maxmemory-policy` are refused: there
   is no memory limit. `timeout`, `maxclients`, `hz`, and `save` are stored and returned by
   `CONFIG GET` but change nothing. Read-only parameters (`databases`, `port`, `appendonly`, the
-  encoding thresholds, `stream-node-max-bytes`, and others) reply `can't set immutable config`.
+  encoding thresholds, and others) reply `can't set immutable config`.
 - **`MEMORY USAGE`** is the only `MEMORY` subcommand. In Memory mode it is the accounted size of the
   key; in Durable mode it is an estimate.
 - **`FLUSHDB [ASYNC|SYNC]`** deletes every key in the current container. **`FLUSHALL [ASYNC|SYNC]`**
@@ -408,10 +409,10 @@ the same distance may come back in a different order when `COUNT` cuts the resul
 
 - `XREAD` and `XREADGROUP` with `BLOCK` are [blocking commands](#blocking-commands).
 - Approximate trimming (`MAXLEN ~`, `MINID ~`) removes whole nodes, laid out as Redis does: a node
-  closes at `stream-node-max-entries` entries (default 100; 0 means no entry limit) or 4096 bytes.
-  `stream-node-max-entries` is read live, but changing it also re-lays existing streams for trimming
-  and `XINFO`, where Redis keeps the node boundaries it already built. `stream-node-max-bytes` is
-  fixed at 4096.
+  closes at `stream-node-max-entries` entries (default 100; 0 means no entry limit) or when its
+  listpack would reach `stream-node-max-bytes` (default 4096; 0 means no byte limit). Both are read
+  live, but changing one also re-lays existing streams for trimming, `XINFO`, and `DUMP`, where Redis
+  keeps the node boundaries it already built.
 - `XINFO STREAM` `radix-tree-nodes` is an estimate. In Durable mode `radix-tree-keys` is exact for
   the first `StreamInfoNodeSampleEntries` entries (10,000) and extrapolated past that.
 
@@ -687,7 +688,7 @@ Both modes:
   `FT.SUG*` is refused; see [`SEARCH.md`](SEARCH.md#differences-from-redis) for the rest.
 - Keyspace notification flags `o`, `c`, and `m` produce no events.
 - `CONFIG SET` is not saved and, in Durable mode, applies to one node. `stream-node-max-entries`
-  accepts 0 to 1,000,000, and changing it re-lays existing streams.
+  accepts 0 to 1,000,000, and changing it or `stream-node-max-bytes` re-lays existing streams.
 - `SADD` and `ZADD` do not use the argument count as an encoding size hint; lists are modelled as one
   quicklist node. Both only affect `OBJECT ENCODING`.
 - `SPOP` and `SRANDMEMBER` with a count are O(set size).

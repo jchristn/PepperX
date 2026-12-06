@@ -76,7 +76,7 @@ namespace PepperX.Core.Memory.Engine
                     created.AddEntry(added);
                     created.LastId = id;
                     created.EntriesAdded = 1;
-                    if (request.Trim != null) MemoryStreamSupport.Trim(created, request.Trim, request.Policy, _Core.StreamNodeMaxEntries);
+                    if (request.Trim != null) MemoryStreamSupport.Trim(created, request.Trim, request.Policy, _Core.StreamNodeMaxEntries, _Core.StreamNodeMaxBytes);
                     MemoryEntry inserted = _Core.Insert(container, request.Key, created, _Core.DefaultExpiry(container));
                     _Core.PublishModified(container, inserted, "xadd");
                     result.Id = id;
@@ -87,7 +87,7 @@ namespace PepperX.Core.Memory.Engine
                 stream.AddEntry(added);
                 stream.LastId = id;
                 stream.EntriesAdded++;
-                long trimmed = request.Trim != null ? MemoryStreamSupport.Trim(stream, request.Trim, request.Policy, _Core.StreamNodeMaxEntries) : 0;
+                long trimmed = request.Trim != null ? MemoryStreamSupport.Trim(stream, request.Trim, request.Policy, _Core.StreamNodeMaxEntries, _Core.StreamNodeMaxBytes) : 0;
                 _Core.Settle(container, entry, reserved, true);
                 _Core.Touched(entry);
                 _Core.PublishModified(container, entry, "xadd");
@@ -113,7 +113,7 @@ namespace PepperX.Core.Memory.Engine
                 MemoryEntry? entry;
                 MemoryStreamValue? stream = _Core.Lookup<MemoryStreamValue>(container, request.Key, out entry);
                 if (stream == null || entry == null || container == null) return result;
-                result.Count = MemoryStreamSupport.Trim(stream, request.Trim, request.Policy, _Core.StreamNodeMaxEntries);
+                result.Count = MemoryStreamSupport.Trim(stream, request.Trim, request.Policy, _Core.StreamNodeMaxEntries, _Core.StreamNodeMaxBytes);
                 if (result.Count > 0)
                 {
                     _Core.Settle(container, entry, 0, true);
@@ -1001,7 +1001,7 @@ namespace PepperX.Core.Memory.Engine
                 if (stream == null) throw new CommandException(RedisErrors.NoSuchKey);
 
                 long length = stream.Entries.Count;
-                long nodes = stream.NodeCount(_Core.StreamNodeMaxEntries);
+                long nodes = stream.NodeCount(_Core.StreamNodeMaxEntries, _Core.StreamNodeMaxBytes);
                 MemoryStreamEntry? first = stream.Entries.First;
                 MemoryStreamEntry? last = stream.Entries.Last;
                 result.Length = length;

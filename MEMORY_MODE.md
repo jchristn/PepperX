@@ -592,10 +592,11 @@ What a Redis user is most likely to meet in Memory mode:
 - **Keys are text.** Keys are decoded as UTF-8. Invalid UTF-8 bytes are replaced with U+FFFD, so such
   a key does not round-trip and two different invalid keys can name the same value. The empty key is
   refused. Values and members are binary-safe.
-- **`stream-node-max-entries`** is read live, as in Redis, but changing it also re-lays existing
-  streams for approximate trimming and `XINFO`, where Redis keeps the node boundaries it already has.
-  `stream-node-max-bytes` is fixed at 4096. `CONFIG SET` accepts 0 to 1,000,000 (Redis accepts any
-  non-negative 64-bit value).
+- **`stream-node-max-entries`** and **`stream-node-max-bytes`** are read live, as in Redis, but
+  changing either also re-lays existing streams for approximate trimming, `XINFO`, and `DUMP`, where
+  Redis keeps the node boundaries it already has. `CONFIG SET stream-node-max-entries` accepts 0 to
+  1,000,000 (Redis accepts any non-negative 64-bit value); `stream-node-max-bytes` accepts what Redis
+  does.
 - **`SPOP` and `SRANDMEMBER` with a count** take time proportional to the set's size.
 - **Keyspace notification flags** `o`, `c`, and `m` are accepted but produce no events.
 - **A large JSON write** may briefly overcommit memory while the document settles to its final size.

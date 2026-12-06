@@ -61,6 +61,18 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
+        /// The live <c>stream-node-max-bytes</c> (0 for no byte limit).
+        /// </summary>
+        internal long StreamNodeMaxBytes
+        {
+            get
+            {
+                PepperX.Core.Settings.RespSettings? resp = Resp;
+                return resp != null ? resp.StreamNodeMaxBytes : PepperX.Core.DataTypes.Rdb.StreamNodeSizer.DefaultMaxBytes;
+            }
+        }
+
+        /// <summary>
         /// Whether publishing an event would deliver it.
         /// </summary>
         internal bool EventsEnabled

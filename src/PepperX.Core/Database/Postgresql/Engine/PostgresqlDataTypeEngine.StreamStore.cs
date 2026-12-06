@@ -371,7 +371,7 @@ namespace PepperX.Core.Database.Postgresql
             if (remaining <= 0 || !byMinId && remaining <= max) return 0;
             long limit = spec.Limit.HasValue ? spec.Limit.Value : StreamNodeSizer.DefaultTrimLimit(nodeMaxEntries);
 
-            StreamNodeSizer sizer = new StreamNodeSizer(nodeMaxEntries);
+            StreamNodeSizer sizer = new StreamNodeSizer(nodeMaxEntries, _Settings.Resp.StreamNodeMaxBytes);
             long removed = 0;
             long inNode = 0;
             StreamId nodeLast = StreamId.Min;

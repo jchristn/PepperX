@@ -100,7 +100,7 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   `Storage.VectorExactScanThreshold` (`PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD`),
   `Storage.PendingExtentTimeoutSeconds`, `Resp.NotifyKeyspaceEvents`, `Resp.MaxTransactionCommands`,
   `Resp.MaxSubscriptionsPerConnection`, `Resp.PubSubOutputBufferBytes`, `Resp.StreamNodeMaxEntries`,
-  and `RequestHistory.MemoryMaxEntries`. `GET /v1.0/admin/settings` gains the `Memory`,
+  `Resp.StreamNodeMaxBytes`, and `RequestHistory.MemoryMaxEntries`. `GET /v1.0/admin/settings` gains the `Memory`,
   `StructuredValues`, and `RespDataTypes` blocks, and `PUT` reports `AppliedLive` and `RestartRequired`.
 - **Mode reporting**: `Mode` (`Durable` or `Memory`) in `GET /v1.0/api/health`, the WebSocket `Health`
   reply, `GET /v1.0/admin/stats`, RESP `INFO server`, and the startup banner. The statistics gain
@@ -197,6 +197,10 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
 - S3 `GetBucketTagging` on a bucket without tags returned an empty `TagSet`; it now fails with
   `404 NoSuchTagSet`, as Amazon S3 does.
 - The S3 error for a copy onto itself without `REPLACE` now carries Amazon S3's message.
+- `stream-node-max-bytes` was fixed at 4096 (`CONFIG SET` refused it). It is now `Resp.StreamNodeMaxBytes`,
+  settable live through `CONFIG SET` (memory units, Redis's range and errors) and
+  `PUT /v1.0/admin/settings` (`RespStreamNodeMaxBytes`), and both engines and `DUMP` lay out stream
+  nodes with it.
 - MCP `initialize` and `server/discover` advertised the prompts, resources, completions, and logging
   capabilities, which PepperX does not serve; they now advertise only tools, and the methods behind the
   others answer `-32601`. `MCP_API.md` no longer says a schema violation is a JSON-RPC error: it is a

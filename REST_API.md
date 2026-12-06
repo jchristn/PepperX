@@ -1290,7 +1290,8 @@ database location, node identity, mode, request-history retention, and the 0.2.0
     "MaxTransactionCommands": 10000,
     "MaxSubscriptionsPerConnection": 10000,
     "PubSubOutputBufferBytes": 33554432,
-    "StreamNodeMaxEntries": 100
+    "StreamNodeMaxEntries": 100,
+    "StreamNodeMaxBytes": 4096
   },
   "RequestHistoryMemoryMaxEntries": 10000,
   "AppliedLive": [],
@@ -1342,6 +1343,7 @@ curl -X PUT http://localhost:8000/v1.0/admin/settings \
 | `RespMaxSubscriptionsPerConnection` | `Resp.MaxSubscriptionsPerConnection` | 1 to 1,000,000 | Restart |
 | `RespPubSubOutputBufferBytes` | `Resp.PubSubOutputBufferBytes` | 1 MiB to 1 GiB | Restart |
 | `RespStreamNodeMaxEntries` | `Resp.StreamNodeMaxEntries` | 0 to 1,000,000 (0: no entry limit per node) | Live |
+| `RespStreamNodeMaxBytes` | `Resp.StreamNodeMaxBytes` | 0 or more (0: no byte limit per node); `stream-node-max-bytes` | Live |
 
 A value out of range is refused with `400` naming the field, for example
 `MemoryEvictionSampleSize: 99 is out of range; use 1 to 64.` An invalid keyspace-event flag gets the
