@@ -197,6 +197,12 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   WebSocket body produced a `500`.
 - The Postman request that writes an object through the JSON envelope sent `Data` instead of
   `DataBase64`.
+- Every latency histogram (seconds) was exported with the SDK's default bucket boundaries, which are
+  meant for milliseconds, so every p50, p95, and p99 in Grafana read a fixed 2.5, 4.75, or 4.95
+  seconds. The histograms now advise second-scale buckets from 0.5 ms to 5 minutes.
+- Grafana: the overview's total request rate and HTTP error rates, and the data-types error rate,
+  showed no data until every summed series existed (for example before the first 5xx or the first
+  WebSocket request); they now count a missing series as zero.
 
 ### Removed
 

@@ -944,7 +944,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(pepperx_memory_keyspace_hits{service_instance_id=~\"$instance\"}[$__rate_interval])) / clamp_min(sum(rate(pepperx_memory_keyspace_hits{service_instance_id=~\"$instance\"}[$__rate_interval])) + sum(rate(pepperx_memory_keyspace_misses{service_instance_id=~\"$instance\"}[$__rate_interval])), 1e-9)",
+          "expr": "sum(rate(pepperx_memory_keyspace_hits{service_instance_id=~\"$instance\"}[$__rate_interval])) / clamp_min(sum(rate(pepperx_memory_keyspace_hits{service_instance_id=~\"$instance\"}[$__rate_interval])) + (sum(rate(pepperx_memory_keyspace_misses{service_instance_id=~\"$instance\"}[$__rate_interval])) or vector(0)), 1e-9)",
           "legendFormat": "hit ratio"
         }
       ],

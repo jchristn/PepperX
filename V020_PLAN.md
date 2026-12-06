@@ -1261,7 +1261,7 @@ Swagger UI renders every new route with examples.
 - [x] **M15-02** Resource attribute `pepperx.mode`.
 - [x] **M15-03** No span per Memory-mode command beyond the RESP command span; spans for eviction
   passes, active expiry passes, snapshot passes, and Durable data-type transactions.
-- [ ] **M15-04** Grafana: `pepperx-memory.json` (Memory) and `pepperx-data-types.json` (both modes:
+- [x] **M15-04** Grafana: `pepperx-memory.json` (Memory) and `pepperx-data-types.json` (both modes:
   operations by type, latency by command, transactions, pub/sub, blocked clients, snapshot lag), and
   a mode row on the overview dashboard.
 - [x] **M15-05** Rate-limited log lines for eviction pressure, OOM refusals, snapshot lag, and

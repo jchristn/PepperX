@@ -347,7 +347,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(pepperx_http_server_requests{service_instance_id=~\"$instance\"}[$__rate_interval])) + sum(rate(pepperx_s3_operations[$__rate_interval])) + sum(rate(pepperx_resp_commands[$__rate_interval])) + sum(rate(pepperx_ws_operations[$__rate_interval])) + sum(rate(pepperx_mcp_tool_calls[$__rate_interval]))",
+          "expr": "(sum(rate(pepperx_http_server_requests{service_instance_id=~\"$instance\"}[$__rate_interval])) or vector(0)) + (sum(rate(pepperx_s3_operations[$__rate_interval])) or vector(0)) + (sum(rate(pepperx_resp_commands[$__rate_interval])) or vector(0)) + (sum(rate(pepperx_ws_operations[$__rate_interval])) or vector(0)) + (sum(rate(pepperx_mcp_tool_calls[$__rate_interval])) or vector(0))",
           "legendFormat": "req/s"
         }
       ],
@@ -405,7 +405,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * sum(rate(pepperx_http_server_requests{http_response_status_code=~\"5..\",service_instance_id=~\"$instance\"}[$__rate_interval])) / clamp_min(sum(rate(pepperx_http_server_requests{service_instance_id=~\"$instance\"}[$__rate_interval])),1)",
+          "expr": "100 * (sum(rate(pepperx_http_server_requests{http_response_status_code=~\"5..\",service_instance_id=~\"$instance\"}[$__rate_interval])) or vector(0)) / clamp_min(sum(rate(pepperx_http_server_requests{service_instance_id=~\"$instance\"}[$__rate_interval])),1)",
           "legendFormat": "5xx %"
         }
       ],
@@ -993,7 +993,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * sum(rate(pepperx_http_server_requests{http_response_status_code=~\"5..\",service_instance_id=~\"$instance\"}[$__rate_interval])) / clamp_min(sum(rate(pepperx_http_server_requests{service_instance_id=~\"$instance\"}[$__rate_interval])),1)",
+          "expr": "100 * (sum(rate(pepperx_http_server_requests{http_response_status_code=~\"5..\",service_instance_id=~\"$instance\"}[$__rate_interval])) or vector(0)) / clamp_min(sum(rate(pepperx_http_server_requests{service_instance_id=~\"$instance\"}[$__rate_interval])),1)",
           "legendFormat": "5xx %"
         },
         {
@@ -1002,7 +1002,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * sum(rate(pepperx_http_server_requests{http_response_status_code=~\"4..\",service_instance_id=~\"$instance\"}[$__rate_interval])) / clamp_min(sum(rate(pepperx_http_server_requests{service_instance_id=~\"$instance\"}[$__rate_interval])),1)",
+          "expr": "100 * (sum(rate(pepperx_http_server_requests{http_response_status_code=~\"4..\",service_instance_id=~\"$instance\"}[$__rate_interval])) or vector(0)) / clamp_min(sum(rate(pepperx_http_server_requests{service_instance_id=~\"$instance\"}[$__rate_interval])),1)",
           "legendFormat": "4xx %"
         }
       ],
