@@ -1000,7 +1000,7 @@ same engine contract suite (T-ENG) as the Memory engine; two-node atomicity case
   duration, bytes, retained extents and bytes), and the stats endpoint's backup section.
 - [x] **M8A-08** Memory mode refuses backups with `NotSupportedInMode`; the surfaces report
   `Applicable: false`.
-- [ ] **M8A-09** Whole product, each in its phase: REST routes and OpenAPI (M13: `POST/GET
+- [x] **M8A-09** Whole product, each in its phase: REST routes and OpenAPI (M13: `POST/GET
   /v1.0/backups`, `GET/DELETE /v1.0/backups/{id}`, `POST /v1.0/backups/{id}/restore`), WebSocket and
   MCP operations (M14), Grafana panels (M15), a Backups page in the dashboard (M16), SDK methods in
   C#, Python, and JavaScript (M17), a Postman folder (M18), docs in `PEPPERX.md`, `REST_API.md`,
@@ -1749,7 +1749,7 @@ column is a PostgreSQL type error, so the Durable regression finds every one.
   (`RehydrationService`) reads the header key through the codec.
 - **Backups.** `BackupObjectRecord` gains `KeyBase64` (export JSON), restore and `rehydrate
   --from-backup` read it; warnings that quote keys use a display form.
-- **Key length (coordinator default; the owner may override).** `bytea` has no length, but the unique B-tree tuple
+- **Key length (owner: confirmed).** `bytea` has no length, but the unique B-tree tuple
   limit is about 2704 bytes including `container_id`. Proposal: clamp `Storage.MaxKeyBytes` to
   1..2048 (default 1024, unchanged), measure it in codec bytes, and enforce it in Durable mode on every
   path that creates or renames a key (both engines' write paths, not only `StageAsync`), with
@@ -1900,7 +1900,7 @@ Recommendation: merge M21 into `feature/v0.2.0` before M24 starts; if that is no
    order is what PostgreSQL `bytea` and Redis's radix-tree indexes give; the parity scripts confirm it
    against the reference for `TS.MRANGE`/`TS.QUERYINDEX`, and use `@unordered` wherever Redis's order is
    not defined.
-5. **Key length** cap in Durable (coordinator default, M24.3; the owner may override).
+5. **Key length** cap in Durable (owner: confirmed, M24.3).
 6. **Npgsql `bytea[]` binding** must be explicit; a wrong inference fails loudly in the Durable suites.
 7. **`Key` null in JSON** for non-text keys is a contract choice third-party consumers must learn; it is
    documented with examples and every PepperX client handles it.
@@ -1973,7 +1973,7 @@ verify against a server built from B. About 9 agent-days in total, about 4 elaps
   `Queries/`, `Implementations/`, `Engine/`, and `Converters`; prefix ranges and byte-form `LIKE`
   escaping; the `SCAN`/`RANDOMKEY` hash expression; `ORDER BY` byte order. Durable NUL and binary keys
   work; Durable T-BIN cases un-skipped.
-- [ ] **M24-05** Key length (coordinator default; the owner may override): `Storage.MaxKeyBytes` clamped 1..2048,
+- [ ] **M24-05** Key length (owner: confirmed): `Storage.MaxKeyBytes` clamped 1..2048,
   counted in codec bytes, enforced on every Durable key-creating and renaming path with the M24.3
   error; `StageAsync` no longer maps it to `StringTooLong`; settings docs and OpenAPI updated.
 - [ ] **M24-06** Persisted text formats: PXE1 header `KeyBase64` (writer and reader, rehydration),
@@ -3310,3 +3310,13 @@ deviation from this plan (new decisions go into §2 as well).
   snapshot and backup panels on Memory. Found: `MCP_API.md` gave `/mcp/rpc`, which returns 404 (fixed
   after this merge). Merge: no conflicts; `npm run lint` clean, vitest 147 of 147. Merged regression on
   net10.0: 5436 cases, 5406 passed, 0 failed, 30 skipped.
+- **2026-12-06: Owner confirmations for M24, M8A-09 ticked, MCP endpoint docs.** Owner confirmed the
+  three M24 defaults: the Durable key length cap (`Storage.MaxKeyBytes` clamped 1..2048, default 1024 as
+  today; Memory has no key limit), REST `?key=` percent-decoded to octets so `%FF` addresses byte 0xFF,
+  and `Key` null with `KeyBase64` for keys that are not valid UTF-8 in every JSON body. M8A-09 ticked: REST
+  and OpenAPI, WebSocket and MCP operations, Grafana panels, the dashboard Backups page, SDK methods in all
+  three SDKs, and the Postman folder were audited on the M17/M18 branch, and the docs (`REST_API.md`,
+  `BACKUPS.md`, `DATA_TYPES.md`, `WEBSOCKETS_API.md`, `MCP_API.md`, D37 in `PEPPERX.md`) arrived with
+  the M22 merge. `MCP_API.md` and `docker/README.md` gave `/mcp/rpc`, which returns 404: the Streamable
+  HTTP endpoint is `/mcp` (also `/rpc`, events at `/events`), and every request after `initialize` must
+  send the `MCP-Session-Id` it returned; the examples now do, checked against a live node.

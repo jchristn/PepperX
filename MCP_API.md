@@ -10,7 +10,7 @@ Two transports, both serving the same 28 tools:
 
 | Transport | Default | Endpoint |
 |---|---|---|
-| Streamable HTTP | port **8003** | `http://localhost:8003/mcp/rpc` (events at `/mcp/events`) |
+| Streamable HTTP | port **8003** | `http://localhost:8003/mcp` (a session per `initialize`; also served at `/rpc`, events at `/events`) |
 | TCP JSON-RPC | port **8004** | JSON-RPC framed with a `Content-Length: N\r\n\r\n` header, as in LSP |
 
 ---
@@ -52,7 +52,7 @@ The shipped Docker configuration already does this. On Windows, binding all inte
 ### Claude Code / Claude Desktop
 
 ```bash
-claude mcp add --transport http pepperx http://localhost:8003/mcp/rpc
+claude mcp add --transport http pepperx http://localhost:8003/mcp
 ```
 
 Or in an MCP client configuration file:
@@ -62,7 +62,7 @@ Or in an MCP client configuration file:
   "mcpServers": {
     "pepperx": {
       "type": "http",
-      "url": "http://localhost:8003/mcp/rpc"
+      "url": "http://localhost:8003/mcp"
     }
   }
 }
@@ -70,10 +70,11 @@ Or in an MCP client configuration file:
 
 ### By hand
 
-MCP is JSON-RPC 2.0. Initialize, then call tools:
+MCP is JSON-RPC 2.0. Initialize first: the reply carries an `MCP-Session-Id` header, and every later
+request must send it back (a request without it gets `400` "Missing MCP-Session-Id header").
 
 ```bash
-curl -s http://localhost:8003/mcp/rpc \
+curl -s -D headers.txt http://localhost:8003/mcp \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
   -d '{
@@ -89,15 +90,19 @@ curl -s http://localhost:8003/mcp/rpc \
 The `Accept` header must include both `application/json` and `text/event-stream`; Streamable HTTP may
 answer either way and a request that accepts only one is rejected.
 
-List and call:
+List and call, with the session id from the `initialize` reply:
 
 ```bash
-curl -s http://localhost:8003/mcp/rpc \
+SESSION=$(grep -i '^mcp-session-id:' headers.txt | cut -d' ' -f2 | tr -d '\r')
+
+curl -s http://localhost:8003/mcp \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -H "MCP-Session-Id: $SESSION" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 
-curl -s http://localhost:8003/mcp/rpc \
+curl -s http://localhost:8003/mcp \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -H "MCP-Session-Id: $SESSION" \
   -d '{
     "jsonrpc": "2.0", "id": 3, "method": "tools/call",
     "params": {

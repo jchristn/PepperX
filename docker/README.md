@@ -432,9 +432,9 @@ curl -fsS -o /dev/null http://localhost:8001/ && echo "S3 ok"
 redis-cli -p 6379 PING
 
 # MCP: expects a JSON-RPC result, not a connection refusal
-curl -fsS http://localhost:8003/mcp/rpc \
+curl -fsS http://localhost:8003/mcp \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | head -c 80
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' | head -c 80
 
 # WebSockets: expects 101 Switching Protocols.
 # --max-time is required: after a successful upgrade curl holds the connection open forever,
