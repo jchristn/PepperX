@@ -3,7 +3,9 @@ namespace Test.Performance
     using System;
     using System.Collections.Generic;
     using System.IO;
+    using System.Linq;
     using System.Net.Sockets;
+    using System.Runtime;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Serialization;
@@ -12,8 +14,10 @@ namespace Test.Performance
     using SyslogLogging;
 
     /// <summary>
-    /// PepperX performance and throughput harness. Runs a mix of workloads against a running node (or an
-    /// in-process node it starts itself) and prints formatted throughput and latency results.
+    /// PepperX performance harness (V020_PLAN.md M21). Runs the M21-02 workloads against a PepperX node (in-process
+    /// Memory or Durable, or an external node) and, with <c>--compare-redis</c>, the reference Redis in the same
+    /// window, then prints a PepperX versus Redis table judged against Appendix B. <c>--soak-minutes</c> runs the
+    /// M21-05 soak instead, and <c>--mode objects</c> runs the v0.1 REST and S3 object gauntlet.
     /// </summary>
     public static class Program
     {
@@ -23,10 +27,206 @@ namespace Test.Performance
         /// Main entry point.
         /// </summary>
         /// <param name="args">Command-line arguments.</param>
-        /// <returns>Exit code: 0 when the error rate is within tolerance, otherwise 1.</returns>
+        /// <returns>Exit code: 0 when every workload ran within the error tolerance, otherwise 1.</returns>
         public static async Task<int> Main(string[] args)
         {
+            if (args.Contains("--help") || args.Contains("-h"))
+            {
+                Usage();
+                return 0;
+            }
+
             PerfOptions options = PerfOptions.Parse(args);
+            if (options.Mode == "objects") return await ObjectsAsync(options).ConfigureAwait(false);
+            if (options.SoakMinutes > 0)
+            {
+                if (!args.Contains("--memory-limit-mb", StringComparer.OrdinalIgnoreCase)) options.MemoryLimitBytes = 512L * 1024 * 1024;
+                return await new SoakRunner(options).RunAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            return await CompareAsync(options).ConfigureAwait(false);
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static async Task<int> CompareAsync(PerfOptions options)
+        {
+            InProcessNode? node = null;
+            List<BenchTarget> targets = new List<BenchTarget>();
+            CancellationToken token = CancellationToken.None;
+
+            try
+            {
+                if (options.Mode == "memory" || options.Mode == "durable")
+                {
+                    BenchTarget px = new BenchTarget { Name = "PepperX", Mode = options.Mode, IsPepperX = true };
+                    if (!String.IsNullOrEmpty(options.Resp))
+                    {
+                        BenchTarget.ParseEndpoint(options.Resp!, out string host, out int port);
+                        px.Host = host;
+                        px.Port = port;
+                        px.RestBaseUrl = options.Rest;
+                    }
+                    else
+                    {
+                        node = await InProcessNode.StartAsync(options.Mode, options.MemoryLimitBytes, "noeviction", token).ConfigureAwait(false);
+                        px.Port = node.RespPort;
+                        px.RestBaseUrl = node.RestBaseUrl;
+                        px.InProcess = true;
+                        px.MayFlush = true;
+                    }
+                    targets.Add(px);
+                }
+
+                string? redis = options.Mode == "redis" ? (options.CompareRedis ?? options.Resp) : options.CompareRedis;
+                if (redis != null)
+                {
+                    BenchTarget.ParseEndpoint(redis, out string host, out int port);
+                    targets.Add(new BenchTarget { Name = "Redis", Host = host, Port = port, IsPepperX = false, Mode = "redis", MayFlush = options.FlushReference });
+                }
+                else if (options.Mode == "redis")
+                {
+                    Console.WriteLine("--mode redis needs --compare-redis host:port (or --resp host:port).");
+                    return 2;
+                }
+
+                Console.WriteLine();
+                Console.WriteLine("PepperX performance harness (M21): mode " + options.Mode + ", " + options.Concurrency + " connections, "
+                    + options.WarmupSeconds + " s warmup, " + options.DurationSeconds + " s measured, " + options.Runs + " run(s), scale " + options.Scale
+                    + ", server GC " + GCSettings.IsServerGC + ", .NET " + Environment.Version);
+                foreach (BenchTarget t in targets) Console.WriteLine("  target " + t.Name + " at " + t.Host + ":" + t.Port + (t.InProcess ? " (in-process)" : String.Empty));
+                Console.WriteLine();
+
+                bool hasPepperX = targets.Any(t => t.IsPepperX);
+                bool hasRest = targets.Any(t => t.IsPepperX && t.RestBaseUrl != null);
+                HashSet<string> selected = new HashSet<string>(options.Workloads, StringComparer.OrdinalIgnoreCase);
+                List<Workload> workloads = new List<Workload>();
+                foreach (Workload w in WorkloadCatalog.All())
+                {
+                    if (selected.Count > 0 && !selected.Contains(w.Name)) continue;
+                    if (w.MemoryOnly && options.Mode == "durable") continue;
+                    if (!w.RedisComparable && (!hasPepperX || (w.UsesRest && !hasRest))) continue;
+                    workloads.Add(w);
+                }
+
+                WorkloadRunner runner = new WorkloadRunner(options);
+                List<ComparisonRow> rows = new List<ComparisonRow>();
+                long totalOps = 0;
+                long totalErrors = 0;
+
+                foreach (Workload w in workloads)
+                {
+                    Console.WriteLine(w.Name + ": " + w.Description);
+                    ComparisonRow row = new ComparisonRow { Workload = w.Name, Unit = w.Unit, Mode = options.Mode == "redis" ? "memory" : options.Mode };
+                    for (int run = 1; run <= options.Runs; run++)
+                    {
+                        foreach (BenchTarget t in targets)
+                        {
+                            if (!t.IsPepperX && !w.RedisComparable) continue;
+                            TargetRunResult r;
+                            try
+                            {
+                                r = await runner.RunAsync(w, t, run, token).ConfigureAwait(false);
+                            }
+                            catch (Exception ex)
+                            {
+                                r = new TargetRunResult { Workload = w.Name, Target = t.Name, Mode = t.Mode, Run = run, Errors = 1, LastError = ex.GetType().Name + ": " + ex.Message, VerifyFailure = "run failed: " + ex.Message };
+                            }
+                            row.Runs.Add(r);
+                            ComparisonReporter.RunLine(r);
+                            totalOps += r.Operations;
+                            totalErrors += r.Errors;
+                        }
+                    }
+                    row.PepperX = Median(row.Runs.Where(r => r.Target == "PepperX").ToList());
+                    row.Redis = Median(row.Runs.Where(r => r.Target == "Redis").ToList());
+                    if (options.Mode == "redis")
+                    {
+                        row.PepperX = null;
+                    }
+                    row.Judge();
+                    rows.Add(row);
+                }
+
+                foreach (BenchTarget t in targets) await WorkloadCatalog.DropDatasetsAsync(t, token).ConfigureAwait(false);
+
+                ComparisonReporter.Table(rows);
+
+                if (!String.IsNullOrEmpty(options.ResultsPath))
+                {
+                    PepperXSerializer serializer = new PepperXSerializer();
+                    Dictionary<string, object> archive = new Dictionary<string, object>
+                    {
+                        { "Harness", "Test.Performance (V020_PLAN.md M21)" },
+                        { "TimestampUtc", DateTime.UtcNow.ToString("o") },
+                        { "Mode", options.Mode },
+                        { "Connections", options.Concurrency },
+                        { "WarmupSeconds", options.WarmupSeconds },
+                        { "DurationSeconds", options.DurationSeconds },
+                        { "Runs", options.Runs },
+                        { "Scale", options.Scale },
+                        { "Runtime", ".NET " + Environment.Version + ", server GC " + GCSettings.IsServerGC + ", " + Environment.ProcessorCount + " logical CPUs, " + System.Runtime.InteropServices.RuntimeInformation.OSDescription },
+                        { "Rows", rows }
+                    };
+                    string? dir = Path.GetDirectoryName(Path.GetFullPath(options.ResultsPath!));
+                    if (dir != null) Directory.CreateDirectory(dir);
+                    await File.WriteAllTextAsync(options.ResultsPath!, serializer.SerializeJson(archive, true) ?? "{}").ConfigureAwait(false);
+                    Console.WriteLine("Results written to " + options.ResultsPath);
+                }
+
+                double errorRate = totalOps + totalErrors == 0 ? 0 : (double)totalErrors / (totalOps + totalErrors);
+                if (errorRate > options.MaxErrorRate)
+                {
+                    Console.WriteLine("Error rate " + errorRate.ToString("P2") + " exceeds the tolerance of " + options.MaxErrorRate.ToString("P2") + ".");
+                    return 1;
+                }
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("Harness failed: " + ex);
+                return 1;
+            }
+            finally
+            {
+                if (node != null) await node.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
+        private static TargetRunResult? Median(List<TargetRunResult> runs)
+        {
+            if (runs.Count == 0) return null;
+            List<TargetRunResult> sorted = runs.OrderBy(r => r.OpsPerSecond).ToList();
+            return sorted[(sorted.Count - 1) / 2];
+        }
+
+        private static void Usage()
+        {
+            Console.WriteLine("Test.Performance: PepperX performance harness (V020_PLAN.md M21)");
+            Console.WriteLine();
+            Console.WriteLine("  --mode memory|durable|redis|objects   default memory (in-process node); durable uses PEPPERX_TEST_DB_*");
+            Console.WriteLine("  --compare-redis host:port             also run every RESP workload against this Redis and print ratios");
+            Console.WriteLine("  --resp host:port [--rest url]         an external PepperX node instead of an in-process one");
+            Console.WriteLine("  --workload a,b,c                      workloads to run (default: all that apply to the mode)");
+            Console.WriteLine("  --connections N                       worker connections (default 50; incr-hot-key uses 200)");
+            Console.WriteLine("  --warmup S --duration S               seconds (default 10 and 30, as Appendix B)");
+            Console.WriteLine("  --runs N                              runs per target; the median by throughput is reported");
+            Console.WriteLine("  --scale F                             dataset scale (1 = Appendix B sizes, such as 1,000,000 search documents)");
+            Console.WriteLine("  --results path.json                   archive the results");
+            Console.WriteLine("  --flush-reference                     allow FLUSHALL on the reference Redis (a dedicated instance only)");
+            Console.WriteLine("  --soak-minutes M [--memory-limit-mb N] [--soak-sample-seconds S]   run the M21-05 soak for the mode");
+            Console.WriteLine();
+            Console.WriteLine("Workloads: " + String.Join(", ", WorkloadCatalog.All().Select(w => w.Name)));
+        }
+
+        private static async Task<int> ObjectsAsync(PerfOptions options)
+        {
+            // The v0.1 object gauntlet (REST and S3 against a Durable node), kept unchanged.
+            if (!options.Workloads.Any()) options.Workloads = new List<string>();
+            options.DurationSeconds = Math.Min(options.DurationSeconds, 5);
+            options.WarmupSeconds = Math.Min(options.WarmupSeconds, 1);
+            if (options.Concurrency == 50) options.Concurrency = 16;
             ConsoleReporter reporter = new ConsoleReporter();
 
             PepperXServer? server = null;
@@ -106,13 +306,15 @@ namespace Test.Performance
             {
                 if (server != null) await server.StopAsync().ConfigureAwait(false);
                 logging?.Dispose();
-                TryCleanup(storageRoot);
+                try
+                {
+                    if (Directory.Exists(storageRoot)) Directory.Delete(storageRoot, true);
+                }
+                catch (IOException)
+                {
+                }
             }
         }
-
-        #endregion
-
-        #region Private-Methods
 
         private static PepperXSettings BuildSettings(string storageRoot, int restPort, int s3Port, int respPort)
         {
@@ -145,17 +347,6 @@ namespace Test.Performance
             int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
             listener.Stop();
             return port;
-        }
-
-        private static void TryCleanup(string root)
-        {
-            try
-            {
-                if (Directory.Exists(root)) Directory.Delete(root, true);
-            }
-            catch (IOException)
-            {
-            }
         }
 
         #endregion

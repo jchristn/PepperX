@@ -11,10 +11,27 @@ namespace Test.Performance
     {
         #region Public-Members
 
-        /// <summary>Target server base URL. When null, an in-process server is started.</summary>
+        /// <summary>
+        /// Mode: <c>memory</c> (an in-process Memory-mode node), <c>durable</c> (an in-process Durable node on the
+        /// PostgreSQL named by the <c>PEPPERX_TEST_DB_*</c> variables, or an external node given with
+        /// <c>--resp</c> and <c>--rest</c>), <c>redis</c> (the reference Redis only), or <c>objects</c> (the
+        /// v0.1 REST and S3 object gauntlet). Default <c>memory</c>.
+        /// </summary>
+        public string Mode { get; set; } = "memory";
+
+        /// <summary>Reference Redis as host:port. When set, every RESP workload also runs against it.</summary>
+        public string? CompareRedis { get; set; } = null;
+
+        /// <summary>External PepperX RESP endpoint as host:port. When set, no in-process node is started.</summary>
+        public string? Resp { get; set; } = null;
+
+        /// <summary>External PepperX REST base URL, used with <see cref="Resp"/>.</summary>
+        public string? Rest { get; set; } = null;
+
+        /// <summary>Target server base URL for the objects suite. When null, an in-process server is started.</summary>
         public string? Target { get; set; } = null;
 
-        /// <summary>Measured duration per workload in seconds. Clamped to 1 to 3600. Default 5.</summary>
+        /// <summary>Measured duration per workload in seconds. Clamped to 1 to 3600. Default 30.</summary>
         public int DurationSeconds
         {
             get
@@ -27,7 +44,7 @@ namespace Test.Performance
             }
         }
 
-        /// <summary>Warmup duration per workload in seconds. Clamped to 0 to 600. Default 1.</summary>
+        /// <summary>Warmup duration per workload in seconds. Clamped to 0 to 600. Default 10.</summary>
         public int WarmupSeconds
         {
             get
@@ -40,7 +57,7 @@ namespace Test.Performance
             }
         }
 
-        /// <summary>Concurrent workers. Clamped to 1 to 1024. Default 16.</summary>
+        /// <summary>Connections per workload (workloads with their own count, such as incr-hot-key, keep it). Clamped to 1 to 1024. Default 50.</summary>
         public int Concurrency
         {
             get
@@ -53,7 +70,33 @@ namespace Test.Performance
             }
         }
 
-        /// <summary>Object payload size in bytes. Clamped to 1 to 256 MiB. Default 4096.</summary>
+        /// <summary>Runs per workload and target; the median run by throughput is reported. Clamped to 1 to 15. Default 1.</summary>
+        public int Runs
+        {
+            get
+            {
+                return _Runs;
+            }
+            set
+            {
+                _Runs = Math.Clamp(value, 1, 15);
+            }
+        }
+
+        /// <summary>Dataset scale (1.0 is the Appendix B size, such as 1,000,000 search documents). Clamped to 0.001 to 10. Default 1.</summary>
+        public double Scale
+        {
+            get
+            {
+                return _Scale;
+            }
+            set
+            {
+                _Scale = Math.Clamp(value, 0.001, 10.0);
+            }
+        }
+
+        /// <summary>Object payload size in bytes for the objects suite. Clamped to 1 to 256 MiB. Default 4096.</summary>
         public int ObjectSize
         {
             get
@@ -66,7 +109,7 @@ namespace Test.Performance
             }
         }
 
-        /// <summary>Workloads to run; empty runs the full gauntlet.</summary>
+        /// <summary>Workloads to run; empty runs every workload that applies to the mode.</summary>
         public List<string> Workloads
         {
             get
@@ -85,14 +128,39 @@ namespace Test.Performance
         /// <summary>Maximum tolerated error rate before a non-zero exit. Default 0.01 (one percent).</summary>
         public double MaxErrorRate { get; set; } = 0.01;
 
+        /// <summary>Soak duration in minutes; zero runs the workloads instead. Clamped to 0 to 1440.</summary>
+        public int SoakMinutes
+        {
+            get
+            {
+                return _SoakMinutes;
+            }
+            set
+            {
+                _SoakMinutes = Math.Clamp(value, 0, 1440);
+            }
+        }
+
+        /// <summary>Memory limit of the in-process Memory node in bytes. Default 4 GiB (the soak uses its own).</summary>
+        public long MemoryLimitBytes { get; set; } = 4L * 1024 * 1024 * 1024;
+
+        /// <summary>Seconds between soak samples. Default 30.</summary>
+        public int SoakSampleSeconds { get; set; } = 30;
+
+        /// <summary>Allow the harness to run FLUSHALL on the reference Redis between workloads (only for a dedicated instance).</summary>
+        public bool FlushReference { get; set; } = false;
+
         #endregion
 
         #region Private-Members
 
-        private int _DurationSeconds = 5;
-        private int _WarmupSeconds = 1;
-        private int _Concurrency = 16;
+        private int _DurationSeconds = 30;
+        private int _WarmupSeconds = 10;
+        private int _Concurrency = 50;
+        private int _Runs = 1;
+        private double _Scale = 1.0;
         private int _ObjectSize = 4096;
+        private int _SoakMinutes = 0;
         private List<string> _Workloads = new List<string>();
 
         #endregion
@@ -123,13 +191,25 @@ namespace Test.Performance
 
                 switch (arg)
                 {
+                    case "--mode": if (next != null) { options.Mode = next.ToLowerInvariant(); i++; } break;
+                    case "--compare-redis": if (next != null) { options.CompareRedis = next; i++; } break;
+                    case "--resp": if (next != null) { options.Resp = next; i++; } break;
+                    case "--rest": if (next != null) { options.Rest = next.TrimEnd('/'); i++; } break;
                     case "--target": if (next != null) { options.Target = next; i++; } break;
                     case "--duration": if (next != null && Int32.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out int d)) { options.DurationSeconds = d; i++; } break;
                     case "--warmup": if (next != null && Int32.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out int w)) { options.WarmupSeconds = w; i++; } break;
-                    case "--concurrency": if (next != null && Int32.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out int c)) { options.Concurrency = c; i++; } break;
+                    case "--concurrency":
+                    case "--connections": if (next != null && Int32.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out int c)) { options.Concurrency = c; i++; } break;
+                    case "--runs": if (next != null && Int32.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out int r)) { options.Runs = r; i++; } break;
+                    case "--scale": if (next != null && Double.TryParse(next, NumberStyles.Float, CultureInfo.InvariantCulture, out double sc)) { options.Scale = sc; i++; } break;
                     case "--object-size": if (next != null && Int32.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out int s)) { options.ObjectSize = s; i++; } break;
-                    case "--workload": if (next != null) { options.Workloads.AddRange(next.Split(',')); i++; } break;
+                    case "--workload": if (next != null) { options.Workloads.AddRange(next.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)); i++; } break;
                     case "--results": if (next != null) { options.ResultsPath = next; i++; } break;
+                    case "--max-error-rate": if (next != null && Double.TryParse(next, NumberStyles.Float, CultureInfo.InvariantCulture, out double e)) { options.MaxErrorRate = e; i++; } break;
+                    case "--soak-minutes": if (next != null && Int32.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out int m)) { options.SoakMinutes = m; i++; } break;
+                    case "--soak-sample-seconds": if (next != null && Int32.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out int ss)) { options.SoakSampleSeconds = Math.Clamp(ss, 1, 3600); i++; } break;
+                    case "--memory-limit-mb": if (next != null && Int64.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out long mb)) { options.MemoryLimitBytes = Math.Max(16, mb) * 1024L * 1024L; i++; } break;
+                    case "--flush-reference": options.FlushReference = true; break;
                 }
             }
 
