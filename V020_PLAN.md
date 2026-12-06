@@ -1285,7 +1285,7 @@ Swagger UI renders every new route with examples.
   with a membership tester, Count-min and Top-K tables, t-digest quantile chart, time-series chart
   with range and aggregation pickers and rules, vector set elements with attributes and a
   similarity tester), paged, binary-safe with a base64 toggle, and copy-as-envelope.
-- [ ] **M16-05A** **Search** view: indexes in the container with `FT.INFO` details, indexing
+- [x] **M16-05A** **Search** view: indexes in the container with `FT.INFO` details, indexing
   progress, a query box with dialect and options, results with scores and highlighting, and an
   aggregate builder.
 - [x] **M16-06** Object editor: create or replace a structured value from an envelope with validation
