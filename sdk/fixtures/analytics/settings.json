@@ -1,0 +1,36 @@
+{
+  "Mode": "Durable",
+  "Memory": {},
+  "StructuredValues": {},
+  "RespDataTypes": {},
+  "Analytics": {
+    "Enabled": true,
+    "FlushIntervalSeconds": 15,
+    "SampleIntervalSeconds": 60,
+    "MinuteRetentionHours": 26,
+    "QuarterHourRetentionDays": 8,
+    "HourRetentionDays": 35,
+    "SixHourRetentionDays": 90,
+    "MemoryMaxBytes": 67108864,
+    "MaxSeries": 2000,
+    "MaxContainers": 500,
+    "RecorderStripes": 0,
+    "ExcludePaths": [
+      "/v1.0/admin/analytics*"
+    ],
+    "SlowRequestThresholdMs": 100,
+    "SlowRequestMaxPerMinute": 60,
+    "SlowRequestRetentionDays": 7,
+    "CaptureKeys": true,
+    "KeySampleRate": 100,
+    "TopKeysPerContainer": 32,
+    "CaptureClients": true
+  },
+  "AppliedLive": [
+    "Analytics.CaptureKeys"
+  ],
+  "RestartRequired": [
+    "Analytics.RecorderStripes"
+  ],
+  "Warnings": []
+}

@@ -1,0 +1,65 @@
+{
+  "Mode": "Durable",
+  "FromUtc": "2026-11-06T12:00:00Z",
+  "ToUtc": "2026-12-06T12:00:00Z",
+  "BucketMinutes": 360,
+  "Resolution": "SixHour",
+  "Partial": false,
+  "Nodes": [
+    {
+      "NodeId": "node-a",
+      "LastFlushUtc": "2026-12-06T10:59:00Z",
+      "IsAlive": true
+    },
+    {
+      "NodeId": "node-b",
+      "LastFlushUtc": "2026-12-06T10:59:00Z",
+      "IsAlive": true
+    }
+  ],
+  "Series": [
+    {
+      "Metric": "Connections",
+      "Dimension": "Resp",
+      "NodeId": "node-a",
+      "Points": [
+        {
+          "BucketStartUtc": "2026-12-06T00:00:00Z",
+          "Last": 12,
+          "Min": 10,
+          "Max": 20,
+          "Average": 13.5,
+          "SampleCount": 360
+        },
+        {
+          "BucketStartUtc": "2026-12-06T06:00:00Z",
+          "Last": 0,
+          "Min": 0,
+          "Max": 0,
+          "Average": 0.0,
+          "SampleCount": 0
+        }
+      ],
+      "Projection": null
+    },
+    {
+      "Metric": "DatabaseBytes",
+      "Dimension": "",
+      "NodeId": null,
+      "Points": [
+        {
+          "BucketStartUtc": "2026-12-06T00:00:00Z",
+          "Last": 536870912,
+          "Min": 530000000,
+          "Max": 536870912,
+          "Average": 533000000.0,
+          "SampleCount": 360
+        }
+      ],
+      "Projection": {
+        "GrowthBytesPerDay": 10485760.5,
+        "ProjectedFullUtc": "2027-03-01T00:00:00Z"
+      }
+    }
+  ]
+}

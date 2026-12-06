@@ -26,7 +26,7 @@ namespace PepperX.Sdk.Test.Automated
         {
             get
             {
-                return new List<TestSuiteDescriptor> { DataTypeSuites.UnitSuite(), RestSuite(), WebsocketSuite(), DataTypeSuites.RestDataTypeSuite(), DataTypeSuites.WebsocketDataTypeSuite() };
+                return new List<TestSuiteDescriptor> { DataTypeSuites.UnitSuite(), RestSuite(), WebsocketSuite(), DataTypeSuites.RestDataTypeSuite(), DataTypeSuites.WebsocketDataTypeSuite(), AnalyticsSuites.UnitSuite(), AnalyticsSuites.LiveSuite() };
             }
         }
 

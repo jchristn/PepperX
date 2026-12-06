@@ -99,6 +99,9 @@ namespace PepperX.Sdk.Models
         MemoryTopKeys,
 
         /// <summary>Change a Memory-mode node's limit, eviction policy, or sampling live; a Durable node refuses it.</summary>
-        MemoryUpdate
+        MemoryUpdate,
+
+        /// <summary>Read an analytics view (series, breakdown, histogram, gauges, live, slow requests, top keys, or catalog).</summary>
+        Analytics
     }
 }

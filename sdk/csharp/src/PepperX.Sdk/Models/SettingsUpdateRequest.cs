@@ -1,6 +1,7 @@
 namespace PepperX.Sdk.Models
 {
     using System;
+    using System.Collections.Generic;
 
     /// <summary>
     /// A partial settings update for <c>PUT /v1.0/admin/settings</c>. Only the properties that are set are sent; the server
@@ -87,6 +88,63 @@ namespace PepperX.Sdk.Models
 
         /// <summary>Entries per stream node, 0 (no limit) to 1000000.</summary>
         public int? RespStreamNodeMaxEntries { get; set; } = null;
+
+        /// <summary>Record requests for analytics (<c>Analytics.Enabled</c>).</summary>
+        public bool? AnalyticsEnabled { get; set; } = null;
+
+        /// <summary>Seconds between recorder flushes, 5 to 60.</summary>
+        public int? AnalyticsFlushIntervalSeconds { get; set; } = null;
+
+        /// <summary>Seconds between gauge samples, 10 to 3600.</summary>
+        public int? AnalyticsSampleIntervalSeconds { get; set; } = null;
+
+        /// <summary>Hours 1-minute buckets are kept, 1 to 168 (next prune).</summary>
+        public int? AnalyticsMinuteRetentionHours { get; set; } = null;
+
+        /// <summary>Days 15-minute buckets are kept, 1 to 90 (next prune).</summary>
+        public int? AnalyticsQuarterHourRetentionDays { get; set; } = null;
+
+        /// <summary>Days 60-minute buckets are kept, 1 to 400 (next prune).</summary>
+        public int? AnalyticsHourRetentionDays { get; set; } = null;
+
+        /// <summary>Days 360-minute buckets are kept, 1 to 3650 (next prune).</summary>
+        public int? AnalyticsSixHourRetentionDays { get; set; } = null;
+
+        /// <summary>Most bytes analytics may hold in Memory mode, 1 MiB to 4 GiB.</summary>
+        public long? AnalyticsMemoryMaxBytes { get; set; } = null;
+
+        /// <summary>Most series, 100 to 100000 (new series only).</summary>
+        public int? AnalyticsMaxSeries { get; set; } = null;
+
+        /// <summary>Most containers tracked, 10 to 100000 (new containers only).</summary>
+        public int? AnalyticsMaxContainers { get; set; } = null;
+
+        /// <summary>Recorder stripes, 0 (auto) or 1 to 64 (next start).</summary>
+        public int? AnalyticsRecorderStripes { get; set; } = null;
+
+        /// <summary>REST path globs that are not recorded; replaces the list.</summary>
+        public List<string>? AnalyticsExcludePaths { get; set; } = null;
+
+        /// <summary>Slow-request threshold in milliseconds, 1 to 600000.</summary>
+        public int? AnalyticsSlowRequestThresholdMs { get; set; } = null;
+
+        /// <summary>Most slow requests kept per minute, 0 (off) to 10000.</summary>
+        public int? AnalyticsSlowRequestMaxPerMinute { get; set; } = null;
+
+        /// <summary>Days slow requests are kept, 1 to 90.</summary>
+        public int? AnalyticsSlowRequestRetentionDays { get; set; } = null;
+
+        /// <summary>Capture keys for top keys and slow requests.</summary>
+        public bool? AnalyticsCaptureKeys { get; set; } = null;
+
+        /// <summary>Sample one request in this many for top keys, 1 to 1000000.</summary>
+        public int? AnalyticsKeySampleRate { get; set; } = null;
+
+        /// <summary>Keys tracked per container, 8 to 1024.</summary>
+        public int? AnalyticsTopKeysPerContainer { get; set; } = null;
+
+        /// <summary>Capture client names.</summary>
+        public bool? AnalyticsCaptureClients { get; set; } = null;
 
         #endregion
 

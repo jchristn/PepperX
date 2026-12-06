@@ -1,0 +1,56 @@
+{
+  "Mode": "Durable",
+  "FromUtc": "2026-12-05T11:00:00Z",
+  "ToUtc": "2026-12-06T11:00:00Z",
+  "BucketMinutes": 15,
+  "Resolution": "QuarterHour",
+  "Partial": false,
+  "Nodes": [
+    {
+      "NodeId": "node-a",
+      "LastFlushUtc": "2026-12-06T10:59:00Z",
+      "IsAlive": true
+    },
+    {
+      "NodeId": "node-b",
+      "LastFlushUtc": "2026-12-06T10:59:00Z",
+      "IsAlive": true
+    }
+  ],
+  "Entries": [
+    {
+      "Id": "slw_1",
+      "NodeId": "node-a",
+      "CreatedUtc": "2026-12-06T10:15:02.123Z",
+      "Protocol": "Rest",
+      "Operation": "GET /v1.0/containers/{container}/object",
+      "ContainerName": "media",
+      "Key": "videos/a.mp4",
+      "KeyBase64": null,
+      "StatusClass": "Success",
+      "StatusCode": 200,
+      "TtfbMs": 3.2,
+      "TotalMs": 412.7,
+      "BytesIn": 0,
+      "BytesOut": 15728640,
+      "Client": "curl"
+    },
+    {
+      "Id": "slw_2",
+      "NodeId": "node-b",
+      "CreatedUtc": "2026-12-06T10:16:00Z",
+      "Protocol": "Resp",
+      "Operation": "HGETALL",
+      "ContainerName": "cache",
+      "Key": null,
+      "KeyBase64": "AAEC",
+      "StatusClass": "ServerError",
+      "StatusCode": 0,
+      "TtfbMs": 150.0,
+      "TotalMs": 150.5,
+      "BytesIn": 24,
+      "BytesOut": 0,
+      "Client": null
+    }
+  ]
+}

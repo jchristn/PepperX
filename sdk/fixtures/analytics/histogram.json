@@ -1,0 +1,45 @@
+{
+  "Mode": "Durable",
+  "FromUtc": "2026-12-05T11:00:00Z",
+  "ToUtc": "2026-12-06T11:00:00Z",
+  "BucketMinutes": 15,
+  "Resolution": "QuarterHour",
+  "Partial": false,
+  "Nodes": [
+    {
+      "NodeId": "node-a",
+      "LastFlushUtc": "2026-12-06T10:59:00Z",
+      "IsAlive": true
+    },
+    {
+      "NodeId": "node-b",
+      "LastFlushUtc": "2026-12-06T10:59:00Z",
+      "IsAlive": true
+    }
+  ],
+  "Measure": "Total",
+  "Unit": "ms",
+  "Count": 1003,
+  "Bins": [
+    {
+      "LowerBound": 0.0,
+      "UpperBound": 0.016,
+      "Count": 3
+    },
+    {
+      "LowerBound": 0.256,
+      "UpperBound": 0.272,
+      "Count": 900
+    },
+    {
+      "LowerBound": 0.272,
+      "UpperBound": 4.096,
+      "Count": 0
+    },
+    {
+      "LowerBound": 4.096,
+      "UpperBound": 4.352,
+      "Count": 100
+    }
+  ]
+}
