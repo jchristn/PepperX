@@ -389,14 +389,14 @@ namespace Test.Shared.Suites.Probabilistic
             await s.Engine.ValueReplaceAsync(s.Context, new ValueReplaceRequest { Key = "env", Envelope = again.Envelope }, token).ConfigureAwait(false);
             Check.Equal(expected, await ReadsAsync(s, f, "env", false).ConfigureAwait(false), "replace overwrites on " + s.Target);
 
-            // COPY is a deep copy; RENAME moves the sketch.
-            Check.Equal(":1\r\n", await s.RunAsync("COPY", "k", "c").ConfigureAwait(false), "COPY");
-            Check.Equal(expected, await ReadsAsync(s, f, "c", true).ConfigureAwait(false), "the copy answers the same on " + s.Target);
-            await s.OkAsync(SketchFamily.At(f.Write, "c")).ConfigureAwait(false);
-            Check.Equal(expected, await ReadsAsync(s, f, "k", true).ConfigureAwait(false), "writing the copy leaves the source alone");
-            Check.Equal(":0\r\n", await s.RunAsync("COPY", "k", "c").ConfigureAwait(false), "COPY onto an existing key");
-            Check.Equal(":1\r\n", await s.RunAsync("COPY", "k", "c", "REPLACE").ConfigureAwait(false), "COPY REPLACE");
-            Check.Equal(expected, await ReadsAsync(s, f, "c", true).ConfigureAwait(false), "COPY REPLACE restores the source's sketch");
+            // COPY is refused as in Redis (RedisBloom types have no copy callback), with or without REPLACE, and
+            // leaves the destination alone; RENAME moves the sketch.
+            Check.Equal("-ERR not supported for this module key\r\n", await s.RunAsync("COPY", "k", "c").ConfigureAwait(false), "COPY");
+            Check.Equal(":0\r\n", await s.RunAsync("EXISTS", "c").ConfigureAwait(false), "a refused COPY creates nothing");
+            await BuildAsync(s, f, "c").ConfigureAwait(false);
+            Check.Equal(":0\r\n", await s.RunAsync("COPY", "k", "c").ConfigureAwait(false), "COPY onto an existing key without REPLACE");
+            Check.Equal("-ERR not supported for this module key\r\n", await s.RunAsync("COPY", "k", "c", "REPLACE").ConfigureAwait(false), "COPY REPLACE");
+            Check.Equal(expected, await ReadsAsync(s, f, "c", true).ConfigureAwait(false), "a refused COPY REPLACE keeps the destination on " + s.Target);
             Check.Equal("+OK\r\n", await s.RunAsync("RENAME", "c", "r").ConfigureAwait(false), "RENAME");
             Check.Equal(":0\r\n", await s.RunAsync("EXISTS", "c").ConfigureAwait(false), "renamed away");
             Check.Equal(expected, await ReadsAsync(s, f, "r", true).ConfigureAwait(false), "the renamed key answers the same on " + s.Target);

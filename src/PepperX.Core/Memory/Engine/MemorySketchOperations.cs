@@ -140,20 +140,7 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
-        /// A deep copy of a sketch value (<c>COPY</c>).
-        /// </summary>
-        /// <param name="source">Source value.</param>
-        /// <returns>The copy.</returns>
-        internal static MemorySketchValue Clone(MemorySketchValue source)
-        {
-            if (source == null) throw new ArgumentNullException(nameof(source));
-            ProbabilisticSketch? sketch = source.Sketch as ProbabilisticSketch;
-            if (sketch == null) return new MemorySketchValue(source.ValueType);
-            return NewValue(CopySketch(sketch));
-        }
-
-        /// <summary>
-        /// A detached copy of a sketch (envelope reads and <c>COPY</c>), so later writes to the stored sketch never
+        /// A detached copy of a sketch (envelope reads), so later writes to the stored sketch never
         /// reach it.
         /// </summary>
         /// <param name="sketch">Sketch.</param>

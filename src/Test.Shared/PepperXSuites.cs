@@ -3,6 +3,7 @@ namespace Test.Shared
     using System.Collections.Generic;
     using Test.Shared.Suites;
     using Test.Shared.Suites.Probabilistic;
+    using Test.Shared.Suites.Redis8;
     using Touchstone.Core;
 
     /// <summary>
@@ -149,6 +150,18 @@ namespace Test.Shared
                     TestTarget.Retarget(RespHashSuite.Build(), TestTargetEnum.Memory),
                     RespListSuite.Build(),
                     TestTarget.Retarget(RespListSuite.Build(TestTargetEnum.Memory), TestTargetEnum.Memory),
+                    RespJsonSuite.Build(),
+                    TestTarget.Retarget(RespJsonSuite.Build(), TestTargetEnum.Memory),
+                    RespProbabilisticSuite.Bloom(),
+                    TestTarget.Retarget(RespProbabilisticSuite.Bloom(), TestTargetEnum.Memory),
+                    RespProbabilisticSuite.Cuckoo(),
+                    TestTarget.Retarget(RespProbabilisticSuite.Cuckoo(), TestTargetEnum.Memory),
+                    RespProbabilisticSuite.CountMin(),
+                    TestTarget.Retarget(RespProbabilisticSuite.CountMin(), TestTargetEnum.Memory),
+                    RespProbabilisticSuite.TopK(),
+                    TestTarget.Retarget(RespProbabilisticSuite.TopK(), TestTargetEnum.Memory),
+                    RespProbabilisticSuite.TDigest(),
+                    TestTarget.Retarget(RespProbabilisticSuite.TDigest(), TestTargetEnum.Memory),
                     ProtocolParitySuite.Build(),
                     TestTarget.Retarget(ProtocolParitySuite.Build(), TestTargetEnum.Memory),
                     LibraryTelemetrySuite.Build(),

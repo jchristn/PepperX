@@ -18,14 +18,14 @@ namespace Test.Shared.Suites
     /// RESP2 and RESP3 (<c>Fixtures/json/redis_json_vectors.jsonl</c>) through <see cref="JsonCommandParser"/> and
     /// <see cref="JsonOperations"/> and compare every reply byte for byte. The cases that need an engine (the
     /// document size cap, events, concurrency, rehydration) and the engine replays of the same vectors run per target
-    /// in <see cref="JsonEngineSuite"/>; the parity script blocks wait for RESP (M11A-03).
+    /// in <see cref="JsonEngineSuite"/>; the parity script blocks (T-JSN-115 to 120) run over RESP against the pinned
+    /// Redis per target in <see cref="RespJsonSuite"/>.
     /// </summary>
     public static class JsonSuite
     {
         #region Private-Members
 
         private const string Suite = "Json";
-        private const string NeedsResp = "Needs RESP dispatch of JSON commands (M11A-03, T-RPS)";
         private const string VectorResource = "Fixtures/json/redis_json_vectors.jsonl";
 
         #endregion
@@ -53,7 +53,8 @@ namespace Test.Shared.Suites
                 }
                 list.Add(v);
             }
-            for (int n = 1; n <= 120; n++)
+            // T-JSN-115 to 120 are the RESP parity script blocks (RespJsonSuite).
+            for (int n = 1; n <= 114; n++)
             {
                 string id = n.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
                 string caseId = "T-JSN-" + id;
@@ -82,7 +83,7 @@ namespace Test.Shared.Suites
                 case "T-JSN-109": return Fixed(id, "JSON envelope round trip keeps key order and canonicalizes", EnvelopeRoundTrip);
                 case "T-JSN-110": return Fixed(id, "Canonical encoding and snapshot round trip keep values and order", CanonicalRoundTrip);
                 case "T-JSN-111": return Fixed(id, "Operations report changed documents and json.* event names", ChangeEvents);
-                default: return Skip(id, "Parity script block " + id + " (T-RPS)");
+                default: throw new InvalidOperationException("No case for " + id);
             }
         }
 
@@ -93,11 +94,6 @@ namespace Test.Shared.Suites
                 body();
                 return Task.CompletedTask;
             });
-        }
-
-        private static TestCaseDescriptor Skip(string id, string name)
-        {
-            return new TestCaseDescriptor(Suite, id, id + ": " + name, _ => Task.CompletedTask, skipReason: NeedsResp);
         }
 
         /// <summary>

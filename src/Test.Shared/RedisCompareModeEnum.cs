@@ -38,6 +38,12 @@ namespace Test.Shared
         /// <summary>
         /// Sent to both servers, not compared (setup whose reply varies).
         /// </summary>
-        Ignore
+        Ignore,
+
+        /// <summary>
+        /// A bulk string holding a JSON object, compared by its members in any order (a multi-path
+        /// <c>JSON.GET</c>, whose member order RedisJSON does not keep stable between calls).
+        /// </summary>
+        JsonMembers
     }
 }

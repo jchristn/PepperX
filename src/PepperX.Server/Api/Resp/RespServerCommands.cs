@@ -375,7 +375,7 @@ namespace PepperX.Server.Api.Resp
             {
                 foreach (RespCommandSpec c in _Handler.Table.Commands)
                 {
-                    if (c.Docs != null) entries.Add(new KeyValuePair<CommandReply, CommandReply>(CommandReply.Bulk(c.Name), c.Docs));
+                    if (c.Docs != null) entries.Add(new KeyValuePair<CommandReply, CommandReply>(CommandReply.Bulk(c.RedisName), c.Docs));
                 }
                 return CommandReply.MapOf(entries);
             }
@@ -383,7 +383,7 @@ namespace PepperX.Server.Api.Resp
             {
                 RespCommandSpec? c = _Handler.Table.Find(Text(args[i]));
                 if (c == null || c.Docs == null) continue;
-                entries.Add(new KeyValuePair<CommandReply, CommandReply>(CommandReply.Bulk(c.Name), c.Docs));
+                entries.Add(new KeyValuePair<CommandReply, CommandReply>(CommandReply.Bulk(c.RedisName), c.Docs));
             }
             return CommandReply.MapOf(entries);
         }
@@ -406,7 +406,7 @@ namespace PepperX.Server.Api.Resp
                 if (filter == "MODULE" && !String.Equals(c.Module, value, StringComparison.Ordinal)) continue;
                 if (filter == "ACLCAT" && !HasCategory(c, value!)) continue;
                 if (filter == "PATTERN" && !GlobPattern.IsMatch(Encoding.UTF8.GetBytes(value!), Encoding.UTF8.GetBytes(c.Name), true)) continue;
-                names.Add(CommandReply.Bulk(c.Name));
+                names.Add(CommandReply.Bulk(c.RedisName));
             }
             return CommandReply.Arr(names);
         }

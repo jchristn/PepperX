@@ -33,6 +33,13 @@ namespace Test.Shared
         public int OnlyProtocol { get; }
 
         /// <summary>
+        /// Field names whose values are masked before comparing (<c>@mask=a,b</c>): in a map or a field and value
+        /// array, the element after a string equal to one of them is replaced on both sides, so an implementation
+        /// detail (a memory size, a random level, a global counter) does not fail the step.
+        /// </summary>
+        public IReadOnlyList<string> MaskFields { get; }
+
+        /// <summary>
         /// The script line, for messages.
         /// </summary>
         public string Line { get; }
@@ -50,7 +57,22 @@ namespace Test.Shared
         /// <param name="onlyProtocol">2, 3, or 0 for both.</param>
         /// <param name="line">Source line.</param>
         public RedisScriptStep(IReadOnlyList<byte[]> args, RedisCompareModeEnum mode, long tolerance, int onlyProtocol, string line)
+            : this(args, mode, tolerance, onlyProtocol, line, null)
         {
+        }
+
+        /// <summary>
+        /// Instantiate with masked fields.
+        /// </summary>
+        /// <param name="args">Arguments.</param>
+        /// <param name="mode">Comparison.</param>
+        /// <param name="tolerance">Tolerance for <see cref="RedisCompareModeEnum.Near"/>.</param>
+        /// <param name="onlyProtocol">2, 3, or 0 for both.</param>
+        /// <param name="line">Source line.</param>
+        /// <param name="maskFields">Field names whose values are masked, or null.</param>
+        public RedisScriptStep(IReadOnlyList<byte[]> args, RedisCompareModeEnum mode, long tolerance, int onlyProtocol, string line, IReadOnlyList<string>? maskFields)
+        {
+            MaskFields = maskFields ?? Array.Empty<string>();
             Args = args ?? throw new ArgumentNullException(nameof(args));
             Mode = mode;
             Tolerance = tolerance;

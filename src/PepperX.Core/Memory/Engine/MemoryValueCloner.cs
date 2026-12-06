@@ -76,10 +76,9 @@ namespace PepperX.Core.Memory.Engine
             }
             MemoryTimeSeriesValue? series = source as MemoryTimeSeriesValue;
             if (series != null) return MemoryTimeSeriesOperations.CloneValue(series);
-            MemorySketchValue? sketch = source as MemorySketchValue;
-            if (sketch != null) return MemorySketchOperations.Clone(sketch);
-            // Redis's vector set module type has no copy callback.
-            if (source is MemoryVectorSetValue) throw new CommandException(VectorSetErrors.CopyNotSupported);
+            // Redis's vector set and RedisBloom module types (Bloom, Cuckoo, Count-min, Top-K, t-digest) have no copy
+            // callback, so COPY of them is refused.
+            if (source is MemorySketchValue || source is MemoryVectorSetValue) throw new CommandException(RedisErrors.ModuleCopyNotSupported);
 
             throw new CommandException("ERR COPY of a " + source.ValueType + " value is not supported yet");
         }

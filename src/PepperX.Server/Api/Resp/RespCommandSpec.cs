@@ -22,6 +22,12 @@ namespace PepperX.Server.Api.Resp
         public string Name { get; }
 
         /// <summary>
+        /// The name exactly as Redis reports it in <c>COMMAND INFO</c>, <c>COMMAND DOCS</c>, and <c>COMMAND LIST</c>:
+        /// lower case for core and most module commands, upper case for the vector-set commands (<c>VADD</c>).
+        /// </summary>
+        public string RedisName { get; }
+
+        /// <summary>
         /// Redis arity (positive: exact count including the name; negative: at least the absolute value).
         /// </summary>
         public int Arity { get; }
@@ -110,6 +116,8 @@ namespace PepperX.Server.Api.Resp
         {
             if (String.IsNullOrEmpty(name)) throw new ArgumentNullException(nameof(name));
             Name = name;
+            string? reported = info?.Items != null && info.Items.Count > 0 ? info.Items[0].AsString() : null;
+            RedisName = String.Equals(reported, name, StringComparison.OrdinalIgnoreCase) ? reported! : name;
             Arity = arity;
             Flags = flags ?? Array.Empty<string>();
             AclCategories = aclCategories ?? Array.Empty<string>();
