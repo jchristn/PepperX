@@ -463,7 +463,8 @@ namespace Test.Shared.Suites
             JsonElement envelope = DataTypeApi.Parse(Encoding.UTF8.GetString((await SendRawAsync(HttpMethod.Get, "/v1.0/containers/" + c + "/object?keyBase64=" + UrlSafe(hash), null, null, ct)).Body));
             Same("{\"a\":\"1\",\"b\":\"2\",\"c\":\"3\"}", envelope.GetProperty("Value"), "P13: engine to REST");
 
-            // P4: object events name the binary key.
+            // P4: object events name the binary key (P9 left a string there; the event case writes a hash).
+            await EngineAsync(c, ct, "DEL", _Key);
             await EventAsync(c, ct);
         }
 
