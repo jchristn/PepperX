@@ -20,10 +20,11 @@ import { CopyableId } from '@components/CopyButton.jsx';
 import { ErrorBanner, LoadingState } from '@components/EmptyState.jsx';
 import { Badge } from '@components/Badges.jsx';
 import { RefreshIcon } from '@components/Icons.jsx';
+import MemoryCapacity from '@components/MemoryCapacity.jsx';
 
 export default function CapacityView() {
   const { t } = useTranslation();
-  const { client, notify } = useApp();
+  const { client, notify, mode: serverMode } = useApp();
   const formatters = useFormatters();
 
   const [stats, setStats] = useState(null);
@@ -36,18 +37,54 @@ export default function CapacityView() {
   const [report, setReport] = useState(null);
   const [running, setRunning] = useState(false);
 
+  // Memory mode only (M16-04): the memory report and the largest keys, filtered by container and type.
+  const [memory, setMemory] = useState(null);
+  const [topKeys, setTopKeys] = useState(null);
+  const [topKeysLoading, setTopKeysLoading] = useState(false);
+  const [topFilter, setTopFilter] = useState({ container: '', valueType: '', count: 20 });
+
+  const loadTopKeys = useCallback(
+    async (filter) => {
+      if (!client || serverMode !== 'Memory') return;
+      setTopKeysLoading(true);
+      try {
+        setTopKeys(
+          await client.memoryTopKeys({
+            count: filter.count,
+            container: filter.container || undefined,
+            valueType: filter.valueType || undefined,
+          }),
+        );
+      } catch (caught) {
+        notify(caught.message, 'danger');
+      } finally {
+        setTopKeysLoading(false);
+      }
+    },
+    [client, serverMode, notify],
+  );
+
   const load = useCallback(async () => {
     if (!client) return;
     setLoading(true);
     setError(null);
     try {
-      setStats(await client.statistics());
+      const [loaded, report] = await Promise.all([
+        client.statistics(),
+        serverMode === 'Memory' ? client.memoryStats().catch(() => null) : Promise.resolve(null),
+      ]);
+      setStats(loaded);
+      setMemory(report?.Applicable ? report : null);
     } catch (caught) {
       setError(caught);
     } finally {
       setLoading(false);
     }
-  }, [client]);
+  }, [client, serverMode]);
+
+  useEffect(() => {
+    void loadTopKeys({ container: '', valueType: '', count: 20 });
+  }, [loadTopKeys]);
 
   useEffect(() => {
     void load();
@@ -87,15 +124,32 @@ export default function CapacityView() {
               <RefreshIcon size={16} />
               {t('common.refresh')}
             </button>
-            <button type="button" className="button-primary" onClick={() => setRehydrateOpen(true)}>
-              {t('capacity.rehydrate')}
-            </button>
+            {serverMode === 'Memory' ? null : (
+              <button type="button" className="button-primary" onClick={() => setRehydrateOpen(true)}>
+                {t('capacity.rehydrate')}
+              </button>
+            )}
           </>
         }
       />
 
       <ErrorBanner error={error} onRetry={() => void load()} />
 
+      {serverMode === 'Memory' ? (
+        <MemoryCapacity
+          memory={memory}
+          stats={stats}
+          topKeys={topKeys}
+          topKeysLoading={topKeysLoading}
+          topFilter={topFilter}
+          onTopFilterChange={(next) => {
+            setTopFilter(next);
+            void loadTopKeys(next);
+          }}
+        />
+      ) : null}
+
+      {serverMode === 'Memory' ? null : (
       <div className="metric-grid">
         <Metric label={t('capacity.storageUsed')} value={formatters.bytes(stats?.TotalBytes ?? 0)} />
         <Metric
@@ -110,7 +164,11 @@ export default function CapacityView() {
           note={t('home.nodesAlive', { alive: nodes.filter((node) => node.IsAlive).length, total: nodes.length })}
         />
       </div>
+      )}
 
+      {serverMode === 'Memory' ? (
+        <p className="banner banner-info">{t('capacity.rehydrateMemory')}</p>
+      ) : (
       <Card title={t('capacity.byContainer')}>
         {containers.length === 0 ? (
           <p className="muted card-padded">{t('containers.empty')}</p>
@@ -135,6 +193,7 @@ export default function CapacityView() {
           </ul>
         )}
       </Card>
+      )}
 
       <Card title={t('capacity.clusterNodes')} help={nodes.length <= 1 ? t('capacity.singleNode') : null}>
         <DataTable
