@@ -1,0 +1,1287 @@
+namespace PepperX.Core.Memory
+{
+    using System;
+    using System.Collections.Concurrent;
+    using System.Collections.Generic;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Models;
+    using PepperX.Core.Settings;
+    using PepperX.Core.Storage;
+    using PepperX.Core.Telemetry;
+
+    /// <summary>
+    /// Everything a Memory-mode node stores, in process memory. The Memory metadata driver, the Memory storage
+    /// driver, and the Memory data-type engine are adapters over one store, so every service runs unchanged.
+    /// The store owns containers and their entries, the key lock stripes, the payload table (string payloads
+    /// and multipart parts), container manifests, tombstoned extents, the accountant, and admission against
+    /// the memory limit.
+    /// <para>
+    /// Concurrency: every change to a key happens while holding the key's stripe from <see cref="Locks"/>
+    /// (methods documented "caller holds the key's stripe"). Structural changes to a container happen under its
+    /// <see cref="MemoryContainer.SyncRoot"/>, which is never held across an await. Reads of an entry are
+    /// lock-free. This type is thread-safe.
+    /// </para>
+    /// </summary>
+    public sealed class MemoryStore : IDisposable
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// Raised when the store itself removes an entry: lazy or active expiry, or eviction. Raised once per
+        /// removal, after the removal is complete and outside the store's internal locks; the key's stripe may
+        /// still be held, so handlers must not wait on key stripes.
+        /// </summary>
+        public event EventHandler<MemoryEntryRemovedEventArgs>? EntryRemoved;
+
+        /// <summary>
+        /// Raised when hash fields are removed by field expiry, lazily or actively, after the change is complete;
+        /// the key's stripe may still be held, so handlers must not wait on key stripes.
+        /// </summary>
+        public event EventHandler<MemoryFieldsExpiredEventArgs>? HashFieldsExpired;
+
+        /// <summary>
+        /// The clock used for expiry, the LRU clock, and the LFU decay.
+        /// </summary>
+        public IMemoryClock Clock
+        {
+            get
+            {
+                return _Clock;
+            }
+        }
+
+        /// <summary>
+        /// The accountant.
+        /// </summary>
+        public MemoryAccountant Accountant
+        {
+            get
+            {
+                return _Accountant;
+            }
+        }
+
+        /// <summary>
+        /// Key lock stripes.
+        /// </summary>
+        public MemoryLockTable Locks
+        {
+            get
+            {
+                return _Locks;
+            }
+        }
+
+        /// <summary>
+        /// Every live entry, for uniform sampling (<c>allkeys-*</c> eviction, <c>RANDOMKEY</c>).
+        /// </summary>
+        public MemorySampleSet Keys
+        {
+            get
+            {
+                return _Keys;
+            }
+        }
+
+        /// <summary>
+        /// Every live entry that carries an expiry, for uniform sampling (<c>volatile-*</c> eviction, active
+        /// expiry).
+        /// </summary>
+        public MemorySampleSet Expiring
+        {
+            get
+            {
+                return _ExpiryIndex.Keys;
+            }
+        }
+
+        /// <summary>
+        /// Eviction, expiry, OOM, and keyspace counters.
+        /// </summary>
+        public MemoryStatistics Statistics
+        {
+            get
+            {
+                return _Statistics;
+            }
+        }
+
+        /// <summary>
+        /// The evictor that admission uses when a write does not fit.
+        /// </summary>
+        public MemoryEvictor Evictor
+        {
+            get
+            {
+                return _Evictor;
+            }
+        }
+
+        /// <summary>
+        /// Entries with a key expiry and hash entries with field expiries, for active expiry.
+        /// </summary>
+        public MemoryExpiryIndex ExpiryIndex
+        {
+            get
+            {
+                return _ExpiryIndex;
+            }
+        }
+
+        /// <summary>
+        /// The memory limit in effect, in bytes.
+        /// </summary>
+        public long MaxMemoryBytes
+        {
+            get
+            {
+                return Volatile.Read(ref _MaxMemoryBytes);
+            }
+        }
+
+        /// <summary>
+        /// The largest string value accepted, in bytes.
+        /// </summary>
+        public long MaxObjectBytes
+        {
+            get
+            {
+                return Volatile.Read(ref _MaxObjectBytes);
+            }
+        }
+
+        /// <summary>
+        /// The eviction policy in effect.
+        /// </summary>
+        public EvictionPolicyEnum EvictionPolicy
+        {
+            get
+            {
+                return (EvictionPolicyEnum)Volatile.Read(ref _EvictionPolicy);
+            }
+        }
+
+        /// <summary>
+        /// Keys sampled per eviction (Redis <c>maxmemory-samples</c>).
+        /// </summary>
+        public int EvictionSampleSize
+        {
+            get
+            {
+                return Volatile.Read(ref _EvictionSampleSize);
+            }
+        }
+
+        /// <summary>
+        /// Interval between active expiry passes, in milliseconds.
+        /// </summary>
+        public int ActiveExpiryIntervalMs
+        {
+            get
+            {
+                return Volatile.Read(ref _ActiveExpiryIntervalMs);
+            }
+        }
+
+        /// <summary>
+        /// Keys sampled per active expiry round.
+        /// </summary>
+        public int ActiveExpirySampleSize
+        {
+            get
+            {
+                return Volatile.Read(ref _ActiveExpirySampleSize);
+            }
+        }
+
+        /// <summary>
+        /// Redis <c>lfu-log-factor</c>. Default 10.
+        /// </summary>
+        public int LfuLogFactor
+        {
+            get
+            {
+                return Volatile.Read(ref _LfuLogFactor);
+            }
+            set
+            {
+                Volatile.Write(ref _LfuLogFactor, Math.Max(0, value));
+            }
+        }
+
+        /// <summary>
+        /// Redis <c>lfu-decay-time</c>, in minutes. Default 1.
+        /// </summary>
+        public int LfuDecayMinutes
+        {
+            get
+            {
+                return Volatile.Read(ref _LfuDecayMinutes);
+            }
+            set
+            {
+                Volatile.Write(ref _LfuDecayMinutes, Math.Max(0, value));
+            }
+        }
+
+        /// <summary>
+        /// Capacity of the request history ring buffer (D24). Default 10,000; never counted against the memory
+        /// limit.
+        /// </summary>
+        public int RequestHistoryCapacity
+        {
+            get
+            {
+                return Volatile.Read(ref _RequestHistoryCapacity);
+            }
+            set
+            {
+                Volatile.Write(ref _RequestHistoryCapacity, Math.Max(0, value));
+            }
+        }
+
+        /// <summary>
+        /// Message of the exception thrown when admission refuses a write; Redis's OOM error text.
+        /// </summary>
+        public static string OutOfMemoryMessage
+        {
+            get
+            {
+                return _OutOfMemoryMessage;
+            }
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        private static readonly string _OutOfMemoryMessage = "OOM command not allowed when used memory > 'maxmemory'.";
+        private static readonly int _DefaultRequestHistoryCapacity = 10000;
+
+        private readonly IMemoryClock _Clock;
+        private readonly MemoryAccountant _Accountant = new MemoryAccountant();
+        private readonly MemoryStatistics _Statistics = new MemoryStatistics();
+        private readonly MemoryEvictor _Evictor;
+        private readonly MemoryLockTable _Locks;
+        private readonly MemorySampleSet _Keys = new MemorySampleSet(false);
+        private readonly MemoryExpiryIndex _ExpiryIndex = new MemoryExpiryIndex();
+        private readonly object _ContainerSync = new object();
+        private readonly ConcurrentDictionary<string, MemoryContainer> _Containers = new ConcurrentDictionary<string, MemoryContainer>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, MemoryContainer> _ContainersByName = new ConcurrentDictionary<string, MemoryContainer>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<int, MemoryContainer> _ContainersByRespIndex = new ConcurrentDictionary<int, MemoryContainer>();
+        private readonly ConcurrentDictionary<string, MemoryEntry> _ActiveById = new ConcurrentDictionary<string, MemoryEntry>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, Extent> _Deleting = new ConcurrentDictionary<string, Extent>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, MemoryPayloadRecord> _Payloads = new ConcurrentDictionary<string, MemoryPayloadRecord>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, ContainerManifest> _Manifests = new ConcurrentDictionary<string, ContainerManifest>(StringComparer.Ordinal);
+        private long _MaxMemoryBytes;
+        private long _MaxObjectBytes;
+        private int _EvictionPolicy;
+        private int _EvictionSampleSize;
+        private int _ActiveExpiryIntervalMs;
+        private int _ActiveExpirySampleSize;
+        private int _LfuLogFactor = MemoryAccessClock.DefaultLfuLogFactor;
+        private int _LfuDecayMinutes = MemoryAccessClock.DefaultLfuDecayMinutes;
+        private int _RequestHistoryCapacity = _DefaultRequestHistoryCapacity;
+        private long _VersionCounter = 0;
+        private bool _Disposed = false;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate an empty store.
+        /// </summary>
+        /// <param name="settings">Memory-mode settings, or null for the defaults.</param>
+        /// <param name="clock">Clock, or null for the system clock.</param>
+        public MemoryStore(MemoryStorageSettings? settings = null, IMemoryClock? clock = null)
+        {
+            MemoryStorageSettings resolved = settings ?? new MemoryStorageSettings();
+            _Clock = clock ?? SystemMemoryClock.Instance;
+            _Locks = new MemoryLockTable(resolved.LockStripes);
+            _Evictor = new MemoryEvictor(this);
+            ApplySettings(resolved);
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Apply Memory-mode settings. The memory limit, policy, sample sizes, and expiry interval change live;
+        /// the stripe count is fixed at construction. When usage is above a lowered limit and the policy evicts,
+        /// background eviction starts (<see cref="MemoryEvictor.BackgroundTask"/>); under <c>noeviction</c>,
+        /// growth is refused until usage falls below the limit.
+        /// </summary>
+        /// <param name="settings">Settings.</param>
+        public void ApplySettings(MemoryStorageSettings settings)
+        {
+            if (settings == null) throw new ArgumentNullException(nameof(settings));
+            EvictionPolicyEnum previous = EvictionPolicy;
+            Volatile.Write(ref _MaxMemoryBytes, settings.ResolveMaxMemoryBytes());
+            Volatile.Write(ref _MaxObjectBytes, settings.MaxObjectBytes);
+            Volatile.Write(ref _EvictionPolicy, (int)settings.GetEvictionPolicy());
+            Volatile.Write(ref _EvictionSampleSize, settings.EvictionSampleSize);
+            Volatile.Write(ref _ActiveExpiryIntervalMs, settings.ActiveExpiryIntervalMs);
+            Volatile.Write(ref _ActiveExpirySampleSize, settings.ActiveExpirySampleSize);
+            if (previous != EvictionPolicy) _Evictor.ResetPool();
+            if (EvictionPolicy != EvictionPolicyEnum.NoEviction && _Accountant.UsedBytes > MaxMemoryBytes) _Evictor.StartBackground();
+        }
+
+        /// <summary>
+        /// A node-wide monotonic version number.
+        /// </summary>
+        /// <returns>Version.</returns>
+        public long NextVersion()
+        {
+            return Interlocked.Increment(ref _VersionCounter);
+        }
+
+
+        /// <summary>
+        /// Reserve bytes for growth against the memory limit (admission). When the growth does not fit and the
+        /// policy evicts, entries are evicted to make room and the reservation is retried once; otherwise the
+        /// write is refused. Growth of zero or less (reads, deletes, shrinking writes) always succeeds. Eviction
+        /// is skipped when it could not make room anyway (the growth plus bytes that are not evictable exceed the
+        /// limit), so an oversized value never empties the store. Called while holding the key's stripe; eviction
+        /// never waits on a stripe, so this cannot deadlock.
+        /// </summary>
+        /// <param name="growthBytes">Bytes the caller is about to add.</param>
+        /// <returns>The bytes reserved (zero when <paramref name="growthBytes"/> is zero or less). The caller
+        /// turns the reservation into real bytes or gives it back with <see cref="ReleaseBytes"/>.</returns>
+        /// <exception cref="InsufficientStorageException">The growth does not fit under the limit.</exception>
+        public long ReserveBytes(long growthBytes)
+        {
+            if (growthBytes <= 0) return 0;
+            long limit = MaxMemoryBytes;
+            if (_Accountant.TryReserve(growthBytes, limit)) return growthBytes;
+
+            if (EvictionPolicy != EvictionPolicyEnum.NoEviction && CouldFitAfterEviction(growthBytes, limit))
+            {
+                _Evictor.EvictFor(growthBytes);
+                if (_Accountant.TryReserve(growthBytes, MaxMemoryBytes)) return growthBytes;
+            }
+
+            _Statistics.RecordOomRejection();
+            throw new InsufficientStorageException(_OutOfMemoryMessage);
+        }
+
+        /// <summary>
+        /// Refuse up front a value that could never fit: one whose accounted size alone exceeds the memory limit.
+        /// </summary>
+        /// <param name="accountedBytes">The value's accounted bytes.</param>
+        /// <exception cref="InsufficientStorageException">The value is larger than the limit.</exception>
+        public void EnsureCanEverFit(long accountedBytes)
+        {
+            if (accountedBytes <= MaxMemoryBytes) return;
+            _Statistics.RecordOomRejection();
+            throw new InsufficientStorageException(_OutOfMemoryMessage);
+        }
+
+        /// <summary>
+        /// Give back a reservation that was not used.
+        /// </summary>
+        /// <param name="reservedBytes">Bytes reserved.</param>
+        public void ReleaseBytes(long reservedBytes)
+        {
+            if (reservedBytes > 0) _Accountant.Release(reservedBytes);
+        }
+
+
+        /// <summary>
+        /// Create a container (a copy of the model is kept).
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <returns>The store's container.</returns>
+        /// <exception cref="PepperXException">The name or the RESP index is taken (409).</exception>
+        public MemoryContainer CreateContainer(Container container)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            Container model = CopyContainer(container);
+            MemoryContainer created = new MemoryContainer(model);
+            lock (_ContainerSync)
+            {
+                if (_Containers.ContainsKey(model.Id) || _ContainersByName.ContainsKey(model.Name))
+                    throw new PepperXException(ApiErrorEnum.Conflict, 409, "Container '" + model.Name + "' already exists.");
+                if (model.RespDatabaseIndex.HasValue && _ContainersByRespIndex.ContainsKey(model.RespDatabaseIndex.Value))
+                    throw new PepperXException(ApiErrorEnum.Conflict, 409, "RESP database index " + model.RespDatabaseIndex + " is already assigned to another container.");
+
+                _Containers[model.Id] = created;
+                _ContainersByName[model.Name] = created;
+                if (model.RespDatabaseIndex.HasValue) _ContainersByRespIndex[model.RespDatabaseIndex.Value] = created;
+            }
+
+            return created;
+        }
+
+        /// <summary>
+        /// Look up a container by identifier.
+        /// </summary>
+        /// <param name="id">Identifier.</param>
+        /// <returns>The container, or null.</returns>
+        public MemoryContainer? GetContainer(string id)
+        {
+            MemoryContainer? container;
+            if (String.IsNullOrEmpty(id) || !_Containers.TryGetValue(id, out container)) return null;
+            return container;
+        }
+
+        /// <summary>
+        /// Look up a container by name.
+        /// </summary>
+        /// <param name="name">Name.</param>
+        /// <returns>The container, or null.</returns>
+        public MemoryContainer? GetContainerByName(string name)
+        {
+            MemoryContainer? container;
+            if (String.IsNullOrEmpty(name) || !_ContainersByName.TryGetValue(name, out container)) return null;
+            return container;
+        }
+
+        /// <summary>
+        /// Look up the container that claims a RESP database index.
+        /// </summary>
+        /// <param name="index">Index.</param>
+        /// <returns>The container, or null.</returns>
+        public MemoryContainer? GetContainerByRespIndex(int index)
+        {
+            MemoryContainer? container;
+            if (index < 0 || !_ContainersByRespIndex.TryGetValue(index, out container)) return null;
+            return container;
+        }
+
+        /// <summary>
+        /// Snapshot every container.
+        /// </summary>
+        /// <returns>Containers.</returns>
+        public List<MemoryContainer> GetContainers()
+        {
+            return new List<MemoryContainer>(_Containers.Values);
+        }
+
+        /// <summary>
+        /// Change a container's model under its lock and stamp its update time.
+        /// </summary>
+        /// <param name="id">Identifier.</param>
+        /// <param name="change">Change to apply.</param>
+        /// <returns>The container, or null when it does not exist.</returns>
+        public MemoryContainer? UpdateContainer(string id, Action<Container> change)
+        {
+            if (change == null) throw new ArgumentNullException(nameof(change));
+            MemoryContainer? container = GetContainer(id);
+            if (container == null) return null;
+            lock (container.SyncRoot)
+            {
+                change(container.Model);
+                container.Model.LastUpdateUtc = _Clock.UtcNow;
+            }
+
+            return container;
+        }
+
+        /// <summary>
+        /// Assign or clear a container's RESP database index; indexes are unique across containers.
+        /// </summary>
+        /// <param name="id">Identifier.</param>
+        /// <param name="index">Index, or null to clear.</param>
+        /// <returns>The container, or null when it does not exist.</returns>
+        /// <exception cref="PepperXException">The index belongs to another container (409).</exception>
+        public MemoryContainer? SetRespIndex(string id, int? index)
+        {
+            lock (_ContainerSync)
+            {
+                MemoryContainer? container = GetContainer(id);
+                if (container == null) return null;
+                MemoryContainer? holder;
+                if (index.HasValue && _ContainersByRespIndex.TryGetValue(index.Value, out holder) && !ReferenceEquals(holder, container))
+                    throw new PepperXException(ApiErrorEnum.Conflict, 409, "RESP database index " + index + " is already assigned to another container.");
+
+                lock (container.SyncRoot)
+                {
+                    int? previous = container.Model.RespDatabaseIndex;
+                    if (previous.HasValue) _ContainersByRespIndex.TryRemove(new KeyValuePair<int, MemoryContainer>(previous.Value, container));
+                    if (index.HasValue) _ContainersByRespIndex[index.Value] = container;
+                    container.Model.RespDatabaseIndex = index;
+                    container.Model.LastUpdateUtc = _Clock.UtcNow;
+                }
+
+                return container;
+            }
+        }
+
+        /// <summary>
+        /// Delete a container and remove every entry it still holds, releasing their bytes and payloads.
+        /// </summary>
+        /// <param name="id">Identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when a container was deleted.</returns>
+        public async Task<bool> DeleteContainerAsync(string id, CancellationToken token = default)
+        {
+            MemoryContainer? container;
+            lock (_ContainerSync)
+            {
+                if (String.IsNullOrEmpty(id) || !_Containers.TryRemove(id, out container)) return false;
+                _ContainersByName.TryRemove(new KeyValuePair<string, MemoryContainer>(container.GetName(), container));
+                int? index = container.Model.RespDatabaseIndex;
+                if (index.HasValue) _ContainersByRespIndex.TryRemove(new KeyValuePair<int, MemoryContainer>(index.Value, container));
+                container.MarkRemoved();
+            }
+
+            List<MemoryEntry> entries;
+            lock (container.SyncRoot)
+            {
+                entries = container.SnapshotAllLocked();
+            }
+
+            foreach (MemoryEntry entry in entries)
+            {
+                int stripe = _Locks.GetStripe(entry.ContainerId, entry.Key);
+                await _Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+                try
+                {
+                    RemoveEntry(container, entry, MemoryRemovalReasonEnum.Deleted, true, true);
+                }
+                finally
+                {
+                    _Locks.Release(stripe);
+                }
+            }
+
+            return true;
+        }
+
+
+        /// <summary>
+        /// The live entry for a key, without taking its stripe. An expired entry is removed (taking the stripe
+        /// briefly), <see cref="EntryRemoved"/> fires once with <see cref="MemoryRemovalReasonEnum.Expired"/>, and
+        /// null is returned. The returned entry may change concurrently; take the stripe to mutate it.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The entry, or null.</returns>
+        public async Task<MemoryEntry?> GetLiveEntryAsync(MemoryContainer container, string key, CancellationToken token = default)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            MemoryEntry entry;
+            if (!container.TryGetEntry(key, out entry)) return null;
+            if (!entry.IsExpiredAt(_Clock.UtcNow)) return entry;
+
+            int stripe = _Locks.GetStripe(container.Id, key);
+            await _Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+            try
+            {
+                GetEntryForWrite(container, key);
+            }
+            finally
+            {
+                _Locks.Release(stripe);
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// The live entry for a key, for a caller that holds the key's stripe. An expired entry is removed
+        /// (lazy expiry) and null is returned.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <returns>The entry, or null.</returns>
+        public MemoryEntry? GetEntryForWrite(MemoryContainer container, string key)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            MemoryEntry entry;
+            if (!container.TryGetEntry(key, out entry)) return null;
+            if (ExpireIfDue(container, entry)) return null;
+            return entry;
+        }
+
+        /// <summary>
+        /// The entry for a key whether or not it has expired, for a caller that holds the key's stripe.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <returns>The entry, or null.</returns>
+        public MemoryEntry? GetEntryIncludingExpired(MemoryContainer container, string key)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            MemoryEntry entry;
+            return container.TryGetEntry(key, out entry) ? entry : null;
+        }
+
+        /// <summary>
+        /// The live entry with an extent identifier, or null.
+        /// </summary>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <returns>The entry, or null.</returns>
+        public MemoryEntry? GetEntryById(string extentId)
+        {
+            MemoryEntry? entry;
+            if (String.IsNullOrEmpty(extentId) || !_ActiveById.TryGetValue(extentId, out entry)) return null;
+            return entry;
+        }
+
+        /// <summary>
+        /// Insert a new entry: <see cref="PrepareEntry"/> then <see cref="CommitEntry"/>. Caller holds the key's
+        /// stripe and has made sure the key is absent (see <see cref="GetEntryForWrite"/>).
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="metadata">Extent metadata (owned by the entry afterwards).</param>
+        /// <param name="value">Value.</param>
+        /// <param name="metadataObjectBytes">Metadata object bytes.</param>
+        /// <param name="reservedBytes">Bytes the caller already reserved for this entry; settled here, and
+        /// released if the insert fails.</param>
+        /// <returns>The entry.</returns>
+        /// <exception cref="InsufficientStorageException">The entry does not fit under the limit.</exception>
+        public MemoryEntry InsertEntry(MemoryContainer container, Extent metadata, MemoryValue value, long metadataObjectBytes, long reservedBytes)
+        {
+            MemoryEntry entry = PrepareEntry(metadata, value, metadataObjectBytes, reservedBytes);
+            CommitEntry(container, entry);
+            return entry;
+        }
+
+        /// <summary>
+        /// Build an entry and admit its bytes against the limit, without inserting it. A string value that owns a
+        /// payload record moves the record's bytes from staged to entry bytes instead of charging them again.
+        /// Follow with <see cref="CommitEntry"/> or <see cref="AbandonEntry"/>. Used to admit a replacement before
+        /// the entry it replaces is removed, so a refused write changes nothing.
+        /// </summary>
+        /// <param name="metadata">Extent metadata (owned by the entry afterwards).</param>
+        /// <param name="value">Value.</param>
+        /// <param name="metadataObjectBytes">Metadata object bytes.</param>
+        /// <param name="reservedBytes">Bytes the caller already reserved; settled here, and released on failure.</param>
+        /// <returns>The prepared entry.</returns>
+        /// <exception cref="InsufficientStorageException">The entry does not fit under the limit.</exception>
+        public MemoryEntry PrepareEntry(Extent metadata, MemoryValue value, long metadataObjectBytes, long reservedBytes)
+        {
+            if (metadata == null) throw new ArgumentNullException(nameof(metadata));
+            if (value == null) throw new ArgumentNullException(nameof(value));
+
+            MemoryEntry entry = new MemoryEntry(metadata, value, metadataObjectBytes);
+            MemoryPayloadRecord? record = (value as MemoryStringValue)?.Record;
+            bool owns = false;
+            if (record != null)
+            {
+                lock (record)
+                {
+                    if (!record.Removed && !record.Owned)
+                    {
+                        record.SetOwned(true);
+                        owns = true;
+                    }
+                }
+            }
+
+            long need = entry.BaseBytes + (owns ? 0 : value.ValueBytes);
+            try
+            {
+                long extra = need - reservedBytes;
+                if (extra > 0) ReserveBytes(extra);
+                else if (extra < 0) ReleaseBytes(-extra);
+            }
+            catch (Exception)
+            {
+                ReleaseBytes(reservedBytes);
+                if (owns) DisownRecord(record!, false);
+                throw;
+            }
+
+            if (owns) _Accountant.AddStagedBytes(-record!.AccountedBytes);
+            entry.OwnsRecord = owns;
+            entry.SetChargedValueBytes(value.ValueBytes);
+            entry.SetVersion(NextVersion());
+            long nowMs = _Clock.UnixTimeMilliseconds;
+            entry.SetLruClock(MemoryAccessClock.LruClock(nowMs));
+            entry.SetLfuState(MemoryAccessClock.LfuInitialState(nowMs));
+            return entry;
+        }
+
+        /// <summary>
+        /// Insert a prepared entry. Caller holds the key's stripe and has made sure the key is absent. Increments
+        /// the container's object count and byte total. On failure the entry is abandoned (its bytes released).
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry from <see cref="PrepareEntry"/>.</param>
+        /// <exception cref="InvalidOperationException">The key exists or the container was deleted.</exception>
+        public void CommitEntry(MemoryContainer container, MemoryEntry entry)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+
+            bool added;
+            lock (container.SyncRoot)
+            {
+                added = !container.Removed && !entry.Removed && container.AddEntryLocked(entry);
+            }
+
+            if (!added)
+            {
+                AbandonEntry(entry);
+                throw new InvalidOperationException(container.Removed
+                    ? "Container '" + container.Id + "' was deleted."
+                    : "Key '" + entry.Key + "' already exists in container '" + container.Id + "'.");
+            }
+
+            long accounted = entry.AccountedBytes;
+            _Accountant.AddEntryBytes(entry.ValueType, accounted);
+            container.AddAccountedBytes(accounted);
+            container.AdjustCounters(1, entry.Metadata.SizeBytes);
+            _ActiveById[entry.ExtentId] = entry;
+            _Keys.Add(entry);
+            _ExpiryIndex.TrackKey(entry);
+            _ExpiryIndex.TrackFields(entry);
+        }
+
+        /// <summary>
+        /// Release a prepared entry that will not be committed.
+        /// </summary>
+        /// <param name="entry">Entry from <see cref="PrepareEntry"/>.</param>
+        public void AbandonEntry(MemoryEntry entry)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            if (entry.Removed) return;
+            entry.MarkRemoved();
+            ReleaseEntryBytes(entry, false);
+        }
+
+        /// <summary>
+        /// Remove an entry. Caller holds the key's stripe. Releases the entry's bytes; a payload record the
+        /// entry owned goes back to staged bytes, or is removed and released with
+        /// <paramref name="freePayload"/>. Raises <see cref="EntryRemoved"/> for expiry and eviction.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <param name="reason">Reason.</param>
+        /// <param name="freePayload">Remove the owned payload record too.</param>
+        /// <param name="adjustCounters">Decrement the container's object count and byte total.</param>
+        /// <returns>True when the entry was removed by this call.</returns>
+        public bool RemoveEntry(MemoryContainer container, MemoryEntry entry, MemoryRemovalReasonEnum reason, bool freePayload, bool adjustCounters)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+
+            lock (container.SyncRoot)
+            {
+                if (entry.Removed || !container.RemoveEntryLocked(entry)) return false;
+                entry.MarkRemoved();
+            }
+
+            _Keys.Remove(entry);
+            _ExpiryIndex.Forget(entry);
+            _ActiveById.TryRemove(new KeyValuePair<string, MemoryEntry>(entry.ExtentId, entry));
+            if (adjustCounters) container.AdjustCounters(-1, -entry.Metadata.SizeBytes);
+
+            long accounted = entry.AccountedBytes;
+            _Accountant.AddEntryBytes(entry.ValueType, -accounted);
+            container.AddAccountedBytes(-accounted);
+            ReleaseEntryBytes(entry, freePayload);
+
+            if (reason == MemoryRemovalReasonEnum.Expired) _Statistics.RecordExpiredKey();
+            else if (reason == MemoryRemovalReasonEnum.Evicted) _Statistics.RecordEviction(accounted);
+
+            if (reason != MemoryRemovalReasonEnum.Deleted)
+            {
+                EventHandler<MemoryEntryRemovedEventArgs>? handler = EntryRemoved;
+                if (handler != null)
+                {
+                    MemoryEntryRemovedEventArgs args = new MemoryEntryRemovedEventArgs(entry.ContainerId, entry.Key, entry.ExtentId, entry.ValueType, reason, accounted);
+                    try
+                    {
+                        handler(this, args);
+                    }
+                    catch (Exception)
+                    {
+                        // A failing subscriber must not break the store; the removal is complete.
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Move an entry to the tombstone table (Deleting state) the way Durable mode tombstones a row: the entry
+        /// is removed, the container counters are decremented, an owned payload goes back to staged bytes (the
+        /// service then deletes it through the storage driver and purges the tombstone). Caller holds the key's
+        /// stripe.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <param name="reason">Reason reported to <see cref="EntryRemoved"/> (none for
+        /// <see cref="MemoryRemovalReasonEnum.Deleted"/>).</param>
+        /// <returns>The tombstoned extent (a copy), or null when the entry was already gone.</returns>
+        public Extent? TombstoneEntry(MemoryContainer container, MemoryEntry entry, MemoryRemovalReasonEnum reason = MemoryRemovalReasonEnum.Deleted)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            Extent tomb = entry.ToExtent();
+            if (!RemoveEntry(container, entry, reason, false, true)) return null;
+            tomb.State = ExtentStateEnum.Deleting;
+            tomb.LastUpdateUtc = _Clock.UtcNow;
+            _Deleting[tomb.Id] = tomb;
+            return CopyExtent(tomb);
+        }
+
+        /// <summary>
+        /// Remove an entry whose expiry has passed. Caller holds the key's stripe.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <returns>True when the entry was expired and has been removed.</returns>
+        public bool ExpireIfDue(MemoryContainer container, MemoryEntry entry)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            if (!entry.IsExpiredAt(_Clock.UtcNow)) return false;
+            if (RemoveEntry(container, entry, MemoryRemovalReasonEnum.Expired, true, true)) PepperXTelemetry.ExpiredOnRead();
+            return true;
+        }
+
+        /// <summary>
+        /// Remove an entry whose expiry has passed, found by active expiry rather than by an access. Caller holds
+        /// the key's stripe.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <returns>True when the entry was expired and has been removed by this call.</returns>
+        public bool ExpireActive(MemoryContainer container, MemoryEntry entry)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            if (!entry.IsExpiredAt(_Clock.UnixTimeMilliseconds)) return false;
+            return RemoveEntry(container, entry, MemoryRemovalReasonEnum.Expired, true, true);
+        }
+
+        /// <summary>
+        /// Remove a hash entry's expired fields (D17), settle the bytes, and remove the key when no field remains.
+        /// Raises <see cref="HashFieldsExpired"/> when anything was removed. Used by lazy field expiry (the engine,
+        /// before reading or writing a hash) and by active expiry. Caller holds the key's stripe.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry (any type; only hashes have field expiries).</param>
+        /// <param name="limit">Most fields to remove.</param>
+        /// <param name="keyRemoved">Whether the key was removed because its last field expired.</param>
+        /// <returns>Fields removed.</returns>
+        public int ExpireHashFields(MemoryContainer container, MemoryEntry entry, int limit, out bool keyRemoved)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            keyRemoved = false;
+            MemoryHashValue? hash = entry.Value as MemoryHashValue;
+            if (entry.Removed || hash == null || hash.FieldExpiryCount == 0) return 0;
+
+            List<ByteKey> fields = new List<ByteKey>();
+            int removed = hash.RemoveExpiredFields(_Clock.UnixTimeMilliseconds, limit, fields);
+            if (removed == 0) return 0;
+
+            ApplyEntryDelta(entry, 0);
+            _Statistics.RecordExpiredFields(removed);
+            if (hash.MemberCount == 0)
+            {
+                keyRemoved = RemoveEntry(container, entry, MemoryRemovalReasonEnum.Deleted, true, true);
+            }
+            else
+            {
+                _ExpiryIndex.TrackFields(entry);
+            }
+
+            EventHandler<MemoryFieldsExpiredEventArgs>? handler = HashFieldsExpired;
+            if (handler != null)
+            {
+                try
+                {
+                    handler(this, new MemoryFieldsExpiredEventArgs(entry.ContainerId, entry.Key, entry.ExtentId, fields, keyRemoved));
+                }
+                catch (Exception)
+                {
+                    // A failing subscriber must not break the store; the removal is complete.
+                }
+            }
+
+            return removed;
+        }
+
+        /// <summary>
+        /// Bring the field-expiry index in line with a hash entry's field expiries. The engine calls this after
+        /// any command that sets or clears field expiries (<c>HEXPIRE</c>, <c>HPERSIST</c>, <c>HSETEX</c>, ...).
+        /// Caller holds the key's stripe.
+        /// </summary>
+        /// <param name="entry">Entry.</param>
+        public void TrackFieldExpiry(MemoryEntry entry)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            _ExpiryIndex.TrackFields(entry);
+        }
+
+        /// <summary>
+        /// Settle an entry after its value changed: charge or release the difference between the value's
+        /// accounted bytes and what the entry was charged, settle the caller's reservation, bump the version, and
+        /// stamp the update time. Caller holds the key's stripe.
+        /// </summary>
+        /// <param name="entry">Entry.</param>
+        /// <param name="reservedBytes">Bytes the caller reserved before the change (zero for shrinking
+        /// changes).</param>
+        /// <returns>The change in accounted bytes.</returns>
+        public long ApplyEntryDelta(MemoryEntry entry, long reservedBytes)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            long delta = entry.Value.ValueBytes - entry.ChargedValueBytes;
+            long settle = delta - reservedBytes;
+            if (settle > 0) _Accountant.Charge(settle);
+            else if (settle < 0) _Accountant.Release(-settle);
+
+            if (!entry.Removed)
+            {
+                entry.SetChargedValueBytes(entry.Value.ValueBytes);
+                _Accountant.AddEntryBytes(entry.ValueType, delta);
+                MemoryContainer? container = GetContainer(entry.ContainerId);
+                container?.AddAccountedBytes(delta);
+            }
+
+            entry.SetVersion(NextVersion());
+            entry.Metadata.LastUpdateUtc = _Clock.UtcNow;
+            return delta;
+        }
+
+        /// <summary>
+        /// Set or clear an entry's expiry, keeping the expiry sample set current, and bump its version (an expiry
+        /// change modifies the key, as <c>WATCH</c> sees it in Redis). Caller holds the key's stripe.
+        /// </summary>
+        /// <param name="entry">Entry.</param>
+        /// <param name="expiresUtc">Expiry, or null to clear.</param>
+        public void SetEntryExpiry(MemoryEntry entry, DateTime? expiresUtc)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            entry.SetExpiry(expiresUtc);
+            entry.SetVersion(NextVersion());
+            entry.Metadata.LastUpdateUtc = _Clock.UtcNow;
+            if (entry.Removed) return;
+            _ExpiryIndex.TrackKey(entry);
+        }
+
+        /// <summary>
+        /// Record an access for the LRU clock and the LFU counter, as Redis does on lookup.
+        /// </summary>
+        /// <param name="entry">Entry.</param>
+        public void TouchEntry(MemoryEntry entry)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            long nowMs = _Clock.UnixTimeMilliseconds;
+            EvictionPolicyEnum policy = EvictionPolicy;
+            if (policy == EvictionPolicyEnum.AllKeysLfu || policy == EvictionPolicyEnum.VolatileLfu)
+                entry.SetLfuState(MemoryAccessClock.LfuTouch(entry.LfuState, nowMs, LfuLogFactor, LfuDecayMinutes, Random.Shared));
+            else
+                entry.SetLruClock(MemoryAccessClock.LruClock(nowMs));
+        }
+
+
+        /// <summary>
+        /// A tombstoned extent by identifier (a copy), or null.
+        /// </summary>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <returns>The extent, or null.</returns>
+        public Extent? GetTombstone(string extentId)
+        {
+            Extent? tomb;
+            if (String.IsNullOrEmpty(extentId) || !_Deleting.TryGetValue(extentId, out tomb)) return null;
+            return CopyExtent(tomb);
+        }
+
+        /// <summary>
+        /// Remove a tombstoned extent.
+        /// </summary>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <returns>True when removed.</returns>
+        public bool RemoveTombstone(string extentId)
+        {
+            Extent? tomb;
+            return !String.IsNullOrEmpty(extentId) && _Deleting.TryRemove(extentId, out tomb);
+        }
+
+        /// <summary>
+        /// Tombstoned extents in identifier order (copies).
+        /// </summary>
+        /// <param name="limit">Most extents.</param>
+        /// <returns>Extents.</returns>
+        public List<Extent> ListTombstones(int limit)
+        {
+            List<Extent> all = new List<Extent>(_Deleting.Values);
+            all.Sort((a, b) => String.CompareOrdinal(a.Id, b.Id));
+            List<Extent> result = new List<Extent>();
+            for (int i = 0; i < all.Count && result.Count < limit; i++) result.Add(CopyExtent(all[i]));
+            return result;
+        }
+
+
+        /// <summary>
+        /// Add a payload record whose bytes were reserved by the caller. The reservation becomes staged bytes.
+        /// A record already stored at the same location is replaced and its bytes released.
+        /// </summary>
+        /// <param name="record">Record.</param>
+        /// <param name="reservedBytes">Bytes the caller reserved for it; any difference from the record's
+        /// accounted bytes is settled here.</param>
+        public void AddPayloadRecord(MemoryPayloadRecord record, long reservedBytes)
+        {
+            if (record == null) throw new ArgumentNullException(nameof(record));
+
+            _Accountant.Charge(record.AccountedBytes - reservedBytes);
+            _Accountant.AddStagedBytes(record.AccountedBytes);
+
+            MemoryPayloadRecord? prior = null;
+            _Payloads.AddOrUpdate(record.Location, record, (location, existing) =>
+            {
+                prior = existing;
+                return record;
+            });
+
+            if (prior != null && !ReferenceEquals(prior, record)) ReleaseRecord(prior);
+        }
+
+        /// <summary>
+        /// Look up a payload record.
+        /// </summary>
+        /// <param name="location">Location.</param>
+        /// <param name="record">The record when found.</param>
+        /// <returns>True when found.</returns>
+        public bool TryGetPayloadRecord(string location, out MemoryPayloadRecord record)
+        {
+            if (String.IsNullOrEmpty(location))
+            {
+                record = null!;
+                return false;
+            }
+
+            MemoryPayloadRecord? found;
+            bool ok = _Payloads.TryGetValue(location, out found);
+            record = found!;
+            return ok;
+        }
+
+        /// <summary>
+        /// Remove a payload record. Its bytes are released unless a live entry still owns the payload, in which
+        /// case they are released when that entry goes.
+        /// </summary>
+        /// <param name="location">Location.</param>
+        /// <returns>True when a record was removed.</returns>
+        public bool RemovePayloadRecord(string location)
+        {
+            if (String.IsNullOrEmpty(location)) return false;
+            MemoryPayloadRecord? removed;
+            if (!_Payloads.TryRemove(location, out removed)) return false;
+            ReleaseRecord(removed);
+            return true;
+        }
+
+        /// <summary>
+        /// Snapshot of every stored record, extents and parts.
+        /// </summary>
+        /// <returns>Records.</returns>
+        public List<MemoryPayloadRecord> SnapshotPayloadRecords()
+        {
+            return new List<MemoryPayloadRecord>(_Payloads.Values);
+        }
+
+        /// <summary>
+        /// Write or replace a container manifest (a copy is kept).
+        /// </summary>
+        /// <param name="manifest">Manifest.</param>
+        public void PutManifest(ContainerManifest manifest)
+        {
+            if (manifest == null) throw new ArgumentNullException(nameof(manifest));
+            _Manifests[manifest.Id] = CopyManifest(manifest);
+        }
+
+        /// <summary>
+        /// Read a container manifest (a copy).
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <returns>The manifest, or null.</returns>
+        public ContainerManifest? GetManifest(string containerId)
+        {
+            ContainerManifest? manifest;
+            if (String.IsNullOrEmpty(containerId) || !_Manifests.TryGetValue(containerId, out manifest)) return null;
+            return CopyManifest(manifest);
+        }
+
+        /// <summary>
+        /// Read every container manifest (copies).
+        /// </summary>
+        /// <returns>Manifests.</returns>
+        public List<ContainerManifest> GetManifests()
+        {
+            List<ContainerManifest> result = new List<ContainerManifest>();
+            foreach (ContainerManifest manifest in _Manifests.Values) result.Add(CopyManifest(manifest));
+            return result;
+        }
+
+        /// <summary>
+        /// Remove a container's manifest and every payload record stored for it.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <returns>Records removed.</returns>
+        public int RemoveContainerStorage(string containerId)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            ContainerManifest? manifest;
+            _Manifests.TryRemove(containerId, out manifest);
+
+            int removed = 0;
+            foreach (KeyValuePair<string, MemoryPayloadRecord> pair in _Payloads)
+            {
+                if (!String.Equals(pair.Value.ContainerId, containerId, StringComparison.Ordinal)) continue;
+                if (RemovePayloadRecord(pair.Key)) removed++;
+            }
+
+            return removed;
+        }
+
+        /// <summary>
+        /// Copy an extent, with labels and tags copied.
+        /// </summary>
+        /// <param name="source">Source.</param>
+        /// <returns>Copy.</returns>
+        public static Extent CopyExtent(Extent source)
+        {
+            if (source == null) throw new ArgumentNullException(nameof(source));
+            return new Extent
+            {
+                Id = source.Id,
+                ContainerId = source.ContainerId,
+                Key = source.Key,
+                State = source.State,
+                SizeBytes = source.SizeBytes,
+                Sha256 = source.Sha256,
+                Md5 = source.Md5,
+                Etag = source.Etag,
+                ContentType = source.ContentType,
+                StorageDriver = source.StorageDriver,
+                StorageLocation = source.StorageLocation,
+                HasMetadataObject = source.HasMetadataObject,
+                Labels = new List<string>(source.Labels),
+                Tags = new Dictionary<string, string>(source.Tags),
+                ExpiresUtc = source.ExpiresUtc,
+                ValueType = source.ValueType,
+                Version = source.Version,
+                MemberCount = source.MemberCount,
+                MemberBytes = source.MemberBytes,
+                EncodingHint = source.EncodingHint,
+                CreatedUtc = source.CreatedUtc,
+                LastUpdateUtc = source.LastUpdateUtc
+            };
+        }
+
+        /// <summary>
+        /// Stop background work and release the stripes. Idempotent.
+        /// </summary>
+        public void Dispose()
+        {
+            if (_Disposed) return;
+            _Disposed = true;
+            _Evictor.Stop();
+            try
+            {
+                _Evictor.BackgroundTask.Wait(1000);
+            }
+            catch (Exception)
+            {
+                // A stopped background pass ends quietly; nothing to report at disposal.
+            }
+            _Locks.Dispose();
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private bool CouldFitAfterEviction(long growthBytes, long limit)
+        {
+            long pinned = _Accountant.UsedBytes - _Accountant.EntryBytes;
+            return pinned + growthBytes <= limit;
+        }
+
+        private void ReleaseEntryBytes(MemoryEntry entry, bool freePayload)
+        {
+            _Accountant.Release(entry.BaseBytes);
+            MemoryPayloadRecord? record = entry.OwnsRecord ? (entry.Value as MemoryStringValue)?.Record : null;
+            if (record == null)
+            {
+                _Accountant.Release(entry.ChargedValueBytes);
+                return;
+            }
+
+            entry.OwnsRecord = false;
+            DisownRecord(record, true);
+            if (freePayload) RemovePayloadRecord(record.Location);
+        }
+
+        private void DisownRecord(MemoryPayloadRecord record, bool bytesMovedToEntry)
+        {
+            bool present;
+            lock (record)
+            {
+                record.SetOwned(false);
+                present = !record.Removed;
+            }
+
+            if (bytesMovedToEntry)
+            {
+                if (present) _Accountant.AddStagedBytes(record.AccountedBytes);
+                else _Accountant.Release(record.AccountedBytes);
+            }
+            else if (!present)
+            {
+                _Accountant.AddStagedBytes(-record.AccountedBytes);
+                _Accountant.Release(record.AccountedBytes);
+            }
+        }
+
+        private void ReleaseRecord(MemoryPayloadRecord record)
+        {
+            lock (record)
+            {
+                if (record.Removed) return;
+                record.SetRemoved();
+                if (record.Owned) return;
+            }
+
+            _Accountant.AddStagedBytes(-record.AccountedBytes);
+            _Accountant.Release(record.AccountedBytes);
+        }
+
+        private static Container CopyContainer(Container source)
+        {
+            return new Container
+            {
+                Id = source.Id,
+                Name = source.Name,
+                Tags = new Dictionary<string, string>(source.Tags),
+                ObjectCount = source.ObjectCount,
+                TotalBytes = source.TotalBytes,
+                RespDatabaseIndex = source.RespDatabaseIndex,
+                MultipartUploadExpiryDays = source.MultipartUploadExpiryDays,
+                DefaultTtlSeconds = source.DefaultTtlSeconds,
+                Cache = source.Cache.Clone(),
+                CreatedUtc = source.CreatedUtc,
+                LastUpdateUtc = source.LastUpdateUtc
+            };
+        }
+
+        private static ContainerManifest CopyManifest(ContainerManifest source)
+        {
+            return new ContainerManifest
+            {
+                Id = source.Id,
+                Name = source.Name,
+                Tags = new Dictionary<string, string>(source.Tags),
+                CreatedUtc = source.CreatedUtc,
+                RespDatabaseIndex = source.RespDatabaseIndex,
+                MultipartUploadExpiryDays = source.MultipartUploadExpiryDays,
+                DefaultTtlSeconds = source.DefaultTtlSeconds,
+                Cache = source.Cache.Clone()
+            };
+        }
+
+        #endregion
+    }
+}

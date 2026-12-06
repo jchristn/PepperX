@@ -23,12 +23,23 @@ namespace Test.Shared.Suites
         /// <returns>Suite descriptor.</returns>
         public static TestSuiteDescriptor Build()
         {
+            return Build(TestTargetEnum.Durable);
+        }
+
+        /// <summary>
+        /// Build the suite for a target (D26): the Durable suite keeps its identifier, the Memory suite adds a
+        /// <c>Memory</c> suffix, and both have the same case list.
+        /// </summary>
+        /// <param name="target">Target.</param>
+        /// <returns>Suite descriptor.</returns>
+        public static TestSuiteDescriptor Build(TestTargetEnum target)
+        {
             return new TestSuiteDescriptor(
-                suiteId: "DatabaseContainerCache",
-                displayName: "Database: container cache settings",
+                suiteId: TestTarget.SuiteId("DatabaseContainerCache", target),
+                displayName: TestTarget.DisplayName("Database: container cache settings", target),
                 cases: new List<TestCaseDescriptor>
                 {
-                    DbTest.Case("DatabaseContainerCache", "PersistAndRead", "Persist cache settings and read them back", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseContainerCache", "PersistAndRead", "Persist cache settings and read them back", async (driver, ct) =>
                     {
                         Container created = await DbTest.NewContainerAsync(driver, ct);
                         ContainerCacheSettings settings = new ContainerCacheSettings
@@ -56,7 +67,7 @@ namespace Test.Shared.Suites
                         Check.Equal(CacheEvictionPolicyEnum.FIFO, byName!.Cache.Policy, "policy via name read");
                     }),
 
-                    DbTest.Case("DatabaseContainerCache", "DefaultsOnPlainCreate", "A plainly created container carries the disabled column defaults", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseContainerCache", "DefaultsOnPlainCreate", "A plainly created container carries the disabled column defaults", async (driver, ct) =>
                     {
                         Container created = await DbTest.NewContainerAsync(driver, ct);
                         Container? read = await driver.Containers.ReadByIdAsync(created.Id, ct);
@@ -67,7 +78,7 @@ namespace Test.Shared.Suites
                         Check.Equal(1048576L, read.Cache.MaxCacheableObjectBytes, "ceiling default");
                     }),
 
-                    DbTest.Case("DatabaseContainerCache", "CreateWithCacheSettings", "Cache settings supplied at create time are persisted", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseContainerCache", "CreateWithCacheSettings", "Cache settings supplied at create time are persisted", async (driver, ct) =>
                     {
                         Container container = new Container
                         {
@@ -82,12 +93,18 @@ namespace Test.Shared.Suites
                         Check.Equal(4, read.Cache.EvictCount, "evict count persisted on create");
                     }),
 
-                    NormalizeBadRowCase()
+                    NormalizeBadRowCase(target)
                 });
         }
 
-        private static TestCaseDescriptor NormalizeBadRowCase()
+        private static TestCaseDescriptor NormalizeBadRowCase(TestTargetEnum target)
         {
+            if (target == TestTargetEnum.Memory)
+            {
+                return new TestCaseDescriptor(TestTarget.SuiteId("DatabaseContainerCache", target), "NormalizeBadRow", TestTarget.DisplayName("Out-of-range stored row is normalized on read", target),
+                    _ => Task.CompletedTask, skipReason: "PostgreSQL-specific: corrupts a stored row with SQL; Memory mode keeps the model, so there is no row to corrupt");
+            }
+
             if (!PostgresTestFixture.IsAvailable())
             {
                 return new TestCaseDescriptor("DatabaseContainerCache", "NormalizeBadRow", "Out-of-range stored row is normalized on read",
