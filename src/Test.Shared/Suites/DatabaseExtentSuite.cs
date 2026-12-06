@@ -19,12 +19,23 @@ namespace Test.Shared.Suites
         /// <returns>Suite descriptor.</returns>
         public static TestSuiteDescriptor Build()
         {
+            return Build(TestTargetEnum.Durable);
+        }
+
+        /// <summary>
+        /// Build the suite for a target (D26): the Durable suite keeps its identifier, the Memory suite adds a
+        /// <c>Memory</c> suffix, and both have the same case list.
+        /// </summary>
+        /// <param name="target">Target.</param>
+        /// <returns>Suite descriptor.</returns>
+        public static TestSuiteDescriptor Build(TestTargetEnum target)
+        {
             return new TestSuiteDescriptor(
-                suiteId: "DatabaseExtent",
-                displayName: "Database: extents",
+                suiteId: TestTarget.SuiteId("DatabaseExtent", target),
+                displayName: TestTarget.DisplayName("Database: extents", target),
                 cases: new List<TestCaseDescriptor>
                 {
-                    DbTest.Case("DatabaseExtent", "CreateReadHydrate", "Create with labels and tags, read active with hydration", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseExtent", "CreateReadHydrate", "Create with labels and tags, read active with hydration", async (driver, ct) =>
                     {
                         Container c = await DbTest.NewContainerAsync(driver, ct);
                         Extent extent = DbTest.MakeExtent(c.Id, "a/b.bin", 100,
@@ -42,7 +53,7 @@ namespace Test.Shared.Suites
                         Check.Equal(100L, cAfter.TotalBytes, "bytes incremented");
                     }),
 
-                    DbTest.Case("DatabaseExtent", "ExistsAndDuplicate", "Exists-active and duplicate-key rejection", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseExtent", "ExistsAndDuplicate", "Exists-active and duplicate-key rejection", async (driver, ct) =>
                     {
                         Container c = await DbTest.NewContainerAsync(driver, ct);
                         await driver.Extents.CreateAsync(DbTest.MakeExtent(c.Id, "dup", 10), ct);
@@ -52,7 +63,7 @@ namespace Test.Shared.Suites
                             "duplicate active key rejected");
                     }),
 
-                    DbTest.Case("DatabaseExtent", "MarkDeleting", "Tombstone decrements counters and blocks active reads", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseExtent", "MarkDeleting", "Tombstone decrements counters and blocks active reads", async (driver, ct) =>
                     {
                         Container c = await DbTest.NewContainerAsync(driver, ct);
                         await driver.Extents.CreateAsync(DbTest.MakeExtent(c.Id, "k", 500), ct);
@@ -65,7 +76,7 @@ namespace Test.Shared.Suites
                         Check.Equal(0L, cAfter.TotalBytes, "bytes decremented");
                     }),
 
-                    DbTest.Case("DatabaseExtent", "Replace", "Replace tombstones old and keeps one active", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseExtent", "Replace", "Replace tombstones old and keeps one active", async (driver, ct) =>
                     {
                         Container c = await DbTest.NewContainerAsync(driver, ct);
                         Extent first = DbTest.MakeExtent(c.Id, "hot", 100);
@@ -82,7 +93,7 @@ namespace Test.Shared.Suites
                         Check.Equal(250L, cAfter.TotalBytes, "bytes reflect new size");
                     }),
 
-                    DbTest.Case("DatabaseExtent", "Purge", "Purge removes the row, labels, and tags", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseExtent", "Purge", "Purge removes the row, labels, and tags", async (driver, ct) =>
                     {
                         Container c = await DbTest.NewContainerAsync(driver, ct);
                         Extent extent = DbTest.MakeExtent(c.Id, "purgeme", 10, new List<string> { "l1" }, new Dictionary<string, string> { { "k", "v" } });
@@ -92,7 +103,7 @@ namespace Test.Shared.Suites
                         Check.True(await driver.Extents.ReadByIdAsync(extent.Id, ct) == null, "row gone");
                     }),
 
-                    DbTest.Case("DatabaseExtent", "ConcurrentReplace", "Concurrent replaces keep exactly one active", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseExtent", "ConcurrentReplace", "Concurrent replaces keep exactly one active", async (driver, ct) =>
                     {
                         Container c = await DbTest.NewContainerAsync(driver, ct);
                         await driver.Extents.CreateAsync(DbTest.MakeExtent(c.Id, "race", 10), ct);

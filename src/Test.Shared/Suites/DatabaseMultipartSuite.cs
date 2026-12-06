@@ -22,12 +22,23 @@ namespace Test.Shared.Suites
         /// <returns>Suite descriptor.</returns>
         public static TestSuiteDescriptor Build()
         {
+            return Build(TestTargetEnum.Durable);
+        }
+
+        /// <summary>
+        /// Build the suite for a target (D26): the Durable suite keeps its identifier, the Memory suite adds a
+        /// <c>Memory</c> suffix, and both have the same case list.
+        /// </summary>
+        /// <param name="target">Target.</param>
+        /// <returns>Suite descriptor.</returns>
+        public static TestSuiteDescriptor Build(TestTargetEnum target)
+        {
             return new TestSuiteDescriptor(
-                suiteId: "DatabaseMultipart",
-                displayName: "Database multipart",
+                suiteId: TestTarget.SuiteId("DatabaseMultipart", target),
+                displayName: TestTarget.DisplayName("Database multipart", target),
                 cases: new List<TestCaseDescriptor>
                 {
-                    DbTest.Case("DatabaseMultipart", "UploadCrud", "Create, read, and delete an upload", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseMultipart", "UploadCrud", "Create, read, and delete an upload", async (driver, ct) =>
                     {
                         Container container = await DbTest.NewContainerAsync(driver, ct);
                         MultipartUpload upload = new MultipartUpload
@@ -49,7 +60,7 @@ namespace Test.Shared.Suites
                         Check.True((await driver.MultipartUploads.ReadUploadAsync(upload.Id, ct)) == null, "gone");
                     }),
 
-                    DbTest.Case("DatabaseMultipart", "PartUpsertAndList", "Upsert replaces a part number; list is ascending", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseMultipart", "PartUpsertAndList", "Upsert replaces a part number; list is ascending", async (driver, ct) =>
                     {
                         Container container = await DbTest.NewContainerAsync(driver, ct);
                         MultipartUpload upload = await CreateUploadAsync(driver, container.Id, "k", ct);
@@ -71,7 +82,7 @@ namespace Test.Shared.Suites
                         Check.Equal(200, (int)all[0].SizeBytes, "part 1 replaced");
                     }),
 
-                    DbTest.Case("DatabaseMultipart", "CascadeDelete", "Deleting an upload cascades its parts", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseMultipart", "CascadeDelete", "Deleting an upload cascades its parts", async (driver, ct) =>
                     {
                         Container container = await DbTest.NewContainerAsync(driver, ct);
                         MultipartUpload upload = await CreateUploadAsync(driver, container.Id, "k", ct);
@@ -83,7 +94,7 @@ namespace Test.Shared.Suites
                         Check.Equal(0, all.Count, "parts cascade-deleted");
                     }),
 
-                    DbTest.Case("DatabaseMultipart", "PurgeExpired", "Expired uploads are purged and returned; future ones remain", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseMultipart", "PurgeExpired", "Expired uploads are purged and returned; future ones remain", async (driver, ct) =>
                     {
                         Container container = await DbTest.NewContainerAsync(driver, ct);
                         MultipartUpload expired = new MultipartUpload { ContainerId = container.Id, Key = "old", ExpiresUtc = DateTime.UtcNow.AddDays(-1) };
@@ -98,7 +109,7 @@ namespace Test.Shared.Suites
                         Check.NotNull(await driver.MultipartUploads.ReadUploadAsync(future.Id, ct), "future remains");
                     }),
 
-                    DbTest.Case("DatabaseMultipart", "ListPagination", "ListParts and ListUploads paginate with markers", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseMultipart", "ListPagination", "ListParts and ListUploads paginate with markers", async (driver, ct) =>
                     {
                         Container container = await DbTest.NewContainerAsync(driver, ct);
                         MultipartUpload upload = await CreateUploadAsync(driver, container.Id, "k", ct);
@@ -113,7 +124,7 @@ namespace Test.Shared.Suites
                     }),
 
                     // Model validation is DB-independent but grouped here for locality; runs even without a DB.
-                    new TestCaseDescriptor("DatabaseMultipart", "ModelValidation", "Part model clamps part number and validates hashes", _ =>
+                    new TestCaseDescriptor(TestTarget.SuiteId("DatabaseMultipart", target), "ModelValidation", "Part model clamps part number and validates hashes", _ =>
                     {
                         MultipartPart part = new MultipartPart();
                         part.PartNumber = 0;

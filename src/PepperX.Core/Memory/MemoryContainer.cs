@@ -1,0 +1,389 @@
+namespace PepperX.Core.Memory
+{
+    using System;
+    using System.Collections.Concurrent;
+    using System.Collections.Generic;
+    using System.Threading;
+    using PepperX.Core.Models;
+
+    /// <summary>
+    /// One container of the Memory store: the <see cref="Container"/> model, its live entries, the ordered key
+    /// index (for key-ordered paging, <c>KEYS</c>, and <c>SCAN</c>), label and tag inverted indexes, and live
+    /// counters. Point reads are lock-free; structural changes (insert, remove, index maintenance) happen under
+    /// <see cref="SyncRoot"/>, which is never held across an await, and only through <see cref="MemoryStore"/>.
+    /// </summary>
+    public sealed class MemoryContainer
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// Container identifier.
+        /// </summary>
+        public string Id
+        {
+            get
+            {
+                return _Id;
+            }
+        }
+
+        /// <summary>
+        /// Lock for structural changes and index reads. Never held across an await.
+        /// </summary>
+        public object SyncRoot
+        {
+            get
+            {
+                return _Sync;
+            }
+        }
+
+        /// <summary>
+        /// Live entries (including expired entries not yet removed).
+        /// </summary>
+        public int EntryCount
+        {
+            get
+            {
+                return _Entries.Count;
+            }
+        }
+
+        /// <summary>
+        /// Object count, as the Durable <c>object_count</c> column keeps it.
+        /// </summary>
+        public long ObjectCount
+        {
+            get
+            {
+                return Interlocked.Read(ref _ObjectCount);
+            }
+        }
+
+        /// <summary>
+        /// Payload byte total, as the Durable <c>total_bytes</c> column keeps it.
+        /// </summary>
+        public long TotalBytes
+        {
+            get
+            {
+                return Interlocked.Read(ref _TotalBytes);
+            }
+        }
+
+        /// <summary>
+        /// Accounted bytes of the container's live entries.
+        /// </summary>
+        public long AccountedBytes
+        {
+            get
+            {
+                return Interlocked.Read(ref _AccountedBytes);
+            }
+        }
+
+        /// <summary>
+        /// True once the container has been deleted.
+        /// </summary>
+        public bool Removed
+        {
+            get
+            {
+                return Volatile.Read(ref _Removed);
+            }
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        private readonly string _Id;
+        private readonly object _Sync = new object();
+        private readonly Container _Model;
+        private readonly ConcurrentDictionary<string, MemoryEntry> _Entries = new ConcurrentDictionary<string, MemoryEntry>(StringComparer.Ordinal);
+        private readonly SortedSet<string> _KeyIndex = new SortedSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, HashSet<MemoryEntry>> _LabelIndex = new Dictionary<string, HashSet<MemoryEntry>>(StringComparer.Ordinal);
+        private readonly Dictionary<string, HashSet<MemoryEntry>> _TagIndex = new Dictionary<string, HashSet<MemoryEntry>>(StringComparer.Ordinal);
+        private long _ObjectCount = 0;
+        private long _TotalBytes = 0;
+        private long _AccountedBytes = 0;
+        private bool _Removed = false;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate a container over a model copy the store owns.
+        /// </summary>
+        /// <param name="model">Model (owned afterwards).</param>
+        public MemoryContainer(Container model)
+        {
+            _Model = model ?? throw new ArgumentNullException(nameof(model));
+            _Id = model.Id;
+            _ObjectCount = model.ObjectCount;
+            _TotalBytes = model.TotalBytes;
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Look up an entry without any expiry check.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <param name="entry">Entry when found.</param>
+        /// <returns>True when found.</returns>
+        public bool TryGetEntry(string key, out MemoryEntry entry)
+        {
+            MemoryEntry? found;
+            bool ok = _Entries.TryGetValue(key, out found);
+            entry = found!;
+            return ok;
+        }
+
+        /// <summary>
+        /// A detached copy of the container model with the live counters.
+        /// </summary>
+        /// <returns>Container.</returns>
+        public Container ToContainer()
+        {
+            lock (_Sync)
+            {
+                return new Container
+                {
+                    Id = _Model.Id,
+                    Name = _Model.Name,
+                    Tags = new Dictionary<string, string>(_Model.Tags),
+                    ObjectCount = ObjectCount,
+                    TotalBytes = TotalBytes,
+                    RespDatabaseIndex = _Model.RespDatabaseIndex,
+                    MultipartUploadExpiryDays = _Model.MultipartUploadExpiryDays,
+                    DefaultTtlSeconds = _Model.DefaultTtlSeconds,
+                    Cache = _Model.Cache.Clone(),
+                    CreatedUtc = _Model.CreatedUtc,
+                    LastUpdateUtc = _Model.LastUpdateUtc
+                };
+            }
+        }
+
+        /// <summary>
+        /// The container name.
+        /// </summary>
+        /// <returns>Name.</returns>
+        public string GetName()
+        {
+            lock (_Sync)
+            {
+                return _Model.Name;
+            }
+        }
+
+        /// <summary>
+        /// The container's creation time.
+        /// </summary>
+        /// <returns>Creation time.</returns>
+        public DateTime GetCreatedUtc()
+        {
+            lock (_Sync)
+            {
+                return _Model.CreatedUtc;
+            }
+        }
+
+        /// <summary>
+        /// Snapshot every entry, in no particular order.
+        /// </summary>
+        /// <returns>Entries.</returns>
+        public List<MemoryEntry> SnapshotEntries()
+        {
+            lock (_Sync)
+            {
+                return new List<MemoryEntry>(_Entries.Values);
+            }
+        }
+
+        /// <summary>
+        /// Snapshot every entry in key order.
+        /// </summary>
+        /// <returns>Entries, ascending by key (ordinal).</returns>
+        public List<MemoryEntry> SnapshotByKey()
+        {
+            lock (_Sync)
+            {
+                List<MemoryEntry> result = new List<MemoryEntry>(_KeyIndex.Count);
+                foreach (string key in _KeyIndex)
+                {
+                    MemoryEntry? entry;
+                    if (_Entries.TryGetValue(key, out entry)) result.Add(entry);
+                }
+                return result;
+            }
+        }
+
+        /// <summary>
+        /// Snapshot keys after a cursor key in key order (for <c>SCAN</c>-style paging).
+        /// </summary>
+        /// <param name="afterKey">Exclusive starting key, or null for the beginning.</param>
+        /// <param name="limit">Most keys.</param>
+        /// <returns>Keys, ascending.</returns>
+        public List<string> SnapshotKeysAfter(string? afterKey, int limit)
+        {
+            List<string> result = new List<string>();
+            if (limit <= 0) return result;
+            lock (_Sync)
+            {
+                IEnumerable<string> source = _KeyIndex;
+                if (afterKey != null && _KeyIndex.Count > 0)
+                {
+                    string max = _KeyIndex.Max!;
+                    if (StringComparer.Ordinal.Compare(afterKey, max) >= 0) return result;
+                    source = _KeyIndex.GetViewBetween(afterKey, max);
+                }
+
+                foreach (string key in source)
+                {
+                    if (afterKey != null && String.Equals(key, afterKey, StringComparison.Ordinal)) continue;
+                    result.Add(key);
+                    if (result.Count >= limit) break;
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Snapshot the entries carrying a label (exact, case-sensitive match).
+        /// </summary>
+        /// <param name="label">Label.</param>
+        /// <returns>Entries.</returns>
+        public List<MemoryEntry> SnapshotByLabel(string label)
+        {
+            lock (_Sync)
+            {
+                HashSet<MemoryEntry>? set;
+                return _LabelIndex.TryGetValue(label, out set) ? new List<MemoryEntry>(set) : new List<MemoryEntry>();
+            }
+        }
+
+        /// <summary>
+        /// Snapshot the entries carrying a tag key (exact, case-sensitive match).
+        /// </summary>
+        /// <param name="tagKey">Tag key.</param>
+        /// <returns>Entries.</returns>
+        public List<MemoryEntry> SnapshotByTagKey(string tagKey)
+        {
+            lock (_Sync)
+            {
+                HashSet<MemoryEntry>? set;
+                return _TagIndex.TryGetValue(tagKey, out set) ? new List<MemoryEntry>(set) : new List<MemoryEntry>();
+            }
+        }
+
+        /// <summary>
+        /// How many entries carry a label (exact match).
+        /// </summary>
+        /// <param name="label">Label.</param>
+        /// <returns>Count.</returns>
+        public int CountByLabel(string label)
+        {
+            lock (_Sync)
+            {
+                HashSet<MemoryEntry>? set;
+                return _LabelIndex.TryGetValue(label, out set) ? set.Count : 0;
+            }
+        }
+
+        /// <summary>
+        /// How many entries carry a tag key (exact match).
+        /// </summary>
+        /// <param name="tagKey">Tag key.</param>
+        /// <returns>Count.</returns>
+        public int CountByTagKey(string tagKey)
+        {
+            lock (_Sync)
+            {
+                HashSet<MemoryEntry>? set;
+                return _TagIndex.TryGetValue(tagKey, out set) ? set.Count : 0;
+            }
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        internal Container Model
+        {
+            get
+            {
+                return _Model;
+            }
+        }
+
+        internal bool AddEntryLocked(MemoryEntry entry)
+        {
+            if (!_Entries.TryAdd(entry.Key, entry)) return false;
+            _KeyIndex.Add(entry.Key);
+            foreach (string label in entry.Metadata.Labels) AddToIndex(_LabelIndex, label, entry);
+            foreach (string tagKey in entry.Metadata.Tags.Keys) AddToIndex(_TagIndex, tagKey, entry);
+            return true;
+        }
+
+        internal bool RemoveEntryLocked(MemoryEntry entry)
+        {
+            if (!((ICollection<KeyValuePair<string, MemoryEntry>>)_Entries).Remove(new KeyValuePair<string, MemoryEntry>(entry.Key, entry))) return false;
+            _KeyIndex.Remove(entry.Key);
+            foreach (string label in entry.Metadata.Labels) RemoveFromIndex(_LabelIndex, label, entry);
+            foreach (string tagKey in entry.Metadata.Tags.Keys) RemoveFromIndex(_TagIndex, tagKey, entry);
+            return true;
+        }
+
+        internal List<MemoryEntry> SnapshotAllLocked()
+        {
+            return new List<MemoryEntry>(_Entries.Values);
+        }
+
+        internal void AdjustCounters(long objectDelta, long byteDelta)
+        {
+            if (objectDelta != 0) Interlocked.Add(ref _ObjectCount, objectDelta);
+            if (byteDelta != 0) Interlocked.Add(ref _TotalBytes, byteDelta);
+        }
+
+        internal void AddAccountedBytes(long delta)
+        {
+            if (delta != 0) Interlocked.Add(ref _AccountedBytes, delta);
+        }
+
+        internal void MarkRemoved()
+        {
+            Volatile.Write(ref _Removed, true);
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static void AddToIndex(Dictionary<string, HashSet<MemoryEntry>> index, string term, MemoryEntry entry)
+        {
+            HashSet<MemoryEntry>? set;
+            if (!index.TryGetValue(term, out set))
+            {
+                set = new HashSet<MemoryEntry>();
+                index[term] = set;
+            }
+
+            set.Add(entry);
+        }
+
+        private static void RemoveFromIndex(Dictionary<string, HashSet<MemoryEntry>> index, string term, MemoryEntry entry)
+        {
+            HashSet<MemoryEntry>? set;
+            if (!index.TryGetValue(term, out set)) return;
+            set.Remove(entry);
+            if (set.Count == 0) index.Remove(term);
+        }
+
+        #endregion
+    }
+}
