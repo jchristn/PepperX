@@ -13,6 +13,8 @@ namespace PepperX.Server.Api.Resp
     using System.Threading.Tasks;
     using PepperX.Core;
     using PepperX.Core.Database;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.Strings;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
@@ -43,6 +45,7 @@ namespace PepperX.Server.Api.Resp
         private readonly LoggingModule? _Logging;
 
         private readonly ConcurrentDictionary<Guid, RespConnectionState> _States = new ConcurrentDictionary<Guid, RespConnectionState>();
+        private readonly IStringEngine? _Engine;
         private readonly ConcurrentDictionary<string, SemaphoreSlim> _KeyLocks = new ConcurrentDictionary<string, SemaphoreSlim>();
         private readonly ConcurrentDictionary<Guid, Channel<List<string>>> _Queues = new ConcurrentDictionary<Guid, Channel<List<string>>>();
         private readonly ConcurrentDictionary<string, bool> _KnownContainers = new ConcurrentDictionary<string, bool>();
@@ -66,9 +69,11 @@ namespace PepperX.Server.Api.Resp
         /// <param name="db">Metadata database driver.</param>
         /// <param name="settings">RESP settings.</param>
         /// <param name="logging">Optional logging module.</param>
+        /// <param name="engine">Durable-mode string engine, or null: when set, the INCR family and INCRBYFLOAT run through it under the key lock (M8-03).</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public RespProtocolHandler(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, IMetadataDatabaseDriver db, RespSettings settings, LoggingModule? logging)
+        public RespProtocolHandler(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, IMetadataDatabaseDriver db, RespSettings settings, LoggingModule? logging, IStringEngine? engine = null)
         {
+            _Engine = engine;
             _Expiry = expiry ?? throw new ArgumentNullException(nameof(expiry));
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
             _Writes = writes ?? throw new ArgumentNullException(nameof(writes));
@@ -637,6 +642,20 @@ namespace PepperX.Server.Api.Resp
         private async Task<byte[]> IncrByAsync(RespConnectionState state, string key, long delta, CancellationToken ct)
         {
             if (string.IsNullOrEmpty(key)) return RespWire.Error("ERR wrong number of arguments");
+            if (_Engine != null)
+            {
+                // Durable mode (M8-03): the engine runs the read-modify-write under the key's cluster-wide lock.
+                try
+                {
+                    DataTypeContext context = await EngineContextAsync(state, ct).ConfigureAwait(false);
+                    StringIncrementResult result = await _Engine.StringIncrementAsync(context, new StringIncrementRequest { Key = key, Delta = delta }, ct).ConfigureAwait(false);
+                    return RespWire.Integer(result.Value);
+                }
+                catch (CommandException e)
+                {
+                    return RespWire.Error(e.Message);
+                }
+            }
 
             string container = await ContainerNameAsync(state, ct).ConfigureAwait(false);
             SemaphoreSlim gate = _KeyLocks.GetOrAdd(container + "\n" + key, _ => new SemaphoreSlim(1, 1));
@@ -668,6 +687,20 @@ namespace PepperX.Server.Api.Resp
             string key = args[1];
             if (!double.TryParse(args[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double delta))
                 return RespWire.Error("ERR value is not a valid float");
+            if (_Engine != null)
+            {
+                if (Double.IsNaN(delta) || Double.IsInfinity(delta)) return RespWire.Error("ERR increment would produce NaN or Infinity");
+                try
+                {
+                    DataTypeContext context = await EngineContextAsync(state, ct).ConfigureAwait(false);
+                    StringIncrementFloatResult result = await _Engine.StringIncrementFloatAsync(context, new StringIncrementFloatRequest { Key = args[1], Delta = delta }, ct).ConfigureAwait(false);
+                    return RespWire.BulkString(result.Text);
+                }
+                catch (CommandException e)
+                {
+                    return RespWire.Error(e.Message);
+                }
+            }
 
             string container = await ContainerNameAsync(state, ct).ConfigureAwait(false);
             SemaphoreSlim gate = _KeyLocks.GetOrAdd(container + "\n" + key, _ => new SemaphoreSlim(1, 1));
@@ -695,6 +728,15 @@ namespace PepperX.Server.Api.Resp
         #endregion
 
         #region Private-Methods-Helpers
+
+        private async Task<DataTypeContext> EngineContextAsync(RespConnectionState state, CancellationToken ct)
+        {
+            await EnsureContainerAsync(state, ct).ConfigureAwait(false);
+            string name = await ContainerNameAsync(state, ct).ConfigureAwait(false);
+            Container? container = await _Db.Containers.ReadByNameAsync(name, ct).ConfigureAwait(false);
+            if (container == null) throw new CommandException("ERR container " + name + " not found");
+            return new DataTypeContext(new DataTypeContainer(container.Id, container.Name, state.DatabaseIndex));
+        }
 
         private async Task<string> ContainerNameAsync(RespConnectionState state, CancellationToken ct)
         {
