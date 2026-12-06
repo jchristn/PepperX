@@ -122,5 +122,27 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="token">Cancellation token.</param>
         /// <returns>All current upload identifiers.</returns>
         Task<IReadOnlyList<string>> ListActiveUploadIdsAsync(CancellationToken token = default);
+
+        /// <summary>
+        /// List in-progress uploads across all containers, oldest first, at most <paramref name="maxUploads"/>
+        /// (the analytics live view and multipart gauges, M25-05). The default implementation reads each id from
+        /// <see cref="ListActiveUploadIdsAsync"/> through <see cref="ReadUploadAsync"/>; drivers may override it.
+        /// </summary>
+        /// <param name="maxUploads">Most uploads returned; 0 or less for all.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Uploads, oldest first.</returns>
+        async Task<IReadOnlyList<MultipartUpload>> ListActiveUploadsAsync(int maxUploads, CancellationToken token = default)
+        {
+            IReadOnlyList<string> ids = await ListActiveUploadIdsAsync(token).ConfigureAwait(false);
+            List<MultipartUpload> uploads = new List<MultipartUpload>(ids.Count);
+            foreach (string id in ids)
+            {
+                MultipartUpload? upload = await ReadUploadAsync(id, token).ConfigureAwait(false);
+                if (upload != null) uploads.Add(upload);
+            }
+            uploads.Sort((a, b) => a.InitiatedUtc.CompareTo(b.InitiatedUtc));
+            if (maxUploads > 0 && uploads.Count > maxUploads) uploads.RemoveRange(maxUploads, uploads.Count - maxUploads);
+            return uploads;
+        }
     }
 }

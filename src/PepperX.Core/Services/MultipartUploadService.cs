@@ -25,7 +25,48 @@ namespace PepperX.Core.Services
     /// </summary>
     public sealed class MultipartUploadService
     {
+        #region Public-Members
+
+        /// <summary>
+        /// Uploads initiated since start (the analytics <c>MultipartInitiated</c> gauge reads deltas).
+        /// </summary>
+        public long InitiatedCount
+        {
+            get
+            {
+                return Interlocked.Read(ref _InitiatedCount);
+            }
+        }
+
+        /// <summary>
+        /// Uploads completed since start.
+        /// </summary>
+        public long CompletedCount
+        {
+            get
+            {
+                return Interlocked.Read(ref _CompletedCount);
+            }
+        }
+
+        /// <summary>
+        /// Uploads aborted since start.
+        /// </summary>
+        public long AbortedCount
+        {
+            get
+            {
+                return Interlocked.Read(ref _AbortedCount);
+            }
+        }
+
+        #endregion
+
         #region Private-Members
+
+        private long _InitiatedCount = 0;
+        private long _CompletedCount = 0;
+        private long _AbortedCount = 0;
 
         private readonly IMetadataDatabaseDriver _Db;
         private readonly IExtentStorageDriver _Storage;
@@ -124,6 +165,7 @@ namespace PepperX.Core.Services
             finally
             {
                 PepperXTelemetry.RecordMultipart("initiate", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+                if (__ok) Interlocked.Increment(ref _InitiatedCount);
             }
         }
 
@@ -319,6 +361,7 @@ namespace PepperX.Core.Services
             finally
             {
                 PepperXTelemetry.RecordMultipart("complete", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+                if (__ok) Interlocked.Increment(ref _CompletedCount);
             }
         }
 
@@ -352,6 +395,7 @@ namespace PepperX.Core.Services
             finally
             {
                 PepperXTelemetry.RecordMultipart("abort", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+                if (__ok) Interlocked.Increment(ref _AbortedCount);
             }
         }
 

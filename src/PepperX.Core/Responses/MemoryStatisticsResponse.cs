@@ -138,6 +138,16 @@ namespace PepperX.Core.Responses
         public long RequestHistoryCapacity { get; set; } = 0;
 
         /// <summary>
+        /// Estimated bytes of the analytics store (M25.4; never counted against the limit).
+        /// </summary>
+        public long AnalyticsBytes { get; set; } = 0;
+
+        /// <summary>
+        /// Bound of the analytics store (<c>Analytics.MemoryMaxBytes</c>).
+        /// </summary>
+        public long AnalyticsMaxBytes { get; set; } = 0;
+
+        /// <summary>
         /// Eviction passes run.
         /// </summary>
         public long EvictionPasses { get; set; } = 0;
