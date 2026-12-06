@@ -183,7 +183,8 @@ namespace PepperX.Server.Api.Resp
             }
 
             List<CommandReply> rebuilt = new List<CommandReply>(infoItems);
-            rebuilt[9] = CommandReply.Arr(keptSubInfo);
+            // Redis replies an empty set (~0) for a command without subcommands; keep the captured kind.
+            rebuilt[9] = infoItems[9].Kind == CommandReplyKindEnum.Set ? CommandReply.SetOf(keptSubInfo) : CommandReply.Arr(keptSubInfo);
             CommandReply filteredInfo = CommandReply.Arr(rebuilt);
             CommandReply? filteredDocs = docs == null ? null : FilterDocs(docs, implemented);
             return FromInfo(name, filteredInfo, filteredDocs, dataTypeSpec, subs);
