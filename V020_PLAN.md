@@ -945,21 +945,21 @@ v0.1.4 database (fixture dump committed under `src/Test.Shared/Fixtures/`).
 
 - [x] **M8-01** `PostgresqlKeyLockMethods`: 64-bit lock ids from container id and key, ascending
   acquisition, transaction scope.
-- [ ] **M8-02** `PostgresqlDataTypeEngine` for every operation in `IDataTypeEngine`, one transaction
+- [x] **M8-02** `PostgresqlDataTypeEngine` for every operation in `IDataTypeEngine`, one transaction
   per command (D8), using the member tables. String commands run the existing services inside the
   key lock, so strings keep their extent files, checksums, cache, and leases.
-- [ ] **M8-03** Replace the compare-and-swap loop for the `INCR` family and the other read-modify-write
+- [x] **M8-03** Replace the compare-and-swap loop for the `INCR` family and the other read-modify-write
   string commands with the key lock; `Resp.CasRetryCount` becomes ignored and documented as obsolete.
-- [ ] **M8-04** List position allocation and renumbering; sorted-set rank queries; stream id
+- [x] **M8-04** List position allocation and renumbering; sorted-set rank queries; stream id
   generation under the key lock; consumer-group pending-entries bookkeeping.
-- [ ] **M8-05** Hash field expiry: lazy checks in every hash query (`expires_utc > now()`), and the
+- [x] **M8-05** Hash field expiry: lazy checks in every hash query (`expires_utc > now()`), and the
   sweeper extended to delete expired fields (and the key when the last field expires), with
   `hexpired` notifications.
 - [x] **M8-06** `StructuredSnapshotWriter` (D7): dirty tracking, debounced writes, synchronous mode at
   `0`, pickup of dirty values left by a dead node, and the `snapshot_utc` column.
 - [x] **M8-07** `RehydrationService`: version 2 snapshots rebuild member rows; `Verify` reports stale
   snapshots; `Rebuild` restores values as of their snapshot.
-- [ ] **M8-08** Replacement between string and structured values through the existing replace path;
+- [x] **M8-08** Replacement between string and structured values through the existing replace path;
   janitor purges member rows (cascade) and snapshot files.
 - [x] **M8-09** Janitor removes extent files with no `extents` row older than one hour (orphans from
   aborted Durable transactions, D10), logged at Info.
