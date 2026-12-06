@@ -27,6 +27,16 @@ namespace PepperX.Server.Api.Mcp
     /// </summary>
     public sealed class McpProtocolHandler
     {
+        #region Public-Members
+
+        /// <summary>
+        /// Backup service for the backup tools (D37), set by the host before <see cref="Start"/>; null answers
+        /// them with an error.
+        /// </summary>
+        public BackupService? Backups { get; set; } = null;
+
+        #endregion
+
         #region Private-Members
 
         /*
@@ -135,6 +145,7 @@ namespace PepperX.Server.Api.Mcp
             _Tcp.ServerVersion = Constants.ProductVersion;
 
             RegisterTools();
+            RegisterBackupTools();
 
             _ = _Http.StartAsync(_Cts.Token);
             _ = _Tcp.StartAsync(_Cts.Token);
@@ -251,6 +262,60 @@ namespace PepperX.Server.Api.Mcp
 
             Reg("pepperx_nodes", "List cluster nodes.", SchemaNoArgs(), async (a, ct) =>
                 Ok(await _Statistics.GetNodesAsync(ct).ConfigureAwait(false)));
+        }
+
+        private void RegisterBackupTools()
+        {
+            // Backups (D37). Durable mode only: a Memory-mode node answers each with a NotSupportedInMode error.
+            Reg("pepperx_backup_create", "Take a backup of one container (container) or of the whole node. No payload is copied: the backup references every object's extents at one point in time. Waits for completion and returns the backup.", Schema(new
+            {
+                name = Prop("string", "Backup name. Defaults to the backup identifier."),
+                container = Prop("string", "Container to back up. Omit for the whole node."),
+                retentionDays = Prop("integer", "Days to keep the backup; 0 keeps it until deleted. Defaults to the node's Backups.RetentionDays.")
+            }), async (a, ct) =>
+                Ok(await RequireBackups().CreateAsync(new BackupCreateRequest { Name = a.Name, Container = a.Container, RetentionDays = a.RetentionDays }, ct).ConfigureAwait(false)));
+
+            Reg("pepperx_backup_list", "List backups, newest first.", Schema(new
+            {
+                container = Prop("string", "Only backups of this container."),
+                maxResults = Prop("integer", "Maximum results to return (1-1000). Defaults to 100."),
+                continuationToken = Prop("string", "ContinuationToken from the previous page, to fetch the next one.")
+            }), async (a, ct) =>
+            {
+                int max = a.MaxResults ?? 100;
+                if (max < 1 || max > 1000) return Err("maxResults must be from 1 to 1000.");
+                return Ok(await RequireBackups().ListAsync(max, a.ContinuationToken, a.Container, ct).ConfigureAwait(false));
+            });
+
+            Reg("pepperx_backup_read", "Read a backup, with its state and progress.", Schema(new
+            {
+                backupId = Prop("string", "Backup identifier.")
+            }, "backupId"), async (a, ct) =>
+                Ok(await RequireBackups().ReadAsync(a.BackupId ?? string.Empty, ct).ConfigureAwait(false)));
+
+            Reg("pepperx_backup_delete", "Delete a backup. Extents only it kept are reclaimed.", Schema(new
+            {
+                backupId = Prop("string", "Backup identifier.")
+            }, "backupId"), async (a, ct) =>
+            {
+                await RequireBackups().DeleteAsync(a.BackupId ?? string.Empty, ct).ConfigureAwait(false);
+                return Ok(new { Deleted = true });
+            });
+
+            Reg("pepperx_backup_restore", "Restore a backup into its original containers, or into targetContainer (created when missing). Restored objects share the backup's extents; no payload is copied.", Schema(new
+            {
+                backupId = Prop("string", "Backup identifier."),
+                targetContainer = Prop("string", "Container to restore into. Omit to restore into the original containers."),
+                sourceContainer = Prop("string", "For a whole-node backup, restore only this container."),
+                clearTarget = Prop("boolean", "Delete every object in each restored container first. Defaults to false.")
+            }, "backupId"), async (a, ct) =>
+                Ok(await RequireBackups().RestoreAsync(a.BackupId ?? string.Empty, new BackupRestoreRequest { TargetContainer = a.TargetContainer, SourceContainer = a.SourceContainer, ClearTarget = a.ClearTarget }, ct).ConfigureAwait(false)));
+        }
+
+        private BackupService RequireBackups()
+        {
+            if (Backups == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Backups are not wired on this listener.");
+            return Backups;
         }
 
         /*
