@@ -1352,10 +1352,10 @@ SDK suites green; console apps run end to end.
 - [x] **M18-02** Folder **Data types**: write and read an envelope for each type, member paging,
   enumeration by `valueType`, a malformed envelope (`400` example), the command endpoint for each
   type, a transaction that commits and one aborted by a watched version, a command error example.
-- [ ] **M18-02A** Folder **Redis 8 types and search**: envelope write and read for JSON, each sketch,
+- [x] **M18-02A** Folder **Redis 8 types and search**: envelope write and read for JSON, each sketch,
   a time series, and a vector set; `JSON.GET`, `TS.RANGE`, `VSIM`, `FT.CREATE`, `FT.SEARCH`, and
   `FT.AGGREGATE` through `/command`; `GET /indexes` and `/indexes/{name}`.
-- [ ] **M18-03** Folder **Memory mode**: health mode, memory stats, top keys, live policy and limit
+- [x] **M18-03** Folder **Memory mode**: health mode, memory stats, top keys, live policy and limit
   change, restart with and without confirmation, rehydrate refused, a `507` example, cache
   `Applicable: false`.
 - [x] **M18-04** Saved responses on every existing object request updated with `ValueType`,
