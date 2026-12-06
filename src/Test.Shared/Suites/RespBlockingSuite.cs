@@ -255,6 +255,7 @@ b EXISTS {p}l
 ");
             Parity(cases, "T-BLK-25", "A key that becomes another type and expires leaves the waiter to time out", @"
 a SEND BLPOP {p}l 1
+a QUIET
 b SET {p}l str PX 100
 a READ
 b EXISTS {p}l

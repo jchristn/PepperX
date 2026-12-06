@@ -182,6 +182,17 @@ namespace PepperX.Server
         /// </summary>
         public RespKeyspaceNotifier? KeyspaceNotifier { get; private set; }
 
+        /// <summary>
+        /// The object event bus, available after start.
+        /// </summary>
+        public ObjectEventBus? Events
+        {
+            get
+            {
+                return _Events;
+            }
+        }
+
         #endregion
 
         #region Private-Members

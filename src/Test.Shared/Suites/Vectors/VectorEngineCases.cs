@@ -289,8 +289,23 @@ namespace Test.Shared.Suites.Vectors
 
             cases.Add(SnapshotCase());
 
-            cases.Add(new TestCaseDescriptor(VectorKit.Suite, "T-VEC-52", "T-VEC-52: Keyspace notifications (__keyspace@ and __keyevent@) delivered for VADD, VREM, VSETATTR",
-                _ => Task.CompletedTask, skipReason: "Needs the RESP keyspace notifier (M11D-03 with M12)"));
+            cases.Add(new TestCaseDescriptor(VectorKit.Suite, "T-VEC-52", "T-VEC-52: Keyspace notifications (__keyspace@ and __keyevent@) delivered for VADD, VREM, VSETATTR (Memory and Durable)", async ct =>
+            {
+                // As in Redis 8.12.1: a vector set notifies new when created and del when deleted, nothing else.
+                await KeyspaceProbe.OnBothTargetsAsync(async (port, token) =>
+                {
+                    await using (KeyspaceProbe p = await KeyspaceProbe.StartAsync(port, 0, "KEAn", token).ConfigureAwait(false))
+                    {
+                        Check.Equal("KS v new | KE new v", String.Join(" | ", await p.RunAsync("VADD", "v", "VALUES", "2", "1", "2", "e1").ConfigureAwait(false)), "VADD creates");
+                        Check.Equal(String.Empty, String.Join(" | ", await p.RunAsync("VADD", "v", "VALUES", "2", "3", "4", "e2").ConfigureAwait(false)), "VADD to an existing set");
+                        Check.Equal(String.Empty, String.Join(" | ", await p.RunAsync("VSETATTR", "v", "e1", "{\"a\":1}").ConfigureAwait(false)), "VSETATTR");
+                        Check.Equal(String.Empty, String.Join(" | ", await p.RunAsync("VREM", "v", "e1").ConfigureAwait(false)), "VREM");
+                        Check.Equal(String.Empty, String.Join(" | ", await p.RunAsync("VREM", "v", "e2").ConfigureAwait(false)), "VREM of the last element");
+                        Check.Equal("KS v new | KE new v", String.Join(" | ", await p.RunAsync("VADD", "v", "VALUES", "2", "1", "2", "e1").ConfigureAwait(false)), "VADD recreates");
+                        Check.Equal("KS v del | KE del v", String.Join(" | ", await p.RunAsync("DEL", "v").ConfigureAwait(false)), "DEL");
+                    }
+                }, ct).ConfigureAwait(false);
+            }));
         }
 
         #endregion
@@ -537,10 +552,11 @@ namespace Test.Shared.Suites.Vectors
                     if (evt == null || evt.Key != "ev") continue;
                     seen.Add(evt.EventType + ":" + (evt.Command ?? "-") + ":" + evt.ValueType);
                 }
+                // The emptied set is deleted by VREM (M12): Redis sends no del notification for it, so the event names vrem.
                 string expected = String.Join(",", new string[]
                 {
                     "Modified:vadd:VectorSet", "Modified:vadd:VectorSet", "Modified:vadd:VectorSet", "Modified:vsetattr:VectorSet",
-                    "Modified:vrem:VectorSet", "Modified:vrem:VectorSet", "Deleted:del:VectorSet"
+                    "Modified:vrem:VectorSet", "Modified:vrem:VectorSet", "Deleted:vrem:VectorSet"
                 });
                 Check.Equal(expected, String.Join(",", seen), engine.Mode + " events in order; none for no-op VSETATTR, VREM, or reads");
             }

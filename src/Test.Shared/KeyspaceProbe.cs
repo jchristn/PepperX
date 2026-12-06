@@ -63,6 +63,33 @@ namespace Test.Shared
         }
 
         /// <summary>
+        /// Run a body against a fresh Memory server, then a fresh Durable server when PostgreSQL is available, each
+        /// with only RESP enabled (for suites that are not retargeted per mode).
+        /// </summary>
+        /// <param name="body">Body, given the server's RESP port.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public static async Task OnBothTargetsAsync(Func<int, CancellationToken, Task> body, CancellationToken token)
+        {
+            List<TestTargetEnum> targets = new List<TestTargetEnum> { TestTargetEnum.Memory };
+            if (PostgresTestFixture.IsAvailable()) targets.Add(TestTargetEnum.Durable);
+            foreach (TestTargetEnum target in targets)
+            {
+                await using (RestTestServer server = await RestTestServer.StartAsync(target, false, true, false, false, null, token).ConfigureAwait(false))
+                {
+                    try
+                    {
+                        await body(server.RespPort, token).ConfigureAwait(false);
+                    }
+                    catch (Exception e)
+                    {
+                        throw new InvalidOperationException(target + ": " + e.Message, e);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
         /// Set the flags and subscribe.
         /// </summary>
         /// <param name="port">The node's RESP port.</param>

@@ -26,6 +26,7 @@ namespace PepperX.Core.Database.Postgresql.Engine
         private readonly DataTypeContainer _Container;
         private readonly Dictionary<string, TimeSeriesHandle> _Handles = new Dictionary<string, TimeSeriesHandle>(StringComparer.Ordinal);
         private readonly List<SeriesState> _Dirty = new List<SeriesState>();
+        private int _NotifySequence = 0;
 
         #endregion
 
@@ -129,8 +130,15 @@ namespace PepperX.Core.Database.Postgresql.Engine
             if (!_Handles.TryGetValue(key, out h)) return;
             SeriesState? state = h.EngineState as SeriesState;
             if (state == null) return;
-            if (state.EventName == null) state.EventName = eventName;
-            else state.LaterEventNames.Add(eventName);
+            if (state.EventName == null)
+            {
+                state.EventName = eventName;
+                state.NotifyOrder = _NotifySequence++;
+            }
+            else
+            {
+                state.LaterEventNames.Add(eventName);
+            }
             MarkDirty(state);
         }
 
@@ -146,8 +154,20 @@ namespace PepperX.Core.Database.Postgresql.Engine
         /// <returns>Task.</returns>
         internal async Task CompleteAsync(CancellationToken token)
         {
-            foreach (KeyValuePair<string, TimeSeriesHandle> pair in _Handles)
+            // Series are completed in the order of their first notification, so events leave in the order Redis
+            // sends them (a compaction destination's ts.add:dest before the source's ts.add).
+            List<KeyValuePair<string, TimeSeriesHandle>> ordered = new List<KeyValuePair<string, TimeSeriesHandle>>(_Handles);
+            List<int> positions = new List<int>();
+            for (int i = 0; i < ordered.Count; i++) positions.Add(i);
+            positions.Sort((a, b) =>
             {
+                int oa = (ordered[a].Value.EngineState as SeriesState)?.NotifyOrder ?? Int32.MaxValue;
+                int ob = (ordered[b].Value.EngineState as SeriesState)?.NotifyOrder ?? Int32.MaxValue;
+                return oa != ob ? oa.CompareTo(ob) : a.CompareTo(b);
+            });
+            foreach (int position in positions)
+            {
+                KeyValuePair<string, TimeSeriesHandle> pair = ordered[position];
                 SeriesState? state = pair.Value.EngineState as SeriesState;
                 if (state == null || !state.Dirty || pair.Value.Meta == null) continue;
                 TimeSeriesMeta meta = pair.Value.Meta;
@@ -195,6 +215,8 @@ namespace PepperX.Core.Database.Postgresql.Engine
             internal string? EventName { get; set; } = null;
 
             internal List<string> LaterEventNames { get; } = new List<string>();
+
+            internal int NotifyOrder { get; set; } = Int32.MaxValue;
         }
 
         #endregion
