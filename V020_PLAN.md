@@ -1154,7 +1154,7 @@ results reach recall of at least 0.95 at the default `EF` on a 100,000-element s
 - [ ] **M11E-03** `Tokenizer`, `StopWords`, `SnowballStemmer` (every language the pinned Redis
   supports), field weights, `NOSTEM`, `PHONETIC`, `SORTABLE`, `UNF`, `NOINDEX`, `WITHSUFFIXTRIE`,
   `INDEXEMPTY`, `INDEXMISSING`, `CASESENSITIVE`, `SEPARATOR`.
-- [ ] **M11E-04** `QueryParser` for each dialect: terms, phrases, `SLOP`/`INORDER`, prefix, suffix,
+- [x] **M11E-04** `QueryParser` for each dialect: terms, phrases, `SLOP`/`INORDER`, prefix, suffix,
   infix, wildcard, fuzzy, numeric ranges, tags, geo radius and `GEOSHAPE` (`WITHIN`, `CONTAINS`,
   `INTERSECTS`, `DISJOINT`), vector KNN and range queries with `PARAMS`, boolean, negation,
   optional terms, field modifiers, attributes (`$weight`, `$slop`, `$inorder`, `$phonetic`).
@@ -2352,3 +2352,25 @@ deviation from this plan (new decisions go into §2 as well).
   trimming does not move the max deleted id; a hash's member count includes expired fields until the
   sweeper runs; snapshot reads use a database snapshot rather than the key lock. Merged regression
   (with M6, M11B, M11D, M11F) on net10.0: 1727 cases, 1659 passed, 0 failed, 68 skipped.
+- **2026-12-06: M11C-01, M11A-01, and the M11E core (agent tracks, merged).** Time series:
+  `TimeSeriesChunk` matching Redis's chunk sizes, all 15 aggregators of 8.12.1, alignment, empty
+  buckets, filters, `LabelFilter`, `CompactionRule` with saveable bucket state, duplicate policies,
+  retention, `GROUPBY`/`REDUCE`, `ITimeSeriesEngine` (21 commands), shared operations over abstract
+  sample stores and keyspaces, envelope and snapshot; T-TSR 25 passed and 11 skipped, 784 captured
+  commands byte for byte in RESP2 and RESP3. Durable integration needs a `ts_rules.state` column.
+  Finding: RedisTimeSeries 8.12.1 looks up compaction keys in db 0 from any other database, so
+  `LATEST` and past upserts misbehave outside db 0 (PepperX does not copy this). JSON: ordered document
+  model with typed arrays, a port of RedisJSON's parser, formatter, and JSONPath (filters, recursive
+  descent, slices, unions, functions, legacy paths), `IJsonEngine`, shared `JsonOperations`; T-JSN 110
+  passed and 10 skipped, 1,364 captured commands byte for byte. Deviations: multi-path `JSON.GET` and
+  `EXPAND` maps follow argument or document order; `JSON.DEBUG MEMORY` reports the accounting estimate;
+  `FORMAT BSON` is refused. Finding: `JSON.SET k $[0] '"x"'` on a typed array is a likely crash input
+  (never sent). Query Engine core: `FT.CREATE`/`FT.ALTER` schema parser, tokenizer, stop words, Snowball
+  stemmers, Double Metaphone, query parser for dialects 1 to 4 with `FT.EXPLAIN` output matching 724
+  captured replies byte for byte, an in-memory index, the seven scorers with `EXPLAINSCORE`, the
+  `FT.AGGREGATE` pipeline with `APPLY` and all 15 reducers, and `ISearchEngine` (32 operations); Search
+  suites 158 passed and 6 skipped. Deviations: Chinese segmentation not ported; aggregate groups in
+  first-seen order; `GEOSHAPE` planar; legacy `FT.ADD`/`FT.DEL`/`FT.GET`/`FT.MGET`/`FT.DROP` left out per
+  §6. Finding: `FT.CREATE ix SCHEMA t TEXT WEIGHT` (WEIGHT last) crashed and hung the reference Redis
+  (assertion `object.c:1168`). Merged regression on net10.0: 2047 cases, 1952 passed, 0 failed,
+  95 skipped.

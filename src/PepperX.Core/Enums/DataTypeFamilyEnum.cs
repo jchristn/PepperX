@@ -93,6 +93,11 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// JSON documents (RedisJSON).
         /// </summary>
-        Json
+        Json,
+
+        /// <summary>
+        /// The Query Engine (<c>FT.*</c>): search indexes, queries, aggregations, dictionaries, suggestions.
+        /// </summary>
+        Search
     }
 }

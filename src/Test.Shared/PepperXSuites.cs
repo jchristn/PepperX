@@ -41,6 +41,9 @@ namespace Test.Shared
                     VectorSetSuite.Build(),
                     DataTypeEngineContractSuite.Build(durable.CreateEngine, null, "Durable", durable.BeforeAsync, durable.AfterAsync,
                         DurableContractTarget.IsAvailable ? null : "PostgreSQL test database unavailable"),
+                    SearchSchemaSuite.Build(),
+                    SearchStemmerSuite.Build(),
+                    SearchCommandSuite.Build(),
                     ExtentFormatSuite.Build(),
                     DiskStorageDriverSuite.Build(),
                     DiskStorageDriverSuite.Build(TestTargetEnum.Memory),
@@ -113,7 +116,11 @@ namespace Test.Shared
                     OtlpLogExportSuite.Build(),
                     RobustnessSuite.Build(),
                     ModeServerSuite.Build(),
-                    TestTarget.Retarget(RobustnessSuite.Build(), TestTargetEnum.Memory)
+                    TestTarget.Retarget(RobustnessSuite.Build(), TestTargetEnum.Memory),
+                    SearchQuerySuite.Build(),
+                    SearchScoringSuite.Build(),
+                    SearchAggregateSuite.Build(),
+                    SearchTokenizerSuite.Build()
                 };
             }
         }
