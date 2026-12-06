@@ -1,15 +1,21 @@
 # PepperX REST API
 
-The native REST surface. It is the most complete of the five protocols — every capability PepperX has
-is reachable here, and the other four expose subsets shaped by their own conventions.
+The native REST surface of PepperX 0.2.0 (alpha). It is the most complete of the five protocols: every
+capability PepperX has is reachable here, and the other four expose subsets shaped by their own
+conventions.
 
 A running node serves interactive documentation generated from the same route definitions:
 
-- Swagger UI — `http://localhost:8000/swagger`
-- OpenAPI document — `http://localhost:8000/openapi.json`
+- Swagger UI: `http://localhost:8000/swagger`
+- OpenAPI document: `http://localhost:8000/openapi.json`
 
 If this file and `/openapi.json` ever disagree, the OpenAPI document is authoritative: it is produced
-by the server itself.
+by the server itself. Routes that deal with Redis data types carry the `Data Types` tag there.
+
+Every route works in both server modes, Durable and Memory (see [`MEMORY_MODE.md`](MEMORY_MODE.md)),
+unless its section says otherwise. What a structured value (a hash, list, sorted set, JSON document,
+and so on) looks like when you read or write it is described once, in
+[`DATA_TYPES.md`](DATA_TYPES.md); this file covers the routes.
 
 ---
 
@@ -19,10 +25,15 @@ by the server itself.
 - [Health](#health)
 - [Containers](#containers)
 - [Objects](#objects)
+- [Structured values on the object routes](#structured-values-on-the-object-routes)
 - [Metadata](#metadata)
 - [Expiry](#expiry)
 - [Search and enumeration](#search-and-enumeration)
+- [Command interface](#command-interface)
+- [Search indexes](#search-indexes)
+- [Backups](#backups)
 - [Admin](#admin)
+- [Memory (Memory mode)](#memory-memory-mode)
 - [Request history](#request-history)
 - [Errors](#errors)
 
@@ -39,7 +50,7 @@ destructive ones. Do not expose a node to an untrusted network.
 ### Object keys travel as a query parameter
 
 Object keys may contain slashes, spaces, and any other character, which makes them unsuitable for a
-path segment — a key like `reports/2026/q1.pdf` would be indistinguishable from a nested route. Keys
+path segment: a key like `reports/2026/q1.pdf` would be indistinguishable from a nested route. Keys
 are therefore passed as `?key=`, URL-encoded:
 
 ```
@@ -60,8 +71,10 @@ The server neither accepts nor emits local times.
 
 ### Content types
 
-Request and response bodies are `application/json` unless stated otherwise. Object payloads are
-transferred as raw bytes with whatever content type the object was written with.
+Request and response bodies are `application/json` unless stated otherwise. String payloads are
+transferred as raw bytes with whatever content type the object was written with. Structured values
+are read and written as a JSON value envelope with the content type
+`application/vnd.pepperx.value+json`.
 
 ---
 
@@ -69,17 +82,20 @@ transferred as raw bytes with whatever content type the object was written with.
 
 ### `GET /`
 
-Product identity and uptime. This is what a client should call to confirm it is talking to PepperX
-rather than some other service on the same port.
+Product identity, server mode, and uptime. This is what a client should call to confirm it is talking
+to PepperX rather than some other service on the same port.
 
 ```json
 {
   "Name": "PepperX",
-  "Version": "1.0.0",
-  "StartTimeUtc": "2026-07-23T23:27:45.895895Z",
+  "Version": "0.2.0",
+  "Mode": "Durable",
+  "StartTimeUtc": "2026-12-06T09:27:45.895895Z",
   "UptimeMs": 29133.9071
 }
 ```
+
+`Mode` is `Durable` or `Memory`.
 
 ### `HEAD /`
 
@@ -90,20 +106,21 @@ Returns `200` when the process is running. No body.
 Health check for monitors and orchestrators.
 
 ```json
-{ "Status": "Healthy", "Product": "PepperX", "Version": "1.0.0" }
+{ "Status": "Healthy", "Product": "PepperX", "Version": "0.2.0", "Mode": "Memory" }
 ```
 
-This is the endpoint the Docker healthcheck uses. It reports process liveness — it does not probe the
-database or storage, so a node can report healthy while PostgreSQL is down. Use `GET /v1.0/admin/stats`
-if you need to know whether the node's dependencies are actually reachable.
+This is the endpoint the Docker healthcheck uses. It reports process liveness. It does not probe the
+database or storage, so a Durable node can report healthy while PostgreSQL is down. Use
+`GET /v1.0/admin/stats` if you need to know whether the node's dependencies are reachable.
 
 ---
 
 ## Containers
 
-A container holds objects and maps one-to-one onto an S3 bucket. Names must be 3–63 characters of
-lowercase letters, digits, and hyphens, starting and ending with a letter or digit — the S3 bucket
-naming rules, so that a container created over REST is addressable over S3.
+A container holds objects and maps one-to-one onto an S3 bucket and, through its RESP database index,
+onto a Redis database. Names must be 3 to 63 characters of lowercase letters, digits, and hyphens,
+starting and ending with a letter or digit. These are the S3 bucket naming rules, so a container
+created over REST is addressable over S3.
 
 ### `PUT /v1.0/containers`
 
@@ -119,9 +136,9 @@ curl -X PUT http://localhost:8000/v1.0/containers \
 |---|---|---|---|
 | `Name` | string | yes | Must satisfy the naming rules above |
 | `Tags` | object | no | String-to-string map |
-| `Cache` | object | no | Per-container [cache settings](#put-v10containerscontainercache). **When omitted, the container defaults to caching enabled (LRU).** Pass `{"Enabled":false}` to opt out |
+| `Cache` | object | no | Per-container [cache settings](#put-v10containerscontainercache). **When omitted, the container defaults to caching enabled (LRU).** Pass `{"Enabled":false}` to opt out. Ignored in Memory mode |
 | `RespDatabaseIndex` | int | no | Claim a [RESP database index](#put-v10containerscontainerresp-index) for this container. Must be unique across containers; a conflict fails with `409` |
-| `MultipartUploadExpiryDays` | int | no | Per-container [multipart-upload expiry](#put-v10containerscontainermultipart-expiry) in days, `1`–`365`. When omitted or `null`, the container inherits the system-wide `S3.MultipartUploadExpiryDays` default |
+| `MultipartUploadExpiryDays` | int | no | Per-container [multipart-upload expiry](#put-v10containerscontainermultipart-expiry) in days, `1` to `365`. When omitted or `null`, the container inherits the system-wide `S3.MultipartUploadExpiryDays` default |
 | `DefaultTtlSeconds` | long | no | [Default object time-to-live](#put-v10containerscontainerdefault-ttl) in seconds for writes that give no expiry of their own. Omitted or `null`: objects never expire unless a write says so |
 
 `201` with the container on success. `409 Conflict` if the name is taken.
@@ -133,8 +150,8 @@ curl -X PUT http://localhost:8000/v1.0/containers \
   "Tags": { "team": "platform", "env": "prod" },
   "ObjectCount": 0,
   "TotalBytes": 0,
-  "CreatedUtc": "2026-07-23T23:07:00.682678Z",
-  "LastUpdateUtc": "2026-07-23T23:07:00.682678Z",
+  "CreatedUtc": "2026-12-06T09:07:00.682678Z",
+  "LastUpdateUtc": "2026-12-06T09:07:00.682678Z",
   "RespDatabaseIndex": null,
   "MultipartUploadExpiryDays": null,
   "DefaultTtlSeconds": null,
@@ -148,6 +165,9 @@ curl -X PUT http://localhost:8000/v1.0/containers \
   }
 }
 ```
+
+The [command interface](#command-interface) creates a container on its first write, as RESP does. The
+object routes below do not: writing an object to a missing container is a `404`.
 
 ### `GET /v1.0/containers`
 
@@ -168,7 +188,7 @@ Read one container by name, including its live object count and byte total.
 
 ### `PUT /v1.0/containers/{container}/tags`
 
-Replace a container's tags. The body is the complete tag map — this is a replace, not a merge, so
+Replace a container's tags. The body is the complete tag map. This is a replace, not a merge, so
 sending `{}` clears them.
 
 ```bash
@@ -185,6 +205,7 @@ container does not exist.
 ```json
 {
   "Enabled": true,
+  "Applicable": true,
   "Policy": "LRU",
   "MaxObjects": 1000,
   "MaxMemoryBytes": 268435456,
@@ -201,6 +222,11 @@ container does not exist.
 
 Statistics are per node: each node maintains its own cache, so `HitCount`, `CurrentCount`, and the
 rest reflect only the node that answered the request.
+
+`Applicable` says whether the cache does anything on this node. In Durable mode it is `true`, and the
+cache holds strings only: structured values bypass it, because their reads are member queries rather
+than extent reads. In Memory mode it is `false`: no cache is built, and cache settings are accepted,
+stored, and ignored. See [`CACHING.md`](CACHING.md).
 
 ### `PUT /v1.0/containers/{container}/cache`
 
@@ -221,18 +247,18 @@ curl -X PUT http://localhost:8000/v1.0/containers/telemetry/cache \
 | `EvictCount` | int | `10` | Objects evicted on contention; clamped to at most `MaxObjects` |
 | `MaxCacheableObjectBytes` | long | `1048576` | Per-object admission ceiling; objects larger than this are never cached. `0` means no ceiling |
 
-Returns `200` with the same shape as the `GET` above. A clearly-invalid request — for example
-`EvictCount` greater than `MaxObjects`, or a positive `MaxMemoryBytes` smaller than
-`MaxCacheableObjectBytes` — is rejected with `400`; `404` if the container does not exist.
+Returns `200` with the same shape as the `GET` above. An invalid request, for example `EvictCount`
+greater than `MaxObjects`, or a positive `MaxMemoryBytes` smaller than `MaxCacheableObjectBytes`, is
+rejected with `400`; `404` if the container does not exist.
 
 **Semantics.** Reads are cache-first: a hit is validated against the object's current active extent
-and served from memory with no read lease, so it is strictly cheaper than a miss; a miss (or a stale
-entry) falls through to storage and, on a full read of a within-ceiling object, hydrates the cache.
-Writes are **write-through** — the object lands in both storage and cache before the write is
-acknowledged. Deletes evict from the cache first, then tombstone storage. Coherence across nodes is
-maintained by the active-extent check, so a replace or delete on one node is never served stale from
-another node's cache. Range reads slice a cached full payload but a range miss streams straight
-through without hydrating.
+and served from memory with no read lease, so it is cheaper than a miss; a miss (or a stale entry)
+falls through to storage and, on a full read of a within-ceiling object, hydrates the cache. Writes
+are write-through: the object lands in both storage and cache before the write is acknowledged.
+Deletes evict from the cache first, then tombstone storage. Coherence across nodes is maintained by
+the active-extent check, so a replace or delete on one node is never served stale from another node's
+cache. Range reads slice a cached full payload, but a range miss streams straight through without
+hydrating.
 
 > **Rebuild caveat.** Cache settings live in the metadata database (and are mirrored into the
 > container manifest so a normal rehydrate preserves them). A full `rehydrate --mode Rebuild`, which
@@ -242,8 +268,8 @@ through without hydrating.
 ### `PUT /v1.0/containers/{container}/resp-index`
 
 Assign or clear the container's **RESP (Redis) database index**. A Redis client that issues `SELECT n`
-with the assigned index addresses this container instead of the default `resp{n}` — the one way a
-numeric Redis `SELECT` can reach an arbitrarily named container.
+with the assigned index addresses this container instead of the default `resp{n}`. This is the one way
+a numeric Redis `SELECT` can reach an arbitrarily named container.
 
 ```bash
 # Claim index 5 for this container
@@ -259,15 +285,16 @@ curl -X PUT http://localhost:8000/v1.0/containers/foo/resp-index \
 |---|---|---|
 | `Index` | int or null | The RESP database index to claim, or `null` to clear. Must be non-negative |
 
-Returns `200` with the updated container. The index is **unique across containers** (enforced by the
-database): claiming one another container already holds returns `409 Conflict`. A negative index returns
-`400`; a missing container returns `404`. To be selectable by a client the index must also be within
-`Resp.DatabaseCount` (16 by default). The assignment is mirrored into the container manifest, so a full
-`rehydrate --mode Rebuild` preserves it. See [`RESP_API.md`](RESP_API.md#addressing-an-arbitrarily-named-container).
+Returns `200` with the updated container. The index is unique across containers (enforced by the
+database): claiming one another container already holds returns `409 Conflict`. A negative index
+returns `400`; a missing container returns `404`. To be selectable by a client the index must also be
+within `Resp.DatabaseCount` (16 by default). The assignment is mirrored into the container manifest,
+so a full `rehydrate --mode Rebuild` preserves it. See
+[`RESP_API.md`](RESP_API.md#addressing-an-arbitrarily-named-container).
 
 ### `PUT /v1.0/containers/{container}/multipart-expiry`
 
-Assign or clear the container's **multipart-upload expiry** — the number of days an initiated multipart
+Assign or clear the container's **multipart-upload expiry**: the number of days an initiated multipart
 upload may sit incomplete before the janitor reclaims it. At initiate time the server stamps each
 upload's expiry using the container's value when set, otherwise the system-wide
 `S3.MultipartUploadExpiryDays`.
@@ -284,17 +311,18 @@ curl -X PUT http://localhost:8000/v1.0/containers/foo/multipart-expiry \
 
 | Field | Type | Notes |
 |---|---|---|
-| `Days` | int or null | Days before an incomplete upload expires, `1`–`365`, or `null` to clear the override and inherit `S3.MultipartUploadExpiryDays` |
+| `Days` | int or null | Days before an incomplete upload expires, `1` to `365`, or `null` to clear the override and inherit `S3.MultipartUploadExpiryDays` |
 
-Returns `200` with the updated container; `404` if the container does not exist. Only uploads initiated
-after the change take the new window — the janitor purges by each upload's stamped `ExpiresUtc`.
+Returns `200` with the updated container; `404` if the container does not exist. Only uploads
+initiated after the change take the new window, because the janitor purges by each upload's stamped
+`ExpiresUtc`.
 
 ### `PUT /v1.0/containers/{container}/default-ttl`
 
 Set or clear the container's **default object time-to-live**. An object written to the container
 without an expiry of its own, over any protocol (a REST `PUT` without expiry headers, an S3 `PutObject`
-without `pepperx-*` metadata, a Redis `SET` without `EX`/`PX`, and so on), expires this many seconds
-after the write. See [Expiry](#expiry).
+without `pepperx-*` metadata, a Redis `SET` without `EX`/`PX`, the first write that creates a hash, and
+so on), expires this many seconds after the write. See [Expiry](#expiry).
 
 ```bash
 # Objects written to "sessions" expire after one hour unless the write says otherwise
@@ -312,17 +340,18 @@ curl -X PUT http://localhost:8000/v1.0/containers/sessions/default-ttl \
 
 Returns `200` with the updated container (`DefaultTtlSeconds`); `404` if the container does not exist.
 The default is applied when an object is written, so changing it affects only later writes: existing
-objects keep the expiry they were written with. The value is mirrored into the container manifest, so a
-`Rebuild` rehydration restores it.
+objects keep the expiry they were written with. The value is mirrored into the container manifest, so
+a `Rebuild` rehydration restores it.
 
 ### Multipart uploads
 
 Large objects can be uploaded in parts and assembled server-side into a single object. The full
-lifecycle — initiate, upload parts, complete — is available over REST, and mirrored on the
-[S3 protocol](S3_API.md#multipart-upload). Parts stage on shared storage and assemble into one immutable
-object on completion, so a completed multipart object is indistinguishable from one written in a single
-`PUT`, and any node can complete an upload started on another. Every part except the last must be at
-least `S3.MultipartMinPartBytes` (default 5 MiB); an upload may have up to `S3.MultipartMaxParts` parts
+lifecycle (initiate, upload parts, complete) is available over REST, and mirrored on the
+[S3 protocol](S3_API.md#multipart-upload). Parts stage on shared storage and assemble into one
+immutable object on completion, so a completed multipart object is indistinguishable from one written
+in a single `PUT`, and any node can complete an upload started on another. A multipart upload always
+produces a string, never a structured value. Every part except the last must be at least
+`S3.MultipartMinPartBytes` (default 5 MiB); an upload may have up to `S3.MultipartMaxParts` parts
 (default 10000). An upload that is never completed or aborted is reclaimed after the container's
 `MultipartUploadExpiryDays` when set, otherwise the system-wide `S3.MultipartUploadExpiryDays`
 (default 7); a container can override the window via
@@ -335,7 +364,7 @@ Initiate an upload; returns an `UploadId` for the subsequent calls.
 | Parameter | Type | Default | Notes |
 |---|---|---|---|
 | `key` | string | (required) | Target object key |
-| `contentType` | string | — | Content type for the completed object |
+| `contentType` | string | (none) | Content type for the completed object |
 
 Tags for the completed object may be supplied via the `x-pepperx-tags` header (URL-encoded `k=v&k=v`).
 The completed object's expiry may be supplied with the same headers as a single `PUT`
@@ -352,7 +381,7 @@ curl -X POST 'http://localhost:8000/v1.0/containers/telemetry/multipart-uploads?
 
 #### `PUT /v1.0/containers/{container}/multipart-uploads/{uploadId}/parts/{partNumber}`
 
-Upload one part. The raw request body is the part payload. The response `ETag` is the part's MD5 — keep
+Upload one part. The raw request body is the part payload. The response `ETag` is the part's MD5; keep
 it for the complete call.
 
 ```bash
@@ -370,12 +399,13 @@ To **copy** a part from an existing object instead of sending a body, omit the b
 curl -X PUT -H 'x-pepperx-copy-source: telemetry/source.bin' \
   'http://localhost:8000/v1.0/containers/telemetry/multipart-uploads/mpu_.../parts/2'
 ```
-`200` on success; `404 NoSuchUpload` if the upload does not exist; `404 NoSuchKey` if a copy source is missing.
+`200` on success; `404 NoSuchUpload` if the upload does not exist; `404 NoSuchKey` if a copy source is
+missing.
 
 #### `POST /v1.0/containers/{container}/multipart-uploads/{uploadId}/complete`
 
-Assemble the listed parts, in ascending order, into the object. Each part's `ETag` must match the staged
-part, and every part except the last must meet the minimum part size.
+Assemble the listed parts, in ascending order, into the object. Each part's `ETag` must match the
+staged part, and every part except the last must meet the minimum part size.
 
 ```bash
 curl -X POST -H 'Content-Type: application/json' \
@@ -385,9 +415,11 @@ curl -X POST -H 'Content-Type: application/json' \
 ```json
 { "ContainerName": "telemetry", "Key": "big/object.bin", "ETag": "e3b0c44...-2", "ExtentId": "ext_...", "SizeBytes": 5242886 }
 ```
-`200` on success. Errors: `400` for a missing/mismatched part (`InvalidPart`), out-of-order parts
-(`InvalidPartOrder`), or a too-small non-final part (`EntityTooSmall`); `404 NoSuchUpload` if the upload
-does not exist — including a second, racing complete, since exactly one wins.
+`200` on success. Errors: `400` for a missing or mismatched part (`InvalidPart`), out-of-order parts
+(`InvalidPartOrder`), or a too-small non-final part (`EntityTooSmall`); `404 NoSuchUpload` if the
+upload does not exist, including a second, racing complete, since exactly one wins. In Memory mode a
+completion that would exceed the memory limit fails with `507 InsufficientStorage` and the upload is
+kept, so it can be completed again once memory is available.
 
 #### `GET /v1.0/containers/{container}/multipart-uploads/{uploadId}/parts`
 
@@ -395,14 +427,14 @@ List an upload's staged parts, paginated ascending by part number.
 
 | Parameter | Type | Default | Notes |
 |---|---|---|---|
-| `maxParts` | int | 1000 | Page size, 1–1000 |
-| `partNumberMarker` | int | — | Resume after this part number |
+| `maxParts` | int | 1000 | Page size, 1 to 1000 |
+| `partNumberMarker` | int | (none) | Resume after this part number |
 
 ```json
 {
   "Parts": [
     { "PartNumber": 1, "ETag": "9e107d9d...", "Md5": "9e107d9d...", "Sha256": "b94d27b9...",
-      "SizeBytes": 5242880, "CreatedUtc": "2026-07-26T12:00:01Z" }
+      "SizeBytes": 5242880, "CreatedUtc": "2026-12-06T12:00:01Z" }
   ],
   "IsTruncated": false,
   "NextPartNumberMarker": null
@@ -416,7 +448,7 @@ Each part carries both its `Md5` (also surfaced as `ETag`) and its `Sha256`.
 Read a single staged part's metadata (size, MD5/ETag, SHA-256, staged timestamp).
 
 ```json
-{ "PartNumber": 1, "ETag": "9e107d9d...", "Md5": "9e107d9d...", "Sha256": "b94d27b9...", "SizeBytes": 5242880, "CreatedUtc": "2026-07-26T12:00:01Z" }
+{ "PartNumber": 1, "ETag": "9e107d9d...", "Md5": "9e107d9d...", "Sha256": "b94d27b9...", "SizeBytes": 5242880, "CreatedUtc": "2026-12-06T12:00:01Z" }
 ```
 `200` on success; `404` if the upload or the part does not exist.
 
@@ -432,15 +464,15 @@ List the container's in-progress uploads, paginated.
 
 | Parameter | Type | Default | Notes |
 |---|---|---|---|
-| `maxUploads` | int | 1000 | Page size, 1–1000 |
-| `keyMarker` | string | — | Resume after this object key |
-| `uploadIdMarker` | string | — | Resume after this upload id (paired with `keyMarker`) |
+| `maxUploads` | int | 1000 | Page size, 1 to 1000 |
+| `keyMarker` | string | (none) | Resume after this object key |
+| `uploadIdMarker` | string | (none) | Resume after this upload id (paired with `keyMarker`) |
 
 ```json
 {
   "Uploads": [
     { "UploadId": "mpu_...", "Key": "big/object.bin", "ContentType": "application/octet-stream",
-      "InitiatedUtc": "2026-07-26T12:00:00Z", "ExpiresUtc": "2026-08-02T12:00:00Z" }
+      "InitiatedUtc": "2026-12-06T12:00:00Z", "ExpiresUtc": "2026-12-13T12:00:00Z" }
   ],
   "IsTruncated": false,
   "NextKeyMarker": null,
@@ -469,20 +501,30 @@ curl -X DELETE 'http://localhost:8000/v1.0/containers/telemetry?force=true'
 |---|---|---|---|
 | `force` | bool | `false` | Delete the container's objects along with it |
 
-`204` on success.
+`204` on success. In Durable mode, an extent that a [backup](BACKUPS.md) still references is kept
+(state `Retained`) after its container is deleted, so the backup can still be restored.
 
 ---
 
 ## Objects
 
-An object is one immutable extent: a binary payload plus its metadata. Writing to a key that already
-exists does not modify the existing extent — it writes a new one and atomically repoints the key,
-last writer winning. Readers holding the old extent finish reading it safely.
+Every key holds one value. The value is either a **string** (a binary payload of any size, which is
+what every PepperX object was before 0.2.0) or a **structured value** (a hash, list, set, sorted set,
+stream, JSON document, Bloom or Cuckoo filter, Count-min sketch, Top-K, t-digest, time series, or
+vector set). Every value, whatever its type, has a key, labels, tags, a metadata object, created and
+updated times, and an optional expiry.
+
+A string is stored as one immutable extent. Writing to a key that already exists does not modify the
+existing extent: it writes a new one and atomically repoints the key, last writer winning. Readers
+holding the old extent finish reading it safely. Structured values change in place under a key lock;
+readers on any protocol get a consistent snapshot. The object routes below read and write both kinds.
+[Structured values on the object routes](#structured-values-on-the-object-routes) summarizes what
+differs for structured values, and [`DATA_TYPES.md`](DATA_TYPES.md) has the full rules.
 
 ### `PUT /v1.0/containers/{container}/object?key={key}`
 
 Write an object with the payload as the raw request body. This is the form to use for anything large:
-the payload streams rather than being buffered into a JSON envelope.
+a string payload streams rather than being buffered into a JSON request.
 
 ```bash
 curl -X PUT 'http://localhost:8000/v1.0/containers/telemetry/object?key=metrics/cpu.json' \
@@ -493,7 +535,15 @@ curl -X PUT 'http://localhost:8000/v1.0/containers/telemetry/object?key=metrics/
   --data-binary @cpu.json
 ```
 
-Metadata travels in headers:
+The `Content-Type` decides what is stored:
+
+- `application/vnd.pepperx.value+json`: the body is a value envelope, and the key becomes the
+  structured value of the type the envelope's `Type` names. See
+  [writing a structured value](DATA_TYPES.md#writing-a-structured-value).
+- Anything else, including plain `application/json`: the body is stored as a string, byte for byte.
+  An application that stores its own JSON documents is unaffected.
+
+Metadata travels in headers, for both kinds of value:
 
 | Header | Format | Notes |
 |---|---|---|
@@ -506,68 +556,109 @@ Metadata travels in headers:
 
 At most one of the three expiry headers may be sent; more than one, a malformed value, or a past
 `x-pepperx-expires-utc` is a `400`. With none, the container's default TTL applies (if it has one).
-Writing a key replaces its expiry along with its payload: an overwrite without expiry headers gets the
+Writing a key replaces its expiry along with its value: an overwrite without expiry headers gets the
 container default, not the previous object's expiry.
 
 | Parameter | Type | Default | Notes |
 |---|---|---|---|
-| `key` | string | — | Required, URL-encoded |
+| `key` | string | (none) | Required, URL-encoded |
 | `nooverwrite` | bool | `false` | Return `409` instead of replacing an existing key |
 
-Headers were chosen over a multipart body so the payload stays a plain byte stream — a client can
+Headers were chosen over a multipart body so a string payload stays a plain byte stream: a client can
 `PUT` a file with no framing and no size ceiling beyond the configured limit. The tradeoff is that
-`x-pepperx-object` is bounded by the server's header limit
-(`Rest.MetadataObjectHeaderLimitBytes`, 16 KiB by default); larger metadata objects need the JSON
-envelope form below.
+`x-pepperx-object` is bounded by the server's header limit (`Rest.MetadataObjectHeaderLimitBytes`,
+16 KiB by default); larger metadata objects need the JSON request form below.
 
-`201` on create, `200` on replace:
+`201` with the write result:
 
 ```json
 {
-  "Key": "metrics/cpu.json",
   "ExtentId": "ext_mry4fbo6_9KpQm2wRxYz",
+  "Key": "metrics/cpu.json",
+  "ContainerId": "ctr_mry4fbo6_4XrvQxXgOey",
   "SizeBytes": 4180,
   "Sha256": "a3f1...",
   "Md5": "9e107d9d...",
-  "CreatedUtc": "2026-07-23T23:07:02.719656Z",
-  "ExpiresUtc": "2026-07-24T23:07:02.719656Z"
+  "ContentType": "application/json",
+  "Replaced": false,
+  "ValueType": "String",
+  "Version": 1,
+  "ExpiresUtc": "2026-12-07T09:07:02.719Z",
+  "MemberCount": 0,
+  "Deleted": false
 }
 ```
 
-`ExpiresUtc` is present only when the object has an expiry.
+| Field | Notes |
+|---|---|
+| `Replaced` | `true` when the write replaced an existing value (of any type) |
+| `ValueType` | `String`, or the structured type written |
+| `Version` | The key's version after the write. Every write path on every protocol bumps it; use it with a transaction's `Watch` ([command interface](#command-interface)) |
+| `MemberCount` | Members of a structured value; `0` for a string |
+| `Deleted` | `true` when an envelope with no members deleted the key (Redis never keeps an empty hash, list, set, or sorted set). The status is then `200` |
+| `ExpiresUtc` | Present only when the value has an expiry |
+
+Other outcomes: `400 InvalidValueEnvelope` for a malformed envelope (the message names the problem
+and the JSON path), `404` if the container does not exist, `409` with `nooverwrite` when the key
+exists, `413 TooLarge` for a string over the size limit or an envelope over
+`Storage.MaxStructuredWriteBytes` (default 64 MiB), and, in Memory mode, `507 InsufficientStorage`
+when the write needs more memory than the limit allows and nothing can be evicted.
 
 ### `POST /v1.0/containers/{container}/object?key={key}`
 
-Write an object using a JSON envelope, with the payload base64-encoded. Use this when the metadata
-object is too large for a header, or when the client cannot set custom headers.
+Write an object using a JSON request. Use this when the metadata object is too large for a header,
+when the client cannot set custom headers, or to send a structured value as part of a larger JSON
+document.
 
 ```json
 {
   "ContentType": "application/json",
-  "Data": "eyJjcHUiOiAwLjQyfQ==",
+  "DataBase64": "eyJjcHUiOiAwLjQyfQ==",
   "Labels": ["metric", "cpu"],
   "Tags": { "resolution": "1m" },
   "Object": { "pipeline": "ingest", "attempt": 1 },
+  "NoOverwrite": false,
   "TtlSeconds": 86400
 }
 ```
 
-The envelope takes the expiry as fields instead of headers: `TtlSeconds` (long, greater than zero),
-`ExpiresUtc` (ISO 8601, in the future), or `NoExpiry` (bool). The same rules apply: at most one, and
-none means the container default.
+| Field | Type | Notes |
+|---|---|---|
+| `ContentType` | string | Content type of a string payload. `application/vnd.pepperx.value+json` makes `DataBase64` an envelope |
+| `DataBase64` | string | Base64 of the payload (a string, or an envelope as above) |
+| `Value` | any | A structured value: either a whole envelope, or, with `ValueType`, only the envelope's inner `Value`. Takes precedence over `DataBase64` |
+| `ValueType` | string | The type of `Value` when `Value` is only the inner value (`Hash`, `List`, `Set`, `SortedSet`, `Stream`, `Json`, ...) |
+| `Labels`, `Tags`, `Object` | | As the headers above |
+| `NoOverwrite` | bool | As `nooverwrite` above |
+| `TtlSeconds`, `ExpiresUtc`, `NoExpiry` | | The expiry: at most one; none means the container default |
 
-Base64 costs about a third in transfer size and forces the whole payload into memory on both ends, so
-prefer `PUT` for anything of consequence.
+Writing a hash with only its inner value:
+
+```bash
+curl -X POST 'http://localhost:8000/v1.0/containers/users/object?key=user:42' \
+  -H 'Content-Type: application/json' \
+  -d '{"ValueType":"Hash","Value":{"name":"Ada","visits":"42"},"Labels":["user"]}'
+```
+
+The response is the same write result as `PUT`. Base64 costs about a third in transfer size and forces
+the whole payload into memory on both ends, so prefer `PUT` for large strings.
 
 ### `GET /v1.0/containers/{container}/object?key={key}`
 
-Read an object's payload. The response body is the raw bytes; metadata comes back in headers.
+Read an object. A string returns its bytes, with its metadata in headers. A structured value returns
+its JSON envelope (see [below](#structured-values-on-the-object-routes)).
 
 ```bash
 curl -O -J 'http://localhost:8000/v1.0/containers/telemetry/object?key=metrics/cpu.json'
 ```
 
-Response headers:
+| Parameter | Type | Notes |
+|---|---|---|
+| `key` | string | Required |
+| `offset` | long | Structured values only: members to skip, zero or greater. Ignored for strings |
+| `count` | long | Structured values only: members to return, zero or greater. Ignored for strings |
+
+Response headers for a string:
 
 | Header | Notes |
 |---|---|
@@ -576,8 +667,13 @@ Response headers:
 | `x-pepperx-extent-id` | The extent actually served |
 | `x-pepperx-sha256` | SHA-256 of the payload |
 | `x-pepperx-md5` | MD5 of the payload (the S3 ETag is derived from this); absent on legacy objects |
-| `x-pepperx-labels`, `x-pepperx-tags`, `x-pepperx-object` | As written |
+| `x-pepperx-value-type` | `String` |
+| `x-pepperx-version` | The key's version |
+| `x-pepperx-object-available` | `true` when the object has a metadata object |
 | `x-pepperx-expires-utc` | The object's expiry (ISO 8601 UTC, millisecond precision); absent when it never expires |
+
+Labels, tags, and the metadata object are read with
+[`GET .../object/metadata`](#get-v10containerscontainerobjectmetadatakeykey).
 
 Supports `Range` for partial reads, answering `206 Partial Content`:
 
@@ -586,28 +682,75 @@ curl -H 'Range: bytes=0-1023' \
   'http://localhost:8000/v1.0/containers/telemetry/object?key=large.bin'
 ```
 
-A read takes a lease for its duration. A concurrent delete waits for in-flight reads to finish before
-destroying the payload, so a read that has started always completes — see
-[delete](#delete-v10containerscontainerobjectkeykey).
+In Durable mode a string read takes a lease for its duration. A concurrent delete waits for in-flight
+reads to finish before destroying the payload, so a read that has started always completes; see
+[delete](#delete-v10containerscontainerobjectkeykey). In Memory mode a string payload is an immutable
+buffer the reader keeps until it finishes, so no lease is needed.
 
 ### `HEAD /v1.0/containers/{container}/object?key={key}`
 
-Existence and metadata headers without the payload. The cheapest way to check whether a key exists
-and how large it is. Carries `x-pepperx-expires-utc` when the object has an expiry.
+Existence and metadata headers without the body. The cheapest way to check whether a key exists, what
+type it holds, and how large it is. Every response carries `x-pepperx-extent-id`,
+`x-pepperx-value-type`, `x-pepperx-version`, and `x-pepperx-expires-utc` when the value has an expiry.
+A string adds `x-pepperx-sha256`, `x-pepperx-md5`, and its `Content-Type`. A structured value adds
+`x-pepperx-member-count` and `Content-Type: application/vnd.pepperx.value+json`.
 
 ### `DELETE /v1.0/containers/{container}/object?key={key}`
 
-Delete an object. `204` on success.
+Delete an object of any type. `204` on success.
 
-Deletion is not instantaneous by design. The extent is tombstoned first, which makes it invisible to
-new reads; the node then waits for any in-flight read leases across the cluster to drain before the
-payload is destroyed. This is why a delete can take a moment under load, and why a read issued before
-the delete still returns data rather than a truncated stream.
+In Durable mode deletion of a string is not instantaneous by design. The extent is tombstoned first,
+which makes it invisible to new reads; the node then waits for any in-flight read leases across the
+cluster to drain before the payload is destroyed. This is why a delete can take a moment under load,
+and why a read issued before the delete still returns data rather than a truncated stream. If a
+[backup](BACKUPS.md) references the extent, it is kept in state `Retained` instead of destroyed.
 
-A read that begins *after* the tombstone gets `410 Deleting`, not `404` — the distinction tells a
+A read that begins *after* the tombstone gets `410 Deleting`, not `404`. The distinction tells a
 client the key existed and is going away, rather than never having existed.
 
 Deleting an object that has already expired returns `404`, as it would for any missing key.
+
+---
+
+## Structured values on the object routes
+
+The object routes above read and write every type. For a structured value:
+
+| | |
+|---|---|
+| Read | `GET` returns the JSON envelope with `Content-Type: application/vnd.pepperx.value+json`. Members are in a deterministic order, so two reads of an unchanged value return identical bytes and the same `ETag` |
+| Read headers | `x-pepperx-value-type` (`Hash`, `List`, `Set`, `SortedSet`, `Stream`, `Json`, `BloomFilter`, `CuckooFilter`, `CountMinSketch`, `TopK`, `TDigest`, `TimeSeries`, `VectorSet`), `x-pepperx-member-count`, `x-pepperx-version`, `x-pepperx-extent-id`, `x-pepperx-expires-utc`. `Content-Length` and `ETag` describe the JSON body |
+| Paging | `?offset=&count=` pages through members. Without `count`, at most `Storage.MaxRenderMembers` (default 100,000) members are rendered, and a longer value carries `"Truncated": true`. `Count` in the envelope is always the total |
+| Range | A `Range` header applies to the JSON body: `206` with `Content-Range: bytes start-end/total`, or `416` when the start is past the end |
+| Write | `PUT` with `Content-Type: application/vnd.pepperx.value+json`, or `POST` with `Value`. Replaces any existing value of any type, as Redis `SET` replaces a hash |
+| Listing | Enumeration and search results carry `ValueType`, and `SizeBytes` of a structured value is its member byte total, not the JSON length |
+| Over RESP | `GET` on a structured key replies `WRONGTYPE`, as in Redis |
+
+A hash, read:
+
+```bash
+curl -i 'http://localhost:8000/v1.0/containers/users/object?key=user:42'
+```
+```
+HTTP/1.1 200 OK
+Content-Type: application/vnd.pepperx.value+json
+x-pepperx-value-type: Hash
+x-pepperx-member-count: 2
+x-pepperx-version: 3
+ETag: "5d41402abc4b2a76b9719d911017c592"
+
+{"Type":"Hash","Encoding":"Utf8","Count":2,"Value":{"name":"Ada","visits":"42"}}
+```
+
+The second page of a long list:
+
+```bash
+curl 'http://localhost:8000/v1.0/containers/jobs/object?key=queue&offset=100&count=100'
+```
+
+The envelope for every type, the encoding rules (`Utf8` or `Base64`), ordering, and what a write may and
+may not contain are in [`DATA_TYPES.md`](DATA_TYPES.md#envelopes-by-type). A `400 InvalidValueEnvelope`
+names the problem and the JSON path, for example `Duplicate set member. (at $.Value[3])`.
 
 ---
 
@@ -615,7 +758,7 @@ Deleting an object that has already expired returns `404`, as it would for any m
 
 ### `GET /v1.0/containers/{container}/object/metadata?key={key}`
 
-Full metadata for one object without transferring the payload.
+Full metadata for one object of any type, without transferring the value.
 
 ```json
 {
@@ -631,18 +774,31 @@ Full metadata for one object without transferring the payload.
   "Tags": { "resolution": "1m" },
   "Object": { "pipeline": "ingest", "attempt": 1 },
   "HasMetadataObject": true,
-  "CreatedUtc": "2026-07-23T23:07:02.719656Z"
+  "ExpiresUtc": null,
+  "ValueType": "String",
+  "Version": 1,
+  "MemberCount": 0,
+  "MemberBytes": 0,
+  "EncodingHint": null,
+  "CreatedUtc": "2026-12-06T09:07:02.719656Z"
 }
 ```
 
 `Md5` is the content MD5 (the value the S3 ETag is derived from); `Sha256` is PepperX's native content
 hash. `Md5` is absent (null) on objects written before MD5 recording was added. For a
 multipart-assembled object, the S3 ETag over the [S3 protocol](S3_API.md#multipart-upload) is the
-`…-N` form; over REST the object still reports its content `Md5` and `Sha256`.
+`...-N` form; over REST the object still reports its content `Md5` and `Sha256`.
+
+For a structured value, `ValueType` names the type, `MemberCount` and `MemberBytes` give its size
+(`SizeBytes` equals `MemberBytes`), and `EncodingHint` is `geo` for a sorted set last written by a
+`GEO*` command or `hyperloglog` for a string holding a HyperLogLog. `MemberBytes` follows each mode's
+own measure: payload bytes in Durable mode, accounted bytes in Memory mode. `Version` is the value a
+transaction's `Watch` compares.
 
 ### `PUT /v1.0/containers/{container}/object/metadata?key={key}`
 
-Update metadata, preserving the payload.
+Update labels, tags, and the metadata object, preserving the value. Works on every type and never
+changes the value itself.
 
 ```json
 {
@@ -656,53 +812,59 @@ Update metadata, preserving the payload.
 | Field | Type | Semantics |
 |---|---|---|
 | `Labels` | array or null | `null` leaves them unchanged; an array replaces them wholesale |
-| `Tags` | object or null | Same — replace, not merge |
+| `Tags` | object or null | Same: replace, not merge |
 | `Object` | any or null | `null` leaves it unchanged |
 | `ClearObject` | bool | Set `true` to remove the metadata object; needed because `null` means "unchanged" |
 
-Extents are immutable, so this is implemented as a rewrite: a new extent is written carrying the same
-payload and the new metadata, then the key is repointed. The extent ID therefore changes. This is
-worth knowing if you have stored an extent ID somewhere — it identifies a version, not a key. A
-metadata update keeps the object's expiry.
+String extents are immutable, so for a string this is implemented as a rewrite: a new extent is
+written carrying the same payload and the new metadata, then the key is repointed. The extent ID
+therefore changes. This is worth knowing if you have stored an extent ID somewhere: it identifies a
+version, not a key. A metadata update keeps the object's expiry.
 
 ---
 
 ## Expiry
 
-Any object may carry an absolute expiry (`ExpiresUtc`). Objects without one never expire, which is
-what every object written before 0.1.3 has.
+Any object of any type may carry an absolute expiry (`ExpiresUtc`). Objects without one never expire,
+which is what every object written before 0.1.3 has. Hash fields and set members can also expire
+individually; that is set over RESP or the [command interface](#command-interface) (`HEXPIRE`,
+`HSETEX`, `SEXPIRE`, and the rest), not by these routes.
 
 - **Setting it.** On write, with the `x-pepperx-ttl-seconds` / `x-pepperx-expires-utc` /
-  `x-pepperx-no-expiry` headers or the envelope fields. Afterwards, with
+  `x-pepperx-no-expiry` headers or the JSON request fields. Afterwards, with
   [`PUT .../object/expiry`](#put-v10containerscontainerobjectexpirykeykey). A container can supply a
   [default TTL](#put-v10containerscontainerdefault-ttl) for writes that give none. The other protocols
-  set the same value: [S3](S3_API.md#object-expiry) user metadata, [RESP](RESP_API.md#expiry)
+  set the same value: [S3](S3_API.md#object-expiry) user metadata, [RESP](RESP_API.md)
   `EXPIRE`/`SET EX`, [WebSockets](WEBSOCKETS_API.md#object-expiry), and [MCP](MCP_API.md).
 - **Reading it.** `ExpiresUtc` in object metadata, enumeration results, and write responses, and the
   `x-pepperx-expires-utc` header on `GET` and `HEAD`.
 - **When it passes.** The object is gone at once, on every protocol and every node: `GET`, `HEAD`,
   metadata, and `DELETE` answer `404`, enumeration and search skip it, and the key is free for a new
-  write (including one with `nooverwrite`). This does not wait for cleanup. Expiry is evaluated against
-  the PostgreSQL server's clock, which all nodes share, so nodes never disagree about it.
-- **Cleanup.** A background sweeper on every node (`Expiry.SweepIntervalSeconds`, default 10;
-  `Expiry.SweepBatchSize`, default 500) deletes expired objects and their extent files. Nodes claim
-  work with `FOR UPDATE SKIP LOCKED`, so any number can sweep at once without removing anything twice.
-  A read that was already streaming an object when it expired finishes normally; the object's storage
-  is reclaimed after the read lease drains.
-- **Counters.** A container's `ObjectCount` and `TotalBytes` still include expired objects until the
-  sweeper removes them, typically within one sweep interval.
+  write (including one with `nooverwrite`). This does not wait for cleanup.
+- **Clock.** In Durable mode expiry is evaluated against the PostgreSQL server's clock, which all
+  nodes share, so nodes never disagree about it. In Memory mode it is evaluated against the node's
+  own UTC clock with millisecond precision.
+- **Cleanup.** In Durable mode a background sweeper on every node (`Expiry.SweepIntervalSeconds`,
+  default 10; `Expiry.SweepBatchSize`, default 500) deletes expired objects, expired hash fields and
+  set members, and time-series samples past retention. Nodes claim work with `FOR UPDATE SKIP LOCKED`,
+  so any number can sweep at once without removing anything twice. A read that was already streaming
+  an object when it expired finishes normally. In Memory mode expired keys are removed lazily on
+  access and by an active sampler every `Storage.Memory.ActiveExpiryIntervalMs` (default 100).
+- **Counters.** In Durable mode a container's `ObjectCount` and `TotalBytes` still include expired
+  objects until the sweeper removes them, typically within one sweep interval.
 - **Rehydration** never brings an expired object back. Expiry is recorded in the extent header at
   write time, and later changes in a small sidecar file next to the extent (`<extent>.expiry`), so a
-  `Rebuild` restores each live object's current expiry and deletes extents whose expiry has passed
-  (`ExpiredRemoved` in the report; `Verify` reports them as drift without deleting).
+  `Rebuild` restores each live object's current expiry and skips extents whose expiry has passed
+  (`ExpiredRemoved` in the report: not restored, file kept). A structured value's first snapshot
+  carries its expiry.
 
 There is no HTTP caching logic here: PepperX does not interpret or emit `Cache-Control`, `Expires`, or
 `Vary`. Expiry is storage lifetime only.
 
 ### `PUT /v1.0/containers/{container}/object/expiry?key={key}`
 
-Set, change, or clear an object's expiry in place. The payload is not rewritten and the extent ID does
-not change.
+Set, change, or clear an object's expiry in place, for any type. The value is not rewritten and the
+extent ID does not change.
 
 ```bash
 # Expire in ten minutes
@@ -752,6 +914,10 @@ Three endpoints share one query shape:
 | `POST /v1.0/containers/{container}/objects/enumerate` | Objects in one container |
 | `POST /v1.0/objects/enumerate` | Objects across every container |
 
+These search PepperX object metadata (keys, labels, tags, value types). Full-text, numeric, tag,
+geo, and vector search over the contents of hashes and JSON documents is the Query Engine; see
+[`SEARCH.md`](SEARCH.md) and [Search indexes](#search-indexes).
+
 ### Query
 
 ```json
@@ -763,6 +929,7 @@ Three endpoints share one query shape:
   "Suffix": ".json",
   "Labels": ["metric", "cpu"],
   "Tags": { "resolution": "1m" },
+  "ValueTypes": ["Hash", "SortedSet"],
   "Containers": ["telemetry", "backups"],
   "CreatedAfterUtc": "2026-07-01T00:00:00Z",
   "CreatedBeforeUtc": "2026-08-01T00:00:00Z",
@@ -779,12 +946,13 @@ Three endpoints share one query shape:
 | `Prefix` / `Suffix` | string | null | Match on the key |
 | `Labels` | array | null | **All** listed labels must be present |
 | `Tags` | object | null | **All** listed pairs must match |
+| `ValueTypes` | array | null | Keep only values of these types (`String`, `Hash`, `List`, `Set`, `SortedSet`, `Stream`, `Json`, `BloomFilter`, `CuckooFilter`, `CountMinSketch`, `TopK`, `TDigest`, `TimeSeries`, `VectorSet`). Any listed type matches |
 | `Containers` | array | null | Cross-container search only; omit for all |
 | `CreatedAfterUtc` / `CreatedBeforeUtc` | timestamp | null | Half-open range |
 | `CaseInsensitive` | bool | false | Applies to prefix, suffix, labels, and tags |
 | `ContinuationToken` | string | null | From a previous response |
 
-Labels and tags are conjunctive — `["metric","cpu"]` finds objects carrying both, not either. There is
+Labels and tags are conjunctive: `["metric","cpu"]` finds objects carrying both, not either. There is
 no disjunction; run separate queries and union the results if you need one.
 
 ### Response
@@ -792,8 +960,8 @@ no disjunction; run separate queries and union the results if you need one.
 ```json
 {
   "Success": true,
-  "StartUtc": "2026-07-23T23:08:57.615707Z",
-  "EndUtc": "2026-07-23T23:08:57.615709Z",
+  "StartUtc": "2026-12-06T09:08:57.615707Z",
+  "EndUtc": "2026-12-06T09:08:57.615709Z",
   "MaxResults": 100,
   "TotalRecords": 1420,
   "RecordsRemaining": 1320,
@@ -803,15 +971,207 @@ no disjunction; run separate queries and union the results if you need one.
 }
 ```
 
-`TotalRecords` counts everything matching the filter, not just this page. Page by following
-`ContinuationToken` until `EndOfResults` is true; that is stable under concurrent writes in a way that
-`Skip` is not.
+Each object in `Objects` has the [metadata](#get-v10containerscontainerobjectmetadatakeykey) shape,
+including `ValueType`, `Version`, `MemberCount`, `MemberBytes`, and `EncodingHint`. `TotalRecords`
+counts everything matching the filter, not just this page. Page by following `ContinuationToken` until
+`EndOfResults` is true; that is stable under concurrent writes in a way that `Skip` is not.
 
 ### Via query string
 
 `GET /v1.0/containers` and `GET /v1.0/containers/{container}/objects` accept the simple subset as
-query parameters: `maxResults`, `skip`, `ordering`, `prefix`, `suffix`, `caseInsensitive`. Label and
-tag filters need the POST form.
+query parameters: `maxResults`, `skip`, `ordering`, `prefix`, `suffix`, `caseInsensitive`, and, for
+objects, `valueType` (a comma-separated list such as `valueType=Hash,List`). Label and tag filters
+need the POST form.
+
+---
+
+## Command interface
+
+Two routes run Redis data-type commands directly, without a Redis client. They use the same parser
+and engine as RESP, so a command behaves and replies exactly as it does there. The full rules,
+including the reply-mapping table, are in [`DATA_TYPES.md`](DATA_TYPES.md#the-command-interface).
+
+Both routes create the container if it does not exist, as RESP does. Both answer `501 NotImplemented`
+on a node without a data-type engine.
+
+### `POST /v1.0/containers/{container}/command?key={key}`
+
+Run one command against one key.
+
+```bash
+curl -X POST 'http://localhost:8000/v1.0/containers/users/command?key=user:42' \
+  -H 'Content-Type: application/json' \
+  -d '{"Command":"HINCRBY","Arguments":["visits",1]}'
+```
+```json
+{ "Reply": 43 }
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `Command` | string | Command name, case-insensitive. A subcommand may be included (`"XGROUP CREATE"`) or sent as the first argument |
+| `Arguments` | array | The command's remaining arguments after the key, as JSON strings or numbers. A number reaches the command as its JSON text (`1.5` is `"1.5"`) |
+| `ArgumentEncoding` | string | `Utf8` (default) or `Base64`. With `Base64`, every string argument is base64 of the bytes to send, for binary members and values. Numbers are unaffected |
+| `Key` | string | The key, as an alternative to `?key=`. The query parameter wins when both are given |
+
+**Where the key goes.** The key is never in `Arguments`. The server inserts it where Redis expects
+the command's first key: after the subcommand for `XGROUP`, `XINFO`, `OBJECT`, and `MEMORY`; after the
+operation for `BITOP`; after `numkeys` for `LMPOP`, `ZMPOP`, `SINTERCARD`, `ZINTERCARD`, `ZUNION`,
+`ZINTER`, `ZDIFF`, and `MSETEX`; after `STREAMS` for `XREAD` and `XREADGROUP`. Extra keys of
+multi-key commands (`SMOVE`, `ZUNIONSTORE`, `LMOVE`, `RENAME`) are ordinary arguments, and must be in
+the same container.
+
+**Keyless commands.** `FT.*`, `TS.MGET`, `TS.MRANGE`, `TS.MREVRANGE`, `TS.QUERYINDEX`, and the
+container-wide `KEYS`, `SCAN`, `DBSIZE`, `RANDOMKEY`, and `FLUSHDB` take no key: omit `?key=`, and
+`Arguments` is the whole argument list. Sending a key with one of them is a `400`.
+
+```bash
+curl -X POST 'http://localhost:8000/v1.0/containers/users/command' \
+  -H 'Content-Type: application/json' \
+  -d '{"Command":"FT.SEARCH","Arguments":["idx:users","@name:ada"]}'
+```
+
+**Single container.** Every key a command reaches must be in the URL's container. `COPY ... DB n` and
+`MOVE` to another database are refused with `400 CommandNotAllowed`.
+
+**Replies.** The response is `{ "Reply": ... }`. Strings become JSON strings, integers and doubles
+numbers (`inf`, `-inf`, and `nan` as strings), nil `null`, arrays and sets arrays, maps objects (or
+arrays of `[key, value]` pairs when a key is not a string or repeats), and booleans booleans. When any
+string in the reply is not valid UTF-8, every string in it is base64 and the response adds
+`"ReplyEncoding": "Base64"`. Replies use the RESP3 shapes. See the
+[reply mapping](DATA_TYPES.md#reply-mapping).
+
+**Errors.** A Redis error reply is `400` with `Error: CommandError` and the Redis text verbatim:
+
+```json
+{
+  "Error": "CommandError",
+  "Message": "WRONGTYPE Operation against a key holding the wrong kind of value",
+  "StatusCode": 400
+}
+```
+
+**Not allowed.** These are refused with `400 CommandNotAllowed`, whose message says why:
+
+| Group | Commands |
+|---|---|
+| Connection | `PING`, `ECHO`, `HELLO`, `SELECT`, `QUIT`, `RESET`, `AUTH`, `CLIENT`, `COMMAND`, `READONLY`, `READWRITE` |
+| Server | `CONFIG`, `INFO`, `TIME`, `LASTSAVE`, `FLUSHALL`, `SAVE`, `BGSAVE`, `BGREWRITEAOF`, `SHUTDOWN`, `DEBUG`, `MONITOR`, `SWAPDB`, `REPLICAOF`, `SLAVEOF`, `CLUSTER`, `FAILOVER`, `WAIT`, `WAITAOF`, `ACL`, `MODULE`, `SLOWLOG`, `LATENCY`, `LOLWUT`, `ROLE`, `SYNC`, `PSYNC`, `MIGRATE` |
+| Transaction control | `MULTI`, `EXEC`, `DISCARD`, `WATCH`, `UNWATCH` (use [`/transaction`](#post-v10containerscontainertransaction)) |
+| Pub/sub | `SUBSCRIBE`, `UNSUBSCRIBE`, `PSUBSCRIBE`, `PUNSUBSCRIBE`, `SSUBSCRIBE`, `SUNSUBSCRIBE`, `PUBLISH`, `SPUBLISH`, `PUBSUB` |
+| Scripting | `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, `SCRIPT`, `FUNCTION`, `FCALL`, `FCALL_RO` |
+| Blocking | `BLPOP`, `BRPOP`, `BLMOVE`, `BRPOPLPUSH`, `BLMPOP`, `BZPOPMIN`, `BZPOPMAX`, `BZMPOP`, and `XREAD`/`XREADGROUP` with `BLOCK` (without `BLOCK` they are allowed) |
+
+Every other command the server parses is allowed: strings, bits, HyperLogLog, keys, hashes and hash
+field expiry, lists, sets and set-member expiry, sorted sets, geo, streams, JSON, the probabilistic
+types, time series, vector sets, the Query Engine, `DUMP`, and `RESTORE`.
+
+Other statuses: `400 BadRequest` for a missing body, invalid JSON, or an empty `Command`; `507
+InsufficientStorage` in Memory mode when a write needs memory the limit does not allow.
+
+### `POST /v1.0/containers/{container}/transaction`
+
+Run several commands atomically and isolated, the equivalent of `MULTI`/`EXEC`, optionally guarded by
+watched key versions (`WATCH`).
+
+```bash
+curl -X POST 'http://localhost:8000/v1.0/containers/shop/transaction' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "Watch": [ { "Key": "stock:42", "Version": 17 } ],
+    "Commands": [
+      { "Key": "stock:42", "Command": "DECRBY", "Arguments": [ 1 ] },
+      { "Key": "orders",   "Command": "RPUSH",  "Arguments": [ "order-981" ] } ] }'
+```
+```json
+{ "Executed": true, "Replies": [ 6, 12 ] }
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `Commands` | array | Required, at least one and at most `Resp.MaxTransactionCommands` (default 10,000). Each entry has the [`/command` fields](#post-v10containerscontainercommandkeykey) with the key in `Key` (omitted for keyless commands) |
+| `Watch` | array | Optional. Each entry is `{ "Key": ..., "Version": ... }`. `Version` comes from `x-pepperx-version` on a read or head, `Version` in metadata, or `Version` in a write result. `0` means the key did not exist, so the transaction runs only if it still does not |
+
+Outcomes:
+
+- **Executed.** `200 { "Executed": true, "Replies": [...] }`, one reply per command in order. A
+  command that fails at run time (for example `WRONGTYPE`) puts `{ "Error": "<Redis text>" }` in its
+  place, and later commands still run. There is no rollback, as in Redis.
+- **A watched key changed.** `200 { "Executed": false, "Replies": null }`. Nothing ran. Every write
+  path on every protocol bumps a key's version, so a change made over RESP, S3, WebSockets, or MCP is
+  noticed, as are expiry and eviction.
+- **A command does not parse.** `400 CommandError` whose message starts with
+  `EXECABORT Transaction discarded because of previous errors:` and names the entry, for example
+  `Commands[1] (RPUSH): ERR wrong number of arguments for 'rpush' command`. Nothing ran.
+- **A command is not allowed.** `400 CommandNotAllowed`. Nothing ran.
+- **Malformed request.** `400 BadRequest` for no commands, too many commands, or a watch without a
+  key.
+
+In Memory mode the transaction holds the lock stripes of every key it touches; in Durable mode it runs
+in one PostgreSQL transaction holding every key's advisory lock, so it is atomic across nodes. See
+[`DATA_TYPES.md`](DATA_TYPES.md#transactions).
+
+---
+
+## Search indexes
+
+Query Engine indexes (`FT.CREATE`) are not keys and have no envelope. These two routes expose them
+read-only; indexes are created, changed, queried, and dropped with `FT.*` over RESP or the
+[command interface](#command-interface). See [`SEARCH.md`](SEARCH.md).
+
+### `GET /v1.0/containers/{container}/indexes`
+
+The container's indexes, as `FT._LIST` returns them.
+
+```json
+{ "Indexes": [ "idx:users", "idx:products" ] }
+```
+
+### `GET /v1.0/containers/{container}/indexes/{name}`
+
+One index or alias: the `FT.INFO` reply (RESP3 shape) as a JSON object, with Redis's field names
+(`index_name`, `index_options`, `index_definition`, `attributes`, `num_docs`, `indexing`,
+`percent_indexed`, and the rest). Abbreviated:
+
+```json
+{
+  "index_name": "idx:users",
+  "index_definition": { "key_type": "HASH", "prefixes": [ "user:" ], "default_score": "1" },
+  "attributes": [ { "identifier": "name", "attribute": "name", "type": "TEXT", "WEIGHT": "1" } ],
+  "num_docs": 1200,
+  "indexing": 0,
+  "percent_indexed": 1
+}
+```
+
+`404 NotFound` when no index or alias has that name. Indexes are per container, which is the RESP
+database the container maps to.
+
+---
+
+## Backups
+
+Durable mode only. A backup records which extents every object in a container (or on the whole node)
+uses at one moment; no payload is copied, and an extent a backup references is never destroyed until
+the backup is deleted. In Memory mode every backup route answers `409 NotSupportedInMode`. The model,
+retention, the extent states, and the `rehydrate --from-backup` command are described in
+[`BACKUPS.md`](BACKUPS.md).
+
+| Route | Purpose |
+|---|---|
+| `POST /v1.0/backups` | Take a backup. Body (all optional): `Name`, `Container` (omit for the whole node), `RetentionDays`. `201` with the completed record, or with `?async=true`, `202` at once with the record in state `Creating`. `404` if the container does not exist |
+| `GET /v1.0/backups` | List backups, newest first. Query: `maxResults` (1 to 1000, default 100), `continuationToken`, `container` |
+| `GET /v1.0/backups/{id}` | Read one backup, with its state (`Creating`, `Completed`, `Failed`) and progress (`PlannedObjects`, `ProcessedObjects`). `404` if unknown |
+| `DELETE /v1.0/backups/{id}` | Delete a backup and release its references; extents nothing else uses are reclaimed. `204`; `409` while it is still being taken |
+| `POST /v1.0/backups/{id}/restore` | Restore it. Body (all optional): `TargetContainer` (created when missing; omit to restore into the original containers), `SourceContainer` (one container of a node backup), `ClearTarget`. Restored objects share the backup's extents. `200` with the restore result; `409` if the backup is not completed |
+
+```bash
+curl -X POST 'http://localhost:8000/v1.0/backups' \
+  -H 'Content-Type: application/json' -d '{"Name":"before-migration","Container":"users"}'
+
+curl -X POST 'http://localhost:8000/v1.0/backups/bkp_mxb0f1x2_Q8sLr2PzV1a/restore' \
+  -H 'Content-Type: application/json' -d '{"TargetContainer":"users-restored"}'
+```
 
 ---
 
@@ -819,11 +1179,40 @@ tag filters need the POST form.
 
 ### `GET /v1.0/admin/stats`
 
-Aggregate statistics: container and object counts, bytes stored, per-container rollups, volume
-capacity, metadata database size, and cluster nodes.
+Aggregate statistics: the server mode, container and object counts, bytes stored, keys by type,
+per-container rollups, volume capacity, metadata database size, cluster nodes, and the memory,
+snapshot, and backup sections.
 
 ```json
 {
+  "Mode": "Durable",
+  "Memory": null,
+  "KeysByType": { "String": 6, "Hash": 1, "SortedSet": 1 },
+  "Snapshots": {
+    "Applicable": true,
+    "DelaySeconds": 5,
+    "Dirty": 0,
+    "LagSeconds": 0,
+    "MaxLagSeconds": 0,
+    "Stale": 0,
+    "Written": 14,
+    "Skipped": 0,
+    "Superseded": 2,
+    "Failed": 0
+  },
+  "Backups": {
+    "Applicable": true,
+    "BackupCount": 1,
+    "CompletedBackups": 1,
+    "LastBackupUtc": "2026-12-06T08:00:00.000Z",
+    "ReferencedExtents": 8,
+    "RetainedExtents": 1,
+    "RetainedBytes": 4180,
+    "PendingExtents": 0,
+    "SnapshotExtents": 2,
+    "UnreferencedFiles": 0,
+    "UnreferencedBytes": 0
+  },
   "ContainerCount": 4,
   "ObjectCount": 8,
   "TotalBytes": 18642,
@@ -835,17 +1224,25 @@ capacity, metadata database size, and cluster nodes.
 }
 ```
 
+| Section | Notes |
+|---|---|
+| `Mode` | `Durable` or `Memory` |
+| `KeysByType` | Live keys by value type, both modes; types with no keys are absent |
+| `Memory` | Memory mode: the same report as [`GET /v1.0/admin/memory`](#get-v10adminmemory). `null` in Durable mode |
+| `Snapshots` | Durable mode: structured-value snapshot lag (D7). `DelaySeconds` is `Storage.StructuredSnapshotDelaySeconds`; `Dirty` values await a snapshot; `Stale` values have a snapshot older than their last change. `Applicable: false` in Memory mode |
+| `Backups` | Durable mode: backup count, referenced, `Retained`, `Pending`, and snapshot extents, and the unreferenced files the janitor has reported. `Applicable: false` in Memory mode. See [`BACKUPS.md`](BACKUPS.md) |
+
 ### `GET /v1.0/admin/nodes`
 
-Cluster membership and liveness.
+Cluster membership and liveness. A Memory-mode node lists only itself.
 
 ```json
 [
   {
     "Id": "nod_mry563mx_8Dnwa5RlgVv",
     "Hostname": "7156e7a34234",
-    "StartedUtc": "2026-07-23T23:27:46.090239Z",
-    "LastHeartbeatUtc": "2026-07-23T23:28:31.087030Z",
+    "StartedUtc": "2026-12-06T09:27:46.090239Z",
+    "LastHeartbeatUtc": "2026-12-06T09:28:31.087030Z",
     "HeartbeatAgeSeconds": 3.73,
     "IsAlive": true
   }
@@ -853,78 +1250,188 @@ Cluster membership and liveness.
 ```
 
 A node is considered dead after `Cluster.NodeDeadAfterSeconds` without a heartbeat (60 by default).
-Dead nodes stay listed until the janitor reaps them, which is deliberate — a node that vanished is
+Dead nodes stay listed until the janitor reaps them, which is deliberate: a node that vanished is
 something an operator should see, not something that should silently disappear.
 
 ### `GET /v1.0/admin/settings`
 
 A non-secret view of the node's configuration: protocol listeners, storage driver and directory,
-database location, node identity, and request-history retention.
+database location, node identity, mode, request-history retention, and the 0.2.0 blocks.
 
-The database password and the S3 static keys are deliberately absent. This endpoint is unauthenticated
-like everything else, and serving credentials from it would turn a configuration display into a
-credential leak.
+```json
+{
+  "Protocols": [ { "Name": "REST", "Enabled": true, "Hostname": "*", "Port": 8000, "Scheme": "http" } ],
+  "StorageDriver": "Memory",
+  "DatabaseType": "Memory",
+  "NodeId": "nod_...",
+  "Mode": "Memory",
+  "MemoryMaxMemoryBytes": 0,
+  "MemoryEvictionPolicy": "noeviction",
+  "Memory": {
+    "MaxMemoryBytes": 0,
+    "EvictionPolicy": "noeviction",
+    "EvictionSampleSize": 5,
+    "MaxObjectBytes": 536870912,
+    "ActiveExpiryIntervalMs": 100,
+    "ActiveExpirySampleSize": 20,
+    "LockStripes": 4096
+  },
+  "StructuredValues": {
+    "StructuredSnapshotDelaySeconds": 5,
+    "MaxStructuredWriteBytes": 67108864,
+    "MaxRenderMembers": 100000,
+    "MaxJsonDocumentBytes": 67108864,
+    "VectorExactScanThreshold": 1000
+  },
+  "RespDataTypes": {
+    "NotifyKeyspaceEvents": "",
+    "MaxTransactionCommands": 10000,
+    "MaxSubscriptionsPerConnection": 10000,
+    "PubSubOutputBufferBytes": 33554432,
+    "StreamNodeMaxEntries": 100
+  },
+  "RequestHistoryMemoryMaxEntries": 10000,
+  "AppliedLive": [],
+  "RestartRequired": [],
+  "Warnings": []
+}
+```
+
+The example omits the fields that predate 0.2.0. The database password and the S3 static keys are
+deliberately absent. This endpoint is unauthenticated like everything else, and serving credentials
+from it would turn a configuration display into a credential leak.
 
 ### `PUT /v1.0/admin/settings`
 
-Persist a partial settings update to the node's settings file. Every field is optional; only the ones
-supplied change.
+Apply a partial settings update and save it to the node's settings file. Every field is optional;
+only the ones supplied change.
 
 ```bash
 curl -X PUT http://localhost:8000/v1.0/admin/settings \
   -H 'Content-Type: application/json' \
-  -d '{"RequestHistoryRetentionDays": 14, "LogMinimumSeverity": "Warn"}'
+  -d '{"MemoryEvictionPolicy":"allkeys-lru","RespNotifyKeyspaceEvents":"KEA","RequestHistoryRetentionDays":14}'
 ```
 
-| Field | Type | Notes |
-|---|---|---|
-| `LogMinimumSeverity` | string | Debug, Info, Warn, Error, Alert, Critical, Emergency |
-| `VerifyChecksumOnRead` | bool | Verify each extent's checksum on read |
-| `DeleteCoordinationMode` | string | `Cluster` or `Local` |
-| `RequestHistoryEnabled` | bool | |
-| `RequestHistoryRetentionDays` | int | |
-| `RequestHistoryMaxRequestBodyBytes` | int | |
-| `RequestHistoryMaxResponseBodyBytes` | int | |
+| Field | Setting | Range | Applies |
+|---|---|---|---|
+| `LogMinimumSeverity` | `Logging.MinimumSeverity` | Debug, Info, Warn, Error, Alert, Critical, Emergency | Restart |
+| `VerifyChecksumOnRead` | `Storage.VerifyChecksumOnRead` | bool | Restart |
+| `DeleteCoordinationMode` | `Cluster.DeleteCoordinationMode` | `Cluster` or `Local` | Restart |
+| `RequestHistoryEnabled` | `RequestHistory.Enabled` | bool | Live |
+| `RequestHistoryRetentionDays` | `RequestHistory.RetentionDays` | int | Restart |
+| `RequestHistoryMaxRequestBodyBytes` | `RequestHistory.MaxRequestBodyBytes` | int | Restart |
+| `RequestHistoryMaxResponseBodyBytes` | `RequestHistory.MaxResponseBodyBytes` | int | Restart |
+| `RequestHistoryMemoryMaxEntries` | `RequestHistory.MemoryMaxEntries` | 0 to 1,000,000; `0` disables capture | Live in Memory mode |
+| `Mode` | `Storage.Driver` and `Database.Type` together | `Durable` or `Memory` | Restart, with a data-loss warning |
+| `MemoryMaxMemoryBytes` | `Storage.Memory.MaxMemoryBytes` | `0` (75% of available memory), or 16 MiB to 1 TiB | Live in Memory mode |
+| `MemoryEvictionPolicy` | `Storage.Memory.EvictionPolicy` | `noeviction`, `allkeys-lru`, `allkeys-lfu`, `allkeys-random`, `volatile-lru`, `volatile-lfu`, `volatile-random`, `volatile-ttl` (case-insensitive; PascalCase accepted) | Live in Memory mode |
+| `MemoryEvictionSampleSize` | `Storage.Memory.EvictionSampleSize` | 1 to 64 | Live in Memory mode |
+| `MemoryActiveExpiryIntervalMs` | `Storage.Memory.ActiveExpiryIntervalMs` | 10 to 10,000 | Live in Memory mode |
+| `MemoryActiveExpirySampleSize` | `Storage.Memory.ActiveExpirySampleSize` | 1 to 1,000 | Live in Memory mode |
+| `MemoryMaxObjectBytes` | `Storage.Memory.MaxObjectBytes` | 1 KiB to 1 TiB | Live in Memory mode |
+| `MemoryLockStripes` | `Storage.Memory.LockStripes` | 64 to 65,536, rounded up to a power of two | Restart |
+| `StructuredSnapshotDelaySeconds` | `Storage.StructuredSnapshotDelaySeconds` | 0 to 3,600; `0` writes the snapshot before the command returns | Live in Durable mode |
+| `MaxStructuredWriteBytes` | `Storage.MaxStructuredWriteBytes` | 1 KiB to 1 GiB | Live |
+| `MaxRenderMembers` | `Storage.MaxRenderMembers` | 1 to 10,000,000 | Live |
+| `MaxJsonDocumentBytes` | `Storage.MaxJsonDocumentBytes` | 1 KiB to 1 GiB | Live |
+| `VectorExactScanThreshold` | `Storage.VectorExactScanThreshold` | 0 to 1,000,000 | Live in Durable mode |
+| `RespNotifyKeyspaceEvents` | `Resp.NotifyKeyspaceEvents` | Redis `notify-keyspace-events` flags; empty turns notifications off | Live |
+| `RespMaxTransactionCommands` | `Resp.MaxTransactionCommands` | 1 to 1,000,000 | Live |
+| `RespMaxSubscriptionsPerConnection` | `Resp.MaxSubscriptionsPerConnection` | 1 to 1,000,000 | Restart |
+| `RespPubSubOutputBufferBytes` | `Resp.PubSubOutputBufferBytes` | 1 MiB to 1 GiB | Restart |
+| `RespStreamNodeMaxEntries` | `Resp.StreamNodeMaxEntries` | 1 to 1,000,000 | Live (see the note below) |
 
-**Changes take effect after a restart.** The server captures its configuration into its services at
-startup and does not read it live, so this writes the file the next boot will read rather than
-altering the running process. The editable surface is deliberately narrow — ports, hostnames, and
-database details are not here, because a wrong value would leave the node unable to start after the
-restart that applies it.
+A value out of range is refused with `400` naming the field, for example
+`MemoryEvictionSampleSize: 99 is out of range; use 1 to 64.` An invalid keyspace-event flag gets the
+same message Redis's `CONFIG SET` gives. The fields marked live also change through RESP
+`CONFIG SET`, and `CONFIG GET` reflects them.
 
-The response is the updated `GET /v1.0/admin/settings` view.
+`Resp.StreamNodeMaxEntries` is stored, reported, and returned by `CONFIG GET stream-node-max-entries`,
+but in this release the engines and the `DUMP` encoder use a fixed stream node size of 100 regardless
+of its value.
+
+The response is the updated [`GET /v1.0/admin/settings`](#get-v10adminsettings) view with three lists
+filled in:
+
+| Field | Notes |
+|---|---|
+| `AppliedLive` | Settings, by their file path (`Storage.Memory.EvictionPolicy`), that took effect at once |
+| `RestartRequired` | Settings that were saved and apply at the next start |
+| `Warnings` | Data-loss notices only. A `Mode` change in either direction adds one: Memory to Durable discards every key the node holds in memory, and Durable to Memory starts the node empty and persists nothing |
+
+```json
+{
+  "Mode": "Memory",
+  "AppliedLive": [ "Storage.Memory.EvictionPolicy", "Resp.NotifyKeyspaceEvents" ],
+  "RestartRequired": [ "RequestHistory.RetentionDays" ],
+  "Warnings": []
+}
+```
+
+The editable surface is narrow: ports, hostnames, and database details are not here, because a wrong
+value would leave the node unable to start after the restart that applies it. Settings with no field
+here (for example `Storage.PendingExtentTimeoutSeconds`, `Backups.RetentionDays`,
+`Backups.MaxBackups`, `Backups.StaleCreatingSeconds`) are changed in the settings file; see
+[`BACKUPS.md`](BACKUPS.md) and [`MEMORY_MODE.md`](MEMORY_MODE.md#configuration).
+
+### `GET /v1.0/admin/settings/raw`
+
+The complete settings file, every field, for full editing. This includes the database password and
+the S3 keys: there is no authentication on the node, and full editability was the requirement.
+Request history never captures this body.
+
+### `PUT /v1.0/admin/settings/raw`
+
+Replace the entire settings file with the body, which must be a complete settings document. A body
+that does not parse is refused with `400` before anything is written. Returns `{ "Saved": true }`.
+Changes take effect after a restart. Request history never captures this body.
 
 ### `POST /v1.0/admin/restart`
 
 Exit the process so a container restart policy (`restart: unless-stopped` or `always`) brings it back
-up on the current settings file. Returns `202`; the connection drops as the node exits.
+up on the current settings file. Returns `202` with `{ "Restarting": true }`; the connection drops as
+the node exits.
 
 ```bash
 curl -X POST http://localhost:8000/v1.0/admin/restart
+
+# Memory mode: a restart discards every key, so it must be confirmed
+curl -X POST 'http://localhost:8000/v1.0/admin/restart?confirmDataLoss=true'
 ```
 
-This has no effect when the node is not run under a restart policy — a bare `dotnet run` simply stops.
+| Parameter | Type | Notes |
+|---|---|---|
+| `confirmDataLoss` | bool | Memory mode: required. Without it the node answers `409 DataLossConfirmationRequired`, naming how many keys and bytes it would discard, and does not restart. Ignored in Durable mode |
+
+This has no effect when the node is not run under a restart policy: a bare `dotnet run` simply stops.
 Paired with `PUT /v1.0/admin/settings`, it is how the dashboard applies a settings change: save, then
 restart.
 
 ### `POST /v1.0/admin/rehydrate`
 
-Reconcile the metadata database against raw extent storage.
+Durable mode. Reconcile the metadata database against raw extent storage, or restore a backup.
 
 ```bash
 curl -X POST http://localhost:8000/v1.0/admin/rehydrate \
   -H 'Content-Type: application/json' -d '{"Mode":"Verify"}'
 ```
 
+| Field | Type | Notes |
+|---|---|---|
+| `Mode` | string | `Verify` (default), `Repair`, or `Rebuild`. Ignored with `FromBackup` |
+| `FromBackup` | string | A backup id: restore that backup instead, registering it from its export when the database has never seen it. Returns the restore result. See [`BACKUPS.md`](BACKUPS.md) |
+| `ClearTarget` | bool | With `FromBackup`: clear the target containers before restoring |
+
 | Mode | Effect |
 |---|---|
-| `Verify` | Reports drift. Changes nothing. |
-| `Repair` | Adds rows for extents found in storage, removes rows for extents that are gone. |
-| `Rebuild` | Discards the metadata and reconstructs it entirely from storage. |
+| `Verify` | Reports drift, structured values whose snapshot is older than their last change, and extent files that no database row references. Changes nothing |
+| `Repair` | Adds rows for extents found in storage, removes rows for extents that are gone |
+| `Rebuild` | Discards the metadata and reconstructs it from storage, including structured values as of their last snapshot |
 
 This works because extents are self-describing: every `.pxe` file carries its own key, labels, tags,
-metadata object, and checksum in a header ahead of the payload. The database is an index for fast
-search, not the system of record — lose it entirely and `Rebuild` reconstructs it from the files.
+metadata object, value type, and checksum in a header ahead of the payload, and a structured value's
+snapshot carries its members. Strings are restored exactly; a structured value is restored as of its
+last snapshot, which is at most `Storage.StructuredSnapshotDelaySeconds` behind its last change.
 
 ```json
 {
@@ -939,23 +1446,126 @@ search, not the system of record — lose it entirely and `Rebuild` reconstructs
 }
 ```
 
-Run `Verify` first. `Rebuild` on a large deployment reads every extent header on disk.
+Run `Verify` first. `Rebuild` on a large deployment reads every extent header on disk. A storage-only
+`Rebuild` does not recover `Retained` objects; restore those with `FromBackup`.
+
+In Memory mode this route answers `409 NotSupportedInMode`: a Memory-mode node has no extent files or
+database to rebuild from.
+
+---
+
+## Memory (Memory mode)
+
+These routes report and tune a Memory-mode node. On a Durable node the two `GET` routes answer `200`
+with `"Applicable": false` (Durable mode has no memory limit), and `PUT` answers
+`409 NotSupportedInMode`. See [`MEMORY_MODE.md`](MEMORY_MODE.md).
+
+### `GET /v1.0/admin/memory`
+
+```json
+{
+  "Applicable": true,
+  "Mode": "Memory",
+  "MaxMemoryBytes": 12884901888,
+  "UsedBytes": 734003200,
+  "EntryBytes": 733970432,
+  "StagedBytes": 32768,
+  "UsedMemoryRssBytes": 1048576000,
+  "BytesByType": { "String": 520093696, "Hash": 213876736 },
+  "EvictionPolicy": "allkeys-lru",
+  "EvictionSampleSize": 5,
+  "MaxObjectBytes": 536870912,
+  "ActiveExpiryIntervalMs": 100,
+  "ActiveExpirySampleSize": 20,
+  "LockStripes": 4096,
+  "KeysByType": { "String": 120000, "Hash": 4000 },
+  "Containers": [
+    { "Name": "resp0", "RespDatabaseIndex": 0, "Keys": 124000, "AccountedBytes": 733970432,
+      "KeysByType": { "String": 120000, "Hash": 4000 } }
+  ],
+  "RequestHistoryEntries": 812,
+  "RequestHistoryCapacity": 10000,
+  "EvictionPasses": 0,
+  "ActiveExpiryPasses": 18230,
+  "Keys": 124000,
+  "ExpiringKeys": 3000,
+  "EvictedKeys": 0,
+  "EvictedBytes": 0,
+  "ExpiredKeys": 1500,
+  "ExpiredFields": 0,
+  "OomRejections": 0,
+  "KeyspaceHits": 98000,
+  "KeyspaceMisses": 2100
+}
+```
+
+`UsedBytes` is the accounted size that the limit is enforced against (Redis `used_memory`);
+`UsedMemoryRssBytes` is the process's real working set (`used_memory_rss`). Request history is held in
+a ring buffer and never counted against the limit.
+
+### `PUT /v1.0/admin/memory`
+
+Change the memory limit, eviction policy, sampling, or active expiry at once, as `CONFIG SET` does, and
+save the change to the settings file. Every field is optional.
+
+```bash
+curl -X PUT http://localhost:8000/v1.0/admin/memory \
+  -H 'Content-Type: application/json' \
+  -d '{"MaxMemoryBytes":8589934592,"EvictionPolicy":"allkeys-lfu"}'
+```
+
+| Field | Range |
+|---|---|
+| `MaxMemoryBytes` | `0` (75% of available memory), or 16 MiB to 1 TiB |
+| `EvictionPolicy` | One of the eight Redis policy names; see [`MEMORY_MODE.md`](MEMORY_MODE.md#eviction-policies) |
+| `EvictionSampleSize` | 1 to 64 |
+| `ActiveExpiryIntervalMs` | 10 to 10,000 |
+| `ActiveExpirySampleSize` | 1 to 1,000 |
+
+Returns the updated memory report. Lowering the limit below current usage evicts in the background
+or, under `noeviction`, refuses growth until usage falls. An out-of-range value is a `400` naming the
+field.
+
+### `GET /v1.0/admin/memory/top-keys`
+
+The largest keys by accounted bytes (what `MEMORY USAGE` reports), largest first. Scans every key
+once.
+
+| Parameter | Type | Notes |
+|---|---|---|
+| `count` | int | Keys to return, 1 to 1000 (default 20) |
+| `container` | string | Only keys of this container |
+| `valueType` | string | Only keys of this type (`String`, `Hash`, `Json`, ...) |
+
+```json
+{
+  "Applicable": true,
+  "Mode": "Memory",
+  "KeysScanned": 124000,
+  "Keys": [
+    { "Container": "resp0", "Key": "leaderboard", "ValueType": "SortedSet", "AccountedBytes": 18874368,
+      "MemberCount": 120000, "ExpiresUtc": null, "IdleSeconds": 4 }
+  ]
+}
+```
 
 ---
 
 ## Request history
 
 Every REST request the node serves is captured, subject to `RequestHistory` settings. This is what
-backs the dashboard's Request History view.
+backs the dashboard's Request History view. The command, transaction, index, backup, and memory routes
+are captured like any other. In Memory mode history is kept in a ring buffer of
+`RequestHistory.MemoryMaxEntries` entries (default 10,000) that is lost on restart.
 
 ### `GET /v1.0/api/request-history`
 
-Paged list. Bodies are omitted from list results — they can be large, and a page of fifty of them
+Paged list. Bodies are omitted from list results: they can be large, and a page of fifty of them
 would be unusable.
 
 | Parameter | Type | Notes |
 |---|---|---|
-| `method` | string | Exact match, e.g. `PUT` |
+| `method` | string | Exact match, for example `PUT` |
 | `statusCode` | int | Exact match |
 | `pathContains` | string | Substring match on the path |
 | `fromUtc` / `toUtc` | timestamp | Half-open range |
@@ -968,7 +1578,7 @@ One record in full, including request and response headers and bodies.
 
 Bodies are truncated at `RequestHistory.MaxRequestBodyBytes` / `MaxResponseBodyBytes` (64 KiB each by
 default), with `RequestBodyTruncated` / `ResponseBodyTruncated` flagging it. Paths matching
-`RequestHistory.ExcludeBodyPaths` have their bodies dropped entirely — object payload routes are
+`RequestHistory.ExcludeBodyPaths` have their bodies dropped entirely. Object payload routes are
 excluded by default, since capturing them would double every write.
 
 ### `GET /v1.0/api/request-history/summary`
@@ -989,8 +1599,8 @@ Time-bucketed counts, for charting.
   "AverageDurationMs": 3.1,
   "Buckets": [
     {
-      "BucketStartUtc": "2026-07-23T22:00:00Z",
-      "BucketEndUtc": "2026-07-23T22:15:00Z",
+      "BucketStartUtc": "2026-12-06T08:00:00Z",
+      "BucketEndUtc": "2026-12-06T08:15:00Z",
       "SuccessCount": 240,
       "FailureCount": 12,
       "AverageDurationMs": 2.9
@@ -1028,24 +1638,34 @@ Failures return a typed JSON body:
 | `Error` | HTTP | Meaning |
 |---|---|---|
 | `BadRequest` | 400 | Malformed request or failed validation |
-| `NotFound` | 404 | No such container, object, or record |
+| `InvalidValueEnvelope` | 400 | A structured-value envelope is malformed: bad JSON, an unknown `Type`, duplicate hash fields or set members, decreasing stream ids, bad base64, a non-numeric score. The message names the problem and the JSON path |
+| `CommandError` | 400 | A command on the command interface returned a Redis error; the message is the Redis text verbatim (`WRONGTYPE ...`, `ERR syntax error`, `EXECABORT ...`) |
+| `CommandNotAllowed` | 400 | The command does not run on the command interface (blocking, pub/sub, connection, server, scripting, or transaction control) |
+| `NotFound` | 404 | No such container, object, index, backup, or record |
 | `Conflict` | 409 | Already exists, or a concurrent modification conflict |
 | `NotEmpty` | 409 | Container still holds objects and `force` was not set |
+| `NotSupportedInMode` | 409 | Not available in this server mode: rehydrate and backups in Memory mode, `PUT /v1.0/admin/memory` in Durable mode |
+| `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode node without `?confirmDataLoss=true` |
 | `Deleting` | 410 | The extent is being deleted and is no longer readable |
-| `TooLarge` | 413 | Payload or a metadata field exceeded a configured limit |
+| `TooLarge` | 413 | Payload, envelope, or a metadata field exceeded a configured limit (`Storage.MaxObjectBytes`, `Storage.Memory.MaxObjectBytes`, `Storage.MaxStructuredWriteBytes`) |
 | `InternalError` | 500 | Unexpected server-side failure |
-| `NotImplemented` | 501 | Not available on this protocol surface |
+| `NotImplemented` | 501 | Not available on this protocol surface, or the node has no data-type engine |
+| `InsufficientStorage` | 507 | Memory mode: the write needs more memory than `Storage.Memory.MaxMemoryBytes` allows and nothing can be evicted (always the case under `noeviction`) |
 
-Clients should branch on `Error` rather than the status code where the two are not one-to-one —
-`Conflict` and `NotEmpty` both return 409 but call for different handling, and `Deleting` (410) is
-retryable in a way `NotFound` (404) is not.
+Clients should branch on `Error` rather than the status code where the two are not one-to-one.
+`Conflict`, `NotEmpty`, `NotSupportedInMode`, and `DataLossConfirmationRequired` all return 409 but
+call for different handling, and `Deleting` (410) is retryable in a way `NotFound` (404) is not.
 
 ---
 
 ## See also
 
-- [`S3_API.md`](S3_API.md) — S3-compatible surface
-- [`RESP_API.md`](RESP_API.md) — Redis wire protocol
-- [`WEBSOCKETS_API.md`](WEBSOCKETS_API.md) — WebSocket request/response protocol
-- [`MCP_API.md`](MCP_API.md) — Model Context Protocol tools
-- [`sdk/README.md`](sdk/README.md) — C#, Python, and JavaScript clients
+- [`DATA_TYPES.md`](DATA_TYPES.md): envelopes, the command interface, and reply mapping
+- [`SEARCH.md`](SEARCH.md): the Query Engine
+- [`MEMORY_MODE.md`](MEMORY_MODE.md): Memory mode, eviction, and sizing
+- [`BACKUPS.md`](BACKUPS.md): backups and restore
+- [`S3_API.md`](S3_API.md): S3-compatible surface
+- [`RESP_API.md`](RESP_API.md): Redis wire protocol
+- [`WEBSOCKETS_API.md`](WEBSOCKETS_API.md): WebSocket request/response protocol
+- [`MCP_API.md`](MCP_API.md): Model Context Protocol tools
+- [`sdk/README.md`](sdk/README.md): C#, Python, and JavaScript clients

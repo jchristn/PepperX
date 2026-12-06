@@ -1,14 +1,15 @@
 # PepperX S3 API
 
-PepperX speaks enough of the S3 API that existing S3 tooling — the AWS CLI, the AWS SDKs, `s3cmd`,
-`rclone` — works against it unchanged for the operations it supports. The point is not S3
-compatibility for its own sake; it is that you do not have to write a PepperX client to use PepperX
+PepperX 0.2.0 (alpha) speaks enough of the S3 API that existing S3 tooling (the AWS CLI, the AWS
+SDKs, `s3cmd`, `rclone`) works against it unchanged for the operations it supports. The point is not
+S3 compatibility for its own sake; it is that you do not have to write a PepperX client to use PepperX
 from a language that already has an S3 one.
 
-The surface is deliberately narrow: **buckets, objects, and tags**. Everything else returns
-`NotImplemented`. See [what is not implemented](#what-is-not-implemented) for why.
+The surface is narrow: **buckets, objects, and tags**. Everything else returns `NotImplemented`. See
+[what is not implemented](#what-is-not-implemented) for why.
 
-Default port: **8001**.
+Default port: **8001**. The S3 surface works the same in Durable and Memory mode (see
+[`MEMORY_MODE.md`](MEMORY_MODE.md)).
 
 ---
 
@@ -18,6 +19,7 @@ Default port: **8001**.
 - [Authentication](#authentication)
 - [Connecting](#connecting)
 - [Supported operations](#supported-operations)
+- [Structured values](#structured-values)
 - [Object expiry](#object-expiry)
 - [What is not implemented](#what-is-not-implemented)
 - [Errors](#errors)
@@ -30,15 +32,15 @@ Default port: **8001**.
 |---|---|
 | Bucket | Container |
 | Object key | Object key |
-| Object body | Extent payload |
+| Object body | A string's payload, or a structured value's JSON envelope |
 | Object tagging | Object tags |
 | Bucket tagging | Container tags |
-| ETag | MD5 of the payload |
+| ETag | MD5 of the body |
 
-Container names already follow S3 bucket naming rules — 3–63 characters, lowercase letters, digits,
-and hyphens — so a container created over REST is immediately addressable as a bucket, and vice
-versa. This is one namespace, not two: an object written over REST is readable over S3 with the same
-key and the same bytes.
+Container names already follow S3 bucket naming rules (3 to 63 characters, lowercase letters, digits,
+and hyphens), so a container created over REST is immediately addressable as a bucket, and the
+reverse. This is one namespace, not two: an object written over REST, RESP, WebSockets, or MCP is
+readable over S3 with the same key and the same bytes.
 
 PepperX labels and the freeform metadata object have no S3 equivalent. They are preserved on objects
 written over S3 (as empty and null respectively) and are fully visible over REST. If you need them,
@@ -46,9 +48,9 @@ write over REST or use tags, which S3 does model.
 
 ### ETag is MD5, not SHA-256
 
-PepperX checksums payloads with SHA-256 and exposes that as `x-pepperx-sha256`. The S3 surface
-additionally computes MD5 for the `ETag`, because the AWS SDKs validate `ETag` against their own MD5
-of the uploaded bytes and reject the response otherwise. Treat `ETag` as an S3 protocol detail;
+PepperX checksums string payloads with SHA-256 and exposes that as `x-pepperx-sha256` over REST. The
+S3 surface additionally computes MD5 for the `ETag`, because the AWS SDKs validate `ETag` against their
+own MD5 of the uploaded bytes and reject the response otherwise. Treat `ETag` as an S3 protocol detail;
 `x-pepperx-sha256` over REST is the real integrity check.
 
 ---
@@ -58,8 +60,8 @@ of the uploaded bytes and reject the response otherwise. Treat `ETag` as an S3 p
 By default the S3 surface accepts **anonymous** requests (`S3.AllowAnonymous: true`), consistent with
 PepperX being unauthenticated infrastructure.
 
-Static credentials exist (`S3.StaticAccessKey` / `S3.StaticSecretKey`, both `pepperx` by default) but
-only because most S3 clients refuse to send an unsigned request — the AWS SDKs in particular will not
+Static credentials exist (`S3.StaticAccessKey` / `S3.StaticSecretKey`, both `pepperx` by default) only
+because most S3 clients refuse to send an unsigned request; the AWS SDKs in particular will not
 construct one. They are a client-compatibility affordance, **not** a security control: signatures are
 accepted rather than verified against a credential store, and anonymous access remains enabled. Do
 not treat configuring them as access control.
@@ -145,7 +147,7 @@ await client.PutBucketAsync("telemetry");
 |---|---|
 | `CreateBucket` | Subject to container naming rules |
 | `HeadBucket` | Existence check |
-| `ListObjects` / `ListObjectsV2` | Supports `prefix`, `delimiter`, `max-keys`, continuation |
+| `ListObjects` / `ListObjectsV2` | Supports `prefix`, `delimiter`, `max-keys`, continuation. Lists keys of every type |
 | `GetBucketLocation` | Returns the configured `S3.Region` |
 | `DeleteBucket` | Fails if the bucket is not empty, matching S3 |
 | `GetBucketTagging` / `PutBucketTagging` / `DeleteBucketTagging` | Container tags |
@@ -154,10 +156,10 @@ await client.PutBucketAsync("telemetry");
 
 | Operation | Notes |
 |---|---|
-| `PutObject` | Streams the body; supports AWS chunked/streaming signatures |
-| `GetObject` | Supports `Range` |
-| `HeadObject` | Metadata without the payload |
-| `DeleteObject` | |
+| `PutObject` | Streams the body; supports AWS chunked/streaming signatures. With the envelope content type, writes a [structured value](#structured-values) |
+| `GetObject` | Supports `Range`. A structured value returns its JSON envelope |
+| `HeadObject` | Metadata without the body |
+| `DeleteObject` | Any type |
 | `DeleteObjects` | Batch delete |
 | `GetObjectTagging` / `PutObjectTagging` / `DeleteObjectTagging` | Object tags |
 
@@ -171,14 +173,14 @@ so an object uploaded by an SDK is byte-identical to the same object uploaded by
 |---|---|
 | `CreateMultipartUpload` | Returns an opaque `UploadId` |
 | `UploadPart` | Per-part ETag is the part's MD5 |
-| `UploadPartCopy` | Copies a part from an existing object; honors `x-amz-copy-source-range` |
+| `UploadPartCopy` | Copies a part from an existing object; honors `x-amz-copy-source-range`. See the known issue below |
 | `CompleteMultipartUpload` | Assembles the parts into one object |
 | `AbortMultipartUpload` | Discards staged parts |
 | `ListParts` | Paginated (`max-parts`, `part-number-marker`) |
 | `ListMultipartUploads` | Paginated (`max-uploads`, `key-marker`, `upload-id-marker`) |
 
 The AWS CLI and every AWS SDK switch to multipart automatically once an upload crosses their threshold
-(8 MiB for `aws s3 cp` by default), so uploading a large object "just works":
+(8 MiB for `aws s3 cp` by default), so a large upload needs nothing special:
 
 ```bash
 aws --endpoint-url http://localhost:8001 s3 cp ./4gb.bin s3://telemetry/4gb.bin
@@ -186,34 +188,103 @@ aws --endpoint-url http://localhost:8001 s3 cp ./4gb.bin s3://telemetry/4gb.bin
 
 Semantics worth knowing:
 
+- **Always a string.** A multipart upload produces a string, whatever its content type. To write a
+  structured value, use a single `PutObject` with the envelope content type.
 - **Parts stage on shared storage** and are assembled into a single immutable object when the upload
   completes. Because completion runs through the ordinary write path, a multipart-assembled object is
-  indistinguishable from one written in a single `PutObject` — it reads, caches, and rebuilds the same way.
-- **Part size.** Every part except the last must be at least 5 MiB (`S3.MultipartMinPartBytes`, matching
-  S3). An upload may have up to 10,000 parts (`S3.MultipartMaxParts`).
+  indistinguishable from one written in a single `PutObject`: it reads, caches, and rebuilds the same
+  way.
+- **Part size.** Every part except the last must be at least 5 MiB (`S3.MultipartMinPartBytes`,
+  matching S3). An upload may have up to 10,000 parts (`S3.MultipartMaxParts`).
 - **ETag.** The per-part ETag is the part's MD5. The completed object's ETag is
-  `hex(MD5(concatenation of the raw part MD5s)) + "-" + partCount` — the standard S3 multipart form —
-  and it is returned on `GetObject`, `HeadObject`, and `ListObjects` alike.
-- **Multi-node.** Parts and their metadata are shared cluster-wide, so a client may upload parts against
-  one node and complete against another.
+  `hex(MD5(concatenation of the raw part MD5s)) + "-" + partCount`, the standard S3 multipart form, and
+  it is returned on `GetObject`, `HeadObject`, and `ListObjects` alike.
+- **Multi-node.** In Durable mode parts and their metadata are shared cluster-wide, so a client may
+  upload parts against one node and complete against another.
+- **Memory mode.** Parts are held in memory and count against `Storage.Memory.MaxMemoryBytes`. A
+  completion refused for lack of memory fails with `SlowDown` and keeps the upload, so it can be
+  completed again once memory is available.
 - **Expiry.** An upload that is never completed or aborted is reclaimed after the container's
   `MultipartUploadExpiryDays` when set, otherwise the system-wide `S3.MultipartUploadExpiryDays`
   (default 7). A full `rehydrate --mode Rebuild` abandons in-flight uploads (they have no object yet);
   their staged parts are then reclaimed by the janitor.
-- Cross-node in-progress uploads are also visible over REST at
-  `GET /v1.0/containers/{container}/multipart-uploads` (see [`REST_API.md`](REST_API.md)).
+- In-progress uploads are also visible over REST at
+  `GET /v1.0/containers/{container}/multipart-uploads` (see [`REST_API.md`](REST_API.md#multipart-uploads)).
+
+**Known issue.** In this release `UploadPartCopy` can be refused with `501 NotImplemented` by the S3
+request layer before it reaches PepperX's handler. The REST equivalent (`x-pepperx-copy-source` on
+`PUT .../parts/{partNumber}`) works.
 
 **Downloading large objects.** `GetObject` returns the whole object, and a `Range` request returns the
 requested bytes with `206 Partial Content` and a `Content-Range: bytes start-end/total` header that
-carries the full object size. Large-object downloads that use ranged/multipart transfer — `aws s3 cp`,
-the AWS SDKs, and `mc cp` — work byte-for-byte, so upload and download both "just work" with the CLI.
+carries the full object size. Large-object downloads that use ranged or multipart transfer (`aws s3 cp`,
+the AWS SDKs, and `mc cp`) work byte for byte.
 
 ### A note on ETags
 
-An object's S3 ETag is derived from its **MD5**: a plain MD5 hex for a single-`PutObject` object, and the
-`…-N` multipart form for a completed multipart object. PepperX also records each object's SHA-256 (its
-native content hash), surfaced over REST as the `md5` and `sha256` fields on object metadata. `GetObject`,
-`HeadObject`, and `ListObjects` all report the same MD5-based ETag for a given object.
+A string's S3 ETag is derived from its **MD5**: a plain MD5 hex for a single-`PutObject` object, and
+the `...-N` multipart form for a completed multipart object. PepperX also records each string's SHA-256
+(its native content hash), surfaced over REST as the `Md5` and `Sha256` fields on object metadata.
+`GetObject`, `HeadObject`, and `ListObjects` all report the same MD5-based ETag for a given string. A
+structured value's ETag is the MD5 of its JSON envelope, as described below.
+
+---
+
+## Structured values
+
+Since 0.2.0 a key can hold a structured value (a hash, list, set, sorted set, stream, JSON document,
+Bloom or Cuckoo filter, Count-min sketch, Top-K, t-digest, time series, or vector set) as well as a
+string. S3 reads and writes them as a JSON value envelope, the same document REST returns. What the
+envelope contains for each type is in [`DATA_TYPES.md`](DATA_TYPES.md#envelopes-by-type).
+
+**Reading.** `GetObject` on a structured value returns its envelope with
+`Content-Type: application/vnd.pepperx.value+json`. `Content-Length`, `ETag`, and `Range` all describe
+the JSON body, and two reads of an unchanged value return identical bytes and the same ETag. Every
+`GetObject` and `HeadObject` response carries the value type as user metadata:
+
+```
+x-amz-meta-pepperx-value-type: Hash
+```
+
+so SDKs surface it in their metadata collection (`pepperx-value-type`). A string reports `String`. S3
+has no member paging: a value with more than `Storage.MaxRenderMembers` members (default 100,000) is
+returned truncated, with `"Truncated": true` in the envelope. Use REST `?offset=&count=` to page
+through a large value ([`REST_API.md`](REST_API.md#structured-values-on-the-object-routes)).
+
+```bash
+aws --endpoint-url http://localhost:8001 s3 cp s3://users/user:42 -
+# {"Type":"Hash","Encoding":"Utf8","Count":2,"Value":{"name":"Ada","visits":"42"}}
+```
+
+**Writing.** `PutObject` with `Content-Type: application/vnd.pepperx.value+json` writes the envelope's
+`Type` to the key, replacing any existing value of any type, as Redis `SET` replaces a hash. Tags (the
+`Tagging` header) and the [expiry metadata](#object-expiry) apply as for a string. An envelope with no
+members deletes the key. Any other content type, including plain `application/json`, stores the body
+as a string, byte for byte. The value type metadata is reported on reads; it is not read on writes,
+where the content type alone decides.
+
+```bash
+aws --endpoint-url http://localhost:8001 s3api put-object \
+  --bucket users --key user:42 \
+  --content-type application/vnd.pepperx.value+json \
+  --body hash.json
+```
+
+```python
+import json
+envelope = {"Type": "SortedSet", "Value": [{"Member": "ada", "Score": 120}, {"Member": "grace", "Score": 99.5}]}
+s3.put_object(Bucket="games", Key="leaderboard",
+              Body=json.dumps(envelope).encode(),
+              ContentType="application/vnd.pepperx.value+json")
+```
+
+An envelope larger than `Storage.MaxStructuredWriteBytes` (default 64 MiB) fails with
+`EntityTooLarge`; a malformed one fails with `InvalidArgument`.
+
+**Listing.** `ListObjects` and `ListObjectsV2` list keys of every type. For a structured value, `Size`
+is its member byte total (`MemberBytes` over REST), not the length of the JSON envelope, and `ETag` is
+taken from the stored record. `HeadObject` reports the JSON body's length and ETag, matching
+`GetObject`.
 
 ---
 
@@ -229,11 +300,11 @@ can send and read without anything PepperX-specific:
 | `x-amz-meta-pepperx-expires-utc` | ISO 8601, for example `2026-12-31T23:59:59Z` | Expire at this time (must be in the future) |
 | `x-amz-meta-pepperx-no-expiry` | `true` | Never expire, overriding the bucket's default TTL |
 
-These are read on `PutObject` and `CreateMultipartUpload` (for a multipart upload the TTL runs from
-completion). Send at most one; more than one, or a malformed or past value, fails with
-`InvalidArgument`. With none, the container's default TTL applies, if it has one. The plain
-`x-pepperx-ttl-seconds` / `x-pepperx-expires-utc` / `x-pepperx-no-expiry` headers are accepted as
-well, for clients that set raw headers.
+These are read on `PutObject` (strings and structured values) and `CreateMultipartUpload` (for a
+multipart upload the TTL runs from completion). Send at most one; more than one, or a malformed or
+past value, fails with `InvalidArgument`. With none, the container's default TTL applies, if it has
+one. The plain `x-pepperx-ttl-seconds` / `x-pepperx-expires-utc` / `x-pepperx-no-expiry` headers are
+accepted as well, for clients that set raw headers.
 
 `GetObject` and `HeadObject` return the expiry as `x-amz-meta-pepperx-expires-utc` (ISO 8601 UTC)
 when the object has one, so SDKs surface it in their user-metadata collection:
@@ -244,7 +315,7 @@ aws --endpoint-url http://localhost:8001 s3api put-object \
   --metadata pepperx-ttl-seconds=3600
 
 aws --endpoint-url http://localhost:8001 s3api head-object --bucket sessions --key user-42
-# "Metadata": { "pepperx-expires-utc": "2026-12-05T18:44:16.800Z" }
+# "Metadata": { "pepperx-expires-utc": "2026-12-05T18:44:16.800Z", "pepperx-value-type": "String" }
 ```
 
 ```python
@@ -253,7 +324,7 @@ s3.put_object(Bucket="sessions", Key="user-42", Body=data,
 ```
 
 An expired object behaves exactly like a missing one: `GetObject` and `HeadObject` return
-`NoSuchKey`/`404`, and `ListObjects` omits it, before the sweeper has physically removed it.
+`NoSuchKey`/`404`, and `ListObjects` omits it, before it has been physically removed.
 
 S3 has no operation to change an existing object's expiry without rewriting it. To change or clear
 an expiry in place, use REST (`PUT /v1.0/containers/{bucket}/object/expiry`), RESP (`EXPIRE`,
@@ -266,18 +337,21 @@ default, use `PUT /v1.0/containers/{bucket}/default-ttl`. See [`REST_API.md`](RE
 
 Returns `NotImplemented`:
 
-- **Versioning** — every write creates a new immutable extent, but only the current one is
+- **Versioning.** Every string write creates a new immutable extent, but only the current one is
   addressable by key. There is no version ID to expose.
-- **ACLs and bucket policies** — there is no authentication to attach permissions to. An ACL that
+- **ACLs and bucket policies.** There is no authentication to attach permissions to. An ACL that
   cannot be enforced is worse than an absent one.
-- **Object lock, retention, and legal hold** — no compliance mode.
+- **Object lock, retention, and legal hold.** No compliance mode. (PepperX backups are a REST
+  feature; see [`BACKUPS.md`](BACKUPS.md).)
 - **Lifecycle rules, replication, inventory, analytics** (per-object expiry is available through
   [user metadata](#object-expiry) instead)
-- **Server-side encryption** — encrypt the volume underneath.
+- **Server-side encryption.** Encrypt the volume underneath.
 - **Website hosting, CORS configuration, request payment, logging, notifications**
 - **S3 Select**
+- **Data-type commands.** S3 reads and writes whole values only. To change one member of a hash or
+  push onto a list, use RESP or the REST [command interface](REST_API.md#command-interface).
 
-If you need something here, the REST API is the more complete surface — this list is what S3 models
+If you need something here, the REST API is the more complete surface. This list is what S3 models
 that PepperX does not, rather than a list of things PepperX cannot do.
 
 ---
@@ -289,20 +363,29 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | PepperX condition | S3 code | HTTP |
 |---|---|---|
 | Container not found | `NoSuchBucket` | 404 |
-| Object not found | `NoSuchKey` | 404 |
+| Object not found or expired | `NoSuchKey` | 404 |
 | Bucket already exists | `BucketAlreadyExists` | 409 |
 | Bucket not empty | `BucketNotEmpty` | 409 |
-| Payload too large | `EntityTooLarge` | 413 |
-| Malformed request | `InvalidRequest` | 400 |
+| Payload too large, or envelope over `Storage.MaxStructuredWriteBytes` | `EntityTooLarge` | 413 |
+| Malformed request, malformed envelope (`InvalidValueEnvelope`), or invalid expiry metadata | `InvalidArgument` | 400 |
+| Memory mode: the write needs more memory than `Storage.Memory.MaxMemoryBytes` allows and nothing can be evicted | `SlowDown` | 503 |
+| Range outside the object or envelope | `InvalidRange` | 416 |
 | Unknown/expired multipart upload | `NoSuchUpload` | 404 |
 | Part missing or ETag mismatch on complete | `InvalidPart` | 400 |
 | Parts not in ascending order | `InvalidPartOrder` | 400 |
 | Non-final part below the minimum size | `EntityTooSmall` | 400 |
 | Unsupported operation | `NotImplemented` | 501 |
 
+`SlowDown` is what S3 clients already treat as retryable back-pressure: the AWS SDKs retry it with
+backoff, which gives eviction or expiry time to free memory. Under the `noeviction` policy memory is
+only freed by deletes and expiry, so retries succeed only once something else removes data.
+
 ---
 
 ## See also
 
-- [`REST_API.md`](REST_API.md) — the complete surface, including labels and metadata objects
+- [`DATA_TYPES.md`](DATA_TYPES.md): envelopes for every type
+- [`REST_API.md`](REST_API.md): the complete surface, including labels, metadata objects, paging, and
+  the command interface
+- [`MEMORY_MODE.md`](MEMORY_MODE.md): Memory mode and its memory limit
 - [`RESP_API.md`](RESP_API.md) · [`WEBSOCKETS_API.md`](WEBSOCKETS_API.md) · [`MCP_API.md`](MCP_API.md)
