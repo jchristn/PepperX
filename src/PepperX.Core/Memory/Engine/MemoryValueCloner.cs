@@ -42,6 +42,7 @@ namespace PepperX.Core.Memory.Engine
             {
                 MemoryListValue copy = new MemoryListValue();
                 for (int i = 0; i < list.Count; i++) copy.PushTail(list.Get(i));
+                copy.IsQuicklist = list.IsQuicklist;
                 return copy;
             }
 
@@ -52,6 +53,7 @@ namespace PepperX.Core.Memory.Engine
                 foreach (ByteKey member in set.Members) copy.Add(member);
                 foreach (KeyValuePair<ByteKey, long> pair in set.MemberExpiries) copy.SetMemberExpiry(pair.Key, pair.Value);
                 copy.ExpiryEncoding = set.ExpiryEncoding;
+                copy.EncodingFloor = set.EncodingFloor;
                 return copy;
             }
 
@@ -60,6 +62,7 @@ namespace PepperX.Core.Memory.Engine
             {
                 MemorySortedSetValue copy = new MemorySortedSetValue();
                 foreach (KeyValuePair<ByteKey, double> pair in zset.Scores) copy.Set(pair.Key, pair.Value);
+                copy.IsBtree = zset.IsBtree;
                 return copy;
             }
 

@@ -150,6 +150,8 @@ namespace Test.Shared
                     TestTarget.Retarget(RespHashSuite.Build(), TestTargetEnum.Memory),
                     RespListSuite.Build(),
                     TestTarget.Retarget(RespListSuite.Build(TestTargetEnum.Memory), TestTargetEnum.Memory),
+                    RespEncodingSuite.Build(),
+                    TestTarget.Retarget(RespEncodingSuite.Build(), TestTargetEnum.Memory),
                     RespJsonSuite.Build(),
                     TestTarget.Retarget(RespJsonSuite.Build(), TestTargetEnum.Memory),
                     RespProbabilisticSuite.Bloom(),

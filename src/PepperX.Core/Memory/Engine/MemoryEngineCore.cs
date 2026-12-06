@@ -678,9 +678,14 @@ namespace PepperX.Core.Memory.Engine
                 entry.Metadata.EncodingHint = command.StartsWith("geo", StringComparison.Ordinal) ? ValueEncodingHints.Geo : null;
             }
 
+            // Sets, sorted sets, and lists keep the encodings Redis would hold after this write (M10-06).
+            MemoryEncodings.Observe(entry.Value, command);
+
             if (!EventsEnabled) return;
             ObjectEventTypeEnum type = entry.ValueType == ValueTypeEnum.String ? ObjectEventTypeEnum.Written : ObjectEventTypeEnum.Modified;
-            Publish(type, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, command, entry.Version, entry.ExpiresUtc, null);
+            // GEOADD runs ZADD in Redis and is announced as zadd (the geo hint above still marks the key).
+            string name = String.Equals(command, "geoadd", StringComparison.Ordinal) ? "zadd" : command;
+            Publish(type, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, name, entry.Version, entry.ExpiresUtc, null);
         }
 
         /// <summary>

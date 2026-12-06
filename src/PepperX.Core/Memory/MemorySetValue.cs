@@ -78,6 +78,13 @@ namespace PepperX.Core.Memory
         /// </summary>
         public bool ExpiryEncoding { get; set; } = false;
 
+        /// <summary>
+        /// The largest encoding the set has held: 0 for <c>intset</c>, 1 for <c>listpack</c>, 2 for <c>hashtable</c>.
+        /// Redis never converts a set back to a smaller encoding, so <c>OBJECT ENCODING</c> reports at least this
+        /// (M10-06).
+        /// </summary>
+        public int EncodingFloor { get; set; } = 0;
+
         #endregion
 
         #region Private-Members

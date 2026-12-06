@@ -22,11 +22,7 @@ namespace PepperX.Core.Memory.Engine
         #region Private-Members
 
         private static readonly string _NotDoubleMessage = "ERR One or more scores can't be converted into double";
-        private static readonly int _ListpackEntries = 128;
-        private static readonly int _ListListpackBytes = 8192;
         private static readonly int _EmbeddedKeyAndValue = 41;
-        private static readonly int _ListpackValueBytes = 64;
-        private static readonly int _IntsetEntries = 512;
         private static readonly int _EmbstrBytes = 44;
         private static readonly int _RandomSampleRounds = 8;
         private static readonly int _RandomSampleSize = 16;
@@ -959,38 +955,9 @@ namespace PepperX.Core.Memory.Engine
                 case ValueTypeEnum.String:
                     return StringEncoding(entry, (MemoryStringValue)value);
                 case ValueTypeEnum.List:
-                    {
-                        MemoryListValue list = (MemoryListValue)value;
-                        // One listpack node holds up to 8 KiB (list-max-listpack-size -2), about two bytes of overhead
-                        // per entry plus the header; Redis has no count limit at this setting.
-                        long total = 6;
-                        for (int i = 0; i < list.Count; i++)
-                        {
-                            int length = list.Get(i).Length;
-                            if (length > _ListListpackBytes) return "quicklist";
-                            total += length + 2;
-                        }
-
-                        if (total > _ListListpackBytes) return "quicklist";
-                        return "listpack";
-                    }
+                    return MemoryEncodings.ListEncoding((MemoryListValue)value);
                 case ValueTypeEnum.Set:
-                    {
-                        MemorySetValue set = (MemorySetValue)value;
-                        bool integers = set.Members.Count <= _IntsetEntries;
-                        bool small = set.Members.Count <= _ListpackEntries;
-                        foreach (ByteKey member in set.Members)
-                        {
-                            long ignored;
-                            if (integers && !TryParseInteger(member.Bytes, out ignored)) integers = false;
-                            if (member.Length > _ListpackValueBytes) small = false;
-                            if (!integers && !small) break;
-                        }
-
-                        if (set.ExpiryEncoding) return small ? "listpackex" : "hashtable";
-                        if (integers) return "intset";
-                        return small ? "listpack" : "hashtable";
-                    }
+                    return MemoryEncodings.SetEncoding((MemorySetValue)value);
                 case ValueTypeEnum.Hash:
                     {
                         MemoryHashValue hash = (MemoryHashValue)value;
@@ -998,17 +965,7 @@ namespace PepperX.Core.Memory.Engine
                         return hash.FieldExpiryCount > 0 ? "listpackex" : "listpack";
                     }
                 case ValueTypeEnum.SortedSet:
-                    {
-                        MemorySortedSetValue zset = (MemorySortedSetValue)value;
-                        // Redis 8.12 keeps a sorted set past the listpack limits as a B+ tree (skiplist is transient).
-                        if (zset.Scores.Count > _ListpackEntries) return "btree";
-                        foreach (KeyValuePair<ByteKey, double> pair in zset.Scores)
-                        {
-                            if (pair.Key.Length > _ListpackValueBytes) return "btree";
-                        }
-
-                        return "listpack";
-                    }
+                    return MemoryEncodings.SortedSetEncoding((MemorySortedSetValue)value);
                 case ValueTypeEnum.Stream:
                     return "stream";
                 default:
@@ -1041,7 +998,7 @@ namespace PepperX.Core.Memory.Engine
         }
 
         // Redis string2ll: optional minus, no leading zeros, no plus, no spaces, fits in a 64-bit integer.
-        private static bool TryParseInteger(byte[] bytes, out long value)
+        internal static bool TryParseInteger(byte[] bytes, out long value)
         {
             value = 0;
             if (bytes.Length == 0 || bytes.Length > 20) return false;

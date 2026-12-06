@@ -36,8 +36,8 @@ namespace PepperX.Core.Database.Postgresql
                 result.Version = e.Version;
                 result.ExtentId = e.Id;
                 result.ExpiresUtc = e.ExpiresUtc;
-                result.EncodingHint = String.Equals(e.EncodingHint, ValueEncodingHints.RawString, StringComparison.Ordinal)
-                    || String.Equals(e.EncodingHint, ValueEncodingHints.Hashtable, StringComparison.Ordinal) ? null : e.EncodingHint;
+                string? shown = ValueEncodingHints.Public(e.EncodingHint);
+                result.EncodingHint = String.Equals(shown, ValueEncodingHints.RawString, StringComparison.Ordinal) ? null : shown;
                 if (e.ValueType == ValueTypeEnum.String) return result;
 
                 ValueEnvelope? whole = await ReadEnvelopeAsync(s, e, token).ConfigureAwait(false);
