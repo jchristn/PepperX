@@ -373,6 +373,13 @@ CLIENT SETINFO lib-name 'a b'
 CLIENT SETINFO lib-ver 1.0
 "));
 
+            // Only malformed forms, which Redis rejects before flushing: the reference Redis is shared. The
+            // flushing behavior itself is T-FLA (FlushAllSuite).
+            cases.Add(RedisParityRunner.Case(SuiteId, "T-SRVC-26", "FLUSHALL argument errors", @"
+FLUSHALL FOO
+FLUSHALL 'a b'
+"));
+
             return new TestSuiteDescriptor(SuiteId, "RESP server commands", cases);
         }
 
