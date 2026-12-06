@@ -168,7 +168,7 @@ decision in the table and in the Progress Log; do not drift silently.
 | **D38** | RESP request framing *(owner: decided)* | **Fix the RedisRespServer library rather than replace it.** The library only recognises RESP type prefixes, so an inline command stalls the connection. The fix (inline commands per Redis's `processInlineBuffer`/`sdssplitargs`, Redis's protocol errors ordered behind earlier pipelined replies, the `POST`/`Host:` guard, `proto-max-bulk-len`, byte-based parsing) is planned in `~/Code/RedisRespServer/BUG_FROM_PEPPERX.md` and done by the owner in the library (0.2.3). PepperX's own parser (held branch, commit `7349fee`) is the reference; PepperX adopts the library release, restores `PING_INLINE` in the benchmark scripts, and ports tests T-INL-01..15. |
 | **D39** | Binary keys *(owner: decided)* | **Full binary key support, end to end.** A key is an arbitrary byte string, as in Redis: RESP passes raw bytes, both engines store and compare keys as bytes, and `SCAN`/`KEYS` patterns match bytes. Protocols that carry keys as text (REST, S3, WebSockets, MCP, the command interface, events) use a defined encoding for keys that are not valid UTF-8. Designed in Phase M24. |
 | **D40** | The empty key *(owner: decided)* | **`""` is a valid key over RESP and the command interface in both modes**, as in Redis. The REST, S3, WebSocket, and MCP object operations cannot address it and refuse it with a documented message pointing to the command interface. Designed in Phase M24, which runs before M23. |
-| **D41** | Analytics *(owner: requested; defaults below need confirmation)* | **An Analytics page in the dashboard's OBSERVABILITY group, built on pre-aggregated rollups rather than raw request history.** Every request on every protocol (REST, S3, RESP per command, WebSockets, MCP over HTTP and TCP) is recorded into per-node, per-minute accumulators keyed by protocol, operation, and status class: counts, bytes in and out, and mergeable log-linear histograms for time to first byte and total time (p50, p95, p99, p99.9, average, max), plus request and response size histograms. A flusher writes them into four tiers (1, 15, 60, and 360 minutes, matching the dashboard's hour, day, week, and month ranges) with per-tier retention. A sampler records gauges (connections, multipart uploads, capacity, container and object counts, keyspace and cache counters) on the same tiers. Durable mode stores rollups in PostgreSQL (tables added to the unreleased migration 7), one row set per node, merged at query time for a cluster-wide view; Memory mode keeps them in process memory under `Analytics.MemoryMaxBytes` (default 64 MiB), reported separately and never counted against `MaxMemoryBytes`, as D24 does for request history. Recording allocates nothing and costs one volatile read when disabled. REST routes under `/v1.0/admin/analytics`, a WebSocket `Analytics` operation, and an MCP `pepperx_analytics` tool. Keys appear only when `Analytics.CaptureKeys` is on (default off) and follow M24's `Key`/`KeyBase64` rule. Request history keeps its routes, storage, and REST-only capture and becomes the first tab. Designed in Phase M25, which runs before M23. |
+| **D41** | Analytics *(owner: requested and decided)* | **An Analytics page in the dashboard's OBSERVABILITY group, built on pre-aggregated rollups rather than raw request history.** Every request on every protocol (REST, S3, RESP per command, WebSockets, MCP over HTTP and TCP) is recorded into per-node, per-minute accumulators keyed by protocol, operation, and status class: counts, bytes in and out, and mergeable log-linear histograms for time to first byte and total time (p50, p95, p99, p99.9, average, max), plus request and response size histograms. A flusher writes them into four tiers (1, 15, 60, and 360 minutes, matching the dashboard's hour, day, week, and month ranges) with per-tier retention. A sampler records gauges (connections, multipart uploads, capacity, container and object counts, keyspace and cache counters) on the same tiers. Durable mode stores rollups in PostgreSQL (tables added to the unreleased migration 7), one row set per node, merged at query time for a cluster-wide view; Memory mode keeps them in process memory under `Analytics.MemoryMaxBytes` (default 64 MiB), reported separately and never counted against `MaxMemoryBytes`, as D24 does for request history. Recording allocates nothing and costs one volatile read when disabled. REST routes under `/v1.0/admin/analytics`, a WebSocket `Analytics` operation, and an MCP `pepperx_analytics` tool. Keys are captured by default (`Analytics.CaptureKeys`, default on, which operators can turn off) and follow M24's `Key`/`KeyBase64` rule. Recording is on by default, subject to the M25-17 overhead gate. Request history keeps its routes, storage, and REST-only capture and becomes the first Analytics tab; it leaves the sidebar and `/requests` redirects. Designed in Phase M25, which runs before M23. |
 
 ---
 
@@ -2023,7 +2023,7 @@ both modes, a gauge sampler, query routes on REST, WebSockets, and MCP, settings
 recorder itself, SDK methods, a Postman folder, and documentation.
 
 Dependencies: M21 merged (the RESP hook is written against M21's reply batching), M24-01 (the key
-codec and `RedisKeyJsonConverter`, for the opt-in key outputs). Runs before M23.
+codec and `RedisKeyJsonConverter`, for the key outputs). Runs before M23.
 
 ### M25.1 Current behavior (evidence)
 
@@ -2449,7 +2449,7 @@ Admin stats and memory are on both protocols, so analytics is too, with one entr
 | `SlowRequestThresholdMs` | 100 | 1 to 600,000 | yes |
 | `SlowRequestMaxPerMinute` | 60 | 0 to 10,000 (0 disables) | yes |
 | `SlowRequestRetentionDays` | 7 | 1 to 90; Memory keeps at most 1,000 entries | yes |
-| `CaptureKeys` | `false` | | yes |
+| `CaptureKeys` | `true` | | yes |
 | `KeySampleRate` | 100 (one in 100) | 1 to 1,000,000 | yes |
 | `TopKeysPerContainer` | 32 | 8 to 1,024 | yes |
 | `CaptureClients` | `true` | | yes |
@@ -2625,7 +2625,7 @@ Each is cheap given the rollups, or opt-in where it is not.
 |---|---|---|---|
 | E1 | Status code and RESP error kind distribution (Errors tab) | "Errors went up" is not actionable; "409s on PUT" or "WRONGTYPE on HGET" is | `analytics_dimension_counts`, capped at 64 values per bucket |
 | E2 | Top containers by requests, bytes, errors (Hot spots) | Finds the tenant or workload behind a spike | Container rollups, already needed for the container filter |
-| E3 | Top keys by traffic (Hot spots), **opt-in** | Hot keys are the classic Redis performance problem | Space-Saving sketch per container on a 1-in-`KeySampleRate` sample; the sampled path may allocate (key copy), which is why it is off by default; keys are user data |
+| E3 | Top keys by traffic (Hot spots), on by default with `CaptureKeys` | Hot keys are the classic Redis performance problem | Space-Saving sketch per container on a 1-in-`KeySampleRate` sample; the sampled path may allocate (key copy), which is why it is off by default; keys are user data |
 | E4 | RESP command family mix (Protocols tab) | Shows which data types carry the load | None stored: derived from the command table's ACL categories at query time |
 | E5 | Keyspace hit ratio, evictions, expirations (Memory) and cache hit ratio (Durable) (Keyspace tab) | The first questions about a cache | Deltas of counters that exist |
 | E6 | Slow requests (Hot spots) | Percentiles say that something was slow; this says what | Rate-limited ring (Memory) or table (Durable); keys only with `CaptureKeys` |
@@ -2673,21 +2673,20 @@ Risks:
    on the two-node stack; `FlushIntervalSeconds` raises the interval if needed.
 4. **Cardinality.** Operations come from fixed tables; containers and dimension values are capped with
    `(other)`; keys are sampled and capped.
-5. **Privacy.** No bodies, no headers, no keys unless `CaptureKeys`; client names can be turned off.
+5. **Privacy.** No bodies and no headers. Keys are captured by default; `CaptureKeys = false` removes them from every analytics output and stops storing them; client names can be turned off.
 
-Owner decisions needed:
+Owner decisions (decided 2026-12-06):
 
-1. **Navigation:** Request History leaves the sidebar and becomes the first Analytics tab, with
-   `/requests` redirecting (recommended), or stays as its own entry too.
-2. **On by default** with the M25-17 overhead gate (recommended), or off by default.
-3. **Defaults:** `MemoryMaxBytes` 64 MiB outside `MaxMemoryBytes` (as D24), retention 26 hours, 8 days,
-   35 days, 90 days.
-4. **Keys:** top keys and keys on slow requests opt-in through `CaptureKeys` (recommended), or on.
-5. **Route family:** `/v1.0/admin/analytics` (recommended, beside stats and memory) or
-   `/v1.0/api/analytics` (beside request history).
-6. **Migration 7** (recommended, unreleased) or a new migration 8.
-7. **MCP limits:** accept "TTFB equals handler completion" for MCP, or ask for a Voltaic change exposing
-   send timing and sizes per call.
+1. **Navigation:** Request History leaves the sidebar and becomes the first Analytics tab;
+   `/requests` redirects there.
+2. **On by default**, subject to the M25-17 overhead gate (if the gate fails, it ships off by default).
+3. **Defaults accepted:** `MemoryMaxBytes` 64 MiB outside `MaxMemoryBytes` (as D24), retention 26 hours,
+   8 days, 35 days, 90 days.
+4. **Keys: captured by default** (`CaptureKeys` default `true`), with the ability to turn it off. The
+   key-sampling path for top keys may allocate, so it is measured by the M25-17 gate with capture on.
+5. **Route family:** `/v1.0/admin/analytics`.
+6. **Migration 7** (unreleased).
+7. **MCP limits accepted:** for MCP, time to first byte equals handler completion; no Voltaic change.
 
 ### M25.15 Order, size, and parallel tracks
 
