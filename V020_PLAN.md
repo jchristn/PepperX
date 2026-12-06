@@ -855,10 +855,10 @@ vectors exactly.
 
 ## Phase M2: Memory storage driver
 
-- [ ] **M2-01** `MemoryPayload` and `MemoryPayloadStream` (segmented, immutable, seekable, ranges).
-- [ ] **M2-02** `MemoryExtentStorageDriver` implementing all of `IExtentStorageDriver`, hashing while
+- [x] **M2-01** `MemoryPayload` and `MemoryPayloadStream` (segmented, immutable, seekable, ranges).
+- [x] **M2-02** `MemoryExtentStorageDriver` implementing all of `IExtentStorageDriver`, hashing while
   reading and enforcing `MaxObjectBytes` before buffering an oversized body.
-- [ ] **M2-03** Expiry records, manifests, capacity (limit and accounted bytes), multipart parts
+- [x] **M2-03** Expiry records, manifests, capacity (limit and accounted bytes), multipart parts
   counted against the memory limit, temp cleanup returning 0.
 
 **Tests:** T-MSD-01 to T-MSD-40 and the storage contract suite T-CON-S for both drivers. **Gate:**
@@ -868,13 +868,13 @@ contract parity with the disk driver.
 
 ## Phase M3: Memory metadata driver
 
-- [ ] **M3-01** `MemoryStore`: containers, RESP index map (unique), ordered key index, label and tag
+- [x] **M3-01** `MemoryStore`: containers, RESP index map (unique), ordered key index, label and tag
   indexes, side tables.
-- [ ] **M3-02** `MemoryContainerMethods`, `MemoryExtentMethods` (the full active/deleting state
+- [x] **M3-02** `MemoryContainerMethods`, `MemoryExtentMethods` (the full active/deleting state
   machine, expiry conditions with `beforeCommit`, claim, counts, enumeration with every
   `EnumerationQuery` field), `MemoryReadLeaseMethods` (D16), `MemoryNodeMethods`,
   `MemoryEventMethods`, `MemoryRequestHistoryMethods` (ring buffer, D24), `MemoryMultipartMethods`.
-- [ ] **M3-03** `MemoryMetadataDatabaseDriver`; enumeration stable under concurrent writes.
+- [x] **M3-03** `MemoryMetadataDatabaseDriver`; enumeration stable under concurrent writes.
 
 **Tests:** T-MMD-01 to T-MMD-60, plus every `Database*Suite` case on the Memory target. **Gate:**
 metadata contract suites green on both drivers with identical case lists.
@@ -883,13 +883,13 @@ metadata contract suites green on both drivers with identical case lists.
 
 ## Phase M4: Memory accounting and eviction
 
-- [ ] **M4-01** `MemoryAccountant` with the formula in [§3.3](#33-memory-mode), and `MemoryStatistics`.
-- [ ] **M4-02** Admission under the key stripe: reserve, evict if needed, retry once, else
+- [x] **M4-01** `MemoryAccountant` with the formula in [§3.3](#33-memory-mode), and `MemoryStatistics`.
+- [x] **M4-02** Admission under the key stripe: reserve, evict if needed, retry once, else
   `InsufficientStorageException`. Shrinking writes never fail.
-- [ ] **M4-03** `MemoryEvictor` and `EvictionPool` with all eight policies, Redis-style LRU clock and
+- [x] **M4-03** `MemoryEvictor` and `EvictionPool` with all eight policies, Redis-style LRU clock and
   logarithmic LFU counter with decay (`lfu-log-factor` 10, `lfu-decay-time` 1). Eviction publishes
   `Deleted` with reason `Evicted` and the `evicted` notification.
-- [ ] **M4-04** Live limit and policy changes; background eviction after lowering the limit.
+- [x] **M4-04** Live limit and policy changes; background eviction after lowering the limit.
 
 **Tests:** T-ACC-01 to T-ACC-30, T-EVI-01 to T-EVI-45. **Gate:** exact accounting for every type;
 each policy picks the right victims.
@@ -898,10 +898,10 @@ each policy picks the right victims.
 
 ## Phase M5: Memory expiry
 
-- [ ] **M5-01** `MemoryExpiryIndex`, lazy expiry on every access path, `Expired` emitted once.
-- [ ] **M5-02** `MemoryActiveExpiry` for keys and hash fields (D17), with the `pepperx.expiry.*`
+- [x] **M5-01** `MemoryExpiryIndex`, lazy expiry on every access path, `Expired` emitted once.
+- [x] **M5-02** `MemoryActiveExpiry` for keys and hash fields (D17), with the `pepperx.expiry.*`
   metrics, a 25 ms budget per pass, and an injectable clock for tests.
-- [ ] **M5-03** All existing expiry semantics hold in Memory mode.
+- [x] **M5-03** All existing expiry semantics hold in Memory mode.
 
 **Tests:** T-EXP-01 to T-EXP-40. **Gate:** expiry parity with Durable mode and Redis.
 
@@ -2167,3 +2167,25 @@ deviation from this plan (new decisions go into §2 as well).
   `ZRANDMEMBER` or `HRANDFIELD` with a huge negative count against an existing key; tests send such
   counts only to missing keys. Merged regression on net10.0: 715 cases, 554 passed, 0 failed,
   161 skipped (139 T-ENG engine cases and the 22 before).
+- **2026-12-05: M2 to M5 closed (agent track, merged).** M2: `MemoryPayload`, `MemoryPayloadStream`,
+  `MemoryExtentStorageDriver` (T-MSD 40 of 40, storage contract 6 of 6 on both drivers). M3:
+  `MemoryStore`, containers, entries, per-type values (`ByteKey`, `MemoryDeque`, `SkipList`,
+  `StreamTree`), `MemoryLockTable`, and `MemoryMetadataDatabaseDriver` with seven method classes (T-MMD
+  60 of 60); every `Database*Suite` runs on the Memory target with the same case list (D26). M4:
+  `MemoryStatistics`, `EvictionPool`, `MemoryEvictor` with all eight policies, Redis's LRU clock and LFU
+  counter, live settings (T-ACC 27 passed and 3 skipped; T-EVI 29 passed and 16 skipped; the 300 s soak
+  passed and runs only with `PEPPERX_SOAK_SECONDS`). M5: `MemoryExpiryIndex`, lazy expiry,
+  `MemoryActiveExpiry` for keys and hash fields within the 25 ms budget (T-EXP 13 passed and 27 skipped).
+  Skipped cases need the engine and server wiring (M6). Deviations: (1) `EnumerationQuery.ValueTypes`
+  added; Memory filters on it, PostgreSQL does not yet (M8); (2) leases are no-ops in Memory mode, so
+  `DatabaseLease` assertions branch on target; (3) Memory differs from PostgreSQL in that a missing
+  container gives 404 rather than a key error, deleting a container removes its remaining entries, key
+  order is ordinal rather than collation order, and the node table has one row; (4) `MemoryContainerGate`
+  is not built yet and `MemoryLockTable.GetOrderedStripes` orders multi-key stripes (M6 adds the gate);
+  (5) eviction counters live in `MemoryStatistics`, telemetry is M15; (6) heap measurements use a forced
+  compacting collection because `GC.GetTotalMemory` over-reported by about 2x, and the heap measured 1.05
+  times the accounted bytes; (7) a seekable payload larger than the memory limit is refused up front,
+  and a write eviction could never satisfy skips eviction, so an oversized value never empties the
+  store; (8) when the last hash field expires, the key's removal is reported through `HashFieldsExpired`
+  with `KeyRemoved` (M6 maps it to `hexpired` then `del`). Merged regression on net10.0: 979 cases, 771
+  passed, 0 failed, 208 skipped.

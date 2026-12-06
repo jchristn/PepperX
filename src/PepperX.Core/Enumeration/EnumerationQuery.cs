@@ -4,6 +4,7 @@ namespace PepperX.Core.Enumeration
     using System.Collections.Generic;
     using System.Collections.Specialized;
     using System.Globalization;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// Query parameters for paginated, filtered enumeration of containers or objects.
@@ -98,6 +99,11 @@ namespace PepperX.Core.Enumeration
         /// all containers. Ignored by container-scoped enumerations.
         /// </summary>
         public List<string>? Containers { get; set; } = null;
+
+        /// <summary>
+        /// Restrict results to these value types (any of them). Null or empty means every type.
+        /// </summary>
+        public List<ValueTypeEnum>? ValueTypes { get; set; } = null;
 
         #endregion
 
