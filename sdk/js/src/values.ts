@@ -979,6 +979,218 @@ export class CommandReply {
   }
 }
 
+// ---------------------------------------------------------------------------- search index info
+
+const SEARCH_FLAGS = new Set(['SORTABLE', 'UNF', 'NOSTEM', 'NOINDEX', 'CASESENSITIVE', 'WITHSUFFIXTRIE', 'INDEXEMPTY', 'INDEXMISSING']);
+
+function replyText(reply: CommandReply): string {
+  if (reply.raw !== null && typeof reply.raw === 'object') return JSON.stringify(reply.raw);
+  return reply.asString() ?? '';
+}
+
+function replyNumber(reply: CommandReply | undefined): number | null {
+  if (!reply || reply.raw === null || typeof reply.raw === 'object') return null;
+  if (typeof reply.raw === 'boolean') return reply.raw ? 1 : 0;
+  try {
+    return reply.asDouble();
+  } catch {
+    return null;
+  }
+}
+
+function replyInteger(reply: CommandReply | undefined): number | null {
+  const value = replyNumber(reply);
+  return value === null || !Number.isFinite(value) ? null : Math.trunc(value);
+}
+
+function replyStrings(reply: CommandReply | undefined): string[] {
+  if (!reply || reply.raw === null) return [];
+  if (Array.isArray(reply.raw)) return reply.asArray().map((item) => item.asString() ?? '');
+  return [replyText(reply)];
+}
+
+function optionalText(reply: CommandReply | undefined): string | null {
+  return reply && reply.raw !== null ? replyText(reply) : null;
+}
+
+/**
+ * One schema attribute of a search index, as `FT.INFO` reports it. `flags` holds the value-less
+ * flags (`SORTABLE`, `UNF`, `NOSTEM`, `NOINDEX`, `CASESENSITIVE`, `WITHSUFFIXTRIE`, `INDEXEMPTY`,
+ * `INDEXMISSING`) in upper case, and `options` the keyed options as text under the reply's names
+ * (`WEIGHT`, `SEPARATOR`, `PHONETIC`, `algorithm`, `data_type`, `dim`, `distance_metric`).
+ */
+export class SearchIndexAttribute {
+  /** The hash field or JSON path the attribute reads. */
+  identifier = '';
+  /** The attribute name used in queries. */
+  attribute = '';
+  /** The field type: `TEXT`, `TAG`, `NUMERIC`, `GEO`, `GEOSHAPE`, or `VECTOR`. */
+  type = '';
+  /** Value-less flags, upper case, in reply order. */
+  flags: string[] = [];
+  /** Keyed options as text. */
+  options: Record<string, string> = {};
+
+  /** Whether the attribute is `SORTABLE`. */
+  get sortable(): boolean {
+    return this.hasFlag('SORTABLE');
+  }
+
+  /** Whether the attribute carries `flag`, ignoring case. */
+  hasFlag(flag: string): boolean {
+    return this.flags.includes(flag.toUpperCase());
+  }
+
+  /** A keyed option, ignoring case, or null. */
+  option(name: string): string | null {
+    const wanted = name.toLowerCase();
+    for (const [key, value] of Object.entries(this.options)) {
+      if (key.toLowerCase() === wanted) return value;
+    }
+    return null;
+  }
+
+  private assign(name: string, value: string): void {
+    const lowered = name.toLowerCase();
+    if (lowered === 'identifier') this.identifier = value;
+    else if (lowered === 'attribute') this.attribute = value;
+    else if (lowered === 'type') this.type = value;
+    else this.options[name] = value;
+  }
+
+  private addFlag(flag: string | null): void {
+    if (flag) this.flags.push(flag.toUpperCase());
+  }
+
+  /**
+   * Parse one attribute: a flat array (PepperX, and Redis over RESP2) with value-less flags between
+   * the keyed options, or a map (Redis over RESP3) with the flags under `flags`.
+   */
+  static fromReply(reply: CommandReply): SearchIndexAttribute {
+    const attribute = new SearchIndexAttribute();
+    const raw = reply.raw;
+    if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
+      for (const [name, value] of reply.asMap()) {
+        if (name.toLowerCase() === 'flags' && Array.isArray(value.raw)) {
+          for (const flag of value.asArray()) attribute.addFlag(flag.asString());
+        } else if (value.isNull) {
+          attribute.addFlag(name);
+        } else {
+          attribute.assign(name, replyText(value));
+        }
+      }
+      return attribute;
+    }
+    if (!Array.isArray(raw)) return attribute;
+    const items = reply.asArray();
+    let i = 0;
+    while (i < items.length) {
+      const name = replyText(items[i]);
+      if (SEARCH_FLAGS.has(name.toUpperCase()) || i + 1 >= items.length) {
+        attribute.addFlag(name);
+        i += 1;
+        continue;
+      }
+      attribute.assign(name, replyText(items[i + 1]));
+      i += 2;
+    }
+    return attribute;
+  }
+}
+
+/**
+ * A search index's definition and statistics, parsed from `FT.INFO`: the command interface reply or
+ * the body of `GET /v1.0/containers/{container}/indexes/{name}`. Every field of the reply stays
+ * available in `fields` under Redis's names.
+ */
+export class SearchIndexInfo {
+  /** Index name (`index_name`). */
+  indexName = '';
+  /** Index options such as `NOOFFSETS` (`index_options`). */
+  indexOptions: string[] = [];
+  /** `HASH` or `JSON` (`index_definition.key_type`). */
+  keyType = '';
+  /** Key prefixes; one empty string means every key. */
+  prefixes: string[] = [];
+  /** The `FILTER` expression, or null. */
+  filter: string | null = null;
+  /** The default language when not English, or null. */
+  defaultLanguage: string | null = null;
+  /** The default document score. */
+  defaultScore = 1;
+  /** Schema attributes, in order. */
+  attributes: SearchIndexAttribute[] = [];
+  /** Documents indexed (`num_docs`). */
+  numDocs = 0;
+  /** Highest document id assigned (`max_doc_id`). */
+  maxDocId = 0;
+  /** Distinct terms (`num_terms`). */
+  numTerms = 0;
+  /** Index records (`num_records`). */
+  numRecords = 0;
+  /** True while existing keys are still being indexed in the background (`indexing`). */
+  indexing = false;
+  /** Background indexing progress from 0 to 1 (`percent_indexed`). */
+  percentIndexed = 1;
+  /** Keys that failed to index (`hash_indexing_failures`). */
+  hashIndexingFailures = 0;
+  /** Total indexing time in milliseconds (`total_indexing_time`). */
+  totalIndexingTimeMs = 0;
+  /** Estimated index memory in megabytes (`total_index_memory_sz_mb`). */
+  totalIndexMemoryMb = 0;
+  /** Queries run against the index (`number_of_uses`). */
+  numberOfUses = 0;
+  /** Every field of the reply by its Redis name. */
+  fields: Map<string, CommandReply> = new Map();
+
+  /** An attribute by attribute name or identifier, ignoring case, or null. */
+  attribute(name: string): SearchIndexAttribute | null {
+    const wanted = name.toLowerCase();
+    return this.attributes.find((a) => a.attribute.toLowerCase() === wanted || a.identifier.toLowerCase() === wanted) ?? null;
+  }
+
+  /**
+   * Parse an `FT.INFO` reply: a map (a JSON object, as PepperX sends and Redis sends over RESP3) or a
+   * flat array of alternating names and values (Redis's RESP2 shape). A plain JSON value, such as the
+   * REST route's body, is accepted too. Numbers may be JSON numbers or text.
+   */
+  static fromReply(reply: CommandReply | unknown): SearchIndexInfo {
+    const r = reply instanceof CommandReply ? reply : new CommandReply(reply);
+    const info = new SearchIndexInfo();
+    const fields = r.asMap();
+    info.fields = fields;
+    info.indexName = optionalText(fields.get('index_name')) ?? '';
+    info.indexOptions = replyStrings(fields.get('index_options'));
+
+    const definition = fields.get('index_definition');
+    if (definition && !definition.isNull) {
+      const d = definition.asMap();
+      info.keyType = optionalText(d.get('key_type')) ?? '';
+      info.prefixes = replyStrings(d.get('prefixes'));
+      info.filter = optionalText(d.get('filter'));
+      info.defaultLanguage = optionalText(d.get('default_language'));
+      info.defaultScore = replyNumber(d.get('default_score')) ?? 1;
+    }
+
+    const attributes = fields.get('attributes');
+    if (attributes && Array.isArray(attributes.raw)) {
+      info.attributes = attributes.asArray().map((a) => SearchIndexAttribute.fromReply(a));
+    }
+
+    info.numDocs = replyInteger(fields.get('num_docs')) ?? 0;
+    info.maxDocId = replyInteger(fields.get('max_doc_id')) ?? 0;
+    info.numTerms = replyInteger(fields.get('num_terms')) ?? 0;
+    info.numRecords = replyInteger(fields.get('num_records')) ?? 0;
+    info.indexing = (replyNumber(fields.get('indexing')) ?? 0) !== 0;
+    info.percentIndexed = replyNumber(fields.get('percent_indexed')) ?? 1;
+    info.hashIndexingFailures = replyInteger(fields.get('hash_indexing_failures')) ?? 0;
+    info.totalIndexingTimeMs = replyNumber(fields.get('total_indexing_time')) ?? 0;
+    info.totalIndexMemoryMb = replyNumber(fields.get('total_index_memory_sz_mb')) ?? 0;
+    info.numberOfUses = replyInteger(fields.get('number_of_uses')) ?? 0;
+    return info;
+  }
+}
+
 /** A watched key: the transaction runs only if the key still has this version (0: did not exist). */
 export interface TransactionWatch {
   /** Key. */

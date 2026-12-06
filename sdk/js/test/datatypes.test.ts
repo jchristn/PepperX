@@ -436,10 +436,18 @@ describe('command interface', () => {
     need(ctx);
     if (!searchAvailable) ctx.skip(); // Query Engine (FT.*) is not integrated on this node (M11E)
     const c = await newContainer();
-    await client.executeCommand(c, null, 'FT.CREATE', 'idx', 'ON', 'HASH', 'PREFIX', 1, 'doc:', 'SCHEMA', 'title', 'TEXT');
+    await client.executeCommand(c, null, 'FT.CREATE', 'idx', 'ON', 'HASH', 'PREFIX', 1, 'doc:', 'SCHEMA', 'title', 'TEXT', 'NOSTEM', 'SORTABLE', 'city', 'TAG', 'SEPARATOR', ';');
     await client.hashSet(c, 'doc:1', { title: 'hello world' });
     expect(await client.listIndexes(c)).toContain('idx');
     expect((await client.indexInfo(c, 'idx')).isNull).toBe(false);
+    const info = await client.searchIndexInfo(c, 'idx');
+    expect([info.indexName, info.keyType, info.prefixes, info.attributes.length]).toEqual(['idx', 'HASH', ['doc:'], 2]);
+    expect(info.attribute('title')!.hasFlag('NOSTEM') && info.attribute('title')!.sortable).toBe(true);
+    expect(info.attribute('city')!.option('SEPARATOR')).toBe(';');
+    const rest = await client.readIndexInfo(c, 'idx');
+    expect([rest!.indexName, rest!.attributes.length]).toEqual(['idx', 2]);
+    expect(await client.readIndexInfo(c, 'missing')).toBeNull();
+    await expect(client.searchIndexInfo(c, 'missing')).rejects.toBeInstanceOf(CommandError);
     expect((await client.searchIndex(c, 'idx', 'hello')).isNull).toBe(false);
     expect((await client.aggregateIndex(c, 'idx', '*')).isNull).toBe(false);
   });

@@ -557,6 +557,31 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
+        /// Read a search index's definition and statistics through the REST index route
+        /// (<c>GET /v1.0/containers/{container}/indexes/{name}</c>, the FT.INFO fields as JSON).
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="name">Index name or alias.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The report, or null when the container or the index does not exist.</returns>
+        public async Task<SearchIndexInfo?> ReadIndexInfoAsync(string container, string name, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(container)) throw new ArgumentNullException(nameof(container));
+            if (String.IsNullOrEmpty(name)) throw new ArgumentNullException(nameof(name));
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, Path("/v1.0/containers/" + Escape(container) + "/indexes/" + Escape(name))))
+            using (HttpResponseMessage response = await _Http.SendAsync(request, token).ConfigureAwait(false))
+            {
+                if (response.StatusCode == HttpStatusCode.NotFound) return null;
+                await EnsureSuccessAsync(response, token).ConfigureAwait(false);
+                string body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+                using (JsonDocument document = JsonDocument.Parse(body))
+                {
+                    return SearchIndexInfo.Parse(document.RootElement);
+                }
+            }
+        }
+
+        /// <summary>
         /// Ask the node to exit so its restart policy brings it back on the current settings file. A Memory-mode node
         /// loses every key on restart, so it refuses unless <paramref name="confirmDataLoss"/> is true.
         /// </summary>

@@ -16,6 +16,8 @@ import {
   InvalidValueEnvelopeError,
   JsonValue,
   ListValue,
+  SearchIndexAttribute,
+  SearchIndexInfo,
   NotSupportedInModeError,
   PepperXClient,
   PepperXDataTypeClient,
@@ -174,6 +176,12 @@ async function surface(rest: PepperXClient, ws: PepperXWebsocketClient): Promise
   const memory2: MemoryStatistics = await rest.memoryStatistics();
   const memory3: MemoryStatistics = await ws.memoryStatistics();
   const top: TopKeysResponse = await rest.topKeys(10, 'c');
+  const applicable: boolean = memory2.applicable && top.applicable;
+  const indexInfo: SearchIndexInfo = await rest.searchIndexInfo('c', 'idx');
+  const wsIndexInfo: SearchIndexInfo = await ws.searchIndexInfo('c', 'idx');
+  const restIndexInfo: SearchIndexInfo | null = await rest.readIndexInfo('c', 'idx');
+  const indexAttribute: SearchIndexAttribute | null = indexInfo.attribute('name');
+  const indexFlags: string[] = indexInfo.attributes[0].flags;
   const topEntry: TopKeyEntry | undefined = top.keys[0];
   const backup: Backup = await rest.createBackup(createBackup, true);
   const wsBackup: Backup = await ws.createBackup(createBackup);
@@ -185,6 +193,7 @@ async function surface(rest: PepperXClient, ws: PepperXWebsocketClient): Promise
   const event: ObjectEvent | null = null;
   await rest.restart(false);
   void [info, wsInfo, memory, backupStats, memory2, memory3, topEntry, backup, wsBackup, backups, restored, written];
+  void [applicable, wsIndexInfo, restIndexInfo, indexAttribute, indexFlags];
   void [metadata?.valueType, metadata?.version, objectRead?.memberCount, event];
 }
 

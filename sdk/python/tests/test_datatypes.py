@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import math
 import os
+import time
 import uuid
 from typing import Iterator
 
@@ -355,10 +356,12 @@ def test_backups(client: PepperXClient, container: str) -> None:
             client.delete_container(target, force=True)
         started = client.create_backup(BackupCreateRequest(container=container), run_async=True)
         assert started.id
-        for _ in range(100):
+        deadline = time.monotonic() + 30.0
+        while time.monotonic() < deadline:
             current = client.read_backup(started.id)
             if current is not None and current.state != BackupState.CREATING:
                 break
+            time.sleep(0.05)
         assert client.delete_backup(started.id)
     finally:
         assert client.delete_backup(backup.id)
@@ -404,10 +407,24 @@ def test_search_wrappers(client: PepperXClient, container: str) -> None:
             pytest.skip("Pending M11E: FT.* is not integrated on this node")
         raise
     assert isinstance(indexes, list)
-    client.execute_command(container, None, "FT.CREATE", "pyidx", "ON", "HASH", "SCHEMA", "name", "TEXT")
+    client.execute_command(
+        container, None, "FT.CREATE", "pyidx", "ON", "HASH", "SCHEMA",
+        "name", "TEXT", "NOSTEM", "SORTABLE", "city", "TAG", "SEPARATOR", ";",
+    )  # fmt: skip
     client.hash_set(container, "doc:1", {"name": "ada"})
     assert "pyidx" in client.list_indexes(container)
     assert not client.index_info(container, "pyidx").is_null
+    info = client.search_index_info(container, "pyidx")
+    assert info.index_name == "pyidx" and info.key_type == "HASH" and len(info.attributes) == 2
+    name = info.attribute("name")
+    assert name is not None and name.has_flag("NOSTEM") and name.sortable
+    city = info.attribute("city")
+    assert city is not None and city.option("SEPARATOR") == ";"
+    rest = client.read_index_info(container, "pyidx")
+    assert rest is not None and rest.index_name == "pyidx" and len(rest.attributes) == 2
+    assert client.read_index_info(container, "missing") is None
+    with pytest.raises(CommandError):
+        client.search_index_info(container, "missing")
     assert not client.search_index(container, "pyidx", "ada").is_null
     assert not client.aggregate_index(container, "pyidx", "*").is_null
 

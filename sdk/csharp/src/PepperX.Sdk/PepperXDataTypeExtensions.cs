@@ -825,10 +825,25 @@ namespace PepperX.Sdk
         /// <param name="container">Container name.</param>
         /// <param name="index">Index name.</param>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>The raw reply; use <see cref="CommandReply.AsMap"/> for its fields.</returns>
+        /// <returns>The raw reply; use <see cref="CommandReply.AsMap"/> for its fields, or
+        /// <see cref="SearchIndexInfoAsync"/> for a typed report.</returns>
         public static Task<CommandReply> IndexInfoAsync(this IPepperXCommandClient client, string container, string index, CancellationToken token = default)
         {
             return RunAsync(client, container, null, "FT.INFO", token, index);
+        }
+
+        /// <summary>
+        /// A search index's definition and statistics (FT.INFO), typed.
+        /// </summary>
+        /// <param name="client">Client.</param>
+        /// <param name="container">Container name.</param>
+        /// <param name="index">Index name or alias.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The report.</returns>
+        /// <exception cref="CommandErrorException">The index does not exist (<c>SEARCH_INDEX_NOT_FOUND</c>).</exception>
+        public static async Task<SearchIndexInfo> SearchIndexInfoAsync(this IPepperXCommandClient client, string container, string index, CancellationToken token = default)
+        {
+            return SearchIndexInfo.Parse(await RunAsync(client, container, null, "FT.INFO", token, index).ConfigureAwait(false));
         }
 
         #endregion

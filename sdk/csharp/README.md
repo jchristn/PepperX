@@ -311,7 +311,7 @@ Wrappers cover the common operations of each family:
 | Bloom filters | `BloomReserveAsync`, `BloomAddAsync`, `BloomExistsAsync` |
 | Time series | `TimeSeriesCreateAsync`, `TimeSeriesAddAsync`, `TimeSeriesRangeAsync` |
 | Vector sets | `VectorAddAsync`, `VectorSimilarAsync` (by vector or by element) |
-| Search | `SearchIndexAsync`, `AggregateIndexAsync`, `ListIndexesAsync`, `IndexInfoAsync` |
+| Search | `SearchIndexAsync`, `AggregateIndexAsync`, `ListIndexesAsync`, `IndexInfoAsync` (raw), `SearchIndexInfoAsync` (typed) |
 
 ```csharp
 await client.SortedSetAddAsync("app", "leaderboard", new Dictionary<string, double> { { "ada", 120 }, { "grace", 99.5 } });
@@ -320,6 +320,19 @@ List<SortedSetEntry> top = await client.SortedSetRangeAsync("app", "leaderboard"
 
 The search wrappers are named `SearchIndexAsync` and `AggregateIndexAsync` because `SearchAsync`
 already searches objects by label and tag.
+
+`SearchIndexInfoAsync` runs `FT.INFO` and returns a `SearchIndexInfo`: the index name, key type and
+prefixes, document and term counts, `Indexing` and `PercentIndexed` for background indexing, and the
+schema as `SearchIndexAttribute` entries (identifier, attribute name, type, keyed `Options` such as
+`WEIGHT` or `SEPARATOR`, and value-less `Flags` such as `SORTABLE` or `NOSTEM`). Every other field
+stays in `Fields` under Redis's name. On the REST client, `ReadIndexInfoAsync` reads the same report
+from `GET /v1.0/containers/{container}/indexes/{name}` and returns null for a missing index.
+
+```csharp
+SearchIndexInfo info = await client.SearchIndexInfoAsync("app", "idx:products");
+bool ready = !info.Indexing;
+bool sortable = info.Attribute("price")?.Sortable ?? false;
+```
 
 ### Transactions
 

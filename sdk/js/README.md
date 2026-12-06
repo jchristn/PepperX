@@ -241,7 +241,7 @@ Each wrapper is a thin call to the command interface and exists on both clients:
 | Bloom filters | `bloomReserve`, `bloomAdd`, `bloomExists` |
 | Time series | `timeSeriesCreate`, `timeSeriesAdd`, `timeSeriesRange` |
 | Vector sets | `vectorAdd`, `vectorSimilar` |
-| Query Engine | `searchIndex`, `aggregateIndex`, `listIndexes`, `indexInfo` (raw replies) |
+| Query Engine | `searchIndex`, `aggregateIndex`, `listIndexes`, `indexInfo` (raw replies), `searchIndexInfo` (typed) |
 
 ```ts
 await client.sortedSetAdd('game', 'leaderboard', { ada: 120, grace: 99.5 });
@@ -258,6 +258,19 @@ const similar = await client.vectorSimilar('app', 'docs', [1, 0, 0], 5);
 
 The Query Engine wrappers are named `searchIndex` and `aggregateIndex` because `search` already
 searches objects by key, label, and tag.
+
+`searchIndexInfo` runs `FT.INFO` and returns a `SearchIndexInfo`: the index name, key type and
+prefixes, document and term counts, `indexing` and `percentIndexed` for background indexing, and the
+schema as `SearchIndexAttribute` entries (identifier, attribute name, type, keyed `options` such as
+`WEIGHT` or `SEPARATOR`, and value-less `flags` such as `SORTABLE` or `NOSTEM`). Every other field
+stays in `fields` under Redis's name. On the REST client, `readIndexInfo` reads the same report from
+`GET /v1.0/containers/{container}/indexes/{name}` and resolves null for a missing index.
+
+```ts
+const info = await client.searchIndexInfo('app', 'idx:products');
+const ready = !info.indexing;
+const sortable = info.attribute('price')?.sortable ?? false;
+```
 
 ### Transactions
 

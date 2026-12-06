@@ -47,6 +47,7 @@ import type {
 } from './types.js';
 import {
   CommandReply,
+  SearchIndexInfo,
   VALUE_ENVELOPE_CONTENT_TYPE,
   commandToWire,
   parseValueEnvelope,
@@ -492,6 +493,18 @@ export class PepperXClient extends PepperXDataTypeClient {
     const response = await this.send('GET', '/v1.0/backups?' + query.join('&'));
     await this.throwIfError(response);
     return toPage(await response.json(), toBackup);
+  }
+
+  /**
+   * Read a search index's definition and statistics through the REST index route
+   * (`GET /v1.0/containers/{container}/indexes/{name}`, the `FT.INFO` fields as JSON). Resolves null
+   * when the container or the index does not exist.
+   */
+  async readIndexInfo(container: string, name: string): Promise<SearchIndexInfo | null> {
+    const response = await this.send('GET', `/v1.0/containers/${encodeURIComponent(container)}/indexes/${encodeURIComponent(name)}`);
+    if (response.status === 404) return null;
+    await this.throwIfError(response);
+    return SearchIndexInfo.fromReply(await response.json());
   }
 
   /** Read a backup, or resolve null when it does not exist. */

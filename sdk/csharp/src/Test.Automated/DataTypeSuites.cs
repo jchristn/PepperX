@@ -211,7 +211,53 @@ namespace PepperX.Sdk.Test.Automated
                     return Task.CompletedTask;
                 }),
 
-                Unit("MemoryApplicable", "Memory statistics and top keys carry Applicable; a Durable reply parses with Applicable false", () =>
+                Unit("SearchIndexInfo", "FT.INFO parses from a map (PepperX, RESP3) and a flat array (RESP2), with flat or map attributes", () =>
+                {
+                    // PepperX over /command and the REST index route: a map, attributes as flat arrays, doubles as text.
+                    SearchIndexInfo map = SearchIndexInfo.Parse(Reply("{\"Reply\":{\"index_name\":\"idx\",\"index_options\":[],\"index_definition\":{\"key_type\":\"HASH\",\"prefixes\":[\"doc:\",\"other:\"],\"default_score\":\"1\",\"indexes_all\":\"false\"},"
+                        + "\"attributes\":[[\"identifier\",\"name\",\"attribute\",\"name\",\"type\",\"TEXT\",\"WEIGHT\",\"2\",\"NOSTEM\",\"SORTABLE\"],[\"identifier\",\"city\",\"attribute\",\"city\",\"type\",\"TAG\",\"SEPARATOR\",\";\",\"CASESENSITIVE\"],"
+                        + "[\"identifier\",\"n\",\"attribute\",\"n\",\"type\",\"NUMERIC\",\"SORTABLE\"],[\"identifier\",\"v\",\"attribute\",\"v\",\"type\",\"VECTOR\",\"algorithm\",\"FLAT\",\"data_type\",\"FLOAT32\",\"dim\",2,\"distance_metric\",\"COSINE\"]],"
+                        + "\"num_docs\":3,\"max_doc_id\":4,\"num_terms\":7,\"num_records\":12,\"hash_indexing_failures\":1,\"total_indexing_time\":\"0.7619\",\"indexing\":1,\"percent_indexed\":\"0.5\",\"number_of_uses\":9,\"total_index_memory_sz_mb\":\"0.25\",\"gc_stats\":{\"bytes_collected\":\"0\"}}}"));
+                    SdkSuites.AssertEqual("idx", map.IndexName, "index name");
+                    SdkSuites.AssertEqual("HASH", map.KeyType, "key type");
+                    SdkSuites.AssertEqual(2, map.Prefixes.Count, "prefixes");
+                    SdkSuites.AssertEqual(1.0, map.DefaultScore, "default score");
+                    SdkSuites.AssertEqual(4, map.Attributes.Count, "attributes");
+                    SearchIndexAttribute name = map.Attributes[0];
+                    SdkSuites.Assert(name.Identifier == "name" && name.Attribute == "name" && name.Type == "TEXT", "text attribute");
+                    SdkSuites.AssertEqual("2", name.Option("WEIGHT"), "weight");
+                    SdkSuites.Assert(name.HasFlag("NOSTEM") && name.Sortable && name.Flags.Count == 2, "text flags");
+                    SdkSuites.Assert(map.Attribute("city")!.HasFlag("CASESENSITIVE") && map.Attribute("city")!.Option("SEPARATOR") == ";", "tag attribute");
+                    SdkSuites.Assert(map.Attribute("n")!.Sortable && map.Attribute("n")!.Options.Count == 0, "numeric attribute");
+                    SdkSuites.Assert(map.Attribute("v")!.Option("dim") == "2" && map.Attribute("v")!.Option("distance_metric") == "COSINE" && map.Attribute("v")!.Flags.Count == 0, "vector attribute");
+                    SdkSuites.Assert(map.NumDocs == 3 && map.MaxDocId == 4 && map.NumTerms == 7 && map.NumRecords == 12, "counts");
+                    SdkSuites.Assert(map.Indexing && map.PercentIndexed == 0.5 && map.HashIndexingFailures == 1 && map.NumberOfUses == 9, "progress");
+                    SdkSuites.AssertEqual(0.7619, map.TotalIndexingTimeMs, "indexing time");
+                    SdkSuites.AssertEqual(0.25, map.TotalIndexMemoryMb, "memory");
+                    SdkSuites.Assert(map.Fields.ContainsKey("gc_stats"), "raw fields kept");
+
+                    // Redis over RESP2: a flat array; numbers as text; flags after the keyed options.
+                    SearchIndexInfo flat = SearchIndexInfo.Parse(Reply("{\"Reply\":[\"index_name\",\"idx\",\"index_options\",[\"NOOFFSETS\"],\"index_definition\",[\"key_type\",\"JSON\",\"prefixes\",[\"\"],\"filter\",\"@n>1\",\"default_language\",\"german\",\"default_score\",\"0.5\"],"
+                        + "\"attributes\",[[\"identifier\",\"$.title\",\"attribute\",\"title\",\"type\",\"TEXT\",\"WEIGHT\",\"1\",\"SORTABLE\",\"NOSTEM\"],[\"identifier\",\"$.n\",\"attribute\",\"n\",\"type\",\"NUMERIC\",\"SORTABLE\",\"UNF\"]],"
+                        + "\"num_docs\",\"5\",\"indexing\",\"0\",\"percent_indexed\",\"1\"]}"));
+                    SdkSuites.Assert(flat.IndexName == "idx" && flat.KeyType == "JSON" && flat.IndexOptions[0] == "NOOFFSETS", "flat header");
+                    SdkSuites.Assert(flat.Prefixes.Count == 1 && flat.Prefixes[0] == String.Empty, "every key");
+                    SdkSuites.Assert(flat.Filter == "@n>1" && flat.DefaultLanguage == "german" && flat.DefaultScore == 0.5, "flat definition");
+                    SdkSuites.Assert(flat.Attribute("$.title")!.Attribute == "title" && flat.Attribute("title")!.HasFlag("SORTABLE") && flat.Attribute("title")!.HasFlag("NOSTEM"), "flat text flags");
+                    SdkSuites.Assert(flat.Attribute("n")!.HasFlag("UNF") && flat.Attribute("n")!.Sortable, "flat numeric flags");
+                    SdkSuites.Assert(flat.NumDocs == 5 && !flat.Indexing && flat.PercentIndexed == 1.0, "flat statistics");
+
+                    // Redis over RESP3: attributes as maps with a flags array, doubles as numbers.
+                    SearchIndexInfo resp3 = SearchIndexInfo.Parse(Parse("{\"index_name\":\"idx\",\"index_definition\":{\"key_type\":\"HASH\",\"prefixes\":[\"doc:\"],\"default_score\":1},"
+                        + "\"attributes\":[{\"identifier\":\"name\",\"attribute\":\"name\",\"type\":\"TEXT\",\"WEIGHT\":2,\"flags\":[\"SORTABLE\",\"NOSTEM\"]},{\"identifier\":\"v\",\"attribute\":\"v\",\"type\":\"VECTOR\",\"dim\":2,\"flags\":[]}],"
+                        + "\"num_docs\":1,\"indexing\":0,\"percent_indexed\":1.0}"));
+                    SdkSuites.Assert(resp3.Attributes[0].Sortable && resp3.Attributes[0].HasFlag("NOSTEM") && resp3.Attributes[0].Option("WEIGHT") == "2", "map attribute");
+                    SdkSuites.Assert(resp3.Attributes[1].Option("dim") == "2" && resp3.Attributes[1].Flags.Count == 0, "map attribute without flags");
+                    SdkSuites.Assert(resp3.NumDocs == 1 && resp3.PercentIndexed == 1.0, "map statistics");
+                    return Task.CompletedTask;
+                }),
+
+                Unit("MemoryApplicable","Memory statistics and top keys carry Applicable; a Durable reply parses with Applicable false", () =>
                 {
                     JsonSerializerOptions options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
                     MemoryStatistics durable = JsonSerializer.Deserialize<MemoryStatistics>("{\"Applicable\":false,\"Mode\":\"Durable\",\"MaxMemoryBytes\":0,\"UsedBytes\":0,\"BytesByType\":{}}", options)!;
@@ -601,9 +647,23 @@ namespace PepperX.Sdk.Test.Automated
                     await WithContainerAsync(async (client, c) =>
                     {
                         await client.HashSetAsync(c, "doc:1", new Dictionary<string, string> { { "name", "Ada" }, { "city", "London" } }, ct);
-                        await client.ExecuteCommandAsync(c, null, "FT.CREATE", "idx", "ON", "HASH", "PREFIX", 1, "doc:", "SCHEMA", "name", "TEXT", "city", "TAG");
+                        await client.ExecuteCommandAsync(c, null, "FT.CREATE", "idx", "ON", "HASH", "PREFIX", 1, "doc:", "SCHEMA", "name", "TEXT", "NOSTEM", "SORTABLE", "city", "TAG", "SEPARATOR", ";");
                         SdkSuites.Assert((await client.ListIndexesAsync(c, ct)).Contains("idx"), "index listed");
                         SdkSuites.Assert(!(await client.IndexInfoAsync(c, "idx", ct)).IsNull, "index info");
+
+                        SearchIndexInfo info = await client.SearchIndexInfoAsync(c, "idx", ct);
+                        SdkSuites.AssertEqual("idx", info.IndexName, "typed index name");
+                        SdkSuites.AssertEqual("HASH", info.KeyType, "typed key type");
+                        SdkSuites.AssertEqual("doc:", info.Prefixes[0], "typed prefix");
+                        SdkSuites.AssertEqual(2, info.Attributes.Count, "typed attributes");
+                        SdkSuites.Assert(info.Attribute("name")!.HasFlag("NOSTEM") && info.Attribute("name")!.Sortable, "value-less flags");
+                        SdkSuites.AssertEqual(";", info.Attribute("city")!.Option("SEPARATOR"), "tag separator");
+                        SdkSuites.Assert(info.NumDocs >= 0 && info.PercentIndexed >= 0, "statistics");
+
+                        SearchIndexInfo? rest = await client.ReadIndexInfoAsync(c, "idx", ct);
+                        SdkSuites.Assert(rest != null && rest.IndexName == "idx" && rest.Attributes.Count == 2, "REST index route");
+                        SdkSuites.Assert(await client.ReadIndexInfoAsync(c, "missing", ct) == null, "missing index is null");
+                        await ExpectAsync<CommandErrorException>(() => client.SearchIndexInfoAsync(c, "missing", ct), "missing index over FT.INFO");
                         await client.SearchIndexAsync(c, "idx", "@name:Ada");
                         await client.AggregateIndexAsync(c, "idx", "*", "GROUPBY", 1, "@city");
                     }, ct);

@@ -21,6 +21,7 @@ import {
   NotSupportedInModeError,
   PepperXClient,
   PepperXError,
+  SearchIndexInfo,
   SetValue,
   SortedSetValue,
   StreamEntry,
@@ -242,6 +243,100 @@ describe('CommandReply', () => {
     expect(aborted).toEqual({ executed: false, replies: null });
     const binary = transactionFromWire({ Executed: true, Replies: ['/w=='], ReplyEncoding: 'Base64' });
     expect(Array.from(binary.replies![0].asBytes()!)).toEqual([255]);
+  });
+});
+
+// FT.INFO as PepperX sends it over /command and the REST index route: a map, attributes as flat
+// arrays with value-less flags, doubles as text.
+const ftInfoMap = {
+  index_name: 'idx',
+  index_options: [],
+  index_definition: { key_type: 'HASH', prefixes: ['doc:', 'other:'], default_score: '1', indexes_all: 'false' },
+  attributes: [
+    ['identifier', 'name', 'attribute', 'name', 'type', 'TEXT', 'WEIGHT', '2', 'NOSTEM', 'SORTABLE'],
+    ['identifier', 'city', 'attribute', 'city', 'type', 'TAG', 'SEPARATOR', ';', 'CASESENSITIVE'],
+    ['identifier', 'n', 'attribute', 'n', 'type', 'NUMERIC', 'SORTABLE'],
+    ['identifier', 'v', 'attribute', 'v', 'type', 'VECTOR', 'algorithm', 'FLAT', 'data_type', 'FLOAT32', 'dim', 2, 'distance_metric', 'COSINE'],
+  ],
+  num_docs: 3,
+  max_doc_id: 4,
+  num_terms: 7,
+  num_records: 12,
+  hash_indexing_failures: 1,
+  total_indexing_time: '0.7619',
+  indexing: 1,
+  percent_indexed: '0.5',
+  number_of_uses: 9,
+  total_index_memory_sz_mb: '0.25',
+  gc_stats: { bytes_collected: '0' },
+};
+
+describe('SearchIndexInfo', () => {
+  it('parses the map PepperX sends, with flat attributes and text numbers', () => {
+    const info = SearchIndexInfo.fromReply(CommandReply.fromWire({ Reply: ftInfoMap }));
+    expect([info.indexName, info.keyType, info.prefixes, info.defaultScore]).toEqual(['idx', 'HASH', ['doc:', 'other:'], 1]);
+    expect(info.attributes).toHaveLength(4);
+    const name = info.attributes[0];
+    expect([name.identifier, name.attribute, name.type, name.option('weight'), name.flags]).toEqual(['name', 'name', 'TEXT', '2', ['NOSTEM', 'SORTABLE']]);
+    expect(name.sortable).toBe(true);
+    expect(info.attribute('city')!.hasFlag('casesensitive')).toBe(true);
+    expect(info.attribute('city')!.option('SEPARATOR')).toBe(';');
+    expect([info.attribute('n')!.sortable, info.attribute('n')!.options]).toEqual([true, {}]);
+    expect([info.attribute('v')!.option('dim'), info.attribute('v')!.option('distance_metric'), info.attribute('v')!.flags]).toEqual(['2', 'COSINE', []]);
+    expect([info.numDocs, info.maxDocId, info.numTerms, info.numRecords]).toEqual([3, 4, 7, 12]);
+    expect([info.indexing, info.percentIndexed, info.hashIndexingFailures, info.numberOfUses]).toEqual([true, 0.5, 1, 9]);
+    expect([info.totalIndexingTimeMs, info.totalIndexMemoryMb]).toEqual([0.7619, 0.25]);
+    expect(info.fields.has('gc_stats')).toBe(true);
+    expect(SearchIndexInfo.fromReply(ftInfoMap).indexName).toBe('idx'); // the REST route's body
+  });
+
+  it("parses Redis's RESP2 flat array and RESP3 attribute maps", () => {
+    const flat = SearchIndexInfo.fromReply(
+      new CommandReply([
+        'index_name', 'idx', 'index_options', ['NOOFFSETS'],
+        'index_definition', ['key_type', 'JSON', 'prefixes', [''], 'filter', '@n>1', 'default_language', 'german', 'default_score', '0.5'],
+        'attributes', [
+          ['identifier', '$.title', 'attribute', 'title', 'type', 'TEXT', 'WEIGHT', '1', 'SORTABLE', 'NOSTEM'],
+          ['identifier', '$.n', 'attribute', 'n', 'type', 'NUMERIC', 'SORTABLE', 'UNF'],
+        ],
+        'num_docs', '5', 'indexing', '0', 'percent_indexed', '1',
+      ]),
+    );
+    expect([flat.indexName, flat.keyType, flat.indexOptions, flat.prefixes]).toEqual(['idx', 'JSON', ['NOOFFSETS'], ['']]);
+    expect([flat.filter, flat.defaultLanguage, flat.defaultScore]).toEqual(['@n>1', 'german', 0.5]);
+    expect(flat.attribute('$.title')!.attribute).toBe('title');
+    expect(flat.attribute('title')!.hasFlag('SORTABLE') && flat.attribute('title')!.hasFlag('NOSTEM')).toBe(true);
+    expect(flat.attribute('n')!.flags).toEqual(['SORTABLE', 'UNF']);
+    expect([flat.numDocs, flat.indexing, flat.percentIndexed]).toEqual([5, false, 1]);
+
+    const resp3 = SearchIndexInfo.fromReply({
+      index_name: 'idx',
+      index_definition: { key_type: 'HASH', prefixes: ['doc:'], default_score: 1 },
+      attributes: [
+        { identifier: 'name', attribute: 'name', type: 'TEXT', WEIGHT: 2, flags: ['SORTABLE', 'NOSTEM'] },
+        { identifier: 'v', attribute: 'v', type: 'VECTOR', dim: 2, flags: [] },
+      ],
+      num_docs: 1,
+      indexing: 0,
+      percent_indexed: 1.0,
+    });
+    expect([resp3.attributes[0].sortable, resp3.attributes[0].hasFlag('NOSTEM'), resp3.attributes[0].option('WEIGHT')]).toEqual([true, true, '2']);
+    expect([resp3.attributes[1].option('dim'), resp3.attributes[1].flags]).toEqual(['2', []]);
+    expect([resp3.numDocs, resp3.percentIndexed]).toEqual([1, 1]);
+  });
+
+  it('reads the REST index route; 404 is null', async () => {
+    const fakeFetch = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/v1.0/containers/c/indexes/idx')) {
+        return new Response(JSON.stringify(ftInfoMap), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ Error: 'NotFound', Message: 'no index', StatusCode: 404 }), { status: 404 });
+    }) as typeof fetch;
+    const client = new PepperXClient('http://test', { fetch: fakeFetch });
+    const info = await client.readIndexInfo('c', 'idx');
+    expect([info!.indexName, info!.attributes.length]).toEqual(['idx', 4]);
+    expect(await client.readIndexInfo('c', 'missing')).toBeNull();
   });
 });
 

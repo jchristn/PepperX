@@ -15,6 +15,7 @@ from .values import (
     Argument,
     CommandReply,
     CommandRequest,
+    SearchIndexInfo,
     StreamEntry,
     TimeSeriesSample,
     VectorMatch,
@@ -354,7 +355,13 @@ class DataTypeCommands:
         return self._cmd(container, None, "FT._LIST", [], _strs)
 
     def index_info(self, container: str, index: str) -> Any:
-        """``FT.INFO``: an index's definition and statistics (CommandReply)."""
+        """``FT.INFO``: an index's definition and statistics (CommandReply); see
+        :meth:`search_index_info` for a typed report."""
         return self._cmd(container, None, "FT.INFO", [index], lambda r: r)
+
+    def search_index_info(self, container: str, index: str) -> Any:
+        """``FT.INFO``: an index's definition and statistics (SearchIndexInfo). A missing index
+        raises :class:`~pepperx.CommandError` (``SEARCH_INDEX_NOT_FOUND``)."""
+        return self._cmd(container, None, "FT.INFO", [index], SearchIndexInfo.from_reply)
 
 

@@ -288,7 +288,7 @@ For the common operations of each type there is a thin wrapper that returns a ty
 | Bloom filter | `bloom_reserve`, `bloom_add`, `bloom_exists` |
 | Time series | `time_series_create`, `time_series_add`, `time_series_range` |
 | Vector set | `vector_add`, `vector_similar` |
-| Query Engine | `search_index`, `aggregate_index`, `list_indexes`, `index_info` |
+| Query Engine | `search_index`, `aggregate_index`, `list_indexes`, `index_info` (raw), `search_index_info` (typed) |
 
 ```python
 client.sorted_set_add("app", "board", {"ada": 120, "grace": 99.5})
@@ -304,8 +304,21 @@ matches = client.vector_similar("app", "docs", [0.1, -0.4, 0.8], count=5)   # [V
 ```
 
 The wrappers are the same on every client. On `AsyncPepperXClient` and `AsyncPepperXWebsocketClient`
-they return awaitables. The Query Engine wrappers need a node with the Query Engine integrated
-(`FT.*`); until then the server answers `ERR unknown command`.
+they return awaitables.
+
+`search_index_info` runs `FT.INFO` and returns a `SearchIndexInfo`: the index name, key type and
+prefixes, document and term counts, `indexing` and `percent_indexed` for background indexing, and
+the schema as `SearchIndexAttribute` entries (identifier, attribute name, type, keyed `options` such
+as `WEIGHT` or `SEPARATOR`, and value-less `flags` such as `SORTABLE` or `NOSTEM`). Every other field
+stays in `fields` under Redis's name. On the REST clients, `read_index_info` reads the same report
+from `GET /v1.0/containers/{container}/indexes/{name}` and returns None for a missing index.
+
+```python
+info = client.search_index_info("app", "idx:products")
+ready = not info.indexing
+price = info.attribute("price")
+sortable = price is not None and price.sortable
+```
 
 ### Transactions
 
