@@ -7,7 +7,10 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using Npgsql;
     using NpgsqlTypes;
     using PepperX.Core.Database.Postgresql.Queries;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Models;
 
     /// <summary>
     /// Row access to <c>hash_fields</c>. Every method runs on the caller's connection and transaction, so a
@@ -207,6 +210,305 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 await importer.CompleteAsync(token).ConfigureAwait(false);
             }
             return new MemberCountResult(count, bytes);
+        }
+
+        /// <summary>
+        /// Read the rows (live or expired) of the given fields; the caller decides liveness at its own clock.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="fields">Fields (duplicates allowed).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Rows by field, compared by bytes.</returns>
+        public async Task<Dictionary<byte[], HashFieldEntry>> ReadRowsAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, IReadOnlyList<byte[]> fields, CancellationToken token = default)
+        {
+            if (fields == null) throw new ArgumentNullException(nameof(fields));
+            Dictionary<byte[], HashFieldEntry> rows = new Dictionary<byte[], HashFieldEntry>(ByteOrder.Instance);
+            if (fields.Count == 0) return rows;
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(HashQueries.RowsOf, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(ByteaArray("fields", fields));
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        HashFieldEntry row = ReadEntry(reader);
+                        rows[row.Field] = row;
+                    }
+                }
+            }
+            return rows;
+        }
+
+        /// <summary>
+        /// Every field live at a given time, ordered by field bytes.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="nowUtc">The caller's clock.</param>
+        /// <param name="includeValues">Read values (otherwise each entry has an empty value).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Entries.</returns>
+        public async Task<List<HashFieldEntry>> ReadLiveAtAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, DateTime nowUtc, bool includeValues, CancellationToken token = default)
+        {
+            List<HashFieldEntry> results = new List<HashFieldEntry>();
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(includeValues ? HashQueries.LiveAt : HashQueries.LiveFieldsAt, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(Converters.TimestampParam("now", nowUtc));
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        if (includeValues) results.Add(ReadEntry(reader));
+                        else results.Add(new HashFieldEntry((byte[])reader.GetValue(0), Array.Empty<byte>()));
+                    }
+                }
+            }
+            return results;
+        }
+
+        /// <summary>
+        /// Up to a number of distinct random fields live at a given time.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="nowUtc">The caller's clock.</param>
+        /// <param name="limit">Most fields to return.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Entries in random order.</returns>
+        public async Task<List<HashFieldEntry>> RandomLiveAtAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, DateTime nowUtc, long limit, CancellationToken token = default)
+        {
+            List<HashFieldEntry> results = new List<HashFieldEntry>();
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(HashQueries.RandomLiveAt, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(Converters.TimestampParam("now", nowUtc));
+                cmd.Parameters.AddWithValue("limit", limit);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        results.Add(new HashFieldEntry((byte[])reader.GetValue(0), (byte[])reader.GetValue(1)));
+                    }
+                }
+            }
+            return results;
+        }
+
+        /// <summary>
+        /// Insert or overwrite several distinct fields with their values and expiries.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="entries">Entries (distinct fields; a null expiry clears it).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public async Task UpsertManyAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, IReadOnlyList<HashFieldEntry> entries, CancellationToken token = default)
+        {
+            if (entries == null) throw new ArgumentNullException(nameof(entries));
+            if (entries.Count == 0) return;
+            byte[][] fields = new byte[entries.Count][];
+            byte[][] values = new byte[entries.Count][];
+            DateTime?[] exps = new DateTime?[entries.Count];
+            for (int i = 0; i < entries.Count; i++)
+            {
+                fields[i] = entries[i].Field;
+                values[i] = entries[i].Value;
+                DateTime? exp = entries[i].ExpiresUtc;
+                exps[i] = exp.HasValue ? Converters.AsUtc(exp.Value) : null;
+            }
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(HashQueries.UpsertMany, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(new NpgsqlParameter("fields", NpgsqlDbType.Array | NpgsqlDbType.Bytea) { Value = fields });
+                cmd.Parameters.Add(new NpgsqlParameter("values", NpgsqlDbType.Array | NpgsqlDbType.Bytea) { Value = values });
+                cmd.Parameters.Add(new NpgsqlParameter("exps", NpgsqlDbType.Array | NpgsqlDbType.TimestampTz) { Value = exps });
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Delete several fields.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="fields">Fields.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Rows deleted.</returns>
+        public async Task<int> DeleteManyAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, IReadOnlyList<byte[]> fields, CancellationToken token = default)
+        {
+            if (fields == null) throw new ArgumentNullException(nameof(fields));
+            if (fields.Count == 0) return 0;
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(HashQueries.DeleteMany, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(ByteaArray("fields", fields));
+                return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Set one expiry (or clear it) on several fields.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="fields">Fields.</param>
+        /// <param name="expiresUtc">Expiry, or null to clear it.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Rows changed.</returns>
+        public async Task<int> SetExpiryManyAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, IReadOnlyList<byte[]> fields, DateTime? expiresUtc, CancellationToken token = default)
+        {
+            if (fields == null) throw new ArgumentNullException(nameof(fields));
+            if (fields.Count == 0) return 0;
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(HashQueries.SetExpiryMany, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(ByteaArray("fields", fields));
+                cmd.Parameters.Add(Converters.TimestampParam("exp", expiresUtc));
+                return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// One page of a field scan in scan-hash order: up to <paramref name="limit"/> live fields whose scan hash
+        /// is at least <paramref name="fromHash"/>, completed so a page never splits a hash bucket.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="nowUtc">The caller's clock.</param>
+        /// <param name="fromHash">First scan hash to return.</param>
+        /// <param name="limit">Page size (at least 1).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The entries and the next scan hash (0 when the scan is complete).</returns>
+        public async Task<HashScanPage> ScanAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, DateTime nowUtc, long fromHash, int limit, CancellationToken token = default)
+        {
+            HashScanPage page = new HashScanPage();
+            List<long> hashes = new List<long>();
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(HashQueries.ScanFrom, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(Converters.TimestampParam("now", nowUtc));
+                cmd.Parameters.AddWithValue("from", fromHash);
+                cmd.Parameters.AddWithValue("limit", limit);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        page.Entries.Add(new HashFieldEntry((byte[])reader.GetValue(0), (byte[])reader.GetValue(1)));
+                        hashes.Add(reader.GetInt64(2));
+                    }
+                }
+            }
+            if (page.Entries.Count < limit) return page;
+
+            long last = hashes[hashes.Count - 1];
+            int keep = hashes.Count;
+            while (keep > 0 && hashes[keep - 1] == last) keep--;
+            page.Entries.RemoveRange(keep, page.Entries.Count - keep);
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(HashQueries.ScanAtHash, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(Converters.TimestampParam("now", nowUtc));
+                cmd.Parameters.AddWithValue("h", last);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        page.Entries.Add(new HashFieldEntry((byte[])reader.GetValue(0), (byte[])reader.GetValue(1)));
+                    }
+                }
+            }
+            page.NextHash = last + 1;
+            return page;
+        }
+
+        /// <summary>
+        /// Sweeper candidates: live active hashes holding at least one field expired on the database clock.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="limit">Most candidates.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Candidates (extent id, container id, and key; other members default).</returns>
+        public async Task<List<Extent>> ExpiredFieldCandidatesAsync(NpgsqlConnection connection, int limit, CancellationToken token = default)
+        {
+            List<Extent> results = new List<Extent>();
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(HashQueries.ExpiredFieldCandidates, connection))
+            {
+                cmd.Parameters.AddWithValue("limit", limit);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        results.Add(new Extent { Id = reader.GetString(0), ContainerId = reader.GetString(1), Key = reader.GetString(2), ValueType = ValueTypeEnum.Hash });
+                    }
+                }
+            }
+            return results;
+        }
+
+        /// <summary>
+        /// Try a key's advisory lock without waiting, for the rest of the transaction.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction.</param>
+        /// <param name="lockId">Lock id (<see cref="KeyLockOrder.LockId"/>).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the lock is held.</returns>
+        public async Task<bool> TryKeyLockAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, long lockId, CancellationToken token = default)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(HashQueries.TryKeyLock, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("id", lockId);
+                object? result = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                return result is bool held && held;
+            }
+        }
+
+        /// <summary>
+        /// Tombstone a hash left with no members; the caller releases container counters and destroys it.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The tombstoned row, or null when the row was not active or still has members.</returns>
+        public async Task<Extent?> TombstoneEmptyAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string extentId, CancellationToken token = default)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(HashQueries.TombstoneEmptyReturning + PostgresqlExtentMethods.Columns + ";", connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (!await reader.ReadAsync(token).ConfigureAwait(false)) return null;
+                    return Converters.ReadExtent(reader);
+                }
+            }
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static NpgsqlParameter ByteaArray(string name, IReadOnlyList<byte[]> values)
+        {
+            byte[][] array = new byte[values.Count][];
+            for (int i = 0; i < values.Count; i++) array[i] = values[i];
+            return new NpgsqlParameter(name, NpgsqlDbType.Array | NpgsqlDbType.Bytea) { Value = array };
+        }
+
+        private static HashFieldEntry ReadEntry(NpgsqlDataReader reader)
+        {
+            DateTime? exp = reader.IsDBNull(2) ? (DateTime?)null : DateTime.SpecifyKind(reader.GetDateTime(2), DateTimeKind.Utc);
+            return new HashFieldEntry((byte[])reader.GetValue(0), (byte[])reader.GetValue(1), exp);
         }
 
         #endregion
