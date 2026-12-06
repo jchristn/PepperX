@@ -30,6 +30,7 @@ namespace Test.Shared
                     ModeSettingsSuite.Build(),
                     DataTypeAlgorithmSuite.Build(),
                     AnalyticsHistogramSuite.Build(),
+                    AnalyticsRecorderSuite.Build(),
                     RdbValueSuite.Build(),
                     ValueEnvelopeSuite.Build(),
                     JsonSuite.Build(),
