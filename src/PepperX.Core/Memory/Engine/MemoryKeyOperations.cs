@@ -947,10 +947,10 @@ namespace PepperX.Core.Memory.Engine
                 case ValueTypeEnum.SortedSet:
                     {
                         MemorySortedSetValue zset = (MemorySortedSetValue)value;
-                        if (zset.Scores.Count > _ListpackEntries) return "skiplist";
+                        if (zset.Scores.Count > _ListpackEntries) return "btree";
                         foreach (KeyValuePair<ByteKey, double> pair in zset.Scores)
                         {
-                            if (pair.Key.Length > _ListpackValueBytes) return "skiplist";
+                            if (pair.Key.Length > _ListpackValueBytes) return "btree";
                         }
 
                         return "listpack";

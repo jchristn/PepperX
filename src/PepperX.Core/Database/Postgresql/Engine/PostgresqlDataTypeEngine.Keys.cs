@@ -667,7 +667,7 @@ namespace PepperX.Core.Database.Postgresql
                                 }
                             }
                         }
-                        return count <= _HashListpackEntries && longest <= _ListpackValue ? "listpack" : "skiplist";
+                        return count <= _HashListpackEntries && longest <= _ListpackValue ? "listpack" : "btree";
                     }
                 case ValueTypeEnum.Stream:
                     return "stream";
