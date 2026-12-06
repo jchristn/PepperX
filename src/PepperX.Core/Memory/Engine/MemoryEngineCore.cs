@@ -658,6 +658,12 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="command">Redis command name in lower case.</param>
         internal void PublishModified(MemoryContainer container, MemoryEntry entry, string command)
         {
+            // A sorted set last written by a GEO* command is a geo key (metadata EncodingHint, section 3.1).
+            if (entry.ValueType == ValueTypeEnum.SortedSet)
+            {
+                entry.Metadata.EncodingHint = command.StartsWith("geo", StringComparison.Ordinal) ? ValueEncodingHints.Geo : null;
+            }
+
             if (!EventsEnabled) return;
             ObjectEventTypeEnum type = entry.ValueType == ValueTypeEnum.String ? ObjectEventTypeEnum.Written : ObjectEventTypeEnum.Modified;
             Publish(type, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, command, entry.Version, entry.ExpiresUtc, null);
