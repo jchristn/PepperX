@@ -126,6 +126,7 @@ namespace Test.Shared.Suites
             TopKEngineCases.Add(cases);
             TDigestEngineCases.Add(cases);
             VectorSetEngineCases.Add(cases);
+            DumpEngineCases.Add(cases);
             return cases;
         }
 
@@ -152,7 +153,8 @@ namespace Test.Shared.Suites
                 typeof(ICountMinEngine),
                 typeof(ITopKEngine),
                 typeof(ITDigestEngine),
-                typeof(IVectorSetEngine)
+                typeof(IVectorSetEngine),
+                typeof(PepperX.Core.DataTypes.Rdb.IDumpEngine)
             };
         }
 
@@ -171,7 +173,8 @@ namespace Test.Shared.Suites
                 { typeof(ICountMinEngine), "PRB" },
                 { typeof(ITopKEngine), "PRB" },
                 { typeof(ITDigestEngine), "PRB" },
-                { typeof(IVectorSetEngine), "VEC" }
+                { typeof(IVectorSetEngine), "VEC" },
+                { typeof(PepperX.Core.DataTypes.Rdb.IDumpEngine), "RDB" }
             };
         }
 
