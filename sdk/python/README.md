@@ -371,8 +371,7 @@ if client.server_mode() is ServerMode.MEMORY:
 
 `memory_statistics()` (`GET /v1.0/admin/memory`) and `top_keys(count, container)`
 (`GET /v1.0/admin/memory/top-keys`), and the WebSocket client's `memory_statistics()` (the `Memory`
-operation), need a node that ships these routes; on a Durable node they raise
-`NotSupportedInModeError`. Restarting a Memory-mode node discards its data, so
+operation), describe a Memory-mode node. A Durable node has no memory limit: it answers these routes with an empty report marked `Applicable: false` on the wire, which the SDK's memory models do not expose, so check the mode first. Restarting a Memory-mode node discards its data, so
 `client.restart()` raises `DataLossConfirmationRequiredError` unless you pass
 `confirm_data_loss=True`.
 

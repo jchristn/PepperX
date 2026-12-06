@@ -19,7 +19,7 @@ the application in front of it. There are no credentials to configure.
 dotnet add package PepperX.Sdk
 ```
 
-Targets `net8.0` and `net10.0`.
+Targets `net10.0`.
 
 ## REST quickstart
 
@@ -382,10 +382,9 @@ if (await client.ServerModeAsync() == ServerModeEnum.Memory)
 `RestartAsync(confirmDataLoss)` asks the node to restart onto its current settings file. A Memory
 node refuses with `DataLossConfirmationRequiredException` unless `confirmDataLoss` is true.
 
-`MemoryStatisticsAsync` and `TopKeysAsync` (REST) and the WebSocket `MemoryStatisticsAsync` follow the
-v0.2.0 plan for `GET /v1.0/admin/memory`, `GET /v1.0/admin/memory/top-keys`, and the WebSocket
-`Memory` operation. A node that predates those routes answers 404 on REST, and on WebSockets the call
-waits until `Timeout`.
+`MemoryStatisticsAsync` and `TopKeysAsync` (REST) and the WebSocket `MemoryStatisticsAsync` call
+`GET /v1.0/admin/memory`, `GET /v1.0/admin/memory/top-keys`, and the WebSocket `Memory` operation.
+A Durable node has no memory limit: it answers these routes with an empty report marked `Applicable: false` on the wire, which the SDK's memory models do not expose, so check the mode first. See [MEMORY_MODE.md](../../MEMORY_MODE.md).
 
 ## Errors for data types
 
