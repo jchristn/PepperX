@@ -137,6 +137,13 @@ namespace PepperX.Server.Api.Websockets
         /// <summary>
         /// A live memory limit, eviction policy, or sampling change (<c>PUT /v1.0/admin/memory</c>); Memory mode only.
         /// </summary>
-        MemoryUpdate
+        MemoryUpdate,
+
+        /// <summary>
+        /// Analytics (M25.7): Body carries <c>View</c> (Series, Breakdown, Histogram, Gauges, Live, SlowRequests,
+        /// TopKeys, Catalog) and the REST query parameters as fields; the Result is the REST body of that view.
+        /// Reset is not offered over WebSockets.
+        /// </summary>
+        Analytics
     }
 }

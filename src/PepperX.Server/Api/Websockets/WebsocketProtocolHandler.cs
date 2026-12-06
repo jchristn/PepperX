@@ -11,6 +11,7 @@ namespace PepperX.Server.Api.Websockets
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core;
+    using PepperX.Core.Analytics;
     using PepperX.Core.Database;
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
@@ -25,6 +26,7 @@ namespace PepperX.Server.Api.Websockets
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
+    using PepperX.Server.Analytics;
     using SyslogLogging;
     using WatsonWebsocket;
     using WebsocketSettings = PepperX.Core.Settings.WebsocketSettings;
@@ -70,6 +72,7 @@ namespace PepperX.Server.Api.Websockets
         private readonly WebsocketSettings _Settings;
         private readonly NotificationSettings _Notifications;
         private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _PendingStarts = new ConcurrentDictionary<string, TaskCompletionSource<bool>>();
+        private AnalyticsHost? _Analytics = null;
         private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, ObjectEventSubscription>> _Subscriptions = new ConcurrentDictionary<Guid, ConcurrentDictionary<string, ObjectEventSubscription>>();
         private readonly string _Header = "[WebsocketProtocolHandler] ";
         private readonly LoggingModule? _Logging;
@@ -158,15 +161,43 @@ namespace PepperX.Server.Api.Websockets
 
         private void StartWith(List<string> hosts)
         {
+            // Analytics connection counts (M25.5) beside the telemetry ones.
             _Server = new WatsonWsServer(hosts, _Settings.Port, false);
             _Server.MessageReceived += OnMessageReceived;
-            _Server.ClientConnected += (_, _) => PepperXTelemetry.WsConnectionOpened();
+            _Server.ClientConnected += (_, _) =>
+            {
+                PepperXTelemetry.WsConnectionOpened();
+                _Analytics?.Recorder.ConnectionOpened(AnalyticsProtocolEnum.Websocket);
+            };
             _Server.ClientDisconnected += (_, args) =>
             {
                 PepperXTelemetry.WsConnectionClosed();
+                _Analytics?.Recorder.ConnectionClosed(AnalyticsProtocolEnum.Websocket);
                 EndSubscriptions(args.Client.Guid);
             };
             _Server.Start();
+        }
+
+        /// <summary>
+        /// Attach analytics (M25-03, M25-08): every message is recorded, and the <c>Analytics</c> operation answers.
+        /// </summary>
+        /// <param name="analytics">Analytics host.</param>
+        public void AttachAnalytics(AnalyticsHost analytics)
+        {
+            _Analytics = analytics ?? throw new ArgumentNullException(nameof(analytics));
+        }
+
+        /// <summary>
+        /// Event subscriptions open on this node.
+        /// </summary>
+        internal long SubscriptionCount
+        {
+            get
+            {
+                long count = 0;
+                foreach (ConcurrentDictionary<string, ObjectEventSubscription> mine in _Subscriptions.Values) count += mine.Count;
+                return count;
+            }
         }
 
         /// <summary>
@@ -186,9 +217,11 @@ namespace PepperX.Server.Api.Websockets
 
         private void OnMessageReceived(object? sender, MessageReceivedEventArgs e)
         {
+            long receivedTs = Stopwatch.GetTimestamp();
             Guid clientGuid = e.Client.Guid;
             byte[] data = e.Data.ToArray();
             PepperXTelemetry.WsMessageReceived();
+            string? clientIp = _Analytics != null ? e.Client.IpPort : null;
 
             _ = Task.Run(async () =>
             {
@@ -196,7 +229,16 @@ namespace PepperX.Server.Api.Websockets
                 try
                 {
                     string json = _Serializer.SerializeJson(response, false) ?? "{}";
+                    // Analytics (M25.2): first byte when the response is serialized and the send begins; total when
+                    // the send returns.
+                    long firstTs = Stopwatch.GetTimestamp();
                     if (_Server != null) await _Server.SendAsync(clientGuid, json, WebSocketMessageType.Text, CancellationToken.None).ConfigureAwait(false);
+                    AnalyticsHost? analytics = _Analytics;
+                    if (analytics != null && analytics.Recorder.Enabled && !String.Equals(response.AnalyticsOperation, "Analytics", StringComparison.Ordinal))
+                    {
+                        analytics.RecordRequest(AnalyticsProtocolEnum.Websocket, response.AnalyticsOperation ?? AnalyticsRecorder.UnknownOperation, response.StatusCode,
+                            receivedTs, firstTs, Stopwatch.GetTimestamp(), data.Length, Encoding.UTF8.GetByteCount(json), response.AnalyticsContainer, response.AnalyticsKey, clientIp);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -242,32 +284,38 @@ namespace PepperX.Server.Api.Websockets
             activity?.SetTag("pepperx.operation", operation);
             bool ok = true;
 
+            WsResponseEnvelope response;
             try
             {
-                return await DispatchAsync(clientGuid, request).ConfigureAwait(false);
+                response = await DispatchAsync(clientGuid, request).ConfigureAwait(false);
             }
             catch (PepperXException ex)
             {
                 ok = false;
                 if (ex.StatusCode >= 500) PepperXTelemetry.RecordException(activity, ex);
-                return Fail(request.RequestId, ex.ErrorType, ex.StatusCode, ex.Message);
+                response = Fail(request.RequestId, ex.ErrorType, ex.StatusCode, ex.Message);
             }
             catch (ArgumentException ex)
             {
                 ok = false;
-                return Fail(request.RequestId, ApiErrorEnum.BadRequest, 400, ex.Message);
+                response = Fail(request.RequestId, ApiErrorEnum.BadRequest, 400, ex.Message);
             }
             catch (Exception ex)
             {
                 ok = false;
                 PepperXTelemetry.RecordException(activity, ex);
-                return Fail(request.RequestId, ApiErrorEnum.InternalError, 500, ex.Message);
+                response = Fail(request.RequestId, ApiErrorEnum.InternalError, 500, ex.Message);
             }
             finally
             {
                 activity?.Dispose();
                 PepperXTelemetry.RecordWs(operation, Stopwatch.GetElapsedTime(startTs).TotalSeconds, ok);
             }
+
+            response.AnalyticsOperation = operation;
+            response.AnalyticsContainer = request.Container;
+            response.AnalyticsKey = request.Key;
+            return response;
         }
 
         private async Task<WsResponseEnvelope> DispatchAsync(Guid clientGuid, WsRequestEnvelope request)
@@ -398,6 +446,12 @@ namespace PepperX.Server.Api.Websockets
 
                 case WsOperationEnum.MemoryUpdate:
                     return Ok(request, RequireMemory().Update(Bind<MemoryUpdateRequest>(request.Body) ?? new MemoryUpdateRequest()));
+
+                case WsOperationEnum.Analytics:
+                {
+                    if (_Analytics == null) return Fail(request.RequestId, ApiErrorEnum.NotImplemented, 501, "Analytics is not available on this node.");
+                    return Ok(request, await _Analytics.Query.QueryAsync(AnalyticsArguments.ToQuery(request.Body), ct).ConfigureAwait(false));
+                }
 
                 default:
                     return Fail(request.RequestId, ApiErrorEnum.BadRequest, 400, "Unsupported operation.");

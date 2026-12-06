@@ -8,6 +8,7 @@ namespace PepperX.Server.Api.S3
     using System.Threading;
     using System.Threading.Tasks;
     using System.Web;
+    using PepperX.Core.Analytics;
     using PepperX.Core.Database;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.KeySpace;
@@ -20,6 +21,7 @@ namespace PepperX.Server.Api.S3
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
+    using PepperX.Server.Analytics;
     using S3ServerLibrary;
     using S3ServerLibrary.S3Objects;
     using SyslogLogging;
@@ -47,6 +49,7 @@ namespace PepperX.Server.Api.S3
         private readonly Owner _Owner = new Owner("pepperx", "pepperx");
 
         private S3Server? _Server;
+        private AnalyticsHost? _Analytics = null;
 
         #endregion
 
@@ -85,12 +88,23 @@ namespace PepperX.Server.Api.S3
         #region Public-Methods
 
         /// <summary>
+        /// Attach analytics before <see cref="Start"/> (M25-03): every request is recorded after its response is
+        /// sent, through S3Server's post-request handler.
+        /// </summary>
+        /// <param name="analytics">Analytics host.</param>
+        public void AttachAnalytics(AnalyticsHost analytics)
+        {
+            _Analytics = analytics ?? throw new ArgumentNullException(nameof(analytics));
+        }
+
+        /// <summary>
         /// Start the S3 listener.
         /// </summary>
         public void Start()
         {
             S3ServerSettings settings = new S3ServerSettings();
             settings.Webserver = new WebserverSettings(_Settings.Hostname, _Settings.Port, _Settings.Ssl);
+            if (_Analytics != null) settings.PostRequestHandler = PostRequestAsync;
 
             _Server = new S3Server(settings);
 
@@ -146,11 +160,29 @@ namespace PepperX.Server.Api.S3
 
         #region Private-Methods-Telemetry
 
+        private Task PostRequestAsync(S3Context ctx)
+        {
+            AnalyticsHost? analytics = _Analytics;
+            if (analytics == null || ctx == null || ctx.Http == null) return Task.CompletedTask;
+            AnalyticsSeriesHandle? series = ctx.Metadata as AnalyticsSeriesHandle;
+            string? errorCode = null;
+            if (ctx.Metadata is S3AnalyticsMark mark)
+            {
+                series = mark.Series;
+                errorCode = mark.ErrorCode;
+            }
+            S3Request? request = ctx.Request;
+            analytics.RecordS3(ctx.Http, series, series == null && request != null ? request.RequestType.ToString() : AnalyticsRecorder.UnknownOperation, request?.Bucket, request?.Key, errorCode);
+            return Task.CompletedTask;
+        }
+
         private Func<S3Context, Task<T>> InstrumentResult<T>(string operation, Func<S3Context, Task<T>> handler)
         {
+            AnalyticsSeriesHandle? series = _Analytics?.Registry.Get(AnalyticsProtocolEnum.S3, operation);
             return async ctx =>
             {
                 long startTs = Stopwatch.GetTimestamp();
+                if (series != null) ctx.Metadata = series;
                 Activity? activity = PepperXTelemetry.StartActivity("s3 " + operation, ActivityKind.Server);
                 activity?.SetTag("pepperx.protocol", "s3");
                 activity?.SetTag("pepperx.operation", operation);
@@ -163,6 +195,7 @@ namespace PepperX.Server.Api.S3
                 {
                     ok = false;
                     PepperXTelemetry.RecordException(activity, ex);
+                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ex is S3Exception s3e && s3e.Error != null ? s3e.Error.Code.ToString() : null);
                     throw;
                 }
                 finally
@@ -175,9 +208,11 @@ namespace PepperX.Server.Api.S3
 
         private Func<S3Context, Task> InstrumentVoid(string operation, Func<S3Context, Task> handler)
         {
+            AnalyticsSeriesHandle? series = _Analytics?.Registry.Get(AnalyticsProtocolEnum.S3, operation);
             return async ctx =>
             {
                 long startTs = Stopwatch.GetTimestamp();
+                if (series != null) ctx.Metadata = series;
                 Activity? activity = PepperXTelemetry.StartActivity("s3 " + operation, ActivityKind.Server);
                 activity?.SetTag("pepperx.protocol", "s3");
                 activity?.SetTag("pepperx.operation", operation);
@@ -190,6 +225,7 @@ namespace PepperX.Server.Api.S3
                 {
                     ok = false;
                     PepperXTelemetry.RecordException(activity, ex);
+                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ex is S3Exception s3e && s3e.Error != null ? s3e.Error.Code.ToString() : null);
                     throw;
                 }
                 finally
@@ -202,9 +238,11 @@ namespace PepperX.Server.Api.S3
 
         private Func<S3Context, TArg, Task<T>> InstrumentResult<TArg, T>(string operation, Func<S3Context, TArg, Task<T>> handler)
         {
+            AnalyticsSeriesHandle? series = _Analytics?.Registry.Get(AnalyticsProtocolEnum.S3, operation);
             return async (ctx, arg) =>
             {
                 long startTs = Stopwatch.GetTimestamp();
+                if (series != null) ctx.Metadata = series;
                 Activity? activity = PepperXTelemetry.StartActivity("s3 " + operation, ActivityKind.Server);
                 activity?.SetTag("pepperx.protocol", "s3");
                 activity?.SetTag("pepperx.operation", operation);
@@ -217,6 +255,7 @@ namespace PepperX.Server.Api.S3
                 {
                     ok = false;
                     PepperXTelemetry.RecordException(activity, ex);
+                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ex is S3Exception s3e && s3e.Error != null ? s3e.Error.Code.ToString() : null);
                     throw;
                 }
                 finally
@@ -229,9 +268,11 @@ namespace PepperX.Server.Api.S3
 
         private Func<S3Context, TArg, Task> InstrumentVoid<TArg>(string operation, Func<S3Context, TArg, Task> handler)
         {
+            AnalyticsSeriesHandle? series = _Analytics?.Registry.Get(AnalyticsProtocolEnum.S3, operation);
             return async (ctx, arg) =>
             {
                 long startTs = Stopwatch.GetTimestamp();
+                if (series != null) ctx.Metadata = series;
                 Activity? activity = PepperXTelemetry.StartActivity("s3 " + operation, ActivityKind.Server);
                 activity?.SetTag("pepperx.protocol", "s3");
                 activity?.SetTag("pepperx.operation", operation);
@@ -244,6 +285,7 @@ namespace PepperX.Server.Api.S3
                 {
                     ok = false;
                     PepperXTelemetry.RecordException(activity, ex);
+                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ex is S3Exception s3e && s3e.Error != null ? s3e.Error.Code.ToString() : null);
                     throw;
                 }
                 finally
