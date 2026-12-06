@@ -1366,12 +1366,12 @@ SDK suites green; console apps run end to end.
 
 ## Phase M19: Docker and deployment
 
-- [ ] **M19-01** `docker/config/memory.json`, root `pepperx.memory.json`.
-- [ ] **M19-02** `docker/compose.memory.yaml`: one Memory node, the dashboard, optional bundled
+- [x] **M19-01** `docker/config/memory.json`, root `pepperx.memory.json`.
+- [x] **M19-02** `docker/compose.memory.yaml`: one Memory node, the dashboard, optional bundled
   telemetry, no PostgreSQL, `mem_limit` from `PEPPERX_MEMORY_LIMIT` (default `2g`).
-- [ ] **M19-03** `docker/.env` additions; factory reset scripts handle Memory mode.
-- [ ] **M19-04** Durable compose: confirm migration 7 runs on the existing volume on upgrade.
-- [ ] **M19-05** `docker/README.md`: Memory mode, upgrading a Durable stack to 0.2.0 (all nodes
+- [x] **M19-03** `docker/.env` additions; factory reset scripts handle Memory mode.
+- [x] **M19-04** Durable compose: confirm migration 7 runs on the existing volume on upgrade.
+- [x] **M19-05** `docker/README.md`: Memory mode, upgrading a Durable stack to 0.2.0 (all nodes
   together, D7), the RedisInsight checklist, and running Memory mode beside the Durable stack.
 
 **Gate:** both compose files come up healthy from a clean machine; redis-cli, the dashboard, and
