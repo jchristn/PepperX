@@ -555,8 +555,10 @@ namespace Test.Shared.Suites
                     await Task.CompletedTask;
                 }),
 
-                Case("T-SRV-31", "PEPPERX_MODE selects Memory mode in a container", _ => Task.CompletedTask,
-                    "Docker smoke test, run with the compose stacks (M19)"),
+                Case("T-SRV-31", "PEPPERX_MODE selects Memory mode in a container", async ct =>
+                {
+                    await DockerSmoke.RunAsync(ct);
+                }, DockerSmoke.SkipReason),
 
                 Case("T-SRV-32", "Every protocol suite that is not inherently Durable is registered on the Memory target", async ct =>
                 {
