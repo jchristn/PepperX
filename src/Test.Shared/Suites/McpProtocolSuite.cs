@@ -572,9 +572,22 @@ namespace Test.Shared.Suites
         internal static async Task<string> CallToolTcpAsync(string tool, string argumentsJson, CancellationToken ct)
         {
             RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
+            return await CallToolTcpAsync(server.McpTcpPort, tool, argumentsJson, ct).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Call a tool over a fresh TCP transport connection to a given MCP TCP port (a server of the test's own).
+        /// </summary>
+        /// <param name="port">MCP TCP port.</param>
+        /// <param name="tool">Tool name.</param>
+        /// <param name="argumentsJson">Arguments JSON.</param>
+        /// <param name="ct">Cancellation token.</param>
+        /// <returns>The raw JSON-RPC response.</returns>
+        internal static async Task<string> CallToolTcpAsync(int port, string tool, string argumentsJson, CancellationToken ct)
+        {
             using (TcpClient tcp = new TcpClient())
             {
-                await tcp.ConnectAsync(IPAddress.Loopback, server.McpTcpPort, ct).ConfigureAwait(false);
+                await tcp.ConnectAsync(IPAddress.Loopback, port, ct).ConfigureAwait(false);
                 NetworkStream stream = tcp.GetStream();
                 await TcpRpcAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"" + HandshakeVersion + "\",\"capabilities\":{},\"clientInfo\":{\"name\":\"touchstone\",\"version\":\"1\"}}}", ct).ConfigureAwait(false);
                 return await TcpRpcAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"" + tool + "\",\"arguments\":" + argumentsJson + "}}", ct).ConfigureAwait(false);

@@ -1,0 +1,481 @@
+namespace Test.Shared.Suites
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Diagnostics;
+    using System.Linq;
+    using System.Net.Http;
+    using System.Text;
+    using System.Text.Json;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.Parsing;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Memory;
+    using PepperX.Core.Settings;
+    using PepperX.Core.Telemetry;
+    using PepperX.Server.Services;
+    using SyslogLogging;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// T-TEL-01 to 25 (M15): each new instrument publishes with its documented name, unit, and attributes, the
+    /// <c>pepperx.mode</c> resource attribute reaches an OTLP export, Memory-mode commands start no span of their own,
+    /// and eviction, active expiry, and snapshot passes produce spans.
+    /// </summary>
+    public static class TelemetrySuite
+    {
+        private const string Suite = "Telemetry";
+        private static readonly TimeSpan _Wait = TimeSpan.FromSeconds(30);
+
+        /// <summary>
+        /// Build the suite.
+        /// </summary>
+        /// <returns>Suite descriptor.</returns>
+        public static TestSuiteDescriptor Build()
+        {
+            string? durable = PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable";
+            List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>
+            {
+                Case("T-TEL-01", "pepperx.memory.used_bytes (By) covers every registered store", null, async ct =>
+                {
+                    await WithStoreAsync(64L * 1024 * 1024, "noeviction", async (store, engine, ctx, capture) =>
+                    {
+                        await RunAsync(engine, ctx, ct, "SET", "k", new string('x', 10000));
+                        double used = capture.Observe("pepperx.memory.used_bytes") ?? -1;
+                        Check.True(used >= store.Accountant.UsedBytes && store.Accountant.UsedBytes > 10000, "used includes this store");
+                        Check.Equal("By", capture.Instrument("pepperx.memory.used_bytes")!.Unit, "unit");
+                    });
+                }),
+                Case("T-TEL-02", "pepperx.memory.limit_bytes (By) sums the limits", null, async ct =>
+                {
+                    await WithStoreAsync(64L * 1024 * 1024, "noeviction", (store, engine, ctx, capture) =>
+                    {
+                        Check.True((capture.Observe("pepperx.memory.limit_bytes") ?? 0) >= 64L * 1024 * 1024, "limit included");
+                        Check.Equal("By", capture.Instrument("pepperx.memory.limit_bytes")!.Unit, "unit");
+                        return Task.CompletedTask;
+                    });
+                }),
+                Case("T-TEL-03", "pepperx.memory.rss_bytes (By) reports the working set while a store is registered", null, async ct =>
+                {
+                    await WithStoreAsync(64L * 1024 * 1024, "noeviction", (store, engine, ctx, capture) =>
+                    {
+                        Check.True((capture.Observe("pepperx.memory.rss_bytes") ?? 0) > 0, "rss");
+                        Check.Equal("By", capture.Instrument("pepperx.memory.rss_bytes")!.Unit, "unit");
+                        return Task.CompletedTask;
+                    });
+                }),
+                Case("T-TEL-04", "pepperx.memory.keys ({key}) by pepperx.container and pepperx.value_type", null, async ct =>
+                {
+                    await WithStoreAsync(64L * 1024 * 1024, "noeviction", async (store, engine, ctx, capture) =>
+                    {
+                        await RunAsync(engine, ctx, ct, "HSET", "h1", "f", "v");
+                        await RunAsync(engine, ctx, ct, "HSET", "h2", "f", "v");
+                        await RunAsync(engine, ctx, ct, "ZADD", "z", "1", "m");
+                        string container = ctx.Container.Name;
+                        Check.Equal(2.0, capture.Observe("pepperx.memory.keys", "pepperx.container", container, "pepperx.value_type", "hash"), "hashes");
+                        Check.Equal(1.0, capture.Observe("pepperx.memory.keys", "pepperx.container", container, "pepperx.value_type", "sortedset"), "sorted sets");
+                        await RunAsync(engine, ctx, ct, "DEL", "h1");
+                        Check.Equal(1.0, capture.Observe("pepperx.memory.keys", "pepperx.container", container, "pepperx.value_type", "hash"), "a delete is counted");
+                        Check.Equal("{key}", capture.Instrument("pepperx.memory.keys")!.Unit, "unit");
+                    });
+                }),
+                Case("T-TEL-05", "pepperx.memory.evictions ({key}) by pepperx.eviction_policy", null, async ct =>
+                {
+                    await WithStoreAsync(MemoryTestHelper.SixteenMiB, "allkeys-random", async (store, engine, ctx, capture) =>
+                    {
+                        string mb = new string('e', 1024 * 1024);
+                        for (int i = 0; i < 24; i++) await RunAsync(engine, ctx, ct, "SET", "k" + i, mb);
+                        Check.True(capture.Sum("pepperx.memory.evictions", "pepperx.eviction_policy", "allkeys-random") >= 1, "evictions counted by policy");
+                    });
+                }),
+                Case("T-TEL-06", "pepperx.memory.evicted_bytes (By) by pepperx.eviction_policy", null, async ct =>
+                {
+                    await WithStoreAsync(MemoryTestHelper.SixteenMiB, "allkeys-lru", async (store, engine, ctx, capture) =>
+                    {
+                        string mb = new string('e', 1024 * 1024);
+                        for (int i = 0; i < 24; i++) await RunAsync(engine, ctx, ct, "SET", "k" + i, mb);
+                        Check.True(capture.Sum("pepperx.memory.evicted_bytes", "pepperx.eviction_policy", "allkeys-lru") >= 1024 * 1024, "bytes counted");
+                        Check.Equal("By", capture.Instrument("pepperx.memory.evicted_bytes")!.Unit, "unit");
+                    });
+                }),
+                Case("T-TEL-07", "pepperx.memory.oom_rejections ({write}) counts refused writes", null, async ct =>
+                {
+                    await WithStoreAsync(MemoryTestHelper.SixteenMiB, "noeviction", async (store, engine, ctx, capture) =>
+                    {
+                        string mb = new string('o', 1024 * 1024);
+                        bool refused = false;
+                        for (int i = 0; i < 24 && !refused; i++)
+                        {
+                            refused = await FailsAsync(engine, ctx, ct, "SET", "k" + i, mb);
+                        }
+                        Check.True(refused, "a write was refused");
+                        Check.True(capture.Sum("pepperx.memory.oom_rejections") >= 1, "counted");
+                        Check.Equal("{write}", capture.Instrument("pepperx.memory.oom_rejections")!.Unit, "unit");
+                    });
+                }),
+                Case("T-TEL-08", "pepperx.memory.keyspace.hits ({lookup}) counts found keys", null, async ct =>
+                {
+                    await WithStoreAsync(64L * 1024 * 1024, "noeviction", async (store, engine, ctx, capture) =>
+                    {
+                        await RunAsync(engine, ctx, ct, "SET", "k", "v");
+                        double before = capture.Observe("pepperx.memory.keyspace.hits") ?? 0;
+                        for (int i = 0; i < 3; i++) await RunAsync(engine, ctx, ct, "GET", "k");
+                        Check.True((capture.Observe("pepperx.memory.keyspace.hits") ?? 0) - before >= 3, "three hits");
+                    });
+                }),
+                Case("T-TEL-09", "pepperx.memory.keyspace.misses ({lookup}) counts missing keys", null, async ct =>
+                {
+                    await WithStoreAsync(64L * 1024 * 1024, "noeviction", async (store, engine, ctx, capture) =>
+                    {
+                        double before = capture.Observe("pepperx.memory.keyspace.misses") ?? 0;
+                        for (int i = 0; i < 2; i++) await RunAsync(engine, ctx, ct, "GET", "absent" + i);
+                        Check.True((capture.Observe("pepperx.memory.keyspace.misses") ?? 0) - before >= 2, "two misses");
+                        Check.Equal("{lookup}", capture.Instrument("pepperx.memory.keyspace.misses")!.Unit, "unit");
+                    });
+                }),
+                Case("T-TEL-10", "pepperx.memory.expired_keys ({key}) and expired_fields ({field})", null, async ct =>
+                {
+                    await WithStoreAsync(64L * 1024 * 1024, "noeviction", async (store, engine, ctx, capture) =>
+                    {
+                        double before = capture.Observe("pepperx.memory.expired_keys") ?? 0;
+                        await RunAsync(engine, ctx, ct, "SET", "e", "v", "PX", "20");
+                        await TestWait.UntilUtcAsync(DateTime.UtcNow.AddMilliseconds(60), ct);
+                        await RunAsync(engine, ctx, ct, "GET", "e");
+                        Check.True((capture.Observe("pepperx.memory.expired_keys") ?? 0) - before >= 1, "lazy expiry counted");
+                        Check.True(capture.Observe("pepperx.memory.expired_fields").HasValue, "expired_fields published");
+                        Check.Equal("{field}", capture.Instrument("pepperx.memory.expired_fields")!.Unit, "unit");
+                    });
+                }),
+                Case("T-TEL-11", "pepperx.datatype.operations by family, command, and status", null, async ct =>
+                {
+                    await WithStoreAsync(64L * 1024 * 1024, "noeviction", async (store, engine, ctx, capture) =>
+                    {
+                        await RunAsync(engine, ctx, ct, "HSET", "h", "f", "v");
+                        Check.True(await FailsAsync(engine, ctx, ct, "LPUSH", "h", "x"), "WRONGTYPE");
+                        string hash = DataTypeTelemetry.FamilyName(DataTypeFamilyEnum.Hash);
+                        Check.True(capture.Sum("pepperx.datatype.operations", "pepperx.datatype.family", hash, "pepperx.command", "hset", "pepperx.status", "ok") >= 1, "ok hset");
+                        Check.True(capture.Sum("pepperx.datatype.operations", "pepperx.command", "lpush", "pepperx.status", "error") >= 1, "error lpush");
+                        Check.Equal("{operation}", capture.Instrument("pepperx.datatype.operations")!.Unit, "unit");
+                    });
+                }),
+                Case("T-TEL-12", "pepperx.datatype.operation.duration (s) is a histogram with the same attributes", null, async ct =>
+                {
+                    await WithStoreAsync(64L * 1024 * 1024, "noeviction", async (store, engine, ctx, capture) =>
+                    {
+                        await RunAsync(engine, ctx, ct, "ZADD", "z", "1", "m");
+                        TelemetryMeasurement m = capture.Of("pepperx.datatype.operation.duration").Last(x => x.Matches(new string[] { "pepperx.command", "zadd" }));
+                        Check.True(m.Value >= 0, "a duration");
+                        Check.Equal(DataTypeTelemetry.FamilyName(DataTypeFamilyEnum.SortedSet), m.Tags["pepperx.datatype.family"], "family");
+                        Check.Equal("s", m.Unit, "unit");
+                        Check.True(capture.Instrument("pepperx.datatype.operation.duration") is System.Diagnostics.Metrics.Histogram<double>, "histogram");
+                    });
+                }),
+                Case("T-TEL-13", "pepperx.keyspace.keys ({key}) by value type, in each mode", durable, async ct =>
+                {
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        foreach (TestTargetEnum target in TestTarget.All)
+                        {
+                            RestTestServer server = await SharedServer.GetAsync(target, ct);
+                            string c = DbTest.NewContainerName();
+                            await server.Client.PutAsync("/v1.0/containers", new StringContent("{\"Name\":\"" + c + "\"}", Encoding.UTF8, "application/json"), ct);
+                            try
+                            {
+                                await server.Client.PostAsync("/v1.0/containers/" + c + "/command", new StringContent("{\"Key\":\"t\",\"Command\":\"XADD\",\"Arguments\":[\"*\",\"f\",\"v\"]}", Encoding.UTF8, "application/json"), ct);
+                                // Durable counts are refreshed by the stats endpoint and the monitor; ask for them now.
+                                await server.Client.GetAsync("/v1.0/admin/stats", ct);
+                                Check.True((capture.Observe("pepperx.keyspace.keys", "pepperx.value_type", "stream") ?? 0) >= 1, target + ": a stream counted");
+                            }
+                            finally
+                            {
+                                await server.Client.DeleteAsync("/v1.0/containers/" + c + "?force=true", ct);
+                            }
+                        }
+                        Check.Equal("{key}", capture.Instrument("pepperx.keyspace.keys")!.Unit, "unit");
+                    }
+                }),
+                Case("T-TEL-14", "pepperx.resp.transactions by outcome, with a Durable datatype.exec span", durable, async ct =>
+                {
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        foreach (TestTargetEnum target in TestTarget.All)
+                        {
+                            RestTestServer server = await SharedServer.GetAsync(target, ct);
+                            string c = DbTest.NewContainerName();
+                            await server.Client.PutAsync("/v1.0/containers", new StringContent("{\"Name\":\"" + c + "\"}", Encoding.UTF8, "application/json"), ct);
+                            try
+                            {
+                                await PostAsync(server, "/v1.0/containers/" + c + "/command", "{\"Key\":\"h\",\"Command\":\"HSET\",\"Arguments\":[\"f\",\"v\"]}", ct);
+                                double executed = capture.Sum("pepperx.resp.transactions", "pepperx.outcome", "executed");
+                                double aborted = capture.Sum("pepperx.resp.transactions", "pepperx.outcome", "watch_aborted");
+                                await PostAsync(server, "/v1.0/containers/" + c + "/transaction", "{\"Commands\":[{\"Key\":\"n\",\"Command\":\"INCR\"}]}", ct);
+                                await PostAsync(server, "/v1.0/containers/" + c + "/transaction", "{\"Watch\":[{\"Key\":\"n\",\"Version\":0}],\"Commands\":[{\"Key\":\"n\",\"Command\":\"INCR\"}]}", ct);
+                                Check.True(capture.Sum("pepperx.resp.transactions", "pepperx.outcome", "executed") > executed, target + ": executed");
+                                Check.True(capture.Sum("pepperx.resp.transactions", "pepperx.outcome", "watch_aborted") > aborted, target + ": watch aborted");
+                            }
+                            finally
+                            {
+                                await server.Client.DeleteAsync("/v1.0/containers/" + c + "?force=true", ct);
+                            }
+                        }
+                        Check.True(capture.Spans.Any(s => s.OperationName == "datatype.exec"), "a Durable datatype.exec span");
+                        Check.True(capture.Spans.Any(s => s.OperationName == "datatype.transaction"), "a Durable datatype.transaction span");
+                        Check.Equal("{transaction}", capture.Instrument("pepperx.resp.transactions")!.Unit, "unit");
+                    }
+                }),
+                Case("T-TEL-15", "pepperx.resp.pubsub.messages and .subscribers by pepperx.pubsub.kind (recording helpers for M12)", null, ct =>
+                {
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        DataTypeTelemetry.RecordPubSubMessage("channel");
+                        DataTypeTelemetry.PubSubSubscribersChanged("pattern", 1);
+                        DataTypeTelemetry.PubSubSubscribersChanged("pattern", -1);
+                        Check.Equal(1.0, capture.Sum("pepperx.resp.pubsub.messages", "pepperx.pubsub.kind", "channel"), "message");
+                        Check.Equal(0.0, capture.Sum("pepperx.resp.pubsub.subscribers", "pepperx.pubsub.kind", "pattern"), "subscribe and unsubscribe");
+                        Check.Equal("{message}", capture.Instrument("pepperx.resp.pubsub.messages")!.Unit, "unit");
+                        Check.Equal("{subscriber}", capture.Instrument("pepperx.resp.pubsub.subscribers")!.Unit, "unit");
+                    }
+                    return Task.CompletedTask;
+                }),
+                Case("T-TEL-16", "pepperx.resp.blocked_clients ({client}) (recording helper for M12)", null, ct =>
+                {
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        DataTypeTelemetry.BlockedClientsChanged(2);
+                        DataTypeTelemetry.BlockedClientsChanged(-2);
+                        Check.Equal(0.0, capture.Sum("pepperx.resp.blocked_clients"), "balanced");
+                        Check.Equal(2, capture.Of("pepperx.resp.blocked_clients").Count, "two changes");
+                        Check.Equal("{client}", capture.Instrument("pepperx.resp.blocked_clients")!.Unit, "unit");
+                    }
+                    return Task.CompletedTask;
+                }),
+                Case("T-TEL-17", "pepperx.snapshot.writes ({snapshot}) by outcome on a Durable node", durable, async ct =>
+                {
+                    RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, ct);
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        double before = capture.Observe("pepperx.snapshot.writes", "pepperx.outcome", "written") ?? 0;
+                        string c = DbTest.NewContainerName();
+                        await server.Client.PutAsync("/v1.0/containers", new StringContent("{\"Name\":\"" + c + "\"}", Encoding.UTF8, "application/json"), ct);
+                        try
+                        {
+                            await PostAsync(server, "/v1.0/containers/" + c + "/command", "{\"Key\":\"h\",\"Command\":\"HSET\",\"Arguments\":[\"f\",\"v\"]}", ct);
+                            bool written = await TestWait.UntilAsync(() => (capture.Observe("pepperx.snapshot.writes", "pepperx.outcome", "written") ?? 0) > before, ct, _Wait);
+                            Check.True(written, "a snapshot written");
+                            foreach (string outcome in new string[] { "skipped", "superseded", "failed" }) Check.True(capture.Observe("pepperx.snapshot.writes", "pepperx.outcome", outcome).HasValue, outcome + " published");
+                            Check.Equal("{snapshot}", capture.Instrument("pepperx.snapshot.writes")!.Unit, "unit");
+                        }
+                        finally
+                        {
+                            await server.Client.DeleteAsync("/v1.0/containers/" + c + "?force=true", ct);
+                        }
+                    }
+                }),
+                Case("T-TEL-18", "pepperx.snapshot.lag_seconds (s) and .dirty ({value}) on a Durable node", durable, async ct =>
+                {
+                    await SharedServer.GetAsync(TestTargetEnum.Durable, ct);
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        Check.True((capture.Observe("pepperx.snapshot.lag_seconds") ?? -1) >= 0, "lag published");
+                        Check.True((capture.Observe("pepperx.snapshot.dirty") ?? -1) >= 0, "dirty published");
+                        Check.Equal("s", capture.Instrument("pepperx.snapshot.lag_seconds")!.Unit, "unit");
+                        Check.Equal("{value}", capture.Instrument("pepperx.snapshot.dirty")!.Unit, "unit");
+                    }
+                }),
+                Case("T-TEL-19", "pepperx.server.mode ({node}) is 1 per running server, tagged pepperx.mode", durable, async ct =>
+                {
+                    await SharedServer.GetAsync(TestTargetEnum.Durable, ct);
+                    await SharedServer.GetAsync(TestTargetEnum.Memory, ct);
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        Check.True((capture.Observe("pepperx.server.mode", "pepperx.mode", "Durable") ?? 0) >= 1, "Durable");
+                        Check.True((capture.Observe("pepperx.server.mode", "pepperx.mode", "Memory") ?? 0) >= 1, "Memory");
+                        Check.Equal("{node}", capture.Instrument("pepperx.server.mode")!.Unit, "unit");
+                    }
+                }),
+                Case("T-TEL-20", "Backup instruments: pepperx.backup.operations, duration, bytes, and count", durable, async ct =>
+                {
+                    RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, ct);
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        string c = DbTest.NewContainerName();
+                        await server.Client.PutAsync("/v1.0/containers", new StringContent("{\"Name\":\"" + c + "\"}", Encoding.UTF8, "application/json"), ct);
+                        string? backupId = null;
+                        try
+                        {
+                            await server.Client.PutAsync("/v1.0/containers/" + c + "/object?key=a", new StringContent("payload"), ct);
+                            JsonElement backup = await PostAsync(server, "/v1.0/backups", "{\"Container\":\"" + c + "\"}", ct);
+                            backupId = backup.GetProperty("Id").GetString();
+                            Check.True(capture.Sum("pepperx.backup.operations", "pepperx.operation", "create") >= 1, "operation counted");
+                            Check.True(capture.Of("pepperx.backup.duration").Any(m => m.Matches(new string[] { "pepperx.operation", "create" })), "duration recorded");
+                            Check.True(capture.Observe("pepperx.backup.count").HasValue, "count published");
+                            Check.Equal("s", capture.Instrument("pepperx.backup.duration")!.Unit, "unit");
+                        }
+                        finally
+                        {
+                            if (backupId != null) await server.Client.DeleteAsync("/v1.0/backups/" + backupId, ct);
+                            await server.Client.DeleteAsync("/v1.0/containers/" + c + "?force=true", ct);
+                        }
+                    }
+                }),
+                Case("T-TEL-21", "pepperx.mode reaches an OTLP export for a Durable node", null, async ct =>
+                {
+                    using (OtlpHttpLogReceiver receiver = new OtlpHttpLogReceiver())
+                    using (LoggingModule logging = new LoggingModule())
+                    {
+                        logging.Settings.EnableConsole = false;
+                        TelemetrySettings settings = new TelemetrySettings
+                        {
+                            Enabled = true,
+                            OtlpEndpoint = receiver.Endpoint,
+                            OtlpProtocol = "http",
+                            Metrics = false,
+                            Traces = false,
+                            Logs = true,
+                            IncludeRuntimeMetrics = false,
+                            IncludeProcessMetrics = false
+                        };
+                        TelemetryModule telemetry = TelemetryModule.Start(settings, "tel21", logging, ServerModeEnum.Durable);
+                        try
+                        {
+                            logging.Info("tel21 resource probe");
+                        }
+                        finally
+                        {
+                            telemetry.Dispose();
+                        }
+                        Check.True(await receiver.WaitForAsync(r => r.Body.Contains("tel21 resource probe", StringComparison.Ordinal), _Wait, ct), "exported");
+                        ReceivedLogRecord record = receiver.Records.First(r => r.Body.Contains("tel21 resource probe", StringComparison.Ordinal));
+                        string? mode;
+                        record.Resource.TryGetValue("pepperx.mode", out mode);
+                        Check.Equal("Durable", mode, "pepperx.mode");
+                    }
+                }),
+                Case("T-TEL-22", "Memory-mode commands start no span of their own", null, async ct =>
+                {
+                    await WithStoreAsync(64L * 1024 * 1024, "noeviction", async (store, engine, ctx, capture) =>
+                    {
+                        for (int i = 0; i < 50; i++) await RunAsync(engine, ctx, ct, "HSET", "h", "f" + i, "v");
+                        await RunAsync(engine, ctx, ct, "HGETALL", "h");
+                        List<string> names = capture.Spans.Select(s => s.OperationName).Distinct().ToList();
+                        Check.False(names.Any(n => n.StartsWith("datatype.", StringComparison.Ordinal) || n.Contains("command", StringComparison.OrdinalIgnoreCase)), "no command spans: " + String.Join(", ", names));
+                        Check.True(capture.Sum("pepperx.datatype.operations", "pepperx.command", "hset") >= 50, "metrics still recorded");
+                    });
+                }),
+                Case("T-TEL-23", "An eviction pass produces a memory.eviction span", null, async ct =>
+                {
+                    await WithStoreAsync(MemoryTestHelper.SixteenMiB, "allkeys-lru", async (store, engine, ctx, capture) =>
+                    {
+                        string mb = new string('s', 1024 * 1024);
+                        for (int i = 0; i < 24; i++) await RunAsync(engine, ctx, ct, "SET", "k" + i, mb);
+                        Activity? span = await capture.WaitForSpanAsync("memory.eviction", _Wait, ct);
+                        Check.True(span != null, "span");
+                        Check.Equal("allkeys-lru", span!.GetTagItem("pepperx.eviction_policy") as string, "policy tag");
+                        Check.True(span.GetTagItem("pepperx.evicted") != null, "evicted tag");
+                    });
+                }),
+                Case("T-TEL-24", "An active expiry pass that expires keys produces a memory.active_expiry span", null, async ct =>
+                {
+                    await WithStoreAsync(64L * 1024 * 1024, "noeviction", async (store, engine, ctx, capture) =>
+                    {
+                        for (int i = 0; i < 20; i++) await RunAsync(engine, ctx, ct, "SET", "e" + i, "v", "PX", "10");
+                        await TestWait.UntilUtcAsync(DateTime.UtcNow.AddMilliseconds(50), ct);
+                        using (MemoryActiveExpiry expiry = new MemoryActiveExpiry(store))
+                        {
+                            MemoryActiveExpiryResult result = expiry.RunPass();
+                            Check.True(result.Expired > 0, "the pass expired keys");
+                        }
+                        Activity? span = await capture.WaitForSpanAsync("memory.active_expiry", _Wait, ct);
+                        Check.True(span != null, "span");
+                        Check.True(Convert.ToInt64(span!.GetTagItem("pepperx.expired_keys")) > 0, "expired tag");
+                        Check.True(span.Duration >= TimeSpan.Zero, "retroactive span has a duration");
+                    });
+                }),
+                Case("T-TEL-25", "A Durable snapshot pass produces a snapshot.pass span", durable, async ct =>
+                {
+                    RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, ct);
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        string c = DbTest.NewContainerName();
+                        await server.Client.PutAsync("/v1.0/containers", new StringContent("{\"Name\":\"" + c + "\"}", Encoding.UTF8, "application/json"), ct);
+                        try
+                        {
+                            await PostAsync(server, "/v1.0/containers/" + c + "/command", "{\"Key\":\"l\",\"Command\":\"RPUSH\",\"Arguments\":[\"a\",\"b\"]}", ct);
+                            Activity? span = await capture.WaitForSpanAsync("snapshot.pass", _Wait, ct);
+                            Check.True(span != null, "span");
+                            Check.True(Convert.ToInt64(span!.GetTagItem("pepperx.snapshots_written")) >= 1, "written tag");
+                        }
+                        finally
+                        {
+                            await server.Client.DeleteAsync("/v1.0/containers/" + c + "?force=true", ct);
+                        }
+                    }
+                })
+            };
+
+            return new TestSuiteDescriptor(Suite, "Telemetry instruments, resource, and spans (M15)", cases);
+        }
+
+        #region Helpers
+
+        private static TestCaseDescriptor Case(string id, string name, string? skip, Func<CancellationToken, Task> body)
+        {
+            return new TestCaseDescriptor(Suite, id, id + " " + name, body, skipReason: skip);
+        }
+
+        private static async Task WithStoreAsync(long limit, string policy, Func<MemoryStore, MemoryDataTypeEngine, DataTypeContext, TelemetryCapture, Task> body)
+        {
+            using (TelemetryCapture capture = new TelemetryCapture())
+            using (MemoryStore store = MemoryTestHelper.NewStore(limit, policy))
+            using (MemoryDataTypeEngine engine = new MemoryDataTypeEngine(store))
+            {
+                MemoryTelemetry.Register(store);
+                try
+                {
+                    string name = "tel" + Guid.NewGuid().ToString("N").Substring(0, 10);
+                    DataTypeContext context = new DataTypeContext(new DataTypeContainer(name, name, 0));
+                    await body(store, engine, context, capture);
+                }
+                finally
+                {
+                    MemoryTelemetry.Unregister(store);
+                }
+            }
+        }
+
+        private static async Task RunAsync(IDataTypeEngine engine, DataTypeContext context, CancellationToken ct, params string[] args)
+        {
+            CommandReply reply = await DataTypeCommandParser.Parse(args).ExecuteAsync(engine, context, ct);
+            Check.False(reply.IsError, args[0] + " succeeded");
+        }
+
+        private static async Task<bool> FailsAsync(IDataTypeEngine engine, DataTypeContext context, CancellationToken ct, params string[] args)
+        {
+            try
+            {
+                CommandReply reply = await DataTypeCommandParser.Parse(args).ExecuteAsync(engine, context, ct);
+                return reply.IsError;
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                return true;
+            }
+        }
+
+        private static async Task<JsonElement> PostAsync(RestTestServer server, string path, string json, CancellationToken ct)
+        {
+            HttpResponseMessage response = await server.Client.PostAsync(path, new StringContent(json, Encoding.UTF8, "application/json"), ct);
+            string text = await response.Content.ReadAsStringAsync(ct);
+            Check.True((int)response.StatusCode < 300, path + ": " + (int)response.StatusCode + " " + text);
+            using (JsonDocument doc = JsonDocument.Parse(text))
+            {
+                return doc.RootElement.Clone();
+            }
+        }
+
+        #endregion
+    }
+}

@@ -579,7 +579,16 @@ namespace PepperX.Server.Api.Websockets
         {
             if (body == null) return null;
             string json = _Serializer.SerializeJson(body, false) ?? "null";
-            return _Serializer.DeserializeJson<T>(json);
+            try
+            {
+                return _Serializer.DeserializeJson<T>(json);
+            }
+            catch (System.Text.Json.JsonException ex)
+            {
+                // A body of the wrong shape (an unknown enum name such as a ValueTypes entry, a string where a number
+                // belongs) is the caller's error: 400, not 500.
+                throw new ArgumentException("Body is not a valid " + typeof(T).Name + ": " + ex.Message, ex);
+            }
         }
 
         private EnumerationQuery BindQuery(object? body)
