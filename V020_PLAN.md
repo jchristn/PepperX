@@ -1319,13 +1319,13 @@ screenshots reviewed.
 The SDKs remain REST plus WebSockets. They now cover data types through the envelope and the
 command interface, so an application can use hashes or streams without a Redis client.
 
-- [ ] **M17-01** Models: `ValueType`, `ServerMode`, `ValueEnvelope` with typed subclasses
+- [x] **M17-01** Models: `ValueType`, `ServerMode`, `ValueEnvelope` with typed subclasses
   (`HashValue`, `ListValue`, `SetValue`, `SortedSetValue`, `StreamValue` with `StreamEntry` and
   `StreamGroup`, `JsonValue`, `BloomFilterValue`, `CuckooFilterValue`, `CountMinSketchValue`,
   `TopKValue`, `TDigestValue`, `TimeSeriesValue`, `VectorSetValue`), `SearchIndexInfo`, `CommandRequest`, `CommandReply` (typed, with helpers `AsInteger`, `AsString`,
   `AsArray`, `AsMap`), `TransactionRequest`/`TransactionResult`, `MemoryStatistics`,
   `TopKeysResponse`, new settings, `Modified` events, `Version` on metadata.
-- [ ] **M17-02** Methods: typed read (`ReadValueAsync<T>`) and write (`WriteValueAsync`), member
+- [x] **M17-02** Methods: typed read (`ReadValueAsync<T>`) and write (`WriteValueAsync`), member
   paging, `ExecuteCommandAsync`, `ExecuteTransactionAsync`, and convenience wrappers for the common
   operations of each type (`HashSetAsync`, `HashGetAllAsync`, `ListPushAsync`, `SortedSetAddAsync`,
   `SortedSetRangeAsync`, `StreamAddAsync`, `StreamRangeAsync`, `JsonGetAsync`, `JsonSetAsync`,
