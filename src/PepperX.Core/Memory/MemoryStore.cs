@@ -43,6 +43,13 @@ namespace PepperX.Core.Memory
         public event EventHandler<MemoryFieldsExpiredEventArgs>? HashFieldsExpired;
 
         /// <summary>
+        /// Raised when set members are removed by member expiry (D36), lazily or actively, after the change is
+        /// complete; the event's fields are the removed members. The key's stripe may still be held, so handlers
+        /// must not wait on key stripes.
+        /// </summary>
+        public event EventHandler<MemoryFieldsExpiredEventArgs>? SetMembersExpired;
+
+        /// <summary>
         /// The clock used for expiry, the LRU clock, and the LFU decay.
         /// </summary>
         public IMemoryClock Clock
@@ -892,6 +899,55 @@ namespace PepperX.Core.Memory
                 try
                 {
                     handler(this, new MemoryFieldsExpiredEventArgs(entry.ContainerId, entry.Key, entry.ExtentId, fields, keyRemoved));
+                }
+                catch (Exception)
+                {
+                    // A failing subscriber must not break the store; the removal is complete.
+                }
+            }
+
+            return removed;
+        }
+
+        /// <summary>
+        /// Remove a set entry's expired members (D36), settle the bytes, and remove the key when no member remains.
+        /// Raises <see cref="SetMembersExpired"/> when anything was removed. Used by lazy member expiry (the engine,
+        /// before reading or writing a set) and by active expiry. Caller holds the key's stripe.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry (any type; only sets have member expiries).</param>
+        /// <param name="limit">Most members to remove.</param>
+        /// <param name="keyRemoved">Whether the key was removed because its last member expired.</param>
+        /// <returns>Members removed.</returns>
+        public int ExpireSetMembers(MemoryContainer container, MemoryEntry entry, int limit, out bool keyRemoved)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            keyRemoved = false;
+            MemorySetValue? set = entry.Value as MemorySetValue;
+            if (entry.Removed || set == null || set.MemberExpiryCount == 0) return 0;
+
+            List<ByteKey> members = new List<ByteKey>();
+            int removed = set.RemoveExpiredMembers(_Clock.UnixTimeMilliseconds, limit, members);
+            if (removed == 0) return 0;
+
+            ApplyEntryDelta(entry, 0);
+            _Statistics.RecordExpiredFields(removed);
+            if (set.MemberCount == 0)
+            {
+                keyRemoved = RemoveEntry(container, entry, MemoryRemovalReasonEnum.Deleted, true, true);
+            }
+            else
+            {
+                _ExpiryIndex.TrackFields(entry);
+            }
+
+            EventHandler<MemoryFieldsExpiredEventArgs>? handler = SetMembersExpired;
+            if (handler != null)
+            {
+                try
+                {
+                    handler(this, new MemoryFieldsExpiredEventArgs(entry.ContainerId, entry.Key, entry.ExtentId, members, keyRemoved));
                 }
                 catch (Exception)
                 {

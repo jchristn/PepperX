@@ -7,6 +7,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using Npgsql;
     using NpgsqlTypes;
     using PepperX.Core.Database.Postgresql.Queries;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Models;
 
     /// <summary>
     /// Row access to <c>set_members</c>. Every method runs on the caller's connection and transaction. This
@@ -292,9 +295,228 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             return last >= UInt32.MaxValue ? 0UL : (ulong)(last + 1);
         }
 
+
+        /// <summary>
+        /// Remove a set's members whose expiry is at or before a time (D36).
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="nowUtc">The caller's clock.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Members and member bytes removed.</returns>
+        public async Task<MemberCountResult> PurgeExpiredAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, DateTime nowUtc, CancellationToken token = default)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SetQueries.PurgeExpired, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(Converters.TimestampParam("now", nowUtc));
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    await reader.ReadAsync(token).ConfigureAwait(false);
+                    return new MemberCountResult(reader.GetInt64(0), reader.GetInt64(1));
+                }
+            }
+        }
+
+        /// <summary>
+        /// The given members that are present, each with its expiry (null when it has none).
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="members">Members.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Expiry by present member.</returns>
+        public async Task<Dictionary<byte[], DateTime?>> ReadExpiriesAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, IReadOnlyCollection<byte[]> members, CancellationToken token = default)
+        {
+            Dictionary<byte[], DateTime?> rows = new Dictionary<byte[], DateTime?>(ByteOrder.Instance);
+            if (members == null || members.Count == 0) return rows;
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SetQueries.RowsOf, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(MembersParam(members));
+                await ReadExpiryRowsAsync(cmd, rows, token).ConfigureAwait(false);
+            }
+            return rows;
+        }
+
+        /// <summary>
+        /// Every member with its expiry (null when it has none).
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Expiry by member.</returns>
+        public async Task<Dictionary<byte[], DateTime?>> ReadAllWithExpiryAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, CancellationToken token = default)
+        {
+            Dictionary<byte[], DateTime?> rows = new Dictionary<byte[], DateTime?>(ByteOrder.Instance);
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SetQueries.ReadAllWithExpiry, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                await ReadExpiryRowsAsync(cmd, rows, token).ConfigureAwait(false);
+            }
+            return rows;
+        }
+
+        /// <summary>
+        /// Set or clear the expiry of members.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="members">Members.</param>
+        /// <param name="expiresUtc">Expiry, or null to clear it.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Rows updated.</returns>
+        public async Task<int> SetExpiryManyAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, IReadOnlyCollection<byte[]> members, DateTime? expiresUtc, CancellationToken token = default)
+        {
+            if (members == null || members.Count == 0) return 0;
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SetQueries.SetExpiryMany, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(MembersParam(members));
+                cmd.Parameters.Add(Converters.TimestampParam("exp", expiresUtc));
+                return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Add absent members with one expiry (existing members are left alone).
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="members">Members.</param>
+        /// <param name="expiresUtc">Expiry, or null for none.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Members and member bytes added.</returns>
+        public async Task<MemberCountResult> AddManyWithExpiryAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, IReadOnlyCollection<byte[]> members, DateTime? expiresUtc, CancellationToken token = default)
+        {
+            if (members == null || members.Count == 0) return new MemberCountResult(0, 0);
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SetQueries.AddManyWithExpiry, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(MembersParam(members));
+                cmd.Parameters.Add(Converters.TimestampParam("exp", expiresUtc));
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    await reader.ReadAsync(token).ConfigureAwait(false);
+                    return new MemberCountResult(reader.GetInt64(0), reader.GetInt64(1));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Add distinct members, each with its own expiry (existing members are left alone).
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="members">Distinct members with their expiry (null for none).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Members and member bytes added.</returns>
+        public async Task<MemberCountResult> AddManyEachExpiryAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, IReadOnlyDictionary<byte[], DateTime?> members, CancellationToken token = default)
+        {
+            if (members == null || members.Count == 0) return new MemberCountResult(0, 0);
+            byte[][] keys = new byte[members.Count][];
+            DateTime?[] expiries = new DateTime?[members.Count];
+            int i = 0;
+            foreach (KeyValuePair<byte[], DateTime?> pair in members)
+            {
+                keys[i] = pair.Key;
+                expiries[i] = pair.Value.HasValue ? Converters.AsUtc(pair.Value.Value) : (DateTime?)null;
+                i++;
+            }
+
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SetQueries.AddManyEachExpiry, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(new NpgsqlParameter("members", NpgsqlDbType.Array | NpgsqlDbType.Bytea) { Value = keys });
+                cmd.Parameters.Add(new NpgsqlParameter("exps", NpgsqlDbType.Array | NpgsqlDbType.TimestampTz) { Value = expiries });
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    await reader.ReadAsync(token).ConfigureAwait(false);
+                    return new MemberCountResult(reader.GetInt64(0), reader.GetInt64(1));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether a set has a member with an expiry.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when one member has an expiry.</returns>
+        public async Task<bool> HasExpiryAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, CancellationToken token = default)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SetQueries.HasExpiry, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                object? result = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                return result is bool flag && flag;
+            }
+        }
+
+        /// <summary>
+        /// Sweeper candidates: live active sets holding at least one member expired on the database clock (D36).
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="limit">Most candidates.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Candidates (extent id, container id, and key; other members default).</returns>
+        public async Task<List<Extent>> ExpiredMemberCandidatesAsync(NpgsqlConnection connection, int limit, CancellationToken token = default)
+        {
+            List<Extent> results = new List<Extent>();
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SetQueries.ExpiredMemberCandidates, connection))
+            {
+                cmd.Parameters.AddWithValue("limit", limit);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        results.Add(new Extent { Id = reader.GetString(0), ContainerId = reader.GetString(1), Key = reader.GetString(2), ValueType = ValueTypeEnum.Set });
+                    }
+                }
+            }
+            return results;
+        }
+
+        /// <summary>
+        /// Whether an extent is still an active set whose key has not expired on the database clock.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when live.</returns>
+        public async Task<bool> IsLiveSetAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string extentId, CancellationToken token = default)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SetQueries.IsLiveSet, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                object? result = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                return result != null && result != DBNull.Value;
+            }
+        }
         #endregion
 
         #region Private-Methods
+
+        private static async Task ReadExpiryRowsAsync(NpgsqlCommand cmd, Dictionary<byte[], DateTime?> rows, CancellationToken token)
+        {
+            await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+            {
+                while (await reader.ReadAsync(token).ConfigureAwait(false))
+                {
+                    byte[] member = (byte[])reader.GetValue(0);
+                    rows[member] = reader.IsDBNull(1) ? (DateTime?)null : DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc);
+                }
+            }
+        }
 
         private static NpgsqlParameter MembersParam(IReadOnlyCollection<byte[]> members)
         {

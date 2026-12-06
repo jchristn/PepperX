@@ -163,9 +163,25 @@ namespace Test.Shared.Suites
             }
 
             Check.Equal(methods.Count, cases.Count, "one case per operation (" + methods.Count + " operations)");
+            int number = 0;
+            char suffix = 'a';
             for (int i = 0; i < cases.Count && i < methods.Count; i++)
             {
-                string id = "T-ENG-" + (i + 1).ToString("000", System.Globalization.CultureInfo.InvariantCulture);
+                // Operations added after a numbering was published take the previous number plus a letter
+                // (T-ENG-044a, T-ENG-086a, ...), so later ids do not move.
+                string id;
+                bool suffixed = cases[i].Id.Length == "T-ENG-000a".Length && number > 0;
+                if (suffixed)
+                {
+                    id = "T-ENG-" + number.ToString("000", System.Globalization.CultureInfo.InvariantCulture) + suffix;
+                    suffix++;
+                }
+                else
+                {
+                    number++;
+                    suffix = 'a';
+                    id = "T-ENG-" + number.ToString("000", System.Globalization.CultureInfo.InvariantCulture);
+                }
                 Check.Equal(id, cases[i].Id, "case ids are sequential");
                 Check.Equal(methods[i], cases[i].Method, id + " covers the operation in interface order");
                 Check.True(cases[i].Steps.Count > 0 || cases[i].TypedBody != null, id + " has steps or a typed body");

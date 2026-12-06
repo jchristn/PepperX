@@ -238,6 +238,11 @@ namespace PepperX.Core.Database.Postgresql
                     member bytea NOT NULL,
                     PRIMARY KEY (extent_id, member)
                 );",
+                // Set-member expiry (D36): null when the member does not expire. The first index serves the
+                // sweeper's due-member scan, the second the per-set purge on access.
+                @"ALTER TABLE set_members ADD COLUMN IF NOT EXISTS expires_utc timestamptz NULL;",
+                @"CREATE INDEX IF NOT EXISTS ix_set_members_expiry ON set_members (expires_utc) WHERE expires_utc IS NOT NULL;",
+                @"CREATE INDEX IF NOT EXISTS ix_set_members_expiring ON set_members (extent_id) WHERE expires_utc IS NOT NULL;",
 
                 @"CREATE TABLE IF NOT EXISTS zset_members (
                     extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,

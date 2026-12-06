@@ -503,25 +503,53 @@ namespace PepperX.Core.Memory.Engine
             if (container == null) return result;
             using (MemoryMultiLock held = await _Core.LockContainerAsync(container, token).ConfigureAwait(false))
             {
-                foreach (MemoryEntry entry in container.SnapshotEntries())
+                await FlushEntriesAsync(container, "flushdb", token).ConfigureAwait(false);
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// See <see cref="IKeyEngine.KeyFlushAllAsync"/>. Every container the resolver lists (or the context's
+        /// container when it lists none) is emptied under its gate's write side; the gates are taken in
+        /// <see cref="KeyLockOrder.OrderContainers"/> order (D9) and held until every container is empty. Inside a
+        /// transaction the context's container gate is already held and is not taken again.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="request">Request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        internal async Task<OkResult> KeyFlushAllAsync(DataTypeContext context, KeyFlushRequest request, CancellationToken token)
+        {
+            OkResult result = new OkResult();
+            List<string> ids = new List<string>();
+            if (context.ContainerResolver != null)
+            {
+                IReadOnlyList<DataTypeContainer> listed = await context.ContainerResolver.ListDatabasesAsync(token).ConfigureAwait(false);
+                foreach (DataTypeContainer listedContainer in listed) ids.Add(listedContainer.Id);
+            }
+
+            if (ids.Count == 0) ids.Add(context.Container.Id);
+            List<MemoryContainer> containers = new List<MemoryContainer>();
+            using (MemoryMultiLock held = new MemoryMultiLock(_Core.Store, Array.Empty<int>()))
+            {
+                foreach (string id in KeyLockOrder.OrderContainers(ids))
                 {
-                    if (entry.Removed) continue;
-                    if (_Core.InTransaction)
+                    MemoryContainer? container = _Core.Store.GetContainer(id);
+                    if (container == null || container.Removed) continue;
+                    bool alreadyHeld = _Core.InTransaction && String.Equals(id, context.Container.Id, StringComparison.Ordinal);
+                    if (!alreadyHeld)
                     {
-                        if (_Core.Remove(container, entry)) _Core.PublishDeleted(container, entry, "flushdb");
-                        continue;
+                        await container.Gate.EnterWriteAsync(token).ConfigureAwait(false);
+                        held.AddWriteGate(container);
                     }
 
-                    int stripe = _Core.Store.Locks.GetStripe(container.Id, entry.Key);
-                    await _Core.Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
-                    try
-                    {
-                        if (!entry.Removed && _Core.Remove(container, entry)) _Core.PublishDeleted(container, entry, "flushdb");
-                    }
-                    finally
-                    {
-                        _Core.Store.Locks.Release(stripe);
-                    }
+                    containers.Add(container);
+                }
+
+                foreach (MemoryContainer container in containers)
+                {
+                    await FlushEntriesAsync(container, "flushall", token).ConfigureAwait(false);
                 }
             }
 
@@ -762,6 +790,30 @@ namespace PepperX.Core.Memory.Engine
             return pattern.Length == 1 && pattern[0] == (byte)'#';
         }
 
+        private async Task FlushEntriesAsync(MemoryContainer container, string command, CancellationToken token)
+        {
+            foreach (MemoryEntry entry in container.SnapshotEntries())
+            {
+                if (entry.Removed) continue;
+                if (_Core.InTransaction)
+                {
+                    if (_Core.Remove(container, entry)) _Core.PublishDeleted(container, entry, command);
+                    continue;
+                }
+
+                int stripe = _Core.Store.Locks.GetStripe(container.Id, entry.Key);
+                await _Core.Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+                try
+                {
+                    if (!entry.Removed && _Core.Remove(container, entry)) _Core.PublishDeleted(container, entry, command);
+                }
+                finally
+                {
+                    _Core.Store.Locks.Release(stripe);
+                }
+            }
+        }
+
         private static bool Collect(MemoryEntry entry, List<byte[]> elements)
         {
             MemoryListValue? list = entry.Value as MemoryListValue;
@@ -933,6 +985,7 @@ namespace PepperX.Core.Memory.Engine
                             if (!integers && !small) break;
                         }
 
+                        if (set.ExpiryEncoding) return small ? "listpackex" : "hashtable";
                         if (integers) return "intset";
                         return small ? "listpack" : "hashtable";
                     }

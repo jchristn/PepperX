@@ -123,8 +123,10 @@ namespace Test.Shared.Suites
                             await AssertColumnsAsync(conn, "list_items", ct, "extent_id:character varying:NO:", "position:bigint:NO:", "value:bytea:NO:");
                             await AssertPrimaryKeyAsync(conn, "list_items", ct, "extent_id", "position");
                             await AssertCascadeAsync(conn, "list_items", "extents", ct);
-                            await AssertColumnsAsync(conn, "set_members", ct, "extent_id:character varying:NO:", "member:bytea:NO:");
+                            await AssertColumnsAsync(conn, "set_members", ct, "extent_id:character varying:NO:", "member:bytea:NO:", "expires_utc:timestamp with time zone:YES:");
                             await AssertPrimaryKeyAsync(conn, "set_members", ct, "extent_id", "member");
+                            Check.True(await IndexExistsAsync(conn, "ix_set_members_expiry", ct), "member expiry index");
+                            Check.True(await IndexExistsAsync(conn, "ix_set_members_expiring", ct), "per-set expiring member index");
                             await AssertCascadeAsync(conn, "set_members", "extents", ct);
                         }, ct);
                     }),

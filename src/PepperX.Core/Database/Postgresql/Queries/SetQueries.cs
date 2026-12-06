@@ -90,5 +90,64 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// Every member sharing one scan hash <c>@h</c>.
         /// </summary>
         internal const string ScanAtHash = "SELECT member FROM set_members WHERE extent_id = @eid AND " + ScanHash + " = @h ORDER BY member;";
+
+        /// <summary>
+        /// Remove a set's members whose expiry is at or before <c>@now</c> (D36). Returns the count and bytes removed.
+        /// </summary>
+        internal const string PurgeExpired =
+            "WITH gone AS (DELETE FROM set_members WHERE extent_id = @eid AND expires_utc IS NOT NULL AND expires_utc <= @now RETURNING octet_length(member) AS b) " +
+            "SELECT count(*), COALESCE(sum(b), 0)::bigint FROM gone;";
+
+        /// <summary>
+        /// The members of <c>@members</c> (bytea[]) present in a set, with their expiry (null when none).
+        /// </summary>
+        internal const string RowsOf = "SELECT member, expires_utc FROM set_members WHERE extent_id = @eid AND member = ANY(@members::bytea[]);";
+
+        /// <summary>
+        /// Every member with its expiry (null when none), in byte order.
+        /// </summary>
+        internal const string ReadAllWithExpiry = "SELECT member, expires_utc FROM set_members WHERE extent_id = @eid ORDER BY member;";
+
+        /// <summary>
+        /// Set or clear (<c>@exp</c> null) the expiry of the members in <c>@members</c> (bytea[]).
+        /// </summary>
+        internal const string SetExpiryMany = "UPDATE set_members SET expires_utc = @exp WHERE extent_id = @eid AND member = ANY(@members::bytea[]);";
+
+        /// <summary>
+        /// Add members that are absent with one expiry <c>@exp</c> (null for none); existing members are left alone.
+        /// Returns the count and bytes added. Parameter <c>@members</c> bytea[].
+        /// </summary>
+        internal const string AddManyWithExpiry =
+            "WITH ins AS (INSERT INTO set_members (extent_id, member, expires_utc) SELECT DISTINCT @eid, u.m, @exp FROM unnest(@members::bytea[]) AS u(m) " +
+            "ON CONFLICT (extent_id, member) DO NOTHING RETURNING octet_length(member) AS b) SELECT count(*), COALESCE(sum(b), 0)::bigint FROM ins;";
+
+        /// <summary>
+        /// Add distinct members, each with its own expiry (null for none), to a set; existing members are left alone.
+        /// Returns the count and bytes added. Parameters <c>@members</c> bytea[] and <c>@exps</c> timestamptz[] of the
+        /// same length.
+        /// </summary>
+        internal const string AddManyEachExpiry =
+            "WITH ins AS (INSERT INTO set_members (extent_id, member, expires_utc) SELECT @eid, u.m, u.x FROM unnest(@members::bytea[], @exps::timestamptz[]) AS u(m, x) " +
+            "ON CONFLICT (extent_id, member) DO NOTHING RETURNING octet_length(member) AS b) SELECT count(*), COALESCE(sum(b), 0)::bigint FROM ins;";
+
+        /// <summary>
+        /// Whether a set has a member with an expiry (<c>OBJECT ENCODING</c>).
+        /// </summary>
+        internal const string HasExpiry = "SELECT EXISTS (SELECT 1 FROM set_members WHERE extent_id = @eid AND expires_utc IS NOT NULL);";
+
+        /// <summary>
+        /// Sets (active, live, <c>value_type = 3</c>) with at least one member past its expiry, for the expiry sweeper.
+        /// Parameter <c>@limit</c>. Returns id, container id, and key.
+        /// </summary>
+        internal const string ExpiredMemberCandidates =
+            "SELECT DISTINCT e.id, e.container_id, e.object_key FROM set_members m JOIN extents e ON e.id = m.extent_id " +
+            "WHERE m.expires_utc IS NOT NULL AND m.expires_utc <= clock_timestamp() AND e.state = 'Active' AND e.value_type = 3 " +
+            "AND (e.expires_utc IS NULL OR e.expires_utc > clock_timestamp()) LIMIT @limit;";
+
+        /// <summary>
+        /// One row when an extent is an active, live set. Parameter <c>@eid</c>.
+        /// </summary>
+        internal const string IsLiveSet =
+            "SELECT 1 FROM extents WHERE id = @eid AND state = 'Active' AND value_type = 3 AND (expires_utc IS NULL OR expires_utc > clock_timestamp());";
     }
 }

@@ -1,5 +1,6 @@
 namespace Test.Shared.Suites.EngineContract
 {
+    using System.Collections.Generic;
     using System.Globalization;
     using System.Threading;
     using System.Threading.Tasks;
@@ -36,6 +37,14 @@ namespace Test.Shared.Suites.EngineContract
         {
             if (databaseIndex < 0 || databaseIndex >= Databases) return Task.FromResult<DataTypeContainer?>(null);
             return Task.FromResult<DataTypeContainer?>(Container(databaseIndex));
+        }
+
+        /// <inheritdoc/>
+        public Task<IReadOnlyList<DataTypeContainer>> ListDatabasesAsync(CancellationToken token = default)
+        {
+            List<DataTypeContainer> all = new List<DataTypeContainer>(Databases);
+            for (int i = 0; i < Databases; i++) all.Add(Container(i));
+            return Task.FromResult<IReadOnlyList<DataTypeContainer>>(all);
         }
 
         #endregion
