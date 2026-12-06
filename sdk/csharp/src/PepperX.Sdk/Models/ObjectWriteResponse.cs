@@ -33,6 +33,24 @@ namespace PepperX.Sdk.Models
         /// <summary>UTC expiry, or null when the object never expires.</summary>
         public DateTime? ExpiresUtc { get; set; } = null;
 
+        /// <summary>Lowercase hex MD5 of the payload, when the server reports it.</summary>
+        public string? Md5 { get; set; } = null;
+
+        /// <summary>Type of the value written.</summary>
+        public ValueTypeEnum ValueType { get; set; } = ValueTypeEnum.String;
+
+        /// <summary>Version of the value after the write; zero when the key was deleted.</summary>
+        public long Version { get; set; } = 0;
+
+        /// <summary>Member count of a structured value after the write.</summary>
+        public long MemberCount { get; set; } = 0;
+
+        /// <summary>
+        /// True when a structured write carried no members, so the key was deleted (Redis never keeps an empty
+        /// hash, list, set, or sorted set).
+        /// </summary>
+        public bool Deleted { get; set; } = false;
+
         #endregion
 
         #region Constructors-and-Factories

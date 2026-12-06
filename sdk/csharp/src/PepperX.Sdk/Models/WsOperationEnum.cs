@@ -69,6 +69,30 @@ namespace PepperX.Sdk.Models
         Subscribe,
 
         /// <summary>End one or all object event subscriptions on the connection.</summary>
-        Unsubscribe
+        Unsubscribe,
+
+        /// <summary>Run one data-type command.</summary>
+        Command,
+
+        /// <summary>Run commands atomically, with optional watched keys.</summary>
+        Transaction,
+
+        /// <summary>Take a backup.</summary>
+        BackupCreate,
+
+        /// <summary>List backups.</summary>
+        BackupList,
+
+        /// <summary>Read a backup.</summary>
+        BackupRead,
+
+        /// <summary>Delete a backup.</summary>
+        BackupDelete,
+
+        /// <summary>Restore a backup.</summary>
+        BackupRestore,
+
+        /// <summary>Memory statistics on a Memory-mode node. Pending M14-02: specified in V020_PLAN.md, verify at merge.</summary>
+        Memory
     }
 }

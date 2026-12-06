@@ -6,6 +6,7 @@ namespace Test.Shared.Suites
     using System.Diagnostics;
     using System.Globalization;
     using System.Text;
+    using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes;
@@ -794,10 +795,54 @@ EXISTS {p}m
             cases.Add(EnvelopeRoundTrip());
             cases.Add(EnvelopeExtremes());
             cases.Add(EnvelopeRefusals());
-            cases.Add(SetFamilyCaseKit.Skip(SuiteId, "T-ZST-94", "Score edge values through the REST command endpoint", "M13 (REST command endpoint)"));
-            cases.Add(SetFamilyCaseKit.Skip(SuiteId, "T-ZST-95", "Score errors through the REST command endpoint", "M13 (REST command endpoint)"));
+            cases.Add(RestCommandCase("T-ZST-94", "Score edge values through the REST command endpoint", async (c, ct) =>
+            {
+                await DataTypeApi.CommandAsync(c, "z", "ZADD", new object?[] { "inf", "top", "-inf", "bottom", "1.5", "mid", "-0", "zero", "1e308", "huge" }, ct);
+                Check.Equal("inf", ScoreText(await DataTypeApi.ReplyAsync(c, "z", "ZSCORE", new object?[] { "top" }, ct)), "+inf as the string inf");
+                Check.Equal("-inf", ScoreText(await DataTypeApi.ReplyAsync(c, "z", "ZSCORE", new object?[] { "bottom" }, ct)), "-inf as the string -inf");
+                Check.Equal(1.5, Double.Parse(ScoreText(await DataTypeApi.ReplyAsync(c, "z", "ZSCORE", new object?[] { "mid" }, ct)), CultureInfo.InvariantCulture), "1.5");
+                Check.Equal(0.0, Double.Parse(ScoreText(await DataTypeApi.ReplyAsync(c, "z", "ZSCORE", new object?[] { "zero" }, ct)), CultureInfo.InvariantCulture), "-0 stored as 0");
+                Check.Equal(1e308, Double.Parse(ScoreText(await DataTypeApi.ReplyAsync(c, "z", "ZSCORE", new object?[] { "huge" }, ct)), CultureInfo.InvariantCulture), "1e308 kept");
+                JsonElement order = await DataTypeApi.ReplyAsync(c, "z", "ZRANGE", new object?[] { 0, -1 }, ct);
+                Check.Equal("[\"bottom\",\"zero\",\"mid\",\"huge\",\"top\"]", order.GetRawText(), "ordered by score");
+                Check.Equal(3L, (await DataTypeApi.ReplyAsync(c, "z", "ZCOUNT", new object?[] { "(1", "+inf" }, ct)).GetInt64(), "exclusive and infinite bounds");
+            }));
+            cases.Add(RestCommandCase("T-ZST-95", "Score errors through the REST command endpoint", async (c, ct) =>
+            {
+                JsonElement nan = await DataTypeApi.CommandAsync(c, "z", "ZADD", new object?[] { "nan", "m" }, 400, ct);
+                Check.Equal("CommandError", DataTypeApi.ErrorOf(nan), "error code");
+                Check.Equal("ERR value is not a valid float", DataTypeApi.MessageOf(nan), "Redis text for nan");
+                JsonElement text = await DataTypeApi.CommandAsync(c, "z", "ZADD", new object?[] { "abc", "m" }, 400, ct);
+                Check.Equal("ERR value is not a valid float", DataTypeApi.MessageOf(text), "Redis text for a word");
+                await DataTypeApi.CommandAsync(c, "z", "ZADD", new object?[] { "inf", "m" }, ct);
+                JsonElement sum = await DataTypeApi.CommandAsync(c, "z", "ZINCRBY", new object?[] { "-inf", "m" }, 400, ct);
+                Check.Equal("ERR resulting score is not a number (NaN)", DataTypeApi.MessageOf(sum), "inf plus -inf");
+                Check.Equal("inf", ScoreText(await DataTypeApi.ReplyAsync(c, "z", "ZSCORE", new object?[] { "m" }, ct)), "unchanged after the refusal");
+            }));
 
             return new TestSuiteDescriptor(SuiteId, "RESP sorted sets (T-ZST)", cases);
+        }
+
+        private static TestCaseDescriptor RestCommandCase(string id, string name, Func<string, CancellationToken, Task> body)
+        {
+            string? skip = PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable";
+            return new TestCaseDescriptor(SuiteId, id, id + ": " + name, async ct =>
+            {
+                string container = await DataTypeApi.NewContainerAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    await body(container, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    await DataTypeApi.DeleteContainerAsync(container, ct).ConfigureAwait(false);
+                }
+            }, skipReason: skip);
+        }
+
+        private static string ScoreText(JsonElement reply)
+        {
+            return reply.ValueKind == JsonValueKind.String ? reply.GetString() ?? String.Empty : reply.GetRawText();
         }
 
         #region Private-Methods

@@ -51,42 +51,42 @@ namespace PepperX.Server.Api.Rest
             server.Post<BackupCreateRequest>("/v1.0/backups", CreateAsync, openApi => openApi
                 .WithTag("Backups").WithDescription("Take a backup of one container (Container) or of the whole node. No payload is copied: the backup references the extents of every object at one point in time. With ?async=true it returns 202 at once with the record (state Creating); read it to follow progress.")
                 .WithParameter(OpenApiParameterMetadata.Query("async", "Return at once (202) instead of waiting for completion", false))
-                .WithRequestBody(OpenApiRequestBodyMetadata.Json(null, "Backup request: Name, Container, RetentionDays (all optional)", false))
-                .WithResponse(201, OpenApiResponseMetadata.Json("Completed backup", null))
-                .WithResponse(202, OpenApiResponseMetadata.Json("Backup started", null))
-                .WithResponse(404, OpenApiResponseMetadata.Create("Container not found"))
-                .WithResponse(409, OpenApiResponseMetadata.Create("Not supported in Memory mode")));
+                .WithRequestBody(AdminOpenApi.Body("BackupCreateRequest", "Backup request: Name, Container, RetentionDays (all optional)"))
+                .WithResponse(201, DataTypeOpenApi.Json("Completed backup", "Backup"))
+                .WithResponse(202, DataTypeOpenApi.Json("Backup started (state Creating)", "Backup"))
+                .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)"))
+                .WithResponse(409, DataTypeOpenApi.Error("Not supported in Memory mode (NotSupportedInMode)")));
 
             server.Get("/v1.0/backups", ListAsync, openApi => openApi
                 .WithTag("Backups").WithDescription("List backups, newest first, with pagination.")
                 .WithParameter(OpenApiParameterMetadata.Query("maxResults", "Maximum results (1-1000, default 100)", false))
                 .WithParameter(OpenApiParameterMetadata.Query("continuationToken", "Token from the previous page", false))
                 .WithParameter(OpenApiParameterMetadata.Query("container", "Only backups of this container", false))
-                .WithResponse(200, OpenApiResponseMetadata.Json("Paginated backups", null))
-                .WithResponse(409, OpenApiResponseMetadata.Create("Not supported in Memory mode")));
+                .WithResponse(200, DataTypeOpenApi.Json("Paginated backups", "BackupList"))
+                .WithResponse(409, DataTypeOpenApi.Error("Not supported in Memory mode (NotSupportedInMode)")));
 
             server.Get("/v1.0/backups/{id}", ReadAsync, openApi => openApi
                 .WithTag("Backups").WithDescription("Read a backup, with its state and progress.")
                 .WithParameter(OpenApiParameterMetadata.Path("id", "Backup identifier"))
-                .WithResponse(200, OpenApiResponseMetadata.Json("Backup", null))
-                .WithResponse(404, OpenApiResponseMetadata.Create("Backup not found"))
-                .WithResponse(409, OpenApiResponseMetadata.Create("Not supported in Memory mode")));
+                .WithResponse(200, DataTypeOpenApi.Json("Backup", "Backup"))
+                .WithResponse(404, DataTypeOpenApi.Error("Backup not found (NotFound)"))
+                .WithResponse(409, DataTypeOpenApi.Error("Not supported in Memory mode (NotSupportedInMode)")));
 
             server.Delete("/v1.0/backups/{id}", DeleteAsync, openApi => openApi
                 .WithTag("Backups").WithDescription("Delete a backup. Extents only it kept are reclaimed.")
                 .WithParameter(OpenApiParameterMetadata.Path("id", "Backup identifier"))
                 .WithResponse(204, OpenApiResponseMetadata.Create("Deleted"))
-                .WithResponse(404, OpenApiResponseMetadata.Create("Backup not found"))
-                .WithResponse(409, OpenApiResponseMetadata.Create("Backup still being taken, or not supported in Memory mode")));
+                .WithResponse(404, DataTypeOpenApi.Error("Backup not found (NotFound)"))
+                .WithResponse(409, DataTypeOpenApi.Error("Backup still being taken, or not supported in Memory mode (NotSupportedInMode)")));
 
             server.Post<BackupRestoreRequest>("/v1.0/backups/{id}/restore", RestoreAsync, openApi => openApi
                 .WithTag("Backups").WithDescription("Restore a backup into its original containers or into TargetContainer (created when missing). Restored objects share the backup's extents; no payload is copied.")
                 .WithParameter(OpenApiParameterMetadata.Path("id", "Backup identifier"))
-                .WithRequestBody(OpenApiRequestBodyMetadata.Json(null, "Restore request: TargetContainer, SourceContainer, ClearTarget (all optional)", false))
-                .WithResponse(200, OpenApiResponseMetadata.Json("Restore result", null))
-                .WithResponse(400, OpenApiResponseMetadata.Create("Invalid request"))
-                .WithResponse(404, OpenApiResponseMetadata.Create("Backup not found"))
-                .WithResponse(409, OpenApiResponseMetadata.Create("Backup not completed, or not supported in Memory mode")));
+                .WithRequestBody(AdminOpenApi.Body("BackupRestoreRequest", "Restore request: TargetContainer, SourceContainer, ClearTarget (all optional)"))
+                .WithResponse(200, DataTypeOpenApi.Json("Restore result", "BackupRestoreResult"))
+                .WithResponse(400, DataTypeOpenApi.Error("Invalid request (BadRequest)"))
+                .WithResponse(404, DataTypeOpenApi.Error("Backup not found (NotFound)"))
+                .WithResponse(409, DataTypeOpenApi.Error("Backup not completed, or not supported in Memory mode")));
         }
 
         #endregion

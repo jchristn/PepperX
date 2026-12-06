@@ -51,9 +51,28 @@ namespace PepperX.Core.Storage.Memory
             }
         }
 
+        /// <summary>
+        /// Most bytes of a refused payload read and discarded after a write runs out of memory, so the client that
+        /// is still sending receives the 507 (S3: 503 SlowDown) instead of a reset connection. Default 64 MiB; zero
+        /// disables draining.
+        /// </summary>
+        public long DrainRefusedBytes
+        {
+            get
+            {
+                return _DrainRefusedBytes;
+            }
+            set
+            {
+                _DrainRefusedBytes = value < 0 ? 0 : value;
+            }
+        }
+
         #endregion
 
         #region Private-Members
+
+        private long _DrainRefusedBytes = 64L * 1024 * 1024;
 
         private static readonly PepperXSerializer _Serializer = new PepperXSerializer();
         private static readonly string _MultipartPrefix = ".multipart/";
@@ -591,12 +610,34 @@ namespace PepperX.Core.Storage.Memory
                     result.Md5 = Convert.ToHexString(md5.GetHashAndReset()).ToLowerInvariant();
                     return result;
                 }
-                catch (Exception)
+                catch (Exception e)
                 {
                     _Store.ReleaseBytes(result.ReservedBytes);
                     result.ReservedBytes = 0;
+                    builder = new MemoryPayloadBuilder();
+                    if (e is InsufficientStorageException) await DrainAsync(payload, token).ConfigureAwait(false);
                     throw;
                 }
+            }
+        }
+
+        private async Task DrainAsync(Stream payload, CancellationToken token)
+        {
+            long left = _DrainRefusedBytes;
+            if (left <= 0) return;
+            byte[] scratch = new byte[81920];
+            try
+            {
+                while (left > 0)
+                {
+                    int read = await payload.ReadAsync(scratch, 0, (int)Math.Min(scratch.Length, left), token).ConfigureAwait(false);
+                    if (read <= 0) return;
+                    left -= read;
+                }
+            }
+            catch (Exception) when (!token.IsCancellationRequested)
+            {
+                // The refusal is what matters; a failed drain only means the client sees a reset instead.
             }
         }
 

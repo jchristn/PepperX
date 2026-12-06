@@ -447,8 +447,41 @@ namespace Test.Shared.Suites
                     }
                 }),
 
-                Case("T-SRV-23", "The telemetry resource carries pepperx.mode", _ => Task.CompletedTask,
-                    "Needs the pepperx.mode resource attribute (M15-02)"),
+                Case("T-SRV-23", "The telemetry resource carries pepperx.mode", async ct =>
+                {
+                    using (OtlpHttpLogReceiver receiver = new OtlpHttpLogReceiver())
+                    using (LoggingModule logging = QuietLogging())
+                    {
+                        TelemetrySettings telemetrySettings = new TelemetrySettings
+                        {
+                            Enabled = true,
+                            OtlpEndpoint = receiver.Endpoint,
+                            OtlpProtocol = "http",
+                            Metrics = false,
+                            Traces = false,
+                            Logs = true,
+                            IncludeRuntimeMetrics = false,
+                            IncludeProcessMetrics = false
+                        };
+                        string? before = Environment.GetEnvironmentVariable("OTEL_RESOURCE_ATTRIBUTES");
+                        TelemetryModule telemetry = TelemetryModule.Start(telemetrySettings, "srv23", logging, ServerModeEnum.Memory);
+                        try
+                        {
+                            Check.Equal(before, Environment.GetEnvironmentVariable("OTEL_RESOURCE_ATTRIBUTES"), "the environment is restored after start");
+                            logging.Info("srv23 resource probe");
+                        }
+                        finally
+                        {
+                            telemetry.Dispose();
+                        }
+
+                        Check.True(await receiver.WaitForAsync(r => r.Body.Contains("srv23 resource probe", StringComparison.Ordinal), _Wait, ct), "log exported");
+                        ReceivedLogRecord record = receiver.Records.First(r => r.Body.Contains("srv23 resource probe", StringComparison.Ordinal));
+                        string? mode;
+                        record.Resource.TryGetValue("pepperx.mode", out mode);
+                        Check.Equal("Memory", mode, "pepperx.mode resource attribute");
+                    }
+                }),
 
                 Case("T-SRV-24", "The OTLP log bridge exports a Memory-mode server's log lines", async ct =>
                 {

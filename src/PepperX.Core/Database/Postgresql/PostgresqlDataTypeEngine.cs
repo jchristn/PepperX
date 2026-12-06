@@ -2,6 +2,7 @@ namespace PepperX.Core.Database.Postgresql
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Data;
     using System.Threading;
     using System.Threading.Tasks;
@@ -12,6 +13,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Models;
+    using PepperX.Core.Telemetry;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
@@ -183,6 +185,23 @@ namespace PepperX.Core.Database.Postgresql
                 return await RunInTransactionAsync(ambient, context, ordered, body, token).ConfigureAwait(false);
             }
 
+            // M15-03: one span per Durable data-type command transaction (the Memory engine has none).
+            using (Activity? activity = DataTypeTelemetry.StartDurableTransaction(false, ordered.Length))
+            {
+                try
+                {
+                    return await RunLockedAttemptsAsync(context, ordered, body, token).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    PepperXTelemetry.RecordException(activity, ex);
+                    throw;
+                }
+            }
+        }
+
+        private async Task<T> RunLockedAttemptsAsync<T>(DataTypeContext context, long[] ordered, Func<PostgresqlEngineSession, Task<T>> body, CancellationToken token)
+        {
             for (int attempt = 0; ; attempt++)
             {
                 PostgresqlEngineSession? done = null;

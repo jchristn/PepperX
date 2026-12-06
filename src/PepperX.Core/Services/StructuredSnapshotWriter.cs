@@ -3,6 +3,7 @@ namespace PepperX.Core.Services
     using System;
     using System.Collections.Concurrent;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.IO;
     using System.Threading;
     using System.Threading.Tasks;
@@ -16,6 +17,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
     using PepperX.Core.Storage.Format;
+    using PepperX.Core.Telemetry;
     using SyslogLogging;
 
     /// <summary>
@@ -88,7 +90,38 @@ namespace PepperX.Core.Services
         {
             get
             {
-                return _Delay;
+                return TimeSpan.FromTicks(Interlocked.Read(ref _DelayTicks));
+            }
+        }
+
+        /// <summary>
+        /// Snapshot lag above which a warning is logged (rate-limited by <see cref="LagWarningInterval"/>). Default
+        /// 60 seconds; at least one second.
+        /// </summary>
+        public TimeSpan LagWarning
+        {
+            get
+            {
+                return _LagWarning;
+            }
+            set
+            {
+                _LagWarning = value < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : value;
+            }
+        }
+
+        /// <summary>
+        /// Least time between two snapshot-lag warnings. Default 60 seconds; at least one second.
+        /// </summary>
+        public TimeSpan LagWarningInterval
+        {
+            get
+            {
+                return _LagWarningInterval;
+            }
+            set
+            {
+                _LagWarningInterval = value < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : value;
             }
         }
 
@@ -200,7 +233,10 @@ namespace PepperX.Core.Services
         private readonly IExtentStorageDriver _Storage;
         private readonly LoggingModule? _Logging;
         private readonly ExtentReclaimer _Reclaimer;
-        private readonly TimeSpan _Delay;
+        private long _DelayTicks;
+        private TimeSpan _LagWarning = TimeSpan.FromSeconds(60);
+        private TimeSpan _LagWarningInterval = TimeSpan.FromSeconds(60);
+        private DateTime _LastLagWarningUtc = DateTime.MinValue;
         private readonly ConcurrentDictionary<string, DateTime> _Dirty = new ConcurrentDictionary<string, DateTime>(StringComparer.Ordinal);
         private readonly TimeSpan _TickInterval;
         private TimeSpan _PickupInterval = TimeSpan.FromSeconds(30);
@@ -216,6 +252,7 @@ namespace PepperX.Core.Services
         private long _LastLagTicks;
         private long _MaxLagTicks;
         private bool _Disposed;
+        private int _LastPassWritten;
 
         #endregion
 
@@ -238,9 +275,10 @@ namespace PepperX.Core.Services
             _Values = db.StructuredValues ?? throw new ArgumentException("The metadata database driver does not store structured values.", nameof(db));
             _Logging = logging;
             _Reclaimer = new ExtentReclaimer(db, storage, logging);
-            _Delay = TimeSpan.FromSeconds(settings.StructuredSnapshotDelaySeconds);
-            _PickupGrace = _Delay + TimeSpan.FromSeconds(5);
-            _TickInterval = TimeSpan.FromMilliseconds(Math.Clamp(_Delay.TotalMilliseconds / 4, 250, 1000));
+            TimeSpan delay = TimeSpan.FromSeconds(settings.StructuredSnapshotDelaySeconds);
+            _DelayTicks = delay.Ticks;
+            _PickupGrace = delay + TimeSpan.FromSeconds(5);
+            _TickInterval = TimeSpan.FromMilliseconds(Math.Clamp(delay.TotalMilliseconds / 4, 250, 1000));
         }
 
         #endregion
@@ -254,6 +292,18 @@ namespace PepperX.Core.Services
         {
             if (_Disposed) throw new ObjectDisposedException(nameof(StructuredSnapshotWriter));
             _Timer = new Timer(_ => Tick(), null, _TickInterval, _TickInterval);
+        }
+
+        /// <summary>
+        /// Change the snapshot delay live (<c>Storage.StructuredSnapshotDelaySeconds</c> through the settings API).
+        /// Zero makes later changes write their snapshot synchronously.
+        /// </summary>
+        /// <param name="seconds">Delay in seconds, 0 to 3,600.</param>
+        public void SetDelay(int seconds)
+        {
+            TimeSpan delay = TimeSpan.FromSeconds(Math.Clamp(seconds, 0, 3600));
+            Interlocked.Exchange(ref _DelayTicks, delay.Ticks);
+            _PickupGrace = delay + TimeSpan.FromSeconds(5);
         }
 
         /// <summary>
@@ -276,7 +326,7 @@ namespace PepperX.Core.Services
         public async Task NotifyChangedAsync(string extentId, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(extentId)) throw new ArgumentNullException(nameof(extentId));
-            if (_Delay > TimeSpan.Zero)
+            if (Delay > TimeSpan.Zero)
             {
                 MarkDirty(extentId);
                 return;
@@ -590,7 +640,8 @@ namespace PepperX.Core.Services
             {
                 try
                 {
-                    await WriteDirtyAsync(DateTime.UtcNow - _Delay, CancellationToken.None).ConfigureAwait(false);
+                    await WriteDirtyAsync(DateTime.UtcNow - Delay, CancellationToken.None).ConfigureAwait(false);
+                    WarnIfLagging();
                     if (DateTime.UtcNow - _LastPickupUtc >= _PickupInterval)
                     {
                         _LastPickupUtc = DateTime.UtcNow;
@@ -608,9 +659,36 @@ namespace PepperX.Core.Services
             });
         }
 
+        private void WarnIfLagging()
+        {
+            // M15-05: rate-limited, and never names keys or values.
+            TimeSpan lag = SnapshotLag;
+            if (lag < _LagWarning) return;
+            DateTime now = DateTime.UtcNow;
+            if (now - _LastLagWarningUtc < _LagWarningInterval) return;
+            _LastLagWarningUtc = now;
+            _Logging?.Warn(_Header + "snapshot lag " + ((long)lag.TotalSeconds) + " s (" + PendingCount + " structured values waiting; delay " + ((long)Delay.TotalSeconds) + " s); rehydration from extent files would restore them as of their last snapshot");
+        }
+
         private async Task<int> WriteDirtyAsync(DateTime markedAtOrBefore, CancellationToken token)
         {
+            DateTime startUtc = DateTime.UtcNow;
+            Stopwatch watch = Stopwatch.StartNew();
+            try
+            {
+                return await WriteDirtyCoreAsync(markedAtOrBefore, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                watch.Stop();
+                DataTypeTelemetry.RecordSnapshotPass(startUtc, watch.Elapsed, _LastPassWritten, PendingCount);
+            }
+        }
+
+        private async Task<int> WriteDirtyCoreAsync(DateTime markedAtOrBefore, CancellationToken token)
+        {
             int written = 0;
+            _LastPassWritten = 0;
             foreach (KeyValuePair<string, DateTime> entry in _Dirty)
             {
                 token.ThrowIfCancellationRequested();
@@ -623,6 +701,7 @@ namespace PepperX.Core.Services
                     if (await WriteSnapshotAsync(entry.Key, token).ConfigureAwait(false))
                     {
                         written++;
+                        _LastPassWritten = written;
                         RecordLag(DateTime.UtcNow - entry.Value);
                     }
                 }

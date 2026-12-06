@@ -18,6 +18,7 @@ namespace PepperX.Core.Memory
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Memory.Engine;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// The Memory-mode data-type engine (D5): every <see cref="IDataTypeEngine"/> operation over one
@@ -973,9 +974,22 @@ namespace PepperX.Core.Memory
         }
 
         /// <inheritdoc />
-        public Task<DataTypeTransactionResult> TransactionExecuteAsync(DataTypeContext context, DataTypeTransactionRequest request, CancellationToken token = default)
+        public async Task<DataTypeTransactionResult> TransactionExecuteAsync(DataTypeContext context, DataTypeTransactionRequest request, CancellationToken token = default)
         {
-            return _Transactions.TransactionExecuteAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
+            DataTypeContext checkedContext = Checked(context);
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            bool recorded = false;
+            try
+            {
+                DataTypeTransactionResult result = await _Transactions.TransactionExecuteAsync(checkedContext, request, token).ConfigureAwait(false);
+                DataTypeTelemetry.RecordTransaction(result.Executed ? DataTypeTelemetry.OutcomeExecuted : DataTypeTelemetry.OutcomeWatchAborted);
+                recorded = true;
+                return result;
+            }
+            finally
+            {
+                if (!recorded) DataTypeTelemetry.RecordTransaction(DataTypeTelemetry.OutcomeError);
+            }
         }
 
         /// <summary>

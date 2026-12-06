@@ -1,0 +1,90 @@
+namespace PepperX.Sdk.Models
+{
+    using System;
+    using System.Collections.Generic;
+
+    /// <summary>
+    /// Memory accounting on a Memory-mode node, as reported in statistics and by <c>MemoryStatisticsAsync</c>.
+    /// </summary>
+    public class MemoryStatistics
+    {
+        #region Public-Members
+
+        /// <summary>The configured memory limit in bytes.</summary>
+        public long MaxMemoryBytes { get; set; } = 0;
+
+        /// <summary>Bytes in use, as counted against the limit.</summary>
+        public long UsedBytes { get; set; } = 0;
+
+        /// <summary>Bytes held by stored entries.</summary>
+        public long EntryBytes { get; set; } = 0;
+
+        /// <summary>Bytes held by writes in progress.</summary>
+        public long StagedBytes { get; set; } = 0;
+
+        /// <summary>Resident set size of the process in bytes.</summary>
+        public long UsedMemoryRssBytes { get; set; } = 0;
+
+        /// <summary>Bytes by value type name, for example <c>Hash</c>.</summary>
+        public Dictionary<string, long> BytesByType
+        {
+            get
+            {
+                return _BytesByType;
+            }
+            set
+            {
+                _BytesByType = value ?? new Dictionary<string, long>();
+            }
+        }
+
+        /// <summary>The eviction policy, for example <c>noeviction</c> or <c>allkeys-lru</c>.</summary>
+        public string EvictionPolicy { get; set; } = String.Empty;
+
+        /// <summary>Number of keys.</summary>
+        public long Keys { get; set; } = 0;
+
+        /// <summary>Number of keys with an expiry.</summary>
+        public long ExpiringKeys { get; set; } = 0;
+
+        /// <summary>Keys evicted since start.</summary>
+        public long EvictedKeys { get; set; } = 0;
+
+        /// <summary>Bytes evicted since start.</summary>
+        public long EvictedBytes { get; set; } = 0;
+
+        /// <summary>Keys expired since start.</summary>
+        public long ExpiredKeys { get; set; } = 0;
+
+        /// <summary>Hash fields expired since start.</summary>
+        public long ExpiredFields { get; set; } = 0;
+
+        /// <summary>Writes refused because the limit was reached and nothing could be evicted.</summary>
+        public long OomRejections { get; set; } = 0;
+
+        /// <summary>Reads that found their key.</summary>
+        public long KeyspaceHits { get; set; } = 0;
+
+        /// <summary>Reads that did not find their key.</summary>
+        public long KeyspaceMisses { get; set; } = 0;
+
+        #endregion
+
+        #region Private-Members
+
+        private Dictionary<string, long> _BytesByType = new Dictionary<string, long>();
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate empty statistics.
+        /// </summary>
+        public MemoryStatistics()
+        {
+        }
+
+        #endregion
+    }
+}

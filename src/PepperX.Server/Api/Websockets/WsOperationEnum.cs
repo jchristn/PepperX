@@ -70,7 +70,8 @@ namespace PepperX.Server.Api.Websockets
 
         /// <summary>
         /// Subscribe this connection to object events. Body: an ObjectEventFilter (Containers, KeyPrefix,
-        /// EventTypes; all optional). Matching events are then pushed as Notification messages.
+        /// EventTypes, ValueTypes; all optional). Matching events are then pushed as Notification messages; an
+        /// in-place change of a structured value arrives as Modified with ValueType and Command (D22).
         /// </summary>
         Subscribe,
 
@@ -120,6 +121,22 @@ namespace PepperX.Server.Api.Websockets
         /// Restore a backup. Key: the backup identifier. Body: a BackupRestoreRequest (TargetContainer,
         /// SourceContainer, ClearTarget; all optional).
         /// </summary>
-        BackupRestore
+        BackupRestore,
+
+        /// <summary>
+        /// The memory report (<c>GET /v1.0/admin/memory</c>); <c>Applicable</c> false in Durable mode.
+        /// </summary>
+        Memory,
+
+        /// <summary>
+        /// The largest keys by accounted bytes (<c>GET /v1.0/admin/memory/top-keys</c>); Body may carry
+        /// <c>Count</c>, <c>Container</c>, and <c>ValueType</c>.
+        /// </summary>
+        MemoryTopKeys,
+
+        /// <summary>
+        /// A live memory limit, eviction policy, or sampling change (<c>PUT /v1.0/admin/memory</c>); Memory mode only.
+        /// </summary>
+        MemoryUpdate
     }
 }

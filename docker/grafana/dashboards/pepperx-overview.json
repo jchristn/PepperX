@@ -69,6 +69,264 @@
   },
   "panels": [
     {
+      "id": 13,
+      "type": "row",
+      "title": "Mode",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "id": 14,
+      "type": "stat",
+      "title": "Nodes by Mode",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (pepperx_mode) (pepperx_server_mode{service_instance_id=~\"$instance\"})",
+          "legendFormat": "{{pepperx_mode}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "links": [
+        {
+          "title": "PepperX - Memory",
+          "url": "/d/pepperx-memory?${__url_time_range}&${instance:queryparam}"
+        },
+        {
+          "title": "PepperX - Data Types",
+          "url": "/d/pepperx-data-types?${__url_time_range}&${instance:queryparam}"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "stat",
+      "title": "Memory Used % (Memory nodes)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(100 * pepperx_memory_used_bytes{service_instance_id=~\"$instance\"} / (pepperx_memory_limit_bytes{service_instance_id=~\"$instance\"} > 0))",
+          "legendFormat": "used %"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 50
+              },
+              {
+                "color": "orange",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 95
+              }
+            ]
+          },
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Highest used/limit ratio across Memory-mode nodes that have a memory limit.",
+      "links": [
+        {
+          "title": "PepperX - Memory",
+          "url": "/d/pepperx-memory?${__url_time_range}&${instance:queryparam}"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "type": "stat",
+      "title": "Snapshot Lag Max (Durable nodes)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(pepperx_snapshot_lag_seconds{service_instance_id=~\"$instance\"} * on(service_instance_id) group_left() max by (service_instance_id) (pepperx_server_mode{pepperx_mode=\"Durable\",service_instance_id=~\"$instance\"}))",
+          "legendFormat": "lag"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 60
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Age of the oldest structured value still waiting for its snapshot, worst Durable node.",
+      "links": [
+        {
+          "title": "PepperX - Data Types",
+          "url": "/d/pepperx-data-types?${__url_time_range}&${instance:queryparam}"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "type": "text",
+      "title": "Mode Dashboards",
+      "datasource": null,
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 1
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "- [PepperX - Memory](/d/pepperx-memory) (Memory-mode nodes: used vs limit, evictions, hit ratio)\n- [PepperX - Data Types](/d/pepperx-data-types) (both modes: operations, transactions, pub/sub, snapshots, backups)"
+      }
+    },
+    {
+      "id": 18,
+      "type": "row",
+      "title": "Traffic and Storage",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      },
+      "panels": []
+    },
+    {
       "id": 1,
       "type": "stat",
       "title": "Total Request Rate (all protocols)",
@@ -80,7 +338,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 0
+        "y": 6
       },
       "targets": [
         {
@@ -138,7 +396,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 0
+        "y": 6
       },
       "targets": [
         {
@@ -196,7 +454,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 0
+        "y": 6
       },
       "targets": [
         {
@@ -254,7 +512,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 0
+        "y": 6
       },
       "targets": [
         {
@@ -312,7 +570,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 4
+        "y": 10
       },
       "targets": [
         {
@@ -370,7 +628,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 4
+        "y": 10
       },
       "targets": [
         {
@@ -428,7 +686,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 4
+        "y": 10
       },
       "targets": [
         {
@@ -486,7 +744,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 4
+        "y": 10
       },
       "targets": [
         {
@@ -552,7 +810,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 8
+        "y": 14
       },
       "targets": [
         {
@@ -648,7 +906,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 8
+        "y": 14
       },
       "targets": [
         {
@@ -726,7 +984,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 16
+        "y": 22
       },
       "targets": [
         {
@@ -795,7 +1053,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 16
+        "y": 22
       },
       "targets": [
         {

@@ -1,0 +1,294 @@
+/**
+ * Wire-to-model mapping shared by the REST and WebSocket clients.
+ */
+
+import type {
+  Backup,
+  BackupRestoreResult,
+  BackupStatistics,
+  Container,
+  EnumerationQuery,
+  EnumerationResult,
+  MemoryStatistics,
+  Node,
+  ObjectEvent,
+  ObjectExpiryResult,
+  ObjectMetadata,
+  ObjectWriteResult,
+  ServerMode,
+  Statistics,
+  TopKeyEntry,
+  TopKeysResponse,
+} from './types.js';
+import type { ValueType } from './values.js';
+
+/** Parse a timestamp, or the epoch when absent. */
+export function toDate(value: unknown): Date {
+  return typeof value === 'string' ? new Date(value) : new Date(0);
+}
+
+/** Parse an optional timestamp. */
+export function toOptionalDate(value: unknown): Date | null {
+  return typeof value === 'string' && value ? new Date(value) : null;
+}
+
+/** Format a time for the wire. */
+export function toWireTime(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : value;
+}
+
+/** Map a container. */
+export function toContainer(data: Record<string, any>): Container {
+  return {
+    id: data.Id ?? '',
+    name: data.Name ?? '',
+    tags: data.Tags ?? {},
+    objectCount: data.ObjectCount ?? 0,
+    totalBytes: data.TotalBytes ?? 0,
+    createdUtc: toDate(data.CreatedUtc),
+    lastUpdateUtc: toDate(data.LastUpdateUtc),
+    defaultTtlSeconds: data.DefaultTtlSeconds ?? null,
+  };
+}
+
+/** Map object metadata. */
+export function toObjectMetadata(data: Record<string, any>): ObjectMetadata {
+  return {
+    key: data.Key ?? '',
+    extentId: data.ExtentId ?? '',
+    containerId: data.ContainerId ?? '',
+    containerName: data.ContainerName ?? null,
+    sizeBytes: data.SizeBytes ?? 0,
+    sha256: data.Sha256 ?? '',
+    contentType: data.ContentType ?? null,
+    labels: data.Labels ?? [],
+    tags: data.Tags ?? {},
+    metadataObject: data.Object ?? null,
+    hasMetadataObject: data.HasMetadataObject ?? false,
+    createdUtc: toDate(data.CreatedUtc),
+    expiresUtc: toOptionalDate(data.ExpiresUtc),
+    valueType: (data.ValueType ?? 'String') as ValueType,
+    version: data.Version ?? 0,
+    memberCount: data.MemberCount ?? 0,
+    memberBytes: data.MemberBytes ?? 0,
+    encodingHint: data.EncodingHint ?? null,
+    md5: data.Md5 ?? null,
+    etag: data.Etag ?? null,
+  };
+}
+
+/** Map a write result. */
+export function toWriteResult(data: Record<string, any>): ObjectWriteResult {
+  return {
+    extentId: data.ExtentId ?? '',
+    key: data.Key ?? '',
+    containerId: data.ContainerId ?? '',
+    sizeBytes: data.SizeBytes ?? 0,
+    sha256: data.Sha256 ?? '',
+    contentType: data.ContentType ?? null,
+    replaced: data.Replaced ?? false,
+    expiresUtc: toOptionalDate(data.ExpiresUtc),
+    valueType: (data.ValueType ?? 'String') as ValueType,
+    version: data.Version ?? 0,
+    memberCount: data.MemberCount ?? 0,
+    deleted: data.Deleted ?? false,
+    md5: data.Md5 ?? null,
+  };
+}
+
+/** Map an expiry result. */
+export function toExpiryResult(data: Record<string, any>): ObjectExpiryResult {
+  return {
+    containerName: data.ContainerName ?? '',
+    key: data.Key ?? '',
+    extentId: data.ExtentId ?? '',
+    applied: data.Applied ?? false,
+    previousExpiresUtc: toOptionalDate(data.PreviousExpiresUtc),
+    expiresUtc: toOptionalDate(data.ExpiresUtc),
+  };
+}
+
+/** Map an object event. */
+export function toObjectEvent(data: Record<string, any>): ObjectEvent {
+  return {
+    eventId: data.EventId ?? '',
+    eventType: data.EventType,
+    containerId: data.ContainerId ?? '',
+    containerName: data.ContainerName ?? '',
+    key: data.Key ?? '',
+    extentId: data.ExtentId ?? null,
+    sizeBytes: data.SizeBytes ?? null,
+    expiresUtc: toOptionalDate(data.ExpiresUtc),
+    nodeId: data.NodeId ?? '',
+    timestampUtc: new Date(data.TimestampUtc ?? 0),
+    valueType: data.ValueType ?? null,
+    command: data.Command ?? null,
+    version: data.Version ?? null,
+  };
+}
+
+/** Map a node. */
+export function toNode(n: Record<string, any>): Node {
+  return {
+    id: n.Id ?? '',
+    hostname: n.Hostname ?? null,
+    heartbeatAgeSeconds: n.HeartbeatAgeSeconds ?? 0,
+    isAlive: n.IsAlive ?? true,
+  };
+}
+
+/** Map memory statistics. */
+export function toMemoryStatistics(m: Record<string, any>): MemoryStatistics {
+  return {
+    maxMemoryBytes: m.MaxMemoryBytes ?? 0,
+    usedBytes: m.UsedBytes ?? 0,
+    entryBytes: m.EntryBytes ?? 0,
+    stagedBytes: m.StagedBytes ?? 0,
+    usedMemoryRssBytes: m.UsedMemoryRssBytes ?? 0,
+    bytesByType: m.BytesByType ?? {},
+    evictionPolicy: m.EvictionPolicy ?? '',
+    keys: m.Keys ?? 0,
+    expiringKeys: m.ExpiringKeys ?? 0,
+    evictedKeys: m.EvictedKeys ?? 0,
+    evictedBytes: m.EvictedBytes ?? 0,
+    expiredKeys: m.ExpiredKeys ?? 0,
+    expiredFields: m.ExpiredFields ?? 0,
+    oomRejections: m.OomRejections ?? 0,
+    keyspaceHits: m.KeyspaceHits ?? 0,
+    keyspaceMisses: m.KeyspaceMisses ?? 0,
+  };
+}
+
+/** Map backup statistics. */
+export function toBackupStatistics(b: Record<string, any>): BackupStatistics {
+  return {
+    applicable: b.Applicable ?? true,
+    backupCount: b.BackupCount ?? 0,
+    completedBackups: b.CompletedBackups ?? 0,
+    lastBackupUtc: toOptionalDate(b.LastBackupUtc),
+    referencedExtents: b.ReferencedExtents ?? 0,
+    retainedExtents: b.RetainedExtents ?? 0,
+    retainedBytes: b.RetainedBytes ?? 0,
+    pendingExtents: b.PendingExtents ?? 0,
+    snapshotExtents: b.SnapshotExtents ?? 0,
+    unreferencedFiles: b.UnreferencedFiles ?? 0,
+    unreferencedBytes: b.UnreferencedBytes ?? 0,
+  };
+}
+
+/** Map statistics. */
+export function toStatistics(data: Record<string, any>): Statistics {
+  return {
+    containerCount: data.ContainerCount ?? 0,
+    objectCount: data.ObjectCount ?? 0,
+    totalBytes: data.TotalBytes ?? 0,
+    containers: (data.Containers ?? []).map((c: Record<string, any>) => ({
+      id: c.Id ?? '',
+      name: c.Name ?? '',
+      objectCount: c.ObjectCount ?? 0,
+      totalBytes: c.TotalBytes ?? 0,
+    })),
+    storageTotalBytes: data.StorageTotalBytes ?? 0,
+    storageFreeBytes: data.StorageFreeBytes ?? 0,
+    databaseSizeBytes: data.DatabaseSizeBytes ?? 0,
+    nodes: (data.Nodes ?? []).map(toNode),
+    mode: (data.Mode ?? 'Durable') as ServerMode,
+    memory: data.Memory ? toMemoryStatistics(data.Memory) : null,
+    backups: data.Backups ? toBackupStatistics(data.Backups) : null,
+  };
+}
+
+/**
+ * Map a top-keys report. Pending M13-03: parsed leniently (keys under `Keys`, `Objects`, or a bare
+ * array; container from `ContainerName` or `Container`; bytes from `Bytes`, `SizeBytes`, or
+ * `MemoryBytes`).
+ */
+export function toTopKeys(data: unknown): TopKeysResponse {
+  const record = (data ?? {}) as Record<string, any>;
+  const list: Record<string, any>[] = Array.isArray(data) ? data : (record.Keys ?? record.Objects ?? []);
+  const keys: TopKeyEntry[] = list.map((k) => ({
+    containerName: k.ContainerName ?? k.Container ?? '',
+    key: k.Key ?? '',
+    valueType: (k.ValueType ?? 'String') as ValueType,
+    bytes: k.Bytes ?? k.SizeBytes ?? k.MemoryBytes ?? 0,
+    memberCount: k.MemberCount ?? 0,
+  }));
+  return { keys };
+}
+
+/** Map a backup. */
+export function toBackup(b: Record<string, any>): Backup {
+  return {
+    id: b.Id ?? '',
+    name: b.Name ?? '',
+    scope: b.Scope ?? (b.ContainerId ? 'Container' : 'Node'),
+    containerId: b.ContainerId ?? null,
+    containerName: b.ContainerName ?? null,
+    state: b.State ?? 'Creating',
+    nodeId: b.NodeId ?? null,
+    createdUtc: toDate(b.CreatedUtc),
+    completedUtc: toOptionalDate(b.CompletedUtc),
+    expiresUtc: toOptionalDate(b.ExpiresUtc),
+    objectCount: b.ObjectCount ?? 0,
+    totalBytes: b.TotalBytes ?? 0,
+    extentCount: b.ExtentCount ?? 0,
+    plannedObjects: b.PlannedObjects ?? 0,
+    processedObjects: b.ProcessedObjects ?? 0,
+    progress: b.Progress ?? 0,
+    exportLocation: b.ExportLocation ?? null,
+    error: b.Error ?? null,
+    lastUpdateUtc: toDate(b.LastUpdateUtc),
+  };
+}
+
+/** Map a restore result. */
+export function toRestoreResult(r: Record<string, any>): BackupRestoreResult {
+  return {
+    backupId: r.BackupId ?? '',
+    objectsRestored: r.ObjectsRestored ?? 0,
+    structuredRestored: r.StructuredRestored ?? 0,
+    expiredSkipped: r.ExpiredSkipped ?? 0,
+    failed: r.Failed ?? 0,
+    bytesRestored: r.BytesRestored ?? 0,
+    registered: r.Registered ?? false,
+    containers: r.Containers ?? [],
+    warnings: r.Warnings ?? [],
+    durationMs: r.DurationMs ?? 0,
+  };
+}
+
+/** Map a page. */
+export function toPage<TWire, TResult>(
+  payload: Record<string, any>,
+  map: (item: TWire) => TResult,
+): EnumerationResult<TResult> {
+  return {
+    success: payload.Success ?? true,
+    maxResults: payload.MaxResults ?? 100,
+    continuationToken: payload.ContinuationToken ?? null,
+    endOfResults: payload.EndOfResults ?? true,
+    totalRecords: payload.TotalRecords ?? 0,
+    recordsRemaining: payload.RecordsRemaining ?? 0,
+    objects: ((payload.Objects ?? []) as TWire[]).map(map),
+  };
+}
+
+/** Build the wire form of an enumeration query. */
+export function toWireQuery(query: EnumerationQuery = {}): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    MaxResults: query.maxResults ?? 100,
+    Skip: query.skip ?? 0,
+    Ordering: query.ordering ?? 'CreatedDescending',
+    CaseInsensitive: query.caseInsensitive ?? false,
+  };
+  if (query.continuationToken != null) body.ContinuationToken = query.continuationToken;
+  if (query.prefix != null) body.Prefix = query.prefix;
+  if (query.suffix != null) body.Suffix = query.suffix;
+  if (query.createdAfterUtc) body.CreatedAfterUtc = query.createdAfterUtc.toISOString();
+  if (query.createdBeforeUtc) body.CreatedBeforeUtc = query.createdBeforeUtc.toISOString();
+  if (query.labels?.length) body.Labels = query.labels;
+  if (query.tags && Object.keys(query.tags).length > 0) body.Tags = query.tags;
+  if (query.containers?.length) body.Containers = query.containers;
+  if (query.valueTypes?.length) body.ValueTypes = query.valueTypes;
+  return body;
+}

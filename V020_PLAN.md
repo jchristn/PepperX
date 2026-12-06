@@ -1219,14 +1219,14 @@ to Redis in the parity scripts.
   search.
 - [x] **M13-02** `CommandRoutes`: `POST /command` and `POST /transaction` per
   [§5.4](#54-the-command-interface).
-- [ ] **M13-03** Health and stats `Mode`; `GET /v1.0/admin/memory` and
+- [x] **M13-03** Health and stats `Mode`; `GET /v1.0/admin/memory` and
   `/v1.0/admin/memory/top-keys` (Memory); Durable stats gain per-type key counts and snapshot lag.
-- [ ] **M13-04** Settings GET and PUT with the new blocks, live-versus-restart reporting, and
+- [x] **M13-04** Settings GET and PUT with the new blocks, live-versus-restart reporting, and
   data-loss warnings on mode changes; restart confirmation and rehydrate refusal in Memory mode
   (D14); cache `Applicable` (D21).
-- [ ] **M13-05** Fluent OpenAPI annotations for every new and changed route, with schemas for each
+- [x] **M13-05** Fluent OpenAPI annotations for every new and changed route, with schemas for each
   envelope type, request and response examples, the new error codes, and a `Data Types` tag.
-- [ ] **M13-06** Request history captures the new routes.
+- [x] **M13-06** Request history captures the new routes.
 
 **Tests:** T-API-01 to T-API-70, T-CMD-01 to T-CMD-50. **Gate:** `/openapi.json` validates and
 Swagger UI renders every new route with examples.
@@ -1235,11 +1235,11 @@ Swagger UI renders every new route with examples.
 
 ## Phase M14: S3, WebSockets, and MCP
 
-- [ ] **M14-01** S3: envelope reads and writes keyed on `Content-Type`,
+- [x] **M14-01** S3: envelope reads and writes keyed on `Content-Type`,
   `x-amz-meta-pepperx-value-type`, `ListObjectsV2` sizes, `503 SlowDown` on Memory-mode OOM.
-- [ ] **M14-02** WebSockets: `ValueType` and `Value` on read and write, `Command` and `Transaction`
+- [x] **M14-02** WebSockets: `ValueType` and `Value` on read and write, `Command` and `Transaction`
   operations, `Modified` events, `ValueTypes` subscription filter, a `Memory` stats operation.
-- [ ] **M14-03** MCP: `valueType`/`value` on object tools, `pepperx_command`, `pepperx_transaction`,
+- [x] **M14-03** MCP: `valueType`/`value` on object tools, `pepperx_command`, `pepperx_transaction`,
   `pepperx_memory_stats`, `pepperx_memory_top_keys`, `mode` in `pepperx_stats`, and tool
   descriptions that explain data types and the mode, so an agent can use them without reading the
   docs.
@@ -1250,18 +1250,18 @@ Swagger UI renders every new route with examples.
 
 ## Phase M15: Telemetry and Grafana
 
-- [ ] **M15-01** Instruments: `pepperx.memory.used_bytes`, `.limit_bytes`, `.rss_bytes`, `.keys` (by
+- [x] **M15-01** Instruments: `pepperx.memory.used_bytes`, `.limit_bytes`, `.rss_bytes`, `.keys` (by
   container and type), `.evictions` (by policy), `.oom_rejections`, `.keyspace.hits`, `.misses`;
   `pepperx.datatype.operations` and `.operation.duration` (by type and command);
   `pepperx.resp.pubsub.messages`, `.subscribers`; `pepperx.resp.transactions` (by outcome);
   `pepperx.resp.blocked_clients`; `pepperx.snapshot.writes`, `.lag_seconds`, `.dirty`.
-- [ ] **M15-02** Resource attribute `pepperx.mode`.
-- [ ] **M15-03** No span per Memory-mode command beyond the RESP command span; spans for eviction
+- [x] **M15-02** Resource attribute `pepperx.mode`.
+- [x] **M15-03** No span per Memory-mode command beyond the RESP command span; spans for eviction
   passes, active expiry passes, snapshot passes, and Durable data-type transactions.
 - [ ] **M15-04** Grafana: `pepperx-memory.json` (Memory) and `pepperx-data-types.json` (both modes:
   operations by type, latency by command, transactions, pub/sub, blocked clients, snapshot lag), and
   a mode row on the overview dashboard.
-- [ ] **M15-05** Rate-limited log lines for eviction pressure, OOM refusals, snapshot lag, and
+- [x] **M15-05** Rate-limited log lines for eviction pressure, OOM refusals, snapshot lag, and
   policy or limit changes. Keys only at Debug; values never.
 
 **Tests:** T-TEL-01 to T-TEL-25. **Gate:** both dashboards show live data in the compose repro.
@@ -1330,13 +1330,13 @@ command interface, so an application can use hashes or streams without a Redis c
   `VectorSimilarAsync`, `SearchAsync`, `AggregateAsync`, and so on, each a thin call to the command
   endpoint); index listing and details; memory stats and top keys; restart with confirmation. Same surface over
   WebSockets.
-- [ ] **M17-03** Errors: `InsufficientStorage`, `NotSupportedInMode`, `DataLossConfirmationRequired`,
+- [x] **M17-03** Errors: `InsufficientStorage`, `NotSupportedInMode`, `DataLossConfirmationRequired`,
   `InvalidValueEnvelope` (with JSON path), `CommandError` (with the Redis message),
   `CommandNotAllowed`.
-- [ ] **M17-04** Console apps and examples: a data-types walkthrough (leaderboard, session hash, job
+- [x] **M17-04** Console apps and examples: a data-types walkthrough (leaderboard, session hash, job
   queue with a stream and consumer group, atomic transfer with a transaction) that runs in either
   mode.
-- [ ] **M17-05** SDK READMEs and `sdk/README.md`.
+- [x] **M17-05** SDK READMEs and `sdk/README.md`.
 
 **Tests:** T-SDK-CS-01 to 60, T-SDK-PY-01 to 60, T-SDK-JS-01 to 60, against both modes. **Gate:** all
 SDK suites green; console apps run end to end.
@@ -1345,8 +1345,8 @@ SDK suites green; console apps run end to end.
 
 ## Phase M18: Postman
 
-- [ ] **M18-01** Environment: `memoryBaseUrl` beside `baseUrl`.
-- [ ] **M18-02** Folder **Data types**: write and read an envelope for each type, member paging,
+- [x] **M18-01** Environment: `memoryBaseUrl` beside `baseUrl`.
+- [x] **M18-02** Folder **Data types**: write and read an envelope for each type, member paging,
   enumeration by `valueType`, a malformed envelope (`400` example), the command endpoint for each
   type, a transaction that commits and one aborted by a watched version, a command error example.
 - [ ] **M18-02A** Folder **Redis 8 types and search**: envelope write and read for JSON, each sketch,
@@ -1355,9 +1355,9 @@ SDK suites green; console apps run end to end.
 - [ ] **M18-03** Folder **Memory mode**: health mode, memory stats, top keys, live policy and limit
   change, restart with and without confirmation, rehydrate refused, a `507` example, cache
   `Applicable: false`.
-- [ ] **M18-04** Saved responses on every existing object request updated with `ValueType`,
+- [x] **M18-04** Saved responses on every existing object request updated with `ValueType`,
   `Version`, and the new headers.
-- [ ] **M18-05** `pm.test` assertions on every request so Newman runs clean; descriptions with no
+- [x] **M18-05** `pm.test` assertions on every request so Newman runs clean; descriptions with no
   em-dashes.
 
 **Tests:** T-PST-01 to T-PST-06. **Gate:** Newman green against a Durable stack and a Memory node.
@@ -2517,3 +2517,45 @@ deviation from this plan (new decisions go into §2 as well).
   branches added (T-VEC-50, the sketch expiry case, T-KEY-27, T-SME-29 and 30), and T-XST-42's exact-trim
   bound is judged on the best of three runs (it took 2.1 s once under load, 0.75 s alone). Merged
   regression on net10.0: 4238 cases, 4149 passed, 0 failed, 89 skipped.
+- **2026-12-06: M18 and the Newman scripts of M20-07 (agent track, merged).** Collection and
+  environment: `memoryBaseUrl`, a Data types folder (an envelope for every core type, paging, `/command`
+  per family, errors, transactions with WATCH and EXECABORT), a Redis 8 types and search folder (search
+  requests tolerate "unknown command" until M11E), a Memory mode folder written from M13-03, a Backups
+  folder, saved examples on 131 requests, and `pm.test` assertions on all 210. A first request records
+  the node's mode so expectations adjust. `tests/newman.sh` and `.bat` take a base URL and exit
+  non-zero on failure. Newman: 520 assertions, 5 failed, all on M13-03 Memory routes not built yet.
+  Fixes: backup restore compared local-time export timestamps with UTC and skipped objects expiring
+  within the host's UTC offset (T-BKP-51); the old JSON write request sent `Data` instead of
+  `DataBase64`. Open: S3 UploadPartCopy returns 501 because the S3 library refuses it before PepperX's
+  handler. M18-02A and M18-03 tick once M11E and M13-03 land. Merged regression on net10.0: 4239
+  cases, 4150 passed, 0 failed, 89 skipped.
+- **2026-12-06: M17 SDKs (agent track, merged).** C#, Python, and JavaScript at 0.2.0: models for
+  every envelope type (C# names the JSON envelope `JsonDocumentValue` to avoid clashing with
+  `System.Text.Json.Nodes.JsonValue`), command and transaction with WATCH, typed reads with paging and a
+  page walker, typed writes, per-type wrappers, backups, health and mode, restart with confirmation, six
+  typed errors, unknown event types mapped to a fallback, data-types walkthroughs in all three, READMEs.
+  Search wrappers are `SearchIndexAsync`/`AggregateIndexAsync`. Tests against a Durable and a Memory
+  node: C# 38 passed and 3 skipped on each, Python 64 and 65 passed, JS 57 and 58 passed; skips are
+  the M13-03 memory routes, the WebSocket `Memory` operation, and search. Written from the plan and to
+  be checked when M13-03 lands: `GET /v1.0/admin/memory`, `/admin/memory/top-keys`, the WebSocket
+  `Memory` operation, `ValueTypes` on the event filter. M17-01 and M17-02 stay open for those and a
+  `SearchIndexInfo` model. Server findings passed to the M13 to M15 track: an unknown WebSocket
+  operation gets no reply; WebSocket `Health` lacks `Mode`. SDK-only merge; server regression
+  unchanged (4239 cases, 0 failed).
+- **2026-12-06: M13-03 to M13-06, M14, M15 (agent track, merged).** Memory admin routes
+  (`GET`/`PUT /v1.0/admin/memory`, `GET /v1.0/admin/memory/top-keys?count=&container=&valueType=`;
+  Durable answers 200 with `Applicable: false`, and `PUT` 409 `NotSupportedInMode`), stats
+  `KeysByType` and `Snapshots`, settings blocks `Memory`, `StructuredValues`, `RespDataTypes` with
+  `AppliedLive` and `RestartRequired` (`Warnings` carries only mode-switch data-loss notices), OpenAPI for
+  every new route, request history. S3 503 SlowDown under memory pressure; WebSocket `Memory`,
+  `MemoryTopKeys`, `MemoryUpdate`, `ValueTypes` event filter, `Mode` in `Health`, and a 400 reply with the
+  RequestId for unknown operations; MCP `pepperx_memory_stats`, `_top_keys`, `_update`. Telemetry: memory,
+  data-type, keyspace, RESP, snapshot, and mode instruments, spans per M15-03, `pepperx.mode` resource
+  attribute (appended to `OTEL_RESOURCE_ATTRIBUTES` at pipeline start, as Radiant 0.1.4 has no setting),
+  rate-limited log lines, dashboards `pepperx-memory.json` and `pepperx-data-types.json`, Mode and
+  Backups rows on the existing dashboards. Fixes: Memory-mode refused large writes surfaced as a broken
+  pipe (the refused body is now drained up to 64 MiB), a refused CompleteMultipartUpload lost the upload,
+  unknown enum values in WebSocket bodies gave 500. `Modified` events carry the keyspace event name in
+  `Command`. M15-04 awaits the compose repro; M12 must call the pub/sub and blocked-client telemetry hooks
+  and read the RESP settings live. Merged regression on net10.0: 4419 cases, 4338 passed, 0 failed,
+  81 skipped.

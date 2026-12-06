@@ -37,6 +37,12 @@ namespace PepperX.Server.Api.Mcp
         /// </summary>
         public BackupService? Backups { get; set; } = null;
 
+        /// <summary>
+        /// Memory surface for the memory tools (M14-03), set by the host before <c>Start</c>; null answers them with
+        /// an error.
+        /// </summary>
+        public MemoryAdminService? Memory { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -156,6 +162,7 @@ namespace PepperX.Server.Api.Mcp
 
             RegisterTools();
             RegisterBackupTools();
+            RegisterMemoryTools();
 
             _ = _Http.StartAsync(_Cts.Token);
             _ = _Tcp.StartAsync(_Cts.Token);
@@ -322,11 +329,52 @@ namespace PepperX.Server.Api.Mcp
                 });
             }
 
-            Reg("pepperx_stats", "Aggregate statistics.", SchemaNoArgs(), async (a, ct) =>
+            Reg("pepperx_stats", "Aggregate statistics of this node: mode (Durable, where everything persists in PostgreSQL and extent files and is shared by every node; or Memory, where data lives only in this process and is lost when it stops), container, object, and byte totals, keysByType (keys per Redis data type), the memory section in Memory mode, the snapshot section in Durable mode, backups, storage and database size, and nodes.", SchemaNoArgs(), async (a, ct) =>
                 Ok(await _Statistics.GetAsync(ct).ConfigureAwait(false)));
 
             Reg("pepperx_nodes", "List cluster nodes.", SchemaNoArgs(), async (a, ct) =>
                 Ok(await _Statistics.GetNodesAsync(ct).ConfigureAwait(false)));
+        }
+
+        private void RegisterMemoryTools()
+        {
+            // M14-03: the memory surface. A Durable node answers the reports with applicable false (it has no
+            // memory limit) and refuses an update with NotSupportedInMode.
+            Reg("pepperx_memory_stats", "Memory report of this node. In Memory mode (data held only in process memory, lost when the process stops) it returns the memory limit (maxMemoryBytes), accounted bytes in use (usedBytes), the process working set, the eviction policy (Redis names: noeviction refuses writes at the limit with InsufficientStorage; allkeys-lru, allkeys-lfu, allkeys-random, volatile-lru, volatile-lfu, volatile-random, volatile-ttl evict keys to make room), keys and bytes by data type, per-container usage, and the eviction, expiry, out-of-memory, and keyspace hit and miss counters. In Durable mode applicable is false: Durable nodes keep data on disk and in PostgreSQL and have no memory limit.", SchemaNoArgs(), async (a, ct) =>
+                Ok(RequireMemory().GetMemory()));
+
+            Reg("pepperx_memory_top_keys", "The largest keys of a Memory-mode node by the memory they use (what Redis MEMORY USAGE reports), largest first, with data type, member count, expiry, and idle seconds. Use it to find what fills memory before raising the limit or changing the eviction policy. In Durable mode applicable is false and keys is empty.", Schema(new
+            {
+                count = Prop("integer", "Keys to return, 1 to 1000. Defaults to 20."),
+                container = Prop("string", "Only keys of this container."),
+                valueType = Prop("string", "Only keys of this data type: String, Hash, List, Set, SortedSet, Stream, Json, TimeSeries, VectorSet, BloomFilter, CuckooFilter, CountMinSketch, TopK, TDigest.")
+            }), async (a, ct) =>
+            {
+                ValueTypeEnum? type = null;
+                if (!string.IsNullOrEmpty(a.ValueType))
+                {
+                    ValueTypeEnum parsed;
+                    if (!Enum.TryParse(a.ValueType, true, out parsed) || !Enum.IsDefined(parsed)) return Err("valueType '" + a.ValueType + "' is not a data type.");
+                    type = parsed;
+                }
+                long? count = a.Count;
+                if (count.HasValue && (count.Value < 1 || count.Value > 1000)) return Err("count must be from 1 to 1000.");
+                return Ok(RequireMemory().GetTopKeys(count.HasValue ? (int)count.Value : null, a.Container, type));
+            });
+
+            Reg("pepperx_memory_update", "Change the memory limit, eviction policy, or eviction sampling of a Memory-mode node at once (like Redis CONFIG SET maxmemory and maxmemory-policy) and save it to the settings file. Lowering the limit evicts keys in the background under an evicting policy, or refuses growth under noeviction. Returns the memory report after the change. Refused in Durable mode.", Schema(new
+            {
+                maxMemoryBytes = Prop("integer", "Memory limit in bytes: 0 for 75% of available memory, or 16 MiB to 1 TiB."),
+                evictionPolicy = Prop("string", "noeviction, allkeys-lru, allkeys-lfu, allkeys-random, volatile-lru, volatile-lfu, volatile-random, or volatile-ttl."),
+                evictionSampleSize = Prop("integer", "Keys sampled per eviction, 1 to 64 (Redis maxmemory-samples).")
+            }), async (a, ct) =>
+                Ok(RequireMemory().Update(new MemoryUpdateRequest { MaxMemoryBytes = a.MaxMemoryBytes, EvictionPolicy = a.EvictionPolicy, EvictionSampleSize = a.EvictionSampleSize })));
+        }
+
+        private MemoryAdminService RequireMemory()
+        {
+            if (Memory == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "The memory surface is not available on this node.");
+            return Memory;
         }
 
         private void RegisterBackupTools()

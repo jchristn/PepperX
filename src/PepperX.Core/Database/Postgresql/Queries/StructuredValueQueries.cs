@@ -8,6 +8,12 @@ namespace PepperX.Core.Database.Postgresql.Queries
     internal static class StructuredValueQueries
     {
         /// <summary>
+        /// Count live (active, unexpired) keys by value type, cluster-wide. Returns <c>value_type</c> and the count.
+        /// </summary>
+        internal const string CountKeysByType =
+            "SELECT value_type, count(*) FROM extents WHERE state = 'Active' AND (expires_utc IS NULL OR expires_utc > now()) GROUP BY value_type;";
+
+        /// <summary>
         /// The stale-snapshot predicate on an <c>extents</c> row (matches <c>ix_extents_snapshot_stale</c>).
         /// </summary>
         internal const string Stale = "state = 'Active' AND value_type <> 0 AND (snapshot_utc IS NULL OR snapshot_utc < last_update_utc)";

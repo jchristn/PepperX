@@ -263,6 +263,22 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<Dictionary<ValueTypeEnum, long>> CountKeysByTypeAsync(CancellationToken token = default)
+        {
+            Dictionary<ValueTypeEnum, long> counts = new Dictionary<ValueTypeEnum, long>();
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(StructuredValueQueries.CountKeysByType))
+            await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+            {
+                while (await reader.ReadAsync(token).ConfigureAwait(false))
+                {
+                    ValueTypeEnum type = (ValueTypeEnum)Convert.ToInt32(reader.GetValue(0));
+                    counts[type] = reader.GetInt64(1);
+                }
+            }
+            return counts;
+        }
+
+        /// <inheritdoc />
         public async Task<IAsyncDisposable?> TryClaimSnapshotAsync(string extentId, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(extentId)) throw new ArgumentNullException(nameof(extentId));

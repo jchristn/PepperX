@@ -1,10 +1,12 @@
 namespace PepperX.Core.DataTypes.Engine
 {
     using System;
+    using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Enums;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// A parsed command with a typed request and result: the engine operation is a delegate over
@@ -56,8 +58,26 @@ namespace PepperX.Core.DataTypes.Engine
         public override async Task<CommandReply> ExecuteAsync(IDataTypeEngine engine, DataTypeContext context, CancellationToken token = default)
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
-            TResult result = await ExecuteTypedAsync(engine, context, token).ConfigureAwait(false);
-            return _Reply(TypedRequest, result, context.ReplyProtocol);
+            if (!DataTypeTelemetry.OperationsEnabled())
+            {
+                TResult plain = await ExecuteTypedAsync(engine, context, token).ConfigureAwait(false);
+                return _Reply(TypedRequest, plain, context.ReplyProtocol);
+            }
+
+            // M15-01: one measurement per command on every protocol, with no span of its own (M15-03).
+            long started = Stopwatch.GetTimestamp();
+            bool ok = false;
+            try
+            {
+                TResult result = await ExecuteTypedAsync(engine, context, token).ConfigureAwait(false);
+                CommandReply reply = _Reply(TypedRequest, result, context.ReplyProtocol);
+                ok = !reply.IsError;
+                return reply;
+            }
+            finally
+            {
+                DataTypeTelemetry.RecordOperation(Spec.Family, Spec.LowerName, Stopwatch.GetElapsedTime(started).TotalSeconds, ok);
+            }
         }
 
         /// <summary>

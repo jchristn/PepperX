@@ -20,6 +20,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
     using PepperX.Core.Settings;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// The data-type surface the non-RESP protocols share: the command interface (D13, D33) and structured-value
@@ -142,6 +143,7 @@ namespace PepperX.Core.Services
                 }
                 catch (CommandException ex)
                 {
+                    DataTypeTelemetry.RecordTransaction(DataTypeTelemetry.OutcomeExecAborted);
                     throw new CommandException("EXECABORT Transaction discarded because of previous errors: Commands[" + i + "] (" + (entry.Command ?? String.Empty) + "): " + ex.Message);
                 }
             }

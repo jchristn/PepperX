@@ -38,6 +38,16 @@ namespace PepperX.Sdk.Models
         /// <summary>UTC expiry, or null when the object never expires.</summary>
         public DateTime? ExpiresUtc { get; set; } = null;
 
+        /// <summary>Type of the value. For a structured value, <see cref="Data"/> holds its JSON envelope;
+        /// use <c>ReadValueAsync</c> to get it typed.</summary>
+        public ValueTypeEnum ValueType { get; set; } = ValueTypeEnum.String;
+
+        /// <summary>Version of the value, or zero when the server does not report it.</summary>
+        public long Version { get; set; } = 0;
+
+        /// <summary>Member count of a structured value; zero for strings.</summary>
+        public long MemberCount { get; set; } = 0;
+
         #endregion
 
         #region Private-Members

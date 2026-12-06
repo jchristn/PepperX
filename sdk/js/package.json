@@ -1,6 +1,6 @@
 {
   "name": "@pepperx/sdk",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "Client SDK for PepperX, a high-performance key-value store with rich metadata.",
   "license": "MIT",
   "author": "Joel Christner",
@@ -28,7 +28,9 @@
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
     "lint": "tsc -p tsconfig.json --noEmit",
-    "example": "node --experimental-strip-types examples/console.ts"
+    "typecheck": "tsc -p tsconfig.test.json",
+    "example": "node examples/console.mjs",
+    "example:datatypes": "node examples/datatypes.mjs"
   },
   "engines": {
     "node": ">=18"

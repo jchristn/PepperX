@@ -9,6 +9,16 @@ namespace PepperX.Sdk.Models
     {
         #region Public-Members
 
+        /// <summary>The node's mode.</summary>
+        public ServerModeEnum Mode { get; set; } = ServerModeEnum.Durable;
+
+        /// <summary>Memory accounting on a Memory-mode node; null in Durable mode.</summary>
+        public MemoryStatistics? Memory { get; set; } = null;
+
+        /// <summary>Backup and extent-reference counters. <see cref="BackupStatistics.Applicable"/> is false in
+        /// Memory mode. Null when talking to a server older than v0.2.0.</summary>
+        public BackupStatistics? Backups { get; set; } = null;
+
         /// <summary>Total number of containers.</summary>
         public long ContainerCount { get; set; } = 0;
 
