@@ -183,9 +183,26 @@ namespace PepperX.Core.DataTypes.Vectors
         /// <returns>The node.</returns>
         public HnswNode AddStored(byte[] element, byte[] quants, float l2, float range, ulong id, byte[]? attributes, int ef)
         {
+            return AddStored(element, quants, l2, range, id, -1, attributes, ef);
+        }
+
+        /// <summary>
+        /// Add an element from its stored form at a given HNSW level.
+        /// </summary>
+        /// <param name="element">Element (not in the set).</param>
+        /// <param name="quants">Stored vector bytes.</param>
+        /// <param name="l2">L2 norm.</param>
+        /// <param name="range">Q8 range.</param>
+        /// <param name="id">Node id to keep, or 0 to assign the next one.</param>
+        /// <param name="level">Level, or -1 to draw one.</param>
+        /// <param name="attributes">Attributes or null.</param>
+        /// <param name="ef">Build exploration factor.</param>
+        /// <returns>The new node.</returns>
+        public HnswNode AddStored(byte[] element, byte[] quants, float l2, float range, ulong id, int level, byte[]? attributes, int ef)
+        {
             if (element == null) throw new ArgumentNullException(nameof(element));
             if (_ByElement.ContainsKey(element)) throw new ArgumentException("The element is already in the set.", nameof(element));
-            HnswNode node = Graph.InsertQuantized(quants, l2, range, id, element, attributes, ef);
+            HnswNode node = Graph.InsertQuantized(quants, l2, range, id, level, element, attributes, ef);
             if (attributes != null) AttributeCount++;
             Remember(node);
             return node;
