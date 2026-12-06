@@ -16481,7 +16481,7 @@
                     "{{objectKey}}"
                   ]
                 },
-                "description": "PutObject. Streams the body; the SDKs' AWS streaming-signature format is decoded before storage. Expiry is set through user metadata (see S3_API.md#object-expiry); GetObject and HeadObject return it as x-amz-meta-pepperx-expires-utc.",
+                "description": "PutObject. Streams the body; the SDKs' AWS streaming-signature format is decoded before storage. Replies with an ETag header: the quoted MD5 hex of the stored bytes, the value HeadObject, GetObject, and ListObjects report. Expiry is set through user metadata (see S3_API.md#object-expiry); GetObject and HeadObject return it as x-amz-meta-pepperx-expires-utc.",
                 "body": {
                   "mode": "raw",
                   "raw": "hello from PepperX over S3",
@@ -16499,7 +16499,8 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"ETag is the quoted MD5 of the body\", function () { pm.expect(pm.response.headers.get(\"ETag\")).to.eql('\"' + require('crypto-js').MD5(\"hello from PepperX over S3\").toString() + '\"'); });"
                     ]
                   }
                 }
@@ -16562,12 +16563,126 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"ETag matches PutObject\", function () { pm.expect(pm.response.headers.get(\"ETag\")).to.eql('\"' + require('crypto-js').MD5(\"hello from PepperX over S3\").toString() + '\"'); });",
+                      "pm.test(\"Content-Type is the stored one\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"text/plain\"); });"
                     ]
                   }
                 }
               ],
               "id": "988b86dc-b260-57ba-88b6-57d3f15645cc"
+            },
+            {
+              "name": "Copy object",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "x-amz-copy-source",
+                    "value": "/{{container}}/{{objectKey}}",
+                    "description": "Source bucket and key, URL-encoded; the leading slash is optional. A versionId is accepted only as null."
+                  },
+                  {
+                    "key": "x-amz-metadata-directive",
+                    "value": "REPLACE",
+                    "description": "COPY (default) keeps the source's content type and expiry; REPLACE takes them from this request. Required to copy an object onto itself.",
+                    "disabled": true
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain",
+                    "description": "Used only with x-amz-metadata-directive: REPLACE.",
+                    "disabled": true
+                  },
+                  {
+                    "key": "x-amz-meta-pepperx-ttl-seconds",
+                    "value": "3600",
+                    "description": "Expiry for the copy, used only with x-amz-metadata-directive: REPLACE.",
+                    "disabled": true
+                  },
+                  {
+                    "key": "x-amz-tagging-directive",
+                    "value": "REPLACE",
+                    "description": "COPY (default) keeps the source's tags; REPLACE takes them from x-amz-tagging.",
+                    "disabled": true
+                  },
+                  {
+                    "key": "x-amz-tagging",
+                    "value": "team=platform",
+                    "description": "Tags for the copy, used only with x-amz-tagging-directive: REPLACE.",
+                    "disabled": true
+                  },
+                  {
+                    "key": "x-amz-copy-source-if-match",
+                    "value": "\"etag\"",
+                    "description": "Copy only if the source's ETag matches (412 PreconditionFailed otherwise). Also -if-none-match, -if-modified-since, -if-unmodified-since.",
+                    "disabled": true
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-copy",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-copy"
+                  ]
+                },
+                "description": "CopyObject. Server-side copy of the object named by x-amz-copy-source, within or across buckets. Replies 200 with CopyObjectResult (ETag and LastModified). A structured value copies as a structured value, as RESP COPY does. See S3_API.md#copyobject."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"CopyObjectResult with the source's ETag and LastModified\", function () {",
+                      "    const text = pm.response.text();",
+                      "    pm.expect(text).to.include(\"CopyObjectResult\");",
+                      "    pm.expect(text).to.include(require('crypto-js').MD5(\"hello from PepperX over S3\").toString());",
+                      "    pm.expect(text).to.include(\"<LastModified>\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "id": "048db60a-46f6-5789-adde-2a899aaea89a"
+            },
+            {
+              "name": "Get copied object",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-copy",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-copy"
+                  ]
+                },
+                "description": "GetObject of the copy made by Copy object: the same bytes and ETag as the source."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Body copied\", function () { pm.expect(pm.response.text()).to.eql(\"hello from PepperX over S3\"); });",
+                      "pm.test(\"ETag copied\", function () { pm.expect(pm.response.headers.get(\"ETag\")).to.eql('\"' + require('crypto-js').MD5(\"hello from PepperX over S3\").toString() + '\"'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "98f66db9-4036-5c53-84fa-500510d5c3e3"
             },
             {
               "name": "Put object tagging",
@@ -16837,10 +16952,8 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "// Known gap: the S3 listener answers UploadPartCopy with 501 NotImplemented before PepperX sees it (REST copy part works).",
-                      "const copyGap = pm.response.code === 501 && /NotImplemented/.test(pm.response.text());",
-                      "if (copyGap) { console.log('S3 UploadPartCopy answered 501 NotImplemented (known S3 surface gap)'); }",
-                      "pm.test(\"Status is 200 (501 NotImplemented is a known S3 gap, logged)\", function () { if (copyGap) { return; } pm.expect(pm.response.code).to.eql(200); pm.expect(pm.response.text()).to.include(\"CopyPartResult\"); });"
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"CopyPartResult\", function () { pm.expect(pm.response.text()).to.include(\"CopyPartResult\"); });"
                     ]
                   }
                 }
@@ -17118,7 +17231,7 @@
                 "description": "DeleteObjects. DESTRUCTIVE. Batch delete; the body lists the keys to remove.",
                 "body": {
                   "mode": "raw",
-                  "raw": "<Delete>\n  <Object><Key>{{objectKey}}</Key></Object>\n</Delete>",
+                  "raw": "<Delete>\n  <Object><Key>{{objectKey}}</Key></Object>\n  <Object><Key>{{objectKey}}-copy</Key></Object>\n</Delete>",
                   "options": {
                     "raw": {
                       "language": "xml"

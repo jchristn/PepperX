@@ -518,10 +518,17 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="value">Value.</param>
         /// <param name="expiresUtc">Expiry, or null.</param>
         /// <param name="reservedBytes">Bytes the caller already reserved for this value.</param>
+        /// <param name="labelsAndTagsFrom">Metadata whose labels and tags the new entry carries (<c>COPY</c>, as the
+        /// Durable engine copies them), or null for none.</param>
         /// <returns>The entry.</returns>
-        internal MemoryEntry Replace(MemoryContainer container, MemoryEntry? old, string key, MemoryValue value, DateTime? expiresUtc, long reservedBytes = 0)
+        internal MemoryEntry Replace(MemoryContainer container, MemoryEntry? old, string key, MemoryValue value, DateTime? expiresUtc, long reservedBytes = 0, Extent? labelsAndTagsFrom = null)
         {
             Extent metadata = NewExtent(container, key, value.ValueType, SizeOf(value), expiresUtc);
+            if (labelsAndTagsFrom != null)
+            {
+                metadata.Labels = new List<string>(labelsAndTagsFrom.Labels);
+                metadata.Tags = new Dictionary<string, string>(labelsAndTagsFrom.Tags);
+            }
             MemoryEntry entry = Store.PrepareEntry(metadata, value, 0, reservedBytes);
             if (value.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = value.ValueBytes;
             entry.PendingNew = old == null || old.Removed;

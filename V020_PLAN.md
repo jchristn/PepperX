@@ -3279,3 +3279,18 @@ deviation from this plan (new decisions go into §2 as well).
   5417 cases, 5386 passed, 1 failed, 30 skipped; the failure is T-SRV-24 (the OTLP log bridge), which could
   not bind ports 8000 to 8004 because a compose stack for the M15-04 check held them, and is rerun after
   that stack is down.
+- **2026-12-06: S3 PutObject ETag and CopyObject (agent track, merged).** PutObject replies with the
+  quoted MD5 hex `ETag`, the value HeadObject, GetObject, and ListObjects report; multipart objects keep
+  `md5-N`. CopyObject works within and across buckets in both modes: `x-amz-copy-source` with URL
+  encoding and `?versionId=null`, `x-amz-metadata-directive` COPY or REPLACE, copy-source conditions (412),
+  `CopyObjectResult` with `ETag` and `LastModified`, strings byte for byte (a multipart source gets a plain
+  MD5 ETag, as in AWS) and structured values as envelopes. Fixes: HeadObject reports the stored content type
+  instead of `application/octet-stream`; Memory RESP `COPY` keeps labels and tags, as Durable did. Postman
+  gains Copy object and ETag checks, and UploadPartCopy no longer tolerates 501; `tests/AwsCliTest.bat` and
+  `MinioClientTest.bat` gain copy steps (not run here). Deviations, documented in `S3_API.md`: an envelope
+  PutObject's ETag is the MD5 of the bytes sent while HeadObject reports the MD5 of the rendered envelope;
+  a structured copy cannot take new tags, and types RESP `COPY` refuses answer 501; a structured copy with
+  REPLACE sets its expiry in a second step; only the `null` source version id is accepted. Merge: two table
+  conflicts in `S3_API.md`, both sides kept. T-SRV-24, which failed on the M22 merge because ports 8000 to
+  8004 were held by a compose stack, passes here. Merged regression on net10.0: 5435 cases, 5405 passed,
+  0 failed, 30 skipped.

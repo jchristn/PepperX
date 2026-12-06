@@ -404,6 +404,18 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Check a key exactly as a write does (non-empty, within <c>Storage.MaxKeyBytes</c>), for a caller that
+        /// writes through another path (the S3 structured-value copy, which runs on the data-type engine).
+        /// </summary>
+        /// <param name="key">Object key.</param>
+        /// <exception cref="ArgumentException">The key is empty.</exception>
+        /// <exception cref="ObjectTooLargeException">The key exceeds <c>Storage.MaxKeyBytes</c>.</exception>
+        public void ValidateWriteKey(string key)
+        {
+            ValidateKey(key);
+        }
+
+        /// <summary>
         /// Write a string's extent file without touching the database, for a caller that inserts the row inside
         /// its own transaction (the Durable engine, which holds the key lock, D8 and D10). The key, metadata, and
         /// size ceilings are checked exactly as in <see cref="WriteAsync"/>. After the caller commits, call

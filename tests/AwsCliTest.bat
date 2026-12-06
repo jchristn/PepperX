@@ -90,6 +90,12 @@ call :res "PutObject (second)" %errorlevel%
 %AWS% s3api head-object --bucket %BUCKET% --key hello.txt >nul 2>&1
 call :res "HeadObject" %errorlevel%
 
+%AWS% s3api copy-object --bucket %BUCKET% --key copy.txt --copy-source %BUCKET%/hello.txt >nul 2>&1
+call :res "CopyObject" %errorlevel%
+
+%AWS% s3api copy-object --bucket %BUCKET% --key copy.txt --copy-source %BUCKET%/hello.txt --metadata-directive REPLACE --content-type text/plain >nul 2>&1
+call :res "CopyObject (metadata REPLACE)" %errorlevel%
+
 del "%OUTF%" 2>nul
 %AWS% s3api get-object --bucket %BUCKET% --key hello.txt "%OUTF%" >nul 2>&1
 call :res "GetObject" %errorlevel%
@@ -154,7 +160,7 @@ if defined UPLOADID (
 %AWS% s3api delete-object --bucket %BUCKET% --key hello.txt >nul 2>&1
 call :res "DeleteObject" %errorlevel%
 
-%AWS% s3api delete-objects --bucket %BUCKET% --delete "Objects=[{Key=second.txt}]" >nul 2>&1
+%AWS% s3api delete-objects --bucket %BUCKET% --delete "Objects=[{Key=second.txt},{Key=copy.txt}]" >nul 2>&1
 call :res "DeleteObjects (batch)" %errorlevel%
 
 %AWS% s3api delete-bucket --bucket %BUCKET% >nul 2>&1

@@ -156,9 +156,10 @@ await client.PutBucketAsync("telemetry");
 
 | Operation | Notes |
 |---|---|
-| `PutObject` | Streams the body; supports AWS chunked/streaming signatures. With the envelope content type, writes a [structured value](#structured-values) |
+| `PutObject` | Streams the body; supports AWS chunked/streaming signatures; replies with the `ETag`. With the envelope content type, writes a [structured value](#structured-values) |
+| `CopyObject` | Server-side copy within or across buckets; see [CopyObject](#copyobject) |
 | `GetObject` | Supports `Range`. A structured value returns its JSON envelope |
-| `HeadObject` | Metadata without the body |
+| `HeadObject` | Metadata without the payload (length, `ETag`, `Content-Type`, expiry) |
 | `DeleteObject` | Any type |
 | `DeleteObjects` | Batch delete |
 | `GetObjectTagging` / `PutObjectTagging` / `DeleteObjectTagging` | Object tags |
@@ -166,6 +167,53 @@ await client.PutBucketAsync("telemetry");
 `PutObject` accepts the AWS streaming-signature body format (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`),
 which the SDKs use by default for uploads. The chunk framing is decoded before the payload is stored,
 so an object uploaded by an SDK is byte-identical to the same object uploaded by `curl` over REST.
+
+`PutObject` replies with an `ETag` header: the quoted MD5 hex of the stored bytes, the same value
+`HeadObject`, `GetObject`, and `ListObjects` report afterwards, so SDKs that check the ETag against
+their own MD5 of the upload (and tools such as `rclone` and `s3cmd`) accept it. A `PutObject` with the
+value envelope content type (`application/vnd.pepperx.value+json`), which stores a structured value,
+replies with the MD5 of the envelope bytes the client sent. A structured value's `GetObject` and
+`HeadObject` ETag is the MD5 of the envelope PepperX renders, so the two agree when the client sent the
+envelope in that rendered form (for example, one it read back); with other spacing or member order they
+differ, while the value is the same.
+
+### CopyObject
+
+`PUT /{bucket}/{key}` with `x-amz-copy-source: {source-bucket}/{source-key}` (URL-encoded, leading slash
+optional) copies an object on the server, within a bucket or across buckets, and replies `200` with a
+`CopyObjectResult` holding the new object's `ETag` and `LastModified` (the values `HeadObject` then
+reports).
+
+- **Strings** are copied byte for byte. The copy's ETag is the MD5 of its bytes, so the copy of a
+  multipart-assembled object has a plain MD5 ETag, as in Amazon S3.
+- **Structured values** are copied as structured values of the same type, exactly as RESP `COPY ... REPLACE`
+  copies them (members, expiry, labels, and tags; the copy is independent of the source). The types
+  RESP `COPY` refuses (vector sets, Bloom and Cuckoo filters, Count-min sketches, Top-K, and t-digest)
+  are refused with `501 NotImplemented`. The ETag is that of the copy's JSON envelope.
+- **`x-amz-metadata-directive`.** `COPY` (the default) keeps the source's content type, labels, metadata
+  object, and expiry (the same absolute time; none stays none). `REPLACE` takes the content type and the
+  [expiry user metadata](#object-expiry) from the request, exactly as `PutObject` does, so a `REPLACE` with
+  no expiry metadata gets the destination bucket's default TTL, if it has one. A structured value always
+  keeps its envelope content type.
+- **`x-amz-tagging-directive`.** `COPY` (the default) keeps the source's tags; `REPLACE` takes them from
+  `x-amz-tagging`. A structured value's copy cannot be given new tags (`501 NotImplemented`). Any other
+  value of either directive fails with `InvalidArgument`.
+- **Copying onto itself** (same bucket and key) requires `x-amz-metadata-directive: REPLACE`, as in
+  Amazon S3; without it the request fails with `400 InvalidRequest`. With it, the bytes (or the
+  structured value) stay and the new metadata and expiry apply.
+- **Conditions.** `x-amz-copy-source-if-match`, `-if-none-match`, `-if-modified-since`, and
+  `-if-unmodified-since` follow the same Amazon S3 rules as [UploadPartCopy](#multipart-upload)
+  (`412 PreconditionFailed`); the ETag compared is the one `HeadObject` reports for the source.
+- **Versions.** PepperX keeps no versions, so a `versionId` in the copy source is accepted only as `null`.
+- The destination must be an existing bucket (`NoSuchBucket`), and its key is checked as for any write
+  (`Storage.MaxKeyBytes`). A refused copy writes nothing.
+
+```bash
+aws --endpoint-url http://localhost:8001 s3 cp s3://telemetry/metrics/cpu.json s3://archive/cpu.json
+aws --endpoint-url http://localhost:8001 s3api copy-object --bucket archive --key cpu.json \
+  --copy-source telemetry/metrics/cpu.json --metadata-directive REPLACE \
+  --content-type application/json --metadata pepperx-ttl-seconds=86400
+```
 
 ### Multipart upload
 
@@ -370,7 +418,7 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | Bucket already exists | `BucketAlreadyExists` | 409 |
 | Bucket not empty | `BucketNotEmpty` | 409 |
 | Payload too large, or envelope over `Storage.MaxStructuredWriteBytes` | `EntityTooLarge` | 413 |
-| Malformed request, malformed envelope (`InvalidValueEnvelope`), or invalid expiry metadata | `InvalidArgument` | 400 |
+| Malformed request (a bad expiry or directive value, a malformed `x-amz-copy-source`, a bad `max-keys`), malformed envelope (`InvalidValueEnvelope`), or invalid expiry metadata | `InvalidArgument` | 400 |
 | Memory mode: the write needs more memory than `Storage.Memory.MaxMemoryBytes` allows and nothing can be evicted | `SlowDown` | 503 |
 | Range outside the object or envelope | `InvalidRange` | 416 |
 | Unknown/expired multipart upload | `NoSuchUpload` | 404 |
@@ -381,6 +429,11 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | `UploadPartCopy` range outside the source object | `InvalidRange` | 416 |
 | `UploadPartCopy` copy-source condition failed | `PreconditionFailed` | 412 |
 | `UploadPartCopy` source `versionId` other than `null`, or a structured-value source | `InvalidArgument` | 400 |
+| `CopyObject` source missing | `NoSuchKey` | 404 |
+| `CopyObject` copy-source condition failed | `PreconditionFailed` | 412 |
+| `CopyObject` onto itself without `x-amz-metadata-directive: REPLACE` | `InvalidRequest` | 400 |
+| `CopyObject` source `versionId` other than `null` | `InvalidArgument` | 400 |
+| `CopyObject` of a type RESP `COPY` refuses, or new tags for a structured copy | `NotImplemented` | 501 |
 | Unsupported operation | `NotImplemented` | 501 |
 
 `SlowDown` is what S3 clients already treat as retryable back-pressure: the AWS SDKs retry it with

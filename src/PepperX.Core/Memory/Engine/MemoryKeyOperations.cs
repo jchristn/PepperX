@@ -222,7 +222,7 @@ namespace PepperX.Core.Memory.Engine
                 if (existing != null && !request.Replace) return result;
 
                 MemoryValue copy = MemoryValueCloner.Clone(from.Value);
-                MemoryEntry created = _Core.Replace(destination, existing, request.Destination, copy, from.ExpiresUtc);
+                MemoryEntry created = _Core.Replace(destination, existing, request.Destination, copy, from.ExpiresUtc, 0, from.Metadata);
                 _Core.PublishModified(destination, created, "copy_to");
                 result.Value = true;
             }

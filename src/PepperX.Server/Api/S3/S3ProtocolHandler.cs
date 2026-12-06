@@ -4,10 +4,13 @@ namespace PepperX.Server.Api.S3
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.IO;
+    using System.Security.Cryptography;
     using System.Threading;
     using System.Threading.Tasks;
     using System.Web;
     using PepperX.Core.Database;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.KeySpace;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
@@ -113,6 +116,7 @@ namespace PepperX.Server.Api.S3
             _Server.Object.ReadTagging = InstrumentResult("ObjectReadTagging", ObjectReadTaggingAsync);
             _Server.Object.WriteTagging = InstrumentVoid<Tagging>("ObjectWriteTagging", ObjectWriteTaggingAsync);
             _Server.Object.DeleteTagging = InstrumentVoid("ObjectDeleteTagging", ObjectDeleteTaggingAsync);
+            _Server.Object.Copy = InstrumentResult("ObjectCopy", ObjectCopyAsync);
 
             if (_Settings.MultipartEnabled)
             {
@@ -399,11 +403,19 @@ namespace PepperX.Server.Api.S3
                 PepperX.Core.Models.ObjectExpiry expiry = ParseExpiry(ctx);
                 if (_DataTypes != null && DataTypeService.IsEnvelopeContentType(ctx.Request.ContentType))
                 {
-                    // D12: PutObject with the envelope content type creates or replaces a structured value.
-                    await _DataTypes.WriteValueAsync(ctx.Request.Bucket, ctx.Request.Key, payload, null, tags, null, false, expiry, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+                    // D12: PutObject with the envelope content type creates or replaces a structured value. Its ETag
+                    // is the MD5 of the bytes the client sent (what SDKs check against their own MD5), hashed as the
+                    // write reads them.
+                    using (MD5 md5 = MD5.Create())
+                    using (CryptoStream hashing = new CryptoStream(payload, md5, CryptoStreamMode.Read, true))
+                    {
+                        await _DataTypes.WriteValueAsync(ctx.Request.Bucket, ctx.Request.Key, hashing, null, tags, null, false, expiry, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+                        if (hashing.HasFlushedFinalBlock && md5.Hash != null) AddEtagHeader(ctx, Convert.ToHexString(md5.Hash).ToLowerInvariant());
+                    }
                     return;
                 }
-                await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry).ConfigureAwait(false);
+                ObjectWriteResponse written = await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry).ConfigureAwait(false);
+                AddEtagHeader(ctx, ResolveEtag(null, written.Md5, written.Sha256));
             }
             catch (Exception ex)
             {
@@ -522,7 +534,9 @@ namespace PepperX.Server.Api.S3
                     head.ContentType = PepperX.Core.Constants.ValueEnvelopeContentType;
                     return head;
                 }
-                return new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + ResolveEtag(meta.Etag, meta.Md5, meta.Sha256) + "\"", meta.SizeBytes, _Owner);
+                S3ServerLibrary.S3Objects.ObjectMetadata stringHead = new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + ResolveEtag(meta.Etag, meta.Md5, meta.Sha256) + "\"", meta.SizeBytes, _Owner);
+                stringHead.ContentType = meta.ContentType ?? "application/octet-stream";
+                return stringHead;
             }
             catch (Exception ex)
             {
@@ -600,6 +614,167 @@ namespace PepperX.Server.Api.S3
             {
                 throw S3ErrorMapper.Map(ex, ctx.Request.Key);
             }
+        }
+
+        private async Task<CopyObjectResult> ObjectCopyAsync(S3Context ctx)
+        {
+            string sourceBucket = ctx.Request.CopySourceBucket ?? String.Empty;
+            string sourceKey = ctx.Request.CopySourceKey ?? String.Empty;
+            string bucket = ctx.Request.Bucket;
+            string key = ctx.Request.Key;
+            try
+            {
+                if (String.IsNullOrEmpty(sourceBucket) || String.IsNullOrEmpty(sourceKey))
+                    throw new S3Exception(new Error(ErrorCode.InvalidArgument, key));
+
+                // PepperX keeps no object versions: only the "null" version can be named (see UploadPartCopy).
+                string? versionId = ctx.Request.CopySourceVersionId;
+                if (!String.IsNullOrEmpty(versionId) && !String.Equals(versionId, "null", StringComparison.Ordinal))
+                    throw new S3Exception(new Error(ErrorCode.InvalidArgument, sourceKey));
+
+                bool replaceMetadata = ParseDirective(ctx, "x-amz-metadata-directive", key);
+                bool replaceTags = ParseDirective(ctx, "x-amz-tagging-directive", key);
+
+                // Amazon S3 refuses a copy onto itself that changes nothing (400 InvalidRequest).
+                bool self = String.Equals(sourceBucket, bucket, StringComparison.Ordinal) && String.Equals(sourceKey, key, StringComparison.Ordinal);
+                if (self && !replaceMetadata) throw new S3Exception(new Error(ErrorCode.InvalidRequest, key));
+
+                // The request's own expiry metadata applies only with REPLACE; it is parsed (and refused when
+                // malformed) before anything is written.
+                PepperX.Core.Models.ObjectExpiry? replacedExpiry = replaceMetadata ? ParseExpiry(ctx) : null;
+                Dictionary<string, string>? replacedTags = replaceTags ? (ParseAmzTagging(ctx) ?? new Dictionary<string, string>()) : null;
+
+                PepperX.Core.Models.ObjectMetadata? source = await _Reads.ReadMetadataAsync(sourceBucket, sourceKey, ctx.Http.Token).ConfigureAwait(false);
+                if (source == null) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
+
+                if (source.ValueType != ValueTypeEnum.String)
+                    return await CopyStructuredAsync(ctx, sourceBucket, sourceKey, source, self, replacedExpiry, replaceTags).ConfigureAwait(false);
+
+                if (!CopySourceConditionsPass(ctx, ResolveEtag(source.Etag, source.Md5, source.Sha256), source.CreatedUtc))
+                    throw new S3Exception(new Error(ErrorCode.PreconditionFailed, sourceKey));
+
+                await using (ObjectReadHandle? handle = await _Reads.ReadAsync(sourceBucket, sourceKey, null, null, ctx.Http.Token).ConfigureAwait(false))
+                {
+                    if (handle == null) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
+                    Extent from = handle.Extent;
+                    if (from.ValueType != ValueTypeEnum.String) throw new PepperXException(ApiErrorEnum.Conflict, 409, "The source changed type during the copy; retry.");
+
+                    // COPY keeps the source's content type, labels, metadata object, and expiry (S3 copies the user
+                    // metadata that carries the expiry); REPLACE takes the content type and expiry from the request,
+                    // as PutObject does. Tags follow x-amz-tagging-directive.
+                    bool sameExtent = String.Equals(from.Id, source.ExtentId, StringComparison.Ordinal);
+                    string? contentType = replaceMetadata ? ctx.Request.ContentType : from.ContentType;
+                    PepperX.Core.Models.ObjectExpiry expiry = replacedExpiry
+                        ?? (from.ExpiresUtc.HasValue ? PepperX.Core.Models.ObjectExpiry.At(from.ExpiresUtc.Value) : PepperX.Core.Models.ObjectExpiry.Never);
+                    Dictionary<string, string> tags = replacedTags ?? new Dictionary<string, string>(from.Tags);
+                    object? metadataObject = sameExtent ? source.Object : null;
+
+                    ObjectWriteResponse written = await _Writes.WriteAsync(bucket, key, handle.Payload, contentType, new List<string>(from.Labels), tags, metadataObject, false, ctx.Http.Token, null, expiry).ConfigureAwait(false);
+                    return await CopyResultAsync(ctx, ResolveEtag(null, written.Md5, written.Sha256)).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (ex is PepperX.Core.Exceptions.ObjectNotFoundException) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
+                if (ex is CommandException && String.Equals(ex.Message, RedisErrors.ModuleCopyNotSupported, StringComparison.Ordinal))
+                    throw new S3Exception(new Error(ErrorCode.NotImplemented, sourceKey));
+                throw S3ErrorMapper.Map(ex, key);
+            }
+        }
+
+        private async Task<CopyObjectResult> CopyStructuredAsync(S3Context ctx, string sourceBucket, string sourceKey, PepperX.Core.Models.ObjectMetadata source, bool self, PepperX.Core.Models.ObjectExpiry? replacedExpiry, bool replaceTags)
+        {
+            if (_DataTypes == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Structured values are not available on this node.");
+
+            // A structured value has no S3 tag rewrite path, so its copy cannot be given new tags.
+            if (replaceTags) throw new S3Exception(new Error(ErrorCode.NotImplemented, ctx.Request.Key));
+
+            // The source's ETag is that of its JSON envelope, as GetObject and HeadObject report it.
+            bool etagCondition = (ctx.Request.CopySourceIfMatch != null && ctx.Request.CopySourceIfMatch.Count > 0)
+                || (ctx.Request.CopySourceIfNoneMatch != null && ctx.Request.CopySourceIfNoneMatch.Count > 0);
+            string sourceEtag = String.Empty;
+            if (etagCondition)
+            {
+                StructuredValueRead? read = await _DataTypes.ReadValueAsync(sourceBucket, sourceKey, 0, null, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+                if (read == null) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
+                sourceEtag = read.Md5 ?? String.Empty;
+            }
+            if (!CopySourceConditionsPass(ctx, sourceEtag, source.CreatedUtc))
+                throw new S3Exception(new Error(ErrorCode.PreconditionFailed, sourceKey));
+
+            string bucket = ctx.Request.Bucket;
+            string key = ctx.Request.Key;
+            _Writes.ValidateWriteKey(key);
+
+            DateTime? expiresUtc = null;
+            if (replacedExpiry != null)
+            {
+                // Resolve the request's expiry before copying, so a refused one changes nothing.
+                Container? destination = await _Db.Containers.ReadByNameAsync(bucket, ctx.Http.Token).ConfigureAwait(false);
+                if (destination == null) throw new PepperX.Core.Exceptions.ContainerNotFoundException(bucket);
+                if (replacedExpiry.Mode == ExpiryModeEnum.At)
+                {
+                    if (!replacedExpiry.ExpiresUtc.HasValue || replacedExpiry.ExpiresUtc.Value <= DateTime.UtcNow) throw new ArgumentException("The expiry must be in the future.");
+                    expiresUtc = replacedExpiry.ExpiresUtc.Value;
+                }
+                else if (replacedExpiry.Mode == ExpiryModeEnum.Default && destination.DefaultTtlSeconds.HasValue)
+                {
+                    expiresUtc = PepperX.Core.Models.ObjectExpiry.AddSeconds(DateTime.UtcNow, destination.DefaultTtlSeconds.Value);
+                }
+            }
+
+            if (!self)
+            {
+                // RESP COPY ... REPLACE: the value with its expiry, labels, and tags, independent of the source. A module
+                // type that Redis cannot copy is refused the same way.
+                DataTypeContext context = await _DataTypes.ContextAsync(sourceBucket, false, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+                KeyCopyRequest copy = new KeyCopyRequest { Source = sourceKey, Destination = key, Replace = true };
+                if (!String.Equals(sourceBucket, bucket, StringComparison.Ordinal))
+                {
+                    DataTypeContext target = await _DataTypes.ContextAsync(bucket, false, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+                    context.ContainerResolver = new CopyTargetResolver(target.Container);
+                    copy.DestinationDatabase = 0;
+                }
+                BooleanResult copied = await _DataTypes.Engine.KeyCopyAsync(context, copy, ctx.Http.Token).ConfigureAwait(false);
+                if (!copied.Value) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
+            }
+
+            if (replacedExpiry != null)
+            {
+                CommandRequest command = new CommandRequest { Key = key };
+                if (expiresUtc.HasValue)
+                {
+                    command.Command = "PEXPIREAT";
+                    command.Arguments = new List<object?> { new DateTimeOffset(DateTime.SpecifyKind(expiresUtc.Value, DateTimeKind.Utc)).ToUnixTimeMilliseconds() };
+                }
+                else
+                {
+                    command.Command = "PERSIST";
+                    command.Arguments = new List<object?>();
+                }
+                await _DataTypes.ExecuteAsync(bucket, command, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+            }
+
+            StructuredValueRead? result = await _DataTypes.ReadValueAsync(bucket, key, 0, null, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+            if (result == null) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
+            return await CopyResultAsync(ctx, result.Md5 ?? String.Empty).ConfigureAwait(false);
+        }
+
+        private async Task<CopyObjectResult> CopyResultAsync(S3Context ctx, string etag)
+        {
+            // LastModified is the destination's, as HeadObject reports it.
+            PepperX.Core.Models.ObjectMetadata? meta = await _Reads.ReadMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
+            DateTime modified = meta != null ? meta.CreatedUtc : DateTime.UtcNow;
+            return new CopyObjectResult("\"" + etag + "\"", modified);
+        }
+
+        private static bool ParseDirective(S3Context ctx, string header, string key)
+        {
+            // COPY (the default) or REPLACE; anything else is refused, as Amazon S3 does.
+            string? value = ctx.Request.RetrieveHeaderValue(header);
+            if (String.IsNullOrWhiteSpace(value) || String.Equals(value.Trim(), "COPY", StringComparison.OrdinalIgnoreCase)) return false;
+            if (String.Equals(value.Trim(), "REPLACE", StringComparison.OrdinalIgnoreCase)) return true;
+            throw new S3Exception(new Error(ErrorCode.InvalidArgument, key));
         }
 
         #endregion
@@ -967,6 +1142,18 @@ namespace PepperX.Server.Api.S3
             return result;
         }
 
+        private static void AddEtagHeader(S3Context ctx, string etag)
+        {
+            try
+            {
+                ctx.Response.Headers.Add("ETag", "\"" + etag + "\"");
+            }
+            catch (Exception)
+            {
+                // Header collection rejected the value; the write still succeeded.
+            }
+        }
+
         private static void AddValueTypeHeader(S3Context ctx, ValueTypeEnum valueType)
         {
             try
@@ -1006,6 +1193,29 @@ namespace PepperX.Server.Api.S3
                 tags[HttpUtility.UrlDecode(pair.Substring(0, eq))] = HttpUtility.UrlDecode(pair.Substring(eq + 1));
             }
             return tags.Count > 0 ? tags : null;
+        }
+
+        #endregion
+
+        #region Private-Classes
+
+        /// <summary>
+        /// Resolves every database index to one container: the destination bucket of a cross-bucket CopyObject,
+        /// which the engine's <c>COPY ... DB</c> path then locks and writes.
+        /// </summary>
+        private sealed class CopyTargetResolver : IDataTypeContainerResolver
+        {
+            private readonly DataTypeContainer _Target;
+
+            internal CopyTargetResolver(DataTypeContainer target)
+            {
+                _Target = target;
+            }
+
+            public Task<DataTypeContainer?> ResolveDatabaseAsync(int databaseIndex, CancellationToken token = default)
+            {
+                return Task.FromResult<DataTypeContainer?>(_Target);
+            }
         }
 
         #endregion
