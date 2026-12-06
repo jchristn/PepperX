@@ -48,7 +48,7 @@ namespace PepperX.Core.DataTypes.Envelopes
                     if (envelope is JsonEnvelope json)
                     {
                         w.WritePropertyName("Value");
-                        w.WriteRawValue(json.Document, skipInputValidation: false);
+                        w.WriteRawValue(PepperX.Core.DataTypes.Json.JsonDocumentCodec.Canonicalize(json.Document), skipInputValidation: false);
                         w.WriteEndObject();
                         w.Flush();
                         return ms.ToArray();

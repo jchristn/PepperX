@@ -148,7 +148,7 @@ namespace PepperX.Core.DataTypes.Envelopes
                             int start = (int)r.TokenStartIndex;
                             r.Skip();
                             int end = (int)r.BytesConsumed;
-                            result = new JsonEnvelope { Document = json.Slice(start, end - start).ToArray() };
+                            result = new JsonEnvelope { Document = CanonicalJson(json.Slice(start, end - start)) };
                             break;
                         case ValueTypeEnum.Hash:
                             hash = ReadHashValue(ref r, base64);
@@ -563,6 +563,18 @@ namespace PepperX.Core.DataTypes.Envelopes
         private static InvalidValueEnvelopeException Bad(string path, string problem)
         {
             return new InvalidValueEnvelopeException(path, problem);
+        }
+
+        private static byte[] CanonicalJson(ReadOnlySpan<byte> document)
+        {
+            try
+            {
+                return PepperX.Core.DataTypes.Json.JsonDocumentCodec.Canonicalize(document);
+            }
+            catch (PepperX.Core.DataTypes.Json.JsonParseException e)
+            {
+                throw Bad("$.Value", "Not a valid JSON document: " + e.Message);
+            }
         }
 
         #endregion

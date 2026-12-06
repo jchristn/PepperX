@@ -88,6 +88,11 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// Time series (RedisTimeSeries <c>TS.*</c> commands).
         /// </summary>
-        TimeSeries
+        TimeSeries,
+
+        /// <summary>
+        /// JSON documents (RedisJSON).
+        /// </summary>
+        Json
     }
 }

@@ -30,6 +30,7 @@ namespace Test.Shared
                     DataTypeAlgorithmSuite.Build(),
                     RdbValueSuite.Build(),
                     ValueEnvelopeSuite.Build(),
+                    JsonSuite.Build(),
                     DataTypeParserSuite.Build(),
                     DataTypeEngineContractSuite.Build(MemoryTestHelper.NewEngine),
                     BloomSuite.Build(),
