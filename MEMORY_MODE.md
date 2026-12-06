@@ -25,6 +25,7 @@ This document covers PepperX v0.2.0, which is alpha software.
 - [Single node only](#single-node-only)
 - [Restart, rehydrate, backups, and the cache](#restart-rehydrate-backups-and-the-cache)
 - [Observing a Memory node](#observing-a-memory-node)
+- [Analytics in Memory mode](#analytics-in-memory-mode)
 - [Sizing and operating](#sizing-and-operating)
 - [Running it in Docker](#running-it-in-docker)
 - [Moving a workload from Redis](#moving-a-workload-from-redis)
@@ -488,6 +489,32 @@ Eviction passes and active-expiry passes are traced as spans; individual Memory-
 span beyond the RESP command span. The Grafana dashboard `pepperx-memory.json` (in
 `docker/grafana/dashboards/`) charts these, and the overview dashboard shows the mode. Eviction
 pressure and OOM refusals also produce rate-limited log lines. See [`TELEMETRY.md`](TELEMETRY.md).
+
+---
+
+## Analytics in Memory mode
+
+A Memory node records analytics like a Durable node (request counts, latency, throughput, gauges,
+slow requests, and top keys for every protocol; see [ANALYTICS.md](ANALYTICS.md)), but keeps the
+rollups in process memory instead of PostgreSQL.
+
+- **Separate from the memory limit.** Analytics memory is bounded by `Analytics.MemoryMaxBytes`
+  (default 64 MiB, 1 MiB to 4 GiB) and is not counted against `Storage.Memory.MaxMemoryBytes`, the
+  same rule as request history. Recording analytics can never evict a key or cause an `OOM` refusal.
+- **Reported separately.** `GET /v1.0/admin/memory` shows `AnalyticsBytes` and `AnalyticsMaxBytes`
+  beside the request-history counts, and the analytics catalog
+  (`GET /v1.0/admin/analytics/catalog`) shows `StoredBytes` and `MaxBytes`.
+- **When the bound is reached**, the oldest 1-minute buckets are dropped first, then 15-minute, hour,
+  and six-hour buckets, so the long ranges survive longest. Slow requests are kept to at most 1,000
+  entries.
+- **Lost on restart**, like the data. A restarted node starts with empty charts.
+- **Mode-specific gauges.** A Memory node samples `MemoryLimitBytes`, `MemoryUsedBytes`,
+  `MemoryRssBytes`, and the keyspace counters (hits, misses, evictions, expirations, `OOM`
+  rejections); the disk, database, and cache gauges belong to Durable mode and stay empty.
+
+To turn analytics off on a Memory node, set `Analytics.Enabled` to `false` in the settings file or
+with `PUT /v1.0/admin/settings` (`AnalyticsEnabled`), or start it with
+`PEPPERX_ANALYTICS_ENABLED=false`.
 
 ---
 

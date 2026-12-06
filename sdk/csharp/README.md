@@ -449,6 +449,64 @@ Change notifications also report in-place changes: a command that modifies a val
 with `EventType == ObjectEventTypeEnum.Modified`, plus `ValueType`, `Command`, and `Version`. Event
 types this SDK does not know map to `Unknown` instead of failing.
 
+## Analytics
+
+The node's built-in analytics (see [ANALYTICS.md](../../ANALYTICS.md)): request counts, errors,
+throughput, and latency split into time to first byte and total, for every protocol, plus gauges,
+slow requests, and top keys. `PepperXRestClient` has `AnalyticsSeriesAsync`,
+`AnalyticsBreakdownAsync`, `AnalyticsHistogramAsync`, `AnalyticsGaugesAsync`, `AnalyticsLiveAsync`,
+`AnalyticsSlowRequestsAsync`, `AnalyticsTopKeysAsync`, `AnalyticsCatalogAsync`, and
+`ResetAnalyticsAsync(bool confirm)`. `PepperXWebsocketClient` has the same reads through the
+`Analytics` operation; reset is REST only.
+
+Each read takes an optional `AnalyticsQuery`: a `Range` (`AnalyticsRangeEnum.Hour`, `Day`, `Week`,
+`Month`) or `FromUtc` and `ToUtc`, `BucketMinutes`, filters (`Protocols`, `Operations`, `Container`,
+`Node`, `StatusClass`), `GroupBy`, `Top`, `Latency` (`Ttfb` or `Total`), and `ExcludeBlocking`. Every
+windowed response carries `Mode`, `FromUtc`, `ToUtc`, `BucketMinutes`, `Resolution`, `Partial`, and
+`Nodes`.
+
+Watch your traffic:
+
+```csharp
+using (PepperXRestClient client = new PepperXRestClient("http://localhost:8000"))
+{
+    // Requests per protocol over the last hour, one point per minute
+    AnalyticsSeriesResponse requests = await client.AnalyticsSeriesAsync(
+        AnalyticsMetricEnum.Requests,
+        new AnalyticsQuery(AnalyticsRangeEnum.Hour) { GroupBy = AnalyticsGroupByEnum.Protocol });
+
+    Console.WriteLine($"{requests.Totals.Count} requests, peak {requests.Totals.PeakRequestsPerSecond}/s");
+    foreach (AnalyticsSeries series in requests.Series)
+        Console.WriteLine($"{series.Name}: {series.Points.Sum(p => p.Count)}");
+
+    // The slowest operations of the day by p99 time to first byte
+    AnalyticsBreakdownResponse slowest = await client.AnalyticsBreakdownAsync(
+        AnalyticsGroupByEnum.Operation,
+        new AnalyticsQuery(AnalyticsRangeEnum.Day),
+        orderBy: AnalyticsOrderByEnum.P99,
+        limit: 5);
+
+    foreach (AnalyticsBreakdownRow row in slowest.Rows)
+        Console.WriteLine($"{row.Protocol} {row.Operation}: p99 {row.Ttfb?.P99Ms} ms to first byte, {row.Total?.P99Ms} ms total");
+
+    // Hot keys; Applicable is false when Analytics.CaptureKeys is off
+    AnalyticsTopKeysResponse hot = await client.AnalyticsTopKeysAsync(limit: 10);
+    foreach (AnalyticsTopKey key in hot.Keys)
+        Console.WriteLine($"{key.ContainerName}/{key.Key ?? key.KeyBase64}: about {key.EstimatedCount}");
+}
+```
+
+`AnalyticsTopKey`, `AnalyticsSlowRequest`, and `AnalyticsUploadInfo` carry `Key` and `KeyBase64` (a
+key that is not valid text has `Key == null`), and `KeyBytes` returns the key's bytes either way.
+Enum values the SDK does not know read as `null` instead of failing. The settings block is
+`ServerSettings.Analytics` (`AnalyticsSettings`), and `SettingsUpdateRequest` has the flat fields
+`AnalyticsEnabled` through `AnalyticsCaptureClients`:
+
+```csharp
+ServerSettings updated = await client.UpdateSettingsAsync(new SettingsUpdateRequest { AnalyticsCaptureKeys = false });
+// updated.AppliedLive: Analytics.CaptureKeys
+```
+
 ## Other protocols
 
 PepperX also speaks S3, Redis RESP, and MCP. Those surfaces are best consumed with their standard

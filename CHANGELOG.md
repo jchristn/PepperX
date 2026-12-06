@@ -141,7 +141,23 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   blocking, two-node cases for every cross-node behavior, a differential fuzz suite, and the
   `tests/redis-py/interop.py`, `tests/ioredis/interop.mjs`, `tests/RedisBenchmark.sh`, and
   `tests/newman.sh` scripts (with `.bat` versions where applicable). 5,384 cases on the console runner.
-- New documents: `DATA_TYPES.md`, `SEARCH.md`, `MEMORY_MODE.md`, and `BACKUPS.md`.
+- **Analytics** (D41). Every request on every protocol (REST, S3, RESP per command, WebSockets, MCP
+  over HTTP and TCP) is recorded into per-minute rollups: counts, errors by status class, bytes in and
+  out, and latency split into time to first byte and total time (p50, p95, p99, p99.9 within 3.2%,
+  exact average and maximum), plus request and response size distributions. Rollups are kept in four
+  tiers (1, 15, 60, and 360 minutes, retained 26 hours, 8, 35, and 90 days by default), with sampled
+  gauges for connections, multipart uploads, capacity, container and object counts, and keyspace and
+  cache counters, plus slow requests, top keys, and client names. Durable mode stores them in
+  PostgreSQL per node and merges every node at query time; Memory mode keeps them in memory under
+  `Analytics.MemoryMaxBytes` (64 MiB), not counted against `MaxMemoryBytes` and lost on restart.
+  Routes under `/v1.0/admin/analytics` (`series`, `breakdown`, `histogram`, `gauges`, `live`,
+  `slow-requests`, `top-keys`, `catalog`, and `DELETE ?confirm=true`), the WebSocket `Analytics`
+  operation, and the MCP tool `pepperx_analytics` (29 tools). Settings block `Analytics` (on by
+  default; keys captured by default with `CaptureKeys`), `PEPPERX_ANALYTICS_ENABLED`, and
+  `pepperx.analytics.*` instruments for the recorder. The dashboard gains an **Analytics** page.
+  The SDKs gain the analytics reads over REST and WebSockets with typed models, the reset over REST,
+  and the `Analytics` settings block; Postman gains an **Analytics** folder. See `ANALYTICS.md`.
+- New documents: `DATA_TYPES.md`, `SEARCH.md`, `MEMORY_MODE.md`, `BACKUPS.md`, and `ANALYTICS.md`.
 
 ### Changed
 
@@ -185,6 +201,12 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   `linux/amd64` so geospatial results match x86-64 Redis to the last digit.
 - Every protocol's write path, expiry, and eviction now bump a key's `Version`, which `WATCH` and the
   transaction endpoint's `Watch` compare.
+- **Request History moved into Analytics.** In the dashboard, Request History is the first tab of the
+  Analytics page and leaves the sidebar; the old `/requests` address redirects to
+  `/analytics/requests` with its query string. Its routes, storage, and REST-only capture are
+  unchanged.
+- **REST response sizes are recorded.** `pepperx.http.server.response.body.size` was always empty; it
+  is now recorded from the length of each response sent.
 
 ### Fixed
 
