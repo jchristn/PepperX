@@ -1,0 +1,14 @@
+FLUSHDB
+JSON.SET j $ '{"a":1,"b":[1,2],"c":{"d":"x"}}'
+JSON.GET j
+JSON.GET j $.b
+JSON.NUMINCRBY j $.a 2
+JSON.ARRAPPEND j $.b 3
+JSON.ARRLEN j $.b
+JSON.TYPE j $.c
+JSON.OBJKEYS j
+JSON.STRLEN j $.c.d
+JSON.DEL j $.c
+JSON.GET j
+JSON.MGET j nothing $.a
+JSON.GET nothing

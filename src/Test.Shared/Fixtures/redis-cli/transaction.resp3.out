@@ -1,0 +1,18 @@
+OK
+OK
+QUEUED
+QUEUED
+QUEUED
+QUEUED
+1) OK
+2) (integer) 2
+3) (error) WRONGTYPE Operation against a key holding the wrong kind of value
+4) "2"
+OK
+QUEUED
+OK
+"2"
+OK
+(error) ERR wrong number of arguments for 'set' command
+(error) EXECABORT Transaction discarded because of previous errors.
+"2"
