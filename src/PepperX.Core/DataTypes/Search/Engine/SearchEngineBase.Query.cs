@@ -330,7 +330,9 @@ namespace PepperX.Core.DataTypes.Search.Engine
             {
                 List<string> keys = new List<string>(hits.Count);
                 foreach (SearchQueryHit h in hits) keys.Add(h.Key);
-                docs = await LoadManyAsync(context, keys, token).ConfigureAwait(false);
+                // Only the fields the pipeline can read are loaded (M21: a GROUPBY over a non-sortable tag on
+                // 1,000 matches read every field of every document from PostgreSQL).
+                docs = await LoadManyAsync(context, keys, SearchPipelineRunner.DocumentFields(def, request.Steps), token).ConfigureAwait(false);
             }
             Stopwatch sw = Stopwatch.StartNew();
             SearchPipelineRunner runner = new SearchPipelineRunner(def, byId, docs, dialect);

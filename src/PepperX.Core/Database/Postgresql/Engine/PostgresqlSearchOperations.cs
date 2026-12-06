@@ -181,6 +181,15 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <inheritdoc/>
+        protected override async Task<Dictionary<string, SearchLoadedDocument>> LoadAsync(DataTypeContext context, IReadOnlyList<string> keys, HashSet<string>? hashFields, CancellationToken token)
+        {
+            await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            {
+                return await LoadRowsAsync(conn, null, context.Container.Id, keys, token, hashFields).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc/>
         protected override async Task CreatedAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, CancellationToken token)
         {
             handle.StorageId = Guid.NewGuid().ToString("N");
@@ -817,7 +826,7 @@ namespace PepperX.Core.Database.Postgresql
             return s.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
         }
 
-        private static async Task<Dictionary<string, SearchLoadedDocument>> LoadRowsAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, string cid, IReadOnlyList<string> keys, CancellationToken token)
+        private static async Task<Dictionary<string, SearchLoadedDocument>> LoadRowsAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, string cid, IReadOnlyList<string> keys, CancellationToken token, HashSet<string>? hashFields = null)
         {
             Dictionary<string, SearchLoadedDocument> docs = new Dictionary<string, SearchLoadedDocument>(StringComparer.Ordinal);
             if (keys.Count == 0) return docs;
@@ -849,9 +858,16 @@ namespace PepperX.Core.Database.Postgresql
             }
             if (hashIds.Count > 0)
             {
-                await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.HashFields, conn, tx))
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(hashFields != null ? SearchQueries.HashFieldSubset : SearchQueries.HashFields, conn, tx))
                 {
                     cmd.Parameters.AddWithValue("ids", hashIds.ToArray());
+                    if (hashFields != null)
+                    {
+                        byte[][] names = new byte[hashFields.Count][];
+                        int n = 0;
+                        foreach (string f in hashFields) names[n++] = System.Text.Encoding.UTF8.GetBytes(f);
+                        cmd.Parameters.AddWithValue("fields", names);
+                    }
                     await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
                         while (await r.ReadAsync(token).ConfigureAwait(false))

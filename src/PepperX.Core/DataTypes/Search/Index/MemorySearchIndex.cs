@@ -125,6 +125,8 @@ namespace PepperX.Core.DataTypes.Search.Index
         private readonly SortedSet<string> _TermList = new SortedSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<int, SortedDictionary<string, SortedSet<long>>> _TagIndex = new Dictionary<int, SortedDictionary<string, SortedSet<long>>>();
         private readonly Dictionary<int, SortedSet<KeyValuePair<double, long>>> _NumericIndex = new Dictionary<int, SortedSet<KeyValuePair<double, long>>>();
+        private static readonly Comparer<KeyValuePair<long, double>> _FarthestFirst = Comparer<KeyValuePair<long, double>>.Create((a, b) => CompareDistance(b, a));
+
         private static readonly IComparer<KeyValuePair<double, long>> _NumericOrder = Comparer<KeyValuePair<double, long>>.Create((a, b) =>
         {
             int c = a.Key.CompareTo(b.Key);
@@ -984,13 +986,15 @@ namespace PepperX.Core.DataTypes.Search.Index
             double hi = Double.IsNaN(nf.Max) ? Double.PositiveInfinity : nf.Max;
             if (lo > hi) return Array.Empty<SearchDocumentEntry>();
             SortedSet<KeyValuePair<double, long>> view = numbers.GetViewBetween(new KeyValuePair<double, long>(lo, Int64.MinValue), new KeyValuePair<double, long>(hi, Int64.MaxValue));
-            SortedSet<long> ids = new SortedSet<long>();
+            List<long> ids = new List<long>();
             foreach (KeyValuePair<double, long> kv in view) ids.Add(kv.Value);
+            ids.Sort();
             List<SearchDocumentEntry> entries = new List<SearchDocumentEntry>(ids.Count);
-            foreach (long id in ids)
+            for (int i = 0; i < ids.Count; i++)
             {
+                if (i > 0 && ids[i] == ids[i - 1]) continue;
                 SearchDocumentEntry? e;
-                if (_Docs.TryGetValue(id, out e)) entries.Add(e);
+                if (_Docs.TryGetValue(ids[i], out e)) entries.Add(e);
             }
             return entries;
         }
@@ -1305,15 +1309,32 @@ namespace PepperX.Core.DataTypes.Search.Index
             }
             SearchEvalSet? filter = node.Children.Count > 0 ? Eval(node.Children[0], req, mask, inNot) : null;
             bool f32 = !String.Equals(field.VectorType, "FLOAT64", StringComparison.OrdinalIgnoreCase);
+            // A prefilter is walked instead of every document, and KNN keeps only the K nearest (M21: a hybrid
+            // query with a 1-in-2,500 prefilter scanned all 1M documents and sorted every distance).
             List<KeyValuePair<long, double>> candidates = new List<KeyValuePair<long, double>>();
-            foreach (SearchDocumentEntry e in _Docs.Values)
+            PriorityQueue<KeyValuePair<long, double>, KeyValuePair<long, double>>? nearest = null;
+            if (vf.Knn && vf.K > 0 && vf.K < 4096) nearest = new PriorityQueue<KeyValuePair<long, double>, KeyValuePair<long, double>>(_FarthestFirst);
+            IEnumerable<SearchDocumentEntry> scan = filter != null ? FilteredDocuments(filter) : _Docs.Values;
+            foreach (SearchDocumentEntry e in scan)
             {
                 double[]? v;
                 if (!e.Vectors.TryGetValue(fieldIndex, out v)) continue;
-                if (filter != null && !filter.Results.ContainsKey(e.Metadata.DocId)) continue;
                 double d = SearchVectorDistance.Compute(field.VectorDistanceMetric, query, v, f32);
-                candidates.Add(new KeyValuePair<long, double>(e.Metadata.DocId, d));
+                KeyValuePair<long, double> c = new KeyValuePair<long, double>(e.Metadata.DocId, d);
+                if (nearest == null)
+                {
+                    candidates.Add(c);
+                }
+                else if (nearest.Count < vf.K)
+                {
+                    nearest.Enqueue(c, c);
+                }
+                else if (CompareDistance(c, nearest.Peek()) < 0)
+                {
+                    nearest.EnqueueDequeue(c, c);
+                }
             }
+            if (nearest != null) while (nearest.Count > 0) candidates.Add(nearest.Dequeue());
             candidates.Sort(CompareDistance);
             SearchEvalSet set = new SearchEvalSet();
             int taken = 0;
@@ -1353,6 +1374,15 @@ namespace PepperX.Core.DataTypes.Search.Index
             }
             set.Estimate = set.Results.Count;
             return set;
+        }
+
+        private IEnumerable<SearchDocumentEntry> FilteredDocuments(SearchEvalSet filter)
+        {
+            foreach (long id in filter.Results.Keys)
+            {
+                SearchDocumentEntry? e;
+                if (_Docs.TryGetValue(id, out e)) yield return e;
+            }
         }
 
         private static int CompareDistance(KeyValuePair<long, double> a, KeyValuePair<long, double> b)

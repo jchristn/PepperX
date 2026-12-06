@@ -321,6 +321,18 @@ namespace PepperX.Core.DataTypes.Geo
         {
             if (query.Shape == GeoShapeEnum.Radius)
             {
+                if (!GeoMath.UsesPlatformMath)
+                {
+                    // Off glibc the exact distance comes from a slow rounded series, so points clearly outside the
+                    // radius are rejected with the platform's functions first (M21: GEOSEARCH on macOS spent 3 ms
+                    // per call in the series). The margin is far wider than the two results can differ.
+                    double approximate = GeoMath.ApproximateDistance(centerLongitude, centerLatitude, longitude, latitude);
+                    if (approximate > query.Radius * conversion * (1 + 1e-9) + 1e-6)
+                    {
+                        meters = approximate;
+                        return false;
+                    }
+                }
                 meters = GeoMath.Distance(centerLongitude, centerLatitude, longitude, latitude);
                 return !(meters > query.Radius * conversion);
             }
