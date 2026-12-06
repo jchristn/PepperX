@@ -17,6 +17,7 @@ namespace Test.Shared
 
         private static readonly SemaphoreSlim _Gate = new SemaphoreSlim(1, 1);
         private static RestTestServer? _Instance;
+        private static RestTestServer? _MemoryInstance;
         private static bool _ExitHookRegistered;
 
         #endregion
@@ -30,23 +31,42 @@ namespace Test.Shared
         /// <returns>The shared server.</returns>
         public static async Task<RestTestServer> GetAsync(CancellationToken token = default)
         {
-            if (_Instance != null) return _Instance;
+            return await GetAsync(TestTarget.Current, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Return the shared server for a target (D26), starting it on first use.
+        /// </summary>
+        /// <param name="target">Target.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The shared server.</returns>
+        public static async Task<RestTestServer> GetAsync(TestTargetEnum target, CancellationToken token)
+        {
+            RestTestServer? existing = target == TestTargetEnum.Memory ? _MemoryInstance : _Instance;
+            if (existing != null) return existing;
 
             await _Gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                if (_Instance == null)
+                if (target == TestTargetEnum.Memory)
                 {
-                    _Instance = await RestTestServer.StartAsync(true, true, true, true, token).ConfigureAwait(false);
-                    RegisterExitHook();
+                    if (_MemoryInstance == null) _MemoryInstance = await RestTestServer.StartAsync(TestTargetEnum.Memory, true, true, true, true, null, token).ConfigureAwait(false);
+                    existing = _MemoryInstance;
                 }
+                else
+                {
+                    if (_Instance == null) _Instance = await RestTestServer.StartAsync(TestTargetEnum.Durable, true, true, true, true, null, token).ConfigureAwait(false);
+                    existing = _Instance;
+                }
+
+                RegisterExitHook();
             }
             finally
             {
                 _Gate.Release();
             }
 
-            return _Instance;
+            return existing;
         }
 
         /// <summary>
@@ -62,6 +82,12 @@ namespace Test.Shared
                 {
                     await _Instance.DisposeAsync().ConfigureAwait(false);
                     _Instance = null;
+                }
+
+                if (_MemoryInstance != null)
+                {
+                    await _MemoryInstance.DisposeAsync().ConfigureAwait(false);
+                    _MemoryInstance = null;
                 }
             }
             finally

@@ -35,8 +35,9 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="key">Key.</param>
         /// <param name="owned">Bytes; the engine takes ownership.</param>
         /// <param name="expiresUtc">Expiry the key has after the write, or null.</param>
+        /// <param name="raw">True when the write leaves the string raw-encoded (APPEND, SETRANGE, SETBIT, BITFIELD, BITOP).</param>
         /// <returns>The entry.</returns>
-        internal static MemoryEntry Store(MemoryEngineCore core, MemoryContainer container, MemoryEntry? existing, string key, byte[] owned, DateTime? expiresUtc)
+        internal static MemoryEntry Store(MemoryEngineCore core, MemoryContainer container, MemoryEntry? existing, string key, byte[] owned, DateTime? expiresUtc, bool raw = false)
         {
             MemoryStringValue value = MemoryEngineCore.StringValue(owned);
             MemoryEntry entry;
@@ -55,6 +56,10 @@ namespace PepperX.Core.Memory.Engine
                 entry = core.Insert(container, key, value, expiresUtc);
             }
 
+            // OBJECT ENCODING: Redis keeps a string that APPEND, SETRANGE, SETBIT, BITFIELD, or BITOP modified as raw
+            // whatever its length; any other write re-encodes it.
+            string? hint = raw ? "raw" : null;
+            if (!String.Equals(entry.Metadata.EncodingHint, hint, StringComparison.Ordinal)) entry.Metadata.EncodingHint = hint;
             core.Touched(entry);
             return entry;
         }

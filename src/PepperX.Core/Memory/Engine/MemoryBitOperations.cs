@@ -56,7 +56,7 @@ namespace PepperX.Core.Memory.Engine
                 byte[] bytes = MemoryStringHelpers.CopyGrown(value, length);
                 result.Bit = RedisBitOperations.SetBit(bytes, request.Offset, request.Value);
                 DateTime? expires = existing != null ? existing.ExpiresUtc : _Core.DefaultExpiry(container);
-                MemoryEntry entry = MemoryStringHelpers.Store(_Core, container, existing, request.Key, bytes, expires);
+                MemoryEntry entry = MemoryStringHelpers.Store(_Core, container, existing, request.Key, bytes, expires, true);
                 _Core.PublishWritten(container, entry, "setbit");
             }
 
@@ -172,7 +172,7 @@ namespace PepperX.Core.Memory.Engine
                 if (output.Length > 0)
                 {
                     MemoryStringHelpers.CheckLength(_Core, output.Length);
-                    MemoryEntry written = MemoryStringHelpers.Store(_Core, container, destination, request.Destination, output, _Core.DefaultExpiry(container));
+                    MemoryEntry written = MemoryStringHelpers.Store(_Core, container, destination, request.Destination, output, _Core.DefaultExpiry(container), true);
                     _Core.PublishWritten(container, written, "set");
                 }
                 else if (destination != null)
@@ -244,7 +244,7 @@ namespace PepperX.Core.Memory.Engine
                 {
                     MemoryContainer container = l.Container!;
                     DateTime? expires = existing != null ? existing.ExpiresUtc : _Core.DefaultExpiry(container);
-                    MemoryEntry entry = MemoryStringHelpers.Store(_Core, container, existing, request.Key, bytes, expires);
+                    MemoryEntry entry = MemoryStringHelpers.Store(_Core, container, existing, request.Key, bytes, expires, true);
                     if (changes > 0) _Core.PublishWritten(container, entry, "setbit");
                 }
             }

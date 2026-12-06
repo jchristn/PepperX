@@ -33,6 +33,7 @@ namespace PepperX.Server.Api.Rest
         private readonly string _Header = "[AdminRoutes] ";
         private readonly ServerModeEnum _Mode;
         private readonly MemoryStore? _MemoryStore;
+        private readonly Action<int> _Exit = Environment.Exit;
 
         #endregion
 
@@ -67,10 +68,12 @@ namespace PepperX.Server.Api.Rest
         /// <param name="nodeId">Resolved node identifier.</param>
         /// <param name="logging">Logging module.</param>
         /// <param name="memoryStore">The Memory store, or null in Durable mode.</param>
+        /// <param name="exit">Process exit used by the restart route, or null for <see cref="Environment.Exit"/>.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public AdminRoutes(StatisticsService statistics, RehydrationService rehydration, PepperXSettings settings, string nodeId, LoggingModule logging, MemoryStore? memoryStore)
+        public AdminRoutes(StatisticsService statistics, RehydrationService rehydration, PepperXSettings settings, string nodeId, LoggingModule logging, MemoryStore? memoryStore, Action<int>? exit = null)
             : this(statistics, rehydration, settings, nodeId, logging)
         {
+            if (exit != null) _Exit = exit;
             _MemoryStore = memoryStore;
             if (memoryStore != null) _Mode = ServerModeEnum.Memory;
         }
@@ -273,7 +276,7 @@ namespace PepperX.Server.Api.Rest
                 _ = Task.Run(async () =>
                 {
                     await Task.Delay(750).ConfigureAwait(false);
-                    Environment.Exit(0);
+                    _Exit(0);
                 });
 
                 return Task.FromResult<object>(new { Restarting = true });

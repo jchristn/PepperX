@@ -6,6 +6,7 @@ namespace Test.Shared
     using System.Net.Sockets;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Enums;
     using PepperX.Core.Settings;
     using PepperX.Server;
     using SyslogLogging;
@@ -38,6 +39,32 @@ namespace Test.Shared
 
         /// <summary>MCP TCP port when MCP is enabled; otherwise zero.</summary>
         public int McpTcpPort { get; }
+
+        /// <summary>
+        /// The server under test.
+        /// </summary>
+        public PepperXServer Server
+        {
+            get
+            {
+                return _Server;
+            }
+        }
+
+        /// <summary>
+        /// The target the server runs on.
+        /// </summary>
+        public TestTargetEnum Target { get; private set; } = TestTargetEnum.Durable;
+
+        /// <summary>
+        /// The settings the server was started with.
+        /// </summary>
+        public PepperXSettings? Settings { get; private set; } = null;
+
+        /// <summary>
+        /// The server's log file.
+        /// </summary>
+        public string LogPath { get; private set; } = String.Empty;
 
         #endregion
 
@@ -117,7 +144,24 @@ namespace Test.Shared
         /// <returns>A running server handle.</returns>
         public static async Task<RestTestServer> StartAsync(bool enableS3, bool enableResp, bool enableWs, bool enableMcp, CancellationToken token = default)
         {
-            string dbName = await PostgresTestFixture.CreateDatabaseAsync(token).ConfigureAwait(false);
+            return await StartAsync(TestTarget.Current, enableS3, enableResp, enableWs, enableMcp, null, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Start a server on a target (D26): Durable on a fresh PostgreSQL database and disk root, Memory on its own
+        /// store with no database.
+        /// </summary>
+        /// <param name="target">Target.</param>
+        /// <param name="enableS3">Enable the S3 listener.</param>
+        /// <param name="enableResp">Enable the RESP listener.</param>
+        /// <param name="enableWs">Enable the WebSocket listener.</param>
+        /// <param name="enableMcp">Enable the MCP listeners.</param>
+        /// <param name="configure">Optional last change to the settings before start.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The running server.</returns>
+        public static async Task<RestTestServer> StartAsync(TestTargetEnum target, bool enableS3, bool enableResp, bool enableWs, bool enableMcp, Action<PepperXSettings>? configure, CancellationToken token = default)
+        {
+            string dbName = target == TestTargetEnum.Memory ? String.Empty : await PostgresTestFixture.CreateDatabaseAsync(token).ConfigureAwait(false);
             string root = StorageTestHelper.NewRoot();
             int port = FreePort();
             int s3Port = enableS3 ? FreePort() : 0;
@@ -127,7 +171,15 @@ namespace Test.Shared
             int mcpTcpPort = enableMcp ? FreePort() : 0;
 
             PepperXSettings settings = new PepperXSettings();
-            settings.Database = TestEnvironment.SettingsFor(dbName);
+            if (target == TestTargetEnum.Memory)
+            {
+                settings.SetMode(ServerModeEnum.Memory);
+                settings.Storage.Memory.MaxMemoryBytes = 512L * 1024 * 1024;
+            }
+            else
+            {
+                settings.Database = TestEnvironment.SettingsFor(dbName);
+            }
             settings.Storage.Disk.RootDirectory = root;
             settings.Rest.Hostname = "127.0.0.1";
             settings.Rest.Port = port;
@@ -165,14 +217,30 @@ namespace Test.Shared
 
             string logPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "pepperx-test-" + Guid.NewGuid().ToString("N") + ".log");
             LoggingModule logging = new LoggingModule(logPath, FileLoggingMode.SingleLogFile, false);
+            configure?.Invoke(settings);
             PepperXServer server = new PepperXServer(settings, logging);
-            await server.StartAsync(token).ConfigureAwait(false);
+            try
+            {
+                await server.StartAsync(token).ConfigureAwait(false);
+            }
+            catch
+            {
+                try { await server.StopAsync().ConfigureAwait(false); } catch (Exception) { }
+                if (!String.IsNullOrEmpty(dbName)) await PostgresTestFixture.DropDatabaseAsync(dbName).ConfigureAwait(false);
+                StorageTestHelper.Cleanup(root);
+                logging.Dispose();
+                throw;
+            }
 
             string baseUrl = "http://127.0.0.1:" + port;
             HttpClient client = new HttpClient { BaseAddress = new Uri(baseUrl), Timeout = TimeSpan.FromSeconds(30) };
             string? s3Url = enableS3 ? "http://127.0.0.1:" + s3Port : null;
 
-            return new RestTestServer(server, client, baseUrl, s3Url, respPort, wsPort, mcpHttpPort, mcpTcpPort, dbName, root, logging);
+            RestTestServer ret = new RestTestServer(server, client, baseUrl, s3Url, respPort, wsPort, mcpHttpPort, mcpTcpPort, dbName, root, logging);
+            ret.Target = target;
+            ret.Settings = settings;
+            ret.LogPath = logPath;
+            return ret;
         }
 
         /// <summary>
@@ -183,7 +251,7 @@ namespace Test.Shared
         {
             Client.Dispose();
             await _Server.StopAsync().ConfigureAwait(false);
-            await PostgresTestFixture.DropDatabaseAsync(_DatabaseName).ConfigureAwait(false);
+            if (!String.IsNullOrEmpty(_DatabaseName)) await PostgresTestFixture.DropDatabaseAsync(_DatabaseName).ConfigureAwait(false);
             StorageTestHelper.Cleanup(_StorageRoot);
             _Logging.Dispose();
         }

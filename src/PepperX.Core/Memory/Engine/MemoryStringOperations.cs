@@ -295,7 +295,7 @@ namespace PepperX.Core.Memory.Engine
                     MemoryStringHelpers.CheckLength(_Core, length);
                     byte[] combined = MemoryStringHelpers.CopyGrown(value, length);
                     Buffer.BlockCopy(suffix, 0, combined, (int)value.Length, suffix.Length);
-                    entry = MemoryStringHelpers.Store(_Core, container, existing, request.Key, combined, existing.ExpiresUtc);
+                    entry = MemoryStringHelpers.Store(_Core, container, existing, request.Key, combined, existing.ExpiresUtc, true);
                     result.Count = length;
                 }
 
@@ -369,7 +369,7 @@ namespace PepperX.Core.Memory.Engine
                 byte[] bytes = MemoryStringHelpers.CopyGrown(value, length);
                 Buffer.BlockCopy(patch, 0, bytes, (int)request.Offset, patch.Length);
                 DateTime? expires = existing != null ? existing.ExpiresUtc : _Core.DefaultExpiry(container);
-                MemoryEntry entry = MemoryStringHelpers.Store(_Core, container, existing, request.Key, bytes, expires);
+                MemoryEntry entry = MemoryStringHelpers.Store(_Core, container, existing, request.Key, bytes, expires, true);
                 _Core.PublishWritten(container, entry, "setrange");
                 result.Count = bytes.Length;
             }

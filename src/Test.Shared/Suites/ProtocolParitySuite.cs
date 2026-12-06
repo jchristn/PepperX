@@ -156,8 +156,9 @@ namespace Test.Shared.Suites
                     }
                     while (!result.EndOfMessage);
 
-                    WsResponseEnvelope envelope = _Serializer.DeserializeJson<WsResponseEnvelope>(Encoding.UTF8.GetString(ms.ToArray()));
-                    Check.NotNull(envelope.DataBase64, "WebSocket payload present");
+                    string raw = Encoding.UTF8.GetString(ms.ToArray());
+                    WsResponseEnvelope envelope = _Serializer.DeserializeJson<WsResponseEnvelope>(raw);
+                    Check.NotNull(envelope.DataBase64, "WebSocket payload present: " + (raw.Length > 300 ? raw.Substring(0, 300) : raw));
                     Check.Equal(_Payload, Encoding.UTF8.GetString(Convert.FromBase64String(envelope.DataBase64!)), "readable via WebSockets");
                 }
             }

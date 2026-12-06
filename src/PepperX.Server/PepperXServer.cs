@@ -128,6 +128,22 @@ namespace PepperX.Server
         }
 
         /// <summary>
+        /// The process exit the restart route calls (default <see cref="Environment.Exit"/>); replaceable so an
+        /// in-process test can observe a confirmed restart without ending the process.
+        /// </summary>
+        public Action<int> ExitProcess
+        {
+            get
+            {
+                return _ExitProcess;
+            }
+            set
+            {
+                _ExitProcess = value ?? Environment.Exit;
+            }
+        }
+
+        /// <summary>
         /// Warnings logged at start for settings forced in Memory mode (D2).
         /// </summary>
         public IReadOnlyList<string> StartupWarnings
@@ -176,6 +192,7 @@ namespace PepperX.Server
         private string _StartupBanner = String.Empty;
         private string _ShutdownSummary = String.Empty;
         private readonly List<string> _StartupWarnings = new List<string>();
+        private Action<int> _ExitProcess = Environment.Exit;
 
         #endregion
 
@@ -482,7 +499,7 @@ namespace PepperX.Server
             new ContainerRoutes(containers, multipart).Register(_RestServer);
             new ObjectRoutes(writes, reads, deletes, expiry, search).Register(_RestServer);
             new SearchRoutes(search).Register(_RestServer);
-            new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore).Register(_RestServer);
+            new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore, code => _ExitProcess(code)).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);
 
             _RestServer.Start();

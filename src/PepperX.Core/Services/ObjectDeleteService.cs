@@ -247,12 +247,16 @@ namespace PepperX.Core.Services
 
             if (_Cluster.DeleteCoordinationMode == DeleteCoordinationModeEnum.Local)
             {
+                // Tombstone first so a read that starts now finds nothing, then wait for the reads already in flight
+                // (they hold the key's read lock) before destroying the payload. This is the Cluster-mode order with
+                // the local lock standing in for read leases.
+                Extent? tomb = await _Db.Extents.MarkDeletingAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
+                if (tomb == null) return false;
+
                 string lockKey = LockKey(containerId, key);
                 _LocalLocks.EnterWrite(lockKey);
                 try
                 {
-                    Extent? tomb = await _Db.Extents.MarkDeletingAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
-                    if (tomb == null) return false;
                     await DestroyAndPurgeAsync(tomb, token).ConfigureAwait(false);
                     return true;
                 }

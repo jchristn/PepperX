@@ -1,6 +1,7 @@
 namespace Test.Shared
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Database.Memory;
@@ -8,12 +9,15 @@ namespace Test.Shared
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
     using PepperX.Core.Storage.Memory;
+    using Touchstone.Core;
 
     /// <summary>
     /// Helpers for running a suite per target (D26): suite naming and Memory store and driver construction.
     /// </summary>
     public static class TestTarget
     {
+        private static readonly AsyncLocal<TestTargetEnum> _Current = new AsyncLocal<TestTargetEnum>();
+
         /// <summary>
         /// Both targets, Durable first.
         /// </summary>
@@ -23,6 +27,76 @@ namespace Test.Shared
             {
                 return new TestTargetEnum[] { TestTargetEnum.Durable, TestTargetEnum.Memory };
             }
+        }
+
+        /// <summary>
+        /// The target the running test case is on. Durable unless the case runs inside a suite retargeted with
+        /// <see cref="Retarget"/>; shared helpers (<see cref="SharedServer"/>, <see cref="RestTestServer"/>,
+        /// <see cref="DbTest.StackCase"/>) read it to pick their backing store.
+        /// </summary>
+        public static TestTargetEnum Current
+        {
+            get
+            {
+                return _Current.Value;
+            }
+        }
+
+        /// <summary>
+        /// Run every case of a Durable suite on another target: the suite id gains the target suffix, display
+        /// names the target prefix, and each body runs with <see cref="Current"/> set. A case whose reason is in
+        /// <paramref name="skips"/> is skipped on that target with the reason given.
+        /// </summary>
+        /// <param name="suite">Suite built for Durable.</param>
+        /// <param name="target">Target.</param>
+        /// <param name="skips">Case id to skip reason on this target, or null.</param>
+        /// <returns>The retargeted suite, or <paramref name="suite"/> itself for Durable.</returns>
+        public static TestSuiteDescriptor Retarget(TestSuiteDescriptor suite, TestTargetEnum target, IReadOnlyDictionary<string, string>? skips = null)
+        {
+            if (suite == null) throw new ArgumentNullException(nameof(suite));
+            if (target == TestTargetEnum.Durable) return suite;
+
+            string suiteId = SuiteId(suite.SuiteId, target);
+            List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
+            foreach (TestCaseDescriptor original in suite.Cases)
+            {
+                string? skip = original.SkipReason;
+                if (String.Equals(skip, "PostgreSQL test database unavailable", StringComparison.Ordinal)) skip = null;
+                string? targetSkip;
+                if (skips != null && skips.TryGetValue(original.CaseId, out targetSkip)) skip = targetSkip;
+
+                TestCaseDescriptor inner = original.IsSkipped ? original.WithoutSkip() : original;
+                TestCaseDescriptor copy = new TestCaseDescriptor(suiteId, original.CaseId, DisplayName(original.DisplayName, target), async ct =>
+                {
+                    _Current.Value = target;
+                    await TestExecutor.ExecuteCaseAsync(inner, null, ct).ConfigureAwait(false);
+                }, original.Tags, skip);
+                cases.Add(copy);
+            }
+
+            Func<System.Threading.CancellationToken, ValueTask>? before = null;
+            if (suite.BeforeSuiteAsync != null)
+            {
+                Func<System.Threading.CancellationToken, ValueTask> hook = suite.BeforeSuiteAsync;
+                before = async ct =>
+                {
+                    _Current.Value = target;
+                    await hook(ct).ConfigureAwait(false);
+                };
+            }
+
+            Func<System.Threading.CancellationToken, ValueTask>? after = null;
+            if (suite.AfterSuiteAsync != null)
+            {
+                Func<System.Threading.CancellationToken, ValueTask> hook = suite.AfterSuiteAsync;
+                after = async ct =>
+                {
+                    _Current.Value = target;
+                    await hook(ct).ConfigureAwait(false);
+                };
+            }
+
+            return new TestSuiteDescriptor(suiteId, DisplayName(suite.DisplayName, target), cases, before, after);
         }
 
         /// <summary>
