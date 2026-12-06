@@ -44,6 +44,9 @@ namespace PepperX.Core.DataTypes.Parsing
 
         private readonly IReadOnlyList<ReadOnlyMemory<byte>> _Args;
 
+        // Shared: an encoding instance per command was a measurable share of the hot-path allocation (M21).
+        private static readonly Encoding _DefaultKeyEncoding = new UTF8Encoding(false);
+
         #endregion
 
         #region Constructors-and-Factories
@@ -56,7 +59,7 @@ namespace PepperX.Core.DataTypes.Parsing
         public CommandArguments(IReadOnlyList<ReadOnlyMemory<byte>> args, Encoding? keyEncoding = null)
         {
             _Args = args ?? throw new ArgumentNullException(nameof(args));
-            KeyEncoding = keyEncoding ?? new UTF8Encoding(false);
+            KeyEncoding = keyEncoding ?? _DefaultKeyEncoding;
         }
 
         /// <summary>

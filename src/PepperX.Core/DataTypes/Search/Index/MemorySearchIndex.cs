@@ -125,6 +125,12 @@ namespace PepperX.Core.DataTypes.Search.Index
         private readonly SortedSet<string> _TermList = new SortedSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<int, SortedDictionary<string, SortedSet<long>>> _TagIndex = new Dictionary<int, SortedDictionary<string, SortedSet<long>>>();
         private readonly Dictionary<int, SortedSet<KeyValuePair<double, long>>> _NumericIndex = new Dictionary<int, SortedSet<KeyValuePair<double, long>>>();
+
+        // Documents holding more than one indexed value in a numeric field, per field; while a field has none, the
+        // documents matching a range can be counted from the sorted values without looking them up (M21).
+        private readonly Dictionary<int, int> _NumericMultiValued = new Dictionary<int, int>();
+        private static readonly Comparer<KeyValuePair<long, double>> _FarthestFirst = Comparer<KeyValuePair<long, double>>.Create((a, b) => CompareDistance(b, a));
+
         private static readonly IComparer<KeyValuePair<double, long>> _NumericOrder = Comparer<KeyValuePair<double, long>>.Create((a, b) =>
         {
             int c = a.Key.CompareTo(b.Key);
@@ -222,6 +228,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                     _NumericIndex[kv.Key] = numbers;
                 }
                 foreach (double d in kv.Value) if (!Double.IsNaN(d)) numbers.Add(new KeyValuePair<double, long>(d, id));
+                if (IndexedValueCount(kv.Value) > 1) _NumericMultiValued[kv.Key] = _NumericMultiValued.GetValueOrDefault(kv.Key) + 1;
             }
             _Docs[id] = entry;
             _KeyToId[document.Key] = id;
@@ -271,6 +278,12 @@ namespace PepperX.Core.DataTypes.Search.Index
                 SortedSet<KeyValuePair<double, long>>? numbers;
                 if (!_NumericIndex.TryGetValue(kv.Key, out numbers)) continue;
                 foreach (double d in kv.Value) numbers.Remove(new KeyValuePair<double, long>(d, id));
+                if (IndexedValueCount(kv.Value) > 1)
+                {
+                    int multi = _NumericMultiValued.GetValueOrDefault(kv.Key) - 1;
+                    if (multi > 0) _NumericMultiValued[kv.Key] = multi;
+                    else _NumericMultiValued.Remove(kv.Key);
+                }
             }
             TotalDocLength -= entry.Metadata.DocLength;
             EstimatedBytes -= entry.Bytes;
@@ -855,11 +868,21 @@ namespace PepperX.Core.DataTypes.Search.Index
             bool check = maxSlop >= 0 || inOrder;
             foreach (KeyValuePair<long, SearchIndexResult> first in kept[0].Results)
             {
+                // Membership first: a result is built only for a document every child holds (M21).
+                bool all = true;
+                for (int k = 1; k < kept.Count; k++)
+                {
+                    if (!kept[k].Results.ContainsKey(first.Key))
+                    {
+                        all = false;
+                        break;
+                    }
+                }
+                if (!all) continue;
                 SearchIndexResult r = new SearchIndexResult();
                 r.Kind = SearchResultKindEnum.Intersection;
                 r.DocId = first.Key;
                 r.Weight = weight;
-                bool all = true;
                 foreach (SearchEvalSet c in kept)
                 {
                     SearchIndexResult? child;
@@ -896,8 +919,110 @@ namespace PepperX.Core.DataTypes.Search.Index
                 inOrder = req.InOrder || node.InOrder;
             }
             List<SearchEvalSet> children = new List<SearchEvalSet>();
-            foreach (QueryNode c in node.Children) children.Add(Eval(c, req, mask, inNot));
+            int deferred = -1;
+            for (int i = 0; i < node.Children.Count; i++)
+            {
+                QueryNode c = node.Children[i];
+                if (deferred < 0 && CanRestrictNumeric(c))
+                {
+                    // Evaluated after its siblings, against the smallest of them (EvalNumericWithin).
+                    deferred = i;
+                    children.Add(SearchEvalSet.Empty());
+                    continue;
+                }
+                children.Add(Eval(c, req, mask, inNot));
+            }
+            if (deferred >= 0) children[deferred] = EvalDeferredNumeric(node.Children[deferred], children, deferred);
             return BuildIntersection(children, node.Weight, slop, inOrder);
+        }
+
+        private bool CanRestrictNumeric(QueryNode node)
+        {
+            if (node.Type != QueryNodeTypeEnum.Numeric || node.Numeric == null) return false;
+            int fieldIndex = ResolveField(node.Numeric.FieldName, node.Numeric.FieldIndex);
+            return !_NumericMultiValued.ContainsKey(fieldIndex);
+        }
+
+        /// <summary>
+        /// A numeric child of an intersection, evaluated once its siblings are known. Only the documents of the
+        /// smallest sibling can survive the intersection, so only they are checked; the set reports the same
+        /// emptiness and, for the order <see cref="BuildIntersection"/> sorts children in, an estimate that compares
+        /// with every sibling's as the full count would (the count stops one past the largest sibling's). Without a
+        /// non-wildcard sibling the numeric filter is evaluated in full (M21: a tag and price prefilter built a result
+        /// for each of 200,000 documents in the price range).
+        /// </summary>
+        private SearchEvalSet EvalDeferredNumeric(QueryNode node, List<SearchEvalSet> children, int position)
+        {
+            SearchEvalSet? smallest = null;
+            long largestEstimate = 0;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (i == position) continue;
+                SearchEvalSet c = children[i];
+                if (c.IsEmpty) return SearchEvalSet.Empty(); // The intersection is empty whatever this child holds.
+                if (c.IsWildcard) continue;
+                if (smallest == null || c.Results.Count < smallest.Results.Count) smallest = c;
+                if (c.Estimate > largestEstimate) largestEstimate = c.Estimate;
+            }
+            if (smallest == null) return EvalNumeric(node);
+
+            QueryNumericFilter nf = node.Numeric!;
+            int fieldIndex = ResolveField(nf.FieldName, nf.FieldIndex);
+            long cap = largestEstimate == Int64.MaxValue ? Int64.MaxValue : largestEstimate + 1;
+            long count = CountNumericMatches(fieldIndex, nf, cap);
+            if (count == 0) return SearchEvalSet.Empty();
+
+            SearchEvalSet set = new SearchEvalSet();
+            foreach (long id in smallest.Results.Keys)
+            {
+                SearchDocumentEntry? e;
+                if (!_Docs.TryGetValue(id, out e)) continue;
+                List<double>? nums;
+                if (!e.Numerics.TryGetValue(fieldIndex, out nums)) continue;
+                foreach (double d in nums)
+                {
+                    if (!nf.Matches(d)) continue;
+                    SearchIndexResult r = new SearchIndexResult();
+                    r.Kind = SearchResultKindEnum.Numeric;
+                    r.DocId = e.Metadata.DocId;
+                    r.Value = d;
+                    r.Frequency = 1;
+                    r.Weight = 1.0;
+                    r.FieldMask = UInt128.MaxValue;
+                    set.Results[r.DocId] = r;
+                    break;
+                }
+            }
+            set.Estimate = count;
+            return set;
+        }
+
+        /// <summary>
+        /// Documents with a value matching a numeric filter in a field whose documents hold one indexed value each,
+        /// counted up to <paramref name="cap"/>.
+        /// </summary>
+        private long CountNumericMatches(int fieldIndex, QueryNumericFilter nf, long cap)
+        {
+            SortedSet<KeyValuePair<double, long>>? numbers;
+            if (!_NumericIndex.TryGetValue(fieldIndex, out numbers) || numbers.Count == 0) return 0;
+            double lo = Double.IsNaN(nf.Min) ? Double.NegativeInfinity : nf.Min;
+            double hi = Double.IsNaN(nf.Max) ? Double.PositiveInfinity : nf.Max;
+            if (lo > hi) return 0;
+            long count = 0;
+            foreach (KeyValuePair<double, long> kv in numbers.GetViewBetween(new KeyValuePair<double, long>(lo, Int64.MinValue), new KeyValuePair<double, long>(hi, Int64.MaxValue)))
+            {
+                if (!nf.Matches(kv.Key) || !_Docs.ContainsKey(kv.Value)) continue;
+                count++;
+                if (count >= cap) break;
+            }
+            return count;
+        }
+
+        private static int IndexedValueCount(List<double> values)
+        {
+            int n = 0;
+            foreach (double d in values) if (!Double.IsNaN(d)) n++;
+            return n;
         }
 
         private SearchEvalSet EvalNot(QueryNode node, MemorySearchRequest req, UInt128 mask)
@@ -984,13 +1109,15 @@ namespace PepperX.Core.DataTypes.Search.Index
             double hi = Double.IsNaN(nf.Max) ? Double.PositiveInfinity : nf.Max;
             if (lo > hi) return Array.Empty<SearchDocumentEntry>();
             SortedSet<KeyValuePair<double, long>> view = numbers.GetViewBetween(new KeyValuePair<double, long>(lo, Int64.MinValue), new KeyValuePair<double, long>(hi, Int64.MaxValue));
-            SortedSet<long> ids = new SortedSet<long>();
+            List<long> ids = new List<long>();
             foreach (KeyValuePair<double, long> kv in view) ids.Add(kv.Value);
+            ids.Sort();
             List<SearchDocumentEntry> entries = new List<SearchDocumentEntry>(ids.Count);
-            foreach (long id in ids)
+            for (int i = 0; i < ids.Count; i++)
             {
+                if (i > 0 && ids[i] == ids[i - 1]) continue;
                 SearchDocumentEntry? e;
-                if (_Docs.TryGetValue(id, out e)) entries.Add(e);
+                if (_Docs.TryGetValue(ids[i], out e)) entries.Add(e);
             }
             return entries;
         }
@@ -1305,15 +1432,32 @@ namespace PepperX.Core.DataTypes.Search.Index
             }
             SearchEvalSet? filter = node.Children.Count > 0 ? Eval(node.Children[0], req, mask, inNot) : null;
             bool f32 = !String.Equals(field.VectorType, "FLOAT64", StringComparison.OrdinalIgnoreCase);
+            // A prefilter is walked instead of every document, and KNN keeps only the K nearest (M21: a hybrid
+            // query with a 1-in-2,500 prefilter scanned all 1M documents and sorted every distance).
             List<KeyValuePair<long, double>> candidates = new List<KeyValuePair<long, double>>();
-            foreach (SearchDocumentEntry e in _Docs.Values)
+            PriorityQueue<KeyValuePair<long, double>, KeyValuePair<long, double>>? nearest = null;
+            if (vf.Knn && vf.K > 0 && vf.K < 4096) nearest = new PriorityQueue<KeyValuePair<long, double>, KeyValuePair<long, double>>(_FarthestFirst);
+            IEnumerable<SearchDocumentEntry> scan = filter != null ? FilteredDocuments(filter) : _Docs.Values;
+            foreach (SearchDocumentEntry e in scan)
             {
                 double[]? v;
                 if (!e.Vectors.TryGetValue(fieldIndex, out v)) continue;
-                if (filter != null && !filter.Results.ContainsKey(e.Metadata.DocId)) continue;
                 double d = SearchVectorDistance.Compute(field.VectorDistanceMetric, query, v, f32);
-                candidates.Add(new KeyValuePair<long, double>(e.Metadata.DocId, d));
+                KeyValuePair<long, double> c = new KeyValuePair<long, double>(e.Metadata.DocId, d);
+                if (nearest == null)
+                {
+                    candidates.Add(c);
+                }
+                else if (nearest.Count < vf.K)
+                {
+                    nearest.Enqueue(c, c);
+                }
+                else if (CompareDistance(c, nearest.Peek()) < 0)
+                {
+                    nearest.EnqueueDequeue(c, c);
+                }
             }
+            if (nearest != null) while (nearest.Count > 0) candidates.Add(nearest.Dequeue());
             candidates.Sort(CompareDistance);
             SearchEvalSet set = new SearchEvalSet();
             int taken = 0;
@@ -1353,6 +1497,15 @@ namespace PepperX.Core.DataTypes.Search.Index
             }
             set.Estimate = set.Results.Count;
             return set;
+        }
+
+        private IEnumerable<SearchDocumentEntry> FilteredDocuments(SearchEvalSet filter)
+        {
+            foreach (long id in filter.Results.Keys)
+            {
+                SearchDocumentEntry? e;
+                if (_Docs.TryGetValue(id, out e)) yield return e;
+            }
         }
 
         private static int CompareDistance(KeyValuePair<long, double> a, KeyValuePair<long, double> b)

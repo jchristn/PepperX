@@ -81,6 +81,21 @@ namespace PepperX.Core.DataTypes.Search.Engine
         protected abstract Task<Dictionary<string, SearchLoadedDocument>> LoadAsync(DataTypeContext context, IReadOnlyList<string> keys, CancellationToken token);
 
         /// <summary>
+        /// Current values of keys, reading only some hash fields: <paramref name="hashFields"/> names the hash
+        /// fields a caller will look at, or is null for whole documents. JSON documents are always whole. The
+        /// default reads whole documents; Durable reads only the named fields from PostgreSQL.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="keys">Keys.</param>
+        /// <param name="hashFields">Hash fields to read, or null for all.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Documents by key.</returns>
+        protected virtual Task<Dictionary<string, SearchLoadedDocument>> LoadAsync(DataTypeContext context, IReadOnlyList<string> keys, HashSet<string>? hashFields, CancellationToken token)
+        {
+            return LoadAsync(context, keys, token);
+        }
+
+        /// <summary>
         /// Persist a new index (Durable) and start its build.
         /// </summary>
         /// <param name="context">Context.</param>
@@ -210,15 +225,28 @@ namespace PepperX.Core.DataTypes.Search.Engine
         /// <param name="keys">Keys.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Documents by key.</returns>
-        protected async Task<Dictionary<string, SearchLoadedDocument>> LoadManyAsync(DataTypeContext context, IReadOnlyList<string> keys, CancellationToken token)
+        protected Task<Dictionary<string, SearchLoadedDocument>> LoadManyAsync(DataTypeContext context, IReadOnlyList<string> keys, CancellationToken token)
         {
-            if (keys.Count <= _LoadBatchSize) return await LoadAsync(context, keys, token).ConfigureAwait(false);
+            return LoadManyAsync(context, keys, null, token);
+        }
+
+        /// <summary>
+        /// Load documents in batches, reading only some hash fields.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="keys">Keys.</param>
+        /// <param name="hashFields">Hash fields to read, or null for all.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Documents by key.</returns>
+        protected async Task<Dictionary<string, SearchLoadedDocument>> LoadManyAsync(DataTypeContext context, IReadOnlyList<string> keys, HashSet<string>? hashFields, CancellationToken token)
+        {
+            if (keys.Count <= _LoadBatchSize) return await LoadAsync(context, keys, hashFields, token).ConfigureAwait(false);
             Dictionary<string, SearchLoadedDocument> all = new Dictionary<string, SearchLoadedDocument>(StringComparer.Ordinal);
             for (int i = 0; i < keys.Count; i += _LoadBatchSize)
             {
                 List<string> batch = new List<string>();
                 for (int j = i; j < keys.Count && j < i + _LoadBatchSize; j++) batch.Add(keys[j]);
-                Dictionary<string, SearchLoadedDocument> part = await LoadAsync(context, batch, token).ConfigureAwait(false);
+                Dictionary<string, SearchLoadedDocument> part = await LoadAsync(context, batch, hashFields, token).ConfigureAwait(false);
                 foreach (KeyValuePair<string, SearchLoadedDocument> kv in part) all[kv.Key] = kv.Value;
             }
             return all;

@@ -57,6 +57,7 @@ namespace PepperX.Core.Database.Postgresql
         #region Private-Members
 
         private readonly List<ChangeRecord> _Changes = new List<ChangeRecord>();
+        private readonly SortedDictionary<string, long[]> _CounterDeltas = new SortedDictionary<string, long[]>(StringComparer.Ordinal);
         private readonly List<ObjectEvent> _CommandEvents = new List<ObjectEvent>();
         private readonly List<Func<Task>> _CommandAfterCommit = new List<Func<Task>>();
         private readonly List<StagedObjectWrite> _CommandStaged = new List<StagedObjectWrite>();
@@ -222,6 +223,7 @@ namespace PepperX.Core.Database.Postgresql
                 _CommandAfterCommit.Add(() => Engine.NotifySnapshotAsync(id));
             }
             _Changes.Clear();
+            await FlushCountersAsync(token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -513,7 +515,7 @@ namespace PepperX.Core.Database.Postgresql
             if (tags != null) extent.Tags = new Dictionary<string, string>(tags);
             extent.Version = PostgresqlExtentMethods.NextVersion(0, priorVersion);
             await PostgresqlExtentMethods.InsertExtentAsync(Connection, Transaction, extent, token).ConfigureAwait(false);
-            await PostgresqlExtentMethods.AdjustCountersAsync(Connection, Transaction, container.Id, 1, 0, token).ConfigureAwait(false);
+            AdjustCounters(container.Id, 1, 0);
             if (prior.Count == 0) _CreatedIds.Add(extent.Id);
             return extent;
         }
@@ -616,7 +618,7 @@ namespace PepperX.Core.Database.Postgresql
             }
             if (tomb == null) return false;
 
-            await PostgresqlExtentMethods.AdjustCountersAsync(Connection, Transaction, container.Id, -1, -tomb.SizeBytes, token).ConfigureAwait(false);
+            AdjustCounters(container.Id, -1, -tomb.SizeBytes);
             DeferDestroy(tomb);
             if (publish) QueueEvent(ObjectEventTypeEnum.Deleted, container, tomb, command);
             return true;
@@ -943,7 +945,7 @@ namespace PepperX.Core.Database.Postgresql
             extent.EncodingHint = encodingHint;
             await PostgresqlExtentMethods.InsertExtentAsync(Connection, Transaction, extent, token).ConfigureAwait(false);
             // TombstoneKeyAsync already took the prior rows off the counters.
-            await PostgresqlExtentMethods.AdjustCountersAsync(Connection, Transaction, container.Id, 1, extent.SizeBytes, token).ConfigureAwait(false);
+            AdjustCounters(container.Id, 1, extent.SizeBytes);
 
             List<Extent> replaced = new List<Extent>();
             foreach (Extent p in prior2)
@@ -994,10 +996,42 @@ namespace PepperX.Core.Database.Postgresql
         private void ClearCommand()
         {
             _Changes.Clear();
+            _CounterDeltas.Clear();
             _CommandEvents.Clear();
             _CommandAfterCommit.Clear();
             _CommandStaged.Clear();
             _CreatedIds.Clear();
+        }
+
+        /// <summary>
+        /// Note a change to a container's object and byte counters, applied once at the end of the command.
+        /// </summary>
+        private void AdjustCounters(string containerId, long objectDelta, long byteDelta)
+        {
+            long[]? delta;
+            if (!_CounterDeltas.TryGetValue(containerId, out delta))
+            {
+                delta = new long[2];
+                _CounterDeltas[containerId] = delta;
+            }
+            delta[0] += objectDelta;
+            delta[1] += byteDelta;
+        }
+
+        /// <summary>
+        /// Apply the command's counter changes, in container order, skipping those that net to zero. The update
+        /// locks the container's row until commit, so it runs last and only when needed (M21: a SET overwriting a
+        /// key took the row lock twice mid-command, and 50 writers to one container queued behind one another's
+        /// commits, at under 1,000 SETs per second with a p99 of 400 ms).
+        /// </summary>
+        private async Task FlushCountersAsync(CancellationToken token)
+        {
+            foreach (KeyValuePair<string, long[]> kv in _CounterDeltas)
+            {
+                if (kv.Value[0] == 0 && kv.Value[1] == 0) continue;
+                await PostgresqlExtentMethods.AdjustCountersAsync(Connection, Transaction, kv.Key, kv.Value[0], kv.Value[1], token).ConfigureAwait(false);
+            }
+            _CounterDeltas.Clear();
         }
 
         private async Task<List<Extent>> TombstoneKeyAsync(DataTypeContainer container, string key, CancellationToken token)
@@ -1020,7 +1054,7 @@ namespace PepperX.Core.Database.Postgresql
                 // A row already expired at the command clock was invisible; retiring it here is its expiry.
                 if (p.ExpiresUtc.HasValue && p.ExpiresUtc.Value <= Now) QueueEvent(ObjectEventTypeEnum.Expired, container, p, null);
             }
-            if (prior.Count > 0) await PostgresqlExtentMethods.AdjustCountersAsync(Connection, Transaction, container.Id, -prior.Count, -bytes, token).ConfigureAwait(false);
+            if (prior.Count > 0) AdjustCounters(container.Id, -prior.Count, -bytes);
             return prior;
         }
 

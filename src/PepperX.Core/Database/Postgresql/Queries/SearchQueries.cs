@@ -137,6 +137,14 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "WHERE extent_id = ANY(@ids) AND (expires_utc IS NULL OR expires_utc > now()) ORDER BY extent_id, ordinal;";
 
         /// <summary>
+        /// Some live fields of hash values in field order. Parameters <c>@ids</c> text[] and <c>@fields</c> bytea[].
+        /// Returns extent id, field, value, field expiry in Unix milliseconds (or null).
+        /// </summary>
+        internal const string HashFieldSubset =
+            "SELECT extent_id, field, value, (extract(epoch from expires_utc) * 1000)::bigint FROM hash_fields " +
+            "WHERE extent_id = ANY(@ids) AND field = ANY(@fields) AND (expires_utc IS NULL OR expires_utc > now()) ORDER BY extent_id, ordinal;";
+
+        /// <summary>
         /// The documents of JSON values. Parameter <c>@ids</c> text[]. Returns extent id, document.
         /// </summary>
         internal const string JsonDocuments = "SELECT extent_id, document FROM json_documents WHERE extent_id = ANY(@ids);";

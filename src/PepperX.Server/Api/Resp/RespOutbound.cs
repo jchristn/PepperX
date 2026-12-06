@@ -44,6 +44,21 @@ namespace PepperX.Server.Api.Resp
         /// </summary>
         internal bool Overflowed => Volatile.Read(ref _Overflowed) != 0;
 
+        /// <summary>
+        /// Largest write the queued writer makes when it joins queued frames. Clamped to 1 KiB to 4 MiB. Default 64 KiB.
+        /// </summary>
+        internal int CoalesceBytes
+        {
+            get
+            {
+                return _CoalesceBytes;
+            }
+            set
+            {
+                _CoalesceBytes = Math.Clamp(value, 1024, 4194304);
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -60,6 +75,7 @@ namespace PepperX.Server.Api.Resp
         private int _Queued;
         private int _Overflowed;
         private int _Closed;
+        private int _CoalesceBytes = 65536;
 
         #endregion
 
@@ -92,6 +108,23 @@ namespace PepperX.Server.Api.Resp
             if (IsQueued)
             {
                 lock (_Sync) Enqueue(bytes);
+                return;
+            }
+            WriteNow(bytes);
+        }
+
+        /// <summary>
+        /// Write replies from the command pump (several replies to a pipeline at once): straight to the socket, or
+        /// copied behind earlier queued frames.
+        /// </summary>
+        /// <param name="bytes">Frame bytes; only read during the call.</param>
+        internal void Write(ReadOnlySpan<byte> bytes)
+        {
+            if (bytes.Length == 0) return;
+            if (IsQueued)
+            {
+                byte[] copy = bytes.ToArray();
+                lock (_Sync) Enqueue(copy);
                 return;
             }
             WriteNow(bytes);
@@ -160,7 +193,7 @@ namespace PepperX.Server.Api.Resp
 
         #region Private-Methods
 
-        private void WriteNow(byte[] bytes)
+        private void WriteNow(ReadOnlySpan<byte> bytes)
         {
             try
             {
@@ -174,8 +207,7 @@ namespace PepperX.Server.Api.Resp
                 _WriteGate.Wait();
                 try
                 {
-                    stream.Write(bytes, 0, bytes.Length);
-                    stream.Flush();
+                    stream.Write(bytes);
                 }
                 finally
                 {
@@ -190,17 +222,37 @@ namespace PepperX.Server.Api.Resp
 
         private async Task WriterLoopAsync()
         {
+            // Frames queued while a write is in flight leave together in one write (a burst of pub/sub messages to
+            // a subscriber), up to CoalesceBytes per write.
+            byte[] batch = new byte[CoalesceBytes];
             while (true)
             {
                 await _Signal.WaitAsync().ConfigureAwait(false);
                 if (Volatile.Read(ref _Closed) != 0) return;
-                if (!_Queue.TryDequeue(out byte[]? bytes)) continue;
+                if (!_Queue.TryDequeue(out byte[]? first)) continue;
+
+                ReadOnlyMemory<byte> data = first;
+                int taken = first.Length;
+                if (first.Length < batch.Length)
+                {
+                    Buffer.BlockCopy(first, 0, batch, 0, first.Length);
+                    int used = first.Length;
+                    while (_Queue.TryPeek(out byte[]? next) && used + next.Length <= batch.Length && _Signal.Wait(0))
+                    {
+                        if (!_Queue.TryDequeue(out next)) break;
+                        Buffer.BlockCopy(next, 0, batch, used, next.Length);
+                        used += next.Length;
+                    }
+                    data = new ReadOnlyMemory<byte>(batch, 0, used);
+                    taken = used;
+                }
+
                 try
                 {
                     TcpClient? client = _Client ??= _Resolve();
                     if (client == null || !client.Connected)
                     {
-                        Interlocked.Add(ref _PendingBytes, -bytes.Length);
+                        Interlocked.Add(ref _PendingBytes, -taken);
                         continue;
                     }
                     if (!client.NoDelay) client.NoDelay = true;
@@ -208,7 +260,7 @@ namespace PepperX.Server.Api.Resp
                     await _WriteGate.WaitAsync().ConfigureAwait(false);
                     try
                     {
-                        await stream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
+                        await stream.WriteAsync(data).ConfigureAwait(false);
                     }
                     finally
                     {
@@ -219,7 +271,7 @@ namespace PepperX.Server.Api.Resp
                 {
                     _Log?.Invoke("send failed: " + ex.Message);
                 }
-                Interlocked.Add(ref _PendingBytes, -bytes.Length);
+                Interlocked.Add(ref _PendingBytes, -taken);
             }
         }
 

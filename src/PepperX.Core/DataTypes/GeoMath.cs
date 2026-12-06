@@ -57,6 +57,34 @@ namespace PepperX.Core.DataTypes
             return 2.0 * EarthRadiusMeters * Asin(Math.Sqrt(a));
         }
 
+        /// <summary>
+        /// True when <see cref="Distance"/> uses the platform's math functions, which already round as glibc does.
+        /// </summary>
+        internal static bool UsesPlatformMath
+        {
+            get
+            {
+                return _PlatformIsGlibc;
+            }
+        }
+
+        /// <summary>
+        /// <see cref="Distance"/> with the platform's math functions: within a few units in the last place of the
+        /// glibc-rounded result, and much faster than the rounded series where the platform is not glibc.
+        /// </summary>
+        /// <param name="lon1">First longitude.</param>
+        /// <param name="lat1">First latitude.</param>
+        /// <param name="lon2">Second longitude.</param>
+        /// <param name="lat2">Second latitude.</param>
+        /// <returns>Meters.</returns>
+        internal static double ApproximateDistance(double lon1, double lat1, double lon2, double lat2)
+        {
+            double v = Math.Sin((lon2 * _DegToRad - lon1 * _DegToRad) / 2);
+            double u = Math.Sin((lat2 * _DegToRad - lat1 * _DegToRad) / 2);
+            double a = u * u + Math.Cos(lat1 * _DegToRad) * Math.Cos(lat2 * _DegToRad) * v * v;
+            return 2.0 * EarthRadiusMeters * Math.Asin(Math.Sqrt(a));
+        }
+
         internal static double Sin(double x)
         {
             return _PlatformIsGlibc ? Math.Sin(x) : RoundedMath.Sin(x);

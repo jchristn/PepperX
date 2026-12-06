@@ -229,11 +229,7 @@ namespace PepperX.Core.Memory.Engine
                 GeoSearch.Decode(centerScore, out centerLongitude, out centerLatitude);
             }
 
-            List<SkipListEntry> all = new List<SkipListEntry>(checked((int)value.MemberCount));
-            value.Index.CopyRange(1, value.MemberCount, false, all);
-            List<SortedSetEntry> entries = new List<SortedSetEntry>(all.Count);
-            foreach (SkipListEntry pair in all) entries.Add(new SortedSetEntry(pair.Member.Bytes, pair.Score));
-            return GeoSearch.Run(entries, query, centerLongitude, centerLatitude);
+            return GeoSearch.Run(new SkipListEntryView(value.Index), query, centerLongitude, centerLatitude);
         }
 
         private static double MetersPerUnit(GeoUnitEnum unit)

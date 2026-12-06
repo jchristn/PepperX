@@ -84,6 +84,22 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Snapshots written at once by one pass. Default 8; 1 to 64. One at a time, the writer fell behind a
+        /// two-node mixed-type load (M21 soak: snapshot lag grew by about a minute per minute).
+        /// </summary>
+        public int WriteConcurrency
+        {
+            get
+            {
+                return _WriteConcurrency;
+            }
+            set
+            {
+                _WriteConcurrency = Math.Clamp(value, 1, 64);
+            }
+        }
+
+        /// <summary>
         /// The delay between a change and its snapshot.
         /// </summary>
         public TimeSpan Delay
@@ -242,6 +258,7 @@ namespace PepperX.Core.Services
         private TimeSpan _PickupInterval = TimeSpan.FromSeconds(30);
         private TimeSpan _PickupGrace;
         private int _PickupBatchSize = 100;
+        private int _WriteConcurrency = 8;
         private DateTime _LastPickupUtc = DateTime.MinValue;
         private Timer? _Timer;
         private int _Running;
@@ -687,21 +704,27 @@ namespace PepperX.Core.Services
 
         private async Task<int> WriteDirtyCoreAsync(DateTime markedAtOrBefore, CancellationToken token)
         {
-            int written = 0;
             _LastPassWritten = 0;
+            List<KeyValuePair<string, DateTime>> due = new List<KeyValuePair<string, DateTime>>();
             foreach (KeyValuePair<string, DateTime> entry in _Dirty)
             {
                 token.ThrowIfCancellationRequested();
                 if (entry.Value > markedAtOrBefore) continue;
 
                 // Remove before writing: a change committed during the write marks the value dirty again.
-                if (!_Dirty.TryRemove(entry)) continue;
+                if (_Dirty.TryRemove(entry)) due.Add(entry);
+            }
+            if (due.Count == 0) return 0;
+
+            // Distinct values, written several at a time (each claims its own value across nodes).
+            ParallelOptions options = new ParallelOptions { MaxDegreeOfParallelism = _WriteConcurrency, CancellationToken = token };
+            await Parallel.ForEachAsync(due, options, async (entry, ct) =>
+            {
                 try
                 {
-                    if (await WriteSnapshotAsync(entry.Key, token).ConfigureAwait(false))
+                    if (await WriteSnapshotAsync(entry.Key, ct).ConfigureAwait(false))
                     {
-                        written++;
-                        _LastPassWritten = written;
+                        Interlocked.Increment(ref _LastPassWritten);
                         RecordLag(DateTime.UtcNow - entry.Value);
                     }
                 }
@@ -709,8 +732,8 @@ namespace PepperX.Core.Services
                 {
                     _Logging?.Warn(_Header + "snapshot of " + entry.Key + " failed: " + ex.Message);
                 }
-            }
-            return written;
+            }).ConfigureAwait(false);
+            return Volatile.Read(ref _LastPassWritten);
         }
 
         #endregion

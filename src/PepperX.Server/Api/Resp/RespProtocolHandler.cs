@@ -3,6 +3,7 @@ namespace PepperX.Server.Api.Resp
     using System;
     using System.Collections.Concurrent;
     using System.Collections.Generic;
+    using System.Buffers;
     using System.Diagnostics;
     using System.Net.Sockets;
     using System.Text;
@@ -102,9 +103,28 @@ namespace PepperX.Server.Api.Resp
         /// </summary>
         internal static readonly CommandReply NoReply = CommandReply.Simple("PEPPERX-NO-REPLY");
 
+        /// <summary>
+        /// Reply bytes a connection buffers before writing them out mid-pipeline. Replies to a pipeline are written
+        /// together once its last queued command has run; this caps the buffer for very long pipelines. Clamped to
+        /// 4 KiB to 16 MiB. Default 64 KiB.
+        /// </summary>
+        public int MaxBufferedOutputBytes
+        {
+            get
+            {
+                return _MaxBufferedOutputBytes;
+            }
+            set
+            {
+                _MaxBufferedOutputBytes = Math.Clamp(value, 4096, 16777216);
+            }
+        }
+
         #endregion
 
         #region Private-Members
+
+        private int _MaxBufferedOutputBytes = 65536;
 
         private readonly ContainerService _Containers;
         private readonly IMetadataDatabaseDriver _Db;
@@ -288,9 +308,15 @@ namespace PepperX.Server.Api.Resp
         /// <param name="state">Connection.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Container.</returns>
-        internal async Task<DataTypeContainer> CurrentContainerAsync(RespConnectionState state, CancellationToken token)
+        internal ValueTask<DataTypeContainer> CurrentContainerAsync(RespConnectionState state, CancellationToken token)
         {
-            if (state.ResolvedForIndex == state.DatabaseIndex && state.ResolvedContainer != null) return state.ResolvedContainer;
+            // The cached container is returned without an async state machine or a Task (M21: hot path).
+            if (state.ResolvedForIndex == state.DatabaseIndex && state.ResolvedContainer != null) return new ValueTask<DataTypeContainer>(state.ResolvedContainer);
+            return ResolveCurrentContainerAsync(state, token);
+        }
+
+        private async ValueTask<DataTypeContainer> ResolveCurrentContainerAsync(RespConnectionState state, CancellationToken token)
+        {
             DataTypeContainer? container = await ResolveDatabaseAsync(state.DatabaseIndex, true, token).ConfigureAwait(false);
             if (container == null) throw new CommandException("ERR the container for database " + state.DatabaseIndex + " could not be created");
             state.ResolvedContainer = container;
@@ -304,7 +330,7 @@ namespace PepperX.Server.Api.Resp
         /// <param name="state">Connection.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Context.</returns>
-        internal async Task<DataTypeContext> ContextAsync(RespConnectionState state, CancellationToken token)
+        internal async ValueTask<DataTypeContext> ContextAsync(RespConnectionState state, CancellationToken token)
         {
             DataTypeContainer container = await CurrentContainerAsync(state, token).ConfigureAwait(false);
             DataTypeContext context = new DataTypeContext(container);
@@ -324,7 +350,7 @@ namespace PepperX.Server.Api.Resp
         /// <param name="state">Connection.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Reply.</returns>
-        internal async Task<CommandReply> ExecuteAsync(IReadOnlyList<byte[]> args, RespConnectionState state, CancellationToken token)
+        internal async ValueTask<CommandReply> ExecuteAsync(IReadOnlyList<byte[]> args, RespConnectionState state, CancellationToken token)
         {
             RespCommandSpec? target;
             CommandReply? rejected = Resolve(args, out target);
@@ -394,7 +420,7 @@ namespace PepperX.Server.Api.Resp
         /// <param name="databaseIndex">Database index.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Context.</returns>
-        internal async Task<DataTypeContext> ContextAsync(RespConnectionState state, int databaseIndex, CancellationToken token)
+        internal async ValueTask<DataTypeContext> ContextAsync(RespConnectionState state, int databaseIndex, CancellationToken token)
         {
             if (databaseIndex == state.DatabaseIndex) return await ContextAsync(state, token).ConfigureAwait(false);
             DataTypeContainer? container = await ResolveDatabaseAsync(databaseIndex, true, token).ConfigureAwait(false);
@@ -414,13 +440,14 @@ namespace PepperX.Server.Api.Resp
         private CommandReply? Resolve(IReadOnlyList<byte[]> args, out RespCommandSpec? target)
         {
             target = null;
-            string name = Encoding.UTF8.GetString(args[0]);
+            // Upper-cased through the bounded name cache: no string per command (the table ignores case).
+            string name = RespCommandNames.Upper(args[0]);
             RespCommandSpec? spec = name.IndexOf('|') >= 0 ? null : _Table.Find(name);
             if (spec == null)
             {
                 List<string> rest = new List<string>();
                 for (int i = 1; i < args.Count; i++) rest.Add(Encoding.UTF8.GetString(args[i]));
-                return Reject(null, RedisErrors.UnknownCommand(name, rest));
+                return Reject(null, RedisErrors.UnknownCommand(Encoding.UTF8.GetString(args[0]), rest));
             }
 
             if (!spec.AcceptsArgumentCount(args.Count)) return Reject(spec.Name, ArityError(spec.Name));
@@ -451,7 +478,7 @@ namespace PepperX.Server.Api.Resp
             return bar < 0 ? name : name.Substring(0, bar);
         }
 
-        private async Task<CommandReply> RunAsync(RespCommandSpec target, IReadOnlyList<byte[]> args, RespConnectionState state, bool inExec, CancellationToken token)
+        private async ValueTask<CommandReply> RunAsync(RespCommandSpec target, IReadOnlyList<byte[]> args, RespConnectionState state, bool inExec, CancellationToken token)
         {
             state.LastCommand = target.Name;
             state.LastCommandUtc = DateTime.UtcNow;
@@ -548,7 +575,7 @@ namespace PepperX.Server.Api.Resp
             return reply;
         }
 
-        private async Task<CommandReply> RunDataTypeAsync(IReadOnlyList<byte[]> args, RespConnectionState state, bool inExec, CancellationToken token)
+        private async ValueTask<CommandReply> RunDataTypeAsync(IReadOnlyList<byte[]> args, RespConnectionState state, bool inExec, CancellationToken token)
         {
             DataTypeCommand command = DataTypeCommandParser.Parse(ToMemory(args));
             DataTypeContext context = await ContextAsync(state, token).ConfigureAwait(false);
@@ -926,7 +953,14 @@ namespace PepperX.Server.Api.Resp
             // Redis refuses denyoom commands while used memory is over maxmemory and eviction cannot bring it under.
             MemoryStore store = _Store!;
             if (store.Accountant.UsedBytes <= store.MaxMemoryBytes) return true;
-            if (store.EvictionPolicy != EvictionPolicyEnum.NoEviction) store.Evictor.EvictToLimit();
+            if (store.EvictionPolicy == EvictionPolicyEnum.NoEviction) return false;
+            for (int attempt = 0; attempt < store.ReserveEvictionAttempts; attempt++)
+            {
+                // Other writers can refill the room a pass made; repeat while passes still evict.
+                int evicted = store.Evictor.EvictToLimit();
+                if (store.Accountant.UsedBytes <= store.MaxMemoryBytes) return true;
+                if (evicted == 0) Thread.Yield();
+            }
             return store.Accountant.UsedBytes <= store.MaxMemoryBytes;
         }
 
@@ -943,11 +977,10 @@ namespace PepperX.Server.Api.Resp
             return RedisErrors.WrongArgumentCount(name);
         }
 
-        private static List<ReadOnlyMemory<byte>> ToMemory(IReadOnlyList<byte[]> args)
+        private static IReadOnlyList<ReadOnlyMemory<byte>> ToMemory(IReadOnlyList<byte[]> args)
         {
-            List<ReadOnlyMemory<byte>> list = new List<ReadOnlyMemory<byte>>(args.Count);
-            for (int i = 0; i < args.Count; i++) list.Add(args[i]);
-            return list;
+            // One small view instead of a list and its backing array per command (M21: hot path).
+            return new ByteArrayMemoryList(args);
         }
 
         private Channel<List<byte[]>> StartQueue(Guid clientGuid)
@@ -983,23 +1016,37 @@ namespace PepperX.Server.Api.Resp
         private async Task PumpAsync(Guid clientGuid, Channel<List<byte[]>> channel)
         {
             CancellationToken token = _Cts?.Token ?? CancellationToken.None;
+            // Replies are rendered into one buffer per connection and written once per burst: when the pump has
+            // drained every queued command (the end of a client's pipeline), before any command that does not
+            // complete synchronously (so no reply waits behind a slow or blocking command), and before commands
+            // that write to the connection themselves (subscribe confirmations, queued pub/sub output).
+            ArrayBufferWriter<byte> output = new ArrayBufferWriter<byte>(4096);
+            RespConnectionState? state = null;
             while (await channel.Reader.WaitToReadAsync().ConfigureAwait(false))
             {
                 while (channel.Reader.TryRead(out List<byte[]>? args))
                 {
-                    RespConnectionState state = _States.GetOrAdd(clientGuid, _ => new RespConnectionState { Id = Interlocked.Increment(ref _NextClientId), ClientGuid = clientGuid });
+                    state = _States.GetOrAdd(clientGuid, _ => new RespConnectionState { Id = Interlocked.Increment(ref _NextClientId), ClientGuid = clientGuid });
 
-                    string command = Encoding.UTF8.GetString(args[0]).ToUpperInvariant();
+                    string command = RespCommandNames.Upper(args[0]);
                     long startTs = Stopwatch.GetTimestamp();
-                    Activity? activity = PepperXTelemetry.StartActivity("resp " + command, ActivityKind.Server);
-                    activity?.SetTag("pepperx.protocol", "resp");
-                    activity?.SetTag("pepperx.operation", command);
+                    Activity? activity = null;
+                    if (PepperXTelemetry.ActivitySource.HasListeners())
+                    {
+                        activity = PepperXTelemetry.StartActivity("resp " + command, ActivityKind.Server);
+                        activity?.SetTag("pepperx.protocol", "resp");
+                        activity?.SetTag("pepperx.operation", command);
+                    }
+
+                    if (output.WrittenCount > 0 && WritesOutOfBand(command, state)) Flush(state, output);
 
                     CommandReply reply;
                     bool ok = true;
                     try
                     {
-                        reply = await ExecuteAsync(args, state, token).ConfigureAwait(false);
+                        ValueTask<CommandReply> execution = ExecuteAsync(args, state, token);
+                        if (!execution.IsCompleted && output.WrittenCount > 0) Flush(state, output);
+                        reply = await execution.ConfigureAwait(false);
                         ok = !reply.IsError;
                     }
                     catch (PepperXException ex)
@@ -1022,27 +1069,21 @@ namespace PepperX.Server.Api.Resp
                         PepperXTelemetry.RecordResp(command, Stopwatch.GetElapsedTime(startTs).TotalSeconds, ok);
                     }
 
-                    byte[] bytes;
                     if (ReferenceEquals(reply, NoReply))
                     {
-                        bytes = state.RawReply ?? Array.Empty<byte>();
+                        byte[]? raw = state.RawReply;
                         state.RawReply = null;
+                        if (raw != null && raw.Length > 0) output.Write(raw);
                     }
                     else
                     {
-                        bytes = RespReplyWriter.ToBytes(reply, state.Resp3);
+                        RespReplyWriter.Write(output, reply, state.Resp3);
                     }
 
                     // QUIT releases subscriptions before its reply, so a later PUBSUB NUMSUB from another connection
                     // no longer counts this one (Redis frees the client right after writing the reply).
                     if (state.CloseRequested) _PubSub.UnsubscribeAll(state);
-                    if (bytes.Length > 0)
-                    {
-                        state.BytesOut += bytes.Length;
-                        _Statistics.RecordBytes(0, bytes.Length);
-                        if (state.Outbound == null) AttachOutbound(state);
-                        state.Outbound!.Write(bytes);
-                    }
+                    if (state.CloseRequested || output.WrittenCount >= MaxBufferedOutputBytes) Flush(state, output);
 
                     if (state.CloseRequested)
                     {
@@ -1051,6 +1092,46 @@ namespace PepperX.Server.Api.Resp
                         return;
                     }
                 }
+
+                if (state != null && output.WrittenCount > 0) Flush(state, output);
+            }
+        }
+
+        private void Flush(RespConnectionState state, ArrayBufferWriter<byte> output)
+        {
+            int count = output.WrittenCount;
+            if (count == 0) return;
+            state.BytesOut += count;
+            _Statistics.RecordBytes(0, count);
+            if (state.Outbound == null) AttachOutbound(state);
+            state.Outbound!.Write(output.WrittenSpan);
+            if (output.Capacity > MaxBufferedOutputBytes)
+            {
+                // Do not hold a large reply's buffer for the life of the connection.
+                output.Clear();
+            }
+            output.ResetWrittenCount();
+        }
+
+        private static bool WritesOutOfBand(string command, RespConnectionState state)
+        {
+            // A connection with queued output (pub/sub) interleaves pushes with replies, and subscribe commands
+            // write their confirmations directly; either way earlier replies must leave first.
+            if (state.Subscriber != null || (state.Outbound != null && state.Outbound.IsQueued)) return true;
+            switch (command)
+            {
+                case "SUBSCRIBE":
+                case "PSUBSCRIBE":
+                case "SSUBSCRIBE":
+                case "UNSUBSCRIBE":
+                case "PUNSUBSCRIBE":
+                case "SUNSUBSCRIBE":
+                case "QUIT":
+                case "RESET":
+                case "CLIENT":
+                    return true;
+                default:
+                    return false;
             }
         }
 

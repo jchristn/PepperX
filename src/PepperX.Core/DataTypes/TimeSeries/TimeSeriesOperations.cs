@@ -290,7 +290,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
             Check(ks, request);
             TimeSeriesHandle h = await OpenSeriesAsync(ks, request.Key, false, token).ConfigureAwait(false);
             if (request.ArgumentError != null) throw new CommandException(request.ArgumentError);
-            List<TimeSeriesRow> rows = await QuerySeriesAsync(ks, h, request.Options, request.Reverse, token).ConfigureAwait(false);
+            List<TimeSeriesRow> rows = await QuerySeriesAsync(ks, h, request.Options, request.Reverse, request.Options.Count, token).ConfigureAwait(false);
             return new TimeSeriesRangeResult { Rows = ApplyCount(rows, request.Options.Count) };
         }
 
@@ -478,7 +478,23 @@ namespace PepperX.Core.DataTypes.TimeSeries
         /// <param name="reverse">Newest first.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Rows.</returns>
-        public static async Task<List<TimeSeriesRow>> QuerySeriesAsync(ITimeSeriesKeyspace ks, TimeSeriesHandle h, TimeSeriesRangeOptions options, bool reverse, CancellationToken token = default)
+        public static Task<List<TimeSeriesRow>> QuerySeriesAsync(ITimeSeriesKeyspace ks, TimeSeriesHandle h, TimeSeriesRangeOptions options, bool reverse, CancellationToken token = default)
+        {
+            return QuerySeriesAsync(ks, h, options, reverse, null, token);
+        }
+
+        /// <summary>
+        /// Range query over one opened series whose rows the caller cuts to <paramref name="count"/> with
+        /// <see cref="ApplyCount"/>; a raw query reads only that many samples.
+        /// </summary>
+        /// <param name="ks">Keyspace.</param>
+        /// <param name="h">Series handle.</param>
+        /// <param name="options">Options.</param>
+        /// <param name="reverse">Newest first.</param>
+        /// <param name="count">Rows the caller keeps, or null for all.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Rows.</returns>
+        public static async Task<List<TimeSeriesRow>> QuerySeriesAsync(ITimeSeriesKeyspace ks, TimeSeriesHandle h, TimeSeriesRangeOptions options, bool reverse, long? count, CancellationToken token = default)
         {
             if (h == null) throw new ArgumentNullException(nameof(h));
             if (options == null) throw new ArgumentNullException(nameof(options));
@@ -488,7 +504,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
             {
                 latest = await OpenBucketAsync(ks, h, token).ConfigureAwait(false);
             }
-            return await TimeSeriesQuery.RunAsync(meta, h.RequireStore(), options, reverse, latest, token).ConfigureAwait(false);
+            return await TimeSeriesQuery.RunAsync(meta, h.RequireStore(), options, reverse, latest, count, token).ConfigureAwait(false);
         }
 
         /// <summary>

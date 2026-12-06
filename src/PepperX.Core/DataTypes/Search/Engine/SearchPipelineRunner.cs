@@ -83,6 +83,52 @@ namespace PepperX.Core.DataTypes.Search.Engine
         }
 
         /// <summary>
+        /// The hash fields a pipeline can read from documents: the properties of GROUPBY, reducers, LOAD, and
+        /// SORTBY (APPLY and FILTER read only pipeline and sortable properties), as stored field names. Null when
+        /// it needs whole documents (<c>LOAD *</c> or a JSON index).
+        /// </summary>
+        /// <param name="definition">Index definition.</param>
+        /// <param name="steps">Steps.</param>
+        /// <returns>Field names, or null for all.</returns>
+        internal static HashSet<string>? DocumentFields(SearchIndexDefinition definition, List<SearchPipelineStep> steps)
+        {
+            if (definition.Target != SearchIndexTargetEnum.Hash) return null;
+            HashSet<string> fields = new HashSet<string>(StringComparer.Ordinal);
+            foreach (SearchPipelineStep s in steps)
+            {
+                switch (s.Type)
+                {
+                    case SearchPipelineStepTypeEnum.Load:
+                        if (s.LoadAll) return null;
+                        foreach (SearchLoadField lf in s.LoadFields) AddDocumentField(definition, fields, lf.Path);
+                        break;
+                    case SearchPipelineStepTypeEnum.GroupBy:
+                        foreach (string p in s.GroupProperties) AddDocumentField(definition, fields, p);
+                        foreach (PepperX.Core.DataTypes.Search.SearchReducer rd in s.Reducers)
+                        {
+                            foreach (string a in rd.Arguments) AddDocumentField(definition, fields, a);
+                        }
+                        break;
+                    case SearchPipelineStepTypeEnum.Apply:
+                    case SearchPipelineStepTypeEnum.Filter:
+                        break;
+                    default:
+                        foreach (SearchSortKey k in s.SortKeys) AddDocumentField(definition, fields, k.Name);
+                        break;
+                }
+            }
+            return fields;
+        }
+
+        private static void AddDocumentField(SearchIndexDefinition definition, HashSet<string> fields, string property)
+        {
+            string name = Strip(property);
+            if (name.Length == 0 || name == "__key" || name == "__score") return;
+            SearchFieldDefinition? field = definition.GetField(name);
+            fields.Add(field != null ? field.Path : name);
+        }
+
+        /// <summary>
         /// Run the pipeline.
         /// </summary>
         /// <param name="request">Request.</param>
