@@ -74,6 +74,17 @@ namespace Test.Shared
             return sb.ToString();
         }
 
+        /// <summary>
+        /// Read the next frame without sending (a pushed pub/sub message, or a blocked command's reply).
+        /// </summary>
+        /// <returns>Wire text.</returns>
+        public Task<string> ReadAsync()
+        {
+            StringBuilder sb = new StringBuilder();
+            ReadReply(sb);
+            return Task.FromResult(sb.ToString());
+        }
+
         /// <inheritdoc/>
         public void Dispose()
         {

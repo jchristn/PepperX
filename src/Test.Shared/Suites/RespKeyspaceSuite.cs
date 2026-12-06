@@ -1,0 +1,522 @@
+namespace Test.Shared.Suites
+{
+    using System;
+    using System.Collections.Generic;
+    using System.IO;
+    using System.Net.Http;
+    using System.Reflection;
+    using System.Text;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using Amazon.S3;
+    using Amazon.S3.Model;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// T-KSN: keyspace notifications (D19, M12-03) over RESP, per target. Event names are Redis 8.12.1's, captured from
+    /// a private reference instance (the shared reference Redis is never reconfigured); the full captured stream is
+    /// the fixture <c>Fixtures/keyspace/redis_keyspace_KEAn.txt</c>. Cases use database 13, which no other suite uses,
+    /// and flush it first; the probe restores <c>notify-keyspace-events</c> to empty afterwards.
+    /// </summary>
+    public static class RespKeyspaceSuite
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// Cases that do not apply on the Memory target.
+        /// </summary>
+        public static IReadOnlyDictionary<string, string> MemorySkips { get; } = new Dictionary<string, string>
+        {
+            { "T-KSN-32", "Two-node case (Durable only)" }
+        };
+
+        #endregion
+
+        #region Private-Members
+
+        private const string SuiteId = "RespKeyspace";
+        private const int Db = 13;
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Build the suite.
+        /// </summary>
+        /// <returns>Suite.</returns>
+        public static TestSuiteDescriptor Build()
+        {
+            List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
+
+            cases.Add(Case("T-KSN-01", "Notifications are off by default", null, async (p, server, ct) =>
+            {
+                using (RespPushClient admin = await RespPushClient.ConnectAsync(server.RespPort, ct).ConfigureAwait(false))
+                {
+                    Check.Equal("*2\r\n$22\r\nnotify-keyspace-events\r\n$0\r\n\r\n", await admin.CommandAsync("CONFIG", "GET", "notify-keyspace-events").ConfigureAwait(false), "empty by default");
+                }
+                await p.Commands.CommandAsync("SET", "k", "v").ConfigureAwait(false);
+                await p.Commands.CommandAsync("LPUSH", "l", "a").ConfigureAwait(false);
+                Expect(await p.EventsAsync().ConfigureAwait(false), "no events");
+            }));
+
+            cases.Add(Case("T-KSN-02", "K alone publishes keyspace channels only", "K$l", async (p, server, ct) =>
+            {
+                await p.Commands.CommandAsync("SET", "k", "v").ConfigureAwait(false);
+                await p.Commands.CommandAsync("RPUSH", "l", "a").ConfigureAwait(false);
+                Expect(await p.EventsAsync().ConfigureAwait(false), "keyspace only", "KS k set", "KS l rpush");
+            }));
+
+            cases.Add(Case("T-KSN-03", "E alone publishes keyevent channels only", "E$l", async (p, server, ct) =>
+            {
+                await p.Commands.CommandAsync("SET", "k", "v").ConfigureAwait(false);
+                await p.Commands.CommandAsync("RPUSH", "l", "a").ConfigureAwait(false);
+                Expect(await p.EventsAsync().ConfigureAwait(false), "keyevent only", "KE set k", "KE rpush l");
+            }));
+
+            AddClassCase(cases, "T-KSN-04", "g", "generic", "KE expire s", "KE del l");
+            AddClassCase(cases, "T-KSN-05", "$", "string", "KE set s", "KE append s");
+            AddClassCase(cases, "T-KSN-06", "l", "list", "KE lpush l", "KE lpush l");
+            AddClassCase(cases, "T-KSN-07", "s", "set", "KE sadd st");
+            AddClassCase(cases, "T-KSN-08", "h", "hash", "KE hset h");
+            AddClassCase(cases, "T-KSN-09", "z", "sorted set", "KE zadd z");
+            AddClassCase(cases, "T-KSN-10", "t", "stream", "KE xadd x");
+            AddClassCase(cases, "T-KSN-11", "d", "module", "KE json.set j", "KE ts.create ts");
+            AddClassCase(cases, "T-KSN-12", "n", "new", "KE new s", "KE new l", "KE new l", "KE new st", "KE new h", "KE new z", "KE new x", "KE new j", "KE new ts");
+
+            cases.Add(Case("T-KSN-13", "x gates expired events", "Ex", async (p, server, ct) =>
+            {
+                await p.Commands.CommandAsync("SET", "k", "v", "PX", "20").ConfigureAwait(false);
+                await p.Commands.CommandAsync("SET", "other", "v").ConfigureAwait(false);
+                List<string> seen = await p.WaitForAsync("KE expired k", TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                Expect(seen, "only expired", "KE expired k");
+            }));
+
+            cases.Add(Case("T-KSN-14", "A is the alias Redis defines, and CONFIG GET prints Redis's canonical form", null, async (p, server, ct) =>
+            {
+                using (RespPushClient admin = await RespPushClient.ConnectAsync(server.RespPort, ct).ConfigureAwait(false))
+                {
+                    string[][] cases2 = new string[][]
+                    {
+                        new[] { "KEA", "AKE" },
+                        new[] { "Kg$lshzxetd", "g$lshzxetdK" },
+                        new[] { "KEAnmoc", "AnocKEm" },
+                        new[] { "E$", "$E" },
+                        new[] { "K$lE", "$lKE" },
+                        new[] { "", "" }
+                    };
+                    foreach (string[] pair in cases2)
+                    {
+                        Check.Equal("+OK\r\n", await admin.CommandAsync("CONFIG", "SET", "notify-keyspace-events", pair[0]).ConfigureAwait(false), "set " + pair[0]);
+                        string reply = await admin.CommandAsync("CONFIG", "GET", "notify-keyspace-events").ConfigureAwait(false);
+                        Check.True(reply.EndsWith("$" + pair[1].Length + "\r\n" + pair[1] + "\r\n", StringComparison.Ordinal), pair[0] + " reads back as " + pair[1] + ": " + reply);
+                    }
+                    Check.Equal("-ERR CONFIG SET failed (possibly related to argument 'notify-keyspace-events') - Invalid event class character. Use 'Ag$lshzxeKEtmdnocaSTIV'.\r\n",
+                        await admin.CommandAsync("CONFIG", "SET", "notify-keyspace-events", "Q").ConfigureAwait(false), "invalid class");
+                }
+            }));
+
+            cases.Add(Case("T-KSN-15", "String event names", "KEA", async (p, server, ct) =>
+            {
+                Expect(await p.RunAsync("SET", "s", "v", "EX", "100").ConfigureAwait(false), "SET EX", "KS s set", "KE set s", "KS s expire", "KE expire s");
+                Expect(await p.RunAsync("SET", "s", "w", "KEEPTTL").ConfigureAwait(false), "SET KEEPTTL", "KS s set", "KE set s");
+                Expect(await p.RunAsync("SET", "s", "w", "NX").ConfigureAwait(false), "SET NX no-op");
+                Expect(await p.RunAsync("APPEND", "s", "x").ConfigureAwait(false), "APPEND", "KS s append", "KE append s");
+                Expect(await p.RunAsync("SETRANGE", "s", "0", "y").ConfigureAwait(false), "SETRANGE", "KS s setrange", "KE setrange s");
+                Expect(await p.RunAsync("INCR", "n").ConfigureAwait(false), "INCR", "KS n incrby", "KE incrby n");
+                Expect(await p.RunAsync("DECRBY", "n", "3").ConfigureAwait(false), "DECRBY", "KS n incrby", "KE incrby n");
+                Expect(await p.RunAsync("INCRBYFLOAT", "f", "1.5").ConfigureAwait(false), "INCRBYFLOAT", "KS f incrbyfloat", "KE incrbyfloat f");
+                Expect(await p.RunAsync("SETBIT", "b", "3", "1").ConfigureAwait(false), "SETBIT", "KS b setbit", "KE setbit b");
+                Expect(await p.RunAsync("BITOP", "OR", "bo", "b", "b").ConfigureAwait(false), "BITOP", "KS bo set", "KE set bo");
+                Expect(await p.RunAsync("PFADD", "hl", "a").ConfigureAwait(false), "PFADD", "KS hl pfadd", "KE pfadd hl");
+                Expect(await p.RunAsync("GETDEL", "s").ConfigureAwait(false), "GETDEL", "KS s del", "KE del s");
+            }));
+
+            cases.Add(Case("T-KSN-16", "Generic key event names", "KEA", async (p, server, ct) =>
+            {
+                await p.RunAsync("SET", "a", "1").ConfigureAwait(false);
+                Expect(await p.RunAsync("EXPIRE", "a", "100").ConfigureAwait(false), "EXPIRE", "KS a expire", "KE expire a");
+                Expect(await p.RunAsync("PERSIST", "a").ConfigureAwait(false), "PERSIST", "KS a persist", "KE persist a");
+                Expect(await p.RunAsync("RENAME", "a", "b").ConfigureAwait(false), "RENAME", "KS a rename_from", "KE rename_from a", "KS b rename_to", "KE rename_to b");
+                Expect(await p.RunAsync("COPY", "b", "c").ConfigureAwait(false), "COPY", "KS c copy_to", "KE copy_to c");
+                Expect(await p.RunAsync("EXPIRE", "c", "-1").ConfigureAwait(false), "EXPIRE in the past deletes", "KS c del", "KE del c");
+                Expect(await p.RunAsync("DEL", "b", "nosuch").ConfigureAwait(false), "DEL", "KS b del", "KE del b");
+                await p.RunAsync("SET", "m", "1").ConfigureAwait(false);
+                Expect(await p.RunAsync("MOVE", "m", "12").ConfigureAwait(false), "MOVE leaves this database", "KS m move_from", "KE move_from m");
+                Expect(await p.RunAsync("FLUSHDB").ConfigureAwait(false), "FLUSHDB is silent");
+                using (RespPushClient db12 = await RespPushClient.ConnectAsync(server.RespPort, ct).ConfigureAwait(false))
+                {
+                    await db12.CommandAsync("SELECT", "12").ConfigureAwait(false);
+                    await db12.CommandAsync("DEL", "m").ConfigureAwait(false);
+                }
+            }));
+
+            cases.Add(Case("T-KSN-17", "List event names, with LMOVE notifying the push before the pop", "KEA", async (p, server, ct) =>
+            {
+                Expect(await p.RunAsync("RPUSH", "l", "a", "b", "c").ConfigureAwait(false), "RPUSH", "KS l rpush", "KE rpush l");
+                Expect(await p.RunAsync("LSET", "l", "0", "x").ConfigureAwait(false), "LSET", "KS l lset", "KE lset l");
+                Expect(await p.RunAsync("LMOVE", "l", "l2", "LEFT", "RIGHT").ConfigureAwait(false), "LMOVE", "KS l2 rpush", "KE rpush l2", "KS l lpop", "KE lpop l");
+                Expect(await p.RunAsync("LTRIM", "l", "0", "0").ConfigureAwait(false), "LTRIM", "KS l ltrim", "KE ltrim l");
+                Expect(await p.RunAsync("LMPOP", "1", "l", "LEFT").ConfigureAwait(false), "LMPOP empties", "KS l lpop", "KE lpop l", "KS l del", "KE del l");
+                Expect(await p.RunAsync("LPOP", "nolist").ConfigureAwait(false), "LPOP of a missing key is silent");
+            }));
+
+            cases.Add(Case("T-KSN-18", "Set event names", "KEA", async (p, server, ct) =>
+            {
+                Expect(await p.RunAsync("SADD", "st", "a", "b").ConfigureAwait(false), "SADD", "KS st sadd", "KE sadd st");
+                Expect(await p.RunAsync("SREM", "st", "a").ConfigureAwait(false), "SREM", "KS st srem", "KE srem st");
+                Expect(await p.RunAsync("SMOVE", "st", "st2", "b").ConfigureAwait(false), "SMOVE", "KS st srem", "KE srem st", "KS st del", "KE del st", "KS st2 sadd", "KE sadd st2");
+                Expect(await p.RunAsync("SUNIONSTORE", "su", "st2").ConfigureAwait(false), "SUNIONSTORE", "KS su sunionstore", "KE sunionstore su");
+                Expect(await p.RunAsync("SDIFFSTORE", "su", "nosuch").ConfigureAwait(false), "SDIFFSTORE empty", "KS su del", "KE del su");
+            }));
+
+            cases.Add(Case("T-KSN-19", "Hash event names", "KEA", async (p, server, ct) =>
+            {
+                Expect(await p.RunAsync("HSET", "h", "a", "1", "b", "2").ConfigureAwait(false), "HSET", "KS h hset", "KE hset h");
+                Expect(await p.RunAsync("HINCRBY", "h", "a", "1").ConfigureAwait(false), "HINCRBY", "KS h hincrby", "KE hincrby h");
+                Expect(await p.RunAsync("HINCRBYFLOAT", "h", "a", "1.5").ConfigureAwait(false), "HINCRBYFLOAT", "KS h hincrbyfloat", "KE hincrbyfloat h");
+                Expect(await p.RunAsync("HDEL", "h", "a").ConfigureAwait(false), "HDEL", "KS h hdel", "KE hdel h");
+                Expect(await p.RunAsync("HGETDEL", "h", "FIELDS", "1", "b").ConfigureAwait(false), "HGETDEL empties", "KS h hdel", "KE hdel h", "KS h del", "KE del h");
+            }));
+
+            cases.Add(Case("T-KSN-20", "Sorted-set and geo event names", "KEA", async (p, server, ct) =>
+            {
+                Expect(await p.RunAsync("ZADD", "z", "1", "a", "2", "b").ConfigureAwait(false), "ZADD", "KS z zadd", "KE zadd z");
+                Expect(await p.RunAsync("ZINCRBY", "z", "1", "a").ConfigureAwait(false), "ZINCRBY", "KS z zincr", "KE zincr z");
+                Expect(await p.RunAsync("ZREM", "z", "a").ConfigureAwait(false), "ZREM", "KS z zrem", "KE zrem z");
+                Expect(await p.RunAsync("ZMPOP", "1", "z", "MIN").ConfigureAwait(false), "ZMPOP empties", "KS z zpopmin", "KE zpopmin z", "KS z del", "KE del z");
+                Expect(await p.RunAsync("GEOADD", "g", "13.361389", "38.115556", "Palermo").ConfigureAwait(false), "GEOADD", "KS g zadd", "KE zadd g");
+                Expect(await p.RunAsync("GEOSEARCHSTORE", "gs", "g", "FROMLONLAT", "15", "37", "BYRADIUS", "200", "km").ConfigureAwait(false), "GEOSEARCHSTORE", "KS gs geosearchstore", "KE geosearchstore gs");
+            }));
+
+            cases.Add(Case("T-KSN-21", "Stream event names", "KEA", async (p, server, ct) =>
+            {
+                Expect(await p.RunAsync("XADD", "x", "1-1", "f", "v").ConfigureAwait(false), "XADD", "KS x xadd", "KE xadd x");
+                Expect(await p.RunAsync("XADD", "x", "2-1", "f", "v").ConfigureAwait(false), "XADD again", "KS x xadd", "KE xadd x");
+                Expect(await p.RunAsync("XDEL", "x", "1-1").ConfigureAwait(false), "XDEL", "KS x xdel", "KE xdel x");
+                Expect(await p.RunAsync("XTRIM", "x", "MAXLEN", "0").ConfigureAwait(false), "XTRIM", "KS x xtrim", "KE xtrim x");
+                Expect(await p.RunAsync("XSETID", "x", "5-5").ConfigureAwait(false), "XSETID", "KS x xsetid", "KE xsetid x");
+            }));
+
+            cases.Add(Case("T-KSN-22", "Module event names: JSON and time series; RedisBloom and vector sets notify only new", "KEAn", async (p, server, ct) =>
+            {
+                Expect(await p.RunAsync("JSON.SET", "j", "$", "{\"a\":1}").ConfigureAwait(false), "JSON.SET", "KS j new", "KE new j", "KS j json.set", "KE json.set j");
+                Expect(await p.RunAsync("JSON.NUMINCRBY", "j", "$.a", "1").ConfigureAwait(false), "JSON.NUMINCRBY", "KS j json.numincrby", "KE json.numincrby j");
+                Expect(await p.RunAsync("JSON.DEL", "j", "$").ConfigureAwait(false), "JSON.DEL root", "KS j json.del", "KE json.del j");
+                Expect(await p.RunAsync("TS.CREATE", "ts").ConfigureAwait(false), "TS.CREATE", "KS ts new", "KE new ts", "KS ts ts.create", "KE ts.create ts");
+                Expect(await p.RunAsync("TS.MADD", "ts", "1", "1", "ts", "2", "2").ConfigureAwait(false), "TS.MADD per sample", "KS ts ts.add", "KE ts.add ts", "KS ts ts.add", "KE ts.add ts");
+                Expect(await p.RunAsync("BF.ADD", "bf", "a").ConfigureAwait(false), "BF.ADD creates", "KS bf new", "KE new bf");
+                Expect(await p.RunAsync("BF.ADD", "bf", "b").ConfigureAwait(false), "BF.ADD again is silent");
+                Expect(await p.RunAsync("CF.ADD", "cf", "a").ConfigureAwait(false), "CF.ADD creates", "KS cf new", "KE new cf");
+                Expect(await p.RunAsync("CMS.INITBYDIM", "cms", "10", "2").ConfigureAwait(false), "CMS creates", "KS cms new", "KE new cms");
+                Expect(await p.RunAsync("CMS.INCRBY", "cms", "a", "1").ConfigureAwait(false), "CMS.INCRBY is silent");
+                Expect(await p.RunAsync("TOPK.RESERVE", "tk", "3").ConfigureAwait(false), "TOPK creates", "KS tk new", "KE new tk");
+                Expect(await p.RunAsync("TDIGEST.CREATE", "td").ConfigureAwait(false), "TDIGEST creates", "KS td new", "KE new td");
+                Expect(await p.RunAsync("TDIGEST.MERGE", "td2", "1", "td").ConfigureAwait(false), "TDIGEST.MERGE", "KS td2 new", "KE new td2");
+                Expect(await p.RunAsync("TDIGEST.MERGE", "td2", "1", "td").ConfigureAwait(false), "TDIGEST.MERGE replaces", "KS td2 new", "KE new td2");
+                Expect(await p.RunAsync("VADD", "v", "VALUES", "2", "1", "2", "e1").ConfigureAwait(false), "VADD creates", "KS v new", "KE new v");
+                Expect(await p.RunAsync("VREM", "v", "e1").ConfigureAwait(false), "VREM of the last element is silent");
+                Expect(await p.RunAsync("BF.ADD", "bf2", "a").ConfigureAwait(false), "BF.ADD", "KS bf2 new", "KE new bf2");
+                Expect(await p.RunAsync("DEL", "bf2").ConfigureAwait(false), "DEL", "KS bf2 del", "KE del bf2");
+            }));
+
+            cases.Add(Case("T-KSN-23", "Lazy expiry notifies expired when a read finds the key past its time", "KEA", async (p, server, ct) =>
+            {
+                await p.RunAsync("SET", "k", "v", "PX", "30").ConfigureAwait(false);
+                await TestWait.UntilUtcAsync(DateTime.UtcNow.AddMilliseconds(60), ct).ConfigureAwait(false);
+                await p.Commands.CommandAsync("GET", "k").ConfigureAwait(false);
+                List<string> seen = await p.WaitForAsync("KE expired k", TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                Check.True(seen.Contains("KS k expired") && seen.Contains("KE expired k"), "expired: " + String.Join(", ", seen));
+            }));
+
+            cases.Add(Case("T-KSN-24", "Active expiry (and the Durable sweeper) notifies expired without a read", "KEA", async (p, server, ct) =>
+            {
+                await p.RunAsync("SET", "k", "v", "PX", "30").ConfigureAwait(false);
+                await p.RunAsync("HSET", "h", "f", "v").ConfigureAwait(false);
+                await p.RunAsync("HPEXPIRE", "h", "30", "FIELDS", "1", "f").ConfigureAwait(false);
+                List<string> seen = await p.WaitForAsync("KE expired k", TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                Check.True(seen.Contains("KE expired k"), "key expired: " + String.Join(", ", seen));
+                if (!seen.Contains("KE del h")) seen.AddRange(await p.WaitForAsync("KE del h", TimeSpan.FromSeconds(30)).ConfigureAwait(false));
+                int hexpired = seen.IndexOf("KE hexpired h");
+                int del = seen.IndexOf("KE del h");
+                Check.True(hexpired >= 0 && del > hexpired, "hexpired then del: " + String.Join(", ", seen));
+            }));
+
+            cases.Add(new TestCaseDescriptor(SuiteId, "T-KSN-25", "T-KSN-25: Eviction notifies evicted (Memory)", async ct =>
+            {
+                if (TestTarget.Current != TestTargetEnum.Memory) return;
+                await using (RestTestServer server = await MemoryRespServer.StartAsync(16L * 1024 * 1024, "allkeys-lru", ct).ConfigureAwait(false))
+                await using (KeyspaceProbe p = await KeyspaceProbe.StartAsync(server.RespPort, Db, "KEe", ct).ConfigureAwait(false))
+                {
+                    string mb = new string('x', 1024 * 1024);
+                    for (int i = 0; i < 40; i++) await p.Commands.CommandAsync("SET", "k" + i, mb).ConfigureAwait(false);
+                    List<string> seen = await p.WaitForAsync("KE evicted k0", TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                    Check.True(seen.Contains("KS k0 evicted") && seen.Contains("KE evicted k0"), "evicted: " + String.Join(", ", seen));
+                }
+            }));
+
+            cases.Add(Case("T-KSN-26", "A REST write notifies like a RESP write", "KEA", async (p, server, ct) =>
+            {
+                await p.RunAsync("SET", "seed", "v").ConfigureAwait(false);
+                HttpResponseMessage put = await server.Client.PutAsync("/v1.0/containers/resp13/object?key=rest", new ByteArrayContent(Encoding.UTF8.GetBytes("hello")), ct).ConfigureAwait(false);
+                Check.True(put.IsSuccessStatusCode, "REST put " + (int)put.StatusCode);
+                Expect(await p.EventsAsync().ConfigureAwait(false), "REST write", "KS rest set", "KE set rest");
+                HttpResponseMessage del = await server.Client.DeleteAsync("/v1.0/containers/resp13/object?key=rest", ct).ConfigureAwait(false);
+                Check.True(del.IsSuccessStatusCode, "REST delete " + (int)del.StatusCode);
+                Expect(await p.EventsAsync().ConfigureAwait(false), "REST delete", "KS rest del", "KE del rest");
+            }));
+
+            cases.Add(Case("T-KSN-27", "An S3 write notifies like a RESP write", "KEA", async (p, server, ct) =>
+            {
+                await p.RunAsync("SET", "seed", "v").ConfigureAwait(false);
+                using (AmazonS3Client s3 = await S3ProtocolSuite.NewClientAsync(ct).ConfigureAwait(false))
+                {
+                    await s3.PutObjectAsync(new PutObjectRequest { BucketName = "resp13", Key = "s3key", ContentBody = "payload" }, ct).ConfigureAwait(false);
+                    Expect(await p.EventsAsync().ConfigureAwait(false), "S3 write", "KS s3key set", "KE set s3key");
+                    await s3.DeleteObjectAsync(new DeleteObjectRequest { BucketName = "resp13", Key = "s3key" }, ct).ConfigureAwait(false);
+                    Expect(await p.EventsAsync().ConfigureAwait(false), "S3 delete", "KS s3key del", "KE del s3key");
+                }
+            }));
+
+            cases.Add(Case("T-KSN-28", "The database index comes from the container mapping", "KEA", async (p, server, ct) =>
+            {
+                using (RespPushClient other = await RespPushClient.ConnectAsync(server.RespPort, ct).ConfigureAwait(false))
+                using (RespPushClient sub = await RespPushClient.ConnectAsync(server.RespPort, ct).ConfigureAwait(false))
+                {
+                    await sub.CommandAsync("PSUBSCRIBE", "__keyevent@12__:*").ConfigureAwait(false);
+                    await other.CommandAsync("SELECT", "12").ConfigureAwait(false);
+                    await other.CommandAsync("SET", "ksn28", "v").ConfigureAwait(false);
+                    string frame = await sub.ReadAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+                    Check.Equal("ksn28", KeyspaceProbe.Describe(frame)?.Substring("KE set ".Length), "event in db 12: " + frame);
+                    Expect(await p.EventsAsync().ConfigureAwait(false), "nothing in db 13");
+                    await other.CommandAsync("DEL", "ksn28").ConfigureAwait(false);
+                }
+            }));
+
+            cases.Add(Case("T-KSN-29", "A container no database maps to is silent", "KEA", async (p, server, ct) =>
+            {
+                string name = "ksn" + Guid.NewGuid().ToString("N").Substring(0, 10);
+                using (RespPushClient sub = await RespPushClient.ConnectAsync(server.RespPort, ct).ConfigureAwait(false))
+                {
+                    await sub.CommandAsync("PSUBSCRIBE", "__key*__:*").ConfigureAwait(false);
+                    await server.Client.PutAsync("/v1.0/containers", new StringContent("{\"Name\":\"" + name + "\"}", Encoding.UTF8, "application/json"), ct).ConfigureAwait(false);
+                    try
+                    {
+                        HttpResponseMessage put = await server.Client.PutAsync("/v1.0/containers/" + name + "/object?key=k", new ByteArrayContent(Encoding.UTF8.GetBytes("v")), ct).ConfigureAwait(false);
+                        Check.True(put.IsSuccessStatusCode, "REST put");
+                        Check.Equal(0, (await sub.DrainAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false)).Count, "no notification");
+                    }
+                    finally
+                    {
+                        await server.Client.DeleteAsync("/v1.0/containers/" + name + "/object?key=k", ct).ConfigureAwait(false);
+                        await server.Client.DeleteAsync("/v1.0/containers/" + name, ct).ConfigureAwait(false);
+                    }
+                }
+            }));
+
+            cases.Add(Case("T-KSN-30", "CONFIG SET changes the flags at runtime", "KEA", async (p, server, ct) =>
+            {
+                Expect(await p.RunAsync("SET", "k", "v").ConfigureAwait(false), "on", "KS k set", "KE set k");
+                using (RespPushClient admin = await RespPushClient.ConnectAsync(server.RespPort, ct).ConfigureAwait(false))
+                {
+                    await admin.CommandAsync("CONFIG", "SET", "notify-keyspace-events", "").ConfigureAwait(false);
+                    await p.Commands.CommandAsync("SET", "k", "w").ConfigureAwait(false);
+                    Check.Equal(0, (await p.Subscriber.DrainAsync(TimeSpan.FromMilliseconds(400)).ConfigureAwait(false)).Count, "off");
+                    await admin.CommandAsync("CONFIG", "SET", "notify-keyspace-events", "KEA").ConfigureAwait(false);
+                }
+                Expect(await p.RunAsync("SET", "k", "x").ConfigureAwait(false), "on again", "KS k set", "KE set k");
+            }));
+
+            cases.Add(Case("T-KSN-31", "n notifies new before the event of the write that creates a key", "KEAn", async (p, server, ct) =>
+            {
+                Expect(await p.RunAsync("SET", "k", "v").ConfigureAwait(false), "SET creates", "KS k new", "KE new k", "KS k set", "KE set k");
+                Expect(await p.RunAsync("SET", "k", "w").ConfigureAwait(false), "SET overwrites", "KS k set", "KE set k");
+                Expect(await p.RunAsync("HSET", "h", "f", "v").ConfigureAwait(false), "HSET creates", "KS h new", "KE new h", "KS h hset", "KE hset h");
+                Expect(await p.RunAsync("RENAME", "k", "k2").ConfigureAwait(false), "RENAME", "KS k2 new", "KE new k2", "KS k rename_from", "KE rename_from k", "KS k2 rename_to", "KE rename_to k2");
+                Expect(await p.RunAsync("COPY", "h", "h2").ConfigureAwait(false), "COPY", "KS h2 new", "KE new h2", "KS h2 copy_to", "KE copy_to h2");
+            }));
+
+            cases.Add(new TestCaseDescriptor(SuiteId, "T-KSN-32", "T-KSN-32: A write on one node notifies a subscriber on the other (2N)", async ct =>
+            {
+                await using (TwoNodeCluster cluster = await TwoNodeCluster.StartAsync(null, ct).ConfigureAwait(false))
+                using (RespPushClient a = await RespPushClient.ConnectAsync(cluster.RespPortA, ct).ConfigureAwait(false))
+                {
+                    await a.CommandAsync("SELECT", "13").ConfigureAwait(false);
+                    await using (KeyspaceProbe p = await KeyspaceProbe.StartAsync(cluster.RespPortB, Db, "KEA", ct).ConfigureAwait(false))
+                    {
+                        await a.CommandAsync("SET", "warm", "v").ConfigureAwait(false);
+                        List<string> warm = await p.WaitForAsync("KE set warm", TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+                        Check.True(warm.Contains("KE set warm"), "the first remote event arrives: " + String.Join(", ", warm));
+                        await a.CommandAsync("SET", "k", "v").ConfigureAwait(false);
+                        await a.CommandAsync("LPUSH", "l", "x").ConfigureAwait(false);
+                        List<string> seen = await p.WaitForAsync("KE lpush l", TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+                        Expect(seen, "events from node A on node B", "KS k set", "KE set k", "KS l lpush", "KE lpush l");
+                        Expect(await p.RunAsync("SET", "own", "v").ConfigureAwait(false), "a local write once (no echo)", "KS own set", "KE set own");
+                    }
+                }
+            }, skipReason: PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"));
+
+            cases.Add(Case("T-KSN-33", "The captured event stream matches Redis 8.12.1 command by command (fixture)", "KEAn", async (p, server, ct) =>
+            {
+                List<KeyValuePair<string, List<string>>> fixture = Fixture();
+                Check.True(fixture.Count > 200, "fixture loaded: " + fixture.Count);
+                foreach (KeyValuePair<string, List<string>> step in fixture)
+                {
+                    RedisScript parsed = RedisScript.Parse("ksn", step.Key);
+                    byte[][] args = parsed.Steps[0].Resolve(String.Empty);
+                    List<string> actual = await p.RunAsync(args).ConfigureAwait(false);
+                    Check.Equal(String.Join(" | ", step.Value), String.Join(" | ", actual), step.Key);
+                }
+            }));
+
+            cases.Add(Case("T-KSN-34", "Hash field expiry events: hexpire, hpersist, and hdel for a time in the past", "KEA", async (p, server, ct) =>
+            {
+                await p.RunAsync("HSET", "h", "a", "1", "b", "2", "c", "3").ConfigureAwait(false);
+                Expect(await p.RunAsync("HEXPIRE", "h", "100", "FIELDS", "2", "a", "b").ConfigureAwait(false), "HEXPIRE", "KS h hexpire", "KE hexpire h");
+                Expect(await p.RunAsync("HPERSIST", "h", "FIELDS", "1", "a").ConfigureAwait(false), "HPERSIST", "KS h hpersist", "KE hpersist h");
+                Expect(await p.RunAsync("HPERSIST", "h", "FIELDS", "1", "c").ConfigureAwait(false), "HPERSIST with nothing to persist is silent");
+                Expect(await p.RunAsync("HEXPIRE", "h", "0", "FIELDS", "1", "b").ConfigureAwait(false), "HEXPIRE 0", "KS h hdel", "KE hdel h");
+            }));
+
+            cases.Add(Case("T-KSN-35", "HSETEX and HGETEX notify hset then hexpire, and hexpire or hpersist", "KEA", async (p, server, ct) =>
+            {
+                Expect(await p.RunAsync("HSETEX", "h", "EX", "100", "FIELDS", "1", "a", "1").ConfigureAwait(false), "HSETEX EX", "KS h hset", "KE hset h", "KS h hexpire", "KE hexpire h");
+                Expect(await p.RunAsync("HSETEX", "h", "FIELDS", "1", "b", "2").ConfigureAwait(false), "HSETEX", "KS h hset", "KE hset h");
+                Expect(await p.RunAsync("HGETEX", "h", "PERSIST", "FIELDS", "1", "a").ConfigureAwait(false), "HGETEX PERSIST", "KS h hpersist", "KE hpersist h");
+                Expect(await p.RunAsync("HGETEX", "h", "EX", "50", "FIELDS", "1", "a").ConfigureAwait(false), "HGETEX EX", "KS h hexpire", "KE hexpire h");
+            }));
+
+            cases.Add(Case("T-KSN-36", "Field expiry notifies hexpired, and del when the hash empties", "KEA", async (p, server, ct) =>
+            {
+                await p.RunAsync("HSET", "h", "a", "1").ConfigureAwait(false);
+                await p.RunAsync("HPEXPIRE", "h", "30", "FIELDS", "1", "a").ConfigureAwait(false);
+                List<string> seen = await p.WaitForAsync("KE del h", TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                Expect(seen, "hexpired then del", "KS h hexpired", "KE hexpired h", "KS h del", "KE del h");
+            }));
+
+            cases.Add(Case("T-KSN-37", "Consumer-group events: create, setid, createconsumer, delconsumer, destroy", "KEA", async (p, server, ct) =>
+            {
+                await p.RunAsync("XADD", "x", "1-1", "f", "v").ConfigureAwait(false);
+                Expect(await p.RunAsync("XGROUP", "CREATE", "x", "g", "0").ConfigureAwait(false), "CREATE", "KS x xgroup-create", "KE xgroup-create x");
+                Expect(await p.RunAsync("XGROUP", "SETID", "x", "g", "0").ConfigureAwait(false), "SETID", "KS x xgroup-setid", "KE xgroup-setid x");
+                Expect(await p.RunAsync("XGROUP", "CREATECONSUMER", "x", "g", "c").ConfigureAwait(false), "CREATECONSUMER", "KS x xgroup-createconsumer", "KE xgroup-createconsumer x");
+                Expect(await p.RunAsync("XGROUP", "CREATECONSUMER", "x", "g", "c").ConfigureAwait(false), "existing consumer is silent");
+                Expect(await p.RunAsync("XGROUP", "DELCONSUMER", "x", "g", "c").ConfigureAwait(false), "DELCONSUMER", "KS x xgroup-delconsumer", "KE xgroup-delconsumer x");
+                Expect(await p.RunAsync("XGROUP", "DESTROY", "x", "g").ConfigureAwait(false), "DESTROY", "KS x xgroup-destroy", "KE xgroup-destroy x");
+                Expect(await p.RunAsync("XGROUP", "CREATE", "nos", "g2", "$", "MKSTREAM").ConfigureAwait(false), "MKSTREAM", "KS nos xgroup-create", "KE xgroup-create nos");
+            }));
+
+            cases.Add(Case("T-KSN-38", "XREADGROUP creating a consumer notifies xgroup-createconsumer, a known consumer nothing", "KEA", async (p, server, ct) =>
+            {
+                await p.RunAsync("XADD", "x", "1-1", "f", "v").ConfigureAwait(false);
+                await p.RunAsync("XADD", "x", "2-1", "f", "v").ConfigureAwait(false);
+                await p.RunAsync("XGROUP", "CREATE", "x", "g", "0").ConfigureAwait(false);
+                Expect(await p.RunAsync("XREADGROUP", "GROUP", "g", "c", "COUNT", "1", "STREAMS", "x", ">").ConfigureAwait(false), "new consumer", "KS x xgroup-createconsumer", "KE xgroup-createconsumer x");
+                Expect(await p.RunAsync("XREADGROUP", "GROUP", "g", "c", "COUNT", "1", "STREAMS", "x", ">").ConfigureAwait(false), "known consumer");
+                Expect(await p.RunAsync("XACK", "x", "g", "1-1").ConfigureAwait(false), "XACK is silent");
+            }));
+
+            cases.Add(Case("T-KSN-39", "XCLAIM and XAUTOCLAIM create their consumer (and notify) even when nothing is claimed", "KEA", async (p, server, ct) =>
+            {
+                await p.RunAsync("XADD", "x", "1-1", "f", "v").ConfigureAwait(false);
+                await p.RunAsync("XGROUP", "CREATE", "x", "g", "0").ConfigureAwait(false);
+                Expect(await p.RunAsync("XCLAIM", "x", "g", "c1", "0", "9-9").ConfigureAwait(false), "XCLAIM", "KS x xgroup-createconsumer", "KE xgroup-createconsumer x");
+                Expect(await p.RunAsync("XAUTOCLAIM", "x", "g", "c2", "0", "0").ConfigureAwait(false), "XAUTOCLAIM", "KS x xgroup-createconsumer", "KE xgroup-createconsumer x");
+                Expect(await p.RunAsync("XCLAIM", "x", "g", "c1", "0", "9-9").ConfigureAwait(false), "known consumer");
+                string consumers = await p.Commands.CommandAsync("XINFO", "CONSUMERS", "x", "g").ConfigureAwait(false);
+                Check.True(consumers.StartsWith("*2\r\n", StringComparison.Ordinal) && consumers.Contains("c1") && consumers.Contains("c2"), "both consumers exist: " + consumers);
+            }));
+
+            cases.Add(Case("T-KSN-40", "Time-series rule and delete events name source and destination", "KEA", async (p, server, ct) =>
+            {
+                await p.RunAsync("TS.CREATE", "src").ConfigureAwait(false);
+                await p.RunAsync("TS.CREATE", "dst").ConfigureAwait(false);
+                Expect(await p.RunAsync("TS.CREATERULE", "src", "dst", "AGGREGATION", "avg", "10").ConfigureAwait(false), "CREATERULE", "KS src ts.createrule:src", "KE ts.createrule:src src", "KS dst ts.createrule:dest", "KE ts.createrule:dest dst");
+                Expect(await p.RunAsync("TS.DELETERULE", "src", "dst").ConfigureAwait(false), "DELETERULE", "KS src ts.deleterule:src", "KE ts.deleterule:src src", "KS dst ts.deleterule:dest", "KE ts.deleterule:dest dst");
+                Expect(await p.RunAsync("TS.ALTER", "src", "RETENTION", "100").ConfigureAwait(false), "ALTER", "KS src ts.alter", "KE ts.alter src");
+                Expect(await p.RunAsync("TS.INCRBY", "src", "1", "TIMESTAMP", "5").ConfigureAwait(false), "INCRBY", "KS src ts.incrby", "KE ts.incrby src");
+                Expect(await p.RunAsync("TS.DEL", "src", "0", "10").ConfigureAwait(false), "TS.DEL", "KS src ts.del", "KE ts.del src");
+            }));
+
+            return new TestSuiteDescriptor(SuiteId, "RESP keyspace notifications (T-KSN)", cases);
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static void AddClassCase(List<TestCaseDescriptor> cases, string id, string flag, string what, params string[] expected)
+        {
+            cases.Add(Case(id, "Class " + flag + " gates " + what + " events", "E" + flag, async (p, server, ct) =>
+            {
+                string[][] script = new string[][]
+                {
+                    new[] { "SET", "s", "v" },
+                    new[] { "APPEND", "s", "w" },
+                    new[] { "EXPIRE", "s", "100" },
+                    new[] { "LPUSH", "l", "a" },
+                    new[] { "DEL", "l" },
+                    new[] { "LPUSH", "l", "a" },
+                    new[] { "SADD", "st", "a" },
+                    new[] { "HSET", "h", "f", "v" },
+                    new[] { "ZADD", "z", "1", "a" },
+                    new[] { "XADD", "x", "1-1", "f", "v" },
+                    new[] { "JSON.SET", "j", "$", "1" },
+                    new[] { "TS.CREATE", "ts" }
+                };
+                foreach (string[] cmd in script) await p.Commands.CommandAsync(cmd).ConfigureAwait(false);
+                Expect(await p.EventsAsync().ConfigureAwait(false), "only " + what, expected);
+            }));
+        }
+
+        private static TestCaseDescriptor Case(string id, string name, string? flags, Func<KeyspaceProbe, RestTestServer, CancellationToken, Task> body)
+        {
+            string? skip = PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable";
+            return new TestCaseDescriptor(SuiteId, id, id + ": " + name, async ct =>
+            {
+                RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
+                await using (KeyspaceProbe p = await KeyspaceProbe.StartAsync(server.RespPort, Db, flags ?? String.Empty, ct).ConfigureAwait(false))
+                {
+                    await p.Commands.CommandAsync("FLUSHDB").ConfigureAwait(false);
+                    await p.Subscriber.DrainAsync(TimeSpan.FromMilliseconds(100)).ConfigureAwait(false);
+                    try
+                    {
+                        await body(p, server, ct).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        await p.Commands.CommandAsync("FLUSHDB").ConfigureAwait(false);
+                    }
+                }
+            }, skipReason: skip);
+        }
+
+        private static void Expect(List<string> actual, string what, params string[] expected)
+        {
+            Check.Equal(String.Join(" | ", expected), String.Join(" | ", actual), what);
+        }
+
+        private static List<KeyValuePair<string, List<string>>> Fixture()
+        {
+            List<KeyValuePair<string, List<string>>> steps = new List<KeyValuePair<string, List<string>>>();
+            Assembly assembly = typeof(RespKeyspaceSuite).Assembly;
+            using (Stream? stream = assembly.GetManifestResourceStream("Fixtures/keyspace/redis_keyspace_KEAn.txt"))
+            {
+                if (stream == null) throw new InvalidOperationException("keyspace fixture missing");
+                using (StreamReader reader = new StreamReader(stream))
+                {
+                    string? line;
+                    while ((line = reader.ReadLine()) != null)
+                    {
+                        if (line.Length == 0) continue;
+                        if (line.StartsWith("> ", StringComparison.Ordinal)) steps.Add(new KeyValuePair<string, List<string>>(line.Substring(2), new List<string>()));
+                        else steps[steps.Count - 1].Value.Add(line);
+                    }
+                }
+            }
+            return steps;
+        }
+
+        #endregion
+    }
+}

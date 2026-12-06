@@ -843,7 +843,10 @@ namespace PepperX.Server.Api.Resp
                 },
                 () =>
                 {
+                    // Release the subscriptions first: the listener may not notice the disconnect while a write is stuck.
+                    CloseConnection(state);
                     try { _Listener?.DisconnectClientByGuid(guid); } catch (Exception) { }
+                    try { _Listener?.RetrieveClientByGuid(guid)?.TcpClient?.Close(); } catch (Exception) { }
                 },
                 (string message) => _Logging?.Debug("[RespProtocolHandler] client " + state.Id + ": " + message));
             outbound.LimitBytes = _RespSettings.PubSubOutputBufferBytes;
@@ -979,6 +982,10 @@ namespace PepperX.Server.Api.Resp
                     {
                         bytes = RespReplyWriter.ToBytes(reply, state.Resp3);
                     }
+
+                    // QUIT releases subscriptions before its reply, so a later PUBSUB NUMSUB from another connection
+                    // no longer counts this one (Redis frees the client right after writing the reply).
+                    if (state.CloseRequested) _PubSub.UnsubscribeAll(state);
                     if (bytes.Length > 0)
                     {
                         state.BytesOut += bytes.Length;
