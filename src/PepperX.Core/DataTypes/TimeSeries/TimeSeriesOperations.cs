@@ -263,7 +263,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
             info.ChunkCount = chunks.Count;
             info.ChunkSize = meta.ChunkSizeBytes;
             info.Uncompressed = meta.Uncompressed;
-            info.DuplicatePolicy = meta.DuplicatePolicy;
+            info.DuplicatePolicy = meta.DuplicatePolicy ?? TimeSeriesDuplicatePolicyEnum.Block;
             foreach (TimeSeriesLabel l in meta.Labels) info.Labels.Add(new TimeSeriesLabel(l.Name, l.Value));
             info.SourceKey = meta.SourceKey;
             foreach (CompactionRule r in meta.Rules) info.Rules.Add(r.Clone());
