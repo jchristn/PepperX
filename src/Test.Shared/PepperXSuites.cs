@@ -153,6 +153,8 @@ namespace Test.Shared
                     TestTarget.Retarget(RespKeyspaceSuite.Build(), TestTargetEnum.Memory, RespKeyspaceSuite.MemorySkips),
                     RespPubSubSuite.Build(),
                     TestTarget.Retarget(RespPubSubSuite.Build(), TestTargetEnum.Memory, RespPubSubSuite.MemorySkips),
+                    RespTransactionSuite.Build(),
+                    TestTarget.Retarget(RespTransactionSuite.Build(), TestTargetEnum.Memory, RespTransactionSuite.MemorySkips),
                     ProtocolParitySuite.Build(),
                     TestTarget.Retarget(ProtocolParitySuite.Build(), TestTargetEnum.Memory),
                     LibraryTelemetrySuite.Build(),

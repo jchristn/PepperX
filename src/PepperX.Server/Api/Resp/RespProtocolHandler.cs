@@ -330,6 +330,15 @@ namespace PepperX.Server.Api.Resp
             CommandReply? rejected = Resolve(args, out target);
             if (rejected != null)
             {
+                if (String.Equals(Encoding.UTF8.GetString(args[0]), "exec", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Redis rejects a malformed EXEC as an abort, with or without MULTI, and discards the transaction.
+                    if (state.Transaction.InMulti) state.Transaction.Reset();
+                    state.Queued.Clear();
+                    string message = rejected.AsString() ?? String.Empty;
+                    if (message.StartsWith("ERR ", StringComparison.Ordinal)) message = message.Substring(4);
+                    return CommandReply.Error("EXECABORT Transaction discarded because of: " + message);
+                }
                 if (state.Transaction.InMulti) state.Transaction.QueueFailed = true;
                 return rejected;
             }
