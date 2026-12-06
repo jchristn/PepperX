@@ -94,6 +94,11 @@ namespace PepperX.Core.Database.Postgresql
         public PostgresqlStreamMethods Streams { get; } = new PostgresqlStreamMethods();
 
         /// <summary>
+        /// JSON document rows (D28).
+        /// </summary>
+        public PostgresqlJsonMethods Json { get; } = new PostgresqlJsonMethods();
+
+        /// <summary>
         /// The extents-row side of structured values: create, record a change, snapshot reads, and restore.
         /// </summary>
         public PostgresqlStructuredValueMethods Structured => _Structured ?? throw new InvalidOperationException("Driver is not initialized.");

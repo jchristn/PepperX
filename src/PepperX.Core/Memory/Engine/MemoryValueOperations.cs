@@ -7,6 +7,7 @@ namespace PepperX.Core.Memory.Engine
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.DataTypes.Json;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
@@ -104,6 +105,8 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<ValueReplaceResult> ValueReplaceAsync(DataTypeContext context, ValueReplaceRequest request, CancellationToken token)
         {
             if (request.Envelope == null) throw new InvalidValueEnvelopeException("$", "the envelope is missing");
+            JsonEnvelope? jsonEnvelope = request.Envelope as JsonEnvelope;
+            if (jsonEnvelope != null && jsonEnvelope.Document.LongLength > _Core.MaxJsonDocumentBytes) throw new ObjectTooLargeException(JsonEngineSupport.DocumentTooLargeError);
             MemoryValue? value = FromEnvelope(request.Envelope, _Core.Store.Clock.UnixTimeMilliseconds);
             ValueReplaceResult result = new ValueReplaceResult();
 
@@ -208,6 +211,9 @@ namespace PepperX.Core.Memory.Engine
                 case MemoryStreamValue stream:
                     return StreamToEnvelope(stream);
 
+                case MemoryJsonValue json:
+                    return json.Document == null ? null : new JsonEnvelope { Document = JsonDocumentCodec.Encode((JsonValue)json.Document) };
+
                 default:
                     return null;
             }
@@ -292,6 +298,13 @@ namespace PepperX.Core.Memory.Engine
                 case StreamEnvelope x:
                     if (x.Entries.Count == 0 && x.Groups.Count == 0) return null;
                     return StreamFromEnvelope(x, nowMs);
+
+                case JsonEnvelope j:
+                    JsonValue root = JsonDocumentCodec.Decode(j.Document);
+                    MemoryJsonValue document = new MemoryJsonValue();
+                    document.Document = root;
+                    document.SetSize(JsonDocumentCodec.Encode(root).LongLength, root.NodeCount());
+                    return document;
 
                 default:
                     throw new InvalidValueEnvelopeException("$.Type", "values of type " + envelope.ValueType + " are not supported yet");

@@ -41,7 +41,22 @@ namespace PepperX.Core.DataTypes.Json
         /// <exception cref="JsonParseException">Invalid text, with serde_json's message.</exception>
         public static JsonValue Parse(ReadOnlySpan<byte> utf8, JsonFloatTypeEnum? floatType = null, bool limitDepth = true)
         {
-            Reader r = new Reader(utf8.ToArray(), floatType, limitDepth);
+            Reader r = new Reader(utf8.ToArray(), floatType, limitDepth, false);
+            JsonValue value = r.ParseValue();
+            r.End();
+            return value;
+        }
+
+        /// <summary>
+        /// Parse stored text with correctly rounded doubles (the shortest round-trip text the formatter writes reads
+        /// back as the same double, which serde_json's default parsing does not guarantee) and no nesting limit.
+        /// </summary>
+        /// <param name="utf8">Text.</param>
+        /// <returns>Root node.</returns>
+        /// <exception cref="JsonParseException">Invalid text.</exception>
+        internal static JsonValue ParseExact(ReadOnlySpan<byte> utf8)
+        {
+            Reader r = new Reader(utf8.ToArray(), null, false, true);
             JsonValue value = r.ParseValue();
             r.End();
             return value;
@@ -100,14 +115,16 @@ namespace PepperX.Core.DataTypes.Json
             private readonly byte[] _S;
             private readonly JsonFloatTypeEnum? _FloatType;
             private readonly bool _LimitDepth;
+            private readonly bool _Exact;
             private int _Index = 0;
             private int _RemainingDepth = MaxNesting;
 
-            public Reader(byte[] s, JsonFloatTypeEnum? floatType, bool limitDepth)
+            public Reader(byte[] s, JsonFloatTypeEnum? floatType, bool limitDepth, bool exact)
             {
                 _S = s;
                 _FloatType = floatType;
                 _LimitDepth = limitDepth;
+                _Exact = exact;
             }
 
             public JsonValue ParseValue()
@@ -129,8 +146,11 @@ namespace PepperX.Core.DataTypes.Json
                         ParseIdent("alse");
                         return JsonValue.FromBoolean(false);
                     case '-':
-                        _Index++;
-                        return ParseInteger(false);
+                        {
+                            int start = _Index;
+                            _Index++;
+                            return Exact(start, ParseInteger(false));
+                        }
                     case '"':
                         _Index++;
                         return JsonValue.FromString(ParseString());
@@ -139,7 +159,7 @@ namespace PepperX.Core.DataTypes.Json
                     case '{':
                         return ParseObject();
                     default:
-                        if (peek >= '0' && peek <= '9') return ParseInteger(true);
+                        if (peek >= '0' && peek <= '9') return Exact(_Index, ParseInteger(true));
                         throw PeekError("expected value");
                 }
             }
@@ -147,6 +167,13 @@ namespace PepperX.Core.DataTypes.Json
             public void End()
             {
                 if (ParseWhitespace() >= 0) throw PeekError("trailing characters");
+            }
+
+            private JsonValue Exact(int start, JsonValue number)
+            {
+                if (!_Exact || number.Kind != JsonValueKindEnum.Double) return number;
+                string text = Encoding.ASCII.GetString(_S, start, _Index - start);
+                return JsonValue.FromDouble(Double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture));
             }
 
             private JsonValue ParseArray()

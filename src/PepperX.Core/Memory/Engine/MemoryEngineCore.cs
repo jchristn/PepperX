@@ -38,6 +38,11 @@ namespace PepperX.Core.Memory.Engine
         internal bool InTransaction { get; }
 
         /// <summary>
+        /// The JSON document cap in canonical bytes (<c>Storage.MaxJsonDocumentBytes</c>, D28).
+        /// </summary>
+        internal long MaxJsonDocumentBytes { get; set; } = PepperX.Core.DataTypes.Json.JsonEngineSupport.DefaultMaxDocumentBytes;
+
+        /// <summary>
         /// Whether publishing an event would deliver it.
         /// </summary>
         internal bool EventsEnabled
@@ -81,7 +86,7 @@ namespace PepperX.Core.Memory.Engine
         /// <returns>The view.</returns>
         internal MemoryEngineCore ForTransaction()
         {
-            return new MemoryEngineCore(Store, Events, true);
+            return new MemoryEngineCore(Store, Events, true) { MaxJsonDocumentBytes = MaxJsonDocumentBytes };
         }
 
         /// <summary>

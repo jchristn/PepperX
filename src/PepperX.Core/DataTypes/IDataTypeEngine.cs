@@ -6,6 +6,7 @@ namespace PepperX.Core.DataTypes
     using PepperX.Core.DataTypes.Geo;
     using PepperX.Core.DataTypes.Hashes;
     using PepperX.Core.DataTypes.HyperLogLogs;
+    using PepperX.Core.DataTypes.Json;
     using PepperX.Core.DataTypes.KeySpace;
     using PepperX.Core.DataTypes.Lists;
     using PepperX.Core.DataTypes.Sets;
@@ -26,7 +27,7 @@ namespace PepperX.Core.DataTypes
     /// <see cref="ISortedSetEngine"/>, <see cref="IGeoEngine"/>, <see cref="IStreamEngine"/>, whole-value
     /// operations in <see cref="IValueEngine"/>, and the transaction hook in
     /// <see cref="IDataTypeTransactionEngine"/>. The Redis 8 module types (M11A to M11E) add their families here in
-    /// their phases.
+    /// their phases: <see cref="IJsonEngine"/> (M11A).
     /// </para>
     /// <para>
     /// Uniform shape: every operation is <c>Task&lt;TResult&gt; NameAsync(DataTypeContext context, TRequest request,
@@ -65,6 +66,7 @@ namespace PepperX.Core.DataTypes
         IStreamEngine,
         IValueEngine,
         IDataTypeTransactionEngine,
+        IJsonEngine,
         IDisposable
     {
         /// <summary>

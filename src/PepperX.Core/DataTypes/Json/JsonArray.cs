@@ -59,6 +59,16 @@ namespace PepperX.Core.DataTypes.Json
         }
 
         /// <summary>
+        /// Set the tag of an array read back from storage, where the tag was recorded beside the text (a tag depends
+        /// on the array's history, so it cannot always be inferred from the values).
+        /// </summary>
+        /// <param name="tag">Recorded tag.</param>
+        internal void RestoreTag(JsonArrayTagEnum tag)
+        {
+            Tag = tag;
+        }
+
+        /// <summary>
         /// Append without retyping (for arrays that are not documents, such as JSONPath literals and computed
         /// results, which RedisJSON holds as plain serde values).
         /// </summary>
