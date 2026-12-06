@@ -42,6 +42,30 @@ namespace Test.Shared
         }
 
         /// <summary>
+        /// Build a metadata-driver test case for a target (D26). Durable cases use the shared PostgreSQL driver
+        /// and skip when it is unavailable; Memory cases always run, each over a fresh Memory store and driver.
+        /// The suite identifier gets the target's suffix and the display name its tag.
+        /// </summary>
+        /// <param name="target">Target.</param>
+        /// <param name="suiteId">Base suite identifier.</param>
+        /// <param name="caseId">Case identifier.</param>
+        /// <param name="displayName">Display name.</param>
+        /// <param name="body">Case body receiving the driver and a token.</param>
+        /// <returns>A descriptor.</returns>
+        public static TestCaseDescriptor Case(TestTargetEnum target, string suiteId, string caseId, string displayName, Func<IMetadataDatabaseDriver, CancellationToken, Task> body)
+        {
+            if (target == TestTargetEnum.Durable) return Case(suiteId, caseId, displayName, body);
+
+            return new TestCaseDescriptor(TestTarget.SuiteId(suiteId, target), caseId, TestTarget.DisplayName(displayName, target), async ct =>
+            {
+                await using (IMetadataDatabaseDriver driver = TestTarget.NewMemoryMetadata(TestTarget.NewStore()))
+                {
+                    await body(driver, ct).ConfigureAwait(false);
+                }
+            });
+        }
+
+        /// <summary>
         /// Build a service-stack test case over the shared database and a fresh storage root, or a skipped
         /// case when the database is unavailable.
         /// </summary>

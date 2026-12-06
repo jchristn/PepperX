@@ -1,0 +1,357 @@
+namespace PepperX.Core.Memory
+{
+    using System;
+    using System.Collections.Generic;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Models;
+
+    /// <summary>
+    /// One live key of a <see cref="MemoryContainer"/>: its extent metadata (identifier, labels, tags, content
+    /// type, hashes, metadata-object flag, created and updated times, expiry), its value, its version, the LRU
+    /// clock and LFU counter as Redis keeps them, and its accounted bytes. Mutations go through
+    /// <see cref="MemoryStore"/> under the key's stripe, which keeps the indexes and accounting exact; readers
+    /// take a snapshot with <see cref="ToExtent"/>.
+    /// </summary>
+    public sealed class MemoryEntry
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// Container identifier.
+        /// </summary>
+        public string ContainerId
+        {
+            get
+            {
+                return _ContainerId;
+            }
+        }
+
+        /// <summary>
+        /// Key.
+        /// </summary>
+        public string Key
+        {
+            get
+            {
+                return _Key;
+            }
+        }
+
+        /// <summary>
+        /// Extent identifier.
+        /// </summary>
+        public string ExtentId
+        {
+            get
+            {
+                return _Metadata.Id;
+            }
+        }
+
+        /// <summary>
+        /// The entry's extent metadata. Read-only use: change it only through the store.
+        /// </summary>
+        public Extent Metadata
+        {
+            get
+            {
+                return _Metadata;
+            }
+        }
+
+        /// <summary>
+        /// The value.
+        /// </summary>
+        public MemoryValue Value
+        {
+            get
+            {
+                return _Value;
+            }
+        }
+
+        /// <summary>
+        /// The value type.
+        /// </summary>
+        public ValueTypeEnum ValueType
+        {
+            get
+            {
+                return _Value.ValueType;
+            }
+        }
+
+        /// <summary>
+        /// Absolute expiry, or null.
+        /// </summary>
+        public DateTime? ExpiresUtc
+        {
+            get
+            {
+                return _Metadata.ExpiresUtc;
+            }
+        }
+
+        /// <summary>
+        /// Expiry in Unix milliseconds, or 0 when the entry has none.
+        /// </summary>
+        public long ExpiresAtMs
+        {
+            get
+            {
+                return _ExpiresAtMs;
+            }
+        }
+
+        /// <summary>
+        /// Version: a node-wide monotonic counter value assigned at creation and at every mutation.
+        /// </summary>
+        public long Version
+        {
+            get
+            {
+                return _Version;
+            }
+        }
+
+        /// <summary>
+        /// LRU clock at last access (24 bits, seconds resolution; Redis <c>LRU_CLOCK</c>).
+        /// </summary>
+        public uint LruClock
+        {
+            get
+            {
+                return _LruClock;
+            }
+        }
+
+        /// <summary>
+        /// LFU state: last decrement time in minutes (16 bits) and the logarithmic counter (8 bits), packed as
+        /// Redis packs them.
+        /// </summary>
+        public uint LfuState
+        {
+            get
+            {
+                return _LfuState;
+            }
+        }
+
+        /// <summary>
+        /// Accounted bytes of everything but the value: 96, twice the key length, labels, tags, and metadata.
+        /// </summary>
+        public long BaseBytes
+        {
+            get
+            {
+                return _BaseBytes;
+            }
+        }
+
+        /// <summary>
+        /// Accounted value bytes currently charged to the entry.
+        /// </summary>
+        public long ChargedValueBytes
+        {
+            get
+            {
+                return _ChargedValueBytes;
+            }
+        }
+
+        /// <summary>
+        /// Total accounted bytes (what <c>MEMORY USAGE</c> reports).
+        /// </summary>
+        public long AccountedBytes
+        {
+            get
+            {
+                return _BaseBytes + _ChargedValueBytes;
+            }
+        }
+
+        /// <summary>
+        /// Metadata object bytes included in <see cref="BaseBytes"/>.
+        /// </summary>
+        public long MetadataObjectBytes
+        {
+            get
+            {
+                return _MetadataObjectBytes;
+            }
+        }
+
+        /// <summary>
+        /// True once the entry has left the store. A removed entry is never reinserted.
+        /// </summary>
+        public bool Removed
+        {
+            get
+            {
+                return _Removed;
+            }
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        private readonly string _ContainerId;
+        private readonly string _Key;
+        private readonly Extent _Metadata;
+        private MemoryValue _Value;
+        private long _ExpiresAtMs = 0;
+        private long _Version = 0;
+        private uint _LruClock = 0;
+        private uint _LfuState = 0;
+        private long _BaseBytes = 0;
+        private long _ChargedValueBytes = 0;
+        private long _MetadataObjectBytes = 0;
+        private bool _Removed = false;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate an entry over a metadata copy the store owns.
+        /// </summary>
+        /// <param name="metadata">Extent metadata (owned by the entry afterwards).</param>
+        /// <param name="value">Value.</param>
+        /// <param name="metadataObjectBytes">Metadata object bytes.</param>
+        public MemoryEntry(Extent metadata, MemoryValue value, long metadataObjectBytes)
+        {
+            _Metadata = metadata ?? throw new ArgumentNullException(nameof(metadata));
+            _Value = value ?? throw new ArgumentNullException(nameof(value));
+            _ContainerId = metadata.ContainerId;
+            _Key = metadata.Key;
+            _Metadata.ValueType = value.ValueType;
+            _MetadataObjectBytes = metadataObjectBytes < 0 ? 0 : metadataObjectBytes;
+            _BaseBytes = MemoryAccountant.EntryBaseBytes(_Key, _Metadata.Labels, _Metadata.Tags, _MetadataObjectBytes);
+            _ExpiresAtMs = ToUnixMs(metadata.ExpiresUtc);
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Whether the entry's expiry is at or before a time.
+        /// </summary>
+        /// <param name="nowMs">Now, Unix milliseconds.</param>
+        /// <returns>True when expired.</returns>
+        public bool IsExpiredAt(long nowMs)
+        {
+            return _ExpiresAtMs != 0 && _ExpiresAtMs <= nowMs;
+        }
+
+        /// <summary>
+        /// Whether the entry's expiry is at or before a time.
+        /// </summary>
+        /// <param name="nowUtc">Now.</param>
+        /// <returns>True when expired.</returns>
+        public bool IsExpiredAt(DateTime nowUtc)
+        {
+            DateTime? expires = _Metadata.ExpiresUtc;
+            return expires.HasValue && expires.Value <= nowUtc;
+        }
+
+        /// <summary>
+        /// A detached snapshot of the entry as an extent, with labels and tags copied.
+        /// </summary>
+        /// <returns>Extent.</returns>
+        public Extent ToExtent()
+        {
+            Extent source = _Metadata;
+            return new Extent
+            {
+                Id = source.Id,
+                ContainerId = source.ContainerId,
+                Key = source.Key,
+                State = ExtentStateEnum.Active,
+                SizeBytes = source.SizeBytes,
+                Sha256 = source.Sha256,
+                Md5 = source.Md5,
+                Etag = source.Etag,
+                ContentType = source.ContentType,
+                StorageDriver = source.StorageDriver,
+                StorageLocation = source.StorageLocation,
+                HasMetadataObject = source.HasMetadataObject,
+                Labels = new List<string>(source.Labels),
+                Tags = new Dictionary<string, string>(source.Tags),
+                ExpiresUtc = source.ExpiresUtc,
+                ValueType = _Value.ValueType,
+                Version = _Version,
+                MemberCount = _Value.MemberCount,
+                MemberBytes = source.MemberBytes,
+                EncodingHint = source.EncodingHint,
+                CreatedUtc = source.CreatedUtc,
+                LastUpdateUtc = source.LastUpdateUtc
+            };
+        }
+
+        /// <summary>
+        /// Convert a UTC time to Unix milliseconds (0 for null).
+        /// </summary>
+        /// <param name="utc">Time.</param>
+        /// <returns>Milliseconds, at least 1 for a non-null time.</returns>
+        public static long ToUnixMs(DateTime? utc)
+        {
+            if (!utc.HasValue) return 0;
+            DateTime value = utc.Value.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(utc.Value, DateTimeKind.Utc) : utc.Value.ToUniversalTime();
+            long ms = (value.Ticks - DateTime.UnixEpoch.Ticks) / TimeSpan.TicksPerMillisecond;
+            return ms < 1 ? 1 : ms;
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        internal void SetValue(MemoryValue value)
+        {
+            _Value = value ?? throw new ArgumentNullException(nameof(value));
+            _Metadata.ValueType = value.ValueType;
+        }
+
+        internal void SetExpiry(DateTime? expiresUtc)
+        {
+            _Metadata.ExpiresUtc = expiresUtc;
+            _ExpiresAtMs = ToUnixMs(expiresUtc);
+        }
+
+        internal void SetVersion(long version)
+        {
+            _Version = version;
+            _Metadata.Version = version;
+        }
+
+        internal void SetLruClock(uint clock)
+        {
+            _LruClock = clock;
+        }
+
+        internal void SetLfuState(uint state)
+        {
+            _LfuState = state;
+        }
+
+        internal void SetChargedValueBytes(long bytes)
+        {
+            _ChargedValueBytes = bytes;
+        }
+
+        internal void MarkRemoved()
+        {
+            _Removed = true;
+        }
+
+        internal bool OwnsRecord { get; set; } = false;
+
+        internal int KeySlot { get; set; } = -1;
+
+        internal int ExpirySlot { get; set; } = -1;
+
+        #endregion
+    }
+}

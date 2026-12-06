@@ -5,8 +5,10 @@ namespace Test.Shared.Suites
     using System.IO;
     using System.Threading.Tasks;
     using PepperX.Core.Database;
+    using PepperX.Core.Database.Memory;
     using PepperX.Core.Enums;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Memory;
     using PepperX.Core.Serialization;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
@@ -528,12 +530,24 @@ namespace Test.Shared.Suites
                     Check.True(t.Validate(out error), "a per-object limit above the memory limit is allowed, as in Redis: " + error);
                 }),
 
-                Case("T-SET-41", "The factories build the Memory storage driver (M2); the Memory metadata driver is refused until M3", () =>
+                Case("T-SET-41", "The factories build the Memory storage and metadata drivers, sharing one store when given", () =>
                 {
                     PepperXSettings s = Pair(StorageDriverTypeEnum.Memory, DatabaseTypeEnum.Memory);
-                    IExtentStorageDriver storage = ExtentStorageDriverFactory.Create(s.Storage);
-                    Check.Equal(StorageDriverTypeEnum.Memory, storage.Type, "storage");
-                    Check.Throws<NotSupportedException>(() => MetadataDatabaseDriverFactory.Create(s.Database), "metadata");
+                    using (MemoryStore store = new MemoryStore(s.Storage.Memory))
+                    {
+                        IExtentStorageDriver storage = ExtentStorageDriverFactory.Create(s.Storage, store);
+                        Check.Equal(StorageDriverTypeEnum.Memory, storage.Type, "storage");
+                        using (IMetadataDatabaseDriver metadata = MetadataDatabaseDriverFactory.Create(s.Database, null, store))
+                        {
+                            Check.Equal(DatabaseTypeEnum.Memory, metadata.DatabaseType, "metadata");
+                            Check.True(((MemoryMetadataDatabaseDriver)metadata).Store == store, "shared store");
+                        }
+                    }
+
+                    using (IMetadataDatabaseDriver owned = MetadataDatabaseDriverFactory.Create(s.Database))
+                    {
+                        Check.Equal(DatabaseTypeEnum.Memory, owned.DatabaseType, "metadata without a store");
+                    }
                 })
             };
 

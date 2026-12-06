@@ -40,6 +40,61 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Accounted bytes added by a hash field that carries an expiry.
+        /// </summary>
+        public static long HashFieldExpiryBytes
+        {
+            get
+            {
+                return _HashFieldExpiryBytes;
+            }
+        }
+
+        /// <summary>
+        /// Fixed accounted bytes per stream entry.
+        /// </summary>
+        public static long StreamEntryBytes
+        {
+            get
+            {
+                return _StreamEntryOverheadBytes;
+            }
+        }
+
+        /// <summary>
+        /// Accounted bytes per stream consumer group.
+        /// </summary>
+        public static long StreamGroupBytes
+        {
+            get
+            {
+                return _StreamGroupBytes;
+            }
+        }
+
+        /// <summary>
+        /// Accounted bytes per stream consumer.
+        /// </summary>
+        public static long StreamConsumerBytes
+        {
+            get
+            {
+                return _StreamConsumerBytes;
+            }
+        }
+
+        /// <summary>
+        /// Accounted bytes per pending entry of a consumer group.
+        /// </summary>
+        public static long StreamPendingBytes
+        {
+            get
+            {
+                return _StreamPendingBytes;
+            }
+        }
+
+        /// <summary>
         /// Bytes used, including outstanding reservations. The memory limit is enforced against this value.
         /// </summary>
         public long UsedBytes
@@ -266,17 +321,6 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// Accounted bytes added by a hash field that carries an expiry.
-        /// </summary>
-        public static long HashFieldExpiryBytes
-        {
-            get
-            {
-                return _HashFieldExpiryBytes;
-            }
-        }
-
-        /// <summary>
         /// Accounted bytes of one list element: its length plus 32.
         /// </summary>
         /// <param name="length">Element length.</param>
@@ -315,50 +359,6 @@ namespace PepperX.Core.Memory
         public static long StreamFieldBytes(int fieldLength, int valueLength)
         {
             return fieldLength + valueLength + _StreamFieldOverheadBytes;
-        }
-
-        /// <summary>
-        /// Fixed accounted bytes per stream entry.
-        /// </summary>
-        public static long StreamEntryBytes
-        {
-            get
-            {
-                return _StreamEntryOverheadBytes;
-            }
-        }
-
-        /// <summary>
-        /// Accounted bytes per stream consumer group.
-        /// </summary>
-        public static long StreamGroupBytes
-        {
-            get
-            {
-                return _StreamGroupBytes;
-            }
-        }
-
-        /// <summary>
-        /// Accounted bytes per stream consumer.
-        /// </summary>
-        public static long StreamConsumerBytes
-        {
-            get
-            {
-                return _StreamConsumerBytes;
-            }
-        }
-
-        /// <summary>
-        /// Accounted bytes per pending entry of a consumer group.
-        /// </summary>
-        public static long StreamPendingBytes
-        {
-            get
-            {
-                return _StreamPendingBytes;
-            }
         }
 
         /// <summary>

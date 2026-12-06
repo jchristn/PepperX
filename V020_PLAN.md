@@ -867,13 +867,13 @@ contract parity with the disk driver.
 
 ## Phase M3: Memory metadata driver
 
-- [ ] **M3-01** `MemoryStore`: containers, RESP index map (unique), ordered key index, label and tag
+- [x] **M3-01** `MemoryStore`: containers, RESP index map (unique), ordered key index, label and tag
   indexes, side tables.
-- [ ] **M3-02** `MemoryContainerMethods`, `MemoryExtentMethods` (the full active/deleting state
+- [x] **M3-02** `MemoryContainerMethods`, `MemoryExtentMethods` (the full active/deleting state
   machine, expiry conditions with `beforeCommit`, claim, counts, enumeration with every
   `EnumerationQuery` field), `MemoryReadLeaseMethods` (D16), `MemoryNodeMethods`,
   `MemoryEventMethods`, `MemoryRequestHistoryMethods` (ring buffer, D24), `MemoryMultipartMethods`.
-- [ ] **M3-03** `MemoryMetadataDatabaseDriver`; enumeration stable under concurrent writes.
+- [x] **M3-03** `MemoryMetadataDatabaseDriver`; enumeration stable under concurrent writes.
 
 **Tests:** T-MMD-01 to T-MMD-60, plus every `Database*Suite` case on the Memory target. **Gate:**
 metadata contract suites green on both drivers with identical case lists.

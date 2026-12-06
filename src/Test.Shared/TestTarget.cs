@@ -3,6 +3,7 @@ namespace Test.Shared
     using System;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Database.Memory;
     using PepperX.Core.Memory;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
@@ -64,6 +65,16 @@ namespace Test.Shared
             };
             if (maxObjectBytes > 0) settings.MaxObjectBytes = maxObjectBytes;
             return new MemoryStore(settings, clock);
+        }
+
+        /// <summary>
+        /// Build a Memory metadata driver that owns a store.
+        /// </summary>
+        /// <param name="store">Store (disposed with the driver).</param>
+        /// <returns>The driver.</returns>
+        public static MemoryMetadataDatabaseDriver NewMemoryMetadata(MemoryStore store)
+        {
+            return new MemoryMetadataDatabaseDriver(store, true);
         }
 
         /// <summary>
