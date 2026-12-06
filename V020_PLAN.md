@@ -2065,7 +2065,7 @@ verify against a server built from B. About 9 agent-days in total, about 4 elaps
 - [x] **M24-05** Key length (owner: confirmed): `Storage.MaxKeyBytes` clamped 1..2048,
   counted in codec bytes, enforced on every Durable key-creating and renaming path with the M24.3
   error; `StageAsync` no longer maps it to `StringTooLong`; settings docs and OpenAPI updated.
-- [ ] **M24-06** Persisted text formats: PXE1 header `KeyBase64` (writer and reader, rehydration),
+- [x] **M24-06** Persisted text formats: PXE1 header `KeyBase64` (writer and reader, rehydration),
   time series snapshot keys as codec bytes, `BackupObjectRecord.KeyBase64` (export, restore,
   `rehydrate --from-backup`), `ObjectEvent` JSON (cluster fan-out), blocking wake-up payloads. Two-node
   cases for notifications and wake-ups with binary keys.

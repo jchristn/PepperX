@@ -52,7 +52,9 @@ with periodic snapshot extents on disk. A backup:
 3. for each structured value, references its current snapshot extent if that snapshot holds the
    value's current version, or writes a new snapshot first and references that;
 4. writes a metadata export (each object's key, labels, tags, metadata object, content type, expiry,
-   and extent) through the storage driver to `.backups/<backup id>.json` on the extent volume;
+   and extent) through the storage driver to `.backups/<backup id>.json` on the extent volume. A key
+   that is valid UTF-8 is written as `Key`; any other key as `"Key": null` plus `KeyBase64`, its bytes
+   in base64, so a restore (including `rehydrate --from-backup`) recreates binary keys exactly;
 5. moves the record to `Completed`.
 
 The references are rows in `backup_extents (backup_id, extent_id)`:

@@ -370,7 +370,7 @@ namespace PepperX.Core.Services
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
                         result.Failed++;
-                        Warn(result.Warnings, "Key '" + obj.Key + "' into container '" + target.Name + "' could not be restored: " + ex.Message);
+                        Warn(result.Warnings, "Key '" + RedisKeyCodec.Display(obj.Key) + "' into container '" + target.Name + "' could not be restored: " + ex.Message);
                     }
                 }
 
@@ -635,7 +635,7 @@ namespace PepperX.Core.Services
                 if (String.IsNullOrEmpty(obj.FileExtentId) || extents.ContainsKey(obj.FileExtentId)) continue;
                 if (!await _Storage.ExistsAsync(obj.StorageLocation, token).ConfigureAwait(false))
                 {
-                    Warn(result.Warnings, "The file of key '" + obj.Key + "' (" + obj.StorageLocation + ") is missing from storage.");
+                    Warn(result.Warnings, "The file of key '" + RedisKeyCodec.Display(obj.Key) + "' (" + obj.StorageLocation + ") is missing from storage.");
                     continue;
                 }
 
