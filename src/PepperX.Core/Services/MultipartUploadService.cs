@@ -272,20 +272,30 @@ namespace PepperX.Core.Services
                 }
 
                 ObjectWriteResponse write;
-                using (ConcatReadStream concat = new ConcatReadStream(openers, totalLength))
+                try
                 {
-                    write = await _Writes.WriteAsync(
-                        containerName,
-                        upload.Key,
-                        concat,
-                        upload.ContentType,
-                        null,
-                        upload.Tags,
-                        null,
-                        false,
-                        token,
-                        etag,
-                        ObjectExpiry.FromRequest(upload.ObjectTtlSeconds, upload.ObjectExpiresUtc, upload.ObjectNoExpiry)).ConfigureAwait(false);
+                    using (ConcatReadStream concat = new ConcatReadStream(openers, totalLength))
+                    {
+                        write = await _Writes.WriteAsync(
+                            containerName,
+                            upload.Key,
+                            concat,
+                            upload.ContentType,
+                            null,
+                            upload.Tags,
+                            null,
+                            false,
+                            token,
+                            etag,
+                            ObjectExpiry.FromRequest(upload.ObjectTtlSeconds, upload.ObjectExpiresUtc, upload.ObjectNoExpiry)).ConfigureAwait(false);
+                    }
+                }
+                catch (InsufficientStorageException)
+                {
+                    // Memory mode (M14-01): the assembled object did not fit. As in S3, a refused completion leaves
+                    // the upload open with its parts so the client can retry once memory is freed (503 SlowDown).
+                    await RestoreUploadAsync(upload, staged).ConfigureAwait(false);
+                    throw;
                 }
 
                 await _Storage.DeletePartsAsync(uploadId, token).ConfigureAwait(false);
@@ -487,6 +497,23 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Private-Methods
+
+        private async Task RestoreUploadAsync(MultipartUpload upload, IReadOnlyList<MultipartPart> parts)
+        {
+            // Not cancellable: the claim already removed the rows, and a half-restored upload would lose parts.
+            try
+            {
+                await _Db.MultipartUploads.CreateUploadAsync(upload, CancellationToken.None).ConfigureAwait(false);
+                foreach (MultipartPart part in parts)
+                {
+                    await _Db.MultipartUploads.UpsertPartAsync(part, CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+            catch (Exception e)
+            {
+                _Logging?.Warn(_Header + "could not reopen upload " + upload.Id + " after a refused completion; its staged parts are reclaimed by the janitor: " + e.Message);
+            }
+        }
 
         private async Task<MultipartPart> UpsertStagedPartAsync(string uploadId, int partNumber, MultipartStageResult stage, CancellationToken token)
         {

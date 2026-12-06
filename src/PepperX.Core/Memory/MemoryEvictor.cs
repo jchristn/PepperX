@@ -2,9 +2,11 @@ namespace PepperX.Core.Memory
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Enums;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// Evicts entries to make room under the memory limit with Redis's eight policies (D15). LRU, LFU, and TTL
@@ -133,20 +135,33 @@ namespace PepperX.Core.Memory
             int failures = 0;
             int maxFailures = MaxFailedAttempts;
             HashSet<MemoryEntry> skipped = new HashSet<MemoryEntry>(ReferenceEqualityComparer.Instance);
-            while (_Store.Accountant.UsedBytes + growthBytes > _Store.MaxMemoryBytes)
+            Activity? activity = MemoryTelemetry.StartEvictionPass(policy, growthBytes);
+            try
             {
-                MemoryEntry? victim = SelectVictim(policy, skipped);
-                if (victim == null) break;
-                if (TryEvict(victim, policy))
+                while (_Store.Accountant.UsedBytes + growthBytes > _Store.MaxMemoryBytes)
                 {
-                    evicted++;
+                    MemoryEntry? victim = SelectVictim(policy, skipped);
+                    if (victim == null) break;
+                    if (TryEvict(victim, policy))
+                    {
+                        evicted++;
+                    }
+                    else
+                    {
+                        // A busy key (held by a command or an EXEC) is passed over for the rest of this pass.
+                        skipped.Add(victim);
+                        failures++;
+                        if (failures >= maxFailures) break;
+                    }
                 }
-                else
+            }
+            finally
+            {
+                if (activity != null)
                 {
-                    // A busy key (held by a command or an EXEC) is passed over for the rest of this pass.
-                    skipped.Add(victim);
-                    failures++;
-                    if (failures >= maxFailures) break;
+                    activity.SetTag("pepperx.evicted", evicted);
+                    activity.SetTag("pepperx.busy_skipped", failures);
+                    activity.Dispose();
                 }
             }
 

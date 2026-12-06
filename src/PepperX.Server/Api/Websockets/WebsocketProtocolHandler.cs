@@ -43,6 +43,17 @@ namespace PepperX.Server.Api.Websockets
         /// </summary>
         public BackupService? Backups { get; set; } = null;
 
+        /// <summary>
+        /// Memory surface for the <c>Memory</c>, <c>MemoryTopKeys</c>, and <c>MemoryUpdate</c> operations (M14-02),
+        /// set by the host before <c>Start</c>; null answers them with 501.
+        /// </summary>
+        public MemoryAdminService? Memory { get; set; } = null;
+
+        /// <summary>
+        /// The node's storage mode, reported by the <c>Health</c> operation; set by the host before <c>Start</c>.
+        /// </summary>
+        public PepperX.Core.Enums.ServerModeEnum Mode { get; set; } = PepperX.Core.Enums.ServerModeEnum.Durable;
+
         #endregion
 
         #region Private-Members
@@ -211,8 +222,17 @@ namespace PepperX.Server.Api.Websockets
             }
             catch (Exception ex)
             {
+                // Answer with the request's own RequestId whenever the JSON is readable, so a client waiting on
+                // that id (for example after sending an operation this node does not know) gets its error at once.
                 PepperXTelemetry.RecordWs("malformed", 0.0, false);
-                return Malformed("Unparseable request: " + ex.Message);
+                string? requestId;
+                string? unknownOperation;
+                ReadEnvelopeIds(data, out requestId, out unknownOperation);
+                WsResponseEnvelope malformed = unknownOperation != null
+                    ? Malformed("Unsupported operation '" + unknownOperation + "'.")
+                    : Malformed("Unparseable request: " + ex.Message);
+                malformed.RequestId = requestId;
+                return malformed;
             }
 
             string operation = request.Operation.ToString();
@@ -257,7 +277,7 @@ namespace PepperX.Server.Api.Websockets
             switch (request.Operation)
             {
                 case WsOperationEnum.Health:
-                    return Ok(request, new { Name = Constants.ProductName, Version = Constants.ProductVersion });
+                    return Ok(request, new { Name = Constants.ProductName, Version = Constants.ProductVersion, Mode = Mode.ToString() });
 
                 case WsOperationEnum.ContainerCreate:
                     return Ok(request, await _Containers.CreateAsync(Bind<ContainerCreateRequest>(request.Body) ?? new ContainerCreateRequest(), ct).ConfigureAwait(false), 201);
@@ -366,6 +386,18 @@ namespace PepperX.Server.Api.Websockets
 
                 case WsOperationEnum.BackupRestore:
                     return Ok(request, await RequireBackups().RestoreAsync(RequireKey(request), Bind<BackupRestoreRequest>(request.Body) ?? new BackupRestoreRequest(), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.Memory:
+                    return Ok(request, RequireMemory().GetMemory());
+
+                case WsOperationEnum.MemoryTopKeys:
+                {
+                    WsMemoryTopKeysRequest body = Bind<WsMemoryTopKeysRequest>(request.Body) ?? new WsMemoryTopKeysRequest();
+                    return Ok(request, RequireMemory().GetTopKeys(body.Count, body.Container ?? request.Container, body.ValueType));
+                }
+
+                case WsOperationEnum.MemoryUpdate:
+                    return Ok(request, RequireMemory().Update(Bind<MemoryUpdateRequest>(request.Body) ?? new MemoryUpdateRequest()));
 
                 default:
                     return Fail(request.RequestId, ApiErrorEnum.BadRequest, 400, "Unsupported operation.");
@@ -561,7 +593,16 @@ namespace PepperX.Server.Api.Websockets
         {
             if (body == null) return null;
             string json = _Serializer.SerializeJson(body, false) ?? "null";
-            return _Serializer.DeserializeJson<T>(json);
+            try
+            {
+                return _Serializer.DeserializeJson<T>(json);
+            }
+            catch (System.Text.Json.JsonException ex)
+            {
+                // A body of the wrong shape (an unknown enum name such as a ValueTypes entry, a string where a number
+                // belongs) is the caller's error: 400, not 500.
+                throw new ArgumentException("Body is not a valid " + typeof(T).Name + ": " + ex.Message, ex);
+            }
         }
 
         private EnumerationQuery BindQuery(object? body)
@@ -569,6 +610,12 @@ namespace PepperX.Server.Api.Websockets
             EnumerationQuery query = Bind<EnumerationQuery>(body) ?? new EnumerationQuery();
             if (!query.Validate(out string? error)) throw new ArgumentException(error);
             return query;
+        }
+
+        private MemoryAdminService RequireMemory()
+        {
+            if (Memory == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "The memory surface is not available on this node.");
+            return Memory;
         }
 
         private DataTypeService RequireDataTypes()
@@ -609,6 +656,34 @@ namespace PepperX.Server.Api.Websockets
                 StatusCode = statusCode,
                 Error = new ApiErrorResponse(error, message, statusCode)
             };
+        }
+
+        private static void ReadEnvelopeIds(byte[] data, out string? requestId, out string? unknownOperation)
+        {
+            requestId = null;
+            unknownOperation = null;
+            try
+            {
+                using (System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(data))
+                {
+                    if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) return;
+                    foreach (System.Text.Json.JsonProperty p in doc.RootElement.EnumerateObject())
+                    {
+                        if (String.Equals(p.Name, "RequestId", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == System.Text.Json.JsonValueKind.String)
+                            requestId = p.Value.GetString();
+                        if (String.Equals(p.Name, "Operation", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == System.Text.Json.JsonValueKind.String)
+                        {
+                            string name = p.Value.GetString() ?? String.Empty;
+                            WsOperationEnum known;
+                            if (!Enum.TryParse(name, true, out known) || !Enum.IsDefined(known)) unknownOperation = name;
+                        }
+                    }
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // Not JSON at all: there is no id to echo.
+            }
         }
 
         private static WsResponseEnvelope Malformed(string message)

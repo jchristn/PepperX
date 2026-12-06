@@ -20,6 +20,37 @@ namespace PepperX.Core.Responses
         public MemoryStatisticsResponse? Memory { get; set; } = null;
 
         /// <summary>
+        /// Live keys by value type name (String, Hash, List, ...), both modes (M13-03); types without keys are absent.
+        /// </summary>
+        public Dictionary<string, long> KeysByType
+        {
+            get
+            {
+                return _KeysByType;
+            }
+            set
+            {
+                _KeysByType = value ?? new Dictionary<string, long>();
+            }
+        }
+
+        /// <summary>
+        /// The snapshot section (D7): snapshot lag of structured values. On a Memory-mode node it reports
+        /// <c>Applicable: false</c>.
+        /// </summary>
+        public SnapshotStatisticsResponse Snapshots
+        {
+            get
+            {
+                return _Snapshots;
+            }
+            set
+            {
+                _Snapshots = value ?? new SnapshotStatisticsResponse { Applicable = false };
+            }
+        }
+
+        /// <summary>
         /// The backup section (D37). On a Memory-mode node it reports <c>Applicable: false</c>.
         /// </summary>
         public BackupStatisticsResponse Backups
@@ -99,6 +130,8 @@ namespace PepperX.Core.Responses
         #region Private-Members
 
         private BackupStatisticsResponse _Backups = new BackupStatisticsResponse { Applicable = false };
+        private SnapshotStatisticsResponse _Snapshots = new SnapshotStatisticsResponse { Applicable = false };
+        private Dictionary<string, long> _KeysByType = new Dictionary<string, long>();
         private List<ContainerStatistics> _Containers = new List<ContainerStatistics>();
         private List<NodeResponse> _Nodes = new List<NodeResponse>();
 

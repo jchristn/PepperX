@@ -166,6 +166,23 @@ namespace PepperX.Server
         /// </summary>
         public BackupService? Backups { get; private set; }
 
+        /// <summary>
+        /// The memory surface (M13-03): memory report, top keys, live limit and policy changes; reports
+        /// <c>Applicable: false</c> in Durable mode. Null until started.
+        /// </summary>
+        public MemoryAdminService? MemoryAdmin { get; private set; }
+
+        /// <summary>
+        /// The settings update service behind <c>PUT /v1.0/admin/settings</c> (M13-04). Null until started.
+        /// </summary>
+        public SettingsUpdateService? SettingsUpdates { get; private set; }
+
+        /// <summary>
+        /// The watcher behind the rate-limited memory log lines and the Durable keyspace gauge (M15-05). Null until
+        /// started.
+        /// </summary>
+        public TelemetryMonitorService? TelemetryMonitor { get; private set; }
+
         #endregion
 
         #region Private-Members
@@ -205,6 +222,7 @@ namespace PepperX.Server
         private string _ShutdownSummary = String.Empty;
         private readonly List<string> _StartupWarnings = new List<string>();
         private Action<int> _ExitProcess = Environment.Exit;
+        private bool _TelemetryRegistered = false;
 
         #endregion
 
@@ -320,6 +338,14 @@ namespace PepperX.Server
 
             _Capture = new RequestHistoryCaptureService(_Db, _Settings.RequestHistory, _Logging);
 
+            // M13-03, M13-04, M15: the settings and memory surfaces, and telemetry registration.
+            statistics.Snapshots = _Snapshots;
+            SettingsUpdates = new SettingsUpdateService(_Settings, _NodeId, _Logging, _MemoryStore) { Snapshots = _Snapshots, Engine = _DataTypes };
+            MemoryAdmin = new MemoryAdminService(_MemoryStore, _Db, SettingsUpdates);
+            RegisterTelemetry();
+            TelemetryMonitor = new TelemetryMonitorService(_MemoryStore, statistics, _Logging);
+            TelemetryMonitor.Start();
+
             // The command interface and structured values on the object protocols (D12, D13) share one service
             // over the mode's engine.
             DataTypeService? dataTypeService = _DataTypes != null ? new DataTypeService(_DataTypes, _Db, containers, writes, _Settings) : null;
@@ -345,6 +371,8 @@ namespace PepperX.Server
             {
                 _WsHandler = new WebsocketProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Events, _Settings.Websocket, _Settings.Notifications, _Logging, dataTypeService);
                 _WsHandler.Backups = Backups;
+                _WsHandler.Memory = MemoryAdmin;
+                _WsHandler.Mode = _Mode;
                 _WsHandler.Start();
                 _Logging.Info(_Header + "WebSocket listener started on port " + _Settings.Websocket.Port);
             }
@@ -353,6 +381,7 @@ namespace PepperX.Server
             {
                 _McpHandler = new McpProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Settings.Mcp, _Logging, dataTypeService);
                 _McpHandler.Backups = Backups;
+                _McpHandler.Memory = MemoryAdmin;
                 _McpHandler.Start();
                 _Logging.Info(_Header + "MCP listeners started on ports " + _Settings.Mcp.HttpPort + " (HTTP) and " + _Settings.Mcp.TcpPort + " (TCP)");
             }
@@ -400,6 +429,8 @@ namespace PepperX.Server
 
             _Sweeper?.Dispose();
             _Janitor?.Dispose();
+            TelemetryMonitor?.Dispose();
+            UnregisterTelemetry();
 
             if (_ActiveExpiry != null)
             {
@@ -467,6 +498,22 @@ namespace PepperX.Server
             }
         }
 
+        private void RegisterTelemetry()
+        {
+            DataTypeTelemetry.ServerStarted(_Mode);
+            _TelemetryRegistered = true;
+            if (_MemoryStore != null) MemoryTelemetry.Register(_MemoryStore);
+            if (_Snapshots != null) DataTypeTelemetry.RegisterSnapshotWriter(_Snapshots);
+        }
+
+        private void UnregisterTelemetry()
+        {
+            if (_MemoryStore != null) MemoryTelemetry.Unregister(_MemoryStore);
+            if (_Snapshots != null) DataTypeTelemetry.UnregisterSnapshotWriter(_Snapshots);
+            if (_TelemetryRegistered) DataTypeTelemetry.ServerStopped(_Mode);
+            _TelemetryRegistered = false;
+        }
+
         private void Warn(string message)
         {
             _StartupWarnings.Add(message);
@@ -525,6 +572,7 @@ namespace PepperX.Server
                 api.Tags.Add(new OpenApiTag { Name = "Admin", Description = "Statistics, nodes, and rehydration" });
                 api.Tags.Add(new OpenApiTag { Name = "Request History", Description = "Captured request observability" });
                 DataTypeOpenApi.Register(api);
+                AdminOpenApi.Register(api);
                 api.Tags.Add(new OpenApiTag { Name = "Backups", Description = "Backups and restore (Durable mode)" });
             });
 
@@ -533,7 +581,7 @@ namespace PepperX.Server
             new ObjectRoutes(writes, reads, deletes, expiry, search, dataTypes).Register(_RestServer);
             new CommandRoutes(dataTypes).Register(_RestServer);
             new SearchRoutes(search).Register(_RestServer);
-            new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore, code => _ExitProcess(code)) { Backups = Backups }.Register(_RestServer);
+            new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore, code => _ExitProcess(code)) { Backups = Backups, SettingsUpdates = SettingsUpdates, MemoryAdmin = MemoryAdmin }.Register(_RestServer);
             if (Backups != null) new BackupRoutes(Backups).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);
 
@@ -608,6 +656,7 @@ namespace PepperX.Server
                 else if (previous == "multipart-uploads") parts[i] = "{uploadId}";
                 else if (previous == "parts") parts[i] = "{partNumber}";
                 else if (previous == "request-history" && parts[i] != "summary") parts[i] = "{id}";
+                else if (previous == "backups" && parts[i] != "restore") parts[i] = "{backupId}";
             }
 
             return "/" + String.Join("/", parts);

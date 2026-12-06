@@ -115,7 +115,88 @@ namespace PepperX.Core.Responses
         public string MemoryEvictionPolicy { get; set; } = String.Empty;
 
         /// <summary>
-        /// Warnings about the update: a mode switch and the data it discards, or changes that need a restart.
+        /// The <c>Storage.Memory</c> block (section 4): limit, eviction policy and sampling, object cap, active expiry,
+        /// and lock stripes. Used in Memory mode; stored and reported in Durable mode.
+        /// </summary>
+        public MemoryStorageSettings Memory
+        {
+            get
+            {
+                return _Memory;
+            }
+            set
+            {
+                _Memory = value ?? new MemoryStorageSettings();
+            }
+        }
+
+        /// <summary>
+        /// The structured-value <c>Storage</c> settings (section 4).
+        /// </summary>
+        public StructuredValueSettingsView StructuredValues
+        {
+            get
+            {
+                return _StructuredValues;
+            }
+            set
+            {
+                _StructuredValues = value ?? new StructuredValueSettingsView();
+            }
+        }
+
+        /// <summary>
+        /// The RESP data-type settings (section 4): keyspace notifications, transactions, pub/sub, and streams.
+        /// </summary>
+        public RespDataTypeSettingsView RespDataTypes
+        {
+            get
+            {
+                return _RespDataTypes;
+            }
+            set
+            {
+                _RespDataTypes = value ?? new RespDataTypeSettingsView();
+            }
+        }
+
+        /// <summary>
+        /// <c>RequestHistory.MemoryMaxEntries</c>: the Memory-mode request history ring buffer (D24).
+        /// </summary>
+        public int RequestHistoryMemoryMaxEntries { get; set; } = 0;
+
+        /// <summary>
+        /// After an update: the settings that changed and took effect at once, by their settings-file path (for example <c>Storage.Memory.EvictionPolicy</c>).
+        /// </summary>
+        public List<string> AppliedLive
+        {
+            get
+            {
+                return _AppliedLive;
+            }
+            set
+            {
+                _AppliedLive = value ?? new List<string>();
+            }
+        }
+
+        /// <summary>
+        /// After an update: the settings that changed and take effect at the next start.
+        /// </summary>
+        public List<string> RestartRequired
+        {
+            get
+            {
+                return _RestartRequired;
+            }
+            set
+            {
+                _RestartRequired = value ?? new List<string>();
+            }
+        }
+
+        /// <summary>
+        /// Warnings about the update: a mode switch and the data it discards (D14). Settings that wait for a restart are listed in <see cref="RestartRequired"/>.
         /// </summary>
         public List<string> Warnings
         {
@@ -135,6 +216,11 @@ namespace PepperX.Core.Responses
 
         private List<ProtocolEndpoint> _Protocols = new List<ProtocolEndpoint>();
         private List<string> _Warnings = new List<string>();
+        private List<string> _AppliedLive = new List<string>();
+        private List<string> _RestartRequired = new List<string>();
+        private MemoryStorageSettings _Memory = new MemoryStorageSettings();
+        private StructuredValueSettingsView _StructuredValues = new StructuredValueSettingsView();
+        private RespDataTypeSettingsView _RespDataTypes = new RespDataTypeSettingsView();
 
         #endregion
 
@@ -176,7 +262,11 @@ namespace PepperX.Core.Responses
                 RequestHistoryRetentionDays = settings.RequestHistory.RetentionDays,
                 RequestHistoryMaxRequestBodyBytes = settings.RequestHistory.MaxRequestBodyBytes,
                 RequestHistoryMaxResponseBodyBytes = settings.RequestHistory.MaxResponseBodyBytes,
-                LogMinimumSeverity = settings.Logging.MinimumSeverity
+                LogMinimumSeverity = settings.Logging.MinimumSeverity,
+                Memory = settings.Storage.Memory.Clone(),
+                StructuredValues = StructuredValueSettingsView.FromSettings(settings.Storage),
+                RespDataTypes = RespDataTypeSettingsView.FromSettings(settings.Resp),
+                RequestHistoryMemoryMaxEntries = settings.RequestHistory.MemoryMaxEntries
             };
 
             ret.Protocols.Add(new ProtocolEndpoint("REST", settings.Rest.Enabled, settings.Rest.Hostname, settings.Rest.Port, settings.Rest.Ssl ? "https" : "http"));

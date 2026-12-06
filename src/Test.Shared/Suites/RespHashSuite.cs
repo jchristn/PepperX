@@ -749,7 +749,37 @@ HINCRBY {p}n 9223372036854775807 -1
 HGETALL {p}n
 ");
 
-            cases.Add(RespCollectionCases.Skip(SuiteId, "T-HSH-70", "T-HSH-70: A hash envelope written through REST reads back over RESP", "The REST structured-value write and read is M13"));
+            cases.Add(new TestCaseDescriptor(SuiteId, "T-HSH-70", "T-HSH-70: A hash envelope written through REST reads back over RESP", async ct =>
+            {
+                RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
+                string key = "hsh70" + Guid.NewGuid().ToString("N").Substring(0, 10);
+                using (RawResp resp = await RawResp.ConnectAsync("127.0.0.1:" + server.RespPort, ct).ConfigureAwait(false))
+                {
+                    await resp.CommandAsync("SELECT", "9").ConfigureAwait(false);
+                    await resp.CommandAsync("SET", key + ":probe", "1").ConfigureAwait(false);
+                    string container = server.Settings!.Resp.ContainerPrefix + "9";
+                    try
+                    {
+                        await DataTypeApi.PutEnvelopeAsync(container, key, "{\"Type\":\"Hash\",\"Value\":{\"name\":\"ada\",\"lang\":\"en\"}}", 201, ct).ConfigureAwait(false);
+                        Check.Equal("hash", Unquote(await resp.CommandAsync("TYPE", key).ConfigureAwait(false)), "TYPE over RESP");
+                        Check.Equal("ada", Unquote(await resp.CommandAsync("HGET", key, "name").ConfigureAwait(false)), "HGET over RESP");
+                        Check.Equal("2", Unquote(await resp.CommandAsync("HLEN", key).ConfigureAwait(false)), "HLEN over RESP");
+                    }
+                    finally
+                    {
+                        await resp.CommandAsync("DEL", key, key + ":probe").ConfigureAwait(false);
+                    }
+                }
+            }, skipReason: PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"));
+        }
+
+        private static string Unquote(string raw)
+        {
+            // Raw RESP: +simple, :integer, or $len then the bulk payload.
+            string[] lines = raw.Split("\r\n");
+            if (lines.Length == 0 || lines[0].Length == 0) return String.Empty;
+            if (lines[0][0] == '$') return lines.Length > 1 ? lines[1] : String.Empty;
+            return lines[0].Substring(1);
         }
 
         private static async Task<SortedSet<string>> ScanAllAsync(RawResp client, string key, string[] options)

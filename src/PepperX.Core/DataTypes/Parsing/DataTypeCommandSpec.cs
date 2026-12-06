@@ -21,6 +21,11 @@ namespace PepperX.Core.DataTypes.Parsing
         public string Name { get; }
 
         /// <summary>
+        /// The command name in lower case (the telemetry attribute <c>pepperx.command</c>), computed once.
+        /// </summary>
+        public string LowerName { get; }
+
+        /// <summary>
         /// Redis arity, counting the command name: positive means exactly, negative means at least the absolute
         /// value. Checked by <see cref="DataTypeCommandParser.Parse(IReadOnlyList{ReadOnlyMemory{byte}}, System.Text.Encoding?)"/>
         /// before the family parser runs.
@@ -82,6 +87,7 @@ namespace PepperX.Core.DataTypes.Parsing
             if (String.IsNullOrEmpty(name)) throw new ArgumentNullException(nameof(name));
             if (arity == 0) throw new ArgumentOutOfRangeException(nameof(arity));
             Name = name.ToUpperInvariant();
+            LowerName = name.ToLowerInvariant();
             Arity = arity;
             Family = family;
             Flags = flags;

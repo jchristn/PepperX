@@ -5,6 +5,7 @@ namespace PepperX.Core.Memory
     using System.Collections.Generic;
     using System.Threading;
     using PepperX.Core.DataTypes.TimeSeries;
+    using PepperX.Core.Enums;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -149,6 +150,7 @@ namespace PepperX.Core.Memory
         private long _TotalBytes = 0;
         private long _AccountedBytes = 0;
         private bool _Removed = false;
+        private readonly long[] _KeysByType = new long[32];
 
         #endregion
 
@@ -337,6 +339,18 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Keys of one value type held in this container (for <c>pepperx.memory.keys</c> and the memory report).
+        /// </summary>
+        /// <param name="valueType">Value type.</param>
+        /// <returns>Count.</returns>
+        public long GetKeyCount(ValueTypeEnum valueType)
+        {
+            int index = (int)valueType;
+            if (index < 0 || index >= _KeysByType.Length) return 0;
+            return Interlocked.Read(ref _KeysByType[index]);
+        }
+
+        /// <summary>
         /// How many entries carry a tag key (exact match).
         /// </summary>
         /// <param name="tagKey">Tag key.</param>
@@ -368,6 +382,7 @@ namespace PepperX.Core.Memory
             _KeyIndex.Add(entry.Key);
             foreach (string label in entry.Metadata.Labels) AddToIndex(_LabelIndex, label, entry);
             foreach (string tagKey in entry.Metadata.Tags.Keys) AddToIndex(_TagIndex, tagKey, entry);
+            AdjustTypeCount(entry.ValueType, 1);
             return true;
         }
 
@@ -377,6 +392,7 @@ namespace PepperX.Core.Memory
             _KeyIndex.Remove(entry.Key);
             foreach (string label in entry.Metadata.Labels) RemoveFromIndex(_LabelIndex, label, entry);
             foreach (string tagKey in entry.Metadata.Tags.Keys) RemoveFromIndex(_TagIndex, tagKey, entry);
+            AdjustTypeCount(entry.ValueType, -1);
             return true;
         }
 
@@ -394,6 +410,12 @@ namespace PepperX.Core.Memory
         internal void AddAccountedBytes(long delta)
         {
             if (delta != 0) Interlocked.Add(ref _AccountedBytes, delta);
+        }
+
+        internal void AdjustTypeCount(ValueTypeEnum valueType, long delta)
+        {
+            int index = (int)valueType;
+            if (index >= 0 && index < _KeysByType.Length) Interlocked.Add(ref _KeysByType[index], delta);
         }
 
         internal void MarkRemoved()

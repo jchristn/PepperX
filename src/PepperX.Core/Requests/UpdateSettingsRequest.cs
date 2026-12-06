@@ -88,6 +88,71 @@ namespace PepperX.Core.Requests
         /// </summary>
         public int? MemoryActiveExpirySampleSize { get; set; } = null;
 
+        /// <summary>
+        /// <c>Storage.Memory.MaxObjectBytes</c>: 1 KiB to <c>Storage.MaxObjectBytes</c>. Live in Memory mode.
+        /// </summary>
+        public long? MemoryMaxObjectBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.Memory.LockStripes</c>: 64 to 65,536 (rounded up to a power of two). Needs a restart.
+        /// </summary>
+        public int? MemoryLockStripes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.StructuredSnapshotDelaySeconds</c>: 0 to 3,600. Live in Durable mode.
+        /// </summary>
+        public int? StructuredSnapshotDelaySeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.MaxStructuredWriteBytes</c>: 1 KiB to 1 GiB. Live.
+        /// </summary>
+        public long? MaxStructuredWriteBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.MaxRenderMembers</c>: 1 to 10,000,000. Live.
+        /// </summary>
+        public int? MaxRenderMembers { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.MaxJsonDocumentBytes</c>: 1 KiB to 1 GiB. Live.
+        /// </summary>
+        public long? MaxJsonDocumentBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.VectorExactScanThreshold</c>: 0 to 1,000,000. Live in Durable mode.
+        /// </summary>
+        public int? VectorExactScanThreshold { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.NotifyKeyspaceEvents</c> in Redis flag syntax (empty turns notifications off). Live.
+        /// </summary>
+        public string? RespNotifyKeyspaceEvents { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.MaxTransactionCommands</c>: 1 to 1,000,000. Live.
+        /// </summary>
+        public int? RespMaxTransactionCommands { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.MaxSubscriptionsPerConnection</c>: 1 to 1,000,000. Needs a restart.
+        /// </summary>
+        public int? RespMaxSubscriptionsPerConnection { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.PubSubOutputBufferBytes</c>: 1 MiB to 1 GiB. Needs a restart.
+        /// </summary>
+        public long? RespPubSubOutputBufferBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.StreamNodeMaxEntries</c>: 1 to 1,000,000. Live.
+        /// </summary>
+        public int? RespStreamNodeMaxEntries { get; set; } = null;
+
+        /// <summary>
+        /// <c>RequestHistory.MemoryMaxEntries</c>: 0 to 1,000,000 (0 disables capture). Live in Memory mode.
+        /// </summary>
+        public int? RequestHistoryMemoryMaxEntries { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories
@@ -127,6 +192,21 @@ namespace PepperX.Core.Requests
             if (MemoryEvictionSampleSize.HasValue) settings.Storage.Memory.EvictionSampleSize = MemoryEvictionSampleSize.Value;
             if (MemoryActiveExpiryIntervalMs.HasValue) settings.Storage.Memory.ActiveExpiryIntervalMs = MemoryActiveExpiryIntervalMs.Value;
             if (MemoryActiveExpirySampleSize.HasValue) settings.Storage.Memory.ActiveExpirySampleSize = MemoryActiveExpirySampleSize.Value;
+            if (MemoryMaxObjectBytes.HasValue) settings.Storage.Memory.MaxObjectBytes = MemoryMaxObjectBytes.Value;
+            if (MemoryLockStripes.HasValue) settings.Storage.Memory.LockStripes = MemoryLockStripes.Value;
+
+            if (StructuredSnapshotDelaySeconds.HasValue) settings.Storage.StructuredSnapshotDelaySeconds = StructuredSnapshotDelaySeconds.Value;
+            if (MaxStructuredWriteBytes.HasValue) settings.Storage.MaxStructuredWriteBytes = MaxStructuredWriteBytes.Value;
+            if (MaxRenderMembers.HasValue) settings.Storage.MaxRenderMembers = MaxRenderMembers.Value;
+            if (MaxJsonDocumentBytes.HasValue) settings.Storage.MaxJsonDocumentBytes = MaxJsonDocumentBytes.Value;
+            if (VectorExactScanThreshold.HasValue) settings.Storage.VectorExactScanThreshold = VectorExactScanThreshold.Value;
+
+            if (RespNotifyKeyspaceEvents != null) settings.Resp.NotifyKeyspaceEvents = RespNotifyKeyspaceEvents;
+            if (RespMaxTransactionCommands.HasValue) settings.Resp.MaxTransactionCommands = RespMaxTransactionCommands.Value;
+            if (RespMaxSubscriptionsPerConnection.HasValue) settings.Resp.MaxSubscriptionsPerConnection = RespMaxSubscriptionsPerConnection.Value;
+            if (RespPubSubOutputBufferBytes.HasValue) settings.Resp.PubSubOutputBufferBytes = RespPubSubOutputBufferBytes.Value;
+            if (RespStreamNodeMaxEntries.HasValue) settings.Resp.StreamNodeMaxEntries = RespStreamNodeMaxEntries.Value;
+            if (RequestHistoryMemoryMaxEntries.HasValue) settings.RequestHistory.MemoryMaxEntries = RequestHistoryMemoryMaxEntries.Value;
         }
 
         /// <summary>
@@ -139,7 +219,8 @@ namespace PepperX.Core.Requests
                 || MemoryEvictionPolicy != null
                 || MemoryEvictionSampleSize.HasValue
                 || MemoryActiveExpiryIntervalMs.HasValue
-                || MemoryActiveExpirySampleSize.HasValue;
+                || MemoryActiveExpirySampleSize.HasValue
+                || MemoryMaxObjectBytes.HasValue;
         }
 
         #endregion

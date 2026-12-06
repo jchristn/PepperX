@@ -373,6 +373,7 @@ namespace PepperX.Core.Memory
             }
 
             _Statistics.RecordOomRejection();
+            MemoryTelemetry.RecordOomRejection();
             throw new InsufficientStorageException(_OutOfMemoryMessage);
         }
 
@@ -385,6 +386,7 @@ namespace PepperX.Core.Memory
         {
             if (accountedBytes <= MaxMemoryBytes) return;
             _Statistics.RecordOomRejection();
+            MemoryTelemetry.RecordOomRejection();
             throw new InsufficientStorageException(_OutOfMemoryMessage);
         }
 
@@ -791,7 +793,11 @@ namespace PepperX.Core.Memory
             ReleaseEntryBytes(entry, freePayload);
 
             if (reason == MemoryRemovalReasonEnum.Expired) _Statistics.RecordExpiredKey();
-            else if (reason == MemoryRemovalReasonEnum.Evicted) _Statistics.RecordEviction(accounted);
+            else if (reason == MemoryRemovalReasonEnum.Evicted)
+            {
+                _Statistics.RecordEviction(accounted);
+                MemoryTelemetry.RecordEviction(EvictionPolicy, accounted);
+            }
 
             if (reason != MemoryRemovalReasonEnum.Deleted)
             {

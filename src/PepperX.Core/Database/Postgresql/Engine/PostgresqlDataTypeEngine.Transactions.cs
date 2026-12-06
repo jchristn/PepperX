@@ -2,6 +2,7 @@ namespace PepperX.Core.Database.Postgresql
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Data;
     using System.Threading;
     using System.Threading.Tasks;
@@ -10,6 +11,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// Transactions of the Durable engine (D10): the whole batch runs in one PostgreSQL transaction holding every
@@ -31,6 +33,35 @@ namespace PepperX.Core.Database.Postgresql
             long[] ids = new long[lockKeys.Count];
             for (int i = 0; i < lockKeys.Count; i++) ids[i] = KeyLockOrder.LockId(lockKeys[i].ContainerId, lockKeys[i].Key);
             long[] ordered = KeyLockOrder.Order(ids);
+
+            // M15-03: one span per Durable MULTI/EXEC; M15-01: transactions by outcome.
+            Activity? activity = DataTypeTelemetry.StartDurableTransaction(true, ordered.Length);
+            activity?.SetTag("pepperx.commands", request.Entries.Count);
+            string outcome = DataTypeTelemetry.OutcomeError;
+            try
+            {
+                DataTypeTransactionResult result = await TransactionExecuteLockedAsync(context, request, ordered, token).ConfigureAwait(false);
+                outcome = result.Executed ? DataTypeTelemetry.OutcomeExecuted : DataTypeTelemetry.OutcomeWatchAborted;
+                return result;
+            }
+            catch (Exception ex)
+            {
+                PepperXTelemetry.RecordException(activity, ex);
+                throw;
+            }
+            finally
+            {
+                DataTypeTelemetry.RecordTransaction(outcome);
+                if (activity != null)
+                {
+                    activity.SetTag("pepperx.outcome", outcome);
+                    activity.Dispose();
+                }
+            }
+        }
+
+        private async Task<DataTypeTransactionResult> TransactionExecuteLockedAsync(DataTypeContext context, DataTypeTransactionRequest request, long[] ordered, CancellationToken token)
+        {
 
             for (int attempt = 0; ; attempt++)
             {
