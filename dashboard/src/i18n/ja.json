@@ -735,6 +735,15 @@
     "evictedKeys": "退避したキー",
     "expiredKeys": "期限切れのキー"
   },
+  "keys": {
+    "binary": "バイナリ",
+    "binaryHint": "このキーは有効な UTF-8 テキストではありません。redis-cli の引用形式で表示され、base64 (keyBase64) で指定されます。",
+    "empty": "空のキー",
+    "emptyHint": "空のキー \"\" は有効なキーで、RESP とコマンドインターフェースから利用できます。",
+    "emptyActionHint": "空のキーは RESP とコマンドインターフェースからのみ利用できます。\"Key\": \"\" を送信するコマンドコンソールを使用してください。",
+    "openConsole": "コンソールで開く",
+    "consoleHint": "キーと引数は redis-cli と同じように引用します。\"\\xff\\x00\" は生のバイトを送信し、\"\" は空のキーです。"
+  },
   "console": {
     "title": "コマンドコンソール",
     "containerMeta": "コマンドはコンテナー {{container}} に対して実行されます",

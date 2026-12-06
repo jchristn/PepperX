@@ -735,6 +735,15 @@
     "evictedKeys": "已淘汰的键",
     "expiredKeys": "已过期的键"
   },
+  "keys": {
+    "binary": "二进制",
+    "binaryHint": "此键不是有效的 UTF-8 文本。它以 redis-cli 的引号形式显示，并通过其 base64 (keyBase64) 寻址。",
+    "empty": "空键",
+    "emptyHint": "空键 \"\" 是有效的键，可通过 RESP 和命令接口访问。",
+    "emptyActionHint": "空键只能通过 RESP 和命令接口访问。请使用发送 \"Key\": \"\" 的命令控制台。",
+    "openConsole": "在控制台中打开",
+    "consoleHint": "像 redis-cli 一样为键和参数加引号：\"\\xff\\x00\" 发送原始字节，\"\" 是空键。"
+  },
   "console": {
     "title": "命令控制台",
     "containerMeta": "命令将在容器 {{container}} 上运行",

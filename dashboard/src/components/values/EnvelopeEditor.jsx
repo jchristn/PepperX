@@ -13,6 +13,7 @@ import { useApp } from '@context/AppContext.jsx';
 import { VALUE_TYPES, envelopeForWrite, envelopeTemplate, serverIssuePath, validateEnvelope } from '@utils/valueTypes.js';
 import Modal from '../Modal.jsx';
 import { Field } from '../FilterBar.jsx';
+import { formatKeyRef } from '@utils/keys.js';
 import { useValueTypeLabel } from '../DataTypePanels.jsx';
 
 /** Types the editor offers as templates; strings are uploaded as payloads instead. */
@@ -33,7 +34,8 @@ export default function EnvelopeEditor({ open, container, objectKey = null, enve
 
   useEffect(() => {
     if (!open) return;
-    setKey(objectKey ?? '');
+    // A binary key (D39) is shown in its quoted form; replacing writes to the key reference itself.
+    setKey(objectKey === null || objectKey === undefined ? '' : formatKeyRef(objectKey).text);
     const start = envelope ? envelopeForWrite(envelope) : envelopeTemplate('Hash');
     setType(start?.Type ?? 'Hash');
     setText(JSON.stringify(start, null, 2));
@@ -54,11 +56,13 @@ export default function EnvelopeEditor({ open, container, objectKey = null, enve
     setServerError(null);
     if (found.length > 0 || !key.trim()) return;
 
+    const target = replacing ? objectKey : key.trim();
+    const shown = replacing ? key : key.trim();
     setBusy(true);
     try {
-      const result = await client.writeEnvelope(container, key.trim(), text);
-      notify(result?.Deleted ? t('editor.deleted', { key: key.trim() }) : t('editor.saved', { key: key.trim() }), 'success');
-      onSaved?.(key.trim(), result);
+      const result = await client.writeEnvelope(container, target, text);
+      notify(result?.Deleted ? t('editor.deleted', { key: shown }) : t('editor.saved', { key: shown }), 'success');
+      onSaved?.(target, result);
     } catch (caught) {
       setServerError({ message: caught.message, path: serverIssuePath(caught.message) });
     } finally {
@@ -70,7 +74,7 @@ export default function EnvelopeEditor({ open, container, objectKey = null, enve
     <Modal
       open={open}
       onClose={onClose}
-      title={replacing ? t('editor.replaceTitle', { key: objectKey }) : t('editor.createTitle', { container })}
+      title={replacing ? t('editor.replaceTitle', { key }) : t('editor.createTitle', { container })}
       subtitle={t('editor.subtitle')}
       size="large"
       footer={

@@ -4,6 +4,11 @@
  * `HGETALL key`; unbound, the first argument after the command is sent as the key unless the command
  * is keyless (FT.*, TS.MGET, KEYS, ...).
  *
+ * Keys are bytes (D39, D40). The line is split as redis-cli splits it, so `GET "\xff\x00"` addresses a
+ * binary key (sent as `KeyBase64`) and `GET ""` addresses the empty key (sent as `"Key": ""`), while a
+ * keyless command sends no key at all. Arguments that are not valid UTF-8 are sent in base64 with
+ * `ArgumentEncoding: "Base64"`, and a base64 reply is decoded for display.
+ *
  * The last commands are kept per browser (Up and Down recall them), because the console is where an
  * operator repeats a probe while watching a value change.
  */
@@ -12,7 +17,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
-import { tokenizeCommandLine } from '@utils/valueTypes.js';
+import { utf8OrNull } from '@utils/valueTypes.js';
+import { encodeArguments, formatKeyRef, tokenizeCommandBytes } from '@utils/keys.js';
 import ReplyView from './ReplyView.jsx';
 import { PlayIcon, TrashIcon } from '../Icons.jsx';
 
@@ -22,21 +28,31 @@ const HISTORY_LIMIT = 20;
 /** Commands that take no key, so an unbound console sends all of their words as arguments. */
 const KEYLESS = /^(FT\.|TS\.MGET$|TS\.MRANGE$|TS\.MREVRANGE$|TS\.QUERYINDEX$|KEYS$|SCAN$|DBSIZE$|RANDOMKEY$|FLUSHDB$)/i;
 
+/** A request with its arguments in wire form; `argumentEncoding` appears only when it is base64. */
+function withArguments(command, key, byteArgs) {
+  const { args, argumentEncoding } = encodeArguments(byteArgs);
+  return argumentEncoding ? { command, key, args, argumentEncoding } : { command, key, args };
+}
+
 /**
- * Turn a typed line into the command request: `{ command, key, args }`, or `{ error }` for an empty or
- * unterminated line. `boundKey` is the object the console is attached to, or null.
+ * Turn a typed line into the command request: `{ command, key, args, argumentEncoding? }`, or `{ error }`
+ * for an empty or unterminated line. `boundKey` is the object the console is attached to (any key
+ * reference), or null. An unbound key that is valid UTF-8 is a string (`""` is the empty key); one that is
+ * not is a `Uint8Array`, which the API client sends as `KeyBase64`. A null key means a keyless command.
  */
 export function toCommandRequest(line, boundKey = null) {
-  const tokens = tokenizeCommandLine(line);
+  const tokens = tokenizeCommandBytes(line);
   if (tokens === null) return { error: 'console.unterminated' };
   if (tokens.length === 0) return { error: 'console.empty' };
 
-  const [command, ...rest] = tokens;
-  if (KEYLESS.test(command)) return { command, key: null, args: rest };
-  if (boundKey !== null && boundKey !== undefined) return { command, key: boundKey, args: rest };
-  if (rest.length === 0) return { command, key: null, args: rest };
-  const [key, ...args] = rest;
-  return { command, key, args };
+  const [commandBytes, ...rest] = tokens;
+  const command = utf8OrNull(commandBytes) ?? '';
+  if (KEYLESS.test(command)) return withArguments(command, null, rest);
+  if (boundKey !== null && boundKey !== undefined) return withArguments(command, boundKey, rest);
+  if (rest.length === 0) return withArguments(command, null, rest);
+  const [keyBytes, ...args] = rest;
+  const text = utf8OrNull(keyBytes);
+  return withArguments(command, text !== null ? text : keyBytes, args);
 }
 
 function readHistory() {
@@ -90,7 +106,9 @@ export default function CommandConsole({ container, objectKey = null, onExecuted
     const id = sequence.current;
     const started = performance.now();
     try {
-      const result = await client.command(container, request.key, request.command, request.args);
+      const result = await client.command(container, request.key, request.command, request.args, {
+        argumentEncoding: request.argumentEncoding,
+      });
       setResults((previous) =>
         [{ id, line, reply: result?.Reply ?? null, encoding: result?.ReplyEncoding ?? null, ms: performance.now() - started }, ...previous].slice(0, HISTORY_LIMIT),
       );
@@ -122,14 +140,17 @@ export default function CommandConsole({ container, objectKey = null, onExecuted
     }
   };
 
+  const boundText = objectKey !== null ? formatKeyRef(objectKey).text : null;
+
   return (
     <div className="console">
       <p className="field-hint">
-        {objectKey !== null ? t('console.boundHint', { key: objectKey }) : t('console.unboundHint')}
+        {objectKey !== null ? t('console.boundHint', { key: boundText }) : t('console.unboundHint')}
       </p>
+      <p className="field-hint">{t('keys.consoleHint')}</p>
       <div className="console-input">
         <span className="console-prompt mono" aria-hidden="true">
-          {objectKey !== null ? `${objectKey} >` : `${container} >`}
+          {objectKey !== null ? `${boundText} >` : `${container} >`}
         </span>
         <input
           type="text"
@@ -181,7 +202,7 @@ export default function CommandConsole({ container, objectKey = null, onExecuted
               ) : (
                 <>
                   {entry.encoding === 'Base64' ? <p className="field-hint">{t('console.base64Reply')}</p> : null}
-                  <ReplyView reply={entry.reply} />
+                  <ReplyView reply={entry.reply} encoding={entry.encoding} />
                 </>
               )}
             </li>

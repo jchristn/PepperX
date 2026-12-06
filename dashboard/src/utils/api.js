@@ -6,6 +6,42 @@
  * are no credentials to attach.
  */
 
+import { keyBody, keyQuery, resolveKey } from './keys.js';
+
+export { keyQuery };
+
+/**
+ * The query string of a `/command` call: a non-empty text key stays in `?key=` as before M24; the empty
+ * key and binary keys travel in the body (see {@link commandBody}), because a query parameter cannot tell
+ * `""` from "no key".
+ */
+export function commandQuery(key) {
+  const resolved = resolveKey(key);
+  return resolved && resolved.text !== undefined && resolved.text !== '' ? `?${keyQuery(resolved.text)}` : '';
+}
+
+/**
+ * The body of a `/command` call: `{ Command, Arguments, ArgumentEncoding? }` plus `"Key": ""` for the empty
+ * key or `KeyBase64` for a binary key (M24.6). A keyless command (null key) carries neither.
+ */
+export function commandBody(key, command, args = [], { argumentEncoding } = {}) {
+  const body = { Command: command, Arguments: args };
+  if (argumentEncoding) body.ArgumentEncoding = argumentEncoding;
+  const resolved = resolveKey(key);
+  if (resolved && !(resolved.text !== undefined && resolved.text !== '')) Object.assign(body, keyBody(key));
+  return body;
+}
+
+/**
+ * A transaction command or watch entry with its key fields in wire form: an entry that gives `key` (any
+ * key reference) gets `Key` or `KeyBase64` in its place; an entry already in wire form is unchanged.
+ */
+export function normalizeKeyFields(entry) {
+  if (!entry || !Object.prototype.hasOwnProperty.call(entry, 'key')) return entry;
+  const { key, ...rest } = entry;
+  return { ...rest, ...keyBody(key) };
+}
+
 /** A normalized API error carrying the server's typed classification. */
 export class ApiError extends Error {
   constructor(status, errorType, message, body = null) {
@@ -350,7 +386,7 @@ export default class ApiClient {
   // --------------------------------------------------------------- objects
 
   objectUrl(container, key) {
-    return `${this.baseUrl}/v1.0/containers/${encodeURIComponent(container)}/object?key=${encodeURIComponent(key)}`;
+    return `${this.baseUrl}/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}`;
   }
 
   writeObject(
@@ -374,7 +410,7 @@ export default class ApiClient {
     }
 
     const path =
-      `/v1.0/containers/${encodeURIComponent(container)}/object?key=${encodeURIComponent(key)}` +
+      `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}` +
       (noOverwrite ? '&nooverwrite=true' : '');
 
     return this._request('PUT', path, { body: data, headers });
@@ -383,14 +419,14 @@ export default class ApiClient {
   readObjectMetadata(container, key) {
     return this._request(
       'GET',
-      `/v1.0/containers/${encodeURIComponent(container)}/object/metadata?key=${encodeURIComponent(key)}`,
+      `/v1.0/containers/${encodeURIComponent(container)}/object/metadata?${keyQuery(key)}`,
     );
   }
 
   updateObjectMetadata(container, key, update) {
     return this._request(
       'PUT',
-      `/v1.0/containers/${encodeURIComponent(container)}/object/metadata?key=${encodeURIComponent(key)}`,
+      `/v1.0/containers/${encodeURIComponent(container)}/object/metadata?${keyQuery(key)}`,
       { body: update },
     );
   }
@@ -404,7 +440,7 @@ export default class ApiClient {
   updateObjectExpiry(container, key, request = {}) {
     return this._request(
       'PUT',
-      `/v1.0/containers/${encodeURIComponent(container)}/object/expiry?key=${encodeURIComponent(key)}`,
+      `/v1.0/containers/${encodeURIComponent(container)}/object/expiry?${keyQuery(key)}`,
       { body: request },
     );
   }
@@ -412,7 +448,7 @@ export default class ApiClient {
   deleteObject(container, key) {
     return this._request(
       'DELETE',
-      `/v1.0/containers/${encodeURIComponent(container)}/object?key=${encodeURIComponent(key)}`,
+      `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}`,
     );
   }
 
@@ -439,7 +475,8 @@ export default class ApiClient {
    * the first `previewBytes` are read when the caller already knows it is a string.
    */
   async readValue(container, key, { offset, count, valueType, previewBytes = STRING_PREVIEW_BYTES, signal } = {}) {
-    const path = `/v1.0/containers/${encodeURIComponent(container)}/object${buildQuery({ key, offset, count })}`;
+    const paging = buildQuery({ offset, count });
+    const path = `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}${paging ? `&${paging.slice(1)}` : ''}`;
     const headers = {};
     if (valueType === 'String' && previewBytes > 0) headers.Range = `bytes=0-${previewBytes - 1}`;
 
@@ -491,7 +528,7 @@ export default class ApiClient {
     const text = typeof envelope === 'string' ? envelope : JSON.stringify(envelope);
     return this._request(
       'PUT',
-      `/v1.0/containers/${encodeURIComponent(container)}/object?key=${encodeURIComponent(key)}`,
+      `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}`,
       {
         body: new TextEncoder().encode(text),
         headers: { 'Content-Type': ENVELOPE_CONTENT_TYPE, ...expiryHeaders({ ttlSeconds, expiresUtc, noExpiry }) },
@@ -502,27 +539,26 @@ export default class ApiClient {
   // -------------------------------------------------------------- commands
 
   /**
-   * Run one data-type command (D13). `key` may be null for a keyless command such as `FT.SEARCH`.
+   * Run one data-type command (D13). `key` may be null for a keyless command such as `FT.SEARCH`; `""`
+   * is the empty key (D40) and a binary key travels as `KeyBase64` (M24.6), both in the body.
    * Resolves to `{ Reply, ReplyEncoding? }`; a Redis error rejects with errorType `CommandError` and the
    * Redis text as the message.
    */
   command(container, key, command, args = [], { argumentEncoding } = {}) {
-    const body = { Command: command, Arguments: args };
-    if (argumentEncoding) body.ArgumentEncoding = argumentEncoding;
-    return this._request(
-      'POST',
-      `/v1.0/containers/${encodeURIComponent(container)}/command${buildQuery({ key: key ?? undefined })}`,
-      { body },
-    );
+    return this._request('POST', `/v1.0/containers/${encodeURIComponent(container)}/command${commandQuery(key)}`, {
+      body: commandBody(key, command, args, { argumentEncoding }),
+    });
   }
 
   /**
-   * Run commands as one MULTI/EXEC. `commands` are `{ Key, Command, Arguments }`; `watch` is an optional
-   * list of `{ Key, Version }`. Resolves to `{ Executed, Replies }`.
+   * Run commands as one MULTI/EXEC. `commands` are `{ Key, Command, Arguments }` (or `{ KeyBase64, ... }`
+   * for a binary key; `"Key": ""` is the empty key); `watch` is an optional list of `{ Key, Version }` or
+   * `{ KeyBase64, Version }`. Entries may instead give `key` as any key reference, which is turned into
+   * `Key` or `KeyBase64` (M24.6). Resolves to `{ Executed, Replies }`.
    */
   transaction(container, commands, watch = null) {
-    const body = { Commands: commands };
-    if (watch?.length) body.Watch = watch;
+    const body = { Commands: commands.map(normalizeKeyFields) };
+    if (watch?.length) body.Watch = watch.map(normalizeKeyFields);
     return this._request('POST', `/v1.0/containers/${encodeURIComponent(container)}/transaction`, { body });
   }
 
