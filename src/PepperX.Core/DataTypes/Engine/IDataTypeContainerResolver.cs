@@ -1,5 +1,7 @@
 namespace PepperX.Core.DataTypes.Engine
 {
+    using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
 
@@ -17,5 +19,16 @@ namespace PepperX.Core.DataTypes.Engine
         /// <param name="token">Cancellation token.</param>
         /// <returns>The container, or null when the index is out of range or unmapped.</returns>
         Task<DataTypeContainer?> ResolveDatabaseAsync(int databaseIndex, CancellationToken token = default);
+
+        /// <summary>
+        /// Every existing container that maps to a RESP database (for <c>FLUSHALL</c>, D36). The default lists none,
+        /// so a resolver that predates <c>FLUSHALL</c> makes it flush only the context's container.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Containers, each with its database index.</returns>
+        Task<IReadOnlyList<DataTypeContainer>> ListDatabasesAsync(CancellationToken token = default)
+        {
+            return Task.FromResult<IReadOnlyList<DataTypeContainer>>(Array.Empty<DataTypeContainer>());
+        }
     }
 }

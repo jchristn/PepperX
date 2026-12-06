@@ -22,6 +22,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- COMMAND INFO and COMMAND DOCS of the pinned Redis, captured by tests/resp/capture_command_table.py. -->
+    <EmbeddedResource Include="Api\Resp\Metadata\command-info.resp3" LogicalName="PepperX.Server.Resp.command-info.resp3" />
+    <EmbeddedResource Include="Api\Resp\Metadata\command-docs.resp3" LogicalName="PepperX.Server.Resp.command-docs.resp3" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Include="..\..\pepperx.json" Link="pepperx.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
