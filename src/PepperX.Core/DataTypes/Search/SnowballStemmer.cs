@@ -102,6 +102,22 @@ namespace PepperX.Core.DataTypes.Search
             return stem;
         }
 
+        /// <summary>
+        /// The raw Snowball stem of a word, even when it equals the word, or null when the language has no stemmer.
+        /// The query expander uses this form (<c>StemmerExpander</c> adds <c>+stem</c> always and the bare stem when it
+        /// differs from the word).
+        /// </summary>
+        /// <param name="language">Language.</param>
+        /// <param name="word">Word.</param>
+        /// <returns>Stem or null.</returns>
+        public static string? StemRaw(SearchLanguageEnum language, string word)
+        {
+            if (word == null) throw new ArgumentNullException(nameof(word));
+            SnowballProgram? program = Get(language);
+            if (program == null) return null;
+            return program.Stem(word);
+        }
+
         #endregion
 
         #region Private-Methods
