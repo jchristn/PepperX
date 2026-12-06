@@ -105,6 +105,8 @@ namespace Test.Shared
                     TestTarget.Retarget(WebsocketProtocolSuite.Build(), TestTargetEnum.Memory),
                     McpProtocolSuite.Build(),
                     TestTarget.Retarget(McpProtocolSuite.Build(), TestTargetEnum.Memory),
+                    CommandInterfaceSuite.Build(),
+                    TestTarget.Retarget(CommandInterfaceSuite.Build(), TestTargetEnum.Memory),
                     ExpiryProtocolSuite.Build(),
                     TestTarget.Retarget(ExpiryProtocolSuite.Build(), TestTargetEnum.Memory),
                     RespRedisParitySuite.Build(),

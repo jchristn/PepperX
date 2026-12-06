@@ -66,7 +66,7 @@ namespace PepperX.Core.Database.Postgresql
                     return result;
                 }
 
-                Extent e = await s.CreateAsync(context.Container, request.Key, envelope.ValueType, request.ExpiresUtc, true, request.Labels, request.Tags, token).ConfigureAwait(false);
+                Extent e = await s.CreateAsync(context.Container, request.Key, envelope.ValueType, request.ExpiresUtc, !request.NoDefaultTtl, request.Labels, request.Tags, token).ConfigureAwait(false);
                 MemberCountResult inserted = await InsertEnvelopeAsync(s, e, envelope, token).ConfigureAwait(false);
                 if (inserted.Count == 0 && envelope.ValueType != ValueTypeEnum.Stream)
                 {

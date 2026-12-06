@@ -74,6 +74,33 @@ namespace PepperX.Server.Api.Mcp
         /// <summary>Container default time-to-live in seconds, or null to clear it.</summary>
         public long? DefaultTtlSeconds { get; set; } = null;
 
+        /// <summary>Structured value type for an object write (Hash, List, Set, SortedSet, Stream, ...).</summary>
+        public string? ValueType { get; set; } = null;
+
+        /// <summary>Structured value for an object write: the whole envelope, or with ValueType its inner Value.</summary>
+        public object? Value { get; set; } = null;
+
+        /// <summary>Members to skip when reading a structured value.</summary>
+        public long? Offset { get; set; } = null;
+
+        /// <summary>Members to return when reading a structured value.</summary>
+        public long? Count { get; set; } = null;
+
+        /// <summary>Command name for pepperx_command.</summary>
+        public string? Command { get; set; } = null;
+
+        /// <summary>Command arguments (strings or numbers) for pepperx_command.</summary>
+        public List<object?>? Arguments { get; set; } = null;
+
+        /// <summary>Utf8 or Base64, for string arguments of pepperx_command.</summary>
+        public string? ArgumentEncoding { get; set; } = null;
+
+        /// <summary>Watched keys for pepperx_transaction.</summary>
+        public List<PepperX.Core.Requests.TransactionWatch>? Watch { get; set; } = null;
+
+        /// <summary>Commands for pepperx_transaction.</summary>
+        public List<PepperX.Core.Requests.CommandRequest>? Commands { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

@@ -58,6 +58,20 @@ namespace PepperX.Core.Requests
         /// </summary>
         public bool NoExpiry { get; set; } = false;
 
+        /// <summary>
+        /// For a structured value (D12): its type (<c>Hash</c>, <c>List</c>, <c>Set</c>, <c>SortedSet</c>,
+        /// <c>Stream</c>, ...). Optional when <see cref="Value"/> is a whole envelope. Null for a string write.
+        /// </summary>
+        public string? ValueType { get; set; } = null;
+
+        /// <summary>
+        /// For a structured value (D12): either the whole JSON envelope exactly as a read returns it
+        /// (<c>{ "Type": "Hash", "Value": { ... } }</c>), or, with <see cref="ValueType"/> set, only the envelope's
+        /// <c>Value</c> (<c>{ "name": "Ada" }</c>). When set, <see cref="DataBase64"/> and <see cref="ContentType"/>
+        /// are ignored. Null for a string write.
+        /// </summary>
+        public object? Value { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories
