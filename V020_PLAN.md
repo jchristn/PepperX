@@ -4497,9 +4497,12 @@ deviation from this plan (new decisions go into §2 as well).
   resources, logging, and completions it does not serve. Full regression on net10.0: 5559 cases, 5528
   passed, 0 failed, 31 skipped (all skips predate this work).
 - **2026-12-06: M20-08 and M20-09 merged.** Merge: one `V020_PLAN.md` conflict (both sides appended
-  Progress Log entries; both kept). Merged regression on net10.0: 5559 cases, 5527 passed, 1 failed,
+  Progress Log entries; both kept). Merged regression on net10.0: 5587 cases, 5555 passed, 1 failed,
   31 skipped; all 108 T-EXT cases ran (none skipped). The failure is T-TXN-54 (`SCAN 0 MATCH ... COUNT 10`
   inside `EXEC`): the reference Redis answered cursor 15 because its database 15 held 51,802 leaked
   `talg:*` keys. `DataTypeAlgorithmSuite` leaked them: its `PFMERGE` case deleted `Key("src" + k)`, which
   generates a new random name, so the real source keys stayed, and its `BITOP` case never deleted its
-  source keys. Fixed after this merge; the leaked keys were removed by pattern (no flush).
+  source keys. Fixed after this merge (each case records the names it created and deletes them); the
+  leaked keys were removed by the `talg:*` pattern (no flush). After the fix: DataTypeAlgorithms 80 of 80
+  with database 15 unchanged afterwards, and RespTransaction 53 passed, 0 failed, 2 skipped (T-TXN-54
+  and T-TXN-24 pass).
