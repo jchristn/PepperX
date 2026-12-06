@@ -308,9 +308,15 @@ namespace PepperX.Server.Api.Resp
         /// <param name="state">Connection.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Container.</returns>
-        internal async Task<DataTypeContainer> CurrentContainerAsync(RespConnectionState state, CancellationToken token)
+        internal ValueTask<DataTypeContainer> CurrentContainerAsync(RespConnectionState state, CancellationToken token)
         {
-            if (state.ResolvedForIndex == state.DatabaseIndex && state.ResolvedContainer != null) return state.ResolvedContainer;
+            // The cached container is returned without an async state machine or a Task (M21: hot path).
+            if (state.ResolvedForIndex == state.DatabaseIndex && state.ResolvedContainer != null) return new ValueTask<DataTypeContainer>(state.ResolvedContainer);
+            return ResolveCurrentContainerAsync(state, token);
+        }
+
+        private async ValueTask<DataTypeContainer> ResolveCurrentContainerAsync(RespConnectionState state, CancellationToken token)
+        {
             DataTypeContainer? container = await ResolveDatabaseAsync(state.DatabaseIndex, true, token).ConfigureAwait(false);
             if (container == null) throw new CommandException("ERR the container for database " + state.DatabaseIndex + " could not be created");
             state.ResolvedContainer = container;
@@ -324,7 +330,7 @@ namespace PepperX.Server.Api.Resp
         /// <param name="state">Connection.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Context.</returns>
-        internal async Task<DataTypeContext> ContextAsync(RespConnectionState state, CancellationToken token)
+        internal async ValueTask<DataTypeContext> ContextAsync(RespConnectionState state, CancellationToken token)
         {
             DataTypeContainer container = await CurrentContainerAsync(state, token).ConfigureAwait(false);
             DataTypeContext context = new DataTypeContext(container);
@@ -344,7 +350,7 @@ namespace PepperX.Server.Api.Resp
         /// <param name="state">Connection.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Reply.</returns>
-        internal async Task<CommandReply> ExecuteAsync(IReadOnlyList<byte[]> args, RespConnectionState state, CancellationToken token)
+        internal async ValueTask<CommandReply> ExecuteAsync(IReadOnlyList<byte[]> args, RespConnectionState state, CancellationToken token)
         {
             RespCommandSpec? target;
             CommandReply? rejected = Resolve(args, out target);
@@ -414,7 +420,7 @@ namespace PepperX.Server.Api.Resp
         /// <param name="databaseIndex">Database index.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Context.</returns>
-        internal async Task<DataTypeContext> ContextAsync(RespConnectionState state, int databaseIndex, CancellationToken token)
+        internal async ValueTask<DataTypeContext> ContextAsync(RespConnectionState state, int databaseIndex, CancellationToken token)
         {
             if (databaseIndex == state.DatabaseIndex) return await ContextAsync(state, token).ConfigureAwait(false);
             DataTypeContainer? container = await ResolveDatabaseAsync(databaseIndex, true, token).ConfigureAwait(false);
@@ -434,13 +440,14 @@ namespace PepperX.Server.Api.Resp
         private CommandReply? Resolve(IReadOnlyList<byte[]> args, out RespCommandSpec? target)
         {
             target = null;
-            string name = Encoding.UTF8.GetString(args[0]);
+            // Upper-cased through the bounded name cache: no string per command (the table ignores case).
+            string name = RespCommandNames.Upper(args[0]);
             RespCommandSpec? spec = name.IndexOf('|') >= 0 ? null : _Table.Find(name);
             if (spec == null)
             {
                 List<string> rest = new List<string>();
                 for (int i = 1; i < args.Count; i++) rest.Add(Encoding.UTF8.GetString(args[i]));
-                return Reject(null, RedisErrors.UnknownCommand(name, rest));
+                return Reject(null, RedisErrors.UnknownCommand(Encoding.UTF8.GetString(args[0]), rest));
             }
 
             if (!spec.AcceptsArgumentCount(args.Count)) return Reject(spec.Name, ArityError(spec.Name));
@@ -471,7 +478,7 @@ namespace PepperX.Server.Api.Resp
             return bar < 0 ? name : name.Substring(0, bar);
         }
 
-        private async Task<CommandReply> RunAsync(RespCommandSpec target, IReadOnlyList<byte[]> args, RespConnectionState state, bool inExec, CancellationToken token)
+        private async ValueTask<CommandReply> RunAsync(RespCommandSpec target, IReadOnlyList<byte[]> args, RespConnectionState state, bool inExec, CancellationToken token)
         {
             state.LastCommand = target.Name;
             state.LastCommandUtc = DateTime.UtcNow;
@@ -568,7 +575,7 @@ namespace PepperX.Server.Api.Resp
             return reply;
         }
 
-        private async Task<CommandReply> RunDataTypeAsync(IReadOnlyList<byte[]> args, RespConnectionState state, bool inExec, CancellationToken token)
+        private async ValueTask<CommandReply> RunDataTypeAsync(IReadOnlyList<byte[]> args, RespConnectionState state, bool inExec, CancellationToken token)
         {
             DataTypeCommand command = DataTypeCommandParser.Parse(ToMemory(args));
             DataTypeContext context = await ContextAsync(state, token).ConfigureAwait(false);
@@ -970,11 +977,10 @@ namespace PepperX.Server.Api.Resp
             return RedisErrors.WrongArgumentCount(name);
         }
 
-        private static List<ReadOnlyMemory<byte>> ToMemory(IReadOnlyList<byte[]> args)
+        private static IReadOnlyList<ReadOnlyMemory<byte>> ToMemory(IReadOnlyList<byte[]> args)
         {
-            List<ReadOnlyMemory<byte>> list = new List<ReadOnlyMemory<byte>>(args.Count);
-            for (int i = 0; i < args.Count; i++) list.Add(args[i]);
-            return list;
+            // One small view instead of a list and its backing array per command (M21: hot path).
+            return new ByteArrayMemoryList(args);
         }
 
         private Channel<List<byte[]>> StartQueue(Guid clientGuid)
@@ -1038,7 +1044,7 @@ namespace PepperX.Server.Api.Resp
                     bool ok = true;
                     try
                     {
-                        Task<CommandReply> execution = ExecuteAsync(args, state, token);
+                        ValueTask<CommandReply> execution = ExecuteAsync(args, state, token);
                         if (!execution.IsCompleted && output.WrittenCount > 0) Flush(state, output);
                         reply = await execution.ConfigureAwait(false);
                         ok = !reply.IsError;

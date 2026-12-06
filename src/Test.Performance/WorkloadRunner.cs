@@ -110,6 +110,8 @@ namespace Test.Performance
                     int g1 = GC.CollectionCount(1);
                     int g2 = GC.CollectionCount(2);
                     long allocated = GC.GetTotalAllocatedBytes(false);
+                    AllocationSampler? sampler = AllocationSampler.Requested ? new AllocationSampler() : null;
+                    sampler?.Start();
                     ctx.Measuring = true;
                     Stopwatch window = Stopwatch.StartNew();
 
@@ -118,6 +120,13 @@ namespace Test.Performance
                     ctx.Measuring = false;
                     window.Stop();
                     long allocatedAfter = GC.GetTotalAllocatedBytes(false);
+                    if (sampler != null)
+                    {
+                        long sampledOps = 0;
+                        for (int i = 0; i < connections; i++) sampledOps += Interlocked.Read(ref operations[i]);
+                        sampler.StopAndReport(workload.Name + " on " + target.Name, sampledOps);
+                        sampler.Dispose();
+                    }
                     int g0After = GC.CollectionCount(0);
                     int g1After = GC.CollectionCount(1);
                     int g2After = GC.CollectionCount(2);
