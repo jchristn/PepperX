@@ -53,6 +53,11 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// Streams and consumer groups.
         /// </summary>
-        Stream
+        Stream,
+
+        /// <summary>
+        /// Time series (RedisTimeSeries <c>TS.*</c> commands).
+        /// </summary>
+        TimeSeries
     }
 }

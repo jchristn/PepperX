@@ -5,6 +5,7 @@ namespace PepperX.Core.DataTypes
     using System.IO;
     using System.Text;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.DataTypes.TimeSeries;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
 
@@ -84,6 +85,9 @@ namespace PepperX.Core.DataTypes
                     case JsonEnvelope j:
                         w.Write7BitEncodedInt64(1);
                         WriteBytes(w, j.Document);
+                        break;
+                    case TimeSeriesEnvelope ts:
+                        TimeSeriesEnvelopeCodec.EncodeSnapshot(w, ts);
                         break;
                     default:
                         throw new NotSupportedException("No snapshot encoding for " + envelope.ValueType + ".");
@@ -172,6 +176,9 @@ namespace PepperX.Core.DataTypes
                         case ValueTypeEnum.Json:
                             if (count != 1) throw new ExtentCorruptException("A JSON snapshot holds one document.");
                             result = new JsonEnvelope { Document = ReadBytes(r) };
+                            break;
+                        case ValueTypeEnum.TimeSeries:
+                            result = TimeSeriesEnvelopeCodec.DecodeSnapshot(r, count);
                             break;
                         default:
                             throw new ExtentCorruptException("Unsupported value type " + (int)type + " in value snapshot.");
