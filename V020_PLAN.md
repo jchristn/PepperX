@@ -1407,21 +1407,50 @@ net10.0, xUnit, NUnit), three consecutive runs for the concurrency and soak suit
 
 ## Phase M21: Performance
 
-- [ ] **M21-01** `Test.Performance`: `--mode memory` (in-process), `--mode durable` (existing docker
+- [x] **M21-01** `Test.Performance`: `--mode memory` (in-process), `--mode durable` (existing docker
   stack), and `--compare-redis`.
-- [ ] **M21-02** Workloads: `get-set-small`, `set-large`, `incr-hot-key`, `pipeline-16`,
+- [x] **M21-02** Workloads: `get-set-small`, `set-large`, `incr-hot-key`, `pipeline-16`,
   `hash-session`, `hash-field-ttl`, `list-queue`, `zset-leaderboard`, `geo-search`,
   `stream-consumer-group`, `pfadd-pfcount`, `json-get-set`, `json-numincrby`, `bf-add-exists`,
   `topk-add`, `ts-add-range`, `ts-mrange`, `vsim-knn`, `ft-search-text`, `ft-search-hybrid`,
   `ft-aggregate`, `pubsub-fanout`, `multi-exec`, `cache-eviction`
   (Memory), `rest-command`, `rest-envelope-read`, and `mixed-protocol`.
-- [ ] **M21-03** Output with a PepperX versus Redis column and ratio, p50 to p99.9 latency, ops/s,
+- [x] **M21-03** Output with a PepperX versus Redis column and ratio, p50 to p99.9 latency, ops/s,
   allocated bytes per op, and GC counts; JSON results archived.
-- [ ] **M21-04** Profile and fix to the [Appendix B](#appendix-b-performance-targets) targets, or
+- [x] **M21-04** Profile and fix to the [Appendix B](#appendix-b-performance-targets) targets, or
   record the gap and cause for the owner.
 - [ ] **M21-05** One-hour Memory soak at 90% of the limit under `allkeys-lru`, and one-hour Durable
   soak on a two-node stack with mixed data types: no errors, no accounting drift, stable RSS, no
   growing snapshot lag.
+
+M21-04 gaps for the owner (measured under concurrent load, best of 3, 50 connections; to be rerun
+on a quiet machine; results in `src/Test.Performance/results/m21-*.json`):
+
+- Allocation: about 2.8 KB per op on `get-set-small` against the 256 B target; about 2 KB of it is
+  allocated inside RedisRespServer 0.2.2 (Latin-1 string per argument, buffer re-stringified per
+  read, `Substring` per message). The same library causes the `set-large` gap (0.13 of Redis, MBs
+  per op from quadratic buffering) and the `pipeline-16` p99 (6.99 ms). The fix is replacing the
+  RESP reader, held for the owner's decision on the inline-command branch.
+- `get-set-small` p50 0.33 ms: a closed loop at 50 connections gives p50 of about connections over
+  throughput (Little's law); throughput is 2.7 times the Docker Redis.
+- `geo-search` 0.38 of Redis: searches on one key serialize on its key lock, and distances use the
+  exact glibc-rounded trigonometry the parity tests need.
+- `ft-search-hybrid` p99 200 ms (Redis 184) and `ft-aggregate` p99 170 ms (Redis 67.5): ratios are
+  met; p99 is bounded by full result materialization.
+- REST: `rest-command` p99 12.9 ms and `rest-envelope-read` p99 19.9 ms, from the Kestrel and JSON
+  pipeline under host load.
+- Durable was measured on one in-process node against a private PostgreSQL, not the two-node
+  compose stack. At 4 connections hash, JSON and TopK meet their p50 and p99 targets; strings are
+  bound by extent file create plus fsync (about 700 files/s on this host); Bloom, HyperLogLog, and
+  sorted sets load the whole value per command (Bloom 3.5 MB per op) and miss.
+
+M21-05: 15-minute soaks only; the one-hour soaks remain for the owner's release machine. Memory
+(512 MiB, `allkeys-lru`, filled to 90%): no errors, 5.25 million evictions, zero accounting drift
+after FLUSHALL, p99 1.25 to 1.59 ms, RSS up 28%; committed GC memory tracks RSS and the heap falls
+to 30 MiB after a full GC, so the growth is Server GC retention, not a leak. Durable (two in-process
+nodes, mixed types): no errors, counters exact (99,351 of 99,351), RSS flat, but snapshot lag grew
+to 868 s with the sequential writer; with parallel snapshot writes lag rises and recovers (max 227 s
+in 6 minutes), to confirm in the one-hour soak.
 
 **Gate:** targets met or gaps accepted by the owner; results committed.
 
