@@ -436,6 +436,9 @@ namespace PepperX.Core.DataTypes.Vectors
 
         private static float DistanceFloatAvx2(ReadOnlySpan<float> x, ReadOnlySpan<float> y, int dim)
         {
+            // vectors_distance_float_avx2: two 8-wide FMA accumulators, Redis's horizontal sum, then the tail with a
+            // separate multiply and add (the module builds with -std=c11, so GCC does not contract it). Verified
+            // against Redis 8.12.1 for dimensions 16, 17, and 33.
             Span<float> sum1 = stackalloc float[8];
             Span<float> sum2 = stackalloc float[8];
             sum1.Clear();
@@ -454,7 +457,7 @@ namespace PepperX.Core.DataTypes.Vectors
             for (int l = 0; l < 4; l++) half[l] = (sum1[4 + l] + sum2[4 + l]) + (sum1[l] + sum2[l]);
             float dot = (half[0] + half[1]) + (half[2] + half[3]);
 
-            for (; i < dim; i++) dot = MathF.FusedMultiplyAdd(x[i], y[i], dot);
+            for (; i < dim; i++) dot = dot + x[i] * y[i];
             return 1.0f - dot;
         }
 

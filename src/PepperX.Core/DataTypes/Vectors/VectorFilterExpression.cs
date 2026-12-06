@@ -613,7 +613,9 @@ namespace PepperX.Core.DataTypes.Vectors
 
         private static bool IsSelectorChar(byte c)
         {
-            return IsAlpha(c) || IsDigit(c) || c == '_' || c == '-';
+            // Redis tests strchr("_-", c), which also finds the terminating NUL: a dot at the end of the expression
+            // is an empty selector (always false at run time), not a syntax error.
+            return IsAlpha(c) || IsDigit(c) || c == '_' || c == '-' || c == 0;
         }
 
         private static bool IsJsonNumberChar(byte c)
