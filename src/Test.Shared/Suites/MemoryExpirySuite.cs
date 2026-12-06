@@ -11,6 +11,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.Memory;
     using PepperX.Core.Models;
     using PepperX.Core.Telemetry;
+    using PepperX.Core.Enums;
     using Touchstone.Core;
 
     /// <summary>
@@ -36,7 +37,7 @@ namespace Test.Shared.Suites
                 "REST GET", "REST HEAD", "REST enumeration", "S3 GetObject", "S3 HeadObject", "S3 ListObjectsV2",
                 "WebSocket read", "MCP read"
             };
-            for (int i = 0; i < paths.Length; i++) cases.Add(Skip("T-EXP-" + (i + 1).ToString("D2"), "An expired key is invisible to " + paths[i]));
+            for (int i = 0; i < paths.Length; i++) cases.Add(InvisibleCase(i + 1, paths[i]));
 
             cases.Add(Case("T-EXP-16", "Lazy expiry removes and reports once under 32 racing readers", async ct =>
             {
@@ -169,7 +170,7 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(Skip("T-EXP-21", "Expiry publishes Expired and the expired keyspace notification"));
+            cases.Add(Skip("T-EXP-21", "Expiry publishes Expired and the expired keyspace notification", "Needs keyspace notifications (M12)"));
 
             cases.Add(Case("T-EXP-22", "Active passes record the pepperx.expiry sweep metrics", async ct =>
             {
@@ -251,15 +252,95 @@ namespace Test.Shared.Suites
                 return v;
             }));
 
-            cases.Add(Skip("T-EXP-29", "PERSIST on a structured value"));
-            cases.Add(Skip("T-EXP-30", "RENAME keeps the expiry"));
-            cases.Add(Skip("T-EXP-31", "COPY copies the expiry"));
-            cases.Add(Skip("T-EXP-32", "The container default TTL applies to the first structured write"));
-            cases.Add(Skip("T-EXP-33", "KEEPTTL keeps the expiry when replacing a structured value"));
-            cases.Add(Skip("T-EXP-34", "INFO keyspace reports expires and avg_ttl"));
-            cases.Add(Skip("T-EXP-35", "WATCH is aborted by expiry"));
-            cases.Add(Skip("T-EXP-36", "A blocked client on an expiring key"));
-            cases.Add(Skip("T-EXP-37", "Every ObjectExpirySuite and ExpiryProtocolSuite case on the Memory target"));
+            cases.Add(Case("T-EXP-29", "PERSIST on a structured value", async ct =>
+            {
+                using (MemoryStore store = TestTarget.NewStore())
+                using (EngineHarness h = new EngineHarness(store))
+                {
+                    await h.OkAsync("HSET", "h", "f", "v");
+                    Check.Equal(1L, (await h.OkAsync("EXPIRE", "h", "100")).Integer, "EXPIRE");
+                    Check.Equal(1, store.ExpiryIndex.Keys.Count, "tracked");
+                    Check.Equal(1L, (await h.OkAsync("PERSIST", "h")).Integer, "PERSIST");
+                    Check.Equal(-1L, (await h.OkAsync("TTL", "h")).Integer, "no TTL");
+                    Check.Equal(0, store.ExpiryIndex.Keys.Count, "untracked");
+                    Check.Equal(0L, (await h.OkAsync("PERSIST", "h")).Integer, "second PERSIST is 0");
+                    Check.Equal("v", EngineHarness.Text(await h.OkAsync("HGET", "h", "f")), "value kept");
+                }
+            }));
+            cases.Add(Case("T-EXP-30", "RENAME keeps the expiry", async ct =>
+            {
+                ManualMemoryClock clock = new ManualMemoryClock();
+                using (MemoryStore store = TestTarget.NewStore(clock: clock))
+                using (EngineHarness h = new EngineHarness(store))
+                {
+                    await h.OkAsync("RPUSH", "a", "x", "y");
+                    await h.OkAsync("PEXPIRE", "a", "50000");
+                    await h.OkAsync("RENAME", "a", "b");
+                    Check.Equal(50000L, (await h.OkAsync("PTTL", "b")).Integer, "expiry moved with the key");
+                    Check.Equal(-2L, (await h.OkAsync("PTTL", "a")).Integer, "source gone");
+                    clock.Advance(TimeSpan.FromSeconds(51));
+                    Check.Equal(0L, (await h.OkAsync("EXISTS", "b")).Integer, "renamed key expires on time");
+                }
+            }));
+            cases.Add(Case("T-EXP-31", "COPY copies the expiry", async ct =>
+            {
+                ManualMemoryClock clock = new ManualMemoryClock();
+                using (MemoryStore store = TestTarget.NewStore(clock: clock))
+                using (EngineHarness h = new EngineHarness(store))
+                {
+                    await h.OkAsync("ZADD", "a", "1", "m");
+                    await h.OkAsync("PEXPIRE", "a", "30000");
+                    Check.Equal(1L, (await h.OkAsync("COPY", "a", "b")).Integer, "COPY");
+                    Check.Equal(30000L, (await h.OkAsync("PTTL", "b")).Integer, "copy has the expiry");
+                    Check.Equal(30000L, (await h.OkAsync("PTTL", "a")).Integer, "source keeps it");
+                    Check.Equal(2, store.ExpiryIndex.Keys.Count, "both tracked");
+                    clock.Advance(TimeSpan.FromSeconds(31));
+                    Check.Equal(0L, (await h.OkAsync("EXISTS", "a", "b")).Integer, "both expire");
+                }
+            }));
+            cases.Add(Case("T-EXP-32", "The container default TTL applies to the first structured write", async ct =>
+            {
+                ManualMemoryClock clock = new ManualMemoryClock();
+                using (MemoryStore store = TestTarget.NewStore(clock: clock))
+                using (EngineHarness h = new EngineHarness(store))
+                {
+                    store.CreateContainer(new Container { Id = h.ContainerId, Name = h.ContainerId, DefaultTtlSeconds = 100 });
+                    await h.OkAsync("HSET", "h", "f", "v");
+                    Check.Equal(100L, (await h.OkAsync("TTL", "h")).Integer, "default TTL on the creating write");
+                    clock.Advance(TimeSpan.FromSeconds(40));
+                    await h.OkAsync("HSET", "h", "g", "w");
+                    Check.Equal(60L, (await h.OkAsync("TTL", "h")).Integer, "a later write does not reset it");
+                    await h.OkAsync("PERSIST", "h");
+                    await h.OkAsync("HSET", "h", "k", "x");
+                    Check.Equal(-1L, (await h.OkAsync("TTL", "h")).Integer, "nor re-apply it to an existing key");
+                }
+            }));
+            cases.Add(Case("T-EXP-33", "KEEPTTL keeps the expiry when replacing a structured value", async ct =>
+            {
+                using (MemoryStore store = TestTarget.NewStore())
+                using (EngineHarness h = new EngineHarness(store))
+                {
+                    await h.OkAsync("HSET", "h", "f", "v");
+                    await h.OkAsync("PEXPIRE", "h", "100000");
+                    await h.OkAsync("SET", "h", "now a string", "KEEPTTL");
+                    Check.Equal("string", EngineHarness.Text(await h.OkAsync("TYPE", "h")), "replaced");
+                    long pttl = (await h.OkAsync("PTTL", "h")).Integer;
+                    Check.True(pttl > 99000 && pttl <= 100000, "expiry kept: " + pttl);
+                    await h.OkAsync("SET", "h", "again");
+                    Check.Equal(-1L, (await h.OkAsync("PTTL", "h")).Integer, "plain SET clears it");
+                }
+            }));
+            cases.Add(Skip("T-EXP-34", "INFO keyspace reports expires and avg_ttl", "Needs RESP INFO (M9)"));
+            cases.Add(Skip("T-EXP-35", "WATCH is aborted by expiry", "Needs MULTI and WATCH over RESP (M12)"));
+            cases.Add(Skip("T-EXP-36", "A blocked client on an expiring key", "Needs blocking commands over RESP (M12)"));
+            cases.Add(Case("T-EXP-37", "Every ObjectExpirySuite and ExpiryProtocolSuite case on the Memory target", async ct =>
+            {
+                HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
+                foreach (TestSuiteDescriptor suite in PepperXSuites.All) ids.Add(suite.SuiteId);
+                Check.True(ids.Contains("ObjectExpiryMemory"), "ObjectExpiry runs on the Memory target");
+                Check.True(ids.Contains("ExpiryProtocolsMemory"), "ExpiryProtocols runs on the Memory target");
+                await Task.CompletedTask;
+            }));
             cases.Add(new TestCaseDescriptor(Suite, "T-EXP-38", "T-EXP-38: The Durable sweeper removes expired structured values and their member rows", _ => Task.CompletedTask,
                 skipReason: "Durable mode: needs the Durable data-type engine (outside the Memory phases)"));
             cases.Add(new TestCaseDescriptor(Suite, "T-EXP-39", "T-EXP-39: A 2N expiry is seen by both nodes", _ => Task.CompletedTask,
@@ -320,9 +401,118 @@ namespace Test.Shared.Suites
             return new TestCaseDescriptor(Suite, id, id + ": " + name, body);
         }
 
-        private static TestCaseDescriptor Skip(string id, string name)
+        private static TestCaseDescriptor Skip(string id, string name, string reason)
         {
-            return new TestCaseDescriptor(Suite, id, id + ": " + name, _ => Task.CompletedTask, skipReason: MemoryTestHelper.NeedsEngine);
+            return new TestCaseDescriptor(Suite, id, id + ": " + name, _ => Task.CompletedTask, skipReason: reason);
+        }
+
+        private static TestCaseDescriptor InvisibleCase(int number, string path)
+        {
+            string id = "T-EXP-" + number.ToString("D2");
+            return Case(id, "An expired key is invisible to " + path, async ct =>
+            {
+                if (number <= 7)
+                {
+                    // RESP paths: the engine commands the RESP handler dispatches in Memory mode (M9).
+                    ManualMemoryClock clock = new ManualMemoryClock();
+                    using (MemoryStore store = TestTarget.NewStore(clock: clock))
+                    using (EngineHarness h = new EngineHarness(store))
+                    {
+                        await h.OkAsync("SET", "gone", "v", "PX", "1000");
+                        await h.OkAsync("SET", "kept", "v");
+                        clock.Advance(TimeSpan.FromSeconds(2));
+                        switch (number)
+                        {
+                            case 1: Check.True((await h.OkAsync("GET", "gone")).IsNull, "GET nil"); break;
+                            case 2: Check.Equal(0L, (await h.OkAsync("EXISTS", "gone")).Integer, "EXISTS 0"); break;
+                            case 3: Check.Equal("none", EngineHarness.Text(await h.OkAsync("TYPE", "gone")), "TYPE none"); break;
+                            case 4: Check.Equal(-2L, (await h.OkAsync("TTL", "gone")).Integer, "TTL -2"); break;
+                            case 5:
+                                {
+                                    CommandReply scan = await h.OkAsync("SCAN", "0", "COUNT", "100");
+                                    Check.Equal(1, scan.Items![1].Items!.Count, "SCAN returns only the live key");
+                                    Check.Equal("kept", EngineHarness.Text(scan.Items[1].Items![0]), "the live key");
+                                    break;
+                                }
+                            case 6:
+                                {
+                                    CommandReply keys = await h.OkAsync("KEYS", "*");
+                                    Check.Equal(1, keys.Items!.Count, "KEYS returns only the live key");
+                                    break;
+                                }
+                            default:
+                                {
+                                    // As in Redis, DBSIZE is the size of the keyspace and counts a logically expired key until
+                                    // lazy or active expiry reclaims it; the key is invisible to every read meanwhile.
+                                    Check.Equal(2L, (await h.OkAsync("DBSIZE")).Integer, "DBSIZE counts the unreclaimed key, as Redis does");
+                                    using (MemoryActiveExpiry active = new MemoryActiveExpiry(store))
+                                    {
+                                        active.RunPass();
+                                    }
+
+                                    Check.Equal(1L, (await h.OkAsync("DBSIZE")).Integer, "DBSIZE drops it once reclaimed");
+                                    break;
+                                }
+                        }
+                    }
+
+                    return;
+                }
+
+                ExpiredObject expired = await MemoryProtocolCases.ExpiredObjectAsync(ct);
+                RestTestServer server = expired.Server;
+                string objectPath = "/v1.0/containers/" + expired.Container + "/object?key=" + expired.Key;
+                switch (number)
+                {
+                    case 8:
+                        Check.Equal(404, (int)(await server.Client.GetAsync(objectPath, ct)).StatusCode, "REST GET 404");
+                        break;
+                    case 9:
+                        Check.Equal(404, (int)(await server.Client.SendAsync(new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Head, objectPath), ct)).StatusCode, "REST HEAD 404");
+                        break;
+                    case 10:
+                        {
+                            string body = await (await server.Client.PostAsync("/v1.0/containers/" + expired.Container + "/objects/enumerate", MemoryProtocolCases.Json("{}"), ct)).Content.ReadAsStringAsync(ct);
+                            Check.False(body.Contains(expired.Key, StringComparison.Ordinal), "enumeration excludes it: " + body);
+                            break;
+                        }
+                    case 11:
+                        using (Amazon.S3.AmazonS3Client s3 = MemoryProtocolCases.S3(server))
+                        {
+                            KeyValuePair<System.Net.HttpStatusCode, string> status = await MemoryProtocolCases.S3StatusAsync(async () => { using (Amazon.S3.Model.GetObjectResponse r = await s3.GetObjectAsync(expired.Container, expired.Key, ct)) { } });
+                            Check.Equal(System.Net.HttpStatusCode.NotFound, status.Key, "S3 GetObject 404");
+                        }
+                        break;
+                    case 12:
+                        using (Amazon.S3.AmazonS3Client s3 = MemoryProtocolCases.S3(server))
+                        {
+                            KeyValuePair<System.Net.HttpStatusCode, string> status = await MemoryProtocolCases.S3StatusAsync(() => s3.GetObjectMetadataAsync(expired.Container, expired.Key, ct));
+                            Check.Equal(System.Net.HttpStatusCode.NotFound, status.Key, "S3 HeadObject 404");
+                        }
+                        break;
+                    case 13:
+                        using (Amazon.S3.AmazonS3Client s3 = MemoryProtocolCases.S3(server))
+                        {
+                            Amazon.S3.Model.ListObjectsV2Response list = await s3.ListObjectsV2Async(new Amazon.S3.Model.ListObjectsV2Request { BucketName = expired.Container }, ct);
+                            int count = list.S3Objects == null ? 0 : list.S3Objects.Count;
+                            Check.Equal(0, count, "S3 ListObjectsV2 excludes it");
+                        }
+                        break;
+                    case 14:
+                        using (System.Text.Json.JsonDocument doc = await MemoryProtocolCases.WebsocketAsync(server, "{\"RequestId\":\"r\",\"Operation\":\"ObjectRead\",\"Container\":\"" + expired.Container + "\",\"Key\":\"" + expired.Key + "\"}", ct))
+                        {
+                            Check.False(doc.RootElement.GetProperty("Success").GetBoolean(), "WebSocket read fails");
+                            Check.Equal(404, doc.RootElement.GetProperty("StatusCode").GetInt32(), "WebSocket 404");
+                        }
+                        break;
+                    default:
+                        {
+                            string mcp = await MemoryProtocolCases.McpAsync(server, "pepperx_object_read", "{\"container\":\"" + expired.Container + "\",\"key\":\"" + expired.Key + "\"}", ct);
+                            Check.True(mcp.Contains("not found", StringComparison.OrdinalIgnoreCase), "MCP reports not found: " + mcp);
+                            break;
+                        }
+                }
+            });
         }
 
         private static TestCaseDescriptor TypeCase(string id, string type, Func<MemoryValue> build)

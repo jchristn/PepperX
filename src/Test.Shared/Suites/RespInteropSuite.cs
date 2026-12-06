@@ -13,7 +13,19 @@ namespace Test.Shared.Suites
     public static class RespInteropSuite
     {
         private static readonly SemaphoreSlim _RedisGate = new SemaphoreSlim(1, 1);
-        private static ConnectionMultiplexer? _Redis;
+        private static readonly ConnectionMultiplexer?[] _RedisByTarget = new ConnectionMultiplexer?[2];
+
+        private static ConnectionMultiplexer? CachedRedis
+        {
+            get
+            {
+                return _RedisByTarget[(int)TestTarget.Current];
+            }
+            set
+            {
+                _RedisByTarget[(int)TestTarget.Current] = value;
+            }
+        }
 
         /// <summary>
         /// Build the RESP interop suite.
@@ -130,18 +142,18 @@ namespace Test.Shared.Suites
 
         private static async Task<ConnectionMultiplexer> RedisAsync(CancellationToken ct)
         {
-            if (_Redis != null) return _Redis;
+            if (CachedRedis != null) return CachedRedis;
 
             await _RedisGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                if (_Redis == null)
+                if (CachedRedis == null)
                 {
                     RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
                     ConfigurationOptions options = ConfigurationOptions.Parse("127.0.0.1:" + server.RespPort);
                     options.AbortOnConnectFail = false;
                     options.ConnectTimeout = 15000;
-                    _Redis = await ConnectionMultiplexer.ConnectAsync(options).ConfigureAwait(false);
+                    CachedRedis = await ConnectionMultiplexer.ConnectAsync(options).ConfigureAwait(false);
                 }
             }
             finally
@@ -149,7 +161,7 @@ namespace Test.Shared.Suites
                 _RedisGate.Release();
             }
 
-            return _Redis;
+            return CachedRedis;
         }
     }
 }

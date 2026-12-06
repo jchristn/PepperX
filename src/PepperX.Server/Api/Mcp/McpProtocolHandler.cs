@@ -9,6 +9,7 @@ namespace PepperX.Server.Api.Mcp
     using System.Threading.Tasks;
     using PepperX.Core;
     using PepperX.Core.Enumeration;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
@@ -472,7 +473,7 @@ namespace PepperX.Server.Api.Mcp
                 {
                     ok = false;
                     PepperXTelemetry.RecordException(activity, ex);
-                    return Err(ex.Message);
+                    return Err(ex is PepperXException typed ? typed.ErrorType + ": " + typed.Message : ex.Message);
                 }
                 finally
                 {

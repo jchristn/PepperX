@@ -119,7 +119,8 @@ namespace PepperX.Core.Memory.Engine
                     MemoryEntry? entry = _Core.Lookup(container, key);
                     if (entry == null) continue;
                     result.Count++;
-                    if (!context.NoTouch) _Core.Touched(entry);
+                    // TOUCH updates the access clock even under CLIENT NO-TOUCH (Redis lookupKey exempts touchCommand).
+                    _Core.Touched(entry);
                 }
             }
 
