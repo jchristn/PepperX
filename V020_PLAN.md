@@ -2374,3 +2374,5 @@ deviation from this plan (new decisions go into §2 as well).
   §6. Finding: `FT.CREATE ix SCHEMA t TEXT WEIGHT` (WEIGHT last) crashed and hung the reference Redis
   (assertion `object.c:1168`). Merged regression on net10.0: 2047 cases, 1952 passed, 0 failed,
   95 skipped.
+- **2026-12-06: D35 done.** Npgsql 11.0.0 (from 10.0.4). Full regression on net10.0 unchanged: 2047
+  cases, 1952 passed, 0 failed, 95 skipped.

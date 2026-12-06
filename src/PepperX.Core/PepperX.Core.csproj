@@ -7,7 +7,7 @@
 
   <ItemGroup>
     <PackageReference Include="Caching" Version="5.1.5" />
-    <PackageReference Include="Npgsql" Version="10.0.4" />
+    <PackageReference Include="Npgsql" Version="11.0.0" />
     <PackageReference Include="PrettyId" Version="2.0.3" />
     <PackageReference Include="SerializationHelper" Version="2.1.0" />
     <PackageReference Include="SyslogLogging" Version="2.4.2" />

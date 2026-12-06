@@ -11,6 +11,7 @@ All notable changes to PepperX are documented here. The format follows
 - **.NET 10 only.** The server, the test projects, the C# SDK, and the server image target `net10.0`
   alone; .NET 8 is no longer supported. The image is built on `mcr.microsoft.com/dotnet/sdk:10.0-alpine`
   and runs on `mcr.microsoft.com/dotnet/runtime:10.0-alpine`.
+- **Npgsql 11.0.0** (from 10.0.4), now possible because .NET 8 is no longer targeted.
 
 ## [0.1.4] - 2026-12-05
 
