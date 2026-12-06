@@ -1,0 +1,612 @@
+# PepperX Memory Mode
+
+Memory mode runs a single PepperX node that keeps every container, object, and data-type value in
+process memory. It needs no PostgreSQL and no extent volume, it enforces a memory limit with Redis's
+eviction policies, and it serves the same five protocols (REST, S3, WebSockets, MCP, and RESP) as a
+Durable node.
+
+**A Memory-mode node does not persist data.** Everything it holds is lost when the process stops,
+restarts, or is upgraded.
+
+This document covers PepperX v0.2.0, which is alpha software.
+
+---
+
+## Contents
+
+- [The two modes](#the-two-modes)
+- [Choosing a mode, or Redis](#choosing-a-mode-or-redis)
+- [Selecting Memory mode](#selecting-memory-mode)
+- [Configuration](#configuration)
+- [Memory accounting](#memory-accounting)
+- [Eviction policies](#eviction-policies)
+- [When memory runs out](#when-memory-runs-out)
+- [Expiry and the node clock](#expiry-and-the-node-clock)
+- [Single node only](#single-node-only)
+- [Restart, rehydrate, backups, and the cache](#restart-rehydrate-backups-and-the-cache)
+- [Observing a Memory node](#observing-a-memory-node)
+- [Sizing and operating](#sizing-and-operating)
+- [Running it in Docker](#running-it-in-docker)
+- [Moving a workload from Redis](#moving-a-workload-from-redis)
+- [Differences from Redis](#differences-from-redis)
+- [See also](#see-also)
+
+---
+
+## The two modes
+
+| | Durable mode | Memory mode |
+|---|---|---|
+| Metadata | PostgreSQL | Process memory |
+| Payloads | Extent files on disk | Process memory |
+| Nodes | Any number, sharing one database and one extent volume | One |
+| Survives a restart | Yes | No |
+| Memory limit and eviction | None; capacity is disk and PostgreSQL | `Storage.Memory.MaxMemoryBytes` with Redis's eight policies |
+| Expiry clock | PostgreSQL's clock, swept by the expiry sweeper | The node's UTC clock, lazy checks plus an active sampler |
+| Backups, rehydrate | Yes ([`BACKUPS.md`](BACKUPS.md)) | Refused |
+| Per-container read cache | Strings only | Not built |
+| Data types, transactions, pub/sub, notifications, blocking commands, search | Yes | Yes |
+
+Both modes run the same commands with the same replies. Each mode has its own data-type engine
+(`MemoryDataTypeEngine` and `PostgresqlDataTypeEngine`), and both are tested against the same parity
+scripts and the pinned Redis 8.12.1. [`DATA_TYPES.md`](DATA_TYPES.md) describes the types and how
+each protocol reads and writes them.
+
+The mode is reported by `GET /v1.0/api/health` and `GET /v1.0/admin/stats` (`"Mode": "Memory"`),
+by RESP `INFO server` (`pepperx_mode:memory`), by the startup banner, by the telemetry resource
+attribute `pepperx.mode`, and by a banner in the dashboard.
+
+---
+
+## Choosing a mode, or Redis
+
+Use **Memory mode** when:
+
+- the data can be rebuilt or lost (caches, sessions, rate-limit counters, job queues you can
+  replay, leaderboards recomputed from a source of record);
+- you want Redis data types and commands, plus PepperX's REST, S3, WebSockets, and MCP access to the
+  same keys, and labels, tags, and metadata search over them;
+- one node is enough.
+
+Use **Durable mode** when:
+
+- the data has to survive a restart, a crash, or a lost database (extent files can rebuild it);
+- you need more than one node, or backups;
+- values are large (gigabytes per object) or the total is larger than memory.
+
+Use **Redis** when you need anything on the [not supported](#differences-from-redis) list: Lua
+scripting, modules beyond the types PepperX implements, replication, Redis Cluster, persistence
+(RDB or AOF) for an in-memory dataset, or the lowest possible latency under deep pipelining.
+
+---
+
+## Selecting Memory mode
+
+The mode is the pair `Storage.Driver` and `Database.Type` (decision D1 in `V020_PLAN.md`):
+
+| `Storage.Driver` | `Database.Type` | Mode |
+|---|---|---|
+| `Memory` | `Memory` | Memory |
+| `Disk` | `Postgresql` | Durable |
+| any other pair | | Refused at startup |
+
+A mixed pair stops the node before it opens a port. It prints one line and exits with code 2:
+
+```
+PepperX cannot start: Storage.Driver is Memory but Database.Type is Postgresql: set both to Memory for Memory mode, or Storage.Driver to Disk and Database.Type to Postgresql for Durable mode (or set PEPPERX_MODE to Memory or Durable).
+```
+
+Because both fields must change together, editing one field cannot switch a Durable node to Memory
+mode by accident.
+
+`PEPPERX_MODE=Memory` (or `Durable`) sets both fields at once and wins over the settings file. Any
+other value stops the node with `PEPPERX_MODE '<value>' is not valid: use Memory or Durable.`
+
+The repository ships `pepperx.memory.json`, a complete Memory-mode settings file. Point the server at
+it with `PEPPERX_SETTINGS_FILE`:
+
+```bash
+PEPPERX_SETTINGS_FILE=pepperx.memory.json dotnet run --project src/PepperX.Server
+```
+
+On start, the node logs a banner such as:
+
+```
+PepperX v0.2.0 started in Memory mode (node <id>): data is held in memory only and is lost when the process stops; limit 1207959552 bytes, policy noeviction
+```
+
+`PUT /v1.0/admin/settings` with a `Mode` field changes the mode for the next start. The response
+carries a data-loss warning, because switching in either direction starts the node on an empty
+dataset (Memory mode has nothing to carry over, and a Durable node does not import a Memory node's
+data).
+
+---
+
+## Configuration
+
+Memory mode reads `Storage.Memory`:
+
+```json
+{
+  "Database": { "Type": "Memory" },
+  "Storage": {
+    "Driver": "Memory",
+    "Memory": {
+      "MaxMemoryBytes": 0,
+      "EvictionPolicy": "noeviction",
+      "EvictionSampleSize": 5,
+      "MaxObjectBytes": 536870912,
+      "ActiveExpiryIntervalMs": 100,
+      "ActiveExpirySampleSize": 20,
+      "LockStripes": 4096
+    }
+  },
+  "RequestHistory": { "MemoryMaxEntries": 10000 }
+}
+```
+
+| Setting | Default | Range | Meaning | Applies |
+|---|---|---|---|---|
+| `Storage.Memory.MaxMemoryBytes` | `0` | `0`, or 16 MiB to 1 TiB | The memory limit. `0` means 75% of `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`, which follows a container's cgroup limit. | Live |
+| `Storage.Memory.EvictionPolicy` | `noeviction` | The eight Redis names, case-insensitive; PascalCase (`AllKeysLru`) is also accepted | What to do when a write would pass the limit. Always saved and reported under the Redis name. | Live |
+| `Storage.Memory.EvictionSampleSize` | `5` | 1 to 64 | Keys sampled per eviction round (Redis `maxmemory-samples`). | Live |
+| `Storage.Memory.MaxObjectBytes` | `536870912` (512 MiB) | 1 KiB up to `Storage.MaxObjectBytes` | Largest string value (Redis's `proto-max-bulk-len` default). | Live |
+| `Storage.Memory.ActiveExpiryIntervalMs` | `100` | 10 to 10,000 | How often the active expiry sampler runs. | Live |
+| `Storage.Memory.ActiveExpirySampleSize` | `20` | 1 to 1,000 | Keys with an expiry sampled per round. | Live |
+| `Storage.Memory.LockStripes` | `4096` | 64 to 65,536, rounded up to a power of two | Key lock stripes. Single-key commands take one stripe; multi-key commands take theirs in ascending order. | Restart |
+| `RequestHistory.MemoryMaxEntries` | `10000` | 0 to 1,000,000 | Size of the request-history ring buffer. `0` turns capture off. Never counted against the memory limit. | Live |
+
+Out-of-range numbers are clamped. An unknown eviction policy, or `MaxObjectBytes` above
+`Storage.MaxObjectBytes`, fails validation: at startup the node prints the reason and exits with
+code 2, and `PUT /v1.0/admin/settings` answers `400` naming the field.
+
+`Storage.Memory.MaxObjectBytes` may be larger than the memory limit, as `proto-max-bulk-len` may be
+larger than `maxmemory` in Redis. A write that could never fit is refused at admission instead.
+
+### Environment overrides
+
+| Variable | Sets |
+|---|---|
+| `PEPPERX_MODE` | `Storage.Driver` and `Database.Type` together (`Memory` or `Durable`) |
+| `PEPPERX_MEMORY_MAX_BYTES` | `Storage.Memory.MaxMemoryBytes` (a whole number of bytes) |
+| `PEPPERX_MEMORY_EVICTION_POLICY` | `Storage.Memory.EvictionPolicy` |
+| `PEPPERX_SETTINGS_FILE` | The settings file path (default `pepperx.json`) |
+
+### Changing settings on a running node
+
+The live settings above change without a restart through any of:
+
+- `PUT /v1.0/admin/settings` (fields `MemoryMaxMemoryBytes`, `MemoryEvictionPolicy`,
+  `MemoryEvictionSampleSize`, `MemoryActiveExpiryIntervalMs`, `MemoryActiveExpirySampleSize`,
+  `MemoryMaxObjectBytes`, `MemoryLockStripes`, `RequestHistoryMemoryMaxEntries`). The response lists
+  what took effect in `AppliedLive` and what waits for the next start in `RestartRequired`. The
+  change is saved to the settings file.
+- `PUT /v1.0/admin/memory` (`MaxMemoryBytes`, `EvictionPolicy`, `EvictionSampleSize`,
+  `ActiveExpiryIntervalMs`, `ActiveExpirySampleSize`), also saved to the settings file. It answers
+  with the memory report after the change.
+- RESP `CONFIG SET maxmemory`, `maxmemory-policy`, `maxmemory-samples`, `lfu-log-factor`, and
+  `lfu-decay-time`. These change the running node only; they are not written to the settings file.
+  `CONFIG GET` reflects every change. `maxmemory` accepts Redis's units (`100mb`, `2gb`).
+
+Lowering the limit below current usage starts eviction in the background under an evicting policy.
+Under `noeviction` nothing is removed, and writes that grow memory are refused until usage falls
+below the new limit.
+
+The other blocks every node reads (`Storage.MaxStructuredWriteBytes`, `Storage.MaxRenderMembers`,
+`Storage.MaxJsonDocumentBytes`, and the `Resp` data-type settings) apply in Memory mode too; see
+[`DATA_TYPES.md`](DATA_TYPES.md) and [`RESP_API.md`](RESP_API.md). Durable-only settings
+(`Storage.StructuredSnapshotDelaySeconds`, `Storage.PendingExtentTimeoutSeconds`,
+`Storage.VectorExactScanThreshold`, `Backups.*`, `Storage.Disk`, and `Database` connection fields)
+are accepted and ignored.
+
+---
+
+## Memory accounting
+
+The memory limit is enforced against an **accounted** byte count, not against the process's real
+memory. Every entry has an estimate computed from a fixed formula, so the same data always counts the
+same and tests can assert it exactly.
+
+```
+entry       = 96 + 2 * key length (UTF-16 characters)
+            + value bytes
+            + per label: 2 * label length + 24
+            + per tag:   2 * (tag key length + tag value length) + 48
+            + metadata object bytes
+
+string      = payload length + 24 per 64 KiB segment
+hash        = per field: field length + value length + 64,
+              plus 32 per field with an expiry
+list        = per element: element length + 32
+set         = per member: member length + 48,
+              plus 32 per member with an expiry
+sorted set  = per member: member length + 96
+stream      = per entry: 64 + per field: field length + value length + 48
+            + 128 per consumer group + 96 per consumer + 80 per pending entry
+JSON        = 2 * canonical document text length + 32 per node
+sketch      = allocated sketch bytes + 128   (Bloom, Cuckoo, Count-min, Top-K, t-digest)
+time series = 16 per sample + 64 per chunk + label bytes + 96 per compaction rule
+vector set  = per element: element length + quantized vector bytes + attribute bytes
+            + 16 per HNSW link + 64
+```
+
+Lengths of members, fields, and values are in bytes. `MEMORY USAGE <key>` and `JSON.DEBUG MEMORY`
+report this estimate for one key, and `GET /v1.0/admin/memory/top-keys` lists the largest keys by it.
+
+Used bytes also include **staged** bytes: payloads no live entry owns yet, such as a string write in
+progress, multipart parts, and the payload of a deleted key that a reader still holds. Admission
+reserves bytes atomically against the limit, so concurrent writers cannot push used bytes past it
+together.
+
+What is not counted:
+
+- request history (the ring buffer of `RequestHistory.MemoryMaxEntries` entries), so capturing
+  requests can never evict user data;
+- Query Engine indexes (`FT.CREATE`); `FT.INFO` reports their size separately;
+- connection buffers, pub/sub output buffers, and the .NET runtime itself.
+
+RESP `INFO memory` reports both views:
+
+| Field | Meaning |
+|---|---|
+| `used_memory` | Accounted bytes, including staged bytes. The limit applies to this. |
+| `used_memory_dataset` | Accounted bytes of live entries. |
+| `used_memory_staged` | Staged bytes. |
+| `used_memory_rss` | The process working set as the operating system reports it. |
+| `mem_fragmentation_ratio` | `used_memory_rss / used_memory`. |
+| `maxmemory`, `maxmemory_policy` | The resolved limit and the policy. |
+| `pepperx_memory_keys`, `pepperx_memory_oom_rejections` | Key count and refused writes. |
+
+`used_memory_rss` is always larger than `used_memory`, because it includes the runtime, the garbage
+collector's free space, and buffers. Watch both.
+
+---
+
+## Eviction policies
+
+When a write would take used bytes past the limit, the node applies the eviction policy. The names
+and behavior are Redis's:
+
+| Policy | Evicts from | Chooses |
+|---|---|---|
+| `noeviction` (default) | Nothing | The write is refused with an out-of-memory error |
+| `allkeys-lru` | Every key | Least recently used |
+| `allkeys-lfu` | Every key | Least frequently used |
+| `allkeys-random` | Every key | A random key |
+| `volatile-lru` | Keys with an expiry | Least recently used |
+| `volatile-lfu` | Keys with an expiry | Least frequently used |
+| `volatile-random` | Keys with an expiry | A random key |
+| `volatile-ttl` | Keys with an expiry | The nearest expiry |
+
+LRU, LFU, and TTL are approximated by sampling, as in Redis. Each round samples
+`EvictionSampleSize` keys into a 16-entry eviction pool that keeps the best candidates across rounds,
+and evicts the best one. Keys carry Redis's 24-bit LRU clock and its logarithmic LFU counter, with
+`lfu-log-factor` and `lfu-decay-time` settable through `CONFIG SET`. `OBJECT IDLETIME` and
+`OBJECT FREQ` report these values. Raising the sample size makes eviction closer to exact LRU or LFU
+at more CPU per eviction.
+
+The limit is global: eviction draws from every container. A key whose lock is held by a running
+command or `EXEC` is skipped, so eviction never waits on a client. If a write cannot fit even after
+every evictable key is gone (for example, one value larger than the limit), the node refuses it
+without evicting anything.
+
+Each eviction:
+
+- removes the key on every protocol at once;
+- publishes a `Deleted` event with reason `Evicted` (WebSocket notifications, dashboards);
+- publishes the `evicted` keyspace notification when the `e` flag is set in
+  `Resp.NotifyKeyspaceEvents`;
+- counts in `evicted_keys` (`INFO stats`), `EvictedKeys` and `EvictedBytes` (`GET /v1.0/admin/memory`),
+  and the `pepperx.memory.evictions` metric.
+
+Choosing a policy:
+
+- **Cache** (every key can be rebuilt): `allkeys-lru`, or `allkeys-lfu` when a small set of hot keys
+  should stay regardless of recent misses.
+- **Mixed** (some keys are a cache with a TTL, others must stay until deleted): a `volatile-*`
+  policy, and give the cache keys an expiry. Under a `volatile-*` policy, a full node with no
+  expiring keys refuses writes as `noeviction` does.
+- **Primary data** (nothing may disappear silently): `noeviction`, and size the limit with headroom.
+
+The Redis 8 `lrm` policies (`allkeys-lrm`, `volatile-lrm`) are not supported and fail validation.
+
+---
+
+## When memory runs out
+
+A write that would pass the limit when nothing can be evicted fails on every protocol, and nothing is
+changed:
+
+| Protocol | Error |
+|---|---|
+| REST | `507 Insufficient Storage`, `ApiErrorEnum.InsufficientStorage` |
+| S3 | `503 SlowDown`, naming the memory limit |
+| RESP | `-OOM command not allowed when used memory > 'maxmemory'.` |
+| WebSockets, MCP | `InsufficientStorage` |
+
+Commands that only read, delete, or shrink a value still run. Inside `MULTI`, PepperX checks the limit
+when `EXEC` runs the queue, so an over-limit write gets its `OOM` error at `EXEC`. Redis refuses it
+earlier, when the command is queued.
+
+REST and S3 refuse an oversized upload after reading (and discarding) up to 64 MiB of its body, so
+clients see the error instead of a broken connection.
+
+Refusals count in `OomRejections` (`GET /v1.0/admin/memory`), `pepperx_memory_oom_rejections`
+(`INFO memory`), and the `pepperx.memory.oom_rejections` metric, and produce a rate-limited log line.
+
+---
+
+## Expiry and the node clock
+
+Memory mode uses Redis's expiry model on the node's UTC clock with millisecond precision:
+
+- **Lazy:** every access checks the key's expiry first. An expired key is invisible on every
+  protocol from the moment it expires, and is removed on access.
+- **Active:** every `ActiveExpiryIntervalMs`, a sampler takes `ActiveExpirySampleSize` keys that
+  carry an expiry and removes the expired ones. It samples again while more than 25% of a sample had
+  expired, within a 25 ms budget per pass. Hash fields and set members with their own expiry are
+  sampled the same way. Keys whose lock is busy are skipped.
+
+Removals publish `Expired` events and the `expired` keyspace notification (`hexpired` for hash
+fields), and count in `expired_keys` and `expired_subkeys` (`INFO stats`).
+
+Durable mode judges expiry by PostgreSQL's clock instead. Because Memory mode uses the node's own
+clock, changing the system time changes when keys expire. As in Redis, `DBSIZE` counts an expired key
+until it is removed.
+
+---
+
+## Single node only
+
+A Memory node has no shared database, so it cannot coordinate with another node. At startup it forces
+two settings and logs a warning for each one it had to change:
+
+- `Cluster.DeleteCoordinationMode` is forced to `Local`.
+- `Notifications.ClusterFanout` is forced to `false`.
+
+**Two Memory nodes behind a load balancer are two unrelated datasets.** A key written through one is
+missing on the other, a `WATCH` on one does not see the other, and pub/sub messages do not cross
+between them. Run one Memory node per dataset. If you need several nodes, use Durable mode.
+
+---
+
+## Restart, rehydrate, backups, and the cache
+
+**Restart.** `POST /v1.0/admin/restart` refuses on a Memory node unless the request says it accepts
+the loss:
+
+```bash
+curl -X POST 'http://localhost:8000/v1.0/admin/restart?confirmDataLoss=true'
+```
+
+Without `confirmDataLoss=true` the answer is `409 DataLossConfirmationRequired`, with a message
+naming the keys and bytes the restart would discard. When the process stops for any reason, it logs
+`Memory mode: discarding <n> keys and <bytes> bytes`.
+
+**Rehydrate.** There are no extent files or database to rebuild from. `POST /v1.0/admin/rehydrate`
+answers `409 NotSupportedInMode`, and the `rehydrate` command line prints one line and exits with
+code 2.
+
+**Backups.** Every backup route, WebSocket operation, and MCP tool answers `409 NotSupportedInMode`,
+and the `Backups` section of `GET /v1.0/admin/stats` reports `"Applicable": false`. See
+[`BACKUPS.md`](BACKUPS.md#memory-mode).
+
+**Container cache.** Values already live in memory, so no per-container read cache is built. Cache
+settings are accepted and stored but ignored, and `GET /v1.0/containers/{container}/cache` reports
+`"Applicable": false`. See [`CACHING.md`](CACHING.md).
+
+**Snapshots.** The structured-value snapshot writer does not run; the `Snapshots` section of
+`GET /v1.0/admin/stats` reports `"Applicable": false`.
+
+---
+
+## Observing a Memory node
+
+### REST
+
+`GET /v1.0/admin/memory` returns the memory report:
+
+```json
+{
+  "Applicable": true,
+  "Mode": "Memory",
+  "MaxMemoryBytes": 1207959552,
+  "UsedBytes": 48211456,
+  "EntryBytes": 48209920,
+  "StagedBytes": 1536,
+  "UsedMemoryRssBytes": 212336640,
+  "BytesByType": { "String": 30212096, "Hash": 17997824 },
+  "EvictionPolicy": "allkeys-lru",
+  "EvictionSampleSize": 5,
+  "MaxObjectBytes": 536870912,
+  "ActiveExpiryIntervalMs": 100,
+  "ActiveExpirySampleSize": 20,
+  "LockStripes": 4096,
+  "KeysByType": { "String": 120000, "Hash": 4100 },
+  "Containers": [
+    { "Name": "resp0", "RespDatabaseIndex": 0, "Keys": 124100, "AccountedBytes": 48209920,
+      "KeysByType": { "String": 120000, "Hash": 4100 } }
+  ],
+  "RequestHistoryEntries": 812,
+  "RequestHistoryCapacity": 10000,
+  "EvictionPasses": 0,
+  "ActiveExpiryPasses": 5120,
+  "Keys": 124100,
+  "ExpiringKeys": 120000,
+  "EvictedKeys": 0,
+  "EvictedBytes": 0,
+  "ExpiredKeys": 310,
+  "ExpiredFields": 0,
+  "OomRejections": 0,
+  "KeyspaceHits": 990122,
+  "KeyspaceMisses": 4410
+}
+```
+
+`GET /v1.0/admin/memory/top-keys?count=20&container=resp0&valueType=Hash` lists the largest keys by
+accounted bytes (`count` 1 to 1,000, default 20; `container` and `valueType` optional). Each entry
+has `Container`, `Key`, `ValueType`, `AccountedBytes`, `MemberCount`, `ExpiresUtc`, and
+`IdleSeconds`. The route scans every key once, so it is for diagnosis, not for polling.
+
+`GET /v1.0/admin/stats` carries the same report in its `Memory` section, with `Mode` and `KeysByType`.
+
+On a Durable node both `GET` routes answer `200` with `"Applicable": false`, and
+`PUT /v1.0/admin/memory` answers `409 NotSupportedInMode`. See [`REST_API.md`](REST_API.md).
+
+### WebSockets and MCP
+
+| Purpose | WebSocket operation | MCP tool |
+|---|---|---|
+| Memory report | `Memory` | `pepperx_memory_stats` |
+| Largest keys | `MemoryTopKeys` (Body: `Count`, `Container`, `ValueType`) | `pepperx_memory_top_keys` (`count`, `container`, `valueType`) |
+| Change limit or policy | `MemoryUpdate` (Body: the `PUT /v1.0/admin/memory` request) | `pepperx_memory_update` (`maxMemoryBytes`, `evictionPolicy`, `evictionSampleSize`) |
+
+`Health` (WebSockets) and `pepperx_stats` (MCP) include the mode.
+
+### RESP
+
+`INFO memory`, `INFO stats` (`evicted_keys`, `expired_keys`, `keyspace_hits`, `keyspace_misses`),
+`INFO keyspace`, `MEMORY USAGE`, `OBJECT IDLETIME`, `OBJECT FREQ` (under an LFU policy, as in Redis),
+and `CONFIG GET maxmemory*`.
+
+### Telemetry
+
+With telemetry on, the node exports:
+
+| Instrument | Meaning |
+|---|---|
+| `pepperx.memory.used_bytes` | Accounted bytes |
+| `pepperx.memory.limit_bytes` | The resolved limit |
+| `pepperx.memory.rss_bytes` | Process working set |
+| `pepperx.memory.keys` | Keys, by container and value type |
+| `pepperx.memory.evictions`, `pepperx.memory.evicted_bytes` | Evictions, by policy |
+| `pepperx.memory.oom_rejections` | Refused writes |
+| `pepperx.memory.expired_keys`, `pepperx.memory.expired_fields` | Active and lazy expiry |
+| `pepperx.memory.keyspace.hits`, `pepperx.memory.keyspace.misses` | Key lookups |
+
+Eviction passes and active-expiry passes are traced as spans; individual Memory-mode commands get no
+span beyond the RESP command span. The Grafana dashboard `pepperx-memory.json` (in
+`docker/grafana/dashboards/`) charts these, and the overview dashboard shows the mode. Eviction
+pressure and OOM refusals also produce rate-limited log lines. See [`TELEMETRY.md`](TELEMETRY.md).
+
+---
+
+## Sizing and operating
+
+1. **Leave headroom between the limit and the machine.** The limit covers accounted bytes only. The
+   runtime, garbage collector, connection buffers, request history, and search indexes need memory
+   too. With `MaxMemoryBytes: 0` the node takes 75% of what the .NET runtime may use, and in a
+   container the runtime itself is capped at 75% of the cgroup limit, so a `2g` container gets a data
+   limit of about 1.1 GiB. If you set an exact limit, keep it well below the container's memory limit,
+   or the kernel can kill the process before the node evicts.
+2. **Compare `used_memory` and `used_memory_rss` under real load.** The accounting is an estimate.
+   If `mem_fragmentation_ratio` stays high, lower the limit.
+3. **Estimate a dataset** by writing a representative sample and reading `UsedBytes` and
+   `BytesByType`, or by summing the formula above. Small strings cost about 120 bytes plus twice the
+   key length plus the value.
+4. **Pick the policy before the node fills.** Under `noeviction`, a full node refuses writes until
+   you delete keys or raise the limit.
+5. **Watch `OomRejections` and `EvictedKeys`.** A steady rise in either means the limit is too low for
+   the workload.
+6. **Keep large objects on Durable mode.** `Storage.Memory.MaxObjectBytes` defaults to 512 MiB;
+   payloads that size sit in memory alongside everything else.
+7. **Plan for loss.** Anything you need after a restart has to be re-created from its source, or
+   exported through the API before the process stops.
+
+---
+
+## Running it in Docker
+
+`docker/compose.memory.yaml` runs one Memory node with its own dashboard, on ports that do not clash
+with the Durable stack:
+
+```bash
+cd docker
+docker compose -f compose.memory.yaml up -d
+redis-cli -p 6381 INFO memory
+```
+
+It sets `PEPPERX_MODE=Memory`, mounts `docker/config/memory.json`, and sizes the container with
+`mem_limit` from `PEPPERX_MEMORY_LIMIT` (default `2g`). `PEPPERX_MEMORY_MAX_BYTES` and
+`PEPPERX_MEMORY_EVICTION_POLICY` pass through to the node. The `telemetry` profile starts the stack's
+own collector, Prometheus, Tempo, Loki, and Grafana. Ports, variables, and running beside the Durable
+stack are in [`docker/README.md`](docker/README.md#memory-mode).
+
+---
+
+## Moving a workload from Redis
+
+1. **Check the command list.** Every command family a Redis 8 application uses is implemented,
+   including the Redis 8 types and the Query Engine. Scripts (`EVAL`, `FUNCTION`), `WAIT`, `MIGRATE`,
+   `MOVE`, `SWAPDB`, and cluster commands are not. [`RESP_API.md`](RESP_API.md) has the full list.
+2. **Map databases.** `SELECT n` addresses the container `resp{n}` (or a container assigned that
+   RESP index), with `Resp.DatabaseCount` databases (16 by default). Keys in different databases are
+   in different containers, visible over REST and S3 under those names.
+3. **Copy the data with `DUMP` and `RESTORE`.** PepperX reads and writes Redis's serialization
+   format (RDB value encoding with its version and CRC64 footer) for every type, including JSON,
+   Bloom, Cuckoo, Count-min, Top-K, t-digest, time series, and vector sets. A script that runs
+   `SCAN`, then `DUMP` and `PTTL` on Redis and `RESTORE key ttl payload REPLACE` on PepperX copies a
+   dataset key by key:
+
+   ```python
+   import redis
+
+   src = redis.Redis(host="redis-host", port=6379, db=0)
+   dst = redis.Redis(host="pepperx-host", port=6379, db=0)
+
+   for key in src.scan_iter(count=1000):
+       payload = src.dump(key)
+       if payload is None:
+           continue
+       ttl = src.pttl(key)
+       dst.restore(key, ttl if ttl > 0 else 0, payload, replace=True)
+   ```
+
+   Search indexes are not keys and do not travel with `DUMP`; re-run `FT.CREATE` on PepperX and it
+   indexes the restored data. A restored time series has no compaction rules (Redis's `DUMP` does not
+   include them); re-create them with `TS.CREATERULE`. PepperX cannot load an `.rdb` or AOF file.
+4. **Set the limit and policy** to match Redis's `maxmemory` and `maxmemory-policy`. Run
+   `CONFIG SET notify-keyspace-events` (or set `Resp.NotifyKeyspaceEvents`) if the application uses
+   keyspace notifications.
+5. **Point the clients at PepperX** and run your test suite. Client libraries need no changes beyond
+   the address.
+
+---
+
+## Differences from Redis
+
+What a Redis user is most likely to meet in Memory mode:
+
+- **No persistence.** No RDB, no AOF, no `SAVE` or `BGSAVE`. `INFO persistence` reports
+  `pepperx_persistence:disabled`.
+- **No replication, no Redis Cluster, one node.** See [Single node only](#single-node-only).
+- **Not supported:** Lua scripting and functions, `WAIT` and `WAITAOF`, `MEMORY STATS` (only
+  `MEMORY USAGE`), the `lrm` eviction policies, `MONITOR`, `ACL`, `MODULE`, and the other commands
+  listed in [`RESP_API.md`](RESP_API.md).
+- **Inline commands** (plain-text commands typed without RESP framing, such as over `telnet`) are not
+  accepted in v0.2.0; every client library and `redis-cli` send RESP and are unaffected.
+- **Memory is accounted, not measured.** `used_memory` is the formula above, not allocator bytes, so
+  the point at which eviction starts differs from Redis for the same data.
+- **`HINCRBYFLOAT` and `INCRBYFLOAT`** use 64-bit doubles where Redis uses long double, so results
+  can differ in the last digits.
+- **Keys are text.** Keys are decoded as UTF-8, so a key with invalid UTF-8 bytes does not round-trip,
+  and the empty key is refused. Values and members are binary-safe.
+- **Approximate stream trimming** (`XADD ... MAXLEN ~`, `XTRIM ... ~`) uses a fixed node size of 100
+  entries; `stream-node-max-entries` can be set but is not yet read live.
+- **`SPOP` and `SRANDMEMBER` with a count** take time proportional to the set's size.
+- **Keyspace notification flags** `o`, `c`, and `m` are accepted but produce no events.
+- **A large JSON write** may briefly overcommit memory while the document settles to its final size.
+
+Durable mode has its own list of differences in [`RESP_API.md`](RESP_API.md) and
+[`DATA_TYPES.md`](DATA_TYPES.md).
+
+---
+
+## See also
+
+- [`DATA_TYPES.md`](DATA_TYPES.md): every data type, its JSON envelope, and the command interface
+- [`RESP_API.md`](RESP_API.md): RESP commands, modes, and deviations
+- [`REST_API.md`](REST_API.md): the memory, settings, and restart routes
+- [`BACKUPS.md`](BACKUPS.md): backups (Durable mode)
+- [`TELEMETRY.md`](TELEMETRY.md): metrics, traces, and dashboards
+- [`docker/README.md`](docker/README.md): the Memory-mode compose stack

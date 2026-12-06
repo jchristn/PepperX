@@ -1,0 +1,466 @@
+# PepperX Backups
+
+A PepperX backup is a record in the metadata database that names every extent the backed-up objects
+were made of at one point in time. Taking a backup copies no payloads. While a backup exists, the
+extents it names are kept on disk even after their objects are deleted, replaced, expired, or flushed,
+so the backup can be restored byte for byte later.
+
+Backups are a Durable-mode feature. A Memory-mode node refuses them (see [Memory mode](#memory-mode)).
+
+This document covers PepperX v0.2.0, which is alpha software. The design is decision D37 in
+`V020_PLAN.md`.
+
+---
+
+## Contents
+
+- [What a backup protects against](#what-a-backup-protects-against)
+- [How it works](#how-it-works)
+- [Extent states and references](#extent-states-and-references)
+- [Taking a backup](#taking-a-backup)
+- [Listing, reading, and deleting](#listing-reading-and-deleting)
+- [Restoring](#restoring)
+- [Restoring into a fresh database](#restoring-into-a-fresh-database)
+- [WebSockets and MCP](#websockets-and-mcp)
+- [Settings](#settings)
+- [Retention](#retention)
+- [The janitor](#the-janitor)
+- [Statistics, metrics, and events](#statistics-metrics-and-events)
+- [Memory mode](#memory-mode)
+- [Limitations and recorded deviations](#limitations-and-recorded-deviations)
+- [See also](#see-also)
+
+---
+
+## What a backup protects against
+
+A backup recovers from mistakes: a deleted container, an overwritten or deleted key, a bad bulk
+update, a flushed database. It lives on the same extent volume and the same PostgreSQL database as the
+data it protects, so it does **not** protect against losing that volume or that database. For those,
+copy the volumes as described in [`docker/README.md`](docker/README.md).
+
+---
+
+## How it works
+
+Strings in PepperX are stored as immutable extent files, and structured values (hashes, lists, JSON
+documents, and the other types in [`DATA_TYPES.md`](DATA_TYPES.md)) live in PostgreSQL member tables
+with periodic snapshot extents on disk. A backup:
+
+1. creates a record in the `backups` table in state `Creating`;
+2. in one statement, references the extent of every live string in scope;
+3. for each structured value, references its current snapshot extent if that snapshot holds the
+   value's current version, or writes a new snapshot first and references that;
+4. writes a metadata export (each object's key, labels, tags, metadata object, content type, expiry,
+   and extent) through the storage driver to `.backups/<backup id>.json` on the extent volume;
+5. moves the record to `Completed`.
+
+The references are rows in `backup_extents (backup_id, extent_id)`:
+
+- `backup_id` references `backups` with `ON DELETE CASCADE`, so deleting a backup releases its
+  references;
+- `extent_id` references `extents` with `ON DELETE RESTRICT`, so the database itself refuses to drop
+  an extent a backup still needs.
+
+Whether an extent is referenced is computed when it matters, with indexed `EXISTS` checks against
+`backup_extents` and against rows restored from it. No reference count is stored, so nothing can drift
+after a crash.
+
+A restore creates new live objects that point at the same extent files. Restoring copies no payloads
+either.
+
+---
+
+## Extent states and references
+
+Every extent row has a state. Only `Active` rows are visible to reads, listing, search, and counters;
+the others say why a file exists.
+
+| State | Meaning |
+|---|---|
+| `Active` | The live value of an object. One per container and key. |
+| `Deleting` | Tombstoned. In-flight reads drain, then the reclaimer destroys it (or retains it). |
+| `Pending` | A write intent, recorded before the file is written. The committing transaction makes it live. |
+| `Retained` | No longer live, but a backup (or an object restored from one) still references it. The file is kept. |
+| `Snapshot` | The current snapshot of a structured value. A superseded snapshot becomes `Retained` if a backup references it, and is reclaimed otherwise. |
+
+**Write intents.** Every extent file write (a string, a completed multipart upload, a structured-value
+snapshot) first records a `Pending` row naming the file. The transaction that commits the value
+promotes the row. A write that never commits (a crash, an aborted transaction) leaves the `Pending`
+row, and the janitor reclaims it and its file after `Storage.PendingExtentTimeoutSeconds`. So every
+file PepperX writes has a row that names it, and a file is never judged garbage because a row is
+missing.
+
+**One place destroys files.** Deleting, replacing, expiring, flushing, or deleting the container of an
+object all end in the same reclaim step. It locks the extent row, checks for references, and then
+either destroys the file and the row together or marks the extent `Retained`. A backup reference
+takes a lock on the same row through its foreign key, so a reference cannot appear while a file is
+being destroyed.
+
+**Retained extents** are invisible everywhere except the backup statistics. When the last reference
+goes (the backup is deleted, or retention removes it), the next reclaim or janitor pass destroys the
+file.
+
+**Snapshots** are one immutable extent row per snapshot of a structured value, with
+`source_extent_id` naming the live value. A backup references the snapshot as of its point in time,
+so later changes to the value never change what the backup holds.
+
+**Restored rows share files.** An object restored from a backup gets its own `Active` row whose
+`file_extent_id` names the extent that owns the file. That owner cannot be dropped while a row shares
+its file (`ON DELETE RESTRICT`), and it stays `Retained` until the last sharing row goes.
+
+Read leases and the delete drain work as before: a reader holding a lease keeps the file readable
+until it finishes, whatever happens to the row.
+
+---
+
+## Taking a backup
+
+### `POST /v1.0/backups`
+
+```bash
+# One container
+curl -X POST http://localhost:8000/v1.0/backups \
+  -H 'Content-Type: application/json' \
+  -d '{"Name":"before-cleanup","Container":"documents","RetentionDays":7}'
+
+# The whole node (every container)
+curl -X POST http://localhost:8000/v1.0/backups \
+  -H 'Content-Type: application/json' -d '{"Name":"nightly"}'
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `Name` | the backup id | Up to 256 characters |
+| `Container` | none, so the whole node | The container to back up |
+| `RetentionDays` | `Backups.RetentionDays` | Days to keep this backup; `0` keeps it until deleted. Negative is `400`. |
+
+The request waits until the backup completes and answers `201` with the record. With `?async=true` it
+answers `202` at once with the record in state `Creating`; read it to follow `Progress`.
+
+```json
+{
+  "Id": "bkp_01JEXAMPLE",
+  "Name": "before-cleanup",
+  "Scope": "Container",
+  "ContainerId": "ctr_01JEXAMPLE",
+  "ContainerName": "documents",
+  "State": "Completed",
+  "NodeId": "node1",
+  "CreatedUtc": "2026-12-06T10:00:00.000Z",
+  "CompletedUtc": "2026-12-06T10:00:02.140Z",
+  "ExpiresUtc": "2026-12-13T10:00:00.000Z",
+  "ObjectCount": 1820,
+  "TotalBytes": 73400320,
+  "ExtentCount": 1820,
+  "PlannedObjects": 1820,
+  "ProcessedObjects": 1820,
+  "Progress": 100,
+  "ExportLocation": ".backups/bkp_01JEXAMPLE.json",
+  "Error": null,
+  "LastUpdateUtc": "2026-12-06T10:00:02.140Z"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `Scope` | `Container` or `Node` |
+| `State` | `Creating`, `Completed`, or `Failed` |
+| `CreatedUtc` | When the backup started; the point in time it captures is shortly after |
+| `ExpiresUtc` | When retention deletes it, or `null` to keep it until deleted (or pushed out by `Backups.MaxBackups`) |
+| `TotalBytes` | String payload bytes plus structured snapshot bytes |
+| `PlannedObjects`, `ProcessedObjects`, `Progress` | Progress while `Creating` (0 to 100) |
+| `Error` | Why a `Failed` backup failed |
+
+A backup of a missing container is `404`. A backup that fails releases its references and keeps its
+record in state `Failed` so the error can be read. If the node taking a backup dies, the janitor marks
+the backup `Failed` once it has made no progress for `Backups.StaleCreatingSeconds`.
+
+---
+
+## Listing, reading, and deleting
+
+### `GET /v1.0/backups`
+
+Lists backups newest first.
+
+| Query | Meaning |
+|---|---|
+| `maxResults` | 1 to 1,000 (default 100); anything else is `400` |
+| `continuationToken` | Token from the previous page |
+| `container` | Only backups of this container |
+
+The response is the usual enumeration page (`Objects`, `ContinuationToken`, `EndOfResults`,
+`TotalRecords`, `RecordsRemaining`), with backup records in `Objects`.
+
+### `GET /v1.0/backups/{id}`
+
+Returns one record, including progress. Unknown id: `404`.
+
+### `DELETE /v1.0/backups/{id}`
+
+Deletes the record, its references (by cascade), and its export, then reclaims at once every
+`Retained` extent that nothing else references. Answers `204`. Unknown id: `404`. A backup that is
+still being taken: `409 Conflict`.
+
+---
+
+## Restoring
+
+### `POST /v1.0/backups/{id}/restore`
+
+```bash
+# Into the original containers
+curl -X POST http://localhost:8000/v1.0/backups/bkp_01JEXAMPLE/restore \
+  -H 'Content-Type: application/json' -d '{}'
+
+# Into a new container, leaving the original alone
+curl -X POST http://localhost:8000/v1.0/backups/bkp_01JEXAMPLE/restore \
+  -H 'Content-Type: application/json' -d '{"TargetContainer":"documents-restored"}'
+
+# One container out of a whole-node backup, replacing everything in it
+curl -X POST http://localhost:8000/v1.0/backups/bkp_01JNIGHTLY/restore \
+  -H 'Content-Type: application/json' \
+  -d '{"SourceContainer":"documents","ClearTarget":true}'
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `TargetContainer` | none | Restore into this container, created if missing. Without it, each object goes back to the container it came from. |
+| `SourceContainer` | none | For a whole-node backup, restore only this container (by its name at backup time). Unknown name: `400`. |
+| `ClearTarget` | `false` | Delete every object in each target container first, so it holds exactly the backup's objects. |
+
+A whole-node backup that holds more than one container can be restored into a `TargetContainer` only
+with `SourceContainer` naming one of them; otherwise `400`.
+
+What a restore does:
+
+- Each object becomes the live object at its key in the target container, replacing whatever is live
+  there now.
+- A string gets a new row that shares the backed-up extent file. No bytes are copied.
+- A structured value is rebuilt from its snapshot into new member rows, and a new snapshot is
+  scheduled.
+- Labels, tags, content type, creation time, and expiry come from the backup. An object whose expiry
+  has passed since the backup is skipped and counted in `ExpiredSkipped`.
+- Containers that no longer exist are re-created with their identifier and settings; their RESP
+  database index is restored only if no other container has claimed it since.
+
+Only a `Completed` backup can be restored; any other state is `409 Conflict`. A backup whose export
+file is missing from storage is `409` too.
+
+```json
+{
+  "BackupId": "bkp_01JEXAMPLE",
+  "ObjectsRestored": 1820,
+  "StructuredRestored": 42,
+  "ExpiredSkipped": 3,
+  "Failed": 0,
+  "BytesRestored": 73400320,
+  "Registered": false,
+  "Containers": [ "documents-restored" ],
+  "Warnings": [],
+  "DurationMs": 812.4
+}
+```
+
+`Failed` counts objects that could not be restored, each described in `Warnings` (up to 1,000 lines).
+`Registered` is true when the database had no record of the backup and it was registered from its
+export first.
+
+Each restored object publishes a `Written` event, and the restore publishes one `BackupRestored`
+event.
+
+---
+
+## Restoring into a fresh database
+
+The export on the extent volume holds everything a restore needs beyond the files themselves. If the
+database is lost or replaced by an older copy, a backup can still be restored as long as the extent
+volume survives.
+
+From the command line, with the node's settings file:
+
+```bash
+dotnet PepperX.Server.dll rehydrate --from-backup bkp_01JNIGHTLY
+dotnet PepperX.Server.dll rehydrate --from-backup bkp_01JNIGHTLY --clear
+```
+
+It registers the backup from its export when the database has never seen it (adding its extent rows as
+`Retained`), restores every object into the container it came from, prints the restore result as JSON,
+and exits with `0` when nothing failed and `1` otherwise. `--clear` empties each restored container
+first, as `ClearTarget` does.
+
+Over REST, the same thing:
+
+```bash
+curl -X POST http://localhost:8000/v1.0/admin/rehydrate \
+  -H 'Content-Type: application/json' \
+  -d '{"FromBackup":"bkp_01JNIGHTLY","ClearTarget":true}'
+```
+
+The response is the restore result above instead of a rehydration report.
+
+`rehydrate --mode Rebuild` (rebuilding the database from extent files alone) restores live objects
+only. It does **not** bring back objects whose extents are `Retained`; use `--from-backup` for those.
+
+---
+
+## WebSockets and MCP
+
+| Action | REST | WebSocket operation | MCP tool |
+|---|---|---|---|
+| Take | `POST /v1.0/backups` | `BackupCreate` (Body: `Name`, `Container`, `RetentionDays`; the envelope's `Container` is used when the body names none) | `pepperx_backup_create` (`name`, `container`, `retentionDays`) |
+| List | `GET /v1.0/backups` | `BackupList` (Body: `MaxResults`, `ContinuationToken`, `Container`) | `pepperx_backup_list` (`container`, `maxResults`, `continuationToken`) |
+| Read | `GET /v1.0/backups/{id}` | `BackupRead` (Key: the backup id) | `pepperx_backup_read` (`backupId`) |
+| Delete | `DELETE /v1.0/backups/{id}` | `BackupDelete` (Key: the backup id) | `pepperx_backup_delete` (`backupId`) |
+| Restore | `POST /v1.0/backups/{id}/restore` | `BackupRestore` (Key: the backup id; Body: `TargetContainer`, `SourceContainer`, `ClearTarget`) | `pepperx_backup_restore` (`backupId`, `targetContainer`, `sourceContainer`, `clearTarget`) |
+
+The WebSocket and MCP create operations wait for the backup to complete; only REST offers
+`?async=true`. Status codes and errors match the REST routes (`BackupCreate` answers `201`,
+`BackupDelete` `204`). See [`WEBSOCKETS_API.md`](WEBSOCKETS_API.md) and [`MCP_API.md`](MCP_API.md).
+
+The dashboard has a Backups page, and the C#, Python, and JavaScript SDKs have backup methods.
+
+---
+
+## Settings
+
+```json
+{
+  "Backups": {
+    "RetentionDays": 0,
+    "MaxBackups": 0,
+    "StaleCreatingSeconds": 900
+  },
+  "Storage": {
+    "PendingExtentTimeoutSeconds": 3600
+  }
+}
+```
+
+| Setting | Default | Range | Meaning |
+|---|---|---|---|
+| `Backups.RetentionDays` | `0` | 0 to 36,500 | Days a new backup is kept, unless its request says otherwise. `0` keeps it until deleted. Set on each backup when it is created (its `ExpiresUtc`), so changing it does not affect existing backups. |
+| `Backups.MaxBackups` | `0` | 0 to 100,000 | Most completed backups kept; the oldest beyond it are deleted. `0` for no limit. |
+| `Backups.StaleCreatingSeconds` | `900` | 60 to 86,400 | A backup in `Creating` with no progress for this long is marked `Failed` (its node died). |
+| `Storage.PendingExtentTimeoutSeconds` | `3600` | 60 to 604,800 | How long a write intent may stay uncommitted before the janitor reclaims it and its file. Must be longer than any write can take. |
+
+Values outside a range are clamped. These settings are read from the settings file at startup.
+
+---
+
+## Retention
+
+On every janitor pass the backup service deletes completed backups whose `ExpiresUtc` has passed,
+then the oldest completed backups beyond `Backups.MaxBackups`. Each deletion releases references
+exactly as `DELETE /v1.0/backups/{id}` does and publishes `BackupDeleted`.
+
+---
+
+## The janitor
+
+The janitor runs every `Cluster.JanitorIntervalSeconds` on each node. For backups and references it:
+
+- reclaims `Pending` rows older than `Storage.PendingExtentTimeoutSeconds` and their files (a write
+  that committed has already consumed its intent, so it is never touched);
+- reclaims `Retained` extents whose last reference has gone;
+- runs retention and fails stale `Creating` backups;
+- publishes the reference figures for the statistics and gauges.
+
+Once an hour it also lists extent files that no row names and that are older than an hour. These
+**unreferenced files** are logged at Warn and counted in the `pepperx.storage.unreferenced_files` and
+`pepperx.storage.unreferenced_bytes` gauges, and **never deleted**: the database may be an older copy
+that does not know them. `rehydrate --mode Verify` lists them, and `rehydrate --mode Repair` adopts
+them. This replaces the orphan-file deletion of earlier v0.2.0 builds.
+
+---
+
+## Statistics, metrics, and events
+
+`GET /v1.0/admin/stats` has a `Backups` section:
+
+| Field | Meaning |
+|---|---|
+| `Applicable` | `false` on a Memory-mode node, with every count `0` |
+| `BackupCount`, `CompletedBackups` | Backups in any state, and completed ones |
+| `LastBackupUtc` | Completion time of the newest completed backup |
+| `ReferencedExtents` | Distinct extents referenced by at least one backup |
+| `RetainedExtents`, `RetainedBytes` | Extents kept only because a backup or a restored object references them |
+| `PendingExtents` | Write intents not yet committed |
+| `SnapshotExtents` | Current structured-value snapshot extents |
+| `UnreferencedFiles`, `UnreferencedBytes` | Files no row names, as of the janitor's last pass |
+
+Metrics, exported when telemetry is on (see [`TELEMETRY.md`](TELEMETRY.md)):
+
+| Instrument | Type | Meaning |
+|---|---|---|
+| `pepperx.backup.duration` | Histogram (s), tagged `pepperx.operation` (`create`, `restore`, `delete`) and `pepperx.status` | Duration of backup operations |
+| `pepperx.backup.operations` | Counter, same tags | Operations by kind and outcome |
+| `pepperx.backup.bytes` | Counter (bytes), tagged `pepperx.operation` | Bytes captured or restored |
+| `pepperx.backup.count` | Gauge | Backups |
+| `pepperx.storage.retained_extents`, `pepperx.storage.retained_bytes` | Gauges | Retained extents and their bytes |
+| `pepperx.storage.unreferenced_files`, `pepperx.storage.unreferenced_bytes` | Gauges | Files no row names (reported, never deleted) |
+
+The Grafana dashboards have a Backups row.
+
+Events published on the event bus (`ObjectEventBus`), with the backup id in `Key`
+and `BackupId`, the backup name in `Reason`, and its bytes in `SizeBytes`:
+
+| Event | When |
+|---|---|
+| `BackupCreated` | A backup completed |
+| `BackupDeleted` | A backup was deleted, by request or by retention |
+| `BackupRestored` | A backup was restored (each restored object also emits `Written`) |
+
+---
+
+## Memory mode
+
+A Memory-mode node keeps no extent files, so it has nothing to back up. Every backup route answers
+`409 NotSupportedInMode`:
+
+```json
+{
+  "Error": "NotSupportedInMode",
+  "Message": "Backups are not available in Memory mode: a Memory-mode node keeps no extent files. Use a Durable-mode node.",
+  "StatusCode": 409
+}
+```
+
+The WebSocket operations and MCP tools return the same error, `POST /v1.0/admin/rehydrate` (including
+`FromBackup`) answers `409 NotSupportedInMode`, and the `Backups` section of the statistics reports
+`"Applicable": false`. See [`MEMORY_MODE.md`](MEMORY_MODE.md).
+
+---
+
+## Limitations and recorded deviations
+
+- **The extents-to-containers foreign key is gone.** Migration 7 drops `extents_container_id_fkey`,
+  because a backup may reference an extent after its container is deleted. The check moved to insert
+  time: a row is made live only if its container exists, so no live row points at a missing container.
+- **Restored structured values lose their metadata object.** Labels, tags, and expiry are restored;
+  the freeform metadata object of a hash, list, JSON document, or other structured value is not.
+  Strings keep theirs.
+- **Strings and structured values are captured at slightly different moments.** Strings are
+  referenced in one statement; structured snapshots are referenced right after, in a short second
+  transaction. A write that lands between the two can appear in one part of the backup and not the
+  other. If a snapshot is reclaimed in that window, the capture starts over (up to three attempts).
+- **A restore holds the export in memory.** Restoring a backup of millions of objects needs memory in
+  proportion to its object count.
+- **`ExpiredRemoved` in a rehydration report** now means "not restored, file kept": the object had
+  expired, so it was not made live, and its file stays for the janitor and any backup that needs it.
+- **A storage-only rebuild does not recover `Retained` objects.** `rehydrate --mode Rebuild` rebuilds
+  live objects only; use `rehydrate --from-backup` to bring back what a backup holds.
+- **Backups share the volume.** A backup and its data are on the same extent volume and in the same
+  database; copy the volumes for disaster recovery.
+- **Durable mode only.** See [Memory mode](#memory-mode).
+
+---
+
+## See also
+
+- [`REST_API.md`](REST_API.md): the backup and rehydrate routes in the full API reference
+- [`DATA_TYPES.md`](DATA_TYPES.md): structured values and their snapshots
+- [`MEMORY_MODE.md`](MEMORY_MODE.md): why Memory mode refuses backups
+- [`TELEMETRY.md`](TELEMETRY.md): metrics and dashboards
+- [`docker/README.md`](docker/README.md): copying volumes for disaster recovery
