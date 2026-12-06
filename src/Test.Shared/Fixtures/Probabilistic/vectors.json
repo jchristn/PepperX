@@ -1,0 +1,7259 @@
+{
+"redis": "8.12.1",
+"scripts": [
+{
+"id": "BLM-01",
+"name": "BF.RESERVE argument checks and errors",
+"steps": [
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:a"
+],
+"resp2": "-ERR wrong number of arguments for 'bf.reserve' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'bf.reserve' command\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:a",
+"0.01"
+],
+"resp2": "-ERR wrong number of arguments for 'bf.reserve' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'bf.reserve' command\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:a",
+"x",
+"100"
+],
+"resp2": "-ERR bad error rate\r\n",
+"resp3": "-ERR bad error rate\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:a",
+"0",
+"100"
+],
+"resp2": "-ERR error rate must be in the range (0.000000, 1.000000)\r\n",
+"resp3": "-ERR error rate must be in the range (0.000000, 1.000000)\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:a",
+"1",
+"100"
+],
+"resp2": "-ERR error rate must be in the range (0.000000, 1.000000)\r\n",
+"resp3": "-ERR error rate must be in the range (0.000000, 1.000000)\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:a",
+"0.01",
+"x"
+],
+"resp2": "-ERR bad capacity\r\n",
+"resp3": "-ERR bad capacity\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:a",
+"0.01",
+"0"
+],
+"resp2": "-ERR capacity must be in the range [1, 1073741824]\r\n",
+"resp3": "-ERR capacity must be in the range [1, 1073741824]\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:a",
+"0.01",
+"1073741825"
+],
+"resp2": "-ERR capacity must be in the range [1, 1073741824]\r\n",
+"resp3": "-ERR capacity must be in the range [1, 1073741824]\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:a",
+"0.01",
+"100",
+"EXPANSION"
+],
+"resp2": "-ERR no expansion\r\n",
+"resp3": "-ERR no expansion\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:a",
+"0.01",
+"100",
+"EXPANSION",
+"x"
+],
+"resp2": "-ERR bad expansion\r\n",
+"resp3": "-ERR bad expansion\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:a",
+"0.01",
+"100",
+"NONSCALING",
+"EXPANSION",
+"2"
+],
+"resp2": "-Nonscaling filters cannot expand\r\n",
+"resp3": "-Nonscaling filters cannot expand\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:a",
+"0.01",
+"100",
+"EXPANSION",
+"40000"
+],
+"resp2": "-ERR expansion must be in the range [0, 32768]\r\n",
+"resp3": "-ERR expansion must be in the range [0, 32768]\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:a",
+"0.01",
+"100",
+"EXPANSION",
+"-1"
+],
+"resp2": "-ERR expansion must be in the range [0, 32768]\r\n",
+"resp3": "-ERR expansion must be in the range [0, 32768]\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:a",
+"0.01",
+"100",
+"a",
+"b",
+"c",
+"d"
+],
+"resp2": "-ERR wrong number of arguments for 'bf.reserve' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'bf.reserve' command\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:a",
+"0.01",
+"100",
+"extra"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:a",
+"0.5",
+"100"
+],
+"resp2": "-ERR item exists\r\n",
+"resp3": "-ERR item exists\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-01:a"
+],
+"resp2": "*10\r\n+Capacity\r\n:100\r\n+Size\r\n:240\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:0\r\n+Expansion rate\r\n:2\r\n",
+"resp3": "%5\r\n+Capacity\r\n:100\r\n+Size\r\n:240\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:0\r\n+Expansion rate\r\n:2\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:a",
+"0.01",
+"100"
+],
+"resp2": "-ERR item exists\r\n",
+"resp3": "-ERR item exists\r\n"
+},
+{
+"args": [
+"SET",
+"px11b:BLM-01:s",
+"v"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:s",
+"0.01",
+"100"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:b",
+"0.01",
+"100",
+"EXPANSION",
+"0"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-01:b"
+],
+"resp2": "*10\r\n+Capacity\r\n:100\r\n+Size\r\n:216\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:0\r\n+Expansion rate\r\n$-1\r\n",
+"resp3": "%5\r\n+Capacity\r\n:100\r\n+Size\r\n:216\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:0\r\n+Expansion rate\r\n_\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:c",
+"0.001",
+"1000",
+"NONSCALING"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-01:c"
+],
+"resp2": "*10\r\n+Capacity\r\n:1000\r\n+Size\r\n:1896\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:0\r\n+Expansion rate\r\n$-1\r\n",
+"resp3": "%5\r\n+Capacity\r\n:1000\r\n+Size\r\n:1896\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:0\r\n+Expansion rate\r\n_\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:d",
+"0.01",
+"100",
+"EXPANSION",
+"4"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-01:d"
+],
+"resp2": "*10\r\n+Capacity\r\n:100\r\n+Size\r\n:240\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:0\r\n+Expansion rate\r\n:4\r\n",
+"resp3": "%5\r\n+Capacity\r\n:100\r\n+Size\r\n:240\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:0\r\n+Expansion rate\r\n:4\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-01:e",
+"0.000001",
+"50000"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-01:e"
+],
+"resp2": "*10\r\n+Capacity\r\n:50000\r\n+Size\r\n:188840\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:0\r\n+Expansion rate\r\n:2\r\n",
+"resp3": "%5\r\n+Capacity\r\n:50000\r\n+Size\r\n:188840\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:0\r\n+Expansion rate\r\n:2\r\n"
+},
+{
+"args": [
+"BF.DEBUG",
+"px11b:BLM-01:e"
+],
+"resp2": "*2\r\n$6\r\nsize:0\r\n$82\r\nbytes:188744 bits:1509952 hashes:21 hashwidth:64 capacity:50000 size:0 ratio:5e-07\r\n",
+"resp3": "*2\r\n$6\r\nsize:0\r\n$82\r\nbytes:188744 bits:1509952 hashes:21 hashwidth:64 capacity:50000 size:0 ratio:5e-07\r\n"
+}
+]
+},
+{
+"id": "BLM-02",
+"name": "BF.ADD, MADD, EXISTS, MEXISTS, CARD, INFO fields",
+"steps": [
+{
+"args": [
+"BF.ADD",
+"px11b:BLM-02:a",
+"hello"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"BF.ADD",
+"px11b:BLM-02:a",
+"hello"
+],
+"resp2": ":0\r\n",
+"resp3": "#f\r\n"
+},
+{
+"args": [
+"BF.EXISTS",
+"px11b:BLM-02:a",
+"hello"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"BF.EXISTS",
+"px11b:BLM-02:a",
+"nope"
+],
+"resp2": ":0\r\n",
+"resp3": "#f\r\n"
+},
+{
+"args": [
+"BF.EXISTS",
+"px11b:BLM-02:missing",
+"x"
+],
+"resp2": ":0\r\n",
+"resp3": "#f\r\n"
+},
+{
+"args": [
+"BF.MADD",
+"px11b:BLM-02:a",
+"a",
+"b",
+"c",
+"hello"
+],
+"resp2": "*4\r\n:1\r\n:1\r\n:1\r\n:0\r\n",
+"resp3": "*4\r\n#t\r\n#t\r\n#t\r\n#f\r\n"
+},
+{
+"args": [
+"BF.MEXISTS",
+"px11b:BLM-02:a",
+"a",
+"b",
+"c",
+"d",
+"e"
+],
+"resp2": "*5\r\n:1\r\n:1\r\n:1\r\n:0\r\n:0\r\n",
+"resp3": "*5\r\n#t\r\n#t\r\n#t\r\n#f\r\n#f\r\n"
+},
+{
+"args": [
+"BF.MEXISTS",
+"px11b:BLM-02:missing",
+"a",
+"b"
+],
+"resp2": "*2\r\n:0\r\n:0\r\n",
+"resp3": "*2\r\n#f\r\n#f\r\n"
+},
+{
+"args": [
+"BF.CARD",
+"px11b:BLM-02:a"
+],
+"resp2": ":4\r\n",
+"resp3": ":4\r\n"
+},
+{
+"args": [
+"BF.CARD",
+"px11b:BLM-02:missing"
+],
+"resp2": ":0\r\n",
+"resp3": ":0\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-02:a"
+],
+"resp2": "*10\r\n+Capacity\r\n:100\r\n+Size\r\n:240\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:4\r\n+Expansion rate\r\n:2\r\n",
+"resp3": "%5\r\n+Capacity\r\n:100\r\n+Size\r\n:240\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:4\r\n+Expansion rate\r\n:2\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-02:a",
+"capacity"
+],
+"resp2": "*1\r\n:100\r\n",
+"resp3": "%1\r\n+Capacity\r\n:100\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-02:a",
+"SIZE"
+],
+"resp2": "*1\r\n:240\r\n",
+"resp3": "%1\r\n+Size\r\n:240\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-02:a",
+"filters"
+],
+"resp2": "*1\r\n:1\r\n",
+"resp3": "%1\r\n+Number of filters\r\n:1\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-02:a",
+"items"
+],
+"resp2": "*1\r\n:4\r\n",
+"resp3": "%1\r\n+Number of items inserted\r\n:4\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-02:a",
+"expansion"
+],
+"resp2": "*1\r\n:2\r\n",
+"resp3": "%1\r\n+Expansion rate\r\n:2\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-02:a",
+"exp"
+],
+"resp2": "-Invalid information value\r\n",
+"resp3": "-Invalid information value\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-02:a",
+"items",
+"extra"
+],
+"resp2": "-ERR wrong number of arguments for 'bf.info' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'bf.info' command\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-02:missing"
+],
+"resp2": "-ERR not found\r\n",
+"resp3": "-ERR not found\r\n"
+},
+{
+"args": [
+"BF.DEBUG",
+"px11b:BLM-02:a"
+],
+"resp2": "*2\r\n$6\r\nsize:4\r\n$73\r\nbytes:144 bits:1152 hashes:8 hashwidth:64 capacity:100 size:4 ratio:0.005\r\n",
+"resp3": "*2\r\n$6\r\nsize:4\r\n$73\r\nbytes:144 bits:1152 hashes:8 hashwidth:64 capacity:100 size:4 ratio:0.005\r\n"
+},
+{
+"args": [
+"BF.DEBUG",
+"px11b:BLM-02:missing"
+],
+"resp2": "-ERR not found\r\n",
+"resp3": "-ERR not found\r\n"
+},
+{
+"args": [
+"SET",
+"px11b:BLM-02:s",
+"v"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.ADD",
+"px11b:BLM-02:s",
+"x"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"BF.EXISTS",
+"px11b:BLM-02:s",
+"x"
+],
+"resp2": ":0\r\n",
+"resp3": "#f\r\n"
+},
+{
+"args": [
+"BF.MEXISTS",
+"px11b:BLM-02:s",
+"x",
+"y"
+],
+"resp2": "*2\r\n:0\r\n:0\r\n",
+"resp3": "*2\r\n#f\r\n#f\r\n"
+},
+{
+"args": [
+"BF.CARD",
+"px11b:BLM-02:s"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-02:s"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"BF.MADD",
+"px11b:BLM-02:s",
+"x"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"BF.ADD",
+"px11b:BLM-02:a"
+],
+"resp2": "-ERR wrong number of arguments for 'bf.add' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'bf.add' command\r\n"
+},
+{
+"args": [
+"BF.MADD",
+"px11b:BLM-02:a"
+],
+"resp2": "-ERR wrong number of arguments for 'bf.madd' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'bf.madd' command\r\n"
+},
+{
+"args": [
+"BF.EXISTS",
+"px11b:BLM-02:a"
+],
+"resp2": "-ERR wrong number of arguments for 'bf.exists' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'bf.exists' command\r\n"
+},
+{
+"args": [
+"BF.CARD"
+],
+"resp2": "-ERR wrong number of arguments for 'bf.card' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'bf.card' command\r\n"
+},
+{
+"args": [
+"BF.ADD",
+"px11b:BLM-02:a",
+""
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"BF.EXISTS",
+"px11b:BLM-02:a",
+""
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+}
+]
+},
+{
+"id": "BLM-03",
+"name": "Scaling: links added with expansion and tightened error",
+"steps": [
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-03:a",
+"0.01",
+"10",
+"EXPANSION",
+"2"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.MADD",
+"px11b:BLM-03:a",
+"i0",
+"i1",
+"i2",
+"i3",
+"i4",
+"i5",
+"i6",
+"i7",
+"i8",
+"i9",
+"i10",
+"i11",
+"i12",
+"i13",
+"i14",
+"i15",
+"i16",
+"i17",
+"i18",
+"i19",
+"i20",
+"i21",
+"i22",
+"i23",
+"i24",
+"i25",
+"i26",
+"i27",
+"i28",
+"i29",
+"i30",
+"i31",
+"i32",
+"i33",
+"i34",
+"i35",
+"i36",
+"i37",
+"i38",
+"i39",
+"i40",
+"i41",
+"i42",
+"i43",
+"i44",
+"i45",
+"i46",
+"i47",
+"i48",
+"i49",
+"i50",
+"i51",
+"i52",
+"i53",
+"i54",
+"i55",
+"i56",
+"i57",
+"i58",
+"i59"
+],
+"resp2": "*60\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:0\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n",
+"resp3": "*60\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#f\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-03:a"
+],
+"resp2": "*10\r\n+Capacity\r\n:70\r\n+Size\r\n:344\r\n+Number of filters\r\n:3\r\n+Number of items inserted\r\n:59\r\n+Expansion rate\r\n:2\r\n",
+"resp3": "%5\r\n+Capacity\r\n:70\r\n+Size\r\n:344\r\n+Number of filters\r\n:3\r\n+Number of items inserted\r\n:59\r\n+Expansion rate\r\n:2\r\n"
+},
+{
+"args": [
+"BF.DEBUG",
+"px11b:BLM-03:a"
+],
+"resp2": "*4\r\n$7\r\nsize:59\r\n$71\r\nbytes:16 bits:128 hashes:8 hashwidth:64 capacity:10 size:10 ratio:0.005\r\n$72\r\nbytes:32 bits:256 hashes:9 hashwidth:64 capacity:20 size:20 ratio:0.0025\r\n$74\r\nbytes:72 bits:576 hashes:10 hashwidth:64 capacity:40 size:29 ratio:0.00125\r\n",
+"resp3": "*4\r\n$7\r\nsize:59\r\n$71\r\nbytes:16 bits:128 hashes:8 hashwidth:64 capacity:10 size:10 ratio:0.005\r\n$72\r\nbytes:32 bits:256 hashes:9 hashwidth:64 capacity:20 size:20 ratio:0.0025\r\n$74\r\nbytes:72 bits:576 hashes:10 hashwidth:64 capacity:40 size:29 ratio:0.00125\r\n"
+},
+{
+"args": [
+"BF.CARD",
+"px11b:BLM-03:a"
+],
+"resp2": ":59\r\n",
+"resp3": ":59\r\n"
+},
+{
+"args": [
+"BF.MEXISTS",
+"px11b:BLM-03:a",
+"i0",
+"i7",
+"i14",
+"i21",
+"i28",
+"i35",
+"i42",
+"i49",
+"i56",
+"z0",
+"z1",
+"z2",
+"z3",
+"z4",
+"z5",
+"z6",
+"z7",
+"z8",
+"z9",
+"z10",
+"z11",
+"z12",
+"z13",
+"z14",
+"z15",
+"z16",
+"z17",
+"z18",
+"z19",
+"z20",
+"z21",
+"z22",
+"z23",
+"z24",
+"z25",
+"z26",
+"z27",
+"z28",
+"z29"
+],
+"resp2": "*39\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n",
+"resp3": "*39\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n"
+}
+]
+},
+{
+"id": "BLM-04",
+"name": "Non-scaling filter full stops BF.MADD and errors BF.ADD",
+"steps": [
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-04:a",
+"0.01",
+"5",
+"NONSCALING"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.MADD",
+"px11b:BLM-04:a",
+"n0",
+"n1",
+"n2",
+"n3",
+"n4",
+"n5",
+"n6",
+"n7",
+"n8",
+"n9",
+"n10",
+"n11"
+],
+"resp2": "*7\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:0\r\n-ERR non scaling filter is full\r\n",
+"resp3": "*7\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#f\r\n-ERR non scaling filter is full\r\n"
+},
+{
+"args": [
+"BF.ADD",
+"px11b:BLM-04:a",
+"extra1"
+],
+"resp2": "-ERR non scaling filter is full\r\n",
+"resp3": "-ERR non scaling filter is full\r\n"
+},
+{
+"args": [
+"BF.ADD",
+"px11b:BLM-04:a",
+"n0"
+],
+"resp2": ":0\r\n",
+"resp3": "#f\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-04:a"
+],
+"resp2": "*10\r\n+Capacity\r\n:5\r\n+Size\r\n:104\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:5\r\n+Expansion rate\r\n$-1\r\n",
+"resp3": "%5\r\n+Capacity\r\n:5\r\n+Size\r\n:104\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:5\r\n+Expansion rate\r\n_\r\n"
+},
+{
+"args": [
+"BF.CARD",
+"px11b:BLM-04:a"
+],
+"resp2": ":5\r\n",
+"resp3": ":5\r\n"
+}
+]
+},
+{
+"id": "BLM-05",
+"name": "BF.INSERT options and errors",
+"steps": [
+{
+"args": [
+"BF.INSERT",
+"px11b:BLM-05:a",
+"ITEMS"
+],
+"resp2": "-ERR wrong number of arguments for 'bf.insert' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'bf.insert' command\r\n"
+},
+{
+"args": [
+"BF.INSERT",
+"px11b:BLM-05:a",
+"CAPACITY"
+],
+"resp2": "-ERR wrong number of arguments for 'bf.insert' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'bf.insert' command\r\n"
+},
+{
+"args": [
+"BF.INSERT",
+"px11b:BLM-05:a",
+"CAPACITY",
+"x",
+"ITEMS",
+"a"
+],
+"resp2": "-Bad capacity\r\n",
+"resp3": "-Bad capacity\r\n"
+},
+{
+"args": [
+"BF.INSERT",
+"px11b:BLM-05:a",
+"CAPACITY",
+"0",
+"ITEMS",
+"a"
+],
+"resp2": "-Bad capacity\r\n",
+"resp3": "-Bad capacity\r\n"
+},
+{
+"args": [
+"BF.INSERT",
+"px11b:BLM-05:a",
+"ERROR",
+"2",
+"ITEMS",
+"a"
+],
+"resp2": "-Bad error rate\r\n",
+"resp3": "-Bad error rate\r\n"
+},
+{
+"args": [
+"BF.INSERT",
+"px11b:BLM-05:a",
+"ERROR",
+"x",
+"ITEMS",
+"a"
+],
+"resp2": "-Bad error rate\r\n",
+"resp3": "-Bad error rate\r\n"
+},
+{
+"args": [
+"BF.INSERT",
+"px11b:BLM-05:a",
+"EXPANSION",
+"99999",
+"ITEMS",
+"a"
+],
+"resp2": "-Bad expansion\r\n",
+"resp3": "-Bad expansion\r\n"
+},
+{
+"args": [
+"BF.INSERT",
+"px11b:BLM-05:a",
+"bogus",
+"ITEMS",
+"a"
+],
+"resp2": "-Unknown argument received\r\n",
+"resp3": "-Unknown argument received\r\n"
+},
+{
+"args": [
+"BF.INSERT",
+"px11b:BLM-05:a",
+"NOCREATE",
+"ITEMS",
+"a"
+],
+"resp2": "-ERR not found\r\n",
+"resp3": "-ERR not found\r\n"
+},
+{
+"args": [
+"BF.INSERT",
+"px11b:BLM-05:a",
+"CAPACITY",
+"50",
+"ERROR",
+"0.001",
+"EXPANSION",
+"3",
+"ITEMS",
+"a",
+"b",
+"c",
+"a"
+],
+"resp2": "*4\r\n:1\r\n:1\r\n:1\r\n:0\r\n",
+"resp3": "*4\r\n#t\r\n#t\r\n#t\r\n#f\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-05:a"
+],
+"resp2": "*10\r\n+Capacity\r\n:50\r\n+Size\r\n:200\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:3\r\n+Expansion rate\r\n:3\r\n",
+"resp3": "%5\r\n+Capacity\r\n:50\r\n+Size\r\n:200\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:3\r\n+Expansion rate\r\n:3\r\n"
+},
+{
+"args": [
+"BF.INSERT",
+"px11b:BLM-05:b",
+"NONSCALING",
+"CAPACITY",
+"3",
+"ITEMS",
+"a",
+"b",
+"c",
+"d",
+"e"
+],
+"resp2": "*4\r\n:1\r\n:1\r\n:1\r\n-ERR non scaling filter is full\r\n",
+"resp3": "*4\r\n#t\r\n#t\r\n#t\r\n-ERR non scaling filter is full\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-05:b"
+],
+"resp2": "*10\r\n+Capacity\r\n:3\r\n+Size\r\n:104\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:3\r\n+Expansion rate\r\n$-1\r\n",
+"resp3": "%5\r\n+Capacity\r\n:3\r\n+Size\r\n:104\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:3\r\n+Expansion rate\r\n_\r\n"
+},
+{
+"args": [
+"BF.INSERT",
+"px11b:BLM-05:c",
+"EXPANSION",
+"0",
+"CAPACITY",
+"2",
+"ITEMS",
+"x",
+"y",
+"z"
+],
+"resp2": "*3\r\n:1\r\n:1\r\n-ERR non scaling filter is full\r\n",
+"resp3": "*3\r\n#t\r\n#t\r\n-ERR non scaling filter is full\r\n"
+},
+{
+"args": [
+"BF.INSERT",
+"px11b:BLM-05:d",
+"e",
+"2",
+"c",
+"20",
+"i",
+"p",
+"q"
+],
+"resp2": "*2\r\n:1\r\n:1\r\n",
+"resp3": "*2\r\n#t\r\n#t\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-05:d"
+],
+"resp2": "*10\r\n+Capacity\r\n:20\r\n+Size\r\n:128\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:2\r\n+Expansion rate\r\n:2\r\n",
+"resp3": "%5\r\n+Capacity\r\n:20\r\n+Size\r\n:128\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:2\r\n+Expansion rate\r\n:2\r\n"
+},
+{
+"args": [
+"BF.INSERT",
+"px11b:BLM-05:e",
+"ERROR",
+"0.9",
+"ITEMS",
+"a"
+],
+"resp2": "*1\r\n:1\r\n",
+"resp3": "*1\r\n#t\r\n"
+},
+{
+"args": [
+"BF.DEBUG",
+"px11b:BLM-05:e"
+],
+"resp2": "*2\r\n$6\r\nsize:1\r\n$71\r\nbytes:56 bits:448 hashes:4 hashwidth:64 capacity:100 size:1 ratio:0.125\r\n",
+"resp3": "*2\r\n$6\r\nsize:1\r\n$71\r\nbytes:56 bits:448 hashes:4 hashwidth:64 capacity:100 size:1 ratio:0.125\r\n"
+},
+{
+"args": [
+"BF.INSERT",
+"px11b:BLM-05:a",
+"NOCREATE",
+"ITEMS",
+"d"
+],
+"resp2": "*1\r\n:1\r\n",
+"resp3": "*1\r\n#t\r\n"
+},
+{
+"args": [
+"BF.INSERT",
+"px11b:BLM-05:f",
+"ITEMS"
+],
+"resp2": "-ERR wrong number of arguments for 'bf.insert' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'bf.insert' command\r\n"
+},
+{
+"args": [
+"BF.INSERT",
+"px11b:BLM-05:f",
+"nc",
+"ITEMS",
+"a"
+],
+"resp2": "*1\r\n:1\r\n",
+"resp3": "*1\r\n#t\r\n"
+},
+{
+"args": [
+"SET",
+"px11b:BLM-05:s",
+"v"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.INSERT",
+"px11b:BLM-05:s",
+"ITEMS",
+"a"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+}
+]
+},
+{
+"id": "BLM-06",
+"name": "SCANDUMP and LOADCHUNK round trip and errors",
+"steps": [
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-06:a",
+"0.01",
+"300"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.MADD",
+"px11b:BLM-06:a",
+"d0",
+"d1",
+"d2",
+"d3",
+"d4",
+"d5",
+"d6",
+"d7",
+"d8",
+"d9",
+"d10",
+"d11",
+"d12",
+"d13",
+"d14",
+"d15",
+"d16",
+"d17",
+"d18",
+"d19",
+"d20",
+"d21",
+"d22",
+"d23",
+"d24",
+"d25",
+"d26",
+"d27",
+"d28",
+"d29",
+"d30",
+"d31",
+"d32",
+"d33",
+"d34",
+"d35",
+"d36",
+"d37",
+"d38",
+"d39",
+"d40",
+"d41",
+"d42",
+"d43",
+"d44",
+"d45",
+"d46",
+"d47",
+"d48",
+"d49",
+"d50",
+"d51",
+"d52",
+"d53",
+"d54",
+"d55",
+"d56",
+"d57",
+"d58",
+"d59",
+"d60",
+"d61",
+"d62",
+"d63",
+"d64",
+"d65",
+"d66",
+"d67",
+"d68",
+"d69",
+"d70",
+"d71",
+"d72",
+"d73",
+"d74",
+"d75",
+"d76",
+"d77",
+"d78",
+"d79"
+],
+"resp2": "*80\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n",
+"resp3": "*80\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n"
+},
+{
+"args": [
+"BF.RESERVE",
+"px11b:BLM-06:g",
+"0.01",
+"4",
+"EXPANSION",
+"2"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.MADD",
+"px11b:BLM-06:g",
+"g0",
+"g1",
+"g2",
+"g3",
+"g4",
+"g5",
+"g6",
+"g7",
+"g8",
+"g9",
+"g10",
+"g11",
+"g12",
+"g13",
+"g14",
+"g15",
+"g16",
+"g17",
+"g18",
+"g19"
+],
+"resp2": "*20\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n",
+"resp3": "*20\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n"
+},
+{
+"args": [
+"BF.SCANDUMP",
+"px11b:BLM-06:a",
+"0"
+],
+"resp2": "*2\r\n:1\r\n$73\r\nP\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0001\u0000\u0000\u0000\u0005\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u00a0\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\r\u0000\u0000\u0000\u0000\u0000\u0000P\u0000\u0000\u0000\u0000\u0000\u0000\u0000{\u0014\u00aeG\u00e1zt?\u00e9\u0086/\u00b25\u000e&@\b\u0000\u0000\u0000,\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\r\n",
+"resp3": "*2\r\n:1\r\n$73\r\nP\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0001\u0000\u0000\u0000\u0005\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u00a0\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\r\u0000\u0000\u0000\u0000\u0000\u0000P\u0000\u0000\u0000\u0000\u0000\u0000\u0000{\u0014\u00aeG\u00e1zt?\u00e9\u0086/\u00b25\u000e&@\b\u0000\u0000\u0000,\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\r\n"
+},
+{
+"args": [
+"BF.SCANDUMP",
+"px11b:BLM-06:a",
+"1"
+],
+"resp2": "*2\r\n:417\r\n$416\r\n\u0000\u00a0\u000e\u0002\u0006\u0002\u00e8\u0010\u0098\tF\b\u0002\u0082\u0000\u0000\u0006\u0000,$\u00a1\u00a0\u0010\u00a4\u0006\b\b\u0090\u0001\u0000\u0000\b \u0000\u0000@\u0084\u00c9\u0000P\r\u0000\u0082\b\u0084\u0000\u0002$\u0000\n(\u00020\u0001@\u00c0\u0001 \b\u0000$\u0000\u00a0 \u00c0\u0000\u0082\n\u0002 \u00a8\u0005\b\u0000\u008e\u0090\u0002\u0004\u0090@\u0000%\u0000\u0082\u0099\n\u0000\u0000\b\u0004!\u0088\u0010\u0080\u00004@@\u0000@ \u0089\u00a4\b\u0000\u0000\u0004P\u00a4b\u0000!`\u0012l\u0088h\u0082\u0004\u00a0\u0089\u0005T\u0001\u00c8\u0004\u0001`\u0010\b!@\u0001a\u0004\u0000$\u0000\u008c@\u0000@\u0000\b\u00a6 \u0010\u0000\u0080\"\u0002\u0091\u0000\u0000\u0000 \u0082\u0000 \u0000\u0000*$`\u0007\u0080$\u0002 \u00a4\u0000\u0004@\u00c0\u0082 \u0000B\u0000\u0082\u0010\n\u00d0\b\u0018\u0000\u00a3\u00c4\u00a0\u00a8\u0010*\u0080\u0004\u00c0(\u0005!\u000e\u0002\bP\u0000\u00e0\u00c0\u0001`\u0002\f\u0014\b\u0000(\u0010\u000b\u0000(\u0002 \u00a8\u0080\u0091\u0000 \u0010\u0010\u0000`\u0080\u0080\u0000\u0082\u0002\u0081\u00c2\u0000\u0000L\u0006\u0000\u0000\u0001TD\u0000@\u00d0Q\u0000\u0014\u0000b\b \f\u0000\u0000\u0090\u0000-P\u00a0P\u0088@!`\u00d9$\u0000\u0002\u0000\u0000H\u0000\u00000\u0000`0\u0000\u0000\u0000 \u0000@h\u0080$\u00a1\u0000\u0080$2\u0000\u0000\u0000\u0002\u00000\u0000\u0088\u00102\u00a8\u0000`B\u000b\u0000\u0081\u00b8\u0002(\u0084D\n\u0084\u0010(\u0010\u0000\u0000$ \b\u0082P\u0080 \u0000\u0004\u0010`\u0000\u0002\u0082\u0082\u0000\u0004@\u0000\u0000\f\u0016\u00c0\u0004\u0084\b\b\b \u0000\t\u0002 \u0000\u0000\u00c1 \u0080a\u0004@\u0099 \u0004\u00a0CL@\u0000\u0000\u0001\u0001\u0000\u0000\u0000@\u0080\u0006\t$\u0080@(\u0002 T\b\"(%\u0000\u0080\u0000\b \u0000\b\u0000\u0000\u0080\u0000I\u0000\u0084\u0085\u0006\u00c3\u0000\u0002\u0005\u0080\u0000\u0004\r\n",
+"resp3": "*2\r\n:417\r\n$416\r\n\u0000\u00a0\u000e\u0002\u0006\u0002\u00e8\u0010\u0098\tF\b\u0002\u0082\u0000\u0000\u0006\u0000,$\u00a1\u00a0\u0010\u00a4\u0006\b\b\u0090\u0001\u0000\u0000\b \u0000\u0000@\u0084\u00c9\u0000P\r\u0000\u0082\b\u0084\u0000\u0002$\u0000\n(\u00020\u0001@\u00c0\u0001 \b\u0000$\u0000\u00a0 \u00c0\u0000\u0082\n\u0002 \u00a8\u0005\b\u0000\u008e\u0090\u0002\u0004\u0090@\u0000%\u0000\u0082\u0099\n\u0000\u0000\b\u0004!\u0088\u0010\u0080\u00004@@\u0000@ \u0089\u00a4\b\u0000\u0000\u0004P\u00a4b\u0000!`\u0012l\u0088h\u0082\u0004\u00a0\u0089\u0005T\u0001\u00c8\u0004\u0001`\u0010\b!@\u0001a\u0004\u0000$\u0000\u008c@\u0000@\u0000\b\u00a6 \u0010\u0000\u0080\"\u0002\u0091\u0000\u0000\u0000 \u0082\u0000 \u0000\u0000*$`\u0007\u0080$\u0002 \u00a4\u0000\u0004@\u00c0\u0082 \u0000B\u0000\u0082\u0010\n\u00d0\b\u0018\u0000\u00a3\u00c4\u00a0\u00a8\u0010*\u0080\u0004\u00c0(\u0005!\u000e\u0002\bP\u0000\u00e0\u00c0\u0001`\u0002\f\u0014\b\u0000(\u0010\u000b\u0000(\u0002 \u00a8\u0080\u0091\u0000 \u0010\u0010\u0000`\u0080\u0080\u0000\u0082\u0002\u0081\u00c2\u0000\u0000L\u0006\u0000\u0000\u0001TD\u0000@\u00d0Q\u0000\u0014\u0000b\b \f\u0000\u0000\u0090\u0000-P\u00a0P\u0088@!`\u00d9$\u0000\u0002\u0000\u0000H\u0000\u00000\u0000`0\u0000\u0000\u0000 \u0000@h\u0080$\u00a1\u0000\u0080$2\u0000\u0000\u0000\u0002\u00000\u0000\u0088\u00102\u00a8\u0000`B\u000b\u0000\u0081\u00b8\u0002(\u0084D\n\u0084\u0010(\u0010\u0000\u0000$ \b\u0082P\u0080 \u0000\u0004\u0010`\u0000\u0002\u0082\u0082\u0000\u0004@\u0000\u0000\f\u0016\u00c0\u0004\u0084\b\b\b \u0000\t\u0002 \u0000\u0000\u00c1 \u0080a\u0004@\u0099 \u0004\u00a0CL@\u0000\u0000\u0001\u0001\u0000\u0000\u0000@\u0080\u0006\t$\u0080@(\u0002 T\b\"(%\u0000\u0080\u0000\b \u0000\b\u0000\u0000\u0080\u0000I\u0000\u0084\u0085\u0006\u00c3\u0000\u0002\u0005\u0080\u0000\u0004\r\n"
+},
+{
+"args": [
+"BF.SCANDUMP",
+"px11b:BLM-06:a",
+"417"
+],
+"resp2": "*2\r\n:0\r\n$0\r\n\r\n",
+"resp3": "*2\r\n:0\r\n$0\r\n\r\n"
+},
+{
+"args": [
+"BF.LOADCHUNK",
+"px11b:BLM-06:a2",
+"1",
+"P\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0001\u0000\u0000\u0000\u0005\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u00a0\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\r\u0000\u0000\u0000\u0000\u0000\u0000P\u0000\u0000\u0000\u0000\u0000\u0000\u0000{\u0014\u00aeG\u00e1zt?\u00e9\u0086/\u00b25\u000e&@\b\u0000\u0000\u0000,\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.LOADCHUNK",
+"px11b:BLM-06:a2",
+"417",
+"\u0000\u00a0\u000e\u0002\u0006\u0002\u00e8\u0010\u0098\tF\b\u0002\u0082\u0000\u0000\u0006\u0000,$\u00a1\u00a0\u0010\u00a4\u0006\b\b\u0090\u0001\u0000\u0000\b \u0000\u0000@\u0084\u00c9\u0000P\r\u0000\u0082\b\u0084\u0000\u0002$\u0000\n(\u00020\u0001@\u00c0\u0001 \b\u0000$\u0000\u00a0 \u00c0\u0000\u0082\n\u0002 \u00a8\u0005\b\u0000\u008e\u0090\u0002\u0004\u0090@\u0000%\u0000\u0082\u0099\n\u0000\u0000\b\u0004!\u0088\u0010\u0080\u00004@@\u0000@ \u0089\u00a4\b\u0000\u0000\u0004P\u00a4b\u0000!`\u0012l\u0088h\u0082\u0004\u00a0\u0089\u0005T\u0001\u00c8\u0004\u0001`\u0010\b!@\u0001a\u0004\u0000$\u0000\u008c@\u0000@\u0000\b\u00a6 \u0010\u0000\u0080\"\u0002\u0091\u0000\u0000\u0000 \u0082\u0000 \u0000\u0000*$`\u0007\u0080$\u0002 \u00a4\u0000\u0004@\u00c0\u0082 \u0000B\u0000\u0082\u0010\n\u00d0\b\u0018\u0000\u00a3\u00c4\u00a0\u00a8\u0010*\u0080\u0004\u00c0(\u0005!\u000e\u0002\bP\u0000\u00e0\u00c0\u0001`\u0002\f\u0014\b\u0000(\u0010\u000b\u0000(\u0002 \u00a8\u0080\u0091\u0000 \u0010\u0010\u0000`\u0080\u0080\u0000\u0082\u0002\u0081\u00c2\u0000\u0000L\u0006\u0000\u0000\u0001TD\u0000@\u00d0Q\u0000\u0014\u0000b\b \f\u0000\u0000\u0090\u0000-P\u00a0P\u0088@!`\u00d9$\u0000\u0002\u0000\u0000H\u0000\u00000\u0000`0\u0000\u0000\u0000 \u0000@h\u0080$\u00a1\u0000\u0080$2\u0000\u0000\u0000\u0002\u00000\u0000\u0088\u00102\u00a8\u0000`B\u000b\u0000\u0081\u00b8\u0002(\u0084D\n\u0084\u0010(\u0010\u0000\u0000$ \b\u0082P\u0080 \u0000\u0004\u0010`\u0000\u0002\u0082\u0082\u0000\u0004@\u0000\u0000\f\u0016\u00c0\u0004\u0084\b\b\b \u0000\t\u0002 \u0000\u0000\u00c1 \u0080a\u0004@\u0099 \u0004\u00a0CL@\u0000\u0000\u0001\u0001\u0000\u0000\u0000@\u0080\u0006\t$\u0080@(\u0002 T\b\"(%\u0000\u0080\u0000\b \u0000\b\u0000\u0000\u0080\u0000I\u0000\u0084\u0085\u0006\u00c3\u0000\u0002\u0005\u0080\u0000\u0004"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.SCANDUMP",
+"px11b:BLM-06:g",
+"0"
+],
+"resp2": "*2\r\n:1\r\n$179\r\n\u0014\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0003\u0000\u0000\u0000\u0005\u0000\u0000\u0000\u0002\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\u0000\u0000@\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0004\u0000\u0000\u0000\u0000\u0000\u0000\u0000{\u0014\u00aeG\u00e1zt?\u00e9\u0086/\u00b25\u000e&@\b\u0000\u0000\u0000\u0004\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0010\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0080\u0000\u0000\u0000\u0000\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\u0000\u0000{\u0014\u00aeG\u00e1zd?J\u00f7\u00d4\u009e\u00de\u00f0(@\t\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000 \u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\u0000\u0000{\u0014\u00aeG\u00e1zT?\u00aagz\u008b\u0087\u00d3+@\n\u0000\u0000\u0000\u0010\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\r\n",
+"resp3": "*2\r\n:1\r\n$179\r\n\u0014\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0003\u0000\u0000\u0000\u0005\u0000\u0000\u0000\u0002\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\u0000\u0000@\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0004\u0000\u0000\u0000\u0000\u0000\u0000\u0000{\u0014\u00aeG\u00e1zt?\u00e9\u0086/\u00b25\u000e&@\b\u0000\u0000\u0000\u0004\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0010\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0080\u0000\u0000\u0000\u0000\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\u0000\u0000{\u0014\u00aeG\u00e1zd?J\u00f7\u00d4\u009e\u00de\u00f0(@\t\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000 \u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\u0000\u0000{\u0014\u00aeG\u00e1zT?\u00aagz\u008b\u0087\u00d3+@\n\u0000\u0000\u0000\u0010\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\r\n"
+},
+{
+"args": [
+"BF.SCANDUMP",
+"px11b:BLM-06:g",
+"1"
+],
+"resp2": "*2\r\n:9\r\n$8\r\n\u00ae\u001a\u0080\u0003pu\f\u0080\r\n",
+"resp3": "*2\r\n:9\r\n$8\r\n\u00ae\u001a\u0080\u0003pu\f\u0080\r\n"
+},
+{
+"args": [
+"BF.SCANDUMP",
+"px11b:BLM-06:g",
+"9"
+],
+"resp2": "*2\r\n:25\r\n$16\r\n\u008a\u0014C(\u00a1\u00b4\u00b4\u00f9\u00bf\u00ba\u00ab\u0088\u00e2\u00c2\u0006J\r\n",
+"resp3": "*2\r\n:25\r\n$16\r\n\u008a\u0014C(\u00a1\u00b4\u00b4\u00f9\u00bf\u00ba\u00ab\u0088\u00e2\u00c2\u0006J\r\n"
+},
+{
+"args": [
+"BF.SCANDUMP",
+"px11b:BLM-06:g",
+"25"
+],
+"resp2": "*2\r\n:57\r\n$32\r\n*\u0082\u0000a\u00e0\u0000\u0006D\u008a\b5\u00002\u00d0\u0000\u00aa\u0088\t,\b\u00c4\u0096$\u0001\u0012\n2\u0001\u0000\u0080`?\r\n",
+"resp3": "*2\r\n:57\r\n$32\r\n*\u0082\u0000a\u00e0\u0000\u0006D\u008a\b5\u00002\u00d0\u0000\u00aa\u0088\t,\b\u00c4\u0096$\u0001\u0012\n2\u0001\u0000\u0080`?\r\n"
+},
+{
+"args": [
+"BF.SCANDUMP",
+"px11b:BLM-06:g",
+"57"
+],
+"resp2": "*2\r\n:0\r\n$0\r\n\r\n",
+"resp3": "*2\r\n:0\r\n$0\r\n\r\n"
+},
+{
+"args": [
+"BF.LOADCHUNK",
+"px11b:BLM-06:g2",
+"1",
+"\u0014\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0003\u0000\u0000\u0000\u0005\u0000\u0000\u0000\u0002\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\u0000\u0000@\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0004\u0000\u0000\u0000\u0000\u0000\u0000\u0000{\u0014\u00aeG\u00e1zt?\u00e9\u0086/\u00b25\u000e&@\b\u0000\u0000\u0000\u0004\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0010\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0080\u0000\u0000\u0000\u0000\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\u0000\u0000{\u0014\u00aeG\u00e1zd?J\u00f7\u00d4\u009e\u00de\u00f0(@\t\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000 \u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\u0000\u0000{\u0014\u00aeG\u00e1zT?\u00aagz\u008b\u0087\u00d3+@\n\u0000\u0000\u0000\u0010\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.LOADCHUNK",
+"px11b:BLM-06:g2",
+"9",
+"\u00ae\u001a\u0080\u0003pu\f\u0080"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.LOADCHUNK",
+"px11b:BLM-06:g2",
+"25",
+"\u008a\u0014C(\u00a1\u00b4\u00b4\u00f9\u00bf\u00ba\u00ab\u0088\u00e2\u00c2\u0006J"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.LOADCHUNK",
+"px11b:BLM-06:g2",
+"57",
+"*\u0082\u0000a\u00e0\u0000\u0006D\u008a\b5\u00002\u00d0\u0000\u00aa\u0088\t,\b\u00c4\u0096$\u0001\u0012\n2\u0001\u0000\u0080`?"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.MEXISTS",
+"px11b:BLM-06:a2",
+"d0",
+"d9",
+"d18",
+"d27",
+"d36",
+"d45",
+"d54",
+"d63",
+"d72",
+"x1",
+"x2",
+"x3"
+],
+"resp2": "*12\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:0\r\n:0\r\n:0\r\n",
+"resp3": "*12\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#f\r\n#f\r\n#f\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-06:a2"
+],
+"resp2": "*10\r\n+Capacity\r\n:300\r\n+Size\r\n:512\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:80\r\n+Expansion rate\r\n:2\r\n",
+"resp3": "%5\r\n+Capacity\r\n:300\r\n+Size\r\n:512\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:80\r\n+Expansion rate\r\n:2\r\n"
+},
+{
+"args": [
+"BF.MEXISTS",
+"px11b:BLM-06:g2",
+"g0",
+"g5",
+"g19",
+"h1"
+],
+"resp2": "*4\r\n:1\r\n:1\r\n:1\r\n:0\r\n",
+"resp3": "*4\r\n#t\r\n#t\r\n#t\r\n#f\r\n"
+},
+{
+"args": [
+"BF.INFO",
+"px11b:BLM-06:g2"
+],
+"resp2": "*10\r\n+Capacity\r\n:28\r\n+Size\r\n:280\r\n+Number of filters\r\n:3\r\n+Number of items inserted\r\n:20\r\n+Expansion rate\r\n:2\r\n",
+"resp3": "%5\r\n+Capacity\r\n:28\r\n+Size\r\n:280\r\n+Number of filters\r\n:3\r\n+Number of items inserted\r\n:20\r\n+Expansion rate\r\n:2\r\n"
+},
+{
+"args": [
+"BF.DEBUG",
+"px11b:BLM-06:g2"
+],
+"resp2": "*4\r\n$7\r\nsize:20\r\n$67\r\nbytes:8 bits:64 hashes:8 hashwidth:64 capacity:4 size:4 ratio:0.005\r\n$70\r\nbytes:16 bits:128 hashes:9 hashwidth:64 capacity:8 size:8 ratio:0.0025\r\n$73\r\nbytes:32 bits:256 hashes:10 hashwidth:64 capacity:16 size:8 ratio:0.00125\r\n",
+"resp3": "*4\r\n$7\r\nsize:20\r\n$67\r\nbytes:8 bits:64 hashes:8 hashwidth:64 capacity:4 size:4 ratio:0.005\r\n$70\r\nbytes:16 bits:128 hashes:9 hashwidth:64 capacity:8 size:8 ratio:0.0025\r\n$73\r\nbytes:32 bits:256 hashes:10 hashwidth:64 capacity:16 size:8 ratio:0.00125\r\n"
+},
+{
+"args": [
+"BF.SCANDUMP",
+"px11b:BLM-06:a",
+"0x"
+],
+"resp2": "-Second argument must be numeric\r\n",
+"resp3": "-Second argument must be numeric\r\n"
+},
+{
+"args": [
+"BF.SCANDUMP",
+"px11b:BLM-06:a",
+"-1"
+],
+"resp2": "*2\r\n:0\r\n$0\r\n\r\n",
+"resp3": "*2\r\n:0\r\n$0\r\n\r\n"
+},
+{
+"args": [
+"BF.SCANDUMP",
+"px11b:BLM-06:a",
+"999999"
+],
+"resp2": "*2\r\n:0\r\n$0\r\n\r\n",
+"resp3": "*2\r\n:0\r\n$0\r\n\r\n"
+},
+{
+"args": [
+"BF.SCANDUMP",
+"px11b:BLM-06:missing",
+"0"
+],
+"resp2": "-ERR not found\r\n",
+"resp3": "-ERR not found\r\n"
+},
+{
+"args": [
+"BF.LOADCHUNK",
+"px11b:BLM-06:z",
+"x",
+"abc"
+],
+"resp2": "-ERR Second argument must be numeric\r\n",
+"resp3": "-ERR Second argument must be numeric\r\n"
+},
+{
+"args": [
+"BF.LOADCHUNK",
+"px11b:BLM-06:z",
+"1",
+"abc"
+],
+"resp2": "-ERR received bad data\r\n",
+"resp3": "-ERR received bad data\r\n"
+},
+{
+"args": [
+"BF.LOADCHUNK",
+"px11b:BLM-06:z",
+"2",
+"abc"
+],
+"resp2": "-ERR not found\r\n",
+"resp3": "-ERR not found\r\n"
+},
+{
+"args": [
+"BF.LOADCHUNK",
+"px11b:BLM-06:a",
+"1",
+"abc"
+],
+"resp2": "-ERR received bad data\r\n",
+"resp3": "-ERR received bad data\r\n"
+},
+{
+"args": [
+"BF.LOADCHUNK",
+"px11b:BLM-06:a",
+"999999",
+"abc"
+],
+"resp2": "-ERR invalid offset - no link found\r\n",
+"resp3": "-ERR invalid offset - no link found\r\n"
+},
+{
+"args": [
+"BF.LOADCHUNK",
+"px11b:BLM-06:a",
+"3",
+"abcdef"
+],
+"resp2": "-ERR received bad data\r\n",
+"resp3": "-ERR received bad data\r\n"
+},
+{
+"args": [
+"SET",
+"px11b:BLM-06:s",
+"v"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"BF.SCANDUMP",
+"px11b:BLM-06:s",
+"0"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"BF.LOADCHUNK",
+"px11b:BLM-06:s",
+"1",
+"abc"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+}
+]
+},
+{
+"id": "CUK-01",
+"name": "CF.RESERVE argument checks and errors",
+"steps": [
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:a"
+],
+"resp2": "-ERR wrong number of arguments for 'cf.reserve' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'cf.reserve' command\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:a",
+"100",
+"BUCKETSIZE"
+],
+"resp2": "-ERR wrong number of arguments for 'cf.reserve' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'cf.reserve' command\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:a",
+"x"
+],
+"resp2": "-Bad capacity\r\n",
+"resp3": "-Bad capacity\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:a",
+"1"
+],
+"resp2": "-Capacity must be in the range [2 * BUCKETSIZE, 1073741824]\r\n",
+"resp3": "-Capacity must be in the range [2 * BUCKETSIZE, 1073741824]\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:a",
+"2000000000"
+],
+"resp2": "-Capacity must be in the range [2 * BUCKETSIZE, 1073741824]\r\n",
+"resp3": "-Capacity must be in the range [2 * BUCKETSIZE, 1073741824]\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:a",
+"100",
+"BUCKETSIZE",
+"x"
+],
+"resp2": "-Couldn't parse BUCKETSIZE\r\n",
+"resp3": "-Couldn't parse BUCKETSIZE\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:a",
+"100",
+"BUCKETSIZE",
+"0"
+],
+"resp2": "-BUCKETSIZE: value must be in the range [1, 255]\r\n",
+"resp3": "-BUCKETSIZE: value must be in the range [1, 255]\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:a",
+"100",
+"BUCKETSIZE",
+"256"
+],
+"resp2": "-BUCKETSIZE: value must be in the range [1, 255]\r\n",
+"resp3": "-BUCKETSIZE: value must be in the range [1, 255]\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:a",
+"100",
+"BUCKETSIZE",
+"60"
+],
+"resp2": "-Capacity must be in the range [2 * BUCKETSIZE, 1073741824]\r\n",
+"resp3": "-Capacity must be in the range [2 * BUCKETSIZE, 1073741824]\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:a",
+"100",
+"MAXITERATIONS",
+"x"
+],
+"resp2": "-Couldn't parse MAXITERATIONS\r\n",
+"resp3": "-Couldn't parse MAXITERATIONS\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:a",
+"100",
+"MAXITERATIONS",
+"0"
+],
+"resp2": "-MAXITERATIONS: value must be in the range [1, 65535]\r\n",
+"resp3": "-MAXITERATIONS: value must be in the range [1, 65535]\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:a",
+"100",
+"MAXITERATIONS",
+"70000"
+],
+"resp2": "-MAXITERATIONS: value must be in the range [1, 65535]\r\n",
+"resp3": "-MAXITERATIONS: value must be in the range [1, 65535]\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:a",
+"100",
+"EXPANSION",
+"x"
+],
+"resp2": "-Couldn't parse EXPANSION\r\n",
+"resp3": "-Couldn't parse EXPANSION\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:a",
+"100",
+"EXPANSION",
+"40000"
+],
+"resp2": "-EXPANSION: value must be in the range [0, 32768]\r\n",
+"resp3": "-EXPANSION: value must be in the range [0, 32768]\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:a",
+"100",
+"foo",
+"bar"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:a",
+"100"
+],
+"resp2": "-ERR item exists\r\n",
+"resp3": "-ERR item exists\r\n"
+},
+{
+"args": [
+"CF.INFO",
+"px11b:CUK-01:a"
+],
+"resp2": "*16\r\n+Size\r\n:184\r\n+Number of buckets\r\n:64\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:0\r\n+Number of items deleted\r\n:0\r\n+Bucket size\r\n:2\r\n+Expansion rate\r\n:1\r\n+Max iterations\r\n:20\r\n",
+"resp3": "%8\r\n+Size\r\n:184\r\n+Number of buckets\r\n:64\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:0\r\n+Number of items deleted\r\n:0\r\n+Bucket size\r\n:2\r\n+Expansion rate\r\n:1\r\n+Max iterations\r\n:20\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:a",
+"100"
+],
+"resp2": "-ERR item exists\r\n",
+"resp3": "-ERR item exists\r\n"
+},
+{
+"args": [
+"SET",
+"px11b:CUK-01:s",
+"v"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:s",
+"100"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:b",
+"1000",
+"BUCKETSIZE",
+"4",
+"MAXITERATIONS",
+"50",
+"EXPANSION",
+"3"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CF.INFO",
+"px11b:CUK-01:b"
+],
+"resp2": "*16\r\n+Size\r\n:1080\r\n+Number of buckets\r\n:256\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:0\r\n+Number of items deleted\r\n:0\r\n+Bucket size\r\n:4\r\n+Expansion rate\r\n:4\r\n+Max iterations\r\n:50\r\n",
+"resp3": "%8\r\n+Size\r\n:1080\r\n+Number of buckets\r\n:256\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:0\r\n+Number of items deleted\r\n:0\r\n+Bucket size\r\n:4\r\n+Expansion rate\r\n:4\r\n+Max iterations\r\n:50\r\n"
+},
+{
+"args": [
+"CF.DEBUG",
+"px11b:CUK-01:b"
+],
+"resp2": "$79\r\nbktsize:4 buckets:256 items:0 deletes:0 filters:1 max_iterations:50 expansion:4\r\n",
+"resp3": "$79\r\nbktsize:4 buckets:256 items:0 deletes:0 filters:1 max_iterations:50 expansion:4\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:c",
+"7",
+"BUCKETSIZE",
+"3"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CF.INFO",
+"px11b:CUK-01:c"
+],
+"resp2": "*16\r\n+Size\r\n:62\r\n+Number of buckets\r\n:2\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:0\r\n+Number of items deleted\r\n:0\r\n+Bucket size\r\n:3\r\n+Expansion rate\r\n:1\r\n+Max iterations\r\n:20\r\n",
+"resp3": "%8\r\n+Size\r\n:62\r\n+Number of buckets\r\n:2\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:0\r\n+Number of items deleted\r\n:0\r\n+Bucket size\r\n:3\r\n+Expansion rate\r\n:1\r\n+Max iterations\r\n:20\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-01:d",
+"4",
+"EXPANSION",
+"0"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CF.INFO",
+"px11b:CUK-01:d"
+],
+"resp2": "*16\r\n+Size\r\n:60\r\n+Number of buckets\r\n:2\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:0\r\n+Number of items deleted\r\n:0\r\n+Bucket size\r\n:2\r\n+Expansion rate\r\n:0\r\n+Max iterations\r\n:20\r\n",
+"resp3": "%8\r\n+Size\r\n:60\r\n+Number of buckets\r\n:2\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:0\r\n+Number of items deleted\r\n:0\r\n+Bucket size\r\n:2\r\n+Expansion rate\r\n:0\r\n+Max iterations\r\n:20\r\n"
+}
+]
+},
+{
+"id": "CUK-02",
+"name": "CF.ADD, ADDNX, EXISTS, MEXISTS, COUNT, DEL",
+"steps": [
+{
+"args": [
+"CF.ADD",
+"px11b:CUK-02:a",
+"x"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.ADD",
+"px11b:CUK-02:a",
+"x"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.ADDNX",
+"px11b:CUK-02:a",
+"x"
+],
+"resp2": ":0\r\n",
+"resp3": "#f\r\n"
+},
+{
+"args": [
+"CF.ADDNX",
+"px11b:CUK-02:a",
+"y"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.COUNT",
+"px11b:CUK-02:a",
+"x"
+],
+"resp2": ":2\r\n",
+"resp3": ":2\r\n"
+},
+{
+"args": [
+"CF.COUNT",
+"px11b:CUK-02:a",
+"y"
+],
+"resp2": ":1\r\n",
+"resp3": ":1\r\n"
+},
+{
+"args": [
+"CF.COUNT",
+"px11b:CUK-02:a",
+"z"
+],
+"resp2": ":0\r\n",
+"resp3": ":0\r\n"
+},
+{
+"args": [
+"CF.EXISTS",
+"px11b:CUK-02:a",
+"x"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.EXISTS",
+"px11b:CUK-02:a",
+"nope"
+],
+"resp2": ":0\r\n",
+"resp3": "#f\r\n"
+},
+{
+"args": [
+"CF.MEXISTS",
+"px11b:CUK-02:a",
+"x",
+"y",
+"z"
+],
+"resp2": "*3\r\n:1\r\n:1\r\n:0\r\n",
+"resp3": "*3\r\n#t\r\n#t\r\n#f\r\n"
+},
+{
+"args": [
+"CF.EXISTS",
+"px11b:CUK-02:missing",
+"x"
+],
+"resp2": ":0\r\n",
+"resp3": "#f\r\n"
+},
+{
+"args": [
+"CF.MEXISTS",
+"px11b:CUK-02:missing",
+"x"
+],
+"resp2": "*1\r\n:0\r\n",
+"resp3": "*1\r\n#f\r\n"
+},
+{
+"args": [
+"CF.COUNT",
+"px11b:CUK-02:missing",
+"x"
+],
+"resp2": ":0\r\n",
+"resp3": ":0\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-02:a",
+"x"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.COUNT",
+"px11b:CUK-02:a",
+"x"
+],
+"resp2": ":1\r\n",
+"resp3": ":1\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-02:a",
+"nope"
+],
+"resp2": ":0\r\n",
+"resp3": "#f\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-02:missing",
+"x"
+],
+"resp2": "-Not found\r\n",
+"resp3": "-Not found\r\n"
+},
+{
+"args": [
+"CF.INFO",
+"px11b:CUK-02:a"
+],
+"resp2": "*16\r\n+Size\r\n:1080\r\n+Number of buckets\r\n:512\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:2\r\n+Number of items deleted\r\n:1\r\n+Bucket size\r\n:2\r\n+Expansion rate\r\n:1\r\n+Max iterations\r\n:20\r\n",
+"resp3": "%8\r\n+Size\r\n:1080\r\n+Number of buckets\r\n:512\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:2\r\n+Number of items deleted\r\n:1\r\n+Bucket size\r\n:2\r\n+Expansion rate\r\n:1\r\n+Max iterations\r\n:20\r\n"
+},
+{
+"args": [
+"CF.DEBUG",
+"px11b:CUK-02:a"
+],
+"resp2": "$79\r\nbktsize:2 buckets:512 items:2 deletes:1 filters:1 max_iterations:20 expansion:1\r\n",
+"resp3": "$79\r\nbktsize:2 buckets:512 items:2 deletes:1 filters:1 max_iterations:20 expansion:1\r\n"
+},
+{
+"args": [
+"SET",
+"px11b:CUK-02:s",
+"v"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CF.ADD",
+"px11b:CUK-02:s",
+"x"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"CF.EXISTS",
+"px11b:CUK-02:s",
+"x"
+],
+"resp2": ":0\r\n",
+"resp3": "#f\r\n"
+},
+{
+"args": [
+"CF.COUNT",
+"px11b:CUK-02:s",
+"x"
+],
+"resp2": ":0\r\n",
+"resp3": ":0\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-02:s",
+"x"
+],
+"resp2": "-Not found\r\n",
+"resp3": "-Not found\r\n"
+},
+{
+"args": [
+"CF.INFO",
+"px11b:CUK-02:s"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"CF.COMPACT",
+"px11b:CUK-02:s"
+],
+"resp2": "-Cuckoo filter was not found\r\n",
+"resp3": "-Cuckoo filter was not found\r\n"
+},
+{
+"args": [
+"CF.COMPACT",
+"px11b:CUK-02:missing"
+],
+"resp2": "-Cuckoo filter was not found\r\n",
+"resp3": "-Cuckoo filter was not found\r\n"
+},
+{
+"args": [
+"CF.INFO",
+"px11b:CUK-02:missing"
+],
+"resp2": "-ERR not found\r\n",
+"resp3": "-ERR not found\r\n"
+},
+{
+"args": [
+"CF.DEBUG",
+"px11b:CUK-02:missing"
+],
+"resp2": "-ERR not found\r\n",
+"resp3": "-ERR not found\r\n"
+}
+]
+},
+{
+"id": "CUK-03",
+"name": "CF.INSERT and INSERTNX options, full filters",
+"steps": [
+{
+"args": [
+"CF.INSERT",
+"px11b:CUK-03:a",
+"ITEMS"
+],
+"resp2": "-ERR wrong number of arguments for 'cf.insert' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'cf.insert' command\r\n"
+},
+{
+"args": [
+"CF.INSERT",
+"px11b:CUK-03:a",
+"CAPACITY"
+],
+"resp2": "-ERR wrong number of arguments for 'cf.insert' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'cf.insert' command\r\n"
+},
+{
+"args": [
+"CF.INSERT",
+"px11b:CUK-03:a",
+"CAPACITY",
+"x",
+"ITEMS",
+"a"
+],
+"resp2": "-Bad capacity\r\n",
+"resp3": "-Bad capacity\r\n"
+},
+{
+"args": [
+"CF.INSERT",
+"px11b:CUK-03:a",
+"CAPACITY",
+"1",
+"ITEMS",
+"a"
+],
+"resp2": "-Capacity must be in the range [cf-bucket-size * 2, 1073741824]\r\n",
+"resp3": "-Capacity must be in the range [cf-bucket-size * 2, 1073741824]\r\n"
+},
+{
+"args": [
+"CF.INSERT",
+"px11b:CUK-03:a",
+"bogus",
+"ITEMS",
+"a"
+],
+"resp2": "-Unknown argument received\r\n",
+"resp3": "-Unknown argument received\r\n"
+},
+{
+"args": [
+"CF.INSERT",
+"px11b:CUK-03:a",
+"NOCREATE",
+"ITEMS",
+"a"
+],
+"resp2": "-ERR not found\r\n",
+"resp3": "-ERR not found\r\n"
+},
+{
+"args": [
+"CF.INSERT",
+"px11b:CUK-03:a",
+"CAPACITY",
+"100",
+"ITEMS",
+"a",
+"b",
+"a"
+],
+"resp2": "*3\r\n:1\r\n:1\r\n:1\r\n",
+"resp3": "*3\r\n#t\r\n#t\r\n#t\r\n"
+},
+{
+"args": [
+"CF.INFO",
+"px11b:CUK-03:a"
+],
+"resp2": "*16\r\n+Size\r\n:184\r\n+Number of buckets\r\n:64\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:3\r\n+Number of items deleted\r\n:0\r\n+Bucket size\r\n:2\r\n+Expansion rate\r\n:1\r\n+Max iterations\r\n:20\r\n",
+"resp3": "%8\r\n+Size\r\n:184\r\n+Number of buckets\r\n:64\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:3\r\n+Number of items deleted\r\n:0\r\n+Bucket size\r\n:2\r\n+Expansion rate\r\n:1\r\n+Max iterations\r\n:20\r\n"
+},
+{
+"args": [
+"CF.INSERTNX",
+"px11b:CUK-03:a",
+"ITEMS",
+"a",
+"c",
+"d",
+"c"
+],
+"resp2": "*4\r\n:0\r\n:1\r\n:1\r\n:0\r\n",
+"resp3": "*4\r\n:0\r\n:1\r\n:1\r\n:0\r\n"
+},
+{
+"args": [
+"CF.INSERTNX",
+"px11b:CUK-03:nx",
+"CAPACITY",
+"50",
+"ITEMS",
+"p",
+"q",
+"p"
+],
+"resp2": "*3\r\n:1\r\n:1\r\n:0\r\n",
+"resp3": "*3\r\n:1\r\n:1\r\n:0\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-03:f",
+"4",
+"BUCKETSIZE",
+"2",
+"EXPANSION",
+"0"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CF.INSERT",
+"px11b:CUK-03:f",
+"ITEMS",
+"f0",
+"f1",
+"f2",
+"f3",
+"f4",
+"f5",
+"f6",
+"f7",
+"f8",
+"f9"
+],
+"resp2": "*10\r\n:1\r\n:1\r\n:1\r\n:1\r\n:-1\r\n:-1\r\n:-1\r\n:-1\r\n:-1\r\n:-1\r\n",
+"resp3": "*10\r\n#t\r\n#t\r\n#t\r\n#t\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n#f\r\n"
+},
+{
+"args": [
+"CF.INSERTNX",
+"px11b:CUK-03:f",
+"ITEMS",
+"f0",
+"g1",
+"g2"
+],
+"resp2": "*3\r\n:0\r\n:-1\r\n:-1\r\n",
+"resp3": "*3\r\n:0\r\n:-1\r\n:-1\r\n"
+},
+{
+"args": [
+"CF.ADD",
+"px11b:CUK-03:f",
+"zz"
+],
+"resp2": "-Filter is full\r\n",
+"resp3": "-Filter is full\r\n"
+},
+{
+"args": [
+"CF.ADDNX",
+"px11b:CUK-03:f",
+"zz2"
+],
+"resp2": "-Filter is full\r\n",
+"resp3": "-Filter is full\r\n"
+},
+{
+"args": [
+"CF.INFO",
+"px11b:CUK-03:f"
+],
+"resp2": "*16\r\n+Size\r\n:60\r\n+Number of buckets\r\n:2\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:4\r\n+Number of items deleted\r\n:0\r\n+Bucket size\r\n:2\r\n+Expansion rate\r\n:0\r\n+Max iterations\r\n:20\r\n",
+"resp3": "%8\r\n+Size\r\n:60\r\n+Number of buckets\r\n:2\r\n+Number of filters\r\n:1\r\n+Number of items inserted\r\n:4\r\n+Number of items deleted\r\n:0\r\n+Bucket size\r\n:2\r\n+Expansion rate\r\n:0\r\n+Max iterations\r\n:20\r\n"
+}
+]
+},
+{
+"id": "CUK-04",
+"name": "Growth, deletes, compaction",
+"steps": [
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-04:a",
+"8",
+"BUCKETSIZE",
+"2",
+"MAXITERATIONS",
+"10",
+"EXPANSION",
+"2"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CF.INSERT",
+"px11b:CUK-04:a",
+"ITEMS",
+"e0",
+"e1",
+"e2",
+"e3",
+"e4",
+"e5",
+"e6",
+"e7",
+"e8",
+"e9",
+"e10",
+"e11",
+"e12",
+"e13",
+"e14",
+"e15",
+"e16",
+"e17",
+"e18",
+"e19",
+"e20",
+"e21",
+"e22",
+"e23",
+"e24",
+"e25",
+"e26",
+"e27",
+"e28",
+"e29",
+"e30",
+"e31",
+"e32",
+"e33",
+"e34",
+"e35",
+"e36",
+"e37",
+"e38",
+"e39",
+"e40",
+"e41",
+"e42",
+"e43",
+"e44",
+"e45",
+"e46",
+"e47",
+"e48",
+"e49",
+"e50",
+"e51",
+"e52",
+"e53",
+"e54",
+"e55",
+"e56",
+"e57",
+"e58",
+"e59"
+],
+"resp2": "*60\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n",
+"resp3": "*60\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n"
+},
+{
+"args": [
+"CF.INFO",
+"px11b:CUK-04:a"
+],
+"resp2": "*16\r\n+Size\r\n:224\r\n+Number of buckets\r\n:4\r\n+Number of filters\r\n:4\r\n+Number of items inserted\r\n:60\r\n+Number of items deleted\r\n:0\r\n+Bucket size\r\n:2\r\n+Expansion rate\r\n:2\r\n+Max iterations\r\n:10\r\n",
+"resp3": "%8\r\n+Size\r\n:224\r\n+Number of buckets\r\n:4\r\n+Number of filters\r\n:4\r\n+Number of items inserted\r\n:60\r\n+Number of items deleted\r\n:0\r\n+Bucket size\r\n:2\r\n+Expansion rate\r\n:2\r\n+Max iterations\r\n:10\r\n"
+},
+{
+"args": [
+"CF.MEXISTS",
+"px11b:CUK-04:a",
+"e0",
+"e5",
+"e10",
+"e15",
+"e20",
+"e25",
+"e30",
+"e35",
+"e40",
+"e45",
+"e50",
+"e55",
+"nn1",
+"nn2"
+],
+"resp2": "*14\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:0\r\n:0\r\n",
+"resp3": "*14\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#f\r\n#f\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e0"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e1"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e2"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e3"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e4"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e5"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e6"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e7"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e8"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e9"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e10"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e11"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e12"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e13"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e14"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e15"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e16"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e17"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e18"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e19"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e20"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e21"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e22"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e23"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e24"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e25"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e26"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e27"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e28"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e29"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e30"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e31"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e32"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e33"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e34"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e35"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e36"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e37"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e38"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e39"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e40"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e41"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e42"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e43"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e44"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e45"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e46"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e47"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e48"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.DEL",
+"px11b:CUK-04:a",
+"e49"
+],
+"resp2": ":1\r\n",
+"resp3": "#t\r\n"
+},
+{
+"args": [
+"CF.INFO",
+"px11b:CUK-04:a"
+],
+"resp2": "*16\r\n+Size\r\n:96\r\n+Number of buckets\r\n:4\r\n+Number of filters\r\n:2\r\n+Number of items inserted\r\n:10\r\n+Number of items deleted\r\n:1\r\n+Bucket size\r\n:2\r\n+Expansion rate\r\n:2\r\n+Max iterations\r\n:10\r\n",
+"resp3": "%8\r\n+Size\r\n:96\r\n+Number of buckets\r\n:4\r\n+Number of filters\r\n:2\r\n+Number of items inserted\r\n:10\r\n+Number of items deleted\r\n:1\r\n+Bucket size\r\n:2\r\n+Expansion rate\r\n:2\r\n+Max iterations\r\n:10\r\n"
+},
+{
+"args": [
+"CF.COMPACT",
+"px11b:CUK-04:a"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CF.INFO",
+"px11b:CUK-04:a"
+],
+"resp2": "*16\r\n+Size\r\n:96\r\n+Number of buckets\r\n:4\r\n+Number of filters\r\n:2\r\n+Number of items inserted\r\n:10\r\n+Number of items deleted\r\n:0\r\n+Bucket size\r\n:2\r\n+Expansion rate\r\n:2\r\n+Max iterations\r\n:10\r\n",
+"resp3": "%8\r\n+Size\r\n:96\r\n+Number of buckets\r\n:4\r\n+Number of filters\r\n:2\r\n+Number of items inserted\r\n:10\r\n+Number of items deleted\r\n:0\r\n+Bucket size\r\n:2\r\n+Expansion rate\r\n:2\r\n+Max iterations\r\n:10\r\n"
+},
+{
+"args": [
+"CF.MEXISTS",
+"px11b:CUK-04:a",
+"e50",
+"e55",
+"e59",
+"e1"
+],
+"resp2": "*4\r\n:1\r\n:1\r\n:1\r\n:0\r\n",
+"resp3": "*4\r\n#t\r\n#t\r\n#t\r\n#f\r\n"
+},
+{
+"args": [
+"CF.DEBUG",
+"px11b:CUK-04:a"
+],
+"resp2": "$78\r\nbktsize:2 buckets:4 items:10 deletes:0 filters:2 max_iterations:10 expansion:2\r\n",
+"resp3": "$78\r\nbktsize:2 buckets:4 items:10 deletes:0 filters:2 max_iterations:10 expansion:2\r\n"
+}
+]
+},
+{
+"id": "CUK-05",
+"name": "SCANDUMP and LOADCHUNK round trip and errors",
+"steps": [
+{
+"args": [
+"CF.SCANDUMP",
+"px11b:CUK-05:a",
+"0"
+],
+"resp2": "-ERR not found\r\n",
+"resp3": "-ERR not found\r\n"
+},
+{
+"args": [
+"CF.RESERVE",
+"px11b:CUK-05:a",
+"64",
+"BUCKETSIZE",
+"2",
+"EXPANSION",
+"2"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CF.SCANDUMP",
+"px11b:CUK-05:a",
+"0"
+],
+"resp2": "*2\r\n:0\r\n$-1\r\n",
+"resp3": "*2\r\n:0\r\n_\r\n"
+},
+{
+"args": [
+"CF.INSERT",
+"px11b:CUK-05:a",
+"ITEMS",
+"s0",
+"s1",
+"s2",
+"s3",
+"s4",
+"s5",
+"s6",
+"s7",
+"s8",
+"s9",
+"s10",
+"s11",
+"s12",
+"s13",
+"s14",
+"s15",
+"s16",
+"s17",
+"s18",
+"s19",
+"s20",
+"s21",
+"s22",
+"s23",
+"s24",
+"s25",
+"s26",
+"s27",
+"s28",
+"s29",
+"s30",
+"s31",
+"s32",
+"s33",
+"s34",
+"s35",
+"s36",
+"s37",
+"s38",
+"s39",
+"s40",
+"s41",
+"s42",
+"s43",
+"s44",
+"s45",
+"s46",
+"s47",
+"s48",
+"s49",
+"s50",
+"s51",
+"s52",
+"s53",
+"s54",
+"s55",
+"s56",
+"s57",
+"s58",
+"s59",
+"s60",
+"s61",
+"s62",
+"s63",
+"s64",
+"s65",
+"s66",
+"s67",
+"s68",
+"s69",
+"s70",
+"s71",
+"s72",
+"s73",
+"s74",
+"s75",
+"s76",
+"s77",
+"s78",
+"s79",
+"s80",
+"s81",
+"s82",
+"s83",
+"s84",
+"s85",
+"s86",
+"s87",
+"s88",
+"s89",
+"s90",
+"s91",
+"s92",
+"s93",
+"s94",
+"s95",
+"s96",
+"s97",
+"s98",
+"s99",
+"s100",
+"s101",
+"s102",
+"s103",
+"s104",
+"s105",
+"s106",
+"s107",
+"s108",
+"s109",
+"s110",
+"s111",
+"s112",
+"s113",
+"s114",
+"s115",
+"s116",
+"s117",
+"s118",
+"s119",
+"s120",
+"s121",
+"s122",
+"s123",
+"s124",
+"s125",
+"s126",
+"s127",
+"s128",
+"s129",
+"s130",
+"s131",
+"s132",
+"s133",
+"s134",
+"s135",
+"s136",
+"s137",
+"s138",
+"s139",
+"s140",
+"s141",
+"s142",
+"s143",
+"s144",
+"s145",
+"s146",
+"s147",
+"s148",
+"s149"
+],
+"resp2": "*150\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n:1\r\n",
+"resp3": "*150\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n#t\r\n"
+},
+{
+"args": [
+"CF.SCANDUMP",
+"px11b:CUK-05:a",
+"0"
+],
+"resp2": "*2\r\n:1\r\n$38\r\n\u0096\u0000\u0000\u0000\u0000\u0000\u0000\u0000 \u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0002\u0000\u0014\u0000\u0002\u0000\r\n",
+"resp3": "*2\r\n:1\r\n$38\r\n\u0096\u0000\u0000\u0000\u0000\u0000\u0000\u0000 \u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0002\u0000\u0014\u0000\u0002\u0000\r\n"
+},
+{
+"args": [
+"CF.SCANDUMP",
+"px11b:CUK-05:a",
+"1"
+],
+"resp2": "*2\r\n:65\r\n$64\r\n\u008b\u0000\u00fa\u00c3\u00c8\u00a8zT3\u00d3tR\u0094\u0000\u00de#~\u0000a\u0000\u00ceG3`\u00a80xtm=\u0094\u00c1\u00dfs\u00d0d\u00f1\u00c7?\u0083\u00a3\u00b3Pn\u0096\u0000\u001a\u0000\u00c5\u0097\u00c4\u00c1a\u00c1\u00a4\u00a3\u0000\u0000\u0083\u0000q\u00ed\u00f8\u00e7\r\n",
+"resp3": "*2\r\n:65\r\n$64\r\n\u008b\u0000\u00fa\u00c3\u00c8\u00a8zT3\u00d3tR\u0094\u0000\u00de#~\u0000a\u0000\u00ceG3`\u00a80xtm=\u0094\u00c1\u00dfs\u00d0d\u00f1\u00c7?\u0083\u00a3\u00b3Pn\u0096\u0000\u001a\u0000\u00c5\u0097\u00c4\u00c1a\u00c1\u00a4\u00a3\u0000\u0000\u0083\u0000q\u00ed\u00f8\u00e7\r\n"
+},
+{
+"args": [
+"CF.SCANDUMP",
+"px11b:CUK-05:a",
+"65"
+],
+"resp2": "*2\r\n:193\r\n$128\r\n\u0000\u0000\u0088\u0000\u000f\u00d4\u0000\u0000\u0000\u0000\u0095\u0000\u0003\u008c\u00e9\u0000\u00c8\u0000\u0000\u0000\u00f49\u00f4\u0000VI\u00014\u00c5uW^\u00a7\u00a0\u00d3\u0000)\u00002N\u0091\u0000\u00ca\u0088\u00d9\u0000q\u0000\u00cb\u00be\u00a8-\u00ea\u00c1Q`\"\u00ea\u0000\u0000\u00ea\u0016\u00fd\u0000\u0000\u0000\u0082b\u0088\u0000\u00c8\u00c5\u00a2\u0000\u00d7\u00ac\u00b3B\u00ea\u0013\u00dc\u00a0o\u0000\u00c3\u0000\u0092\u0086\u0086\u0096\u00fd\u00e05\u0000T\u001c\u001a\u0000\u00f8\u0094\u0006\u00a5\u00a3\u0000A\u0000\u00df\u007f\u00cd\u0000\u00fd\u0089`\u0000\u0096\u009bV[\u00dd\u00a9\u00e2\u0099j\u008cJ\u00fdT;\r\n",
+"resp3": "*2\r\n:193\r\n$128\r\n\u0000\u0000\u0088\u0000\u000f\u00d4\u0000\u0000\u0000\u0000\u0095\u0000\u0003\u008c\u00e9\u0000\u00c8\u0000\u0000\u0000\u00f49\u00f4\u0000VI\u00014\u00c5uW^\u00a7\u00a0\u00d3\u0000)\u00002N\u0091\u0000\u00ca\u0088\u00d9\u0000q\u0000\u00cb\u00be\u00a8-\u00ea\u00c1Q`\"\u00ea\u0000\u0000\u00ea\u0016\u00fd\u0000\u0000\u0000\u0082b\u0088\u0000\u00c8\u00c5\u00a2\u0000\u00d7\u00ac\u00b3B\u00ea\u0013\u00dc\u00a0o\u0000\u00c3\u0000\u0092\u0086\u0086\u0096\u00fd\u00e05\u0000T\u001c\u001a\u0000\u00f8\u0094\u0006\u00a5\u00a3\u0000A\u0000\u00df\u007f\u00cd\u0000\u00fd\u0089`\u0000\u0096\u009bV[\u00dd\u00a9\u00e2\u0099j\u008cJ\u00fdT;\r\n"
+},
+{
+"args": [
+"CF.SCANDUMP",
+"px11b:CUK-05:a",
+"193"
+],
+"resp2": "*2\r\n:0\r\n$-1\r\n",
+"resp3": "*2\r\n:0\r\n_\r\n"
+},
+{
+"args": [
+"CF.LOADCHUNK",
+"px11b:CUK-05:a2",
+"1",
+"\u0096\u0000\u0000\u0000\u0000\u0000\u0000\u0000 \u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0002\u0000\u0014\u0000\u0002\u0000"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CF.LOADCHUNK",
+"px11b:CUK-05:a2",
+"65",
+"\u008b\u0000\u00fa\u00c3\u00c8\u00a8zT3\u00d3tR\u0094\u0000\u00de#~\u0000a\u0000\u00ceG3`\u00a80xtm=\u0094\u00c1\u00dfs\u00d0d\u00f1\u00c7?\u0083\u00a3\u00b3Pn\u0096\u0000\u001a\u0000\u00c5\u0097\u00c4\u00c1a\u00c1\u00a4\u00a3\u0000\u0000\u0083\u0000q\u00ed\u00f8\u00e7"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CF.LOADCHUNK",
+"px11b:CUK-05:a2",
+"193",
+"\u0000\u0000\u0088\u0000\u000f\u00d4\u0000\u0000\u0000\u0000\u0095\u0000\u0003\u008c\u00e9\u0000\u00c8\u0000\u0000\u0000\u00f49\u00f4\u0000VI\u00014\u00c5uW^\u00a7\u00a0\u00d3\u0000)\u00002N\u0091\u0000\u00ca\u0088\u00d9\u0000q\u0000\u00cb\u00be\u00a8-\u00ea\u00c1Q`\"\u00ea\u0000\u0000\u00ea\u0016\u00fd\u0000\u0000\u0000\u0082b\u0088\u0000\u00c8\u00c5\u00a2\u0000\u00d7\u00ac\u00b3B\u00ea\u0013\u00dc\u00a0o\u0000\u00c3\u0000\u0092\u0086\u0086\u0096\u00fd\u00e05\u0000T\u001c\u001a\u0000\u00f8\u0094\u0006\u00a5\u00a3\u0000A\u0000\u00df\u007f\u00cd\u0000\u00fd\u0089`\u0000\u0096\u009bV[\u00dd\u00a9\u00e2\u0099j\u008cJ\u00fdT;"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CF.MEXISTS",
+"px11b:CUK-05:a2",
+"s0",
+"s77",
+"s149",
+"t1",
+"t2"
+],
+"resp2": "*5\r\n:1\r\n:1\r\n:1\r\n:0\r\n:0\r\n",
+"resp3": "*5\r\n#t\r\n#t\r\n#t\r\n#f\r\n#f\r\n"
+},
+{
+"args": [
+"CF.INFO",
+"px11b:CUK-05:a2"
+],
+"resp2": "*16\r\n+Size\r\n:264\r\n+Number of buckets\r\n:32\r\n+Number of filters\r\n:2\r\n+Number of items inserted\r\n:150\r\n+Number of items deleted\r\n:0\r\n+Bucket size\r\n:2\r\n+Expansion rate\r\n:2\r\n+Max iterations\r\n:20\r\n",
+"resp3": "%8\r\n+Size\r\n:264\r\n+Number of buckets\r\n:32\r\n+Number of filters\r\n:2\r\n+Number of items inserted\r\n:150\r\n+Number of items deleted\r\n:0\r\n+Bucket size\r\n:2\r\n+Expansion rate\r\n:2\r\n+Max iterations\r\n:20\r\n"
+},
+{
+"args": [
+"CF.COUNT",
+"px11b:CUK-05:a2",
+"s3"
+],
+"resp2": ":1\r\n",
+"resp3": ":1\r\n"
+},
+{
+"args": [
+"CF.SCANDUMP",
+"px11b:CUK-05:a",
+"-1"
+],
+"resp2": "-Invalid position\r\n",
+"resp3": "-Invalid position\r\n"
+},
+{
+"args": [
+"CF.SCANDUMP",
+"px11b:CUK-05:a",
+"x"
+],
+"resp2": "-Invalid position\r\n",
+"resp3": "-Invalid position\r\n"
+},
+{
+"args": [
+"CF.SCANDUMP",
+"px11b:CUK-05:a",
+"5"
+],
+"resp2": "*2\r\n:69\r\n$64\r\n\u008b\u0000\u00fa\u00c3\u00c8\u00a8zT3\u00d3tR\u0094\u0000\u00de#~\u0000a\u0000\u00ceG3`\u00a80xtm=\u0094\u00c1\u00dfs\u00d0d\u00f1\u00c7?\u0083\u00a3\u00b3Pn\u0096\u0000\u001a\u0000\u00c5\u0097\u00c4\u00c1a\u00c1\u00a4\u00a3\u0000\u0000\u0083\u0000q\u00ed\u00f8\u00e7\r\n",
+"resp3": "*2\r\n:69\r\n$64\r\n\u008b\u0000\u00fa\u00c3\u00c8\u00a8zT3\u00d3tR\u0094\u0000\u00de#~\u0000a\u0000\u00ceG3`\u00a80xtm=\u0094\u00c1\u00dfs\u00d0d\u00f1\u00c7?\u0083\u00a3\u00b3Pn\u0096\u0000\u001a\u0000\u00c5\u0097\u00c4\u00c1a\u00c1\u00a4\u00a3\u0000\u0000\u0083\u0000q\u00ed\u00f8\u00e7\r\n"
+},
+{
+"args": [
+"CF.SCANDUMP",
+"px11b:CUK-05:a",
+"999999"
+],
+"resp2": "*2\r\n:0\r\n$-1\r\n",
+"resp3": "*2\r\n:0\r\n_\r\n"
+},
+{
+"args": [
+"CF.SCANDUMP",
+"px11b:CUK-05:missing",
+"0"
+],
+"resp2": "-ERR not found\r\n",
+"resp3": "-ERR not found\r\n"
+},
+{
+"args": [
+"CF.LOADCHUNK",
+"px11b:CUK-05:z",
+"0",
+"abc"
+],
+"resp2": "-Invalid position\r\n",
+"resp3": "-Invalid position\r\n"
+},
+{
+"args": [
+"CF.LOADCHUNK",
+"px11b:CUK-05:z",
+"x",
+"abc"
+],
+"resp2": "-Invalid position\r\n",
+"resp3": "-Invalid position\r\n"
+},
+{
+"args": [
+"CF.LOADCHUNK",
+"px11b:CUK-05:z",
+"1",
+"abc"
+],
+"resp2": "-Invalid header\r\n",
+"resp3": "-Invalid header\r\n"
+},
+{
+"args": [
+"CF.LOADCHUNK",
+"px11b:CUK-05:z",
+"5",
+"abc"
+],
+"resp2": "-ERR not found\r\n",
+"resp3": "-ERR not found\r\n"
+},
+{
+"args": [
+"CF.LOADCHUNK",
+"px11b:CUK-05:a",
+"1",
+"abc"
+],
+"resp2": "-ERR item exists\r\n",
+"resp3": "-ERR item exists\r\n"
+},
+{
+"args": [
+"CF.LOADCHUNK",
+"px11b:CUK-05:a",
+"99999",
+"abc"
+],
+"resp2": "-Couldn't load chunk!\r\n",
+"resp3": "-Couldn't load chunk!\r\n"
+},
+{
+"args": [
+"CF.LOADCHUNK",
+"px11b:CUK-05:a",
+"2",
+"abc"
+],
+"resp2": "-Couldn't load chunk!\r\n",
+"resp3": "-Couldn't load chunk!\r\n"
+},
+{
+"args": [
+"SET",
+"px11b:CUK-05:s",
+"v"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CF.SCANDUMP",
+"px11b:CUK-05:s",
+"0"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"CF.LOADCHUNK",
+"px11b:CUK-05:s",
+"1",
+"abc"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+}
+]
+},
+{
+"id": "CMS-01",
+"name": "INITBYDIM and INITBYPROB argument checks",
+"steps": [
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-01:a",
+"10"
+],
+"resp2": "-ERR wrong number of arguments for 'cms.initbydim' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'cms.initbydim' command\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-01:a",
+"10",
+"5",
+"x"
+],
+"resp2": "-ERR wrong number of arguments for 'cms.initbydim' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'cms.initbydim' command\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-01:a",
+"x",
+"5"
+],
+"resp2": "-CMS: invalid width\r\n",
+"resp3": "-CMS: invalid width\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-01:a",
+"0",
+"5"
+],
+"resp2": "-CMS: invalid width\r\n",
+"resp3": "-CMS: invalid width\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-01:a",
+"10",
+"x"
+],
+"resp2": "-CMS: invalid depth\r\n",
+"resp3": "-CMS: invalid depth\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-01:a",
+"10",
+"0"
+],
+"resp2": "-CMS: invalid depth\r\n",
+"resp3": "-CMS: invalid depth\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-01:a",
+"10",
+"5",
+"FOO",
+"2"
+],
+"resp2": "-CMS: unknown argument\r\n",
+"resp3": "-CMS: unknown argument\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-01:a",
+"10",
+"5",
+"CELL_SIZE",
+"3"
+],
+"resp2": "-CMS: CELL_SIZE must be 1, 2, 4 or 8\r\n",
+"resp3": "-CMS: CELL_SIZE must be 1, 2, 4 or 8\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-01:a",
+"10",
+"5",
+"CELL_SIZE",
+"x"
+],
+"resp2": "-CMS: CELL_SIZE must be 1, 2, 4 or 8\r\n",
+"resp3": "-CMS: CELL_SIZE must be 1, 2, 4 or 8\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-01:a",
+"4611686018427387904",
+"4"
+],
+"resp2": "-CMS: invalid init arguments\r\n",
+"resp3": "-CMS: invalid init arguments\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-01:a",
+"10",
+"5"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.INFO",
+"px11b:CMS-01:a"
+],
+"resp2": "*8\r\n+width\r\n:10\r\n+depth\r\n:5\r\n+count\r\n:0\r\n+cell_size\r\n:4\r\n",
+"resp3": "%4\r\n+width\r\n:10\r\n+depth\r\n:5\r\n+count\r\n:0\r\n+cell_size\r\n:4\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-01:a",
+"10",
+"5"
+],
+"resp2": "-CMS: key already exists\r\n",
+"resp3": "-CMS: key already exists\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-01:a",
+"x",
+"5"
+],
+"resp2": "-CMS: key already exists\r\n",
+"resp3": "-CMS: key already exists\r\n"
+},
+{
+"args": [
+"CMS.INITBYPROB",
+"px11b:CMS-01:b",
+"0",
+"0.1"
+],
+"resp2": "-CMS: invalid overestimation value\r\n",
+"resp3": "-CMS: invalid overestimation value\r\n"
+},
+{
+"args": [
+"CMS.INITBYPROB",
+"px11b:CMS-01:b",
+"0.1",
+"1"
+],
+"resp2": "-CMS: invalid prob value\r\n",
+"resp3": "-CMS: invalid prob value\r\n"
+},
+{
+"args": [
+"CMS.INITBYPROB",
+"px11b:CMS-01:b",
+"x",
+"0.1"
+],
+"resp2": "-CMS: invalid overestimation value\r\n",
+"resp3": "-CMS: invalid overestimation value\r\n"
+},
+{
+"args": [
+"CMS.INITBYPROB",
+"px11b:CMS-01:b",
+"0.001",
+"0.01"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.INFO",
+"px11b:CMS-01:b"
+],
+"resp2": "*8\r\n+width\r\n:2000\r\n+depth\r\n:7\r\n+count\r\n:0\r\n+cell_size\r\n:4\r\n",
+"resp3": "%4\r\n+width\r\n:2000\r\n+depth\r\n:7\r\n+count\r\n:0\r\n+cell_size\r\n:4\r\n"
+},
+{
+"args": [
+"CMS.INITBYPROB",
+"px11b:CMS-01:c",
+"0.3",
+"0.123",
+"CELL_SIZE",
+"1"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.INFO",
+"px11b:CMS-01:c"
+],
+"resp2": "*8\r\n+width\r\n:7\r\n+depth\r\n:4\r\n+count\r\n:0\r\n+cell_size\r\n:1\r\n",
+"resp3": "%4\r\n+width\r\n:7\r\n+depth\r\n:4\r\n+count\r\n:0\r\n+cell_size\r\n:1\r\n"
+},
+{
+"args": [
+"CMS.INITBYPROB",
+"px11b:CMS-01:d",
+"0.0001",
+"0.0000001"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.INFO",
+"px11b:CMS-01:d"
+],
+"resp2": "*8\r\n+width\r\n:20000\r\n+depth\r\n:24\r\n+count\r\n:0\r\n+cell_size\r\n:4\r\n",
+"resp3": "%4\r\n+width\r\n:20000\r\n+depth\r\n:24\r\n+count\r\n:0\r\n+cell_size\r\n:4\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-01:e",
+"7",
+"3",
+"cell_size",
+"8"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.INFO",
+"px11b:CMS-01:e"
+],
+"resp2": "*8\r\n+width\r\n:7\r\n+depth\r\n:3\r\n+count\r\n:0\r\n+cell_size\r\n:8\r\n",
+"resp3": "%4\r\n+width\r\n:7\r\n+depth\r\n:3\r\n+count\r\n:0\r\n+cell_size\r\n:8\r\n"
+},
+{
+"args": [
+"SET",
+"px11b:CMS-01:s",
+"v"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-01:s",
+"10",
+"5"
+],
+"resp2": "-CMS: key already exists\r\n",
+"resp3": "-CMS: key already exists\r\n"
+},
+{
+"args": [
+"CMS.INFO",
+"px11b:CMS-01:s"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"CMS.INFO",
+"px11b:CMS-01:missing"
+],
+"resp2": "-CMS: key does not exist\r\n",
+"resp3": "-CMS: key does not exist\r\n"
+}
+]
+},
+{
+"id": "CMS-02",
+"name": "INCRBY, QUERY, cell overflow and underflow",
+"steps": [
+{
+"args": [
+"CMS.INCRBY",
+"px11b:CMS-02:missing",
+"a",
+"1"
+],
+"resp2": "-CMS: key does not exist\r\n",
+"resp3": "-CMS: key does not exist\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-02:a",
+"20",
+"4"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.INCRBY",
+"px11b:CMS-02:a",
+"a"
+],
+"resp2": "-ERR wrong number of arguments for 'cms.incrby' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'cms.incrby' command\r\n"
+},
+{
+"args": [
+"CMS.INCRBY",
+"px11b:CMS-02:a",
+"a",
+"1",
+"b"
+],
+"resp2": "-ERR wrong number of arguments for 'cms.incrby' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'cms.incrby' command\r\n"
+},
+{
+"args": [
+"CMS.INCRBY",
+"px11b:CMS-02:a",
+"a",
+"x"
+],
+"resp2": "-CMS: Cannot parse number\r\n",
+"resp3": "-CMS: Cannot parse number\r\n"
+},
+{
+"args": [
+"CMS.INCRBY",
+"px11b:CMS-02:a",
+"a",
+"-9223372036854775808"
+],
+"resp2": "-CMS: invalid increment\r\n",
+"resp3": "-CMS: invalid increment\r\n"
+},
+{
+"args": [
+"CMS.INCRBY",
+"px11b:CMS-02:a",
+"a",
+"5",
+"b",
+"3",
+"a",
+"2",
+"c",
+"0"
+],
+"resp2": "*4\r\n:5\r\n:3\r\n:7\r\n:0\r\n",
+"resp3": "*4\r\n:5\r\n:3\r\n:7\r\n:0\r\n"
+},
+{
+"args": [
+"CMS.QUERY",
+"px11b:CMS-02:a",
+"a",
+"b",
+"c",
+"d"
+],
+"resp2": "*4\r\n:7\r\n:3\r\n:0\r\n:0\r\n",
+"resp3": "*4\r\n:7\r\n:3\r\n:0\r\n:0\r\n"
+},
+{
+"args": [
+"CMS.INCRBY",
+"px11b:CMS-02:a",
+"a",
+"-3",
+"d",
+"-1"
+],
+"resp2": "*2\r\n:4\r\n-CMS: INCRBY underflow\r\n",
+"resp3": "*2\r\n:4\r\n-CMS: INCRBY underflow\r\n"
+},
+{
+"args": [
+"CMS.QUERY",
+"px11b:CMS-02:a",
+"a",
+"b",
+"c",
+"d"
+],
+"resp2": "*4\r\n:4\r\n:3\r\n:0\r\n:0\r\n",
+"resp3": "*4\r\n:4\r\n:3\r\n:0\r\n:0\r\n"
+},
+{
+"args": [
+"CMS.INFO",
+"px11b:CMS-02:a"
+],
+"resp2": "*8\r\n+width\r\n:20\r\n+depth\r\n:4\r\n+count\r\n:7\r\n+cell_size\r\n:4\r\n",
+"resp3": "%4\r\n+width\r\n:20\r\n+depth\r\n:4\r\n+count\r\n:7\r\n+cell_size\r\n:4\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-02:b",
+"5",
+"2",
+"CELL_SIZE",
+"1"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.INCRBY",
+"px11b:CMS-02:b",
+"x",
+"200",
+"y",
+"50"
+],
+"resp2": "*2\r\n:200\r\n:50\r\n",
+"resp3": "*2\r\n:200\r\n:50\r\n"
+},
+{
+"args": [
+"CMS.INCRBY",
+"px11b:CMS-02:b",
+"x",
+"60",
+"y",
+"100"
+],
+"resp2": "*2\r\n-CMS: INCRBY overflow\r\n:150\r\n",
+"resp3": "*2\r\n-CMS: INCRBY overflow\r\n:150\r\n"
+},
+{
+"args": [
+"CMS.QUERY",
+"px11b:CMS-02:b",
+"x",
+"y"
+],
+"resp2": "*2\r\n:200\r\n:150\r\n",
+"resp3": "*2\r\n:200\r\n:150\r\n"
+},
+{
+"args": [
+"CMS.INFO",
+"px11b:CMS-02:b"
+],
+"resp2": "*8\r\n+width\r\n:5\r\n+depth\r\n:2\r\n+count\r\n:350\r\n+cell_size\r\n:1\r\n",
+"resp3": "%4\r\n+width\r\n:5\r\n+depth\r\n:2\r\n+count\r\n:350\r\n+cell_size\r\n:1\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-02:c",
+"5",
+"2",
+"CELL_SIZE",
+"2"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.INCRBY",
+"px11b:CMS-02:c",
+"x",
+"65535",
+"x",
+"1"
+],
+"resp2": "*2\r\n:65535\r\n-CMS: INCRBY overflow\r\n",
+"resp3": "*2\r\n:65535\r\n-CMS: INCRBY overflow\r\n"
+},
+{
+"args": [
+"CMS.INFO",
+"px11b:CMS-02:c"
+],
+"resp2": "*8\r\n+width\r\n:5\r\n+depth\r\n:2\r\n+count\r\n:65535\r\n+cell_size\r\n:2\r\n",
+"resp3": "%4\r\n+width\r\n:5\r\n+depth\r\n:2\r\n+count\r\n:65535\r\n+cell_size\r\n:2\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-02:d",
+"5",
+"2",
+"CELL_SIZE",
+"8"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.INCRBY",
+"px11b:CMS-02:d",
+"x",
+"9223372036854775807",
+"y",
+"1"
+],
+"resp2": "*2\r\n:9223372036854775807\r\n-CMS: INCRBY overflow\r\n",
+"resp3": "*2\r\n:9223372036854775807\r\n-CMS: INCRBY overflow\r\n"
+},
+{
+"args": [
+"CMS.INFO",
+"px11b:CMS-02:d"
+],
+"resp2": "*8\r\n+width\r\n:5\r\n+depth\r\n:2\r\n+count\r\n:9223372036854775807\r\n+cell_size\r\n:8\r\n",
+"resp3": "%4\r\n+width\r\n:5\r\n+depth\r\n:2\r\n+count\r\n:9223372036854775807\r\n+cell_size\r\n:8\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-02:e",
+"1000",
+"5"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.INCRBY",
+"px11b:CMS-02:e",
+"w0",
+"1",
+"w1",
+"8",
+"w2",
+"15",
+"w3",
+"22",
+"w4",
+"29",
+"w5",
+"36",
+"w6",
+"43",
+"w7",
+"50",
+"w8",
+"57",
+"w9",
+"64",
+"w10",
+"71",
+"w11",
+"78",
+"w12",
+"85",
+"w13",
+"92",
+"w14",
+"99",
+"w15",
+"106",
+"w16",
+"113",
+"w17",
+"120",
+"w18",
+"127",
+"w19",
+"134",
+"w20",
+"141",
+"w21",
+"148",
+"w22",
+"155",
+"w23",
+"162",
+"w24",
+"169",
+"w25",
+"176",
+"w26",
+"183",
+"w27",
+"190",
+"w28",
+"197",
+"w29",
+"204",
+"w30",
+"211",
+"w31",
+"218",
+"w32",
+"225",
+"w33",
+"232",
+"w34",
+"239",
+"w35",
+"246",
+"w36",
+"253",
+"w37",
+"260",
+"w38",
+"267",
+"w39",
+"274",
+"w40",
+"281",
+"w41",
+"288",
+"w42",
+"295",
+"w43",
+"302",
+"w44",
+"309",
+"w45",
+"316",
+"w46",
+"323",
+"w47",
+"330",
+"w48",
+"337",
+"w49",
+"344",
+"w50",
+"351",
+"w51",
+"358",
+"w52",
+"365",
+"w53",
+"372",
+"w54",
+"379",
+"w55",
+"386",
+"w56",
+"393",
+"w57",
+"400",
+"w58",
+"407",
+"w59",
+"414",
+"w60",
+"421",
+"w61",
+"428",
+"w62",
+"435",
+"w63",
+"442",
+"w64",
+"449",
+"w65",
+"456",
+"w66",
+"463",
+"w67",
+"470",
+"w68",
+"477",
+"w69",
+"484",
+"w70",
+"491",
+"w71",
+"498",
+"w72",
+"505",
+"w73",
+"512",
+"w74",
+"519",
+"w75",
+"526",
+"w76",
+"533",
+"w77",
+"540",
+"w78",
+"547",
+"w79",
+"554",
+"w80",
+"561",
+"w81",
+"568",
+"w82",
+"575",
+"w83",
+"582",
+"w84",
+"589",
+"w85",
+"596",
+"w86",
+"603",
+"w87",
+"610",
+"w88",
+"617",
+"w89",
+"624",
+"w90",
+"631",
+"w91",
+"638",
+"w92",
+"645",
+"w93",
+"652",
+"w94",
+"659",
+"w95",
+"666",
+"w96",
+"673",
+"w97",
+"680",
+"w98",
+"687",
+"w99",
+"694"
+],
+"resp2": "*100\r\n:1\r\n:8\r\n:15\r\n:22\r\n:29\r\n:36\r\n:43\r\n:50\r\n:57\r\n:64\r\n:71\r\n:78\r\n:85\r\n:92\r\n:99\r\n:106\r\n:113\r\n:120\r\n:127\r\n:134\r\n:141\r\n:148\r\n:155\r\n:162\r\n:169\r\n:176\r\n:183\r\n:190\r\n:197\r\n:204\r\n:211\r\n:218\r\n:225\r\n:232\r\n:239\r\n:246\r\n:253\r\n:260\r\n:267\r\n:274\r\n:281\r\n:288\r\n:295\r\n:302\r\n:309\r\n:316\r\n:323\r\n:330\r\n:337\r\n:344\r\n:351\r\n:358\r\n:365\r\n:372\r\n:379\r\n:386\r\n:393\r\n:400\r\n:407\r\n:414\r\n:421\r\n:428\r\n:435\r\n:442\r\n:449\r\n:456\r\n:463\r\n:470\r\n:477\r\n:484\r\n:491\r\n:498\r\n:505\r\n:512\r\n:519\r\n:526\r\n:533\r\n:540\r\n:547\r\n:554\r\n:561\r\n:568\r\n:575\r\n:582\r\n:589\r\n:596\r\n:603\r\n:610\r\n:617\r\n:624\r\n:631\r\n:638\r\n:645\r\n:652\r\n:659\r\n:666\r\n:673\r\n:680\r\n:687\r\n:694\r\n",
+"resp3": "*100\r\n:1\r\n:8\r\n:15\r\n:22\r\n:29\r\n:36\r\n:43\r\n:50\r\n:57\r\n:64\r\n:71\r\n:78\r\n:85\r\n:92\r\n:99\r\n:106\r\n:113\r\n:120\r\n:127\r\n:134\r\n:141\r\n:148\r\n:155\r\n:162\r\n:169\r\n:176\r\n:183\r\n:190\r\n:197\r\n:204\r\n:211\r\n:218\r\n:225\r\n:232\r\n:239\r\n:246\r\n:253\r\n:260\r\n:267\r\n:274\r\n:281\r\n:288\r\n:295\r\n:302\r\n:309\r\n:316\r\n:323\r\n:330\r\n:337\r\n:344\r\n:351\r\n:358\r\n:365\r\n:372\r\n:379\r\n:386\r\n:393\r\n:400\r\n:407\r\n:414\r\n:421\r\n:428\r\n:435\r\n:442\r\n:449\r\n:456\r\n:463\r\n:470\r\n:477\r\n:484\r\n:491\r\n:498\r\n:505\r\n:512\r\n:519\r\n:526\r\n:533\r\n:540\r\n:547\r\n:554\r\n:561\r\n:568\r\n:575\r\n:582\r\n:589\r\n:596\r\n:603\r\n:610\r\n:617\r\n:624\r\n:631\r\n:638\r\n:645\r\n:652\r\n:659\r\n:666\r\n:673\r\n:680\r\n:687\r\n:694\r\n"
+},
+{
+"args": [
+"CMS.QUERY",
+"px11b:CMS-02:e",
+"w0",
+"w3",
+"w6",
+"w9",
+"w12",
+"w15",
+"w18",
+"w21",
+"w24",
+"w27",
+"w30",
+"w33",
+"w36",
+"w39",
+"w42",
+"w45",
+"w48",
+"w51",
+"w54",
+"w57",
+"w60",
+"w63",
+"w66",
+"w69",
+"w72",
+"w75",
+"w78",
+"w81",
+"w84",
+"w87",
+"w90",
+"w93",
+"w96",
+"w99",
+"w102",
+"w105",
+"w108",
+"w111",
+"w114",
+"w117"
+],
+"resp2": "*40\r\n:1\r\n:22\r\n:43\r\n:64\r\n:85\r\n:106\r\n:127\r\n:148\r\n:169\r\n:190\r\n:211\r\n:232\r\n:253\r\n:274\r\n:295\r\n:316\r\n:337\r\n:358\r\n:379\r\n:400\r\n:421\r\n:442\r\n:463\r\n:484\r\n:505\r\n:526\r\n:547\r\n:568\r\n:589\r\n:610\r\n:631\r\n:652\r\n:673\r\n:694\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n",
+"resp3": "*40\r\n:1\r\n:22\r\n:43\r\n:64\r\n:85\r\n:106\r\n:127\r\n:148\r\n:169\r\n:190\r\n:211\r\n:232\r\n:253\r\n:274\r\n:295\r\n:316\r\n:337\r\n:358\r\n:379\r\n:400\r\n:421\r\n:442\r\n:463\r\n:484\r\n:505\r\n:526\r\n:547\r\n:568\r\n:589\r\n:610\r\n:631\r\n:652\r\n:673\r\n:694\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n:0\r\n"
+},
+{
+"args": [
+"SET",
+"px11b:CMS-02:s",
+"v"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.INCRBY",
+"px11b:CMS-02:s",
+"a",
+"1"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"CMS.QUERY",
+"px11b:CMS-02:s",
+"a"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"CMS.QUERY",
+"px11b:CMS-02:missing",
+"a"
+],
+"resp2": "-CMS: key does not exist\r\n",
+"resp3": "-CMS: key does not exist\r\n"
+}
+]
+},
+{
+"id": "CMS-03",
+"name": "MERGE with weights and errors",
+"steps": [
+{
+"args": [
+"CMS.MERGE",
+"px11b:CMS-03:missing",
+"1",
+"px11b:CMS-03:a"
+],
+"resp2": "-CMS: key does not exist\r\n",
+"resp3": "-CMS: key does not exist\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-03:d",
+"50",
+"4"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-03:a",
+"50",
+"4"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-03:b",
+"50",
+"4"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-03:x",
+"40",
+"4"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.INITBYDIM",
+"px11b:CMS-03:y",
+"50",
+"4",
+"CELL_SIZE",
+"2"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.INCRBY",
+"px11b:CMS-03:a",
+"p",
+"10",
+"q",
+"3"
+],
+"resp2": "*2\r\n:10\r\n:3\r\n",
+"resp3": "*2\r\n:10\r\n:3\r\n"
+},
+{
+"args": [
+"CMS.INCRBY",
+"px11b:CMS-03:b",
+"p",
+"1",
+"r",
+"7"
+],
+"resp2": "*2\r\n:1\r\n:7\r\n",
+"resp3": "*2\r\n:1\r\n:7\r\n"
+},
+{
+"args": [
+"CMS.MERGE",
+"px11b:CMS-03:d",
+"x",
+"px11b:CMS-03:a"
+],
+"resp2": "-CMS: invalid numkeys\r\n",
+"resp3": "-CMS: invalid numkeys\r\n"
+},
+{
+"args": [
+"CMS.MERGE",
+"px11b:CMS-03:d",
+"0",
+"px11b:CMS-03:a"
+],
+"resp2": "-CMS: Number of keys must be positive\r\n",
+"resp3": "-CMS: Number of keys must be positive\r\n"
+},
+{
+"args": [
+"CMS.MERGE",
+"px11b:CMS-03:d",
+"3",
+"px11b:CMS-03:a",
+"px11b:CMS-03:b"
+],
+"resp2": "-CMS: wrong number of keys\r\n",
+"resp3": "-CMS: wrong number of keys\r\n"
+},
+{
+"args": [
+"CMS.MERGE",
+"px11b:CMS-03:d",
+"2",
+"px11b:CMS-03:a",
+"px11b:CMS-03:b",
+"WEIGHTS",
+"1"
+],
+"resp2": "-CMS: wrong number of keys/weights\r\n",
+"resp3": "-CMS: wrong number of keys/weights\r\n"
+},
+{
+"args": [
+"CMS.MERGE",
+"px11b:CMS-03:d",
+"2",
+"px11b:CMS-03:a",
+"px11b:CMS-03:b",
+"WEIGHTS",
+"x",
+"1"
+],
+"resp2": "-CMS: invalid weight value\r\n",
+"resp3": "-CMS: invalid weight value\r\n"
+},
+{
+"args": [
+"CMS.MERGE",
+"px11b:CMS-03:d",
+"2",
+"px11b:CMS-03:a",
+"px11b:CMS-03:nope"
+],
+"resp2": "-CMS: key does not exist\r\n",
+"resp3": "-CMS: key does not exist\r\n"
+},
+{
+"args": [
+"CMS.MERGE",
+"px11b:CMS-03:d",
+"2",
+"px11b:CMS-03:a",
+"px11b:CMS-03:x"
+],
+"resp2": "-CMS: width/depth is not equal\r\n",
+"resp3": "-CMS: width/depth is not equal\r\n"
+},
+{
+"args": [
+"CMS.MERGE",
+"px11b:CMS-03:d",
+"2",
+"px11b:CMS-03:a",
+"px11b:CMS-03:y"
+],
+"resp2": "-CMS: cell size is not equal\r\n",
+"resp3": "-CMS: cell size is not equal\r\n"
+},
+{
+"args": [
+"CMS.MERGE",
+"px11b:CMS-03:d",
+"2",
+"px11b:CMS-03:a",
+"px11b:CMS-03:nope",
+"WEIGHTS",
+"1",
+"x"
+],
+"resp2": "-CMS: invalid weight value\r\n",
+"resp3": "-CMS: invalid weight value\r\n"
+},
+{
+"args": [
+"CMS.MERGE",
+"px11b:CMS-03:d",
+"2",
+"px11b:CMS-03:nope",
+"px11b:CMS-03:a",
+"WEIGHTS",
+"1",
+"x"
+],
+"resp2": "-CMS: key does not exist\r\n",
+"resp3": "-CMS: key does not exist\r\n"
+},
+{
+"args": [
+"CMS.MERGE",
+"px11b:CMS-03:d",
+"2",
+"px11b:CMS-03:a",
+"px11b:CMS-03:b"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.QUERY",
+"px11b:CMS-03:d",
+"p",
+"q",
+"r"
+],
+"resp2": "*3\r\n:11\r\n:3\r\n:7\r\n",
+"resp3": "*3\r\n:11\r\n:3\r\n:7\r\n"
+},
+{
+"args": [
+"CMS.INFO",
+"px11b:CMS-03:d"
+],
+"resp2": "*8\r\n+width\r\n:50\r\n+depth\r\n:4\r\n+count\r\n:21\r\n+cell_size\r\n:4\r\n",
+"resp3": "%4\r\n+width\r\n:50\r\n+depth\r\n:4\r\n+count\r\n:21\r\n+cell_size\r\n:4\r\n"
+},
+{
+"args": [
+"CMS.MERGE",
+"px11b:CMS-03:d",
+"2",
+"px11b:CMS-03:a",
+"px11b:CMS-03:b",
+"WEIGHTS",
+"3",
+"-1"
+],
+"resp2": "-CMS: MERGE overflow\r\n",
+"resp3": "-CMS: MERGE overflow\r\n"
+},
+{
+"args": [
+"CMS.QUERY",
+"px11b:CMS-03:d",
+"p",
+"q",
+"r"
+],
+"resp2": "*3\r\n:11\r\n:3\r\n:7\r\n",
+"resp3": "*3\r\n:11\r\n:3\r\n:7\r\n"
+},
+{
+"args": [
+"CMS.INFO",
+"px11b:CMS-03:d"
+],
+"resp2": "*8\r\n+width\r\n:50\r\n+depth\r\n:4\r\n+count\r\n:21\r\n+cell_size\r\n:4\r\n",
+"resp3": "%4\r\n+width\r\n:50\r\n+depth\r\n:4\r\n+count\r\n:21\r\n+cell_size\r\n:4\r\n"
+},
+{
+"args": [
+"CMS.MERGE",
+"px11b:CMS-03:d",
+"2",
+"px11b:CMS-03:a",
+"px11b:CMS-03:b",
+"WEIGHTS",
+"-1",
+"1"
+],
+"resp2": "-CMS: MERGE overflow\r\n",
+"resp3": "-CMS: MERGE overflow\r\n"
+},
+{
+"args": [
+"CMS.QUERY",
+"px11b:CMS-03:d",
+"p",
+"q",
+"r"
+],
+"resp2": "*3\r\n:11\r\n:3\r\n:7\r\n",
+"resp3": "*3\r\n:11\r\n:3\r\n:7\r\n"
+},
+{
+"args": [
+"CMS.MERGE",
+"px11b:CMS-03:d",
+"2",
+"px11b:CMS-03:d",
+"px11b:CMS-03:a"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.QUERY",
+"px11b:CMS-03:d",
+"p",
+"q",
+"r"
+],
+"resp2": "*3\r\n:21\r\n:6\r\n:7\r\n",
+"resp3": "*3\r\n:21\r\n:6\r\n:7\r\n"
+},
+{
+"args": [
+"CMS.INFO",
+"px11b:CMS-03:d"
+],
+"resp2": "*8\r\n+width\r\n:50\r\n+depth\r\n:4\r\n+count\r\n:34\r\n+cell_size\r\n:4\r\n",
+"resp3": "%4\r\n+width\r\n:50\r\n+depth\r\n:4\r\n+count\r\n:34\r\n+cell_size\r\n:4\r\n"
+},
+{
+"args": [
+"SET",
+"px11b:CMS-03:s",
+"v"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"CMS.MERGE",
+"px11b:CMS-03:s",
+"1",
+"px11b:CMS-03:a"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"CMS.MERGE",
+"px11b:CMS-03:d",
+"1",
+"px11b:CMS-03:s"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+}
+]
+},
+{
+"id": "TPK-01",
+"name": "RESERVE argument checks",
+"steps": [
+{
+"args": [
+"TOPK.RESERVE",
+"px11b:TPK-01:a"
+],
+"resp2": "-ERR wrong number of arguments for 'topk.reserve' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'topk.reserve' command\r\n"
+},
+{
+"args": [
+"TOPK.RESERVE",
+"px11b:TPK-01:a",
+"3",
+"8"
+],
+"resp2": "-ERR wrong number of arguments for 'topk.reserve' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'topk.reserve' command\r\n"
+},
+{
+"args": [
+"TOPK.RESERVE",
+"px11b:TPK-01:a",
+"x"
+],
+"resp2": "-TopK: invalid k\r\n",
+"resp3": "-TopK: invalid k\r\n"
+},
+{
+"args": [
+"TOPK.RESERVE",
+"px11b:TPK-01:a",
+"0"
+],
+"resp2": "-TopK: invalid k\r\n",
+"resp3": "-TopK: invalid k\r\n"
+},
+{
+"args": [
+"TOPK.RESERVE",
+"px11b:TPK-01:a",
+"4294967296"
+],
+"resp2": "-TopK: invalid k\r\n",
+"resp3": "-TopK: invalid k\r\n"
+},
+{
+"args": [
+"TOPK.RESERVE",
+"px11b:TPK-01:a",
+"3",
+"0",
+"7",
+"0.9"
+],
+"resp2": "-TopK: invalid width\r\n",
+"resp3": "-TopK: invalid width\r\n"
+},
+{
+"args": [
+"TOPK.RESERVE",
+"px11b:TPK-01:a",
+"3",
+"8",
+"x",
+"0.9"
+],
+"resp2": "-TopK: invalid depth\r\n",
+"resp3": "-TopK: invalid depth\r\n"
+},
+{
+"args": [
+"TOPK.RESERVE",
+"px11b:TPK-01:a",
+"3",
+"8",
+"7",
+"0"
+],
+"resp2": "-TopK: invalid decay value. must be '<= 1' & '> 0'\r\n",
+"resp3": "-TopK: invalid decay value. must be '<= 1' & '> 0'\r\n"
+},
+{
+"args": [
+"TOPK.RESERVE",
+"px11b:TPK-01:a",
+"3",
+"8",
+"7",
+"1.5"
+],
+"resp2": "-TopK: invalid decay value. must be '<= 1' & '> 0'\r\n",
+"resp3": "-TopK: invalid decay value. must be '<= 1' & '> 0'\r\n"
+},
+{
+"args": [
+"TOPK.RESERVE",
+"px11b:TPK-01:a",
+"3"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TOPK.INFO",
+"px11b:TPK-01:a"
+],
+"resp2": "*8\r\n+k\r\n:3\r\n+width\r\n:8\r\n+depth\r\n:7\r\n+decay\r\n$3\r\n0.9\r\n",
+"resp3": "%4\r\n+k\r\n:3\r\n+width\r\n:8\r\n+depth\r\n:7\r\n+decay\r\n,0.9\r\n"
+},
+{
+"args": [
+"TOPK.RESERVE",
+"px11b:TPK-01:a",
+"3"
+],
+"resp2": "-TopK: key already exists\r\n",
+"resp3": "-TopK: key already exists\r\n"
+},
+{
+"args": [
+"TOPK.RESERVE",
+"px11b:TPK-01:a",
+"x"
+],
+"resp2": "-TopK: key already exists\r\n",
+"resp3": "-TopK: key already exists\r\n"
+},
+{
+"args": [
+"SET",
+"px11b:TPK-01:s",
+"v"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TOPK.RESERVE",
+"px11b:TPK-01:s",
+"3"
+],
+"resp2": "-TopK: key already exists\r\n",
+"resp3": "-TopK: key already exists\r\n"
+},
+{
+"args": [
+"TOPK.RESERVE",
+"px11b:TPK-01:b",
+"5",
+"100",
+"4",
+"0.95"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TOPK.INFO",
+"px11b:TPK-01:b"
+],
+"resp2": "*8\r\n+k\r\n:5\r\n+width\r\n:100\r\n+depth\r\n:4\r\n+decay\r\n$4\r\n0.95\r\n",
+"resp3": "%4\r\n+k\r\n:5\r\n+width\r\n:100\r\n+depth\r\n:4\r\n+decay\r\n,0.95\r\n"
+},
+{
+"args": [
+"TOPK.RESERVE",
+"px11b:TPK-01:c",
+"2",
+"10",
+"3",
+"1"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TOPK.INFO",
+"px11b:TPK-01:c"
+],
+"resp2": "*8\r\n+k\r\n:2\r\n+width\r\n:10\r\n+depth\r\n:3\r\n+decay\r\n$1\r\n1\r\n",
+"resp3": "%4\r\n+k\r\n:2\r\n+width\r\n:10\r\n+depth\r\n:3\r\n+decay\r\n,1\r\n"
+},
+{
+"args": [
+"TOPK.INFO",
+"px11b:TPK-01:missing"
+],
+"resp2": "-TopK: key does not exist\r\n",
+"resp3": "-TopK: key does not exist\r\n"
+},
+{
+"args": [
+"TOPK.INFO",
+"px11b:TPK-01:s"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+}
+]
+},
+{
+"id": "TPK-02",
+"name": "ADD, INCRBY, QUERY, COUNT, LIST without collisions",
+"steps": [
+{
+"args": [
+"TOPK.RESERVE",
+"px11b:TPK-02:a",
+"5",
+"20000",
+"3",
+"0.9"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TOPK.ADD",
+"px11b:TPK-02:a",
+"t00",
+"t01",
+"t01",
+"t02",
+"t02",
+"t02",
+"t03",
+"t03",
+"t03",
+"t03",
+"t04",
+"t04",
+"t04",
+"t04",
+"t04",
+"t05",
+"t06",
+"t06",
+"t07",
+"t07",
+"t07",
+"t08",
+"t08",
+"t08",
+"t08",
+"t09",
+"t09",
+"t09",
+"t09",
+"t09",
+"t10",
+"t11",
+"t11",
+"t12",
+"t12",
+"t12",
+"t13",
+"t13",
+"t13",
+"t13",
+"t14",
+"t14",
+"t14",
+"t14",
+"t14",
+"t15"
+],
+"resp2": "*46\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n$3\r\nt00\r\n$3\r\nt05\r\n$-1\r\n$-1\r\n$3\r\nt01\r\n$-1\r\n$-1\r\n$3\r\nt06\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n$3\r\nt02\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n$3\r\nt07\r\n$-1\r\n$-1\r\n$3\r\nt12\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n$3\r\nt08\r\n$-1\r\n$-1\r\n",
+"resp3": "*46\r\n_\r\n_\r\n_\r\n_\r\n_\r\n_\r\n_\r\n_\r\n_\r\n_\r\n_\r\n_\r\n_\r\n_\r\n_\r\n$3\r\nt00\r\n$3\r\nt05\r\n_\r\n_\r\n$3\r\nt01\r\n_\r\n_\r\n$3\r\nt06\r\n_\r\n_\r\n_\r\n_\r\n$3\r\nt02\r\n_\r\n_\r\n_\r\n_\r\n_\r\n_\r\n_\r\n$3\r\nt07\r\n_\r\n_\r\n$3\r\nt12\r\n_\r\n_\r\n_\r\n_\r\n$3\r\nt08\r\n_\r\n_\r\n"
+},
+{
+"args": [
+"TOPK.LIST",
+"px11b:TPK-02:a"
+],
+"resp2": "*5\r\n$3\r\nt09\r\n$3\r\nt14\r\n$3\r\nt04\r\n$3\r\nt13\r\n$3\r\nt03\r\n",
+"resp3": "*5\r\n$3\r\nt09\r\n$3\r\nt14\r\n$3\r\nt04\r\n$3\r\nt13\r\n$3\r\nt03\r\n"
+},
+{
+"args": [
+"TOPK.LIST",
+"px11b:TPK-02:a",
+"WITHCOUNT"
+],
+"resp2": "*10\r\n$3\r\nt09\r\n:5\r\n$3\r\nt14\r\n:5\r\n$3\r\nt04\r\n:5\r\n$3\r\nt13\r\n:4\r\n$3\r\nt03\r\n:4\r\n",
+"resp3": "*10\r\n$3\r\nt09\r\n:5\r\n$3\r\nt14\r\n:5\r\n$3\r\nt04\r\n:5\r\n$3\r\nt13\r\n:4\r\n$3\r\nt03\r\n:4\r\n"
+},
+{
+"args": [
+"TOPK.LIST",
+"px11b:TPK-02:a",
+"withc"
+],
+"resp2": "*10\r\n$3\r\nt09\r\n:5\r\n$3\r\nt14\r\n:5\r\n$3\r\nt04\r\n:5\r\n$3\r\nt13\r\n:4\r\n$3\r\nt03\r\n:4\r\n",
+"resp3": "*10\r\n$3\r\nt09\r\n:5\r\n$3\r\nt14\r\n:5\r\n$3\r\nt04\r\n:5\r\n$3\r\nt13\r\n:4\r\n$3\r\nt03\r\n:4\r\n"
+},
+{
+"args": [
+"TOPK.LIST",
+"px11b:TPK-02:a",
+"W"
+],
+"resp2": "*10\r\n$3\r\nt09\r\n:5\r\n$3\r\nt14\r\n:5\r\n$3\r\nt04\r\n:5\r\n$3\r\nt13\r\n:4\r\n$3\r\nt03\r\n:4\r\n",
+"resp3": "*10\r\n$3\r\nt09\r\n:5\r\n$3\r\nt14\r\n:5\r\n$3\r\nt04\r\n:5\r\n$3\r\nt13\r\n:4\r\n$3\r\nt03\r\n:4\r\n"
+},
+{
+"args": [
+"TOPK.LIST",
+"px11b:TPK-02:a",
+""
+],
+"resp2": "*10\r\n$3\r\nt09\r\n:5\r\n$3\r\nt14\r\n:5\r\n$3\r\nt04\r\n:5\r\n$3\r\nt13\r\n:4\r\n$3\r\nt03\r\n:4\r\n",
+"resp3": "*10\r\n$3\r\nt09\r\n:5\r\n$3\r\nt14\r\n:5\r\n$3\r\nt04\r\n:5\r\n$3\r\nt13\r\n:4\r\n$3\r\nt03\r\n:4\r\n"
+},
+{
+"args": [
+"TOPK.LIST",
+"px11b:TPK-02:a",
+"WITHCOUNTS"
+],
+"resp2": "-WITHCOUNT keyword expected\r\n",
+"resp3": "-WITHCOUNT keyword expected\r\n"
+},
+{
+"args": [
+"TOPK.LIST",
+"px11b:TPK-02:a",
+"nope"
+],
+"resp2": "-WITHCOUNT keyword expected\r\n",
+"resp3": "-WITHCOUNT keyword expected\r\n"
+},
+{
+"args": [
+"TOPK.LIST",
+"px11b:TPK-02:a",
+"a",
+"b"
+],
+"resp2": "-ERR wrong number of arguments for 'topk.list' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'topk.list' command\r\n"
+},
+{
+"args": [
+"TOPK.QUERY",
+"px11b:TPK-02:a",
+"t00",
+"t01",
+"t02",
+"t03",
+"t04",
+"t05",
+"t06",
+"t07",
+"t08",
+"t09",
+"t10",
+"t11",
+"t12",
+"t13",
+"t14",
+"t15"
+],
+"resp2": "*16\r\n:0\r\n:0\r\n:0\r\n:1\r\n:1\r\n:0\r\n:0\r\n:0\r\n:0\r\n:1\r\n:0\r\n:0\r\n:0\r\n:1\r\n:1\r\n:0\r\n",
+"resp3": "*16\r\n#f\r\n#f\r\n#f\r\n#t\r\n#t\r\n#f\r\n#f\r\n#f\r\n#f\r\n#t\r\n#f\r\n#f\r\n#f\r\n#t\r\n#t\r\n#f\r\n"
+},
+{
+"args": [
+"TOPK.COUNT",
+"px11b:TPK-02:a",
+"t00",
+"t01",
+"t02",
+"t03",
+"t04",
+"t05",
+"t06",
+"t07",
+"t08",
+"t09",
+"t10",
+"t11",
+"t12",
+"t13",
+"t14",
+"t15",
+"none"
+],
+"resp2": "*17\r\n:1\r\n:2\r\n:3\r\n:4\r\n:5\r\n:1\r\n:2\r\n:3\r\n:4\r\n:5\r\n:1\r\n:2\r\n:3\r\n:4\r\n:5\r\n:1\r\n:0\r\n",
+"resp3": "*17\r\n:1\r\n:2\r\n:3\r\n:4\r\n:5\r\n:1\r\n:2\r\n:3\r\n:4\r\n:5\r\n:1\r\n:2\r\n:3\r\n:4\r\n:5\r\n:1\r\n:0\r\n"
+},
+{
+"args": [
+"TOPK.INCRBY",
+"px11b:TPK-02:a",
+"t00",
+"100",
+"t01",
+"0",
+"new",
+"7"
+],
+"resp2": "*3\r\n$3\r\nt13\r\n$-1\r\n$3\r\nt03\r\n",
+"resp3": "*3\r\n$3\r\nt13\r\n_\r\n$3\r\nt03\r\n"
+},
+{
+"args": [
+"TOPK.LIST",
+"px11b:TPK-02:a",
+"WITHCOUNT"
+],
+"resp2": "*10\r\n$3\r\nt00\r\n:101\r\n$3\r\nnew\r\n:7\r\n$3\r\nt09\r\n:5\r\n$3\r\nt14\r\n:5\r\n$3\r\nt04\r\n:5\r\n",
+"resp3": "*10\r\n$3\r\nt00\r\n:101\r\n$3\r\nnew\r\n:7\r\n$3\r\nt09\r\n:5\r\n$3\r\nt14\r\n:5\r\n$3\r\nt04\r\n:5\r\n"
+},
+{
+"args": [
+"TOPK.INCRBY",
+"px11b:TPK-02:a",
+"t02",
+"5",
+"t03",
+"x",
+"t04",
+"2"
+],
+"resp2": "*2\r\n$3\r\nt09\r\n-TopK: increment must be an integer greater or equal to 0                            and smaller or equal to 100,000\r\n",
+"resp3": "*2\r\n$3\r\nt09\r\n-TopK: increment must be an integer greater or equal to 0                            and smaller or equal to 100,000\r\n"
+},
+{
+"args": [
+"TOPK.INCRBY",
+"px11b:TPK-02:a",
+"t02",
+"-1"
+],
+"resp2": "*1\r\n-TopK: increment must be an integer greater or equal to 0                            and smaller or equal to 100,000\r\n",
+"resp3": "*1\r\n-TopK: increment must be an integer greater or equal to 0                            and smaller or equal to 100,000\r\n"
+},
+{
+"args": [
+"TOPK.INCRBY",
+"px11b:TPK-02:a",
+"t02",
+"100001"
+],
+"resp2": "*1\r\n-TopK: increment must be an integer greater or equal to 0                            and smaller or equal to 100,000\r\n",
+"resp3": "*1\r\n-TopK: increment must be an integer greater or equal to 0                            and smaller or equal to 100,000\r\n"
+},
+{
+"args": [
+"TOPK.INCRBY",
+"px11b:TPK-02:a",
+"t02"
+],
+"resp2": "-ERR wrong number of arguments for 'topk.incrby' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'topk.incrby' command\r\n"
+},
+{
+"args": [
+"TOPK.LIST",
+"px11b:TPK-02:a",
+"WITHCOUNT"
+],
+"resp2": "*10\r\n$3\r\nt00\r\n:101\r\n$3\r\nt02\r\n:8\r\n$3\r\nnew\r\n:7\r\n$3\r\nt14\r\n:5\r\n$3\r\nt04\r\n:5\r\n",
+"resp3": "*10\r\n$3\r\nt00\r\n:101\r\n$3\r\nt02\r\n:8\r\n$3\r\nnew\r\n:7\r\n$3\r\nt14\r\n:5\r\n$3\r\nt04\r\n:5\r\n"
+},
+{
+"args": [
+"TOPK.COUNT",
+"px11b:TPK-02:a",
+"t02",
+"t04"
+],
+"resp2": "*2\r\n:8\r\n:5\r\n",
+"resp3": "*2\r\n:8\r\n:5\r\n"
+},
+{
+"args": [
+"TOPK.ADD",
+"px11b:TPK-02:missing",
+"a"
+],
+"resp2": "-TopK: key does not exist\r\n",
+"resp3": "-TopK: key does not exist\r\n"
+},
+{
+"args": [
+"TOPK.INCRBY",
+"px11b:TPK-02:missing",
+"a",
+"1"
+],
+"resp2": "-TopK: key does not exist\r\n",
+"resp3": "-TopK: key does not exist\r\n"
+},
+{
+"args": [
+"TOPK.QUERY",
+"px11b:TPK-02:missing",
+"a"
+],
+"resp2": "-TopK: key does not exist\r\n",
+"resp3": "-TopK: key does not exist\r\n"
+},
+{
+"args": [
+"TOPK.LIST",
+"px11b:TPK-02:missing"
+],
+"resp2": "-TopK: key does not exist\r\n",
+"resp3": "-TopK: key does not exist\r\n"
+},
+{
+"args": [
+"TOPK.LIST",
+"px11b:TPK-02:missing",
+"bad"
+],
+"resp2": "-WITHCOUNT keyword expected\r\n",
+"resp3": "-WITHCOUNT keyword expected\r\n"
+},
+{
+"args": [
+"SET",
+"px11b:TPK-02:s",
+"v"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TOPK.ADD",
+"px11b:TPK-02:s",
+"a"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"TOPK.QUERY",
+"px11b:TPK-02:s",
+"a"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"TOPK.COUNT",
+"px11b:TPK-02:s",
+"a"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"TOPK.LIST",
+"px11b:TPK-02:s"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"TOPK.RESERVE",
+"px11b:TPK-02:z",
+"2",
+"20000",
+"3",
+"0.9"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TOPK.ADD",
+"px11b:TPK-02:z",
+"a\u0000b",
+"c"
+],
+"resp2": "*2\r\n$-1\r\n$-1\r\n",
+"resp3": "*2\r\n_\r\n_\r\n"
+},
+{
+"args": [
+"TOPK.ADD",
+"px11b:TPK-02:z",
+"a\u0000b",
+"a\u0000b",
+"d"
+],
+"resp2": "*3\r\n$-1\r\n$-1\r\n$1\r\nc\r\n",
+"resp3": "*3\r\n_\r\n_\r\n$1\r\nc\r\n"
+},
+{
+"args": [
+"TOPK.LIST",
+"px11b:TPK-02:z",
+"WITHCOUNT"
+],
+"resp2": "*4\r\n$1\r\na\r\n:3\r\n$1\r\nd\r\n:1\r\n",
+"resp3": "*4\r\n$1\r\na\r\n:3\r\n$1\r\nd\r\n:1\r\n"
+},
+{
+"args": [
+"TOPK.QUERY",
+"px11b:TPK-02:z",
+"a\u0000b",
+"a"
+],
+"resp2": "*2\r\n:1\r\n:0\r\n",
+"resp3": "*2\r\n#t\r\n#f\r\n"
+},
+{
+"args": [
+"TOPK.INCRBY",
+"px11b:TPK-02:z",
+"q",
+"0"
+],
+"resp2": "*1\r\n$-1\r\n",
+"resp3": "*1\r\n_\r\n"
+},
+{
+"args": [
+"TOPK.LIST",
+"px11b:TPK-02:z"
+],
+"resp2": "*2\r\n$1\r\na\r\n$1\r\nd\r\n",
+"resp3": "*2\r\n$1\r\na\r\n$1\r\nd\r\n"
+}
+]
+},
+{
+"id": "TDG-01",
+"name": "CREATE, ADD, RESET, INFO, argument errors",
+"steps": [
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-01:a",
+"100"
+],
+"resp2": "-ERR wrong number of arguments for 'tdigest.create' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'tdigest.create' command\r\n"
+},
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-01:a",
+"FOO",
+"100"
+],
+"resp2": "-ERR T-Digest: wrong keyword\r\n",
+"resp3": "-ERR T-Digest: wrong keyword\r\n"
+},
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-01:a",
+"COMPRESSION",
+"x"
+],
+"resp2": "-ERR T-Digest: error parsing compression parameter\r\n",
+"resp3": "-ERR T-Digest: error parsing compression parameter\r\n"
+},
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-01:a",
+"COMPRESSION",
+"0"
+],
+"resp2": "-ERR T-Digest: compression parameter needs to be a positive integer\r\n",
+"resp3": "-ERR T-Digest: compression parameter needs to be a positive integer\r\n"
+},
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-01:a",
+"COMPRESSION",
+"-5"
+],
+"resp2": "-ERR T-Digest: compression parameter needs to be a positive integer\r\n",
+"resp3": "-ERR T-Digest: compression parameter needs to be a positive integer\r\n"
+},
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-01:a",
+"100",
+"COMPRESSION"
+],
+"resp2": "-ERR T-Digest: error parsing compression parameter\r\n",
+"resp3": "-ERR T-Digest: error parsing compression parameter\r\n"
+},
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-01:a",
+"COMPRESSION",
+"50",
+"x"
+],
+"resp2": "-ERR wrong number of arguments for 'tdigest.create' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'tdigest.create' command\r\n"
+},
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-01:a"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-01:a"
+],
+"resp2": "*18\r\n+Compression\r\n:100\r\n+Capacity\r\n:610\r\n+Merged nodes\r\n:0\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:0\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:0\r\n+Total compressions\r\n:0\r\n+Memory usage\r\n:9840\r\n",
+"resp3": "%9\r\n+Compression\r\n:100\r\n+Capacity\r\n:610\r\n+Merged nodes\r\n:0\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:0\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:0\r\n+Total compressions\r\n:0\r\n+Memory usage\r\n:9840\r\n"
+},
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-01:a"
+],
+"resp2": "-ERR T-Digest: key already exists\r\n",
+"resp3": "-ERR T-Digest: key already exists\r\n"
+},
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-01:a",
+"COMPRESSION",
+"x"
+],
+"resp2": "-ERR T-Digest: key already exists\r\n",
+"resp3": "-ERR T-Digest: key already exists\r\n"
+},
+{
+"args": [
+"SET",
+"px11b:TDG-01:s",
+"v"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-01:s"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-01:b",
+"compression",
+"50"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-01:b"
+],
+"resp2": "*18\r\n+Compression\r\n:50\r\n+Capacity\r\n:310\r\n+Merged nodes\r\n:0\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:0\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:0\r\n+Total compressions\r\n:0\r\n+Memory usage\r\n:5040\r\n",
+"resp3": "%9\r\n+Compression\r\n:50\r\n+Capacity\r\n:310\r\n+Merged nodes\r\n:0\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:0\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:0\r\n+Total compressions\r\n:0\r\n+Memory usage\r\n:5040\r\n"
+},
+{
+"args": [
+"TDIGEST.MIN",
+"px11b:TDG-01:b"
+],
+"resp2": "$3\r\nnan\r\n",
+"resp3": ",nan\r\n"
+},
+{
+"args": [
+"TDIGEST.MAX",
+"px11b:TDG-01:b"
+],
+"resp2": "$3\r\nnan\r\n",
+"resp3": ",nan\r\n"
+},
+{
+"args": [
+"TDIGEST.QUANTILE",
+"px11b:TDG-01:b",
+"0.5"
+],
+"resp2": "*1\r\n$3\r\nnan\r\n",
+"resp3": "*1\r\n,nan\r\n"
+},
+{
+"args": [
+"TDIGEST.CDF",
+"px11b:TDG-01:b",
+"1"
+],
+"resp2": "*1\r\n$3\r\nnan\r\n",
+"resp3": "*1\r\n,nan\r\n"
+},
+{
+"args": [
+"TDIGEST.RANK",
+"px11b:TDG-01:b",
+"1"
+],
+"resp2": "*1\r\n:-2\r\n",
+"resp3": "*1\r\n:-2\r\n"
+},
+{
+"args": [
+"TDIGEST.REVRANK",
+"px11b:TDG-01:b",
+"1"
+],
+"resp2": "*1\r\n:-2\r\n",
+"resp3": "*1\r\n:-2\r\n"
+},
+{
+"args": [
+"TDIGEST.BYRANK",
+"px11b:TDG-01:b",
+"0",
+"1"
+],
+"resp2": "*2\r\n$3\r\nnan\r\n$3\r\nnan\r\n",
+"resp3": "*2\r\n,nan\r\n,nan\r\n"
+},
+{
+"args": [
+"TDIGEST.BYREVRANK",
+"px11b:TDG-01:b",
+"0"
+],
+"resp2": "*1\r\n$3\r\nnan\r\n",
+"resp3": "*1\r\n,nan\r\n"
+},
+{
+"args": [
+"TDIGEST.TRIMMED_MEAN",
+"px11b:TDG-01:b",
+"0.1",
+"0.9"
+],
+"resp2": "$3\r\nnan\r\n",
+"resp3": ",nan\r\n"
+},
+{
+"args": [
+"TDIGEST.ADD",
+"px11b:TDG-01:missing",
+"1"
+],
+"resp2": "-ERR T-Digest: key does not exist\r\n",
+"resp3": "-ERR T-Digest: key does not exist\r\n"
+},
+{
+"args": [
+"TDIGEST.ADD",
+"px11b:TDG-01:b",
+"x"
+],
+"resp2": "-ERR T-Digest: error parsing val parameter\r\n",
+"resp3": "-ERR T-Digest: error parsing val parameter\r\n"
+},
+{
+"args": [
+"TDIGEST.ADD",
+"px11b:TDG-01:b",
+"1",
+"nan"
+],
+"resp2": "-ERR T-Digest: error parsing val parameter\r\n",
+"resp3": "-ERR T-Digest: error parsing val parameter\r\n"
+},
+{
+"args": [
+"TDIGEST.ADD",
+"px11b:TDG-01:b",
+"1",
+"inf"
+],
+"resp2": "-ERR T-Digest: val parameter needs to be a finite number\r\n",
+"resp3": "-ERR T-Digest: val parameter needs to be a finite number\r\n"
+},
+{
+"args": [
+"TDIGEST.ADD",
+"px11b:TDG-01:b",
+"-inf"
+],
+"resp2": "-ERR T-Digest: val parameter needs to be a finite number\r\n",
+"resp3": "-ERR T-Digest: val parameter needs to be a finite number\r\n"
+},
+{
+"args": [
+"TDIGEST.ADD",
+"px11b:TDG-01:b",
+"1",
+"2",
+"3"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-01:b"
+],
+"resp2": "*18\r\n+Compression\r\n:50\r\n+Capacity\r\n:310\r\n+Merged nodes\r\n:0\r\n+Unmerged nodes\r\n:3\r\n+Merged weight\r\n:0\r\n+Unmerged weight\r\n:3\r\n+Observations\r\n:3\r\n+Total compressions\r\n:0\r\n+Memory usage\r\n:5040\r\n",
+"resp3": "%9\r\n+Compression\r\n:50\r\n+Capacity\r\n:310\r\n+Merged nodes\r\n:0\r\n+Unmerged nodes\r\n:3\r\n+Merged weight\r\n:0\r\n+Unmerged weight\r\n:3\r\n+Observations\r\n:3\r\n+Total compressions\r\n:0\r\n+Memory usage\r\n:5040\r\n"
+},
+{
+"args": [
+"TDIGEST.MIN",
+"px11b:TDG-01:b"
+],
+"resp2": "$1\r\n1\r\n",
+"resp3": ",1\r\n"
+},
+{
+"args": [
+"TDIGEST.MAX",
+"px11b:TDG-01:b"
+],
+"resp2": "$1\r\n3\r\n",
+"resp3": ",3\r\n"
+},
+{
+"args": [
+"TDIGEST.RESET",
+"px11b:TDG-01:b"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-01:b"
+],
+"resp2": "*18\r\n+Compression\r\n:50\r\n+Capacity\r\n:310\r\n+Merged nodes\r\n:0\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:0\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:0\r\n+Total compressions\r\n:0\r\n+Memory usage\r\n:5040\r\n",
+"resp3": "%9\r\n+Compression\r\n:50\r\n+Capacity\r\n:310\r\n+Merged nodes\r\n:0\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:0\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:0\r\n+Total compressions\r\n:0\r\n+Memory usage\r\n:5040\r\n"
+},
+{
+"args": [
+"TDIGEST.MIN",
+"px11b:TDG-01:b"
+],
+"resp2": "$3\r\nnan\r\n",
+"resp3": ",nan\r\n"
+},
+{
+"args": [
+"TDIGEST.RESET",
+"px11b:TDG-01:missing"
+],
+"resp2": "-ERR T-Digest: key does not exist\r\n",
+"resp3": "-ERR T-Digest: key does not exist\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-01:missing"
+],
+"resp2": "-ERR T-Digest: key does not exist\r\n",
+"resp3": "-ERR T-Digest: key does not exist\r\n"
+},
+{
+"args": [
+"TDIGEST.ADD",
+"px11b:TDG-01:s",
+"1"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"TDIGEST.MIN",
+"px11b:TDG-01:s"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-01:s"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-01:c",
+"COMPRESSION",
+"2147483648"
+],
+"resp2": "-ERR T-Digest: allocation failed\r\n",
+"resp3": "-ERR T-Digest: allocation failed\r\n"
+},
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-01:c",
+"COMPRESSION",
+"1"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-01:c"
+],
+"resp2": "*18\r\n+Compression\r\n:1\r\n+Capacity\r\n:16\r\n+Merged nodes\r\n:0\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:0\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:0\r\n+Total compressions\r\n:0\r\n+Memory usage\r\n:336\r\n",
+"resp3": "%9\r\n+Compression\r\n:1\r\n+Capacity\r\n:16\r\n+Merged nodes\r\n:0\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:0\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:0\r\n+Total compressions\r\n:0\r\n+Memory usage\r\n:336\r\n"
+}
+]
+},
+{
+"id": "TDG-02",
+"name": "Quantiles, CDF, ranks, trimmed mean on 500 values",
+"steps": [
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-02:a",
+"COMPRESSION",
+"100"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.ADD",
+"px11b:TDG-02:a",
+"-1224.072676",
+"377.588198",
+"994.999628",
+"-513.209949",
+"-1328.979201",
+"-65.529405",
+"478.012102",
+"1098.184766",
+"-1215.8746",
+"-1292.864451",
+"705.927903",
+"474.085713",
+"1533.785729",
+"982.458907",
+"-101.781497",
+"-274.236622",
+"2570.528051",
+"-288.801956",
+"-784.935378",
+"-1138.343367",
+"95.460823",
+"145.313465",
+"-344.865597",
+"-62.158347",
+"273.092005",
+"692.397421",
+"1096.802124",
+"209.816121",
+"-1789.78127",
+"701.724666",
+"-1419.697125",
+"-171.417111",
+"-1473.796484",
+"2.100643",
+"-778.56553",
+"213.886168",
+"3300.308195",
+"-48.605591",
+"842.323953",
+"-1323.325272",
+"-288.05404",
+"662.48532",
+"-92.669905",
+"370.181545",
+"103.328647",
+"-1006.134964",
+"563.744602",
+"-812.025965",
+"1871.752466",
+"-505.20377",
+"686.093194",
+"2.349151",
+"952.430264",
+"-602.150416",
+"998.866113",
+"-123.898095",
+"1263.305739",
+"624.194604",
+"141.293917",
+"-780.283783",
+"767.803086",
+"468.152508",
+"1641.895559",
+"-377.02647",
+"554.759552",
+"507.93402",
+"282.97274",
+"208.447707",
+"182.123197",
+"-598.396122",
+"-1014.467738",
+"-396.468133",
+"590.816351",
+"1511.186076",
+"977.093246",
+"1053.251203",
+"777.296142",
+"698.478585",
+"183.351622",
+"771.51931",
+"1773.681022",
+"-327.629054",
+"-693.804632",
+"1960.085953",
+"244.689615",
+"970.970739",
+"873.864133",
+"-1135.73243",
+"2433.480974",
+"1775.812699",
+"176.945241",
+"752.496331",
+"126.909476",
+"-884.156894",
+"-112.053737",
+"374.042042",
+"1115.801809",
+"709.262216",
+"59.515245",
+"1354.794797",
+"-760.717117",
+"792.895617",
+"1112.185518",
+"-292.015386",
+"-1790.618897",
+"-906.298041",
+"237.02075",
+"527.837978",
+"1548.212556",
+"-1004.171236",
+"2.044127",
+"648.803331",
+"-157.695468",
+"-2369.703748",
+"806.464659",
+"2312.254482",
+"1004.310583",
+"-917.437365",
+"-412.391819",
+"221.821769",
+"2489.047524",
+"617.393901",
+"113.648715",
+"1557.496302",
+"-81.701777",
+"1861.360703",
+"-685.005899",
+"-474.813706",
+"720.869263",
+"1424.360986",
+"653.919848",
+"301.591337",
+"-1821.628737",
+"-712.857481",
+"-610.634969",
+"-533.612767",
+"586.439903",
+"-335.182577",
+"787.677787",
+"82.328582",
+"-332.806311",
+"118.153765",
+"428.757423",
+"858.129208",
+"-477.502047",
+"-232.697248",
+"-1363.622695",
+"1603.824037",
+"1451.782576",
+"-178.831836",
+"-478.38111",
+"-1235.884034",
+"169.900426",
+"206.28893",
+"2181.727868",
+"246.336101",
+"-777.87064",
+"-2444.637499",
+"1409.379247",
+"189.386043",
+"-1609.293138",
+"180.372921",
+"-1608.581997",
+"3480.394358",
+"1118.940277",
+"572.458686",
+"-175.091338",
+"-2139.727711",
+"-126.397023",
+"-1554.582299",
+"596.219425",
+"-2138.876139",
+"-907.720252",
+"1219.563914",
+"1643.852985",
+"-1181.187385",
+"-1533.961414",
+"879.392391",
+"853.081126",
+"-986.556476",
+"-694.294986",
+"-693.95085",
+"-1189.424535",
+"-680.208802",
+"1250.740568",
+"689.669404",
+"2056.600528",
+"-86.341373",
+"-135.368765",
+"-982.41932",
+"-123.806354",
+"-1313.093978",
+"-1777.389652",
+"696.977331",
+"1440.109631",
+"836.872211",
+"1332.418095",
+"252.349269",
+"-718.226328",
+"86.349585",
+"-374.047983",
+"-1111.492198",
+"-1692.485663",
+"-1482.764384",
+"-5.523239",
+"150.707428",
+"-474.581461",
+"1428.996462",
+"178.998766",
+"582.814038",
+"1218.599455",
+"-820.107246",
+"-1969.807779",
+"752.366114",
+"-688.448671",
+"1310.977755",
+"337.574791",
+"1006.690076",
+"763.67899",
+"-2080.567507",
+"719.228506",
+"-673.117233",
+"-756.108302",
+"-435.108018",
+"768.154817",
+"884.392672",
+"1011.269991",
+"-1659.69357",
+"-590.572196",
+"-2375.435771",
+"-102.006079",
+"600.129991",
+"-763.997125",
+"244.795543",
+"231.350585",
+"1007.618981",
+"-821.398261",
+"-829.00516",
+"-763.27821",
+"1752.592282",
+"1090.60579",
+"-123.619838",
+"225.612011",
+"114.382863",
+"203.021591",
+"-208.637151",
+"-334.180321",
+"-1256.571637",
+"-641.83499",
+"1650.396931"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-02:a"
+],
+"resp2": "*18\r\n+Compression\r\n:100\r\n+Capacity\r\n:610\r\n+Merged nodes\r\n:0\r\n+Unmerged nodes\r\n:250\r\n+Merged weight\r\n:0\r\n+Unmerged weight\r\n:250\r\n+Observations\r\n:250\r\n+Total compressions\r\n:0\r\n+Memory usage\r\n:9840\r\n",
+"resp3": "%9\r\n+Compression\r\n:100\r\n+Capacity\r\n:610\r\n+Merged nodes\r\n:0\r\n+Unmerged nodes\r\n:250\r\n+Merged weight\r\n:0\r\n+Unmerged weight\r\n:250\r\n+Observations\r\n:250\r\n+Total compressions\r\n:0\r\n+Memory usage\r\n:9840\r\n"
+},
+{
+"args": [
+"TDIGEST.ADD",
+"px11b:TDG-02:a",
+"536.560592",
+"64.750868",
+"-214.822651",
+"62.657121",
+"353.347198",
+"-645.920001",
+"196.347474",
+"240.016452",
+"-748.600686",
+"-788.995926",
+"-998.990907",
+"-1063.338336",
+"889.879328",
+"-2360.157429",
+"-266.773011",
+"-611.12478",
+"-619.817517",
+"97.601444",
+"1127.933416",
+"76.420148",
+"-140.241626",
+"-612.402926",
+"-128.958543",
+"912.068622",
+"-394.046739",
+"-1146.485313",
+"-1264.139957",
+"-1106.716106",
+"-1389.924127",
+"1099.04225",
+"355.182742",
+"-237.367534",
+"1459.52426",
+"-657.854548",
+"753.011509",
+"800.96687",
+"-1546.27819",
+"-1556.966705",
+"-927.508126",
+"906.730575",
+"1296.101094",
+"-1227.570232",
+"1048.54197",
+"-383.029661",
+"-393.464917",
+"-551.131523",
+"-323.997532",
+"-1818.329868",
+"-1001.247979",
+"-1235.638643",
+"490.498356",
+"2089.080255",
+"2731.795162",
+"-336.5096",
+"-1721.369689",
+"-407.053379",
+"-939.278118",
+"1983.285003",
+"570.980774",
+"-728.668884",
+"935.780176",
+"535.885799",
+"-1625.287296",
+"-531.498749",
+"-239.344247",
+"18.916255",
+"132.119627",
+"-339.036152",
+"189.887189",
+"-586.168295",
+"-896.510787",
+"1515.822888",
+"360.28804",
+"438.310926",
+"-1594.975198",
+"-166.202549",
+"819.171196",
+"-1291.229672",
+"1097.810464",
+"-389.422303",
+"402.685879",
+"-133.210125",
+"218.496265",
+"1203.393715",
+"-403.447799",
+"1564.399546",
+"-781.974315",
+"-931.70969",
+"711.026119",
+"-1065.960389",
+"-370.383181",
+"907.092885",
+"1210.497406",
+"-1774.935109",
+"505.942985",
+"1883.765197",
+"1194.97697",
+"-240.113439",
+"-600.640437",
+"-296.542905",
+"-1152.837064",
+"-264.571259",
+"-187.269974",
+"-145.691179",
+"1182.554727",
+"-230.170589",
+"-1457.755114",
+"1050.97106",
+"-1072.730899",
+"-447.238051",
+"-133.798065",
+"-344.15422",
+"-1003.062115",
+"-248.930688",
+"2184.145126",
+"-606.890154",
+"-136.343511",
+"1123.891856",
+"744.670718",
+"763.314477",
+"862.171391",
+"-1967.986539",
+"-864.105037",
+"128.343141",
+"498.850094",
+"1294.321304",
+"469.592095",
+"-238.264006",
+"39.289296",
+"-211.081628",
+"247.025951",
+"674.241578",
+"-339.809354",
+"-813.626587",
+"-854.740429",
+"1096.97649",
+"1280.984168",
+"992.158029",
+"856.856037",
+"833.314425",
+"-2.309083",
+"663.786061",
+"-1052.094242",
+"-203.109507",
+"-733.723572",
+"726.966867",
+"-579.964774",
+"-108.172612",
+"400.371314",
+"1354.742821",
+"-791.948734",
+"-938.744813",
+"817.272742",
+"-1106.380014",
+"452.401016",
+"-570.069919",
+"-105.700913",
+"-1820.891776",
+"713.441408",
+"-500.227053",
+"-898.65502",
+"2077.08336",
+"711.841881",
+"3508.829354",
+"407.873207",
+"-348.171895",
+"107.708139",
+"1606.81854",
+"-26.943503",
+"450.970799",
+"516.584968",
+"-910.068669",
+"128.866458",
+"-502.74321",
+"-1245.475105",
+"872.079118",
+"665.628468",
+"74.581301",
+"-907.42513",
+"-2005.795723",
+"485.497042",
+"-97.750753",
+"-1683.833822",
+"-60.128799",
+"-1521.182179",
+"-26.625631",
+"143.034325",
+"354.782038",
+"217.019229",
+"170.914694",
+"-1139.869874",
+"-383.647149",
+"-511.27921",
+"-235.672463",
+"270.01809",
+"619.020511",
+"1635.010286",
+"-2568.712663",
+"401.041679",
+"-198.370611",
+"2276.120145",
+"933.515551",
+"-1653.084466",
+"401.589069",
+"-520.703968",
+"993.571588",
+"-1055.547256",
+"-101.700217",
+"-131.554748",
+"-96.759387",
+"-584.060691",
+"-1837.945761",
+"460.422984",
+"999.051418",
+"-68.271399",
+"-1017.222913",
+"203.029955",
+"565.340239",
+"-175.733718",
+"-13.898093",
+"1408.737475",
+"-1118.690924",
+"-557.905668",
+"-1905.635955",
+"-699.86592",
+"-739.546327",
+"-960.17016",
+"-693.971419",
+"1796.979557",
+"-196.328697",
+"-114.244",
+"2198.162228",
+"-60.652756",
+"-1733.888335",
+"403.007485",
+"-937.077317",
+"1638.795414",
+"-1245.888002",
+"-580.445102",
+"-1605.874953",
+"97.475558",
+"-1015.575572",
+"-65.449655",
+"-376.887827",
+"-612.969096",
+"943.214891",
+"935.466398",
+"62.364151",
+"-900.274857",
+"-1070.488357"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-02:a"
+],
+"resp2": "*18\r\n+Compression\r\n:100\r\n+Capacity\r\n:610\r\n+Merged nodes\r\n:0\r\n+Unmerged nodes\r\n:500\r\n+Merged weight\r\n:0\r\n+Unmerged weight\r\n:500\r\n+Observations\r\n:500\r\n+Total compressions\r\n:0\r\n+Memory usage\r\n:9840\r\n",
+"resp3": "%9\r\n+Compression\r\n:100\r\n+Capacity\r\n:610\r\n+Merged nodes\r\n:0\r\n+Unmerged nodes\r\n:500\r\n+Merged weight\r\n:0\r\n+Unmerged weight\r\n:500\r\n+Observations\r\n:500\r\n+Total compressions\r\n:0\r\n+Memory usage\r\n:9840\r\n"
+},
+{
+"args": [
+"TDIGEST.QUANTILE",
+"px11b:TDG-02:a",
+"0",
+"0.001",
+"0.01",
+"0.1",
+"0.25",
+"0.5",
+"0.75",
+"0.9",
+"0.99",
+"0.999",
+"1"
+],
+"resp2": "*11\r\n$12\r\n-2568.712663\r\n$12\r\n-2568.712663\r\n$12\r\n-2139.727711\r\n$19\r\n-1268.8854343733033\r\n$18\r\n-696.9225596501761\r\n$18\r\n-7.592781316363456\r\n$17\r\n715.2873656484962\r\n$16\r\n1287.83973297296\r\n$11\r\n2570.528051\r\n$11\r\n3508.829354\r\n$11\r\n3508.829354\r\n",
+"resp3": "*11\r\n,-2568.712663\r\n,-2568.712663\r\n,-2139.727711\r\n,-1268.8854343733033\r\n,-696.9225596501761\r\n,-7.592781316363456\r\n,715.2873656484962\r\n,1287.83973297296\r\n,2570.528051\r\n,3508.829354\r\n,3508.829354\r\n"
+},
+{
+"args": [
+"TDIGEST.QUANTILE",
+"px11b:TDG-02:a",
+"0.9",
+"0.1",
+"0.5",
+"0.5",
+"0.2"
+],
+"resp2": "*5\r\n$16\r\n1287.83973297296\r\n$19\r\n-1268.8854343733033\r\n$18\r\n-7.592781316363456\r\n$18\r\n-7.592781316363456\r\n$18\r\n-849.6608136189612\r\n",
+"resp3": "*5\r\n,1287.83973297296\r\n,-1268.8854343733033\r\n,-7.592781316363456\r\n,-7.592781316363456\r\n,-849.6608136189612\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-02:a"
+],
+"resp2": "*18\r\n+Compression\r\n:100\r\n+Capacity\r\n:610\r\n+Merged nodes\r\n:39\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:500\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:500\r\n+Total compressions\r\n:1\r\n+Memory usage\r\n:9840\r\n",
+"resp3": "%9\r\n+Compression\r\n:100\r\n+Capacity\r\n:610\r\n+Merged nodes\r\n:39\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:500\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:500\r\n+Total compressions\r\n:1\r\n+Memory usage\r\n:9840\r\n"
+},
+{
+"args": [
+"TDIGEST.CDF",
+"px11b:TDG-02:a",
+"-5000",
+"-1000",
+"-100",
+"0",
+"-1224.072676",
+"377.588198",
+"100",
+"1000",
+"5000"
+],
+"resp2": "*9\r\n$1\r\n0\r\n$19\r\n0.15691007005542953\r\n$18\r\n0.4605560658223804\r\n$18\r\n0.5032409715467471\r\n$19\r\n0.10751857340727915\r\n$18\r\n0.6423242603833923\r\n$18\r\n0.5438986852296104\r\n$18\r\n0.8421576704575217\r\n$1\r\n1\r\n",
+"resp3": "*9\r\n,0\r\n,0.15691007005542953\r\n,0.4605560658223804\r\n,0.5032409715467471\r\n,0.10751857340727915\r\n,0.6423242603833923\r\n,0.5438986852296104\r\n,0.8421576704575217\r\n,1\r\n"
+},
+{
+"args": [
+"TDIGEST.RANK",
+"px11b:TDG-02:a",
+"-5000",
+"-100",
+"0",
+"-513.209949",
+"100",
+"5000"
+],
+"resp2": "*6\r\n:-1\r\n:230\r\n:252\r\n:154\r\n:272\r\n:500\r\n",
+"resp3": "*6\r\n:-1\r\n:230\r\n:252\r\n:154\r\n:272\r\n:500\r\n"
+},
+{
+"args": [
+"TDIGEST.REVRANK",
+"px11b:TDG-02:a",
+"-5000",
+"-100",
+"0",
+"-513.209949",
+"100",
+"5000"
+],
+"resp2": "*6\r\n:500\r\n:270\r\n:248\r\n:346\r\n:228\r\n:-1\r\n",
+"resp3": "*6\r\n:500\r\n:270\r\n:248\r\n:346\r\n:228\r\n:-1\r\n"
+},
+{
+"args": [
+"TDIGEST.BYRANK",
+"px11b:TDG-02:a",
+"0",
+"1",
+"2",
+"10",
+"100",
+"250",
+"499",
+"500",
+"501"
+],
+"resp2": "*9\r\n$12\r\n-2568.712663\r\n$12\r\n-2444.637499\r\n$12\r\n-2375.435771\r\n$19\r\n-1961.9579484642854\r\n$18\r\n-849.6608136189612\r\n$18\r\n-7.592781316363456\r\n$11\r\n3508.829354\r\n$3\r\ninf\r\n$3\r\ninf\r\n",
+"resp3": "*9\r\n,-2568.712663\r\n,-2444.637499\r\n,-2375.435771\r\n,-1961.9579484642854\r\n,-849.6608136189612\r\n,-7.592781316363456\r\n,3508.829354\r\n,inf\r\n,inf\r\n"
+},
+{
+"args": [
+"TDIGEST.BYREVRANK",
+"px11b:TDG-02:a",
+"0",
+"1",
+"2",
+"10",
+"100",
+"250",
+"499",
+"500",
+"501"
+],
+"resp2": "*9\r\n$11\r\n3508.829354\r\n$11\r\n3480.394358\r\n$11\r\n3300.308195\r\n$17\r\n2167.719830333333\r\n$17\r\n857.4739519116669\r\n$19\r\n-12.278278369853025\r\n$12\r\n-2568.712663\r\n$4\r\n-inf\r\n$4\r\n-inf\r\n",
+"resp3": "*9\r\n,3508.829354\r\n,3480.394358\r\n,3300.308195\r\n,2167.719830333333\r\n,857.4739519116669\r\n,-12.278278369853025\r\n,-2568.712663\r\n,-inf\r\n,-inf\r\n"
+},
+{
+"args": [
+"TDIGEST.TRIMMED_MEAN",
+"px11b:TDG-02:a",
+"0.1",
+"0.9"
+],
+"resp2": "$17\r\n3.985602876558869\r\n",
+"resp3": ",3.985602876558869\r\n"
+},
+{
+"args": [
+"TDIGEST.TRIMMED_MEAN",
+"px11b:TDG-02:a",
+"0",
+"1"
+],
+"resp2": "$17\r\n17.81508054599996\r\n",
+"resp3": ",17.81508054599996\r\n"
+},
+{
+"args": [
+"TDIGEST.TRIMMED_MEAN",
+"px11b:TDG-02:a",
+"0.25",
+"0.3"
+],
+"resp2": "$18\r\n-648.6504203235294\r\n",
+"resp3": ",-648.6504203235294\r\n"
+},
+{
+"args": [
+"TDIGEST.MIN",
+"px11b:TDG-02:a"
+],
+"resp2": "$12\r\n-2568.712663\r\n",
+"resp3": ",-2568.712663\r\n"
+},
+{
+"args": [
+"TDIGEST.MAX",
+"px11b:TDG-02:a"
+],
+"resp2": "$11\r\n3508.829354\r\n",
+"resp3": ",3508.829354\r\n"
+},
+{
+"args": [
+"TDIGEST.QUANTILE",
+"px11b:TDG-02:a",
+"x"
+],
+"resp2": "-ERR T-Digest: error parsing quantile\r\n",
+"resp3": "-ERR T-Digest: error parsing quantile\r\n"
+},
+{
+"args": [
+"TDIGEST.QUANTILE",
+"px11b:TDG-02:a",
+"1.5"
+],
+"resp2": "-ERR T-Digest: quantile should be in [0,1]\r\n",
+"resp3": "-ERR T-Digest: quantile should be in [0,1]\r\n"
+},
+{
+"args": [
+"TDIGEST.QUANTILE",
+"px11b:TDG-02:a",
+"-0.1"
+],
+"resp2": "-ERR T-Digest: quantile should be in [0,1]\r\n",
+"resp3": "-ERR T-Digest: quantile should be in [0,1]\r\n"
+},
+{
+"args": [
+"TDIGEST.CDF",
+"px11b:TDG-02:a",
+"x"
+],
+"resp2": "-ERR T-Digest: error parsing cdf\r\n",
+"resp3": "-ERR T-Digest: error parsing cdf\r\n"
+},
+{
+"args": [
+"TDIGEST.RANK",
+"px11b:TDG-02:a",
+"x"
+],
+"resp2": "-ERR T-Digest: error parsing value\r\n",
+"resp3": "-ERR T-Digest: error parsing value\r\n"
+},
+{
+"args": [
+"TDIGEST.RANK",
+"px11b:TDG-02:a",
+"nan"
+],
+"resp2": "-ERR T-Digest: error parsing value\r\n",
+"resp3": "-ERR T-Digest: error parsing value\r\n"
+},
+{
+"args": [
+"TDIGEST.BYRANK",
+"px11b:TDG-02:a",
+"-1"
+],
+"resp2": "-ERR T-Digest: rank needs to be non negative\r\n",
+"resp3": "-ERR T-Digest: rank needs to be non negative\r\n"
+},
+{
+"args": [
+"TDIGEST.BYRANK",
+"px11b:TDG-02:a",
+"1.5"
+],
+"resp2": "-ERR T-Digest: error parsing rank\r\n",
+"resp3": "-ERR T-Digest: error parsing rank\r\n"
+},
+{
+"args": [
+"TDIGEST.TRIMMED_MEAN",
+"px11b:TDG-02:a",
+"x",
+"1"
+],
+"resp2": "-ERR T-Digest: error parsing low_cut_percentile\r\n",
+"resp3": "-ERR T-Digest: error parsing low_cut_percentile\r\n"
+},
+{
+"args": [
+"TDIGEST.TRIMMED_MEAN",
+"px11b:TDG-02:a",
+"0",
+"x"
+],
+"resp2": "-ERR T-Digest: error parsing high_cut_percentile\r\n",
+"resp3": "-ERR T-Digest: error parsing high_cut_percentile\r\n"
+},
+{
+"args": [
+"TDIGEST.TRIMMED_MEAN",
+"px11b:TDG-02:a",
+"0",
+"2"
+],
+"resp2": "-ERR T-Digest: low_cut_percentile and high_cut_percentile should be in [0,1]\r\n",
+"resp3": "-ERR T-Digest: low_cut_percentile and high_cut_percentile should be in [0,1]\r\n"
+},
+{
+"args": [
+"TDIGEST.TRIMMED_MEAN",
+"px11b:TDG-02:a",
+"0.5",
+"0.5"
+],
+"resp2": "-ERR T-Digest: low_cut_percentile should be lower than high_cut_percentile\r\n",
+"resp3": "-ERR T-Digest: low_cut_percentile should be lower than high_cut_percentile\r\n"
+},
+{
+"args": [
+"TDIGEST.TRIMMED_MEAN",
+"px11b:TDG-02:a",
+"0.6",
+"0.5"
+],
+"resp2": "-ERR T-Digest: low_cut_percentile should be lower than high_cut_percentile\r\n",
+"resp3": "-ERR T-Digest: low_cut_percentile should be lower than high_cut_percentile\r\n"
+},
+{
+"args": [
+"TDIGEST.QUANTILE",
+"px11b:TDG-02:missing",
+"0.5"
+],
+"resp2": "-ERR T-Digest: key does not exist\r\n",
+"resp3": "-ERR T-Digest: key does not exist\r\n"
+},
+{
+"args": [
+"TDIGEST.CDF",
+"px11b:TDG-02:a",
+"inf",
+"-inf"
+],
+"resp2": "*2\r\n$1\r\n1\r\n$1\r\n0\r\n",
+"resp3": "*2\r\n,1\r\n,0\r\n"
+},
+{
+"args": [
+"TDIGEST.RANK",
+"px11b:TDG-02:a",
+"inf",
+"-inf"
+],
+"resp2": "*2\r\n:500\r\n:-1\r\n",
+"resp3": "*2\r\n:500\r\n:-1\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-02:a"
+],
+"resp2": "*18\r\n+Compression\r\n:100\r\n+Capacity\r\n:610\r\n+Merged nodes\r\n:39\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:500\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:500\r\n+Total compressions\r\n:1\r\n+Memory usage\r\n:9840\r\n",
+"resp3": "%9\r\n+Compression\r\n:100\r\n+Capacity\r\n:610\r\n+Merged nodes\r\n:39\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:500\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:500\r\n+Total compressions\r\n:1\r\n+Memory usage\r\n:9840\r\n"
+}
+]
+},
+{
+"id": "TDG-03",
+"name": "Small digests: singletons and interpolation",
+"steps": [
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-03:a"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.ADD",
+"px11b:TDG-03:a",
+"5"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.QUANTILE",
+"px11b:TDG-03:a",
+"0",
+"0.5",
+"1"
+],
+"resp2": "*3\r\n$1\r\n5\r\n$1\r\n5\r\n$1\r\n5\r\n",
+"resp3": "*3\r\n,5\r\n,5\r\n,5\r\n"
+},
+{
+"args": [
+"TDIGEST.CDF",
+"px11b:TDG-03:a",
+"4",
+"5",
+"6"
+],
+"resp2": "*3\r\n$1\r\n0\r\n$3\r\n0.5\r\n$1\r\n1\r\n",
+"resp3": "*3\r\n,0\r\n,0.5\r\n,1\r\n"
+},
+{
+"args": [
+"TDIGEST.RANK",
+"px11b:TDG-03:a",
+"4",
+"5",
+"6"
+],
+"resp2": "*3\r\n:-1\r\n:0\r\n:1\r\n",
+"resp3": "*3\r\n:-1\r\n:0\r\n:1\r\n"
+},
+{
+"args": [
+"TDIGEST.REVRANK",
+"px11b:TDG-03:a",
+"4",
+"5",
+"6"
+],
+"resp2": "*3\r\n:1\r\n:0\r\n:-1\r\n",
+"resp3": "*3\r\n:1\r\n:0\r\n:-1\r\n"
+},
+{
+"args": [
+"TDIGEST.BYRANK",
+"px11b:TDG-03:a",
+"0",
+"1"
+],
+"resp2": "*2\r\n$1\r\n5\r\n$3\r\ninf\r\n",
+"resp3": "*2\r\n,5\r\n,inf\r\n"
+},
+{
+"args": [
+"TDIGEST.TRIMMED_MEAN",
+"px11b:TDG-03:a",
+"0",
+"1"
+],
+"resp2": "$1\r\n5\r\n",
+"resp3": ",5\r\n"
+},
+{
+"args": [
+"TDIGEST.ADD",
+"px11b:TDG-03:a",
+"1",
+"2",
+"2",
+"3",
+"10",
+"10",
+"10"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.QUANTILE",
+"px11b:TDG-03:a",
+"0",
+"0.1",
+"0.2",
+"0.3",
+"0.5",
+"0.7",
+"0.9",
+"1"
+],
+"resp2": "*8\r\n$1\r\n1\r\n$1\r\n1\r\n$1\r\n2\r\n$1\r\n2\r\n$1\r\n5\r\n$2\r\n10\r\n$2\r\n10\r\n$2\r\n10\r\n",
+"resp3": "*8\r\n,1\r\n,1\r\n,2\r\n,2\r\n,5\r\n,10\r\n,10\r\n,10\r\n"
+},
+{
+"args": [
+"TDIGEST.CDF",
+"px11b:TDG-03:a",
+"0",
+"1",
+"2",
+"2.5",
+"3",
+"5",
+"9",
+"10",
+"11"
+],
+"resp2": "*9\r\n$1\r\n0\r\n$6\r\n0.0625\r\n$4\r\n0.25\r\n$5\r\n0.375\r\n$6\r\n0.4375\r\n$6\r\n0.5625\r\n$5\r\n0.625\r\n$6\r\n0.8125\r\n$1\r\n1\r\n",
+"resp3": "*9\r\n,0\r\n,0.0625\r\n,0.25\r\n,0.375\r\n,0.4375\r\n,0.5625\r\n,0.625\r\n,0.8125\r\n,1\r\n"
+},
+{
+"args": [
+"TDIGEST.RANK",
+"px11b:TDG-03:a",
+"1",
+"2",
+"3",
+"10"
+],
+"resp2": "*4\r\n:0\r\n:2\r\n:3\r\n:6\r\n",
+"resp3": "*4\r\n:0\r\n:2\r\n:3\r\n:6\r\n"
+},
+{
+"args": [
+"TDIGEST.REVRANK",
+"px11b:TDG-03:a",
+"1",
+"2",
+"3",
+"10"
+],
+"resp2": "*4\r\n:7\r\n:6\r\n:4\r\n:1\r\n",
+"resp3": "*4\r\n:7\r\n:6\r\n:4\r\n:1\r\n"
+},
+{
+"args": [
+"TDIGEST.BYRANK",
+"px11b:TDG-03:a",
+"0",
+"1",
+"2",
+"3",
+"4",
+"5",
+"6",
+"7",
+"8"
+],
+"resp2": "*9\r\n$1\r\n1\r\n$1\r\n2\r\n$1\r\n2\r\n$1\r\n3\r\n$1\r\n5\r\n$2\r\n10\r\n$2\r\n10\r\n$2\r\n10\r\n$3\r\ninf\r\n",
+"resp3": "*9\r\n,1\r\n,2\r\n,2\r\n,3\r\n,5\r\n,10\r\n,10\r\n,10\r\n,inf\r\n"
+},
+{
+"args": [
+"TDIGEST.BYREVRANK",
+"px11b:TDG-03:a",
+"0",
+"1",
+"2",
+"3",
+"7",
+"8"
+],
+"resp2": "*6\r\n$2\r\n10\r\n$2\r\n10\r\n$2\r\n10\r\n$1\r\n5\r\n$1\r\n1\r\n$4\r\n-inf\r\n",
+"resp3": "*6\r\n,10\r\n,10\r\n,10\r\n,5\r\n,1\r\n,-inf\r\n"
+},
+{
+"args": [
+"TDIGEST.TRIMMED_MEAN",
+"px11b:TDG-03:a",
+"0.1",
+"0.6"
+],
+"resp2": "$3\r\n2.6\r\n",
+"resp3": ",2.6\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-03:a"
+],
+"resp2": "*18\r\n+Compression\r\n:100\r\n+Capacity\r\n:610\r\n+Merged nodes\r\n:8\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:8\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:8\r\n+Total compressions\r\n:2\r\n+Memory usage\r\n:9840\r\n",
+"resp3": "%9\r\n+Compression\r\n:100\r\n+Capacity\r\n:610\r\n+Merged nodes\r\n:8\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:8\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:8\r\n+Total compressions\r\n:2\r\n+Memory usage\r\n:9840\r\n"
+},
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-03:b",
+"COMPRESSION",
+"5"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.ADD",
+"px11b:TDG-03:b",
+"-14.451877",
+"2.328932",
+"-2.781275",
+"-4.799452",
+"9.668791",
+"0.660807",
+"-2.744807",
+"18.027173",
+"-4.946324",
+"-12.630197",
+"-13.742674",
+"-5.261128",
+"6.584533",
+"8.522159",
+"11.388699",
+"18.523826",
+"17.23565",
+"6.677226",
+"13.596395",
+"6.885756",
+"-5.293678",
+"8.699778",
+"1.063032",
+"-1.620454",
+"20.605927",
+"8.276216",
+"-4.360878",
+"-0.244829",
+"24.136876",
+"-1.955475",
+"7.975988",
+"6.814533",
+"5.722403",
+"6.496509",
+"-4.318752",
+"-4.130364",
+"-1.064634",
+"-3.067625",
+"8.736821",
+"16.183432"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-03:b"
+],
+"resp2": "*18\r\n+Compression\r\n:5\r\n+Capacity\r\n:40\r\n+Merged nodes\r\n:6\r\n+Unmerged nodes\r\n:1\r\n+Merged weight\r\n:39\r\n+Unmerged weight\r\n:1\r\n+Observations\r\n:40\r\n+Total compressions\r\n:1\r\n+Memory usage\r\n:720\r\n",
+"resp3": "%9\r\n+Compression\r\n:5\r\n+Capacity\r\n:40\r\n+Merged nodes\r\n:6\r\n+Unmerged nodes\r\n:1\r\n+Merged weight\r\n:39\r\n+Unmerged weight\r\n:1\r\n+Observations\r\n:40\r\n+Total compressions\r\n:1\r\n+Memory usage\r\n:720\r\n"
+},
+{
+"args": [
+"TDIGEST.QUANTILE",
+"px11b:TDG-03:b",
+"0",
+"0.001",
+"0.01",
+"0.1",
+"0.25",
+"0.5",
+"0.75",
+"0.9",
+"0.99",
+"0.999",
+"1"
+],
+"resp2": "*11\r\n$10\r\n-14.451877\r\n$10\r\n-14.451877\r\n$10\r\n-14.451877\r\n$13\r\n-8.4612880375\r\n$18\r\n-3.837500762500001\r\n$18\r\n3.5315145291666665\r\n$13\r\n10.5632329875\r\n$18\r\n17.193884595238096\r\n$9\r\n24.136876\r\n$9\r\n24.136876\r\n$9\r\n24.136876\r\n",
+"resp3": "*11\r\n,-14.451877\r\n,-14.451877\r\n,-14.451877\r\n,-8.4612880375\r\n,-3.837500762500001\r\n,3.5315145291666665\r\n,10.5632329875\r\n,17.193884595238096\r\n,24.136876\r\n,24.136876\r\n,24.136876\r\n"
+},
+{
+"args": [
+"TDIGEST.CDF",
+"px11b:TDG-03:b",
+"-10",
+"0",
+"10"
+],
+"resp2": "*3\r\n$19\r\n0.06764284514563361\r\n$19\r\n0.37449212737084664\r\n$18\r\n0.7299752723734086\r\n",
+"resp3": "*3\r\n,0.06764284514563361\r\n,0.37449212737084664\r\n,0.7299752723734086\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-03:b"
+],
+"resp2": "*18\r\n+Compression\r\n:5\r\n+Capacity\r\n:40\r\n+Merged nodes\r\n:6\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:40\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:40\r\n+Total compressions\r\n:2\r\n+Memory usage\r\n:720\r\n",
+"resp3": "%9\r\n+Compression\r\n:5\r\n+Capacity\r\n:40\r\n+Merged nodes\r\n:6\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:40\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:40\r\n+Total compressions\r\n:2\r\n+Memory usage\r\n:720\r\n"
+},
+{
+"args": [
+"TDIGEST.TRIMMED_MEAN",
+"px11b:TDG-03:b",
+"0.2",
+"0.8"
+],
+"resp2": "$17\r\n3.297123913888889\r\n",
+"resp3": ",3.297123913888889\r\n"
+}
+]
+},
+{
+"id": "TDG-04",
+"name": "MERGE compression rules, OVERRIDE, errors",
+"steps": [
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-04:a",
+"COMPRESSION",
+"30"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.CREATE",
+"px11b:TDG-04:b",
+"COMPRESSION",
+"80"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.ADD",
+"px11b:TDG-04:a",
+"-1224.072676",
+"377.588198",
+"994.999628",
+"-513.209949",
+"-1328.979201",
+"-65.529405",
+"478.012102",
+"1098.184766",
+"-1215.8746",
+"-1292.864451",
+"705.927903",
+"474.085713",
+"1533.785729",
+"982.458907",
+"-101.781497",
+"-274.236622",
+"2570.528051",
+"-288.801956",
+"-784.935378",
+"-1138.343367",
+"95.460823",
+"145.313465",
+"-344.865597",
+"-62.158347",
+"273.092005",
+"692.397421",
+"1096.802124",
+"209.816121",
+"-1789.78127",
+"701.724666",
+"-1419.697125",
+"-171.417111",
+"-1473.796484",
+"2.100643",
+"-778.56553",
+"213.886168",
+"3300.308195",
+"-48.605591",
+"842.323953",
+"-1323.325272",
+"-288.05404",
+"662.48532",
+"-92.669905",
+"370.181545",
+"103.328647",
+"-1006.134964",
+"563.744602",
+"-812.025965",
+"1871.752466",
+"-505.20377",
+"686.093194",
+"2.349151",
+"952.430264",
+"-602.150416",
+"998.866113",
+"-123.898095",
+"1263.305739",
+"624.194604",
+"141.293917",
+"-780.283783"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.ADD",
+"px11b:TDG-04:b",
+"767.803086",
+"468.152508",
+"1641.895559",
+"-377.02647",
+"554.759552",
+"507.93402",
+"282.97274",
+"208.447707",
+"182.123197",
+"-598.396122",
+"-1014.467738",
+"-396.468133",
+"590.816351",
+"1511.186076",
+"977.093246",
+"1053.251203",
+"777.296142",
+"698.478585",
+"183.351622",
+"771.51931",
+"1773.681022",
+"-327.629054",
+"-693.804632",
+"1960.085953",
+"244.689615",
+"970.970739",
+"873.864133",
+"-1135.73243",
+"2433.480974",
+"1775.812699",
+"176.945241",
+"752.496331",
+"126.909476",
+"-884.156894",
+"-112.053737",
+"374.042042",
+"1115.801809",
+"709.262216",
+"59.515245",
+"1354.794797",
+"-760.717117",
+"792.895617",
+"1112.185518",
+"-292.015386",
+"-1790.618897",
+"-906.298041",
+"237.02075",
+"527.837978",
+"1548.212556",
+"-1004.171236",
+"2.044127",
+"648.803331",
+"-157.695468",
+"-2369.703748",
+"806.464659",
+"2312.254482",
+"1004.310583",
+"-917.437365",
+"-412.391819",
+"221.821769",
+"2489.047524",
+"617.393901",
+"113.648715",
+"1557.496302",
+"-81.701777",
+"1861.360703",
+"-685.005899",
+"-474.813706",
+"720.869263",
+"1424.360986"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:d",
+"2",
+"px11b:TDG-04:a",
+"px11b:TDG-04:b"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-04:d"
+],
+"resp2": "*18\r\n+Compression\r\n:80\r\n+Capacity\r\n:490\r\n+Merged nodes\r\n:16\r\n+Unmerged nodes\r\n:30\r\n+Merged weight\r\n:60\r\n+Unmerged weight\r\n:70\r\n+Observations\r\n:130\r\n+Total compressions\r\n:1\r\n+Memory usage\r\n:7920\r\n",
+"resp3": "%9\r\n+Compression\r\n:80\r\n+Capacity\r\n:490\r\n+Merged nodes\r\n:16\r\n+Unmerged nodes\r\n:30\r\n+Merged weight\r\n:60\r\n+Unmerged weight\r\n:70\r\n+Observations\r\n:130\r\n+Total compressions\r\n:1\r\n+Memory usage\r\n:7920\r\n"
+},
+{
+"args": [
+"TDIGEST.QUANTILE",
+"px11b:TDG-04:d",
+"0.1",
+"0.5",
+"0.9"
+],
+"resp2": "*3\r\n$18\r\n-967.7034756666668\r\n$17\r\n321.5972545066667\r\n$18\r\n1552.1663715555558\r\n",
+"resp3": "*3\r\n,-967.7034756666668\r\n,321.5972545066667\r\n,1552.1663715555558\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-04:a"
+],
+"resp2": "*18\r\n+Compression\r\n:30\r\n+Capacity\r\n:190\r\n+Merged nodes\r\n:16\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:60\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:60\r\n+Total compressions\r\n:1\r\n+Memory usage\r\n:3120\r\n",
+"resp3": "%9\r\n+Compression\r\n:30\r\n+Capacity\r\n:190\r\n+Merged nodes\r\n:16\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:60\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:60\r\n+Total compressions\r\n:1\r\n+Memory usage\r\n:3120\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-04:b"
+],
+"resp2": "*18\r\n+Compression\r\n:80\r\n+Capacity\r\n:490\r\n+Merged nodes\r\n:30\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:70\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:70\r\n+Total compressions\r\n:1\r\n+Memory usage\r\n:7920\r\n",
+"resp3": "%9\r\n+Compression\r\n:80\r\n+Capacity\r\n:490\r\n+Merged nodes\r\n:30\r\n+Unmerged nodes\r\n:0\r\n+Merged weight\r\n:70\r\n+Unmerged weight\r\n:0\r\n+Observations\r\n:70\r\n+Total compressions\r\n:1\r\n+Memory usage\r\n:7920\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:d",
+"1",
+"px11b:TDG-04:a"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-04:d"
+],
+"resp2": "*18\r\n+Compression\r\n:80\r\n+Capacity\r\n:490\r\n+Merged nodes\r\n:36\r\n+Unmerged nodes\r\n:16\r\n+Merged weight\r\n:130\r\n+Unmerged weight\r\n:60\r\n+Observations\r\n:190\r\n+Total compressions\r\n:1\r\n+Memory usage\r\n:7920\r\n",
+"resp3": "%9\r\n+Compression\r\n:80\r\n+Capacity\r\n:490\r\n+Merged nodes\r\n:36\r\n+Unmerged nodes\r\n:16\r\n+Merged weight\r\n:130\r\n+Unmerged weight\r\n:60\r\n+Observations\r\n:190\r\n+Total compressions\r\n:1\r\n+Memory usage\r\n:7920\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:d",
+"1",
+"px11b:TDG-04:a",
+"OVERRIDE"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-04:d"
+],
+"resp2": "*18\r\n+Compression\r\n:30\r\n+Capacity\r\n:190\r\n+Merged nodes\r\n:0\r\n+Unmerged nodes\r\n:16\r\n+Merged weight\r\n:0\r\n+Unmerged weight\r\n:60\r\n+Observations\r\n:60\r\n+Total compressions\r\n:0\r\n+Memory usage\r\n:3120\r\n",
+"resp3": "%9\r\n+Compression\r\n:30\r\n+Capacity\r\n:190\r\n+Merged nodes\r\n:0\r\n+Unmerged nodes\r\n:16\r\n+Merged weight\r\n:0\r\n+Unmerged weight\r\n:60\r\n+Observations\r\n:60\r\n+Total compressions\r\n:0\r\n+Memory usage\r\n:3120\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:d",
+"1",
+"px11b:TDG-04:b",
+"COMPRESSION",
+"40"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-04:d"
+],
+"resp2": "*18\r\n+Compression\r\n:40\r\n+Capacity\r\n:250\r\n+Merged nodes\r\n:16\r\n+Unmerged nodes\r\n:30\r\n+Merged weight\r\n:60\r\n+Unmerged weight\r\n:70\r\n+Observations\r\n:130\r\n+Total compressions\r\n:1\r\n+Memory usage\r\n:4080\r\n",
+"resp3": "%9\r\n+Compression\r\n:40\r\n+Capacity\r\n:250\r\n+Merged nodes\r\n:16\r\n+Unmerged nodes\r\n:30\r\n+Merged weight\r\n:60\r\n+Unmerged weight\r\n:70\r\n+Observations\r\n:130\r\n+Total compressions\r\n:1\r\n+Memory usage\r\n:4080\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:d",
+"2",
+"px11b:TDG-04:d",
+"px11b:TDG-04:a"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-04:d"
+],
+"resp2": "*18\r\n+Compression\r\n:40\r\n+Capacity\r\n:250\r\n+Merged nodes\r\n:22\r\n+Unmerged nodes\r\n:16\r\n+Merged weight\r\n:260\r\n+Unmerged weight\r\n:60\r\n+Observations\r\n:320\r\n+Total compressions\r\n:2\r\n+Memory usage\r\n:4080\r\n",
+"resp3": "%9\r\n+Compression\r\n:40\r\n+Capacity\r\n:250\r\n+Merged nodes\r\n:22\r\n+Unmerged nodes\r\n:16\r\n+Merged weight\r\n:260\r\n+Unmerged weight\r\n:60\r\n+Observations\r\n:320\r\n+Total compressions\r\n:2\r\n+Memory usage\r\n:4080\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:e",
+"2",
+"px11b:TDG-04:a",
+"px11b:TDG-04:b",
+"COMPRESSION",
+"20",
+"OVERRIDE"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-04:e"
+],
+"resp2": "*18\r\n+Compression\r\n:20\r\n+Capacity\r\n:130\r\n+Merged nodes\r\n:15\r\n+Unmerged nodes\r\n:30\r\n+Merged weight\r\n:60\r\n+Unmerged weight\r\n:70\r\n+Observations\r\n:130\r\n+Total compressions\r\n:1\r\n+Memory usage\r\n:2160\r\n",
+"resp3": "%9\r\n+Compression\r\n:20\r\n+Capacity\r\n:130\r\n+Merged nodes\r\n:15\r\n+Unmerged nodes\r\n:30\r\n+Merged weight\r\n:60\r\n+Unmerged weight\r\n:70\r\n+Observations\r\n:130\r\n+Total compressions\r\n:1\r\n+Memory usage\r\n:2160\r\n"
+},
+{
+"args": [
+"TDIGEST.CDF",
+"px11b:TDG-04:e",
+"0",
+"100"
+],
+"resp2": "*2\r\n$18\r\n0.3963610899572288\r\n$19\r\n0.43633150282167854\r\n",
+"resp3": "*2\r\n,0.3963610899572288\r\n,0.43633150282167854\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:f",
+"1",
+"px11b:TDG-04:f"
+],
+"resp2": "-ERR T-Digest: key does not exist\r\n",
+"resp3": "-ERR T-Digest: key does not exist\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:d",
+"x",
+"px11b:TDG-04:a"
+],
+"resp2": "-ERR T-Digest: error parsing numkeys\r\n",
+"resp3": "-ERR T-Digest: error parsing numkeys\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:d",
+"0",
+"px11b:TDG-04:a"
+],
+"resp2": "-ERR T-Digest: numkeys needs to be a positive integer\r\n",
+"resp3": "-ERR T-Digest: numkeys needs to be a positive integer\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:d",
+"3",
+"px11b:TDG-04:a",
+"px11b:TDG-04:b"
+],
+"resp2": "-ERR wrong number of arguments for 'tdigest.merge' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'tdigest.merge' command\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:d",
+"1",
+"px11b:TDG-04:a",
+"FOO"
+],
+"resp2": "-ERR T-Digest: wrong keyword\r\n",
+"resp3": "-ERR T-Digest: wrong keyword\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:d",
+"1",
+"px11b:TDG-04:a",
+"COMPRESSION"
+],
+"resp2": "-ERR wrong number of arguments for 'tdigest.merge' command\r\n",
+"resp3": "-ERR wrong number of arguments for 'tdigest.merge' command\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:d",
+"1",
+"px11b:TDG-04:a",
+"COMPRESSION",
+"x"
+],
+"resp2": "-ERR T-Digest: error parsing compression parameter\r\n",
+"resp3": "-ERR T-Digest: error parsing compression parameter\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:d",
+"1",
+"px11b:TDG-04:a",
+"COMPRESSION",
+"0"
+],
+"resp2": "-ERR T-Digest: compression parameter needs to be a positive integer\r\n",
+"resp3": "-ERR T-Digest: compression parameter needs to be a positive integer\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:d",
+"1",
+"px11b:TDG-04:nope"
+],
+"resp2": "-ERR T-Digest: key does not exist\r\n",
+"resp3": "-ERR T-Digest: key does not exist\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:d",
+"2",
+"px11b:TDG-04:a",
+"px11b:TDG-04:nope"
+],
+"resp2": "-ERR T-Digest: key does not exist\r\n",
+"resp3": "-ERR T-Digest: key does not exist\r\n"
+},
+{
+"args": [
+"SET",
+"px11b:TDG-04:s",
+"v"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:s",
+"1",
+"px11b:TDG-04:a"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:d",
+"1",
+"px11b:TDG-04:s"
+],
+"resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+"resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+},
+{
+"args": [
+"TDIGEST.MERGE",
+"px11b:TDG-04:d",
+"1",
+"px11b:TDG-04:a",
+"FOO",
+"OVERRIDE",
+"BAR"
+],
+"resp2": "+OK\r\n",
+"resp3": "+OK\r\n"
+},
+{
+"args": [
+"TDIGEST.INFO",
+"px11b:TDG-04:d"
+],
+"resp2": "*18\r\n+Compression\r\n:30\r\n+Capacity\r\n:190\r\n+Merged nodes\r\n:0\r\n+Unmerged nodes\r\n:16\r\n+Merged weight\r\n:0\r\n+Unmerged weight\r\n:60\r\n+Observations\r\n:60\r\n+Total compressions\r\n:0\r\n+Memory usage\r\n:3120\r\n",
+"resp3": "%9\r\n+Compression\r\n:30\r\n+Capacity\r\n:190\r\n+Merged nodes\r\n:0\r\n+Unmerged nodes\r\n:16\r\n+Merged weight\r\n:0\r\n+Unmerged weight\r\n:60\r\n+Observations\r\n:60\r\n+Total compressions\r\n:0\r\n+Memory usage\r\n:3120\r\n"
+}
+]
+}
+]
+}

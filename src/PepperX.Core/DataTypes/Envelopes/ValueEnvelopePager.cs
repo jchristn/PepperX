@@ -63,6 +63,11 @@ namespace PepperX.Core.DataTypes.Envelopes
                         Groups = x.Groups.OrderBy(g => g.Name, ByteOrder.Instance).ToList()
                     };
                     break;
+                case PepperX.Core.DataTypes.Probabilistic.SketchEnvelope k:
+                    result = new PepperX.Core.DataTypes.Probabilistic.SketchEnvelope(k.Sketch);
+                    total = k.PresentCount();
+                    truncated = false;
+                    break;
                 case JsonEnvelope j:
                     result = new JsonEnvelope { Document = j.Document };
                     total = 1;

@@ -85,6 +85,10 @@ namespace PepperX.Core.DataTypes
                         w.Write7BitEncodedInt64(1);
                         WriteBytes(w, j.Document);
                         break;
+                    case PepperX.Core.DataTypes.Probabilistic.SketchEnvelope k:
+                        w.Write7BitEncodedInt64(1);
+                        WriteBytes(w, PepperX.Core.DataTypes.Probabilistic.SketchEnvelopeCodec.EncodeSnapshot(k));
+                        break;
                     default:
                         throw new NotSupportedException("No snapshot encoding for " + envelope.ValueType + ".");
                 }
@@ -173,6 +177,13 @@ namespace PepperX.Core.DataTypes
                             if (count != 1) throw new ExtentCorruptException("A JSON snapshot holds one document.");
                             result = new JsonEnvelope { Document = ReadBytes(r) };
                             break;
+                        case ValueTypeEnum.BloomFilter:
+                        case ValueTypeEnum.CuckooFilter:
+                        case ValueTypeEnum.CountMinSketch:
+                        case ValueTypeEnum.TopK:
+                        case ValueTypeEnum.TDigest:
+                            if (count != 1) throw new ExtentCorruptException("A sketch snapshot holds one sketch.");
+                            return PepperX.Core.DataTypes.Probabilistic.SketchEnvelopeCodec.DecodeSnapshot(type, ReadBytes(r));
                         default:
                             throw new ExtentCorruptException("Unsupported value type " + (int)type + " in value snapshot.");
                     }

@@ -53,6 +53,10 @@ namespace PepperX.Core.DataTypes.Envelopes
                 ValueTypeEnum type;
                 bool base64;
                 ReadHeader(json.Span, out type, out base64);
+                if (PepperX.Core.DataTypes.Probabilistic.SketchStorage.IsSketchType(type))
+                {
+                    return PepperX.Core.DataTypes.Probabilistic.SketchEnvelopeCodec.Read(json.Span, type, null);
+                }
                 return ReadBody(json.Span, type, base64);
             }
             catch (JsonException e)
@@ -111,7 +115,7 @@ namespace PepperX.Core.DataTypes.Envelopes
                 throw Bad("$.Type", "A String is written as its bytes with any content type other than " + ValueEnvelope.ContentType + ", not as an envelope.");
             }
             if (type != ValueTypeEnum.Hash && type != ValueTypeEnum.List && type != ValueTypeEnum.Set && type != ValueTypeEnum.SortedSet
-                && type != ValueTypeEnum.Stream && type != ValueTypeEnum.Json)
+                && type != ValueTypeEnum.Stream && type != ValueTypeEnum.Json && !PepperX.Core.DataTypes.Probabilistic.SketchStorage.IsSketchType(type))
             {
                 throw Bad("$.Type", "Envelopes of type " + type + " are not supported yet.");
             }

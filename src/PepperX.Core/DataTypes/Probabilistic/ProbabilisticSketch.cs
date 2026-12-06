@@ -138,6 +138,17 @@ namespace PepperX.Core.DataTypes.Probabilistic
         }
 
         /// <summary>
+        /// Fill the fixed regions from an image without recording pages (Bloom and Cuckoo dumps, whose data part
+        /// is exactly the image). Not for Top-K, whose heap region is rebuilt from the header.
+        /// </summary>
+        /// <param name="image">Image source.</param>
+        public void LoadImage(SketchImageSource image)
+        {
+            if (image == null) throw new ArgumentNullException(nameof(image));
+            foreach (SketchBytes r in Regions) r.Load(image);
+        }
+
+        /// <summary>
         /// The parameters as a JSON object (<c>sketch_meta.parameters</c>).
         /// </summary>
         /// <returns>JSON text.</returns>

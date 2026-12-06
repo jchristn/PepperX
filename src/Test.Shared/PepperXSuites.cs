@@ -2,6 +2,7 @@ namespace Test.Shared
 {
     using System.Collections.Generic;
     using Test.Shared.Suites;
+    using Test.Shared.Suites.Probabilistic;
     using Touchstone.Core;
 
     /// <summary>
@@ -29,6 +30,11 @@ namespace Test.Shared
                     ValueEnvelopeSuite.Build(),
                     DataTypeParserSuite.Build(),
                     DataTypeEngineContractSuite.Build(),
+                    BloomSuite.Build(),
+                    CuckooSuite.Build(),
+                    CountMinSuite.Build(),
+                    TopKSuite.Build(),
+                    TDigestSuite.Build(),
                     ExtentFormatSuite.Build(),
                     DiskStorageDriverSuite.Build(),
                     DiskStorageDriverSuite.Build(TestTargetEnum.Memory),
