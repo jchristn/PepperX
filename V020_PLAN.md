@@ -1132,7 +1132,7 @@ aggregator and bucket-alignment case.
 - [x] **M11D-01** `HnswGraph` (insert, delete with relinking, search with `EF` and `EPSILON`),
   `VectorQuantizer` (`Q8`, `BIN`, `NOQUANT`), `RandomProjection` for `REDUCE`, and
   `VectorFilterExpression` (Redis's filter grammar over JSON attributes).
-- [ ] **M11D-02** Engine operations in both engines (D31), including the Durable per-node graph cache
+- [x] **M11D-02** Engine operations in both engines (D31), including the Durable per-node graph cache
   and exact scan below `Storage.VectorExactScanThreshold`.
 - [ ] **M11D-03** `RespVectorSetCommands` with `VALUES`/`FP32` input forms, `WITHSCORES`,
   `WITHATTRIBS`, `COUNT`, `FILTER-EF`, `TRUTH`, `NOTHREAD` (accepted); envelopes; events and

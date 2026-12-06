@@ -17,6 +17,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.DataTypes.SortedSets;
     using PepperX.Core.DataTypes.Streams;
     using PepperX.Core.DataTypes.Strings;
+    using PepperX.Core.DataTypes.Vectors;
     using Test.Shared.Suites.EngineContract;
     using Touchstone.Core;
 
@@ -114,6 +115,7 @@ namespace Test.Shared.Suites
             StreamEngineCases.Add(cases);
             ValueEngineCases.Add(cases);
             TransactionEngineCases.Add(cases);
+            VectorSetEngineCases.Add(cases);
             return cases;
         }
 
@@ -132,7 +134,8 @@ namespace Test.Shared.Suites
                 typeof(IGeoEngine),
                 typeof(IStreamEngine),
                 typeof(IValueEngine),
-                typeof(IDataTypeTransactionEngine)
+                typeof(IDataTypeTransactionEngine),
+                typeof(IVectorSetEngine)
             };
         }
 
@@ -163,9 +166,27 @@ namespace Test.Shared.Suites
             }
 
             Check.Equal(methods.Count, cases.Count, "one case per operation (" + methods.Count + " operations)");
+            // Numeric ids (T-ENG-nnn) run in sequence across their cases; a family may instead number its own
+            // cases T-ENG-<FAMILY>-nn in sequence, so independently added families never collide.
+            int numeric = 0;
+            Dictionary<string, int> familyCounts = new Dictionary<string, int>(StringComparer.Ordinal);
             for (int i = 0; i < cases.Count && i < methods.Count; i++)
             {
-                string id = "T-ENG-" + (i + 1).ToString("000", System.Globalization.CultureInfo.InvariantCulture);
+                string id;
+                string[] parts = cases[i].Id.Split('-');
+                if (parts.Length == 4)
+                {
+                    int next;
+                    familyCounts.TryGetValue(parts[2], out next);
+                    next++;
+                    familyCounts[parts[2]] = next;
+                    id = "T-ENG-" + parts[2] + "-" + next.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
+                }
+                else
+                {
+                    numeric++;
+                    id = "T-ENG-" + numeric.ToString("000", System.Globalization.CultureInfo.InvariantCulture);
+                }
                 Check.Equal(id, cases[i].Id, "case ids are sequential");
                 Check.Equal(methods[i], cases[i].Method, id + " covers the operation in interface order");
                 Check.True(cases[i].Steps.Count > 0 || cases[i].TypedBody != null, id + " has steps or a typed body");
