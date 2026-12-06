@@ -13,6 +13,7 @@ namespace PepperX.Core.DataTypes.Parsing
     using PepperX.Core.DataTypes.Json;
     using PepperX.Core.DataTypes.KeySpace;
     using PepperX.Core.DataTypes.Lists;
+    using PepperX.Core.DataTypes.Probabilistic;
     using PepperX.Core.DataTypes.Sets;
     using PepperX.Core.DataTypes.SortedSets;
     using PepperX.Core.DataTypes.Streams;
@@ -186,6 +187,7 @@ namespace PepperX.Core.DataTypes.Parsing
             all.AddRange(StreamCommandParser.Specs);
             all.AddRange(JsonCommandParser.Specs);
             all.AddRange(TimeSeriesCommandParser.Specs);
+            all.AddRange(ProbabilisticCommandParser.Specs);
             return all;
         }
 

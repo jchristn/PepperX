@@ -58,7 +58,7 @@ namespace PepperX.Core.Database.Postgresql
                 // An envelope with no members deletes the key, as Redis deletes an emptied collection; a stream is
                 // kept while it has consumer groups (T-ENV-49), matching the Memory engine.
                 bool emptyStream = envelope is StreamEnvelope se && se.Entries.Count == 0 && se.Groups.Count == 0;
-                if ((envelope.PresentCount() == 0 && envelope.ValueType != ValueTypeEnum.Stream && envelope.ValueType != ValueTypeEnum.TimeSeries) || emptyStream)
+                if ((envelope.PresentCount() == 0 && envelope.ValueType != ValueTypeEnum.Stream && envelope.ValueType != ValueTypeEnum.TimeSeries && !PepperX.Core.DataTypes.Probabilistic.SketchStorage.IsSketchType(envelope.ValueType)) || emptyStream)
                 {
                     if (existing != null) await s.DeleteAsync(context.Container, existing, true, token).ConfigureAwait(false);
                     result.Deleted = true;
@@ -142,6 +142,12 @@ namespace PepperX.Core.Database.Postgresql
                     }
                 case ValueTypeEnum.TimeSeries:
                     return await PostgresqlTimeSeriesMethods.ReadEnvelopeAsync(s.Connection, s.Transaction, e.Id, e.ContainerId, e.Key, s.Now, token).ConfigureAwait(false);
+                case ValueTypeEnum.BloomFilter:
+                case ValueTypeEnum.CuckooFilter:
+                case ValueTypeEnum.CountMinSketch:
+                case ValueTypeEnum.TopK:
+                case ValueTypeEnum.TDigest:
+                    return new PepperX.Core.DataTypes.Probabilistic.SketchEnvelope(await LoadSketchAsync(s, e, token).ConfigureAwait(false));
                 default:
                     return null;
             }
@@ -182,6 +188,8 @@ namespace PepperX.Core.Database.Postgresql
                     }
                 case PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope t:
                     return await PostgresqlTimeSeriesMethods.InsertEnvelopeAsync(s.Connection, s.Transaction, e.Id, e.ContainerId, e.Key, t, false, token).ConfigureAwait(false);
+                case PepperX.Core.DataTypes.Probabilistic.SketchEnvelope k:
+                    return await InsertSketchAsync(s, e, k.Sketch, token).ConfigureAwait(false);
                 default:
                     throw new CommandException("ERR a " + envelope.ValueType + " envelope is not supported in Durable mode yet");
             }

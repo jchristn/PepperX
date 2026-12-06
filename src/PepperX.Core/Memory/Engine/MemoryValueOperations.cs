@@ -217,6 +217,8 @@ namespace PepperX.Core.Memory.Engine
                     return json.Document == null ? null : new JsonEnvelope { Document = JsonDocumentCodec.Encode((JsonValue)json.Document) };
                 case MemoryTimeSeriesValue series:
                     return MemoryTimeSeriesOperations.ToEnvelope(series);
+                case MemorySketchValue sketch when sketch.Sketch is PepperX.Core.DataTypes.Probabilistic.ProbabilisticSketch live:
+                    return new PepperX.Core.DataTypes.Probabilistic.SketchEnvelope(MemorySketchOperations.CopySketch(live));
 
                 default:
                     return null;
@@ -309,6 +311,8 @@ namespace PepperX.Core.Memory.Engine
                     document.Document = root;
                     document.SetSize(JsonDocumentCodec.Encode(root).LongLength, root.NodeCount());
                     return document;
+                case PepperX.Core.DataTypes.Probabilistic.SketchEnvelope k:
+                    return MemorySketchOperations.NewValue(k.Sketch);
 
                 default:
                     throw new InvalidValueEnvelopeException("$.Type", "values of type " + envelope.ValueType + " are not supported yet");

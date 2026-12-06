@@ -2,7 +2,6 @@ namespace Test.Shared.Suites
 {
     using System;
     using System.Collections.Generic;
-    using System.Linq;
     using System.Reflection;
     using System.Threading;
     using System.Threading.Tasks;
@@ -15,6 +14,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.DataTypes.HyperLogLogs;
     using PepperX.Core.DataTypes.KeySpace;
     using PepperX.Core.DataTypes.Lists;
+    using PepperX.Core.DataTypes.Probabilistic;
     using PepperX.Core.DataTypes.Sets;
     using PepperX.Core.DataTypes.SortedSets;
     using PepperX.Core.DataTypes.Streams;
@@ -119,6 +119,11 @@ namespace Test.Shared.Suites
             TransactionEngineCases.Add(cases);
             JsonEngineCases.Add(cases);
             TimeSeriesEngineCases.Add(cases);
+            BloomEngineCases.Add(cases);
+            CuckooEngineCases.Add(cases);
+            CountMinEngineCases.Add(cases);
+            TopKEngineCases.Add(cases);
+            TDigestEngineCases.Add(cases);
             return cases;
         }
 
@@ -139,47 +144,48 @@ namespace Test.Shared.Suites
                 typeof(IValueEngine),
                 typeof(IDataTypeTransactionEngine),
                 typeof(IJsonEngine),
-                typeof(ITimeSeriesEngine)
+                typeof(ITimeSeriesEngine),
+                typeof(IBloomEngine),
+                typeof(ICuckooEngine),
+                typeof(ICountMinEngine),
+                typeof(ITopKEngine),
+                typeof(ITDigestEngine)
             };
         }
 
         /// <summary>
-        /// Families whose cases are numbered on their own (<c>T-ENG-&lt;prefix&gt;-nn</c>) so families added in
-        /// parallel do not collide on the shared sequence.
+        /// Families whose cases are numbered in a group of their own (<c>T-ENG-&lt;GROUP&gt;-nn</c>) so families
+        /// added in parallel do not collide on the shared numeric sequence. Several families may share a group;
+        /// their operations are numbered in <see cref="FamilyInterfaces"/> order.
         /// </summary>
-        private static Dictionary<Type, string> OwnNumbering()
+        private static Dictionary<Type, string> FamilyGroups()
         {
             return new Dictionary<Type, string>
             {
-                { typeof(ITimeSeriesEngine), "T-ENG-TS-" }
+                { typeof(ITimeSeriesEngine), "TS" },
+                { typeof(IBloomEngine), "PRB" },
+                { typeof(ICuckooEngine), "PRB" },
+                { typeof(ICountMinEngine), "PRB" },
+                { typeof(ITopKEngine), "PRB" },
+                { typeof(ITDigestEngine), "PRB" }
             };
+        }
+
+        private static List<string> DeclaredOperations(Type family)
+        {
+            List<MethodInfo> declared = new List<MethodInfo>();
+            foreach (MethodInfo m in family.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            {
+                if (!m.IsSpecialName) declared.Add(m);
+            }
+            declared.Sort((a, b) => a.MetadataToken.CompareTo(b.MetadataToken));
+            List<string> names = new List<string>();
+            foreach (MethodInfo m in declared) names.Add(m.Name);
+            return names;
         }
 
         private static void CheckCoverage(List<EngineCase> all)
         {
-            Dictionary<Type, string> own = OwnNumbering();
-            foreach (KeyValuePair<Type, string> family in own)
-            {
-                List<EngineCase> mine = all.FindAll(c => c.Id.StartsWith(family.Value, StringComparison.Ordinal));
-                List<MethodInfo> ops = new List<MethodInfo>();
-                foreach (MethodInfo m in family.Key.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
-                {
-                    if (!m.IsSpecialName) ops.Add(m);
-                }
-                ops.Sort((a, b) => a.MetadataToken.CompareTo(b.MetadataToken));
-                Check.Equal(ops.Count, mine.Count, family.Key.Name + ": one case per operation");
-                for (int i = 0; i < mine.Count && i < ops.Count; i++)
-                {
-                    string id = family.Value + (i + 1).ToString("00", System.Globalization.CultureInfo.InvariantCulture);
-                    Check.Equal(id, mine[i].Id, family.Key.Name + " case ids are sequential");
-                    Check.Equal(ops[i].Name, mine[i].Method, id + " covers the operation in interface order");
-                    Check.True(mine[i].Steps.Count > 0 || mine[i].TypedBody != null, id + " has steps or a typed body");
-                    Check.True(mine[i].IsRedisValidated() || !String.IsNullOrEmpty(mine[i].EngineOnlyReason), id + " is Redis-validated or says why not");
-                    foreach (string key in mine[i].GetKeys()) Check.True(key.StartsWith(mine[i].Prefix, StringComparison.Ordinal), id + " key prefix");
-                }
-            }
-            List<EngineCase> cases = all.FindAll(c => !own.Values.Any(p => c.Id.StartsWith(p, StringComparison.Ordinal)));
-
             List<Type> families = FamilyInterfaces();
             foreach (Type t in typeof(IDataTypeEngine).GetInterfaces())
             {
@@ -188,32 +194,57 @@ namespace Test.Shared.Suites
             }
             foreach (Type t in families) Check.True(typeof(IDataTypeEngine).IsAssignableFrom(t) || t.IsAssignableFrom(typeof(IDataTypeEngine)), t.Name + " is part of IDataTypeEngine");
 
-            List<string> methods = new List<string>();
+            // One rule: families outside FamilyGroups() share the numeric series T-ENG-001, T-ENG-002, ...; each
+            // group numbers its own cases T-ENG-<GROUP>-01, T-ENG-<GROUP>-02, ... Either way there is one case per
+            // operation, in interface order, and operation names are unique within a series.
+            Dictionary<Type, string> groupOf = FamilyGroups();
+            List<string> seriesOrder = new List<string>();
+            Dictionary<string, List<string>> operations = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            seriesOrder.Add(String.Empty);
+            operations[String.Empty] = new List<string>();
             foreach (Type t in families)
             {
-                if (own.ContainsKey(t)) continue;
-                List<MethodInfo> declared = new List<MethodInfo>();
-                foreach (MethodInfo m in t.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+                string series = groupOf.ContainsKey(t) ? groupOf[t] : String.Empty;
+                if (!operations.ContainsKey(series))
                 {
-                    if (!m.IsSpecialName) declared.Add(m);
+                    seriesOrder.Add(series);
+                    operations[series] = new List<string>();
                 }
-                declared.Sort((a, b) => a.MetadataToken.CompareTo(b.MetadataToken));
-                foreach (MethodInfo m in declared)
+                foreach (string name in DeclaredOperations(t))
                 {
-                    Check.True(!methods.Contains(m.Name), "operation names are unique: " + m.Name);
-                    methods.Add(m.Name);
+                    Check.True(!operations[series].Contains(name), "operation names are unique: " + name);
+                    operations[series].Add(name);
                 }
             }
 
-            Check.Equal(methods.Count, cases.Count, "one case per operation (" + methods.Count + " operations)");
-            for (int i = 0; i < cases.Count && i < methods.Count; i++)
+            Dictionary<string, List<EngineCase>> cases = new Dictionary<string, List<EngineCase>>(StringComparer.Ordinal);
+            foreach (string series in seriesOrder) cases[series] = new List<EngineCase>();
+            foreach (EngineCase c in all)
             {
-                string id = "T-ENG-" + (i + 1).ToString("000", System.Globalization.CultureInfo.InvariantCulture);
-                Check.Equal(id, cases[i].Id, "case ids are sequential");
-                Check.Equal(methods[i], cases[i].Method, id + " covers the operation in interface order");
-                Check.True(cases[i].Steps.Count > 0 || cases[i].TypedBody != null, id + " has steps or a typed body");
-                Check.True(cases[i].IsRedisValidated() || !String.IsNullOrEmpty(cases[i].EngineOnlyReason), id + " is Redis-validated or says why not");
-                foreach (string key in cases[i].GetKeys()) Check.True(key.StartsWith(cases[i].Prefix, StringComparison.Ordinal), id + " key prefix");
+                string[] parts = c.Id.Split('-');
+                string series = parts.Length == 4 ? parts[2] : String.Empty;
+                Check.True(parts.Length == 3 || parts.Length == 4, c.Id + " is T-ENG-nnn or T-ENG-<GROUP>-nn");
+                Check.True(cases.ContainsKey(series), c.Id + " belongs to a known case group");
+                if (cases.ContainsKey(series)) cases[series].Add(c);
+            }
+
+            foreach (string series in seriesOrder)
+            {
+                List<string> methods = operations[series];
+                List<EngineCase> mine = cases[series];
+                string label = series.Length == 0 ? "numeric series" : "group " + series;
+                Check.Equal(methods.Count, mine.Count, label + ": one case per operation (" + methods.Count + " operations)");
+                for (int i = 0; i < mine.Count && i < methods.Count; i++)
+                {
+                    string id = series.Length == 0
+                        ? "T-ENG-" + (i + 1).ToString("000", System.Globalization.CultureInfo.InvariantCulture)
+                        : "T-ENG-" + series + "-" + (i + 1).ToString("00", System.Globalization.CultureInfo.InvariantCulture);
+                    Check.Equal(id, mine[i].Id, label + ": case ids are sequential");
+                    Check.Equal(methods[i], mine[i].Method, id + " covers the operation in interface order");
+                    Check.True(mine[i].Steps.Count > 0 || mine[i].TypedBody != null, id + " has steps or a typed body");
+                    Check.True(mine[i].IsRedisValidated() || !String.IsNullOrEmpty(mine[i].EngineOnlyReason), id + " is Redis-validated or says why not");
+                    foreach (string key in mine[i].GetKeys()) Check.True(key.StartsWith(mine[i].Prefix, StringComparison.Ordinal), id + " key prefix");
+                }
             }
         }
 

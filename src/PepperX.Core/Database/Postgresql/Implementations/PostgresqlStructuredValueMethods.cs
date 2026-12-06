@@ -328,6 +328,10 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     count = meta.TotalSamples;
                     bytes = PostgresqlTimeSeriesMethods.AccountedBytes(meta);
                     break;
+                case PepperX.Core.DataTypes.Probabilistic.SketchEnvelope k:
+                    bytes = k.Sketch.ImageLength;
+                    count = 1;
+                    break;
                 default:
                     throw new NotSupportedException("Restoring a " + value.ValueType + " is not supported yet.");
             }
@@ -369,6 +373,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     case PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope t:
                         await PostgresqlTimeSeriesMethods.InsertEnvelopeAsync(connection, tx, extent.Id, extent.ContainerId, extent.Key, t, true, token).ConfigureAwait(false);
                         break;
+                    case PepperX.Core.DataTypes.Probabilistic.SketchEnvelope k:
+                        await PostgresqlSketchMethods.WriteAllAsync(connection, tx, extent.Id, k.Sketch, token).ConfigureAwait(false);
+                        break;
                 }
                 await PostgresqlExtentMethods.AdjustCountersAsync(connection, tx, extent.ContainerId, 1, bytes, token).ConfigureAwait(false);
                 await tx.CommitAsync(token).ConfigureAwait(false);
@@ -402,6 +409,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     }
                 case ValueTypeEnum.TimeSeries:
                     return await PostgresqlTimeSeriesMethods.ReadEnvelopeAsync(connection, tx, extent.Id, extent.ContainerId, extent.Key, DateTime.UtcNow, token).ConfigureAwait(false);
+                case ValueTypeEnum.BloomFilter:
+                case ValueTypeEnum.CuckooFilter:
+                case ValueTypeEnum.CountMinSketch:
+                case ValueTypeEnum.TopK:
+                case ValueTypeEnum.TDigest:
+                    PepperX.Core.DataTypes.Probabilistic.ProbabilisticSketch? sketch = await PostgresqlSketchMethods.LoadAsync(connection, tx, extent.Id, extent.ValueType, token).ConfigureAwait(false);
+                    return sketch == null ? null : new PepperX.Core.DataTypes.Probabilistic.SketchEnvelope(sketch);
                 default:
                     // The other Redis 8 types gain snapshots in their own phases (M11A to M11D).
                     return null;

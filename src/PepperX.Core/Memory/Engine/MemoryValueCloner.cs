@@ -73,6 +73,8 @@ namespace PepperX.Core.Memory.Engine
             }
             MemoryTimeSeriesValue? series = source as MemoryTimeSeriesValue;
             if (series != null) return MemoryTimeSeriesOperations.CloneValue(series);
+            MemorySketchValue? sketch = source as MemorySketchValue;
+            if (sketch != null) return MemorySketchOperations.Clone(sketch);
 
             throw new CommandException("ERR COPY of a " + source.ValueType + " value is not supported yet");
         }

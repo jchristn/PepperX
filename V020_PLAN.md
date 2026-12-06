@@ -1102,7 +1102,7 @@ byte for byte, including formatting and number output.
   sizing, expansion, and `SCANDUMP`/`LOADCHUNK` chunk format (`ChunkDumpCodec`).
 - [x] **M11B-02** `CountMinSketch`, `TopK` (HeavyKeeper with Redis's decay and lookup table), and
   `TDigest` (Redis's merging digest, compression, and interpolation).
-- [ ] **M11B-03** Engine operations in both engines (D29); Durable page-level writes in `sketch_pages`.
+- [x] **M11B-03** Engine operations in both engines (D29); Durable page-level writes in `sketch_pages`.
 - [ ] **M11B-04** RESP families for `BF`, `CF`, `CMS`, `TOPK`, `TDIGEST`; envelopes; events and
   notifications.
 
@@ -2422,3 +2422,20 @@ deviation from this plan (new decisions go into §2 as well).
   stores samples without chunks, so `TS.INFO` chunk fields are computed; Durable retention trims once
   per chunk's worth of samples. Merged regression on net10.0: 2608 cases, 2517 passed, 0 failed,
   91 skipped.
+- **2026-12-06: M11B-03 (agent track, merged).** Probabilistic types in both engines: `IBloomEngine`,
+  `ICuckooEngine`, `ICountMinEngine`, `ITopKEngine`, and `ITDigestEngine` composed into `IDataTypeEngine`
+  and `ProbabilisticCommandParser` registered centrally. Memory runs each command over a `SketchKeyState`
+  under the key lock (merges lock all keys in key order), charges growth at `AllocatedBytes + 128`, and
+  every write reserves one byte first as the deny-OOM check. Durable loads from `sketch_meta` and
+  `sketch_pages` and writes only dirty pages (`PostgresqlSketchMethods`, `SketchQueries`). A sketch counts
+  as one member in both engines (Memory was 0), so an in-place change never deletes the key. `COPY`,
+  `RENAME`, envelopes, snapshots, and rehydration cover all five types; `Modified` events carry the
+  lowercase command names. Tests: T-BLM, T-CUK, T-CMS, T-TPK, T-TDG 81 passed and 15 skipped (protocol
+  paths, notifications, `DUMP`/`RESTORE`); T-ENG-PRB-01 to 43 on both targets. Deviation: `CF.COMPACT`
+  carries Redis's flags (readonly, fast) but both engines still save and version the change. Finding:
+  RedisBloom 8.12.1 publishes no command-named keyspace events for BF, CF, CMS, TOPK, or TDIGEST, only
+  `new` on creation (`TDIGEST.MERGE` publishes `new` even when the destination exists, plus `keymiss`),
+  so M12 must not turn these `Modified` names into keyevents. Merge: the T-ENG coverage check now has one
+  rule, numeric ids T-ENG-001 onward in sequence plus groups (`TS`, `PRB`) each numbered in sequence
+  within the group, one case per operation either way. Merged regression on net10.0: 2723 cases, 2644
+  passed, 0 failed, 79 skipped.

@@ -15,12 +15,6 @@ namespace Test.Shared.Suites.Probabilistic
     /// </summary>
     internal static class SketchSuiteCases
     {
-        #region Internal-Members
-
-        internal const string NeedsEngine = "Needs engine integration (M11B-03)";
-
-        #endregion
-
         #region Internal-Methods
 
         /// <summary>
@@ -119,15 +113,6 @@ namespace Test.Shared.Suites.Probabilistic
                     SketchPageTracker.DefaultPageSizeBytes = saved;
                 }
             }));
-        }
-
-        internal static void AddSkips(List<TestCaseDescriptor> cases, string suite, string family, ref int number, string[] names)
-        {
-            foreach (string name in names)
-            {
-                string id = "T-" + family + "-" + (number++).ToString("D2");
-                cases.Add(new TestCaseDescriptor(suite, id, id + ": " + name, _ => Task.CompletedTask, skipReason: NeedsEngine));
-            }
         }
 
         internal static TestCaseDescriptor Case(string suite, string family, ref int number, string name, Func<CancellationToken, Task> body)

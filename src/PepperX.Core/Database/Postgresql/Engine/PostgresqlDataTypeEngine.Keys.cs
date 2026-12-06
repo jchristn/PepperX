@@ -554,6 +554,11 @@ namespace PepperX.Core.Database.Postgresql
                 case ValueTypeEnum.Stream: sql = EngineQueries.CopyStream; break;
                 case ValueTypeEnum.Json: sql = JsonQueries.Copy; break;
                 case ValueTypeEnum.TimeSeries: sql = String.Empty; break;
+                case ValueTypeEnum.BloomFilter:
+                case ValueTypeEnum.CuckooFilter:
+                case ValueTypeEnum.CountMinSketch:
+                case ValueTypeEnum.TopK:
+                case ValueTypeEnum.TDigest: sql = SketchQueries.Copy; break;
                 default: throw new CommandException("ERR COPY of a " + source.ValueType + " is not supported yet");
             }
             if (sql.Length > 0)

@@ -40,7 +40,7 @@ namespace PepperX.Core.DataTypes.Probabilistic
         private static DataTypeCommand ParseInit(CommandArguments args, DataTypeCommandSpec spec)
         {
             if (args.Count != 4 && args.Count != 6) throw SketchArgs.WrongArity(spec);
-            CountMinInitRequest request = new CountMinInitRequest { Key = args.Key(1), CellSize = CountMinSketch.DefaultCellSize };
+            CountMinInitRequest request = new CountMinInitRequest { Key = args.Key(1), CellSize = CountMinSketch.DefaultCellSize, Command = spec.Name.ToLowerInvariant() };
             request.ArgumentError = InitError(args, spec, request);
             return new DataTypeCommand<CountMinInitRequest, OkResult>(spec, request,
                 (e, c, r, t) => ProbabilisticEngines.CountMin(e).CountMinInitAsync(c, r, t), CountMinReplies.Init);

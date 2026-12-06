@@ -9,10 +9,10 @@ namespace PepperX.Core.DataTypes.Probabilistic
     using PepperX.Core.Exceptions;
 
     /// <summary>
-    /// The entry point for the probabilistic commands (<c>BF.*</c>, <c>CF.*</c>, <c>CMS.*</c>, <c>TOPK.*</c>,
-    /// <c>TDIGEST.*</c>), kept apart from <see cref="DataTypeCommandParser"/> until the engines are integrated
-    /// (M11B-03). It checks arity as <see cref="DataTypeCommandParser"/> does (Redis's generic error with the
-    /// lowercase name), then runs the family parser.
+    /// The probabilistic commands (<c>BF.*</c>, <c>CF.*</c>, <c>CMS.*</c>, <c>TOPK.*</c>, <c>TDIGEST.*</c>). Their
+    /// specs are part of the central <see cref="DataTypeCommandParser"/> table (M11B-03); this entry point parses
+    /// only these families, checking arity as <see cref="DataTypeCommandParser"/> does (Redis's generic error with
+    /// the lowercase name), then running the family parser.
     /// </summary>
     public static class ProbabilisticCommandParser
     {

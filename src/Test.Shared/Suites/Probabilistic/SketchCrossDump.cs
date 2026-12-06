@@ -2,10 +2,12 @@ namespace Test.Shared.Suites.Probabilistic
 {
     using System;
     using System.Collections.Generic;
+    using System.Globalization;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Probabilistic;
+    using PepperX.Core.Enums;
     using StackExchange.Redis;
     using Touchstone.Core;
 
@@ -13,6 +15,7 @@ namespace Test.Shared.Suites.Probabilistic
     /// Live dump compatibility against the reference Redis: a filter built in PepperX is dumped with
     /// <c>SCANDUMP</c> and loaded into Redis with <c>LOADCHUNK</c>, and the other way round, then both answer the
     /// same membership queries and dump the same bytes. Keys use the <c>px11b:</c> prefix and are deleted after.
+    /// The PepperX side is the reference harness (<see cref="Case"/>) or the real engines (<see cref="EngineCase"/>).
     /// </summary>
     internal static class SketchCrossDump
     {
@@ -20,17 +23,84 @@ namespace Test.Shared.Suites.Probabilistic
 
         internal static TestCaseDescriptor Case(string suite, string family, ref int number, bool bloom)
         {
-            string id = "T-" + family + "-" + (number++).ToString("D2");
+            string id = "T-" + family + "-" + (number++).ToString("D2", CultureInfo.InvariantCulture);
             string name = id + ": " + (bloom ? "BF" : "CF") + " dumps cross-load both ways with the reference Redis (live)";
             string? skip = RedisReference.IsAvailable() ? null : RedisReference.SkipReason;
-            return new TestCaseDescriptor(suite, id, name, ct => RunAsync(bloom, ct), skipReason: skip);
+            return new TestCaseDescriptor(suite, id, name, ct => RunHarnessAsync(bloom, ct), skipReason: skip);
+        }
+
+        /// <summary>
+        /// The same cross-load through the real engines on both targets.
+        /// </summary>
+        internal static TestCaseDescriptor EngineCase(string suite, string family, ref int number, bool bloom)
+        {
+            string id = "T-" + family + "-" + (number++).ToString("D2", CultureInfo.InvariantCulture);
+            string name = id + ": Engine (both): " + (bloom ? "BF" : "CF") + " dumps cross-load both ways between the engines and the reference Redis (live)";
+            string? skip = RedisReference.IsAvailable() ? null : RedisReference.SkipReason;
+            return new TestCaseDescriptor(suite, id, name, ct => SketchEngineCases.BothAsync((s, token) => RunEngineAsync(s, bloom, token), ct), skipReason: skip);
         }
 
         #endregion
 
         #region Private-Methods
 
-        private static async Task RunAsync(bool bloom, CancellationToken token)
+        private static Task RunHarnessAsync(bool bloom, CancellationToken token)
+        {
+            SketchHarness built = new SketchHarness(true);
+            SketchHarness loaded = new SketchHarness(true);
+            ISketchTestEngine builtEngine = SketchTestEngine.Create(built);
+            ISketchTestEngine loadedEngine = SketchTestEngine.Create(loaded);
+            DataTypeContext context = new DataTypeContext(new DataTypeContainer("c", "c", 0));
+            Func<string, string[][], Task<List<string>>> run = (key, commands) =>
+            {
+                List<string[]> list = new List<string[]>();
+                foreach (string[] c in commands) list.Add(SketchFamily.At(c, "k"));
+                return SketchSuiteCases.RunAsync(key == "k" ? built : loaded, list.ToArray(), token);
+            };
+            Func<string, SketchScanDumpRequest, Task<SketchDumpResult>> dump = (key, req) =>
+            {
+                ISketchTestEngine e = key == "k" ? builtEngine : loadedEngine;
+                req.Key = "k";
+                return bloom ? e.BloomScanDumpAsync(context, req, token) : e.CuckooScanDumpAsync(context, req, token);
+            };
+            Func<SketchLoadChunkRequest, Task> load = req =>
+            {
+                req.Key = "k";
+                return bloom ? loadedEngine.BloomLoadChunkAsync(context, req, token) : loadedEngine.CuckooLoadChunkAsync(context, req, token);
+            };
+            return CrossAsync(run, dump, load, "k2", bloom);
+        }
+
+        private static async Task RunEngineAsync(SketchEngineScope s, bool bloom, CancellationToken token)
+        {
+            s.Context.ReplyProtocol = ReplyProtocolEnum.Resp2;
+            Func<string, string[][], Task<List<string>>> run = async (key, commands) =>
+            {
+                List<string> replies = new List<string>();
+                foreach (string[] c in commands) replies.Add(await s.RunAsync(SketchFamily.At(c, key)).ConfigureAwait(false));
+                return replies;
+            };
+            Func<string, SketchScanDumpRequest, Task<SketchDumpResult>> dump = (key, req) =>
+            {
+                req.Key = key;
+                return bloom ? s.Engine.BloomScanDumpAsync(s.Context, req, token) : s.Engine.CuckooScanDumpAsync(s.Context, req, token);
+            };
+            Func<SketchLoadChunkRequest, Task> load = req =>
+            {
+                req.Key = "k2";
+                return bloom ? s.Engine.BloomLoadChunkAsync(s.Context, req, token) : s.Engine.CuckooLoadChunkAsync(s.Context, req, token);
+            };
+            await CrossAsync(run, dump, load, "k2", bloom).ConfigureAwait(false);
+            string info = bloom ? "BF.INFO" : "CF.INFO";
+            Check.Equal(await s.RunAsync(info, "k2").ConfigureAwait(false), await s.RunFreshAsync(info, "k2").ConfigureAwait(false), "the loaded filter persisted on " + s.Target);
+            Check.Equal("+" + (bloom ? "MBbloom--" : "MBbloomCF") + "\r\n", await s.RunAsync("TYPE", "k2").ConfigureAwait(false), "loaded type");
+        }
+
+        /// <summary>
+        /// Build at <c>k</c> and send to Redis; load a Redis dump at <paramref name="loadedKey"/>.
+        /// </summary>
+        private static async Task CrossAsync(Func<string, string[][], Task<List<string>>> run, Func<string, SketchScanDumpRequest, Task<SketchDumpResult>> dump,
+            Func<SketchLoadChunkRequest, Task> load, string loadedKey, bool bloom)
         {
             string p = bloom ? "BF" : "CF";
             string redisKey = "px11b:xdump:" + p + ":" + Guid.NewGuid().ToString("N");
@@ -43,22 +113,24 @@ namespace Test.Shared.Suites.Probabilistic
             try
             {
                 // PepperX to Redis.
-                SketchHarness harness = new SketchHarness(true);
                 List<string[]> build = new List<string[]>();
-                build.Add(bloom ? new[] { "BF.RESERVE", "k", "0.01", "100", "EXPANSION", "2" } : new[] { "CF.RESERVE", "k", "64", "BUCKETSIZE", "2", "EXPANSION", "2" });
-                List<string> insert = new List<string> { p + (bloom ? ".MADD" : ".INSERT"), "k" };
+                build.Add(bloom ? new[] { "BF.RESERVE", "{k}", "0.01", "100", "EXPANSION", "2" } : new[] { "CF.RESERVE", "{k}", "64", "BUCKETSIZE", "2", "EXPANSION", "2" });
+                List<string> insert = new List<string> { p + (bloom ? ".MADD" : ".INSERT"), "{k}" };
                 if (!bloom) insert.Add("ITEMS");
                 insert.AddRange(items);
                 build.Add(insert.ToArray());
-                await SketchSuiteCases.RunAsync(harness, build.ToArray(), token).ConfigureAwait(false);
-                List<SketchDumpResult> ours = await DumpPepperXAsync(harness, bloom, token).ConfigureAwait(false);
+                foreach (string reply in await run("k", build.ToArray()).ConfigureAwait(false))
+                {
+                    Check.False(reply.StartsWith("-", StringComparison.Ordinal), "build: " + reply);
+                }
+                List<SketchDumpResult> ours = await DumpPepperXAsync(dump, "k").ConfigureAwait(false);
                 await db.KeyDeleteAsync(redisKey).ConfigureAwait(false);
                 foreach (SketchDumpResult chunk in ours)
                 {
                     RedisResult r = await db.ExecuteAsync(p + ".LOADCHUNK", redisKey, chunk.Iterator, chunk.Data!).ConfigureAwait(false);
                     Check.Equal("OK", r.ToString(), "Redis accepts the PepperX chunk at " + chunk.Iterator);
                 }
-                await CompareAsync(harness, db, redisKey, bloom, probes, token).ConfigureAwait(false);
+                await CompareAsync(run, "k", db, redisKey, bloom, probes).ConfigureAwait(false);
                 List<SketchDumpResult> theirs = await DumpRedisAsync(db, redisKey, p).ConfigureAwait(false);
                 SameDump(ours, theirs, "Redis re-dumps the loaded filter byte for byte");
 
@@ -72,17 +144,12 @@ namespace Test.Shared.Suites.Probabilistic
                 foreach (string s in items) args.Add(s);
                 await db.ExecuteAsync(bloom ? "BF.MADD" : "CF.INSERT", args.ToArray()).ConfigureAwait(false);
                 List<SketchDumpResult> redisDump = await DumpRedisAsync(db, redisKey2, p).ConfigureAwait(false);
-                SketchHarness loaded = new SketchHarness(true);
-                ISketchTestEngine engine = SketchTestEngine.Create(loaded);
-                DataTypeContext context = new DataTypeContext(new DataTypeContainer("c", "c", 0));
                 foreach (SketchDumpResult chunk in redisDump)
                 {
-                    SketchLoadChunkRequest req = new SketchLoadChunkRequest { Key = "k", Iterator = chunk.Iterator, Data = chunk.Data! };
-                    if (bloom) await engine.BloomLoadChunkAsync(context, req, token).ConfigureAwait(false);
-                    else await engine.CuckooLoadChunkAsync(context, req, token).ConfigureAwait(false);
+                    await load(new SketchLoadChunkRequest { Iterator = chunk.Iterator, Data = chunk.Data! }).ConfigureAwait(false);
                 }
-                await CompareAsync(loaded, db, redisKey2, bloom, probes, token).ConfigureAwait(false);
-                SameDump(redisDump, await DumpPepperXAsync(loaded, bloom, token).ConfigureAwait(false), "PepperX re-dumps the Redis filter byte for byte");
+                await CompareAsync(run, loadedKey, db, redisKey2, bloom, probes).ConfigureAwait(false);
+                SameDump(redisDump, await DumpPepperXAsync(dump, loadedKey).ConfigureAwait(false), "PepperX re-dumps the Redis filter byte for byte");
                 await db.KeyDeleteAsync(redisKey2).ConfigureAwait(false);
             }
             finally
@@ -92,14 +159,14 @@ namespace Test.Shared.Suites.Probabilistic
             }
         }
 
-        private static async Task CompareAsync(SketchHarness harness, IDatabase db, string redisKey, bool bloom, List<string> probes, CancellationToken token)
+        private static async Task CompareAsync(Func<string, string[][], Task<List<string>>> run, string key, IDatabase db, string redisKey, bool bloom, List<string> probes)
         {
             List<string[]> cmd = new List<string[]>();
-            List<string> q = new List<string> { bloom ? "BF.MEXISTS" : "CF.MEXISTS", "k" };
+            List<string> q = new List<string> { bloom ? "BF.MEXISTS" : "CF.MEXISTS", "{k}" };
             q.AddRange(probes);
             cmd.Add(q.ToArray());
-            cmd.Add(new[] { bloom ? "BF.INFO" : "CF.INFO", "k" });
-            List<string> ours = await SketchSuiteCases.RunAsync(harness, cmd.ToArray(), token).ConfigureAwait(false);
+            cmd.Add(new[] { bloom ? "BF.INFO" : "CF.INFO", "{k}" });
+            List<string> ours = await run(key, cmd.ToArray()).ConfigureAwait(false);
 
             List<object> args = new List<object> { redisKey };
             foreach (string s in probes) args.Add(s);
@@ -123,18 +190,13 @@ namespace Test.Shared.Suites.Probabilistic
             Check.Equal(ib.ToString(), ours[1], "INFO matches");
         }
 
-        private static async Task<List<SketchDumpResult>> DumpPepperXAsync(SketchHarness harness, bool bloom, CancellationToken token)
+        private static async Task<List<SketchDumpResult>> DumpPepperXAsync(Func<string, SketchScanDumpRequest, Task<SketchDumpResult>> dump, string key)
         {
-            ISketchTestEngine engine = SketchTestEngine.Create(harness);
-            DataTypeContext context = new DataTypeContext(new DataTypeContainer("c", "c", 0));
             List<SketchDumpResult> chunks = new List<SketchDumpResult>();
             long it = 0;
             for (int guard = 0; guard < 100000; guard++)
             {
-                SketchScanDumpRequest req = new SketchScanDumpRequest { Key = "k", Iterator = it };
-                SketchDumpResult r = bloom
-                    ? await engine.BloomScanDumpAsync(context, req, token).ConfigureAwait(false)
-                    : await engine.CuckooScanDumpAsync(context, req, token).ConfigureAwait(false);
+                SketchDumpResult r = await dump(key, new SketchScanDumpRequest { Iterator = it }).ConfigureAwait(false);
                 if (r.Iterator == 0 || r.Data == null) break;
                 chunks.Add(r);
                 it = r.Iterator;
