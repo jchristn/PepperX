@@ -387,7 +387,9 @@ namespace PepperX.Core.Services
             try
             {
                 Container container = await RequireAsync(name, token).ConfigureAwait(false);
-                return ContainerCacheResponse.FromSettingsAndStatistics(container.Cache, _Cache.Statistics(container.Id));
+                ContainerCacheResponse response = ContainerCacheResponse.FromSettingsAndStatistics(container.Cache, _Cache.Statistics(container.Id));
+                response.Applicable = _Cache.Applicable;
+                return response;
             }
             catch (Exception __ex)
             {
@@ -438,7 +440,9 @@ namespace PepperX.Core.Services
                 await _Storage.WriteContainerManifestAsync(ToManifest(updated), token).ConfigureAwait(false);
                 _Cache.Configure(updated.Id, updated.Cache);
 
-                return ContainerCacheResponse.FromSettingsAndStatistics(updated.Cache, _Cache.Statistics(updated.Id));
+                ContainerCacheResponse response = ContainerCacheResponse.FromSettingsAndStatistics(updated.Cache, _Cache.Statistics(updated.Id));
+                response.Applicable = _Cache.Applicable;
+                return response;
             }
             catch (Exception __ex)
             {

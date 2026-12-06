@@ -21,6 +21,21 @@ namespace PepperX.Server
     /// </summary>
     public static class Bootstrapper
     {
+        #region Public-Members
+
+        /// <summary>
+        /// The one line printed when <c>rehydrate</c> is run against Memory-mode settings (exit code 2).
+        /// </summary>
+        public static string RehydrateRefusedInMemoryMode
+        {
+            get
+            {
+                return "PepperX cannot rehydrate: Memory mode keeps no extent files or database to rebuild from (set Storage.Driver to Disk and Database.Type to Postgresql for Durable mode).";
+            }
+        }
+
+        #endregion
+
         #region Public-Methods
 
         /// <summary>
@@ -52,6 +67,13 @@ namespace PepperX.Server
 
             if (args.Length > 0 && String.Equals(args[0], "rehydrate", StringComparison.OrdinalIgnoreCase))
             {
+                // D14: a Memory-mode node persists nothing, so there is nothing to rebuild from.
+                if (settings.GetMode() == ServerModeEnum.Memory)
+                {
+                    Console.Error.WriteLine(RehydrateRefusedInMemoryMode);
+                    return 2;
+                }
+
                 return await RehydrateAsync(args, settings, logging).ConfigureAwait(false);
             }
 

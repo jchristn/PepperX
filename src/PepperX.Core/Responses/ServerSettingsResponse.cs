@@ -98,11 +98,43 @@ namespace PepperX.Core.Responses
         /// </summary>
         public string LogMinimumSeverity { get; set; } = String.Empty;
 
+        /// <summary>
+        /// The mode the settings select (D23). After an update that switches modes this is the mode of the next
+        /// start, not the running one.
+        /// </summary>
+        public string Mode { get; set; } = String.Empty;
+
+        /// <summary>
+        /// Memory mode: the memory limit in bytes (<c>0</c> derives it from available memory).
+        /// </summary>
+        public long MemoryMaxMemoryBytes { get; set; } = 0;
+
+        /// <summary>
+        /// Memory mode: the eviction policy by its Redis name.
+        /// </summary>
+        public string MemoryEvictionPolicy { get; set; } = String.Empty;
+
+        /// <summary>
+        /// Warnings about the update: a mode switch and the data it discards, or changes that need a restart.
+        /// </summary>
+        public List<string> Warnings
+        {
+            get
+            {
+                return _Warnings;
+            }
+            set
+            {
+                _Warnings = value ?? new List<string>();
+            }
+        }
+
         #endregion
 
         #region Private-Members
 
         private List<ProtocolEndpoint> _Protocols = new List<ProtocolEndpoint>();
+        private List<string> _Warnings = new List<string>();
 
         #endregion
 
@@ -137,6 +169,9 @@ namespace PepperX.Core.Responses
                 DatabaseName = settings.Database.DatabaseName,
                 NodeId = nodeId ?? String.Empty,
                 DeleteCoordinationMode = settings.Cluster.DeleteCoordinationMode.ToString(),
+                Mode = settings.GetMode().ToString(),
+                MemoryMaxMemoryBytes = settings.Storage.Memory.MaxMemoryBytes,
+                MemoryEvictionPolicy = settings.Storage.Memory.EvictionPolicy,
                 RequestHistoryEnabled = settings.RequestHistory.Enabled,
                 RequestHistoryRetentionDays = settings.RequestHistory.RetentionDays,
                 RequestHistoryMaxRequestBodyBytes = settings.RequestHistory.MaxRequestBodyBytes,

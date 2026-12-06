@@ -3,6 +3,7 @@ namespace PepperX.Server.Api.Rest
     using System;
     using System.Threading.Tasks;
     using PepperX.Core;
+    using PepperX.Core.Enums;
     using WatsonWebserver;
     using WatsonWebserver.Core;
     using WatsonWebserver.Core.OpenApi;
@@ -15,6 +16,7 @@ namespace PepperX.Server.Api.Rest
         #region Private-Members
 
         private readonly DateTime _StartUtc;
+        private readonly ServerModeEnum _Mode = ServerModeEnum.Durable;
 
         #endregion
 
@@ -27,6 +29,17 @@ namespace PepperX.Server.Api.Rest
         public HealthRoutes(DateTime startUtc)
         {
             _StartUtc = startUtc;
+        }
+
+        /// <summary>
+        /// Instantiate health routes that report the server mode (D23).
+        /// </summary>
+        /// <param name="startUtc">Server start time.</param>
+        /// <param name="mode">Server mode.</param>
+        public HealthRoutes(DateTime startUtc, ServerModeEnum mode)
+        {
+            _StartUtc = startUtc;
+            _Mode = mode;
         }
 
         #endregion
@@ -68,6 +81,7 @@ namespace PepperX.Server.Api.Rest
             {
                 Name = Constants.ProductName,
                 Version = Constants.ProductVersion,
+                Mode = _Mode.ToString(),
                 StartTimeUtc = _StartUtc,
                 UptimeMs = (DateTime.UtcNow - _StartUtc).TotalMilliseconds
             };
@@ -82,7 +96,7 @@ namespace PepperX.Server.Api.Rest
 
         private Task<object> GetHealthAsync(ApiRequest request)
         {
-            object body = new { Status = "Healthy", Product = Constants.ProductName, Version = Constants.ProductVersion };
+            object body = new { Status = "Healthy", Product = Constants.ProductName, Version = Constants.ProductVersion, Mode = _Mode.ToString() };
             return Task.FromResult(body);
         }
 

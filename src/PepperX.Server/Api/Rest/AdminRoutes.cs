@@ -5,6 +5,8 @@ namespace PepperX.Server.Api.Rest
     using System.Threading.Tasks;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
+    using PepperX.Core.Memory;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
     using PepperX.Core.Serialization;
@@ -29,6 +31,8 @@ namespace PepperX.Server.Api.Rest
         private readonly LoggingModule _Logging;
         private readonly PepperXSerializer _Serializer = new PepperXSerializer();
         private readonly string _Header = "[AdminRoutes] ";
+        private readonly ServerModeEnum _Mode;
+        private readonly MemoryStore? _MemoryStore;
 
         #endregion
 
@@ -50,6 +54,25 @@ namespace PepperX.Server.Api.Rest
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _NodeId = nodeId ?? throw new ArgumentNullException(nameof(nodeId));
             _Logging = logging ?? throw new ArgumentNullException(nameof(logging));
+            _Mode = settings.GetMode();
+        }
+
+        /// <summary>
+        /// Instantiate admin routes for a node that may run in Memory mode: rehydrate is refused, restart needs
+        /// <c>?confirmDataLoss=true</c> (D14), and Memory settings changes apply live to the store.
+        /// </summary>
+        /// <param name="statistics">Statistics service.</param>
+        /// <param name="rehydration">Rehydration service.</param>
+        /// <param name="settings">Node settings.</param>
+        /// <param name="nodeId">Resolved node identifier.</param>
+        /// <param name="logging">Logging module.</param>
+        /// <param name="memoryStore">The Memory store, or null in Durable mode.</param>
+        /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        public AdminRoutes(StatisticsService statistics, RehydrationService rehydration, PepperXSettings settings, string nodeId, LoggingModule logging, MemoryStore? memoryStore)
+            : this(statistics, rehydration, settings, nodeId, logging)
+        {
+            _MemoryStore = memoryStore;
+            if (memoryStore != null) _Mode = ServerModeEnum.Memory;
         }
 
         #endregion
@@ -134,6 +157,12 @@ namespace PepperX.Server.Api.Rest
             return RouteHelpers.HandleAsync(request, () =>
             {
                 UpdateSettingsRequest body = request.GetData<UpdateSettingsRequest>() ?? new UpdateSettingsRequest();
+                ServerModeEnum before = _Settings.GetMode();
+                EvictionPolicyEnum parsedPolicy;
+                if (body.MemoryEvictionPolicy != null && !EvictionPolicyNames.TryParse(body.MemoryEvictionPolicy, out parsedPolicy))
+                {
+                    throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Unknown eviction policy '" + body.MemoryEvictionPolicy + "'.");
+                }
 
                 // Apply onto the in-memory settings and persist to the file the next startup reads.
                 // Mutating the running instance keeps the response consistent with what was requested;
@@ -145,7 +174,28 @@ namespace PepperX.Server.Api.Rest
                 SettingsManager.Save(_Settings, path);
                 _Logging.Info(_Header + "settings updated and persisted to " + path + " (restart required to apply)");
 
-                return Task.FromResult<object>(ServerSettingsResponse.FromSettings(_Settings, _NodeId));
+                ServerSettingsResponse response = ServerSettingsResponse.FromSettings(_Settings, _NodeId);
+                ServerModeEnum after = _Settings.GetMode();
+                if (after != before)
+                {
+                    if (before == ServerModeEnum.Memory)
+                    {
+                        response.Warnings.Add("Switching from Memory to Durable mode at the next restart discards every key this node holds in memory: Memory mode persists nothing (D14).");
+                    }
+                    else
+                    {
+                        response.Warnings.Add("Switching from Durable to Memory mode at the next restart starts the node empty: the data in PostgreSQL and the extent files is not loaded, and nothing written in Memory mode persists (D14).");
+                    }
+                }
+
+                if (_MemoryStore != null && body.TouchesMemorySettings())
+                {
+                    // Memory limit, policy, and sampling apply live (M4-04); everything else waits for a restart.
+                    _MemoryStore.ApplySettings(_Settings.Storage.Memory);
+                    _Logging.Info(_Header + "Memory settings applied live: limit " + _MemoryStore.MaxMemoryBytes + " bytes, policy " + _Settings.Storage.Memory.EvictionPolicy);
+                }
+
+                return Task.FromResult<object>(response);
             });
         }
 
@@ -205,6 +255,14 @@ namespace PepperX.Server.Api.Rest
         {
             return RouteHelpers.HandleAsync(request, () =>
             {
+                if (_Mode == ServerModeEnum.Memory && !RouteHelpers.BoolQuery(request, "confirmDataLoss"))
+                {
+                    string discards = _MemoryStore != null
+                        ? " This node holds " + _MemoryStore.Keys.Count + " keys (" + _MemoryStore.Accountant.UsedBytes + " bytes)."
+                        : String.Empty;
+                    throw new DataLossConfirmationRequiredException("Restarting a Memory-mode node discards every key it holds." + discards + " Repeat with ?confirmDataLoss=true to restart.");
+                }
+
                 request.Http.Response.StatusCode = 202;
 
                 // Exit shortly after the response flushes. A container restart policy (unless-stopped
@@ -226,6 +284,11 @@ namespace PepperX.Server.Api.Rest
         {
             return RouteHelpers.HandleAsync(request, async () =>
             {
+                if (_Mode == ServerModeEnum.Memory)
+                {
+                    throw new NotSupportedInModeException(ServerModeEnum.Memory, "Rehydrate is not supported in Memory mode: a Memory-mode node keeps no extent files or database to rebuild from.");
+                }
+
                 RehydrationRequest body = request.GetData<RehydrationRequest>() ?? new RehydrationRequest();
                 RehydrationReport report = await _Rehydration.RehydrateAsync(body.Mode, request.CancellationToken).ConfigureAwait(false);
                 return report;

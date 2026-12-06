@@ -10,6 +10,16 @@ namespace PepperX.Core.Responses
         #region Public-Members
 
         /// <summary>
+        /// The server mode (D23): <c>Durable</c> or <c>Memory</c>.
+        /// </summary>
+        public string Mode { get; set; } = "Durable";
+
+        /// <summary>
+        /// The memory section on a Memory-mode node; null in Durable mode.
+        /// </summary>
+        public MemoryStatisticsResponse? Memory { get; set; } = null;
+
+        /// <summary>
         /// Total number of containers.
         /// </summary>
         public long ContainerCount { get; set; } = 0;

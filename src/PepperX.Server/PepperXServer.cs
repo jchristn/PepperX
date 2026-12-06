@@ -1,13 +1,17 @@
 namespace PepperX.Server
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core;
     using PepperX.Core.Caching;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.Database;
+    using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Memory;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
@@ -31,6 +35,111 @@ namespace PepperX.Server
     /// </summary>
     public sealed class PepperXServer
     {
+        #region Public-Members
+
+        /// <summary>
+        /// The server mode, derived from settings (D1, D23).
+        /// </summary>
+        public ServerModeEnum Mode
+        {
+            get
+            {
+                return _Mode;
+            }
+        }
+
+        /// <summary>
+        /// The data-type engine for structured values and the string, key, and server command families, or null
+        /// before start and on a node whose mode has no engine wired.
+        /// </summary>
+        public IDataTypeEngine? DataTypes
+        {
+            get
+            {
+                return _DataTypes;
+            }
+        }
+
+        /// <summary>
+        /// The shared Memory store in Memory mode; null in Durable mode.
+        /// </summary>
+        public MemoryStore? MemoryStore
+        {
+            get
+            {
+                return _MemoryStore;
+            }
+        }
+
+        /// <summary>
+        /// Whether the Durable expiry sweeper is running (never in Memory mode, where active expiry runs instead).
+        /// </summary>
+        public bool SweeperRunning
+        {
+            get
+            {
+                return _Sweeper != null;
+            }
+        }
+
+        /// <summary>
+        /// Whether the structured-value snapshot writer is running (Durable mode only).
+        /// </summary>
+        public bool SnapshotWriterRunning
+        {
+            get
+            {
+                return _Snapshots != null;
+            }
+        }
+
+        /// <summary>
+        /// Whether Memory-mode active expiry is running.
+        /// </summary>
+        public bool ActiveExpiryRunning
+        {
+            get
+            {
+                return _ActiveExpiry != null && _ActiveExpiry.IsRunning;
+            }
+        }
+
+        /// <summary>
+        /// The startup banner logged by <see cref="StartAsync"/>, naming the mode.
+        /// </summary>
+        public string StartupBanner
+        {
+            get
+            {
+                return _StartupBanner;
+            }
+        }
+
+        /// <summary>
+        /// The line logged by <see cref="StopAsync"/> in Memory mode naming the keys and bytes discarded; empty
+        /// before a stop and in Durable mode.
+        /// </summary>
+        public string ShutdownSummary
+        {
+            get
+            {
+                return _ShutdownSummary;
+            }
+        }
+
+        /// <summary>
+        /// Warnings logged at start for settings forced in Memory mode (D2).
+        /// </summary>
+        public IReadOnlyList<string> StartupWarnings
+        {
+            get
+            {
+                return _StartupWarnings;
+            }
+        }
+
+        #endregion
+
         #region Private-Members
 
         private readonly string _Header = "[PepperXServer] ";
@@ -60,6 +169,13 @@ namespace PepperX.Server
         private RespProtocolHandler? _RespHandler;
         private WebsocketProtocolHandler? _WsHandler;
         private McpProtocolHandler? _McpHandler;
+        private ServerModeEnum _Mode = ServerModeEnum.Durable;
+        private MemoryStore? _MemoryStore;
+        private MemoryActiveExpiry? _ActiveExpiry;
+        private IDataTypeEngine? _DataTypes;
+        private string _StartupBanner = String.Empty;
+        private string _ShutdownSummary = String.Empty;
+        private readonly List<string> _StartupWarnings = new List<string>();
 
         #endregion
 
@@ -76,6 +192,7 @@ namespace PepperX.Server
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Logging = logging ?? throw new ArgumentNullException(nameof(logging));
             _NodeId = String.IsNullOrEmpty(settings.Cluster.NodeId) ? IdGenerator.GenerateNodeId() : settings.Cluster.NodeId;
+            _Mode = settings.GetMode();
         }
 
         #endregion
@@ -89,14 +206,36 @@ namespace PepperX.Server
         /// <returns>Task.</returns>
         public async Task StartAsync(CancellationToken token = default)
         {
-            _Db = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(_Settings.Database, _Logging, token).ConfigureAwait(false);
+            string? modeError;
+            if (!_Settings.ValidateMode(out modeError)) throw new InvalidOperationException(modeError);
 
-            _Storage = await ExtentStorageDriverFactory.CreateAndInitializeAsync(_Settings.Storage, token).ConfigureAwait(false);
+            if (_Mode == ServerModeEnum.Memory)
+            {
+                ForceMemoryModeSettings();
+
+                // One store behind both drivers and the engine: objects written over REST, S3, RESP, and MCP are the
+                // same entries the data-type engine reads.
+                _MemoryStore = new MemoryStore(_Settings.Storage.Memory);
+                _MemoryStore.RequestHistoryCapacity = _Settings.RequestHistory.MemoryMaxEntries;
+                _Db = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(_Settings.Database, _MemoryStore, _Logging, token).ConfigureAwait(false);
+                _Storage = ExtentStorageDriverFactory.Create(_Settings.Storage, _MemoryStore);
+                await _Storage.InitializeAsync(token).ConfigureAwait(false);
+            }
+            else
+            {
+                _Db = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(_Settings.Database, _Logging, token).ConfigureAwait(false);
+                _Storage = await ExtentStorageDriverFactory.CreateAndInitializeAsync(_Settings.Storage, token).ConfigureAwait(false);
+            }
 
             _LocalLocks = new LocalLockRegistry();
-            _Cache = new ContainerCacheManager(_Logging);
+
+            // D21: in Memory mode the values already live in process memory, so no container cache is built; cache
+            // settings are accepted, stored, and reported with Applicable false.
+            _Cache = _Mode == ServerModeEnum.Memory ? new ContainerCacheManager(_Logging, true) : new ContainerCacheManager(_Logging);
             _Events = new ObjectEventBus(_Settings.Notifications, _NodeId, _Db, _Logging);
             await _Events.StartAsync(null, token).ConfigureAwait(false);
+
+            if (_MemoryStore != null) _DataTypes = new MemoryDataTypeEngine(_MemoryStore, _Events);
 
             ObjectDeleteService deletes = new ObjectDeleteService(_Db, _Storage, _Settings, _LocalLocks, _Cache, _Logging, _Events);
             ObjectReadService reads = new ObjectReadService(_Db, _Storage, _Settings, _LocalLocks, _Cache, _NodeId, _Logging);
@@ -104,7 +243,10 @@ namespace PepperX.Server
             ObjectExpiryService expiry = new ObjectExpiryService(_Db, _Storage, _Events);
             ContainerService containers = new ContainerService(_Db, _Storage, deletes, _Cache);
             SearchService search = new SearchService(_Db);
-            StatisticsService statistics = new StatisticsService(_Db, _Storage, _Settings);
+            StatisticsService statistics = new StatisticsService(_Db, _Storage, _Settings, _MemoryStore);
+
+            // Constructed in both modes so the admin route can answer; in Memory mode the route refuses before
+            // calling it (D14).
             RehydrationService rehydration = new RehydrationService(_Db, _Storage, _Logging);
             MultipartUploadService multipart = new MultipartUploadService(_Db, _Storage, writes, reads, _Settings.S3, _Logging);
 
@@ -114,16 +256,26 @@ namespace PepperX.Server
             _Janitor = new JanitorService(_Db, _Storage, deletes, _Settings, _Logging);
             _Janitor.Start();
 
-            // Durable mode only: snapshots of structured values (M8-06). A driver without member tables has no
-            // StructuredValues and needs no writer.
-            if (_Db.StructuredValues != null)
+            if (_MemoryStore != null)
             {
-                _Snapshots = new StructuredSnapshotWriter(_Db, _Storage, _Settings.Storage, _Logging);
-                _Snapshots.Start();
+                // Memory mode: keys and hash fields expire by lazy checks plus this sampled loop (D17); the Durable
+                // sweeper and snapshot writer have nothing to do.
+                _ActiveExpiry = new MemoryActiveExpiry(_MemoryStore);
+                _ActiveExpiry.Start();
             }
+            else
+            {
+                // Durable mode only: snapshots of structured values (M8-06). A driver without member tables has no
+                // StructuredValues and needs no writer.
+                if (_Db.StructuredValues != null)
+                {
+                    _Snapshots = new StructuredSnapshotWriter(_Db, _Storage, _Settings.Storage, _Logging);
+                    _Snapshots.Start();
+                }
 
-            _Sweeper = new ExpirySweeperService(_Db, deletes, _Settings, _Events, _Logging);
-            _Sweeper.Start();
+                _Sweeper = new ExpirySweeperService(_Db, deletes, _Settings, _Events, _Logging);
+                _Sweeper.Start();
+            }
 
             _Capture = new RequestHistoryCaptureService(_Db, _Settings.RequestHistory, _Logging);
 
@@ -157,7 +309,8 @@ namespace PepperX.Server
                 _Logging.Info(_Header + "MCP listeners started on ports " + _Settings.Mcp.HttpPort + " (HTTP) and " + _Settings.Mcp.TcpPort + " (TCP)");
             }
 
-            _Logging.Info(_Header + Constants.ProductName + " v" + Constants.ProductVersion + " started (node " + _NodeId + ")");
+            _StartupBanner = BuildBanner();
+            _Logging.Info(_Header + _StartupBanner);
         }
 
         /// <summary>
@@ -200,6 +353,20 @@ namespace PepperX.Server
             _Sweeper?.Dispose();
             _Janitor?.Dispose();
 
+            if (_ActiveExpiry != null)
+            {
+                try
+                {
+                    await _ActiveExpiry.StopAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _Logging.Warn(_Header + "active expiry stop failed: " + ex.Message);
+                }
+                _ActiveExpiry.Dispose();
+                _ActiveExpiry = null;
+            }
+
             if (_Snapshots != null)
             {
                 try
@@ -217,12 +384,58 @@ namespace PepperX.Server
             _Cache?.Dispose();
             _LocalLocks?.Dispose();
 
+            if (_MemoryStore != null)
+            {
+                // D14: nothing persists in Memory mode, so say what this stop discards.
+                _ShutdownSummary = "Memory mode: discarding " + _MemoryStore.Keys.Count + " keys and " + _MemoryStore.Accountant.UsedBytes + " bytes";
+                _Logging.Warn(_Header + _ShutdownSummary);
+            }
+
+            _DataTypes?.Dispose();
+            _DataTypes = null;
+
             if (_Db != null) await _Db.DisposeAsync().ConfigureAwait(false);
+            _MemoryStore?.Dispose();
         }
 
         #endregion
 
         #region Private-Methods
+
+        private void ForceMemoryModeSettings()
+        {
+            // D2: a Memory-mode node is a single node, so cross-node delete coordination and cluster notification
+            // fan-out have no peers. Forced off with a warning rather than refusing to start.
+            if (_Settings.Cluster.DeleteCoordinationMode != DeleteCoordinationModeEnum.Local)
+            {
+                _Settings.Cluster.DeleteCoordinationMode = DeleteCoordinationModeEnum.Local;
+                Warn("Memory mode: Cluster.DeleteCoordinationMode forced to Local (a Memory-mode node has no peers)");
+            }
+
+            if (_Settings.Notifications.ClusterFanout)
+            {
+                _Settings.Notifications.ClusterFanout = false;
+                Warn("Memory mode: Notifications.ClusterFanout forced to false (a Memory-mode node has no peers)");
+            }
+        }
+
+        private void Warn(string message)
+        {
+            _StartupWarnings.Add(message);
+            _Logging.Warn(_Header + message);
+        }
+
+        private string BuildBanner()
+        {
+            string banner = Constants.ProductName + " v" + Constants.ProductVersion + " started in " + _Mode + " mode (node " + _NodeId + ")";
+            if (_MemoryStore != null)
+            {
+                banner += ": data is held in memory only and is lost when the process stops; limit "
+                    + _MemoryStore.MaxMemoryBytes + " bytes, policy " + EvictionPolicyNames.ToRedisName(_MemoryStore.EvictionPolicy);
+            }
+
+            return banner;
+        }
 
         private void StartRest(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, SearchService search, StatisticsService statistics, RehydrationService rehydration, MultipartUploadService multipart)
         {
@@ -265,11 +478,11 @@ namespace PepperX.Server
                 api.Tags.Add(new OpenApiTag { Name = "Request History", Description = "Captured request observability" });
             });
 
-            new HealthRoutes(_StartUtc).Register(_RestServer);
+            new HealthRoutes(_StartUtc, _Mode).Register(_RestServer);
             new ContainerRoutes(containers, multipart).Register(_RestServer);
             new ObjectRoutes(writes, reads, deletes, expiry, search).Register(_RestServer);
             new SearchRoutes(search).Register(_RestServer);
-            new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging).Register(_RestServer);
+            new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);
 
             _RestServer.Start();
