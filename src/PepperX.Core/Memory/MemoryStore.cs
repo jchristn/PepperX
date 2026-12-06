@@ -185,6 +185,22 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Eviction passes a write that does not fit may run before it is refused with OOM, while each pass still
+        /// evicts something (other writers can take the room a pass made). Clamped to 1 to 64. Default 8.
+        /// </summary>
+        public int ReserveEvictionAttempts
+        {
+            get
+            {
+                return _ReserveEvictionAttempts;
+            }
+            set
+            {
+                _ReserveEvictionAttempts = Math.Clamp(value, 1, 64);
+            }
+        }
+
+        /// <summary>
         /// Keys sampled per eviction (Redis <c>maxmemory-samples</c>).
         /// </summary>
         public int EvictionSampleSize
@@ -300,6 +316,7 @@ namespace PepperX.Core.Memory
         private long _MaxObjectBytes;
         private int _EvictionPolicy;
         private int _EvictionSampleSize;
+        private int _ReserveEvictionAttempts = 8;
         private int _ActiveExpiryIntervalMs;
         private int _ActiveExpirySampleSize;
         private int _LfuLogFactor = MemoryAccessClock.DefaultLfuLogFactor;
@@ -381,8 +398,15 @@ namespace PepperX.Core.Memory
 
             if (EvictionPolicy != EvictionPolicyEnum.NoEviction && CouldFitAfterEviction(growthBytes, limit))
             {
-                _Evictor.EvictFor(growthBytes);
-                if (_Accountant.TryReserve(growthBytes, MaxMemoryBytes)) return growthBytes;
+                // Concurrent writers can take the room one eviction pass made before this one reserves it, so the
+                // pass is repeated up to ReserveEvictionAttempts times (M21: under allkeys-lru with 50 writers a
+                // single retry refused about 2% of writes with OOM, which Redis, single-threaded, never does).
+                for (int attempt = 0; attempt < ReserveEvictionAttempts; attempt++)
+                {
+                    int evicted = _Evictor.EvictFor(growthBytes);
+                    if (_Accountant.TryReserve(growthBytes, MaxMemoryBytes)) return growthBytes;
+                    if (evicted == 0) Thread.Yield();
+                }
             }
 
             _Statistics.RecordOomRejection();

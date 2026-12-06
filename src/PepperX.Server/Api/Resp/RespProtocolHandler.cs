@@ -3,6 +3,7 @@ namespace PepperX.Server.Api.Resp
     using System;
     using System.Collections.Concurrent;
     using System.Collections.Generic;
+    using System.Buffers;
     using System.Diagnostics;
     using System.Net.Sockets;
     using System.Text;
@@ -102,9 +103,28 @@ namespace PepperX.Server.Api.Resp
         /// </summary>
         internal static readonly CommandReply NoReply = CommandReply.Simple("PEPPERX-NO-REPLY");
 
+        /// <summary>
+        /// Reply bytes a connection buffers before writing them out mid-pipeline. Replies to a pipeline are written
+        /// together once its last queued command has run; this caps the buffer for very long pipelines. Clamped to
+        /// 4 KiB to 16 MiB. Default 64 KiB.
+        /// </summary>
+        public int MaxBufferedOutputBytes
+        {
+            get
+            {
+                return _MaxBufferedOutputBytes;
+            }
+            set
+            {
+                _MaxBufferedOutputBytes = Math.Clamp(value, 4096, 16777216);
+            }
+        }
+
         #endregion
 
         #region Private-Members
+
+        private int _MaxBufferedOutputBytes = 65536;
 
         private readonly ContainerService _Containers;
         private readonly IMetadataDatabaseDriver _Db;
@@ -926,7 +946,14 @@ namespace PepperX.Server.Api.Resp
             // Redis refuses denyoom commands while used memory is over maxmemory and eviction cannot bring it under.
             MemoryStore store = _Store!;
             if (store.Accountant.UsedBytes <= store.MaxMemoryBytes) return true;
-            if (store.EvictionPolicy != EvictionPolicyEnum.NoEviction) store.Evictor.EvictToLimit();
+            if (store.EvictionPolicy == EvictionPolicyEnum.NoEviction) return false;
+            for (int attempt = 0; attempt < store.ReserveEvictionAttempts; attempt++)
+            {
+                // Other writers can refill the room a pass made; repeat while passes still evict.
+                int evicted = store.Evictor.EvictToLimit();
+                if (store.Accountant.UsedBytes <= store.MaxMemoryBytes) return true;
+                if (evicted == 0) Thread.Yield();
+            }
             return store.Accountant.UsedBytes <= store.MaxMemoryBytes;
         }
 
@@ -983,23 +1010,37 @@ namespace PepperX.Server.Api.Resp
         private async Task PumpAsync(Guid clientGuid, Channel<List<byte[]>> channel)
         {
             CancellationToken token = _Cts?.Token ?? CancellationToken.None;
+            // Replies are rendered into one buffer per connection and written once per burst: when the pump has
+            // drained every queued command (the end of a client's pipeline), before any command that does not
+            // complete synchronously (so no reply waits behind a slow or blocking command), and before commands
+            // that write to the connection themselves (subscribe confirmations, queued pub/sub output).
+            ArrayBufferWriter<byte> output = new ArrayBufferWriter<byte>(4096);
+            RespConnectionState? state = null;
             while (await channel.Reader.WaitToReadAsync().ConfigureAwait(false))
             {
                 while (channel.Reader.TryRead(out List<byte[]>? args))
                 {
-                    RespConnectionState state = _States.GetOrAdd(clientGuid, _ => new RespConnectionState { Id = Interlocked.Increment(ref _NextClientId), ClientGuid = clientGuid });
+                    state = _States.GetOrAdd(clientGuid, _ => new RespConnectionState { Id = Interlocked.Increment(ref _NextClientId), ClientGuid = clientGuid });
 
-                    string command = Encoding.UTF8.GetString(args[0]).ToUpperInvariant();
+                    string command = RespCommandNames.Upper(args[0]);
                     long startTs = Stopwatch.GetTimestamp();
-                    Activity? activity = PepperXTelemetry.StartActivity("resp " + command, ActivityKind.Server);
-                    activity?.SetTag("pepperx.protocol", "resp");
-                    activity?.SetTag("pepperx.operation", command);
+                    Activity? activity = null;
+                    if (PepperXTelemetry.ActivitySource.HasListeners())
+                    {
+                        activity = PepperXTelemetry.StartActivity("resp " + command, ActivityKind.Server);
+                        activity?.SetTag("pepperx.protocol", "resp");
+                        activity?.SetTag("pepperx.operation", command);
+                    }
+
+                    if (output.WrittenCount > 0 && WritesOutOfBand(command, state)) Flush(state, output);
 
                     CommandReply reply;
                     bool ok = true;
                     try
                     {
-                        reply = await ExecuteAsync(args, state, token).ConfigureAwait(false);
+                        Task<CommandReply> execution = ExecuteAsync(args, state, token);
+                        if (!execution.IsCompleted && output.WrittenCount > 0) Flush(state, output);
+                        reply = await execution.ConfigureAwait(false);
                         ok = !reply.IsError;
                     }
                     catch (PepperXException ex)
@@ -1022,27 +1063,21 @@ namespace PepperX.Server.Api.Resp
                         PepperXTelemetry.RecordResp(command, Stopwatch.GetElapsedTime(startTs).TotalSeconds, ok);
                     }
 
-                    byte[] bytes;
                     if (ReferenceEquals(reply, NoReply))
                     {
-                        bytes = state.RawReply ?? Array.Empty<byte>();
+                        byte[]? raw = state.RawReply;
                         state.RawReply = null;
+                        if (raw != null && raw.Length > 0) output.Write(raw);
                     }
                     else
                     {
-                        bytes = RespReplyWriter.ToBytes(reply, state.Resp3);
+                        RespReplyWriter.Write(output, reply, state.Resp3);
                     }
 
                     // QUIT releases subscriptions before its reply, so a later PUBSUB NUMSUB from another connection
                     // no longer counts this one (Redis frees the client right after writing the reply).
                     if (state.CloseRequested) _PubSub.UnsubscribeAll(state);
-                    if (bytes.Length > 0)
-                    {
-                        state.BytesOut += bytes.Length;
-                        _Statistics.RecordBytes(0, bytes.Length);
-                        if (state.Outbound == null) AttachOutbound(state);
-                        state.Outbound!.Write(bytes);
-                    }
+                    if (state.CloseRequested || output.WrittenCount >= MaxBufferedOutputBytes) Flush(state, output);
 
                     if (state.CloseRequested)
                     {
@@ -1051,6 +1086,46 @@ namespace PepperX.Server.Api.Resp
                         return;
                     }
                 }
+
+                if (state != null && output.WrittenCount > 0) Flush(state, output);
+            }
+        }
+
+        private void Flush(RespConnectionState state, ArrayBufferWriter<byte> output)
+        {
+            int count = output.WrittenCount;
+            if (count == 0) return;
+            state.BytesOut += count;
+            _Statistics.RecordBytes(0, count);
+            if (state.Outbound == null) AttachOutbound(state);
+            state.Outbound!.Write(output.WrittenSpan);
+            if (output.Capacity > MaxBufferedOutputBytes)
+            {
+                // Do not hold a large reply's buffer for the life of the connection.
+                output.Clear();
+            }
+            output.ResetWrittenCount();
+        }
+
+        private static bool WritesOutOfBand(string command, RespConnectionState state)
+        {
+            // A connection with queued output (pub/sub) interleaves pushes with replies, and subscribe commands
+            // write their confirmations directly; either way earlier replies must leave first.
+            if (state.Subscriber != null || (state.Outbound != null && state.Outbound.IsQueued)) return true;
+            switch (command)
+            {
+                case "SUBSCRIBE":
+                case "PSUBSCRIBE":
+                case "SSUBSCRIBE":
+                case "UNSUBSCRIBE":
+                case "PUNSUBSCRIBE":
+                case "SUNSUBSCRIBE":
+                case "QUIT":
+                case "RESET":
+                case "CLIENT":
+                    return true;
+                default:
+                    return false;
             }
         }
 

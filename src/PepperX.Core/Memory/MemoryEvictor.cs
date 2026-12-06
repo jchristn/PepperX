@@ -142,9 +142,15 @@ namespace PepperX.Core.Memory
                 {
                     MemoryEntry? victim = SelectVictim(policy, skipped);
                     if (victim == null) break;
-                    if (TryEvict(victim, policy))
+                    bool gone;
+                    if (TryEvict(victim, policy, out gone))
                     {
                         evicted++;
+                    }
+                    else if (gone)
+                    {
+                        // Another writer evicted or deleted it first: progress, not a failure.
+                        skipped.Add(victim);
                     }
                     else
                     {
@@ -335,15 +341,24 @@ namespace PepperX.Core.Memory
             return null;
         }
 
-        private bool TryEvict(MemoryEntry victim, EvictionPolicyEnum policy)
+        private bool TryEvict(MemoryEntry victim, EvictionPolicyEnum policy, out bool gone)
         {
+            gone = false;
             MemoryContainer? container = _Store.GetContainer(victim.ContainerId);
-            if (container == null || victim.Removed) return false;
+            if (container == null || victim.Removed)
+            {
+                gone = true;
+                return false;
+            }
             int stripe = _Store.Locks.GetStripe(victim.ContainerId, victim.Key);
             if (!_Store.Locks.TryWait(stripe)) return false;
             try
             {
-                if (victim.Removed) return false;
+                if (victim.Removed)
+                {
+                    gone = true;
+                    return false;
+                }
                 if (IsVolatile(policy) && victim.ExpiresAtMs == 0) return false;
                 return _Store.RemoveEntry(container, victim, MemoryRemovalReasonEnum.Evicted, true, true);
             }

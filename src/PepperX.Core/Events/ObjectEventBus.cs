@@ -84,7 +84,7 @@ namespace PepperX.Core.Events
         {
             get
             {
-                return _Subscriptions.Count;
+                return Volatile.Read(ref _SubscriptionSnapshot).Length;
             }
         }
 
@@ -110,6 +110,11 @@ namespace PepperX.Core.Events
         private readonly string _NodeId;
         private readonly LoggingModule? _Logging;
         private readonly ConcurrentDictionary<string, ObjectEventSubscription> _Subscriptions = new ConcurrentDictionary<string, ObjectEventSubscription>();
+        private readonly object _SubscriptionLock = new object();
+
+        // Copy-on-write view of _Subscriptions for the publish path: enumerating a ConcurrentDictionary takes every
+        // bucket lock and allocates, which serialized all writers on a Memory node (M21).
+        private ObjectEventSubscription[] _SubscriptionSnapshot = Array.Empty<ObjectEventSubscription>();
         private readonly Channel<ObjectEvent> _Outbound;
         private readonly CancellationTokenSource _Cts = new CancellationTokenSource();
         private Task? _PublishPump;
@@ -188,15 +193,20 @@ namespace PepperX.Core.Events
             if (String.IsNullOrEmpty(evt.NodeId)) evt.NodeId = _NodeId;
             Observe(evt);
             if (!_Settings.Enabled) return;
-            if (String.IsNullOrEmpty(evt.EventId)) evt.EventId = IdGenerator.GenerateEventId();
 
             PepperXTelemetry.EventPublished(evt.EventType.ToString());
 
             if (!ClusterFanout)
             {
-                Dispatch(evt);
+                // Without fan-out the event only reaches local subscribers; its id is drawn only when one exists.
+                ObjectEventSubscription[] subscriptions = Volatile.Read(ref _SubscriptionSnapshot);
+                if (subscriptions.Length == 0) return;
+                if (String.IsNullOrEmpty(evt.EventId)) evt.EventId = IdGenerator.GenerateEventId();
+                Dispatch(evt, subscriptions);
                 return;
             }
+
+            if (String.IsNullOrEmpty(evt.EventId)) evt.EventId = IdGenerator.GenerateEventId();
 
             if (!_Outbound.Writer.TryWrite(evt)) PepperXTelemetry.EventDropped("publish_queue_full");
         }
@@ -242,9 +252,14 @@ namespace PepperX.Core.Events
                 _Settings.SubscriberQueueSize,
                 s =>
                 {
-                    if (_Subscriptions.TryRemove(s.Id, out _)) PepperXTelemetry.EventSubscriptionChanged(-1);
+                    if (_Subscriptions.TryRemove(s.Id, out _))
+                    {
+                        RefreshSubscriptionSnapshot();
+                        PepperXTelemetry.EventSubscriptionChanged(-1);
+                    }
                 });
             _Subscriptions[subscription.Id] = subscription;
+            RefreshSubscriptionSnapshot();
             PepperXTelemetry.EventSubscriptionChanged(1);
             return subscription;
         }
@@ -322,9 +337,22 @@ namespace PepperX.Core.Events
 
         private void Dispatch(ObjectEvent evt)
         {
-            foreach (ObjectEventSubscription subscription in _Subscriptions.Values)
+            Dispatch(evt, Volatile.Read(ref _SubscriptionSnapshot));
+        }
+
+        private static void Dispatch(ObjectEvent evt, ObjectEventSubscription[] subscriptions)
+        {
+            for (int i = 0; i < subscriptions.Length; i++)
             {
-                if (subscription.Offer(evt)) PepperXTelemetry.EventDelivered();
+                if (subscriptions[i].Offer(evt)) PepperXTelemetry.EventDelivered();
+            }
+        }
+
+        private void RefreshSubscriptionSnapshot()
+        {
+            lock (_SubscriptionLock)
+            {
+                Volatile.Write(ref _SubscriptionSnapshot, new List<ObjectEventSubscription>(_Subscriptions.Values).ToArray());
             }
         }
 
