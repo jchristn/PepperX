@@ -58,7 +58,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(sql))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
-                cmd.Parameters.AddWithValue("key", key);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
                 cmd.Parameters.AddWithValue("lid", leaseId);
                 cmd.Parameters.AddWithValue("nid", nodeId);
                 cmd.Parameters.AddWithValue("ttl", ttlSeconds);

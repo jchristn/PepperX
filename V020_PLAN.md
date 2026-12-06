@@ -2057,15 +2057,15 @@ verify against a server built from B. About 9 agent-days in total, about 4 elaps
   (`DataTypeService.cs:225`, `McpProtocolHandler.cs:319`, `WebsocketProtocolHandler.cs:353`,
   `TransactionWatch`). No error text containing "Value cannot be null" or "(Parameter '" can reach a
   client. T-STR-51 becomes a real parity script; T-EMK on both targets.
-- [ ] **M24-04** Durable storage: the migration 7 changes in M24.3 (three columns, two indexes recreated,
+- [x] **M24-04** Durable storage: the migration 7 changes in M24.3 (three columns, two indexes recreated,
   statement order before the search triggers); `PostgresqlKeys`; every key bind and read in
   `Queries/`, `Implementations/`, `Engine/`, and `Converters`; prefix ranges and byte-form `LIKE`
   escaping; the `SCAN`/`RANDOMKEY` hash expression; `ORDER BY` byte order. Durable NUL and binary keys
   work; Durable T-BIN cases un-skipped.
-- [ ] **M24-05** Key length (owner: confirmed): `Storage.MaxKeyBytes` clamped 1..2048,
+- [x] **M24-05** Key length (owner: confirmed): `Storage.MaxKeyBytes` clamped 1..2048,
   counted in codec bytes, enforced on every Durable key-creating and renaming path with the M24.3
   error; `StageAsync` no longer maps it to `StringTooLong`; settings docs and OpenAPI updated.
-- [ ] **M24-06** Persisted text formats: PXE1 header `KeyBase64` (writer and reader, rehydration),
+- [x] **M24-06** Persisted text formats: PXE1 header `KeyBase64` (writer and reader, rehydration),
   time series snapshot keys as codec bytes, `BackupObjectRecord.KeyBase64` (export, restore,
   `rehydrate --from-backup`), `ObjectEvent` JSON (cluster fan-out), blocking wake-up payloads. Two-node
   cases for notifications and wake-ups with binary keys.
@@ -4524,3 +4524,25 @@ deviation from this plan (new decisions go into §2 as well).
   a load average of 20; the ExternalClient suite then passed 54 of 54, and the pre-merge commit
   `b2cf68e` took 240 s and 157 s for the same two cases under the same load, against 170 s and 210 s
   merged: host load, not this change.
+- **2026-12-06: M24-04, M24-05, and M24-06 merged (branch `m24-durable`).** Durable keys are bytes:
+  migration 7's `BinaryKeyColumns()` (after `NativeDataTypes()`, before the search triggers) converts
+  `extents.object_key` to bytea with each key's UTF-8 bytes and recreates `ix_extents_container_state_key`
+  and `ix_extents_scan` (hash over the hex of the key bytes); `search_changes.object_key` and
+  `ts_rules.destination_key` are bytea. `PostgresqlKeys` binds and reads every key; prefixes are byte
+  ranges, suffixes bytea `LIKE`, advisory locks hash the key bytes (ASCII lock ids unchanged), `KEYS`
+  globs stored bytes, key order is byte order. `Storage.MaxKeyBytes` is clamped 1..2048 in codec bytes
+  and enforced on every Durable create and rename (`ERR key exceeds Storage.MaxKeyBytes (n bytes) in
+  Durable mode`), shown in admin settings and OpenAPI. Extent headers, backup records, and `ObjectEvent`
+  carry `KeyBase64`; time series snapshots store rule keys as bytes. Tests: Durable T-BIN un-skipped
+  (49 passed, 1 Memory-only skip); new `BinaryKeyStorage` T-BIN-61 to 74 (14 of 14), including a v0.1.4
+  upgrade with accented, CJK, and emoji keys, two-node notifications and `BLPOP` with binary keys, and
+  backup restore. Affected suites on the branch after merging feature (per the owner's rule, no full
+  run): 1282 cases, 1275 passed, 0 failed, 7 skipped. The merged tree is identical to that tested tree
+  apart from this log. Performance on a busy host: get-set-small no regression; hash-session
+  inconclusive (allocation 38-52 KB to 51-56 KB per op), to recheck in the idle-machine rerun. Plan
+  corrections: the advisory lock hashing in `PostgresqlExtentMethods`, `ExtentReferenceQueries.LockKey`,
+  and `StructuredValueMethods` was not listed; the `ix_extents_scan` change runs in `BinaryKeyColumns()`
+  (it must follow the column conversion); the v0.1.4 fixture holds only ASCII keys (T-BIN-62 inserts
+  non-ASCII rows before upgrading); there was no settings document for `MaxKeyBytes` (documented in
+  `REST_API.md` and `RESP_API.md`). Open: T-BIN-75 (Memory eviction and top keys with binary keys) is
+  not written; it belongs to M24-13.

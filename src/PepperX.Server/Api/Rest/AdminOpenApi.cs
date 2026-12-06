@@ -97,6 +97,7 @@ namespace PepperX.Server.Api.Rest
                 Mode = "Memory",
                 StorageDriver = "Memory",
                 DatabaseType = "Memory",
+                MaxKeyBytes = 1024,
                 Memory = new { MaxMemoryBytes = 2147483648L, EvictionPolicy = "allkeys-lfu", EvictionSampleSize = 5, MaxObjectBytes = 536870912L, ActiveExpiryIntervalMs = 100, ActiveExpirySampleSize = 20, LockStripes = 4096 },
                 StructuredValues = new { StructuredSnapshotDelaySeconds = 5, MaxStructuredWriteBytes = 67108864L, MaxRenderMembers = 100000, MaxJsonDocumentBytes = 67108864L, VectorExactScanThreshold = 1000 },
                 RespDataTypes = new { NotifyKeyspaceEvents = "KEA", MaxTransactionCommands = 10000, MaxSubscriptionsPerConnection = 10000, PubSubOutputBufferBytes = 33554432L, StreamNodeMaxEntries = 100 },

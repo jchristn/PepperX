@@ -689,7 +689,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
             catch (PostgresException ex) when (ex.SqlState == "23505" || ex.SqlState == _DeadlockDetected || ex.SqlState == _SerializationFailure)
             {
-                throw new Exceptions.ConcurrentModificationException("A concurrent write to key '" + extent.Key + "' occurred; retry the operation.");
+                throw new Exceptions.ConcurrentModificationException("A concurrent write to key '" + PepperX.Core.DataTypes.RedisKeyCodec.Display(extent.Key) + "' occurred; retry the operation.");
             }
         }
 
@@ -818,7 +818,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                             ValueEnvelope? value = await _Structured.ReadValueAsync(connection, tx, live, token).ConfigureAwait(false);
                             if (value == null)
                             {
-                                result.Warnings.Add("Key '" + live.Key + "' in container '" + record.ContainerName + "' is a " + live.ValueType + ", whose snapshots arrive in a later phase; it is not in the backup.");
+                                result.Warnings.Add("Key '" + PepperX.Core.DataTypes.RedisKeyCodec.Display(live.Key) + "' in container '" + record.ContainerName + "' is a " + live.ValueType + ", whose snapshots arrive in a later phase; it is not in the backup.");
                                 processed++;
                                 continue;
                             }

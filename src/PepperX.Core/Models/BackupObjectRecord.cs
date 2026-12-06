@@ -2,14 +2,16 @@ namespace PepperX.Core.Models
 {
     using System;
     using System.Collections.Generic;
+    using System.Text.Json.Serialization;
     using PepperX.Core.Enums;
+    using PepperX.Core.Serialization;
 
     /// <summary>
     /// One object in a backup's metadata export (D37): its identity and metadata as they were when the backup was
     /// taken, and the extent the backup references for it. For a string the extent is the object's own extent; for
     /// a structured value it is the snapshot extent written (or found current) at backup time.
     /// </summary>
-    public class BackupObjectRecord
+    public class BackupObjectRecord : IJsonOnDeserialized
     {
         #region Public-Members
 
@@ -24,9 +26,38 @@ namespace PepperX.Core.Models
         public string ContainerName { get; set; } = String.Empty;
 
         /// <summary>
-        /// Object key.
+        /// Object key. In the export it is JSON null for a key that is not valid UTF-8, whose bytes are in
+        /// <see cref="KeyBase64"/> (M24-06).
         /// </summary>
-        public string Key { get; set; } = String.Empty;
+        [JsonConverter(typeof(RedisKeyJsonConverter))]
+        public string Key
+        {
+            get
+            {
+                return _Key;
+            }
+            set
+            {
+                _Key = value ?? String.Empty;
+            }
+        }
+
+        /// <summary>
+        /// The key's bytes in standard base64 when the key is not valid UTF-8; absent for a text key. Restore and
+        /// <c>rehydrate --from-backup</c> prefer it to <see cref="Key"/>.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? KeyBase64
+        {
+            get
+            {
+                return _KeyBase64 ?? RedisKeyJsonConverter.GetKeyBase64(_Key);
+            }
+            set
+            {
+                _KeyBase64 = value;
+            }
+        }
 
         /// <summary>
         /// The extent the backup references: the string's extent or the structured value's snapshot.
@@ -152,6 +183,8 @@ namespace PepperX.Core.Models
 
         #region Private-Members
 
+        private string _Key = String.Empty;
+        private string? _KeyBase64 = null;
         private List<string> _Labels = new List<string>();
         private Dictionary<string, string> _Tags = new Dictionary<string, string>();
 
@@ -201,6 +234,19 @@ namespace PepperX.Core.Models
                 MemberBytes = extent.MemberBytes,
                 EncodingHint = extent.EncodingHint
             };
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Apply <see cref="KeyBase64"/> in preference to <see cref="Key"/> once a record is read.
+        /// </summary>
+        void IJsonOnDeserialized.OnDeserialized()
+        {
+            _Key = RedisKeyJsonConverter.ResolveKey(_Key, _KeyBase64) ?? String.Empty;
+            _KeyBase64 = null;
         }
 
         #endregion

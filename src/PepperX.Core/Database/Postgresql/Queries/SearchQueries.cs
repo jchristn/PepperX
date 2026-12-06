@@ -114,14 +114,15 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// <summary>
         /// The live hash or JSON rows of a container whose key starts with a prefix, in last-change order (the order a
         /// node that saw every write would have indexed them). Parameters <c>@c</c>, <c>@t</c> value type,
-        /// <c>@p</c> LIKE pattern. Returns id, key.
+        /// <c>@lo</c> the prefix bytes and <c>@hi</c> their byte successor (bytea, null when the prefix is all 0xFF).
+        /// Returns id, key.
         /// </summary>
         internal const string ScanKeys =
-            "SELECT id, object_key FROM extents WHERE container_id = @c AND state = 'Active' AND value_type = @t AND object_key LIKE @p " +
+            "SELECT id, object_key FROM extents WHERE container_id = @c AND state = 'Active' AND value_type = @t AND object_key >= @lo AND (@hi IS NULL OR object_key < @hi) " +
             "AND (expires_utc IS NULL OR expires_utc > now()) ORDER BY last_update_utc, object_key;";
 
         /// <summary>
-        /// The live rows of keys. Parameters <c>@c</c>, <c>@keys</c> text[]. Returns id, key, value type, expiry in
+        /// The live rows of keys. Parameters <c>@c</c>, <c>@keys</c> bytea[]. Returns id, key, value type, expiry in
         /// Unix milliseconds (or null).
         /// </summary>
         internal const string RowsForKeys =

@@ -249,11 +249,11 @@ namespace PepperX.Core.DataTypes.TimeSeries
                 WriteString(w, l.Value ?? String.Empty);
             }
             w.Write(m.SourceKey != null);
-            if (m.SourceKey != null) WriteString(w, m.SourceKey);
+            if (m.SourceKey != null) WriteKeyBytes(w, m.SourceKey);
             w.Write7BitEncodedInt64(m.Rules.Count);
             foreach (CompactionRule r in m.Rules)
             {
-                WriteString(w, r.DestinationKey);
+                WriteKeyBytes(w, r.DestinationKey);
                 w.Write((byte)r.Aggregation);
                 w.Write(r.BucketDurationMs);
                 w.Write(r.AlignmentMs);
@@ -295,11 +295,11 @@ namespace PepperX.Core.DataTypes.TimeSeries
             m.IgnoreMaxValDiff = r.ReadDouble();
             long labels = r.Read7BitEncodedInt64();
             for (long i = 0; i < labels; i++) m.Labels.Add(new TimeSeriesLabel(ReadString(r), ReadString(r)));
-            if (r.ReadBoolean()) m.SourceKey = ReadString(r);
+            if (r.ReadBoolean()) m.SourceKey = ReadKeyBytes(r);
             long rules = r.Read7BitEncodedInt64();
             for (long i = 0; i < rules; i++)
             {
-                string dest = ReadString(r);
+                string dest = ReadKeyBytes(r);
                 byte agg = r.ReadByte();
                 if (!Enum.IsDefined(typeof(TimeSeriesAggregationEnum), (int)agg)) throw new ExtentCorruptException("Invalid aggregation in time series snapshot.");
                 CompactionRule rule = new CompactionRule(dest, (TimeSeriesAggregationEnum)agg, r.ReadInt64(), r.ReadInt64());
@@ -407,6 +407,25 @@ namespace PepperX.Core.DataTypes.TimeSeries
             byte[] b = r.ReadBytes((int)len);
             if (b.Length != len) throw new EndOfStreamException();
             return Encoding.UTF8.GetString(b);
+        }
+
+        // Keys in a snapshot (SourceKey and each rule's DestinationKey) are their codec bytes, length-prefixed as
+        // before: a text key writes the same UTF-8 bytes as WriteString, so the layout and the snapshot version are
+        // unchanged, and a binary key keeps its exact bytes (M24-06).
+        private static void WriteKeyBytes(BinaryWriter w, string key)
+        {
+            byte[] b = RedisKeyCodec.Encode(key);
+            w.Write7BitEncodedInt64(b.Length);
+            w.Write(b);
+        }
+
+        private static string ReadKeyBytes(BinaryReader r)
+        {
+            long len = r.Read7BitEncodedInt64();
+            if (len < 0 || len > Int32.MaxValue) throw new ExtentCorruptException("Invalid key length in time series snapshot.");
+            byte[] b = r.ReadBytes((int)len);
+            if (b.Length != len) throw new EndOfStreamException();
+            return RedisKeyCodec.Decode(b);
         }
 
         #endregion

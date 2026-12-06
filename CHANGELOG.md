@@ -23,6 +23,15 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
 - **There is no downgrade.** Copy the PostgreSQL and extent volumes before upgrading; once migration 7
   has run, the way back to 0.1.x is to restore that copy. See `docker/README.md`, "Upgrading a Durable
   stack to 0.2.0".
+- **Keys become bytes, and migration 7 rewrites `extents`.** `extents.object_key`,
+  `search_changes.object_key`, and `ts_rules.destination_key` change from `varchar(1024)` to `bytea`,
+  converted with each key's exact UTF-8 bytes, so every existing key keeps its name. The conversion
+  rewrites the `extents` table under an exclusive lock, so the first start on a large database takes
+  longer; plan the upgrade window for it. Durable listings ordered by key change from the database's
+  locale order to byte order (uppercase before lowercase). REST `?key=%XX` is now read as octets: valid
+  UTF-8 percent-encoding means what it did, but an invalid sequence such as `%FF` now addresses that
+  byte instead of U+FFFD. All nodes must run 0.2.0 together: an older node would misread the
+  `KeyBase64` fields in events and extent headers.
 - **Settings files need no changes.** Every new setting has a default. `Resp.CasRetryCount` is still
   accepted and ignored.
 - **.NET 10 is required** to build the server or use the C# SDK; .NET 8 is no longer targeted.
@@ -185,6 +194,13 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   `linux/amd64` so geospatial results match x86-64 Redis to the last digit.
 - Every protocol's write path, expiry, and eviction now bump a key's `Version`, which `WATCH` and the
   transaction endpoint's `Watch` compare.
+- **Listings ordered by key use unsigned byte order** in both modes (Durable used the database's
+  locale order, Memory UTF-16 order), so the two modes list in the same order for the first time.
+- **Durable key length.** `Storage.MaxKeyBytes` is clamped to 1..2048 (default 1024, unchanged),
+  counted in bytes, and enforced on every Durable path that creates or renames a key, with
+  `ERR key exceeds Storage.MaxKeyBytes (1024 bytes) in Durable mode`. A long key on the Durable string
+  path no longer reports `StringTooLong`, and structured values no longer fail inside PostgreSQL. Memory
+  mode has no key limit over RESP, as in Redis. `GET /v1.0/admin/settings` reports it as `MaxKeyBytes`.
 
 ### Fixed
 
@@ -231,9 +247,6 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   test send) are not supported; the node does not answer them.
 - With `OtlpProtocol` set to `http`, the OTLP exporter still posts to the endpoint URL without the
   `/v1/{signal}` path. Use `grpc`.
-- Keys are decoded as UTF-8, so a key with invalid UTF-8 bytes does not round-trip (invalid bytes become
-  U+FFFD, so two such keys can collide), a Durable key may not contain a NUL byte, and the empty key is
-  refused.
 - In Durable mode, `PUBSUB` counts and the reply of `PUBLISH` count only the receiving node's
   subscribers, though delivery reaches every node. Keyspace flags `o`, `c`, and `m` are accepted and
   produce no events. `INFO keyspace` reports `expires=0`.

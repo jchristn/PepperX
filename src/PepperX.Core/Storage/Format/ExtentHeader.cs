@@ -1,15 +1,17 @@
 namespace PepperX.Core.Storage.Format
 {
     using System;
-    using PepperX.Core.Enums;
     using System.Collections.Generic;
+    using System.Text.Json.Serialization;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Serialization;
 
     /// <summary>
     /// The self-describing header of an extent file. It carries everything needed to rebuild the extent's
     /// database row and its labels, tags, and freeform metadata object, so a database can be fully rehydrated
     /// from raw storage.
     /// </summary>
-    public class ExtentHeader
+    public class ExtentHeader : IJsonOnDeserialized
     {
         #region Public-Members
 
@@ -29,9 +31,39 @@ namespace PepperX.Core.Storage.Format
         public string ContainerName { get; set; } = String.Empty;
 
         /// <summary>
-        /// Object key.
+        /// Object key (the key string, <see cref="PepperX.Core.DataTypes.RedisKeyCodec"/>). Written as JSON null for
+        /// a key that is not valid UTF-8, whose bytes travel in <see cref="KeyBase64"/> (M24-06).
         /// </summary>
-        public string Key { get; set; } = String.Empty;
+        [JsonConverter(typeof(RedisKeyJsonConverter))]
+        public string Key
+        {
+            get
+            {
+                return _Key;
+            }
+            set
+            {
+                _Key = value ?? String.Empty;
+            }
+        }
+
+        /// <summary>
+        /// The key's bytes in standard base64 when the key is not valid UTF-8; absent (null) for a text key. A
+        /// reader prefers it to <see cref="Key"/>. Additive to the PXE1 header: files written before it carry only
+        /// <c>Key</c>.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? KeyBase64
+        {
+            get
+            {
+                return _KeyBase64 ?? RedisKeyJsonConverter.GetKeyBase64(_Key);
+            }
+            set
+            {
+                _KeyBase64 = value;
+            }
+        }
 
         /// <summary>
         /// Content type of the payload. May be null.
@@ -164,6 +196,8 @@ namespace PepperX.Core.Storage.Format
         #region Private-Members
 
         private DateTime? _ExpiresUtc = null;
+        private string _Key = String.Empty;
+        private string? _KeyBase64 = null;
 
         private List<string> _Labels = new List<string>();
         private Dictionary<string, string> _Tags = new Dictionary<string, string>();
@@ -177,6 +211,19 @@ namespace PepperX.Core.Storage.Format
         /// </summary>
         public ExtentHeader()
         {
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Apply <see cref="KeyBase64"/> in preference to <see cref="Key"/> once a header is read.
+        /// </summary>
+        void IJsonOnDeserialized.OnDeserialized()
+        {
+            _Key = RedisKeyJsonConverter.ResolveKey(_Key, _KeyBase64) ?? String.Empty;
+            _KeyBase64 = null;
         }
 
         #endregion
