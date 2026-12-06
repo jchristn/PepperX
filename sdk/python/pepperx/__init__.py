@@ -22,6 +22,15 @@ from .errors import (
     PepperXError,
     create_error,
 )
+from .keys import (
+    EMPTY_KEY_MESSAGE,
+    KeyLike,
+    format_key,
+    is_text_key,
+    key_from_base64,
+    key_to_base64,
+    key_to_bytes,
+)
 from .models import (
     ApiError,
     Backup,
@@ -104,6 +113,7 @@ from .websocket import AsyncPepperXWebsocketClient
 __version__ = "0.2.0"
 
 __all__ = [
+    "EMPTY_KEY_MESSAGE",
     "VALUE_CONTENT_TYPE",
     "ApiError",
     "AsyncPepperXClient",
@@ -134,6 +144,7 @@ __all__ = [
     "InsufficientStorageError",
     "InvalidValueEnvelopeError",
     "JsonValue",
+    "KeyLike",
     "ListValue",
     "MemoryContainerUsage",
     "MemorySettings",
@@ -188,5 +199,10 @@ __all__ = [
     "VectorMatch",
     "VectorSetValue",
     "create_error",
+    "format_key",
+    "is_text_key",
+    "key_from_base64",
+    "key_to_base64",
+    "key_to_bytes",
     "__version__",
 ]

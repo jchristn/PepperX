@@ -19,6 +19,7 @@ import websockets
 
 from .datatypes import DataTypeCommands
 from .errors import PepperXError, create_error
+from .keys import KeyLike, key_fields, key_text, key_to_bytes
 from .models import (
     ApiError,
     Backup,
@@ -184,7 +185,7 @@ class AsyncPepperXWebsocketClient(DataTypeCommands):
     async def write_object(
         self,
         container: str,
-        key: str,
+        key: KeyLike,
         data: bytes,
         content_type: Optional[str] = None,
         labels: Optional[List[str]] = None,
@@ -195,7 +196,8 @@ class AsyncPepperXWebsocketClient(DataTypeCommands):
         expires_utc: Optional[Union[datetime, str]] = None,
         no_expiry: bool = False,
     ) -> ObjectWriteResult:
-        """Write an object.
+        """Write an object. A key is ``str`` or ``bytes``; a key that is not valid UTF-8 travels as the
+        envelope's ``KeyBase64``. Object operations refuse the empty key (use :meth:`execute_command`).
 
         Pass at most one of ``ttl_seconds``, ``expires_utc``, and ``no_expiry``; with none, the
         container's default TTL applies, if it has one.
@@ -222,7 +224,7 @@ class AsyncPepperXWebsocketClient(DataTypeCommands):
         response = await self._send("ObjectWrite", container=container, key=key, body=body)
         return ObjectWriteResult.from_wire(self._require(response))
 
-    async def read_object(self, container: str, key: str) -> Optional[bytes]:
+    async def read_object(self, container: str, key: KeyLike) -> Optional[bytes]:
         """Read an object's payload, or return None when it does not exist."""
         response = await self._send("ObjectRead", container=container, key=key)
         if response.get("StatusCode") == 404:
@@ -231,7 +233,7 @@ class AsyncPepperXWebsocketClient(DataTypeCommands):
         payload = response.get("DataBase64")
         return base64.b64decode(payload) if payload else b""
 
-    async def read_object_result(self, container: str, key: str) -> Optional[ObjectReadResult]:
+    async def read_object_result(self, container: str, key: KeyLike) -> Optional[ObjectReadResult]:
         """Read an object's payload with its identifiers and expiry, or return None when it does not exist."""
         response = await self._send("ObjectRead", container=container, key=key)
         if response.get("StatusCode") == 404:
@@ -248,7 +250,7 @@ class AsyncPepperXWebsocketClient(DataTypeCommands):
             expires_utc=_parse_optional_datetime(result.get("ExpiresUtc")),
         )
 
-    async def read_object_metadata(self, container: str, key: str) -> Optional[ObjectMetadata]:
+    async def read_object_metadata(self, container: str, key: KeyLike) -> Optional[ObjectMetadata]:
         """Read an object's metadata, or return None when it does not exist."""
         response = await self._send("ObjectReadMetadata", container=container, key=key)
         if response.get("StatusCode") == 404:
@@ -258,7 +260,7 @@ class AsyncPepperXWebsocketClient(DataTypeCommands):
     async def update_expiry(
         self,
         container: str,
-        key: str,
+        key: KeyLike,
         ttl_seconds: Optional[int] = None,
         expires_utc: Optional[Union[datetime, str]] = None,
         condition: ExpiryCondition = ExpiryCondition.ALWAYS,
@@ -274,7 +276,7 @@ class AsyncPepperXWebsocketClient(DataTypeCommands):
             return None
         return ObjectExpiryResult.from_wire(self._require(response))
 
-    async def delete_object(self, container: str, key: str) -> bool:
+    async def delete_object(self, container: str, key: KeyLike) -> bool:
         """Delete an object. Returns False when it did not exist."""
         response = await self._send("ObjectDelete", container=container, key=key)
         if response.get("StatusCode") == 404:
@@ -352,7 +354,7 @@ class AsyncPepperXWebsocketClient(DataTypeCommands):
     # ------------------------------------------------------------- structured values
 
     async def read_value(
-        self, container: str, key: str, offset: Optional[int] = None, count: Optional[int] = None
+        self, container: str, key: KeyLike, offset: Optional[int] = None, count: Optional[int] = None
     ) -> Optional[ValueReadResult]:
         """Read a key as a value, or return None when it does not exist.
 
@@ -370,7 +372,8 @@ class AsyncPepperXWebsocketClient(DataTypeCommands):
         self._raise(response)
         result = response.get("Result") or {}
         read = ValueReadResult(
-            key=result.get("Key") or key,
+            key=key_text(key),
+            key_bytes=key_to_bytes(key),
             value_type=ValueType.parse(result.get("ValueType")),
             version=result.get("Version", 0),
             member_count=result.get("MemberCount", 0),
@@ -388,7 +391,7 @@ class AsyncPepperXWebsocketClient(DataTypeCommands):
         return read
 
     async def read_value_as(
-        self, container: str, key: str, cls: Type[E], offset: Optional[int] = None, count: Optional[int] = None
+        self, container: str, key: KeyLike, cls: Type[E], offset: Optional[int] = None, count: Optional[int] = None
     ) -> Optional[E]:
         """Read a key as a specific envelope class; None when missing, TypeError for another type."""
         result = await self.read_value(container, key, offset, count)
@@ -398,7 +401,9 @@ class AsyncPepperXWebsocketClient(DataTypeCommands):
             raise TypeError(f"The key holds a {result.value_type.value}, not a {cls.TYPE.value}.")
         return result.value
 
-    async def read_value_pages(self, container: str, key: str, page_size: int = 100) -> AsyncIterator[ValueReadResult]:
+    async def read_value_pages(
+        self, container: str, key: KeyLike, page_size: int = 100
+    ) -> AsyncIterator[ValueReadResult]:
         """Yield successive pages of a structured value's members until every member was read."""
         offset = 0
         while True:
@@ -413,7 +418,7 @@ class AsyncPepperXWebsocketClient(DataTypeCommands):
     async def write_value(
         self,
         container: str,
-        key: str,
+        key: KeyLike,
         value: ValueEnvelope,
         labels: Optional[List[str]] = None,
         tags: Optional[Dict[str, str]] = None,
@@ -445,12 +450,13 @@ class AsyncPepperXWebsocketClient(DataTypeCommands):
     async def execute_command(
         self,
         container: str,
-        key: Optional[str],
+        key: Optional[KeyLike],
         command: Union[str, CommandRequest],
         *arguments: Argument,
         argument_encoding: Optional[str] = None,
     ) -> CommandReply:
-        """Run one data-type command against one key (None for keyless commands)."""
+        """Run one data-type command against one key: ``str`` or ``bytes``, ``""`` for the empty key, and
+        None for keyless commands."""
         if isinstance(command, CommandRequest):
             request = command
             if key is not None:
@@ -607,7 +613,7 @@ class AsyncPepperXWebsocketClient(DataTypeCommands):
         self,
         operation: str,
         container: Optional[str] = None,
-        key: Optional[str] = None,
+        key: Optional[KeyLike] = None,
         body: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """Send one envelope and await its correlated response."""
@@ -618,8 +624,7 @@ class AsyncPepperXWebsocketClient(DataTypeCommands):
         envelope: Dict[str, Any] = {"RequestId": request_id, "Operation": operation}
         if container is not None:
             envelope["Container"] = container
-        if key is not None:
-            envelope["Key"] = key
+        envelope.update(key_fields(key))
         if body is not None:
             envelope["Body"] = body
 

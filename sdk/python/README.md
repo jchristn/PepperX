@@ -348,6 +348,50 @@ A command that fails at run time (for example `WRONGTYPE`) has an error reply in
 (`reply.is_error`, `reply.error_message`) and the later commands still run, as in Redis. A command
 that does not parse discards the whole transaction with a `CommandError` starting `EXECABORT`.
 
+### Binary keys and the empty key
+
+A key is a byte string, as in Redis. Every method that takes a key accepts `str` or `bytes`
+(`bytearray` and `memoryview` too), and `""` is a valid key:
+
+- A `str` is UTF-8 text. `bytes` that are valid UTF-8 are sent as that text.
+- `bytes` that are not valid UTF-8 are sent as base64: `?keyBase64=` on REST object routes and
+  `/command`, and `KeyBase64` in JSON bodies, WebSocket envelopes, and `TransactionWatch` entries.
+- `""` is the empty key on the command interface (REST `/command` and `/transaction`, WebSocket
+  `Command` and `Transaction`), sent as `"Key": ""`. `None` means a keyless command. The SDK never
+  turns one into the other.
+- The REST, S3, WebSocket, and MCP object operations cannot address the empty key. The server
+  refuses it with a 400 error whose message is `pepperx.EMPTY_KEY_MESSAGE` ("The empty key is
+  reachable only over RESP and the command interface."). Use `execute_command` for it.
+
+Models that carry a key (`ObjectMetadata`, `ObjectWriteResult`, `ObjectExpiryResult`, `ObjectEvent`,
+`TopKeyEntry`, `ValueReadResult`) have `key` and `key_bytes`. For a text key `key` is the text and
+`key_bytes` its UTF-8. For a key that is not valid UTF-8 the server sends `Key` null plus
+`KeyBase64`, so `key` is `None` and `key_bytes` holds the exact bytes. Pass `key_bytes` back to address
+the same object. Time series envelopes have `source_key_bytes` and, on each rule,
+`destination_key_bytes`; `SearchIndexInfo` has `prefixes_bytes` alongside `prefixes`.
+
+```python
+from pepperx import format_key
+
+key = b"\xff\x00session"
+client.write_object("app", key, b"payload")               # PUT ...?keyBase64=%2FwBzZXNzaW9u
+for meta in client.enumerate_objects("app").objects:
+    print(format_key(meta.key_bytes), meta.key is None)   # "\xff\x00session" True
+    client.delete_object("app", meta.key_bytes)
+
+client.execute_command("app", "", "SET", "value of the empty key")
+print(client.execute_command("app", "", "GET").as_string())
+client.execute_command("app", b"\x80h", "HSET", "f", "v")    # Key travels as KeyBase64
+```
+
+Bytes arguments that are not valid UTF-8 switch a command to `ArgumentEncoding: "Base64"` on their
+own (string arguments are then sent as base64 of their UTF-8, numbers stay numbers). Replies that
+hold binary strings, such as `KEYS` or `SCAN` over binary keys, arrive with `ReplyEncoding: "Base64"`;
+read them with `as_bytes`. A Python `str` holding lone surrogates U+DC80..U+DCFF (the
+`surrogateescape` form) stands for those bytes, which is also how the server represents such keys
+internally. Helpers: `key_to_bytes`, `key_to_base64`, `key_from_base64`, `is_text_key`, and
+`format_key` (redis-cli quoted form for display).
+
 ## Backups
 
 A backup references the extents of every object at one point in time, so taking one copies no
@@ -458,6 +502,7 @@ export PEPPERX_URL=http://localhost:8000
 export PEPPERX_WS_URL=ws://localhost:8002/
 
 pytest                        # unit tests always; live tests skip when no node is reachable
+PEPPERX_M24=1 pytest tests/test_keys_live.py   # binary and empty keys; needs a node with M24
 python examples/console.py    # narrated end-to-end walkthrough
 python examples/datatypes.py  # data types, commands, transactions, and backups (either mode)
 ruff check . && mypy pepperx

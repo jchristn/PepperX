@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, ClassVar, Dict, List, Optional, Sequence, Type, Union
 
+from .keys import KeyLike, key_fields, key_from_base64, key_from_wire, key_text, key_to_bytes
 from .models import ValueType, _parse_optional_datetime, format_expiry
 
 VALUE_CONTENT_TYPE = "application/vnd.pepperx.value+json"
@@ -25,8 +26,10 @@ VALUE_CONTENT_TYPE = "application/vnd.pepperx.value+json"
 BASE64 = "Base64"
 """Encoding name used when a value or reply carries binary (non-UTF-8) strings."""
 
-Argument = Union[str, int, float]
-"""A command argument: a string or a number."""
+Argument = Union[str, bytes, int, float]
+"""A command argument: a string, raw bytes, or a number.
+
+Bytes that are not valid UTF-8 switch the request to ``ArgumentEncoding: "Base64"`` automatically."""
 
 
 def _score_from_wire(value: Any) -> float:
@@ -291,11 +294,14 @@ class JsonValue(ValueEnvelope):
 class TimeSeriesRule:
     """A compaction rule from a time series into a destination series."""
 
-    destination_key: str = ""
+    destination_key: Optional[KeyLike] = ""
     aggregation: str = "avg"
     bucket_duration: int = 0
     align_timestamp: int = 0
     state: Optional[str] = None
+    destination_key_bytes: Optional[bytes] = None
+    """The destination key's exact bytes when read from the server (``DestinationKeyBase64`` for a
+    key that is not valid UTF-8, in which case ``destination_key`` is None)."""
 
 
 @dataclass
@@ -322,7 +328,8 @@ class TimeSeriesValue(ValueEnvelope):
     ignore_max_time_diff: Optional[int] = None
     ignore_max_val_diff: Optional[float] = None
     labels: Dict[str, str] = field(default_factory=dict)
-    source_key: Optional[str] = None
+    source_key: Optional[KeyLike] = None
+    source_key_bytes: Optional[bytes] = None
     rules: List[TimeSeriesRule] = field(default_factory=list)
     samples: List[TimeSeriesSample] = field(default_factory=list)
 
@@ -334,20 +341,22 @@ class TimeSeriesValue(ValueEnvelope):
             "DuplicatePolicy": self.duplicate_policy,
             "IgnoreMaxTimeDiff": self.ignore_max_time_diff,
             "IgnoreMaxValDiff": self.ignore_max_val_diff,
-            "SourceKey": self.source_key,
         }
         for name, value in optional.items():
             if value is not None:
                 body[name] = value
+        source = self.source_key if self.source_key is not None else self.source_key_bytes
+        body.update(key_fields(source, "SourceKey"))
         body["Labels"] = dict(self.labels)
         rules: List[Dict[str, Any]] = []
         for rule in self.rules:
-            item: Dict[str, Any] = {
-                "DestinationKey": rule.destination_key,
+            destination = rule.destination_key if rule.destination_key is not None else rule.destination_key_bytes
+            item: Dict[str, Any] = key_fields(destination if destination is not None else "", "DestinationKey")
+            item.update({
                 "Aggregation": rule.aggregation,
                 "BucketDuration": rule.bucket_duration,
                 "AlignTimestamp": rule.align_timestamp,
-            }
+            })
             if rule.state is not None:
                 item["State"] = rule.state
             rules.append(item)
@@ -362,17 +371,20 @@ class TimeSeriesValue(ValueEnvelope):
         self.ignore_max_time_diff = data.get("IgnoreMaxTimeDiff")
         self.ignore_max_val_diff = data.get("IgnoreMaxValDiff")
         self.labels = dict(data.get("Labels") or {})
-        self.source_key = data.get("SourceKey")
-        self.rules = [
-            TimeSeriesRule(
-                destination_key=r.get("DestinationKey", ""),
-                aggregation=r.get("Aggregation", ""),
-                bucket_duration=int(r.get("BucketDuration") or 0),
-                align_timestamp=int(r.get("AlignTimestamp") or 0),
-                state=r.get("State"),
+        self.source_key, self.source_key_bytes = key_from_wire(data, "SourceKey", None)
+        self.rules = []
+        for r in data.get("Rules") or []:
+            destination, destination_bytes = key_from_wire(r, "DestinationKey")
+            self.rules.append(
+                TimeSeriesRule(
+                    destination_key=destination,
+                    aggregation=r.get("Aggregation", ""),
+                    bucket_duration=int(r.get("BucketDuration") or 0),
+                    align_timestamp=int(r.get("AlignTimestamp") or 0),
+                    state=r.get("State"),
+                    destination_key_bytes=destination_bytes,
+                )
             )
-            for r in (data.get("Rules") or [])
-        ]
         self.samples = [
             TimeSeriesSample(timestamp=int(s[0]), value=_score_from_wire(s[1])) for s in (data.get("Value") or [])
         ]
@@ -579,7 +591,7 @@ class ValueReadResult:
     ``data``. ``version`` changes on every write and is the version a transaction can watch.
     """
 
-    key: str = ""
+    key: Optional[str] = ""
     value_type: ValueType = ValueType.STRING
     version: int = 0
     member_count: int = 0
@@ -588,6 +600,8 @@ class ValueReadResult:
     extent_id: Optional[str] = None
     value: Optional[ValueEnvelope] = None
     data: Optional[bytes] = None
+    key_bytes: Optional[bytes] = None
+    """The key's exact bytes; ``key`` is None when they are not valid UTF-8."""
 
 
 # ----------------------------------------------------------------------------------- command interface
@@ -597,24 +611,49 @@ class ValueReadResult:
 class CommandRequest:
     """One data-type command against one key.
 
-    ``key`` is the key the command addresses (None for keyless commands such as ``FT.SEARCH``);
-    ``arguments`` are the remaining arguments, strings or numbers. Set ``argument_encoding`` to
-    ``"Base64"`` to send binary string arguments as base64.
+    ``key`` is the key the command addresses: ``str`` or ``bytes``, ``""`` for the empty key, and None
+    for keyless commands such as ``FT.SEARCH``. A key that is not valid UTF-8 travels as
+    ``KeyBase64``. ``arguments`` are the remaining arguments: strings, bytes, or numbers. Set
+    ``argument_encoding`` to ``"Base64"`` to send string arguments that are already base64 text; bytes
+    that are not valid UTF-8 switch the request to base64 on their own.
     """
 
     command: str = ""
     arguments: List[Argument] = field(default_factory=list)
-    key: Optional[str] = None
+    key: Optional[KeyLike] = None
     argument_encoding: Optional[str] = None
 
     def to_wire(self) -> Dict[str, Any]:
         """Serialize to the JSON shape the server expects."""
-        body: Dict[str, Any] = {"Command": self.command, "Arguments": list(self.arguments)}
-        if self.key is not None:
-            body["Key"] = self.key
-        if self.argument_encoding:
-            body["ArgumentEncoding"] = self.argument_encoding
+        encoding, arguments = _wire_arguments(self.arguments, self.argument_encoding)
+        body: Dict[str, Any] = {"Command": self.command, "Arguments": arguments}
+        body.update(key_fields(self.key))
+        if encoding:
+            body["ArgumentEncoding"] = encoding
         return body
+
+
+def _wire_arguments(arguments: Sequence[Argument], encoding: Optional[str]) -> "tuple[Optional[str], List[Any]]":
+    """Render arguments for the wire, switching to base64 when a bytes argument is not valid UTF-8.
+
+    With ``Base64`` (set by the caller or chosen here) strings are base64 text: the caller's strings
+    are passed through when the caller chose it, and converted from UTF-8 when this function did.
+    Numbers always travel as JSON numbers.
+    """
+    base64_requested = (encoding or "").lower() == BASE64.lower()
+    needs_base64 = any(isinstance(a, (str, bytes, bytearray, memoryview)) and key_text(a) is None for a in arguments)
+    if base64_requested or needs_base64:
+        rendered: List[Any] = []
+        for a in arguments:
+            if isinstance(a, (bytes, bytearray, memoryview)):
+                rendered.append(base64.b64encode(bytes(a)).decode("ascii"))
+            elif isinstance(a, str) and not base64_requested:
+                rendered.append(base64.b64encode(key_to_bytes(a)).decode("ascii"))
+            else:
+                rendered.append(a)
+        return encoding if base64_requested else BASE64, rendered
+    rendered = [bytes(a).decode("utf-8") if isinstance(a, (bytes, bytearray, memoryview)) else a for a in arguments]
+    return encoding, rendered
 
 
 class CommandReply:
@@ -810,6 +849,14 @@ def _reply_strings(reply: Optional[CommandReply]) -> List[str]:
     return [_reply_text(reply)]
 
 
+def _prefix_bytes(reply: Optional[CommandReply]) -> List[bytes]:
+    """The exact bytes of each index prefix (base64-decoded when the reply is base64)."""
+    if reply is None or reply.is_null:
+        return []
+    items = reply.as_array() if isinstance(reply.raw, list) else [reply]
+    return [item.as_bytes() or b"" for item in items]
+
+
 @dataclass
 class SearchIndexAttribute:
     """One schema attribute of a search index, as ``FT.INFO`` reports it.
@@ -895,7 +942,8 @@ class SearchIndexInfo:
     index_name: str = ""
     index_options: List[str] = field(default_factory=list)
     key_type: str = ""
-    prefixes: List[str] = field(default_factory=list)
+    prefixes: List[Optional[str]] = field(default_factory=list)
+    prefixes_bytes: List[bytes] = field(default_factory=list)
     filter: Optional[str] = None
     default_language: Optional[str] = None
     default_score: float = 1.0
@@ -938,7 +986,11 @@ class SearchIndexInfo:
             d = definition.as_map()
             key_type = d.get("key_type")
             info.key_type = _reply_text(key_type) if key_type is not None and not key_type.is_null else ""
-            info.prefixes = _reply_strings(d.get("prefixes"))
+            info.prefixes_bytes = _prefix_bytes(d.get("prefixes"))
+            info.prefixes = [
+                text if key_text(raw) is not None else None
+                for text, raw in zip(_reply_strings(d.get("prefixes")), info.prefixes_bytes)
+            ]
             filt = d.get("filter")
             info.filter = _reply_text(filt) if filt is not None and not filt.is_null else None
             language = d.get("default_language")
@@ -961,15 +1013,46 @@ class SearchIndexInfo:
         info.total_indexing_time_ms = _reply_float(fields.get("total_indexing_time")) or 0.0
         info.total_index_memory_mb = _reply_float(fields.get("total_index_memory_sz_mb")) or 0.0
         info.number_of_uses = _reply_int(fields.get("number_of_uses")) or 0
+        info._apply_prefixes_base64(reply.raw)
         return info
+
+    def _apply_prefixes_base64(self, raw: Any) -> None:
+        """Apply ``PrefixesBase64`` from the REST body: a list parallel to ``prefixes`` whose non-null
+        entries are the base64 bytes of a prefix that is not valid UTF-8 (``prefixes`` holds null there).
+        Accepted at the top level or inside ``index_definition``."""
+        if not isinstance(raw, dict):
+            return
+        encoded = raw.get("PrefixesBase64")
+        if encoded is None and isinstance(raw.get("index_definition"), dict):
+            encoded = raw["index_definition"].get("PrefixesBase64")
+        if not isinstance(encoded, list):
+            return
+        text = list(self.prefixes) + [None] * max(0, len(encoded) - len(self.prefixes))
+        prefixes: List[Optional[str]] = []
+        prefixes_bytes: List[bytes] = []
+        for i, item in enumerate(encoded):
+            if isinstance(item, str):
+                prefixes.append(None)
+                prefixes_bytes.append(key_from_base64(item))
+            else:
+                prefixes.append(text[i])
+                prefixes_bytes.append((text[i] or "").encode("utf-8"))
+        self.prefixes = prefixes
+        self.prefixes_bytes = prefixes_bytes
 
 
 @dataclass
 class TransactionWatch:
     """A key a transaction watches, with the version it must still have (0: the key did not exist)."""
 
-    key: str = ""
+    key: KeyLike = ""
     version: int = 0
+
+    def to_wire(self) -> Dict[str, Any]:
+        """Serialize to ``{"Key": ..., "Version": ...}``, or ``KeyBase64`` for a key that is not text."""
+        body: Dict[str, Any] = key_fields(self.key)
+        body["Version"] = self.version
+        return body
 
 
 @dataclass
@@ -983,7 +1066,7 @@ class TransactionRequest:
         """Serialize to the JSON shape the server expects."""
         body: Dict[str, Any] = {"Commands": [c.to_wire() for c in self.commands]}
         if self.watch:
-            body["Watch"] = [{"Key": w.key, "Version": w.version} for w in self.watch]
+            body["Watch"] = [w.to_wire() for w in self.watch]
         return body
 
 
