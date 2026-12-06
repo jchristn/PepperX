@@ -1194,14 +1194,14 @@ encoding is deterministic, and successful cross-restores for every type.
 
 ## Phase M12: Transactions, pub/sub, notifications, blocking
 
-- [ ] **M12-01** `TransactionCoordinator` and the RESP transaction commands, both modes (D10);
+- [x] **M12-01** `TransactionCoordinator` and the RESP transaction commands, both modes (D10);
   `MaxTransactionCommands`; `WATCH` against `version`.
-- [ ] **M12-02** `IPubSubBroker`: `LocalPubSubBroker` (Memory) and `PostgresqlPubSubBroker` (Durable,
+- [x] **M12-02** `IPubSubBroker`: `LocalPubSubBroker` (Memory) and `PostgresqlPubSubBroker` (Durable,
   D18) with a per-node echo filter; RESP2 subscribe-mode restrictions and RESP3 push frames;
   bounded per-subscriber output; `PUBSUB` introspection (counts are node-local in Durable mode,
   matching Redis Cluster's per-node behavior, and documented as such).
-- [ ] **M12-03** `RespKeyspaceNotifier` (D19) over `ObjectEventBus`.
-- [ ] **M12-04** `BlockingRegistry` (D20) for every blocking command including `XREAD BLOCK` and
+- [x] **M12-03** `RespKeyspaceNotifier` (D19) over `ObjectEventBus`.
+- [x] **M12-04** `BlockingRegistry` (D20) for every blocking command including `XREAD BLOCK` and
   `XREADGROUP BLOCK`; cross-node wake-ups in Durable mode; blocking commands inside `MULTI` behave
   as non-blocking.
 
