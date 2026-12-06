@@ -2306,3 +2306,17 @@ deviation from this plan (new decisions go into §2 as well).
   (7) envelope replace ignores `MetadataObject`. Merged regression on net10.0 with the reference Redis up: 1132 cases, 1098 passed, 0 failed, 34 skipped. Incident: the reference Redis hung after a RediSearch
   assertion (`object.c:1168 'o->type == OBJ_STRING'`) triggered by the M11E agent; restarted by the
   coordinator, and the trigger is being isolated.
+- **2026-12-06: M11F-01 core types (agent track, merged; checkbox stays open for the module types).**
+  `src/PepperX.Core/DataTypes/Rdb/`: `Crc64`, `LzfCodec`, `ListpackCodec`, `IntsetCodec`, decode-only
+  `ZiplistCodec` and `RoaringBitmapCodec`, and `RdbValueCodec`, which decodes every core-type encoding
+  Redis 8.12.1's `RESTORE` accepts (streams v1 to v5 included) and encodes as Redis does at default
+  thresholds. Contract: `IDumpEngine` (not yet composed), `RestoreRequest.Prepare` with Redis's error
+  order, `DumpCommandParser`. `RdbValue` carries the envelope plus what it cannot hold (set-member
+  expiries, consumer times, `XNACK` state, idempotent-producer state). Tests: 82 vectors captured from
+  Redis 8.12.1 (`tests/rdb/capture_rdb_vectors.py`); T-RDB 279 passed, 13 skipped (module types and
+  engine integration). Deviations: large sets and hashes, and layouts that depend on a value's history,
+  are checked by value rather than bytes (Redis orders them by a per-process seed or by history);
+  key metadata, ARRAY, GCRA, and template REF types are refused as "Bad data format". Findings:
+  `RESTORE` ignores trailing bytes; a zero CRC skips the check; Redis drops idempotent-producer records
+  older than `stream-idmp-duration` when loading a stream, so the IDMP vector is excluded from the live
+  round trip (the merge regression's one failure, fixed by that exclusion).
