@@ -7,6 +7,7 @@ namespace PepperX.Core.DataTypes.Envelopes
     using System.Text.Encodings.Web;
     using System.Text.Json;
     using System.Text.Unicode;
+    using PepperX.Core.DataTypes.TimeSeries;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -56,6 +57,14 @@ namespace PepperX.Core.DataTypes.Envelopes
                     if (envelope is PepperX.Core.DataTypes.Probabilistic.SketchEnvelope sketch)
                     {
                         PepperX.Core.DataTypes.Probabilistic.SketchEnvelopeCodec.Write(w, sketch);
+                        w.WriteEndObject();
+                        w.Flush();
+                        return ms.ToArray();
+                    }
+
+                    if (envelope is TimeSeriesEnvelope series)
+                    {
+                        TimeSeriesEnvelopeCodec.WriteJson(w, series);
                         w.WriteEndObject();
                         w.Flush();
                         return ms.ToArray();

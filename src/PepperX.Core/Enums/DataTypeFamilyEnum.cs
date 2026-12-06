@@ -83,6 +83,11 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// Vector sets (the <c>V*</c> commands).
         /// </summary>
-        VectorSet
+        VectorSet,
+
+        /// <summary>
+        /// Time series (RedisTimeSeries <c>TS.*</c> commands).
+        /// </summary>
+        TimeSeries
     }
 }

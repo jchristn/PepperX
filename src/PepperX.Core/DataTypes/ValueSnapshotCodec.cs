@@ -5,6 +5,7 @@ namespace PepperX.Core.DataTypes
     using System.IO;
     using System.Text;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.DataTypes.TimeSeries;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
 
@@ -91,6 +92,9 @@ namespace PepperX.Core.DataTypes
                     case PepperX.Core.DataTypes.Probabilistic.SketchEnvelope k:
                         w.Write7BitEncodedInt64(1);
                         WriteBytes(w, PepperX.Core.DataTypes.Probabilistic.SketchEnvelopeCodec.EncodeSnapshot(k));
+                        break;
+                    case TimeSeriesEnvelope ts:
+                        TimeSeriesEnvelopeCodec.EncodeSnapshot(w, ts);
                         break;
                     default:
                         throw new NotSupportedException("No snapshot encoding for " + envelope.ValueType + ".");
@@ -190,6 +194,9 @@ namespace PepperX.Core.DataTypes
                         case ValueTypeEnum.TDigest:
                             if (count != 1) throw new ExtentCorruptException("A sketch snapshot holds one sketch.");
                             return PepperX.Core.DataTypes.Probabilistic.SketchEnvelopeCodec.DecodeSnapshot(type, ReadBytes(r));
+                        case ValueTypeEnum.TimeSeries:
+                            result = TimeSeriesEnvelopeCodec.DecodeSnapshot(r, count);
+                            break;
                         default:
                             throw new ExtentCorruptException("Unsupported value type " + (int)type + " in value snapshot.");
                     }

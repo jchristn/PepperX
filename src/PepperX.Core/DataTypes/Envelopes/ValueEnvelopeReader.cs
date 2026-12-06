@@ -5,6 +5,7 @@ namespace PepperX.Core.DataTypes.Envelopes
     using System.Globalization;
     using System.Text;
     using System.Text.Json;
+    using PepperX.Core.DataTypes.TimeSeries;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
 
@@ -57,6 +58,7 @@ namespace PepperX.Core.DataTypes.Envelopes
                 {
                     return PepperX.Core.DataTypes.Probabilistic.SketchEnvelopeCodec.Read(json.Span, type, null);
                 }
+                if (type == ValueTypeEnum.TimeSeries) return TimeSeriesEnvelopeCodec.ReadJson(json.Span);
                 return ReadBody(json.Span, type, base64);
             }
             catch (JsonException e)
@@ -116,7 +118,7 @@ namespace PepperX.Core.DataTypes.Envelopes
             }
             if (type != ValueTypeEnum.Hash && type != ValueTypeEnum.List && type != ValueTypeEnum.Set && type != ValueTypeEnum.SortedSet
                 && type != ValueTypeEnum.Stream && type != ValueTypeEnum.Json && !PepperX.Core.DataTypes.Probabilistic.SketchStorage.IsSketchType(type)
-                && type != ValueTypeEnum.VectorSet)
+                && type != ValueTypeEnum.VectorSet && type != ValueTypeEnum.TimeSeries)
             {
                 throw Bad("$.Type", "Envelopes of type " + type + " are not supported yet.");
             }

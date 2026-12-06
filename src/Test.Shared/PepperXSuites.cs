@@ -48,6 +48,7 @@ namespace Test.Shared
                     MemoryAccountingSuite.Build(),
                     MemoryEvictionSuite.Build(),
                     MemoryExpirySuite.Build(),
+                    TimeSeriesReferenceSuite.Build(),
                     ContainerCacheSettingsValidationSuite.Build(),
                     DatabaseMigrationSuite.Build(),
                     DurableSchemaSuite.Build(),
