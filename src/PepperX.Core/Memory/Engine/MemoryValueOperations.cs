@@ -208,6 +208,9 @@ namespace PepperX.Core.Memory.Engine
                 case MemoryStreamValue stream:
                     return StreamToEnvelope(stream);
 
+                case MemorySketchValue sketch when sketch.Sketch is PepperX.Core.DataTypes.Probabilistic.ProbabilisticSketch live:
+                    return new PepperX.Core.DataTypes.Probabilistic.SketchEnvelope(MemorySketchOperations.CopySketch(live));
+
                 default:
                     return null;
             }
@@ -292,6 +295,9 @@ namespace PepperX.Core.Memory.Engine
                 case StreamEnvelope x:
                     if (x.Entries.Count == 0 && x.Groups.Count == 0) return null;
                     return StreamFromEnvelope(x, nowMs);
+
+                case PepperX.Core.DataTypes.Probabilistic.SketchEnvelope k:
+                    return MemorySketchOperations.NewValue(k.Sketch);
 
                 default:
                     throw new InvalidValueEnvelopeException("$.Type", "values of type " + envelope.ValueType + " are not supported yet");

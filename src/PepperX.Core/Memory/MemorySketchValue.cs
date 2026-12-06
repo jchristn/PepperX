@@ -35,9 +35,10 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// Always zero.
+        /// Always one: a sketch is one opaque member, never empty (as <c>sketch_meta</c> counts it in Durable mode), so
+        /// an in-place change never deletes the key.
         /// </summary>
-        public override long MemberCount => 0;
+        public override long MemberCount => 1;
 
         /// <summary>
         /// The engine's sketch object.

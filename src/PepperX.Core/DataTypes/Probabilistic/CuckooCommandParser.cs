@@ -14,8 +14,9 @@ namespace PepperX.Core.DataTypes.Probabilistic
         #region Public-Members
 
         /// <summary>
-        /// The family's command table entries. <c>CF.COMPACT</c> is flagged as a write here (Redis flags it
-        /// <c>readonly</c> although it changes the filter).
+        /// The family's command table entries. <c>CF.COMPACT</c> carries Redis's flags (<c>readonly</c> and
+        /// <c>fast</c>, as <c>COMMAND INFO</c> reports them) although it changes the filter; the engines still
+        /// persist and version the change.
         /// </summary>
         public static IReadOnlyList<DataTypeCommandSpec> Specs { get; } = new List<DataTypeCommandSpec>
         {
@@ -28,7 +29,7 @@ namespace PepperX.Core.DataTypes.Probabilistic
             new DataTypeCommandSpec("CF.MEXISTS", -3, DataTypeFamilyEnum.Cuckoo, R, ParseCheck),
             new DataTypeCommandSpec("CF.COUNT", 3, DataTypeFamilyEnum.Cuckoo, R, ParseCheck),
             new DataTypeCommandSpec("CF.DEL", 3, DataTypeFamilyEnum.Cuckoo, DataTypeCommandFlagsEnum.Write | DataTypeCommandFlagsEnum.Fast, ParseDelete),
-            new DataTypeCommandSpec("CF.COMPACT", 2, DataTypeFamilyEnum.Cuckoo, DataTypeCommandFlagsEnum.Write | DataTypeCommandFlagsEnum.Fast, ParseCompact),
+            new DataTypeCommandSpec("CF.COMPACT", 2, DataTypeFamilyEnum.Cuckoo, R, ParseCompact),
             new DataTypeCommandSpec("CF.INFO", 2, DataTypeFamilyEnum.Cuckoo, R, ParseInfo),
             new DataTypeCommandSpec("CF.DEBUG", 2, DataTypeFamilyEnum.Cuckoo, R, ParseDebug),
             new DataTypeCommandSpec("CF.SCANDUMP", 3, DataTypeFamilyEnum.Cuckoo, R, ParseScanDump),

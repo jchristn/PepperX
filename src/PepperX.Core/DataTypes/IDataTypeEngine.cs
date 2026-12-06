@@ -8,6 +8,7 @@ namespace PepperX.Core.DataTypes
     using PepperX.Core.DataTypes.HyperLogLogs;
     using PepperX.Core.DataTypes.KeySpace;
     using PepperX.Core.DataTypes.Lists;
+    using PepperX.Core.DataTypes.Probabilistic;
     using PepperX.Core.DataTypes.Sets;
     using PepperX.Core.DataTypes.SortedSets;
     using PepperX.Core.DataTypes.Streams;
@@ -23,7 +24,9 @@ namespace PepperX.Core.DataTypes
     /// The engine is the composition of one interface per family: <see cref="IStringEngine"/>,
     /// <see cref="IBitEngine"/>, <see cref="IHyperLogLogEngine"/>, <see cref="IKeyEngine"/>,
     /// <see cref="IHashEngine"/>, <see cref="IListEngine"/>, <see cref="ISetEngine"/>,
-    /// <see cref="ISortedSetEngine"/>, <see cref="IGeoEngine"/>, <see cref="IStreamEngine"/>, whole-value
+    /// <see cref="ISortedSetEngine"/>, <see cref="IGeoEngine"/>, <see cref="IStreamEngine"/>, the probabilistic
+    /// families (<see cref="IBloomEngine"/>, <see cref="ICuckooEngine"/>, <see cref="ICountMinEngine"/>,
+    /// <see cref="ITopKEngine"/>, <see cref="ITDigestEngine"/>, M11B), whole-value
     /// operations in <see cref="IValueEngine"/>, and the transaction hook in
     /// <see cref="IDataTypeTransactionEngine"/>. The Redis 8 module types (M11A to M11E) add their families here in
     /// their phases.
@@ -63,6 +66,11 @@ namespace PepperX.Core.DataTypes
         ISortedSetEngine,
         IGeoEngine,
         IStreamEngine,
+        IBloomEngine,
+        ICuckooEngine,
+        ICountMinEngine,
+        ITopKEngine,
+        ITDigestEngine,
         IValueEngine,
         IDataTypeTransactionEngine,
         IDisposable

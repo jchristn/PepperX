@@ -52,7 +52,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (existing != null && request.NoOverwrite) throw new ObjectAlreadyExistsException(context.Container.Name, request.Key);
 
                 ValueReplaceResult result = new ValueReplaceResult();
-                if (envelope.PresentCount() == 0 && envelope.ValueType != ValueTypeEnum.Stream)
+                if (envelope.PresentCount() == 0 && envelope.ValueType != ValueTypeEnum.Stream && !PepperX.Core.DataTypes.Probabilistic.SketchStorage.IsSketchType(envelope.ValueType))
                 {
                     if (existing != null) await s.DeleteAsync(context.Container, existing, true, token).ConfigureAwait(false);
                     result.Deleted = true;
@@ -127,6 +127,12 @@ namespace PepperX.Core.Database.Postgresql
                     return new SortedSetEnvelope { Entries = await Pg.SortedSets.ReadAllAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false) };
                 case ValueTypeEnum.Stream:
                     return await Pg.Streams.ReadAllAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false);
+                case ValueTypeEnum.BloomFilter:
+                case ValueTypeEnum.CuckooFilter:
+                case ValueTypeEnum.CountMinSketch:
+                case ValueTypeEnum.TopK:
+                case ValueTypeEnum.TDigest:
+                    return new PepperX.Core.DataTypes.Probabilistic.SketchEnvelope(await LoadSketchAsync(s, e, token).ConfigureAwait(false));
                 default:
                     return null;
             }
@@ -157,6 +163,8 @@ namespace PepperX.Core.Database.Postgresql
                     return await Pg.SortedSets.InsertManyAsync(s.Connection, e.Id, z.Entries, token).ConfigureAwait(false);
                 case StreamEnvelope x:
                     return await Pg.Streams.InsertAllAsync(s.Connection, s.Transaction, e.Id, x, token).ConfigureAwait(false);
+                case PepperX.Core.DataTypes.Probabilistic.SketchEnvelope k:
+                    return await InsertSketchAsync(s, e, k.Sketch, token).ConfigureAwait(false);
                 default:
                     throw new CommandException("ERR a " + envelope.ValueType + " envelope is not supported in Durable mode yet");
             }

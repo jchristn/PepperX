@@ -524,6 +524,11 @@ namespace PepperX.Core.Database.Postgresql
                 case ValueTypeEnum.Set: sql = EngineQueries.CopySet; break;
                 case ValueTypeEnum.SortedSet: sql = EngineQueries.CopySortedSet; break;
                 case ValueTypeEnum.Stream: sql = EngineQueries.CopyStream; break;
+                case ValueTypeEnum.BloomFilter:
+                case ValueTypeEnum.CuckooFilter:
+                case ValueTypeEnum.CountMinSketch:
+                case ValueTypeEnum.TopK:
+                case ValueTypeEnum.TDigest: sql = SketchQueries.Copy; break;
                 default: throw new CommandException("ERR COPY of a " + source.ValueType + " is not supported yet");
             }
             await using (NpgsqlCommand cmd = s.Command(sql))

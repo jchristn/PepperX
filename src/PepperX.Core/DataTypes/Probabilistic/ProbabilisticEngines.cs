@@ -4,9 +4,8 @@ namespace PepperX.Core.DataTypes.Probabilistic
     using PepperX.Core.DataTypes;
 
     /// <summary>
-    /// Reaches the probabilistic family interfaces from an <see cref="IDataTypeEngine"/>. Until the engines are
-    /// integrated (M11B-03) the families are not part of <see cref="IDataTypeEngine"/>; an engine that implements
-    /// them is found by a type test, and one that does not raises <see cref="NotSupportedException"/>.
+    /// Reaches the probabilistic family interfaces from an <see cref="IDataTypeEngine"/>, which composes them since
+    /// M11B-03. Kept so the family parsers name the family they call.
     /// </summary>
     public static class ProbabilisticEngines
     {
@@ -70,7 +69,7 @@ namespace PepperX.Core.DataTypes.Probabilistic
         {
             if (engine == null) throw new ArgumentNullException(nameof(engine));
             T? typed = engine as T;
-            if (typed == null) throw new NotSupportedException("This engine does not implement the " + family + " commands yet.");
+            if (typed == null) throw new NotSupportedException("This engine does not implement the " + family + " commands.");
             return typed;
         }
 

@@ -106,6 +106,7 @@ namespace PepperX.Core.DataTypes.Probabilistic
         {
             BloomInsertRequest request = Defaults(args);
             request.Multi = spec.Name == "BF.MADD";
+            request.Command = spec.Name.ToLowerInvariant();
             request.Items = args.BytesList(2, args.Count - 2);
             return Insert(spec, request);
         }
@@ -114,6 +115,7 @@ namespace PepperX.Core.DataTypes.Probabilistic
         {
             BloomInsertRequest request = Defaults(args);
             request.Multi = true;
+            request.Command = "bf.insert";
             int itemsIndex = -1;
             int pos = 2;
             while (pos < args.Count && itemsIndex < 0)

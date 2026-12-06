@@ -31,7 +31,7 @@ namespace PepperX.Core.Memory
     /// takes ownership of the byte arrays in a request (they become the stored value without a copy), and the byte
     /// arrays in a result may be the stored value itself: callers must not change either.
     /// </summary>
-    public sealed class MemoryDataTypeEngine : IDataTypeEngine
+    public sealed partial class MemoryDataTypeEngine : IDataTypeEngine
     {
         #region Public-Members
 

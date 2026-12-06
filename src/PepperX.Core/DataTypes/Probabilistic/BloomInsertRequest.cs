@@ -18,6 +18,12 @@ namespace PepperX.Core.DataTypes.Probabilistic
         public string Key { get; set; } = String.Empty;
 
         /// <summary>
+        /// The command's lowercase Redis name (<c>bf.add</c>, <c>bf.madd</c>, or <c>bf.insert</c>), carried on the
+        /// engine's <c>Modified</c> event.
+        /// </summary>
+        public string Command { get; set; } = "bf.add";
+
+        /// <summary>
         /// Items, in argument order.
         /// </summary>
         public List<byte[]> Items { get; set; } = new List<byte[]>();
