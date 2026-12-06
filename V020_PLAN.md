@@ -1393,7 +1393,7 @@ Runs alongside M2 onward; each piece lands before the first phase that needs it.
   per-step tolerances only for wall-clock values and stream ids generated from time).
 - [ ] **M20-04** Engine contract suite (T-ENG): every `IDataTypeEngine` operation tested directly
   against both engines with identical expectations.
-- [ ] **M20-05** `RespDifferentialFuzzSuite`: seeded random commands over the whole command table,
+- [x] **M20-05** `RespDifferentialFuzzSuite`: seeded random commands over the whole command table,
   compared with Redis, printing the seed and the first divergent command.
 - [ ] **M20-06** Register every suite in `PepperXSuites.All`; xUnit and NUnit pick them up through
   `PepperXSuiteProvider`.
