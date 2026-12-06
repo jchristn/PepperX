@@ -4,13 +4,14 @@ namespace PepperX.Core.Memory
     using System.Collections;
     using System.Collections.Generic;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.DataTypes.Geo;
 
     /// <summary>
     /// A read-only list over a <see cref="SkipList"/> in rank order that materializes only the entries it is asked
     /// for. A geo search binary-searches its boxes over this view instead of copying the whole sorted set (M21: a
     /// GEOSEARCH on a 100k-member set copied every member per call).
     /// </summary>
-    internal sealed class SkipListEntryView : IReadOnlyList<SortedSetEntry>
+    internal sealed class SkipListEntryView : IReadOnlyList<SortedSetEntry>, IScoreRangeSource
     {
         #region Public-Members
 
@@ -34,17 +35,7 @@ namespace PepperX.Core.Memory
         {
             get
             {
-                if (index < 0 || index >= Count) throw new ArgumentOutOfRangeException(nameof(index));
-                int offset = index - _ChunkStart;
-                if (offset >= 0 && offset < _Chunk.Count) return Entry(offset);
-                // A read just past the cached run (a range walk) copies the next run in one skip-list walk; any
-                // other read (a binary-search probe) copies one entry.
-                bool sequential = offset == _Chunk.Count && _Chunk.Count > 0;
-                _Chunk.Clear();
-                _Converted.Clear();
-                _ChunkStart = index;
-                _List.CopyRange(index + 1L, sequential ? _SequentialRun : 1, false, _Chunk);
-                return Entry(0);
+                return Entry(Load(index));
             }
         }
 
@@ -90,9 +81,37 @@ namespace PepperX.Core.Memory
             return GetEnumerator();
         }
 
+        /// <inheritdoc/>
+        public int FirstIndexAtOrAbove(double min)
+        {
+            long rank = _List.FirstRankInScoreRange(min, false, Double.PositiveInfinity, false);
+            return rank == 0 ? Count : checked((int)(rank - 1));
+        }
+
+        /// <inheritdoc/>
+        public double ScoreAt(int index)
+        {
+            return _Chunk[Load(index)].Score;
+        }
+
         #endregion
 
         #region Private-Methods
+
+        private int Load(int index)
+        {
+            if (index < 0 || index >= Count) throw new ArgumentOutOfRangeException(nameof(index));
+            int offset = index - _ChunkStart;
+            if (offset >= 0 && offset < _Chunk.Count) return offset;
+            // A read just past the cached run (a range walk) copies the next run in one skip-list walk; any
+            // other read (a binary-search probe) copies one entry.
+            bool sequential = offset == _Chunk.Count && _Chunk.Count > 0;
+            _Chunk.Clear();
+            _Converted.Clear();
+            _ChunkStart = index;
+            _List.CopyRange(index + 1L, sequential ? _SequentialRun : 1, false, _Chunk);
+            return 0;
+        }
 
         private SortedSetEntry Entry(int offset)
         {

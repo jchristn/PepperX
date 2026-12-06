@@ -283,26 +283,35 @@ namespace PepperX.Core.DataTypes.Geo
         private static void CollectRange(IReadOnlyList<SortedSetEntry> entries, double min, double max, GeoSearchQuery query, double conversion,
             double centerLongitude, double centerLatitude, long limit, List<GeoSearchItem> items)
         {
-            // First entry with score >= min.
+            // First entry with score >= min. A source that scans by score builds an entry only for a member kept.
+            IScoreRangeSource? scores = entries as IScoreRangeSource;
             int lo = 0;
-            int hi = entries.Count;
-            while (lo < hi)
+            if (scores != null)
             {
-                int mid = lo + (hi - lo) / 2;
-                if (entries[mid].Score < min) lo = mid + 1;
-                else hi = mid;
+                lo = scores.FirstIndexAtOrAbove(min);
+            }
+            else
+            {
+                int hi = entries.Count;
+                while (lo < hi)
+                {
+                    int mid = lo + (hi - lo) / 2;
+                    if (entries[mid].Score < min) lo = mid + 1;
+                    else hi = mid;
+                }
             }
 
             for (int i = lo; i < entries.Count; i++)
             {
-                SortedSetEntry e = entries[i];
-                if (!(e.Score < max)) break;
+                double score = scores != null ? scores.ScoreAt(i) : entries[i].Score;
+                if (!(score < max)) break;
                 double longitude;
                 double latitude;
-                Decode(e.Score, out longitude, out latitude);
+                Decode(score, out longitude, out latitude);
                 double meters;
                 if (Within(query, conversion, centerLongitude, centerLatitude, longitude, latitude, out meters))
                 {
+                    SortedSetEntry e = entries[i];
                     items.Add(new GeoSearchItem
                     {
                         Member = e.Member,
