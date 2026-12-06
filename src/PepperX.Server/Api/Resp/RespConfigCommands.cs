@@ -77,7 +77,7 @@ namespace PepperX.Server.Api.Resp
         /// <returns>Reply.</returns>
         public CommandReply Set(IReadOnlyList<byte[]> args)
         {
-            if (args.Count < 4 || args.Count % 2 != 0) return CommandReply.Error(PepperX.Core.DataTypes.Engine.RedisErrors.WrongArgumentCount("config|set"));
+            if (args.Count % 2 != 0) return CommandReply.Error(PepperX.Core.DataTypes.Engine.RedisErrors.Syntax);
 
             List<Parameter> targets = new List<Parameter>();
             List<string> values = new List<string>();

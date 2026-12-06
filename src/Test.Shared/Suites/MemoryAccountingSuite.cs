@@ -3,6 +3,7 @@ namespace Test.Shared.Suites
     using System;
     using System.Collections.Generic;
     using System.Diagnostics;
+    using System.Globalization;
     using System.IO;
     using System.Text;
     using System.Threading;
@@ -448,7 +449,23 @@ namespace Test.Shared.Suites
                     Check.Equal(MemoryTestHelper.RecountEntryBytes(store), store.Accountant.UsedBytes, "accounting exact after engine writes");
                 }
             }));
-            cases.Add(Skip("T-ACC-28", "INFO memory reports the accountant", "Needs RESP INFO (M9); the same figures are in GET /v1.0/admin/stats, covered by T-SRV-06"));
+            cases.Add(Case("T-ACC-28", "INFO memory reports the accountant", async ct =>
+            {
+                await using (RestTestServer server = await MemoryRespServer.StartAsync(64L * 1024 * 1024, "noeviction", ct).ConfigureAwait(false))
+                using (RawResp px = await MemoryRespServer.ConnectAsync(server, ct).ConfigureAwait(false))
+                {
+                    MemoryStore store = MemoryRespServer.Store(server);
+                    for (int i = 0; i < 100; i++) await px.CommandAsync("SET", "acc28:" + i, new string('x', 1000)).ConfigureAwait(false);
+                    string info = MemoryRespServer.Payload(await px.CommandAsync("INFO", "memory").ConfigureAwait(false));
+                    long used = Int64.Parse(MemoryRespServer.Field(info, "used_memory") ?? "-1", CultureInfo.InvariantCulture);
+                    Check.Equal(store.Accountant.UsedBytes, used, "used_memory is the accountant's figure");
+                    Check.True(used >= 100 * 1000, "the values are counted");
+                    Check.Equal(store.Accountant.EntryBytes.ToString(CultureInfo.InvariantCulture), MemoryRespServer.Field(info, "used_memory_dataset"), "dataset");
+                    Check.Equal(store.MaxMemoryBytes.ToString(CultureInfo.InvariantCulture), MemoryRespServer.Field(info, "maxmemory"), "maxmemory");
+                    Check.Equal("noeviction", MemoryRespServer.Field(info, "maxmemory_policy"), "policy");
+                    Check.Equal("100", MemoryRespServer.Field(info, "pepperx_memory_keys"), "keys");
+                }
+            }));
 
             cases.Add(Case("T-ACC-29", "Request history is not counted against the limit", async ct =>
             {

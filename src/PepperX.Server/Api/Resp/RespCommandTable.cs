@@ -182,9 +182,14 @@ namespace PepperX.Server.Api.Resp
                 subs.Add(FromInfo(subName, subInfo, subDocs, subSpec ?? dataTypeSpec, Array.Empty<RespCommandSpec>()));
             }
 
-            List<CommandReply> rebuilt = new List<CommandReply>(infoItems);
-            rebuilt[9] = CommandReply.Arr(keptSubInfo);
-            CommandReply filteredInfo = CommandReply.Arr(rebuilt);
+            // Redis replies an empty set for a command without subcommands and an array otherwise.
+            CommandReply filteredInfo = info;
+            if (infoItems[9].Items != null && infoItems[9].Items!.Count > 0)
+            {
+                List<CommandReply> rebuilt = new List<CommandReply>(infoItems);
+                rebuilt[9] = keptSubInfo.Count > 0 ? CommandReply.Arr(keptSubInfo) : CommandReply.SetOf(Array.Empty<CommandReply>());
+                filteredInfo = CommandReply.Arr(rebuilt);
+            }
             CommandReply? filteredDocs = docs == null ? null : FilterDocs(docs, implemented);
             return FromInfo(name, filteredInfo, filteredDocs, dataTypeSpec, subs);
         }
@@ -235,7 +240,7 @@ namespace PepperX.Server.Api.Resp
                 CommandReply.SetOf(Array.Empty<CommandReply>()),
                 CommandReply.SetOf(Array.Empty<CommandReply>()),
                 CommandReply.EmptyArray,
-                CommandReply.Arr(subInfo));
+                subInfo.Count > 0 ? CommandReply.Arr(subInfo) : CommandReply.SetOf(Array.Empty<CommandReply>()));
             return new RespCommandSpec(name, arity, flags, Array.Empty<string>(), Array.Empty<RespKeySpec>(), subs, info, null, dataTypeSpec, false, null);
         }
 

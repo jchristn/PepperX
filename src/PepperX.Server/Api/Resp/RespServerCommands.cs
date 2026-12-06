@@ -84,6 +84,7 @@ namespace PepperX.Server.Api.Resp
             switch (spec.Name)
             {
                 case "ping":
+                    if (args.Count > 2) return CommandReply.Error(PepperX.Core.DataTypes.Engine.RedisErrors.WrongArgumentCount("ping"));
                     return args.Count > 1 ? CommandReply.Bulk(args[1]) : CommandReply.Simple("PONG");
                 case "echo":
                     return CommandReply.Bulk(args[1]);
@@ -434,58 +435,119 @@ namespace PepperX.Server.Api.Resp
             if (!spec.AcceptsArgumentCount(command.Count)) return CommandReply.Error("ERR Invalid number of arguments specified for command");
             if (spec.KeySpecs.Count == 0 && !spec.HasFlag("movablekeys")) return CommandReply.Error("ERR The command has no key arguments");
 
+            // Key specs in order. A complete spec finds its keys itself; an incomplete or unknown one (Redis
+            // then runs the command's own key extraction) takes the parsed command's keys no complete spec found,
+            // with that spec's flags. When a complete spec fails, everything comes from the parsed command.
             List<CommandReply> keys = new List<CommandReply>();
-            bool fallback = false;
+            List<string>? parsedKeys = null;
+            HashSet<string> found = new HashSet<string>(StringComparer.Ordinal);
+            bool fallback = spec.KeySpecs.Count == 0;
+            List<RespKeySpec> order = new List<RespKeySpec>();
+            List<List<int>?> located = new List<List<int>?>();
             foreach (RespKeySpec ks in spec.KeySpecs)
             {
+                order.Add(ks);
                 if (ks.Incomplete || ks.BeginSearchType == "unknown" || ks.FindKeysType == "unknown")
+                {
+                    located.Add(null);
+                    continue;
+                }
+                List<int> positions = new List<int>();
+                if (!ks.TryFindKeys(command, positions))
                 {
                     fallback = true;
                     break;
                 }
+                foreach (int p in positions) found.Add(Text(command[p]));
+                located.Add(positions);
             }
 
-            if (!fallback)
-            {
-                foreach (RespKeySpec ks in spec.KeySpecs)
-                {
-                    List<int> positions = new List<int>();
-                    if (!ks.TryFindKeys(command, positions))
-                    {
-                        fallback = true;
-                        keys.Clear();
-                        break;
-                    }
-                    foreach (int p in positions) keys.Add(KeyEntry(command[p], ks.Flags, withFlags));
-                }
-            }
+            if (fallback || located.Contains(null)) parsedKeys = ParsedKeys(command);
 
             if (fallback)
             {
-                // Redis falls back to the command's own key extraction; PepperX parses the command and asks it.
-                try
+                IReadOnlyList<string> flags = spec.KeySpecs.Count > 0 ? spec.KeySpecs[0].Flags : Array.Empty<string>();
+                foreach (string k in parsedKeys ?? new List<string>()) keys.Add(KeyEntry(Encoding.UTF8.GetBytes(k), flags, withFlags));
+            }
+            else
+            {
+                for (int n = 0; n < order.Count; n++)
                 {
-                    List<ReadOnlyMemory<byte>> memory = new List<ReadOnlyMemory<byte>>();
-                    foreach (byte[] a in command) memory.Add(a);
-                    DataTypeCommand parsed = DataTypeCommandParser.Parse(memory);
-                    IReadOnlyList<string> flags = spec.KeySpecs.Count > 0 ? spec.KeySpecs[0].Flags : Array.Empty<string>();
-                    foreach (string k in parsed.Keys) keys.Add(KeyEntry(Encoding.UTF8.GetBytes(k), flags, withFlags));
-                }
-                catch (CommandException)
-                {
-                    keys.Clear();
+                    List<int>? positions = located[n];
+                    if (positions != null)
+                    {
+                        foreach (int p in positions) keys.Add(KeyEntry(command[p], order[n].Flags, withFlags));
+                        continue;
+                    }
+                    foreach (string k in parsedKeys ?? new List<string>())
+                    {
+                        if (found.Contains(k)) continue;
+                        found.Add(k);
+                        keys.Add(KeyEntry(Encoding.UTF8.GetBytes(k), order[n].Flags, withFlags));
+                    }
                 }
             }
 
             if (keys.Count == 0) return CommandReply.Error("ERR Invalid arguments specified for command");
+            IReadOnlyList<string>? variable = VariableFlags(spec.Name, command);
+            if (withFlags && variable != null)
+            {
+                List<CommandReply> resolved = new List<CommandReply>();
+                foreach (CommandReply entry in keys) resolved.Add(KeyEntry(entry.Items![0].Bytes!, variable, true));
+                keys = resolved;
+            }
             return CommandReply.Arr(keys);
+        }
+
+        private static List<string>? ParsedKeys(IReadOnlyList<byte[]> command)
+        {
+            // Redis falls back to the command's own key extraction; PepperX parses the command and asks it.
+            try
+            {
+                List<ReadOnlyMemory<byte>> memory = new List<ReadOnlyMemory<byte>>();
+                foreach (byte[] a in command) memory.Add(a);
+                DataTypeCommand parsed = DataTypeCommandParser.Parse(memory);
+                return new List<string>(parsed.Keys);
+            }
+            catch (CommandException)
+            {
+                return null;
+            }
+        }
+
+        private static IReadOnlyList<string>? VariableFlags(string name, IReadOnlyList<byte[]> command)
+        {
+            // Commands whose key flags carry variable_flags: Redis resolves them from the arguments.
+            if (name == "set")
+            {
+                for (int i = 3; i < command.Count; i++)
+                {
+                    if (String.Equals(Text(command[i]), "get", StringComparison.OrdinalIgnoreCase)) return new string[] { "RW", "access", "update" };
+                }
+                return new string[] { "OW", "update" };
+            }
+            if (name == "bitfield")
+            {
+                for (int i = 2; i < command.Count; i++)
+                {
+                    string word = Text(command[i]);
+                    if (String.Equals(word, "set", StringComparison.OrdinalIgnoreCase) || String.Equals(word, "incrby", StringComparison.OrdinalIgnoreCase)) return new string[] { "RW", "access", "update" };
+                }
+                return new string[] { "RO", "access" };
+            }
+            return null;
         }
 
         private static CommandReply KeyEntry(byte[] key, IReadOnlyList<string> flags, bool withFlags)
         {
             if (!withFlags) return CommandReply.Bulk(key);
             List<CommandReply> f = new List<CommandReply>();
-            foreach (string flag in flags) f.Add(CommandReply.Simple(flag));
+            foreach (string flag in flags)
+            {
+                // Spec-level flags that describe the search, not the key, are not reported per key.
+                if (flag == "incomplete" || flag == "variable_flags") continue;
+                f.Add(CommandReply.Simple(flag));
+            }
             return CommandReply.Arr(CommandReply.Bulk(key), CommandReply.SetOf(f));
         }
 

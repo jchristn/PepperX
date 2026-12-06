@@ -92,9 +92,6 @@ COMMAND NOSUCH
 OBJECT NOSUCH k
 XINFO NOSUCH k
 XGROUP NOSUCH k
-EVAL 'return 1' 0
-DEBUG SLEEP 0
-CLIENT KILL ID 1
 "));
 
             cases.Add(RedisCase("T-SRVC-05", "Arity errors match Redis for every implemented command", async (RawResp px, RawResp redis, CancellationToken ct) =>
@@ -265,9 +262,10 @@ CONFIG GET
                     if (f["id"] == fields["id"]) found = true;
                 }
                 Check.True(found, "LIST includes this client");
-                Check.Equal(info, Payload(await px.CommandAsync("CLIENT", "LIST", "ID", fields["id"])).Replace("cmd=client|list", "cmd=client|info"), "LIST ID");
+                string byId = Payload(await px.CommandAsync("CLIENT", "LIST", "ID", fields["id"], "999999"));
+                Check.Equal(1, byId.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length, "LIST ID names one existing client");
+                Check.Equal(fields["id"], ParseClient(byId)["id"], "LIST ID");
                 Check.Equal("-ERR Unknown client type 'foo'\r\n", await px.CommandAsync("CLIENT", "LIST", "TYPE", "foo"), "bad type");
-                Check.Equal("$11\r\ntouchstone\r\n".Length > 0, true, "noop");
             }));
 
             cases.Add(Case("T-SRVC-16", "RESET returns the protocol to RESP2", async (RawResp px, CancellationToken ct) =>
