@@ -1,12 +1,19 @@
 namespace PepperX.Core.Database.Postgresql
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
+    using PepperX.Core.Models;
 
     /// <summary>
-    /// Values operations of the Durable engine.
+    /// Whole-value operations of the Durable engine: envelope reads and replacement (D12) and the version read
+    /// behind WATCH (D10).
     /// </summary>
     public sealed partial class PostgresqlDataTypeEngine
     {
@@ -15,20 +22,146 @@ namespace PepperX.Core.Database.Postgresql
         /// <inheritdoc/>
         public Task<ValueReadResult> ValueReadAsync(DataTypeContext context, ValueReadRequest request, CancellationToken token = default)
         {
-            throw new NotImplementedException();
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                Extent? e = await s.GetAsync(context.Container, request.Key, token).ConfigureAwait(false);
+                ValueReadResult result = new ValueReadResult();
+                if (e == null) return result;
+                result.Exists = true;
+                result.ValueType = e.ValueType;
+                result.Version = e.Version;
+                result.ExtentId = e.Id;
+                result.ExpiresUtc = e.ExpiresUtc;
+                result.EncodingHint = String.Equals(e.EncodingHint, ValueEncodingHints.RawString, StringComparison.Ordinal) ? null : e.EncodingHint;
+                if (e.ValueType == ValueTypeEnum.String) return result;
+
+                ValueEnvelope? whole = await ReadEnvelopeAsync(s, e, token).ConfigureAwait(false);
+                if (whole != null) result.Envelope = ValueEnvelopePager.Page(whole, Math.Max(0, request.Offset), request.Count, request.MaxRenderMembers);
+                return result;
+            }, token);
         }
 
         /// <inheritdoc/>
         public Task<ValueReplaceResult> ValueReplaceAsync(DataTypeContext context, ValueReplaceRequest request, CancellationToken token = default)
         {
-            throw new NotImplementedException();
+            if (request.Envelope == null) throw new ArgumentException("An envelope is required.", nameof(request));
+            ValueEnvelope envelope = request.Envelope;
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                Extent? existing = await s.GetAsync(context.Container, request.Key, token).ConfigureAwait(false);
+                if (existing != null && request.NoOverwrite) throw new ObjectAlreadyExistsException(context.Container.Name, request.Key);
+
+                ValueReplaceResult result = new ValueReplaceResult();
+                if (envelope.PresentCount() == 0 && envelope.ValueType != ValueTypeEnum.Stream)
+                {
+                    if (existing != null) await s.DeleteAsync(context.Container, existing, true, token).ConfigureAwait(false);
+                    result.Deleted = true;
+                    return result;
+                }
+                if (request.ExpiresUtc.HasValue && request.ExpiresUtc.Value <= s.Now)
+                {
+                    // An expiry already past: the write happens and the key expires at once.
+                    if (existing != null) await s.DeleteAsync(context.Container, existing, true, token).ConfigureAwait(false);
+                    result.Deleted = true;
+                    return result;
+                }
+
+                Extent e = await s.CreateAsync(context.Container, request.Key, envelope.ValueType, request.ExpiresUtc, true, request.Labels, request.Tags, token).ConfigureAwait(false);
+                MemberCountResult inserted = await InsertEnvelopeAsync(s, e, envelope, token).ConfigureAwait(false);
+                if (inserted.Count == 0 && envelope.ValueType != ValueTypeEnum.Stream)
+                {
+                    // Every hash field had already expired.
+                    await s.DeleteAsync(context.Container, e, false, token).ConfigureAwait(false);
+                    result.Deleted = true;
+                    return result;
+                }
+
+                StructuredValueCounters counters = await Pg.Structured.TouchAsync(s.Connection, s.Transaction, e.Id, inserted.Count, inserted.Bytes, token).ConfigureAwait(false);
+                e.Version = counters.Version;
+                e.MemberCount = counters.MemberCount;
+                e.MemberBytes = counters.MemberBytes;
+                e.SizeBytes = counters.MemberBytes;
+                s.QueueEvent(ObjectEventTypeEnum.Written, context.Container, e, null);
+                string id = e.Id;
+                s.AfterCommit(() => NotifySnapshotAsync(id));
+
+                result.ExtentId = e.Id;
+                result.Version = e.Version;
+                result.MemberCount = inserted.Count;
+                result.MemberBytes = inserted.Bytes;
+                return result;
+            }, token);
         }
 
         /// <inheritdoc/>
         public Task<KeyVersionResult> ValueVersionAsync(DataTypeContext context, KeyRequest request, CancellationToken token = default)
         {
-            throw new NotImplementedException();
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                Extent? e = await s.GetAsync(context.Container, request.Key, token).ConfigureAwait(false);
+                if (e == null) return new KeyVersionResult { ValueType = ValueTypeEnum.String };
+                // Every value gets a fresh extent id when it is created, so a watch on a deleted and recreated key
+                // never compares as unchanged.
+                return new KeyVersionResult { Exists = true, ExtentId = e.Id, Version = e.Version, ValueType = e.ValueType };
+            }, token);
         }
+
+        #endregion
+
+        #region Private-Methods-Values
+
+        /// <summary>
+        /// Every live member of a structured value, in the engine's transaction.
+        /// </summary>
+        private async Task<ValueEnvelope?> ReadEnvelopeAsync(PostgresqlEngineSession s, Extent e, CancellationToken token)
+        {
+            switch (e.ValueType)
+            {
+                case ValueTypeEnum.Hash:
+                    return new HashEnvelope { Fields = await Pg.Hashes.ReadLiveAtAsync(s.Connection, s.Transaction, e.Id, s.Now, true, token).ConfigureAwait(false) };
+                case ValueTypeEnum.List:
+                    return new ListEnvelope { Elements = await Pg.Lists.ReadAllAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false) };
+                case ValueTypeEnum.Set:
+                    return new SetEnvelope { Members = await Pg.Sets.ReadAllAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false) };
+                case ValueTypeEnum.SortedSet:
+                    return new SortedSetEnvelope { Entries = await Pg.SortedSets.ReadAllAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false) };
+                case ValueTypeEnum.Stream:
+                    return await Pg.Streams.ReadAllAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false);
+                default:
+                    return null;
+            }
+        }
+
+        /// <summary>
+        /// Insert an envelope's members into a new value's member rows (hash fields already expired at the command
+        /// clock are left out).
+        /// </summary>
+        private async Task<MemberCountResult> InsertEnvelopeAsync(PostgresqlEngineSession s, Extent e, ValueEnvelope envelope, CancellationToken token)
+        {
+            switch (envelope)
+            {
+                case HashEnvelope h:
+                    List<HashFieldEntry> live = new List<HashFieldEntry>(h.Fields.Count);
+                    foreach (HashFieldEntry f in h.Fields)
+                    {
+                        if (f.ExpiresUtc.HasValue && f.ExpiresUtc.Value <= s.Now) continue;
+                        live.Add(f);
+                    }
+                    if (live.Count == 0) return new MemberCountResult(0, 0);
+                    return await Pg.Hashes.InsertManyAsync(s.Connection, e.Id, live, token).ConfigureAwait(false);
+                case ListEnvelope l:
+                    return await Pg.Lists.InsertManyAsync(s.Connection, e.Id, l.Elements, token).ConfigureAwait(false);
+                case SetEnvelope st:
+                    return await Pg.Sets.InsertManyAsync(s.Connection, e.Id, st.Members, token).ConfigureAwait(false);
+                case SortedSetEnvelope z:
+                    return await Pg.SortedSets.InsertManyAsync(s.Connection, e.Id, z.Entries, token).ConfigureAwait(false);
+                case StreamEnvelope x:
+                    return await Pg.Streams.InsertAllAsync(s.Connection, s.Transaction, e.Id, x, token).ConfigureAwait(false);
+                default:
+                    throw new CommandException("ERR a " + envelope.ValueType + " envelope is not supported in Durable mode yet");
+            }
+        }
+
         #endregion
     }
 }

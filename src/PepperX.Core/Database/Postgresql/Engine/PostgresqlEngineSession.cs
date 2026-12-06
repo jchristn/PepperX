@@ -375,7 +375,25 @@ namespace PepperX.Core.Database.Postgresql
         /// <param name="useDefaultTtl">Apply the container's default time to live when <paramref name="expiresUtc"/> is null.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Row.</returns>
-        internal async Task<Extent> CreateAsync(DataTypeContainer container, string key, ValueTypeEnum type, DateTime? expiresUtc, bool useDefaultTtl, CancellationToken token)
+        internal Task<Extent> CreateAsync(DataTypeContainer container, string key, ValueTypeEnum type, DateTime? expiresUtc, bool useDefaultTtl, CancellationToken token)
+        {
+            return CreateAsync(container, key, type, expiresUtc, useDefaultTtl, null, null, token);
+        }
+
+        /// <summary>
+        /// Create the row of a new structured value with labels and tags (an envelope replace); see the overload
+        /// without them.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="type">Type (not String).</param>
+        /// <param name="expiresUtc">Expiry, or null.</param>
+        /// <param name="useDefaultTtl">Apply the container's default time to live when <paramref name="expiresUtc"/> is null.</param>
+        /// <param name="labels">Labels, or null.</param>
+        /// <param name="tags">Tags, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Row.</returns>
+        internal async Task<Extent> CreateAsync(DataTypeContainer container, string key, ValueTypeEnum type, DateTime? expiresUtc, bool useDefaultTtl, List<string>? labels, Dictionary<string, string>? tags, CancellationToken token)
         {
             Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
             List<Extent> prior = await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
@@ -400,6 +418,8 @@ namespace PepperX.Core.Database.Postgresql
                 LastUpdateUtc = DateTime.UtcNow,
                 ExpiresUtc = expiresUtc ?? (useDefaultTtl ? DefaultExpiry(info) : null)
             };
+            if (labels != null) extent.Labels = new List<string>(labels);
+            if (tags != null) extent.Tags = new Dictionary<string, string>(tags);
             extent.Version = PostgresqlExtentMethods.NextVersion(0, priorVersion);
             await PostgresqlExtentMethods.InsertExtentAsync(Connection, Transaction, extent, token).ConfigureAwait(false);
             await PostgresqlExtentMethods.AdjustCountersAsync(Connection, Transaction, container.Id, 1, 0, token).ConfigureAwait(false);
