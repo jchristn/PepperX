@@ -1085,7 +1085,7 @@ the digit; stream parity scripts match.
 - [x] **M11A-01** `JsonDocument` (ordered objects, Redis number semantics), `JsonPath` (JSONPath with
   filters, recursive descent, slices, unions, and legacy paths with their single-value replies),
   `JsonFormatter` (byte-identical `JSON.GET` output with `INDENT`/`NEWLINE`/`SPACE`).
-- [ ] **M11A-02** Engine operations in both engines (D28); `Storage.MaxJsonDocumentBytes`.
+- [x] **M11A-02** Engine operations in both engines (D28); `Storage.MaxJsonDocumentBytes`.
 - [ ] **M11A-03** `RespJsonCommands` for every command in §6, RESP2 and RESP3 reply shapes, Redis's
   error texts (`ERR new objects must be created at the root`, path errors, wrong types).
 - [ ] **M11A-04** JSON envelope reads and writes on every protocol; `Modified` events and `json.*`

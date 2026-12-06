@@ -8,6 +8,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Bits;
     using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.Json;
     using PepperX.Core.DataTypes.Geo;
     using PepperX.Core.DataTypes.Hashes;
     using PepperX.Core.DataTypes.HyperLogLogs;
@@ -114,6 +115,7 @@ namespace Test.Shared.Suites
             StreamEngineCases.Add(cases);
             ValueEngineCases.Add(cases);
             TransactionEngineCases.Add(cases);
+            JsonEngineCases.Add(cases);
             return cases;
         }
 
@@ -132,7 +134,8 @@ namespace Test.Shared.Suites
                 typeof(IGeoEngine),
                 typeof(IStreamEngine),
                 typeof(IValueEngine),
-                typeof(IDataTypeTransactionEngine)
+                typeof(IDataTypeTransactionEngine),
+                typeof(IJsonEngine)
             };
         }
 

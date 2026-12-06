@@ -47,7 +47,7 @@ namespace PepperX.Core.DataTypes.Json
             new DataTypeCommandSpec("JSON.OBJKEYS", -2, DataTypeFamilyEnum.Json, DataTypeCommandFlagsEnum.ReadOnly, ParseObjKeys),
             new DataTypeCommandSpec("JSON.OBJLEN", -2, DataTypeFamilyEnum.Json, DataTypeCommandFlagsEnum.ReadOnly, ParseObjLen),
             new DataTypeCommandSpec("JSON.CLEAR", -2, DataTypeFamilyEnum.Json, DataTypeCommandFlagsEnum.Write, ParseClear),
-            new DataTypeCommandSpec("JSON.DEBUG", -2, DataTypeFamilyEnum.Json, DataTypeCommandFlagsEnum.ReadOnly, ParseDebug),
+            new DataTypeCommandSpec("JSON.DEBUG", -2, DataTypeFamilyEnum.Json, DataTypeCommandFlagsEnum.ReadOnly | DataTypeCommandFlagsEnum.MovableKeys, ParseDebug),
             new DataTypeCommandSpec("JSON.RESP", -2, DataTypeFamilyEnum.Json, DataTypeCommandFlagsEnum.ReadOnly, ParseResp)
         };
 
