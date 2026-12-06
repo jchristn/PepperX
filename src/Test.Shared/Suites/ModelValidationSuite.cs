@@ -49,7 +49,8 @@ namespace Test.Shared.Suites
                     {
                         Check.Throws<ArgumentNullException>(() => new Extent { Id = " " }, "blank extent id");
                         Check.Throws<ArgumentNullException>(() => new Extent { ContainerId = "" }, "empty container id");
-                        Check.Throws<ArgumentNullException>(() => new Extent { Key = "" }, "empty key");
+                        Check.Throws<ArgumentNullException>(() => new Extent { Key = null! }, "null key");
+                        Check.Equal(String.Empty, new Extent { Key = "" }.Key, "the empty key is a key (D40)");
                         Check.Throws<ArgumentNullException>(() => new Container { Id = "" }, "empty container id");
                         return Task.CompletedTask;
                     }),

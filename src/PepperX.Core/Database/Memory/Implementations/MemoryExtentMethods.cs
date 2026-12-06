@@ -82,7 +82,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         public async Task<Extent?> ReadActiveAsync(string containerId, string key, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
-            if (String.IsNullOrEmpty(key)) throw new ArgumentNullException(nameof(key));
+            if (key == null) throw new ArgumentNullException(nameof(key));
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return null;
             MemoryEntry? entry = await _Store.GetLiveEntryAsync(container, key, token).ConfigureAwait(false);
@@ -115,7 +115,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         public async Task<bool> ExistsActiveAsync(string containerId, string key, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
-            if (String.IsNullOrEmpty(key)) throw new ArgumentNullException(nameof(key));
+            if (key == null) throw new ArgumentNullException(nameof(key));
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return false;
             MemoryEntry? entry = await _Store.GetLiveEntryAsync(container, key, token).ConfigureAwait(false);
@@ -147,7 +147,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         public async Task<Extent?> MarkDeletingAsync(string containerId, string key, bool liveOnly, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
-            if (String.IsNullOrEmpty(key)) throw new ArgumentNullException(nameof(key));
+            if (key == null) throw new ArgumentNullException(nameof(key));
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return null;
 
@@ -303,7 +303,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         public async Task<ExpiryUpdateResult> UpdateExpiryAsync(string containerId, string key, DateTime? expiresUtc, ExpiryConditionEnum condition, Func<Extent, DateTime?, CancellationToken, Task>? beforeCommit, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
-            if (String.IsNullOrEmpty(key)) throw new ArgumentNullException(nameof(key));
+            if (key == null) throw new ArgumentNullException(nameof(key));
             ExpiryUpdateResult result = new ExpiryUpdateResult();
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return result;

@@ -564,8 +564,8 @@ MSET {p}a """" {p}b """"
 MGET {p}a {p}b
 GETSET {p}a x
 "));
-            // PepperX refuses the empty key (object keys are non-empty across every protocol); reported, not fixed.
-            cases.Add(new TestCaseDescriptor(SuiteId, "T-STR-51", "T-STR-51: The empty key", _ => Task.CompletedTask, skipReason: "PepperX refuses the empty key (object keys must be non-empty); divergence reported, fix is outside M9"));
+            // The empty key (D40, M24-03): database 13 under the parity runner's cross-run lock.
+            cases.Add(RedisParityRunner.Case(SuiteId, "T-STR-51", "T-STR-51: The empty key", EmptyKeySuite.StringScript("T-STR-51")));
 
             cases.Add(P("T-STR-52", "Size boundary: offsets and lengths beyond proto-max-bulk-len are refused", @"
 SETRANGE {p}k 536870912 x

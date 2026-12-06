@@ -94,9 +94,20 @@ namespace Test.Shared
                 await CheckUnlockedAsync(script, token).ConfigureAwait(false);
                 return;
             }
+            await WithEmptyKeyLockAsync(() => CheckUnlockedAsync(script, token), token).ConfigureAwait(false);
+        }
 
-            // The empty key cannot carry the run's prefix: serialize every empty-key script in this process and,
-            // through a lock key on the reference Redis, across runs and machines sharing it.
+        /// <summary>
+        /// Run a body that uses the empty key on the reference Redis. The empty key cannot carry a run's prefix, so
+        /// every such body is serialized in this process and, through a lock key on the reference Redis, across
+        /// runs and machines sharing it.
+        /// </summary>
+        /// <param name="body">Body.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public static async Task WithEmptyKeyLockAsync(Func<Task> body, CancellationToken token)
+        {
+            if (body == null) throw new ArgumentNullException(nameof(body));
             await _EmptyKeyGate.WaitAsync(token).ConfigureAwait(false);
             string owner = Guid.NewGuid().ToString("N");
             try
@@ -104,7 +115,7 @@ namespace Test.Shared
                 await AcquireEmptyKeyLockAsync(owner, token).ConfigureAwait(false);
                 try
                 {
-                    await CheckUnlockedAsync(script, token).ConfigureAwait(false);
+                    await body().ConfigureAwait(false);
                 }
                 finally
                 {
@@ -373,7 +384,7 @@ namespace Test.Shared
             return script.EmptyKey ? EmptyKeyDatabase : Database;
         }
 
-        private static async Task DeleteEmptyKeyAsync(string endpoint, int database, CancellationToken token)
+        internal static async Task DeleteEmptyKeyAsync(string endpoint, int database, CancellationToken token)
         {
             using (RawResp client = await RawResp.ConnectAsync(endpoint, token).ConfigureAwait(false))
             {

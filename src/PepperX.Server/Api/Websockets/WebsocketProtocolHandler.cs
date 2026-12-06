@@ -18,6 +18,7 @@ namespace PepperX.Server.Api.Websockets
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
@@ -255,13 +256,13 @@ namespace PepperX.Server.Api.Websockets
             catch (ArgumentException ex)
             {
                 ok = false;
-                return Fail(request.RequestId, ApiErrorEnum.BadRequest, 400, ex.Message);
+                return Fail(request.RequestId, ApiErrorEnum.BadRequest, 400, ClientErrorText.Of(ex));
             }
             catch (Exception ex)
             {
                 ok = false;
                 PepperXTelemetry.RecordException(activity, ex);
-                return Fail(request.RequestId, ApiErrorEnum.InternalError, 500, ex.Message);
+                return Fail(request.RequestId, ApiErrorEnum.InternalError, 500, ClientErrorText.Of(ex));
             }
             finally
             {
@@ -351,7 +352,10 @@ namespace PepperX.Server.Api.Websockets
                 case WsOperationEnum.Command:
                 {
                     CommandRequest command = Bind<CommandRequest>(request.Body) ?? new CommandRequest();
-                    if (command.Key == null && !String.IsNullOrEmpty(request.Key)) command.Key = request.Key;
+                    // The envelope key and the body's Key may both be given ("" is the empty key, D40); they must agree.
+                    if (command.Key != null && request.Key != null && !String.Equals(command.Key, request.Key, StringComparison.Ordinal))
+                        throw new ArgumentException("The envelope Key and the command's Key name different keys; send one of them.");
+                    if (command.Key == null) command.Key = request.Key;
                     CommandReply reply = await RequireDataTypes().ExecuteAsync(RequireContainer(request), command, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false);
                     return Ok(request, DataTypeService.ToElement(CommandReplyJsonMapper.ToResponseJson(reply)));
                 }
@@ -638,7 +642,8 @@ namespace PepperX.Server.Api.Websockets
 
         private static string RequireKey(WsRequestEnvelope request)
         {
-            if (String.IsNullOrEmpty(request.Key)) throw new ArgumentException("Key is required.");
+            if (request.Key == null) throw new ArgumentException("Key is required.");
+            if (request.Key.Length == 0) throw new ArgumentException(ObjectWriteService.EmptyKeyMessage);
             return request.Key;
         }
 

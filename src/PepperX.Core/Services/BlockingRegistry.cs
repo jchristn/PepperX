@@ -287,7 +287,7 @@ namespace PepperX.Core.Services
 
         private void OnEvent(ObjectEvent evt)
         {
-            if (evt == null || String.IsNullOrEmpty(evt.Key)) return;
+            if (evt == null || evt.Key == null) return;
             if (Volatile.Read(ref _WaiterCount) > 0) Signal(new DataTypeLockKey(evt.ContainerId, evt.Key));
             if (_Cluster == null || _Disposed) return;
             switch (evt.ValueType)

@@ -1060,7 +1060,7 @@ namespace PepperX.Server.Api.Resp
                     {
                         ok = false;
                         PepperXTelemetry.RecordException(activity, ex);
-                        reply = CommandReply.Error("ERR " + ex.Message);
+                        reply = CommandReply.Error("ERR " + PepperX.Core.Helpers.ClientErrorText.Of(ex));
                         _Statistics.RecordError(reply.AsString() ?? String.Empty);
                     }
                     finally

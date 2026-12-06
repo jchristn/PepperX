@@ -2051,7 +2051,7 @@ verify against a server built from B. About 9 agent-days in total, about 4 elaps
   listing sort use `RedisKeyComparer`, as do the Memory time series and search outputs ordered by key.
   Memory mode is then binary-correct end to end over RESP; Durable binary cases stay skipped until
   M24-04.
-- [ ] **M24-03** The empty key (D40): `Extent.Key` accepts `""`; the guards in M24.1 become null checks;
+- [x] **M24-03** The empty key (D40): `Extent.Key` accepts `""`; the guards in M24.1 become null checks;
   `ObjectWriteService.ValidateKey(key, allowEmpty)`; the REST, S3, WebSocket, and MCP object handlers
   refuse `""` with the documented message; the command interface treats `"Key": ""` as the empty key
   (`DataTypeService.cs:225`, `McpProtocolHandler.cs:319`, `WebsocketProtocolHandler.cs:353`,

@@ -139,6 +139,8 @@ namespace Test.Shared
                     TestTarget.Retarget(RespStringSuite.Build(), TestTargetEnum.Memory),
                     BinaryKeySuite.Build(TestTargetEnum.Durable),
                     BinaryKeySuite.Build(TestTargetEnum.Memory),
+                    EmptyKeySuite.Build(TestTargetEnum.Durable),
+                    EmptyKeySuite.Build(TestTargetEnum.Memory),
                     RespBitSuite.Build(),
                     TestTarget.Retarget(RespBitSuite.Build(), TestTargetEnum.Memory),
                     RespHyperLogLogSuite.Build(),
