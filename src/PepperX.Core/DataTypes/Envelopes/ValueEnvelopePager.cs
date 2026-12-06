@@ -48,8 +48,19 @@ namespace PepperX.Core.DataTypes.Envelopes
                     result = new ListEnvelope { Elements = l.Elements.Skip(skip).Take(takeInt).ToList() };
                     break;
                 case SetEnvelope s:
-                    result = new SetEnvelope { Members = s.Members.OrderBy(m => m, ByteOrder.Instance).Skip(skip).Take(takeInt).ToList() };
-                    break;
+                    {
+                        SetEnvelope page = new SetEnvelope { Members = s.Members.OrderBy(m => m, ByteOrder.Instance).Skip(skip).Take(takeInt).ToList() };
+                        if (s.MemberExpiries.Count > 0)
+                        {
+                            HashSet<byte[]> kept = new HashSet<byte[]>(page.Members, ByteOrder.Instance);
+                            foreach (SetMemberExpiry e in s.MemberExpiries)
+                            {
+                                if (kept.Contains(e.Member)) page.MemberExpiries.Add(e);
+                            }
+                        }
+                        result = page;
+                        break;
+                    }
                 case SortedSetEnvelope z:
                     List<SortedSetEntry> entries = new List<SortedSetEntry>(z.Entries);
                     entries.Sort(SortedSetEntry.Compare);

@@ -385,6 +385,39 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <summary>
+        /// Every consumer of a group with its seen and active times (<c>DUMP</c>), in name order.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="group">Group name.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Consumers (an active time of -1 when never active).</returns>
+        public async Task<List<PepperX.Core.DataTypes.Rdb.RdbStreamConsumer>> ReadConsumerTimesAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, byte[] group, CancellationToken token = default)
+        {
+            List<PepperX.Core.DataTypes.Rdb.RdbStreamConsumer> consumers = new List<PepperX.Core.DataTypes.Rdb.RdbStreamConsumer>();
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(StreamQueries.ReadConsumers, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(Converters.ByteaParam("group", group));
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        consumers.Add(new PepperX.Core.DataTypes.Rdb.RdbStreamConsumer
+                        {
+                            Group = group,
+                            Name = (byte[])reader.GetValue(0),
+                            SeenUnixMs = new DateTimeOffset(Converters.AsUtc(reader.GetDateTime(1))).ToUnixTimeMilliseconds(),
+                            ActiveUnixMs = reader.IsDBNull(2) ? -1 : new DateTimeOffset(Converters.AsUtc(reader.GetDateTime(2))).ToUnixTimeMilliseconds()
+                        });
+                    }
+                }
+            }
+            return consumers;
+        }
+
+        /// <summary>
         /// Delete a consumer and its pending entries (XGROUP DELCONSUMER).
         /// </summary>
         /// <param name="connection">Open connection.</param>

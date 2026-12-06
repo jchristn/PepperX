@@ -1020,6 +1020,35 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Apply <c>RESTORE ... IDLETIME</c> or <c>FREQ</c> to an entry's access clock, as Redis's
+        /// <c>objectSetLRUOrLFU</c> does: under an LFU policy a frequency sets the counter (with the current minute),
+        /// otherwise an idle time sets the LRU clock that many seconds back; the other hint is ignored.
+        /// </summary>
+        /// <param name="entry">Entry.</param>
+        /// <param name="idleSeconds">Idle time in seconds, or null.</param>
+        /// <param name="frequency">LFU frequency (0 to 255), or null.</param>
+        /// <returns>True when a hint was applied.</returns>
+        public bool SetAccessHint(MemoryEntry entry, long? idleSeconds, int? frequency)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            long nowMs = _Clock.UnixTimeMilliseconds;
+            EvictionPolicyEnum policy = EvictionPolicy;
+            if (policy == EvictionPolicyEnum.AllKeysLfu || policy == EvictionPolicyEnum.VolatileLfu)
+            {
+                if (!frequency.HasValue) return false;
+                entry.SetLfuState(MemoryAccessClock.Pack(MemoryAccessClock.LfuMinutes(nowMs), (uint)Math.Clamp(frequency.Value, 0, 255)));
+                return true;
+            }
+
+            if (!idleSeconds.HasValue) return false;
+            long idleUnits = idleSeconds.Value > Int64.MaxValue / 1000 ? Int64.MaxValue / MemoryAccessClock.LruClockResolutionMs : idleSeconds.Value * 1000 / MemoryAccessClock.LruClockResolutionMs;
+            long absolute = (long)MemoryAccessClock.LruClock(nowMs) - idleUnits;
+            if (absolute < 0) absolute += MemoryAccessClock.LruClockMax;
+            entry.SetLruClock((uint)(absolute & MemoryAccessClock.LruClockMax));
+            return true;
+        }
+
+        /// <summary>
         /// Record an access for the LRU clock and the LFU counter, as Redis does on lookup.
         /// </summary>
         /// <param name="entry">Entry.</param>

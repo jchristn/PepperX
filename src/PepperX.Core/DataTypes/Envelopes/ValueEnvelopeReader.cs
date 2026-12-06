@@ -178,6 +178,11 @@ namespace PepperX.Core.DataTypes.Envelopes
                     Next(ref r);
                     expiries = ReadExpiries(ref r, base64);
                 }
+                else if (type == ValueTypeEnum.Set && r.ValueTextEquals("MemberExpiresUtc"))
+                {
+                    Next(ref r);
+                    expiries = ReadExpiries(ref r, base64, "$.MemberExpiresUtc", "MemberExpiresUtc must be an object of members to UTC times.", "A member expiry");
+                }
                 else if (type == ValueTypeEnum.Stream && r.ValueTextEquals("Groups"))
                 {
                     Next(ref r);
@@ -195,6 +200,8 @@ namespace PepperX.Core.DataTypes.Envelopes
             }
 
             if (hash != null && expiries != null) ApplyExpiries(hash, expiries);
+            SetEnvelope? set = result as SetEnvelope;
+            if (set != null && expiries != null) ApplyMemberExpiries(set, expiries);
             if (stream != null && groups != null) stream.Groups = groups;
             if (vectors != null) PepperX.Core.DataTypes.Vectors.VectorSetEnvelopeCodec.Validate(vectors);
             result!.Count = result.PresentCount();
@@ -219,19 +226,24 @@ namespace PepperX.Core.DataTypes.Envelopes
 
         private static List<PendingExpiry> ReadExpiries(ref Utf8JsonReader r, bool base64)
         {
+            return ReadExpiries(ref r, base64, "$.FieldExpiresUtc", "FieldExpiresUtc must be an object of field names to UTC times.", "A field expiry");
+        }
+
+        private static List<PendingExpiry> ReadExpiries(ref Utf8JsonReader r, bool base64, string property, string shapeError, string what)
+        {
             List<PendingExpiry> list = new List<PendingExpiry>();
             if (r.TokenType == JsonTokenType.Null) return list;
-            if (r.TokenType != JsonTokenType.StartObject) throw Bad("$.FieldExpiresUtc", "FieldExpiresUtc must be an object of field names to UTC times.");
+            if (r.TokenType != JsonTokenType.StartObject) throw Bad(property, shapeError);
             while (Next(ref r) == JsonTokenType.PropertyName)
             {
-                byte[] field = Decode(ref r, base64, "$.FieldExpiresUtc", -1);
-                string path = PropertyPath("$.FieldExpiresUtc", field, base64);
+                byte[] field = Decode(ref r, base64, property, -1);
+                string path = PropertyPath(property, field, base64);
                 Next(ref r);
                 DateTime t;
                 if (r.TokenType != JsonTokenType.String
                     || !DateTime.TryParse(r.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out t))
                 {
-                    throw Bad(path, "A field expiry must be an ISO 8601 UTC time such as \"2026-12-06T00:00:00.000Z\".");
+                    throw Bad(path, what + " must be an ISO 8601 UTC time such as \"2026-12-06T00:00:00.000Z\".");
                 }
                 list.Add(new PendingExpiry(field, DateTime.SpecifyKind(t, DateTimeKind.Utc), path));
             }
@@ -250,6 +262,18 @@ namespace PepperX.Core.DataTypes.Envelopes
                 if (!done.Add(e.Field)) throw Bad(e.Path, "Duplicate field expiry.");
                 HashFieldEntry f = h.Fields[i];
                 h.Fields[i] = new HashFieldEntry(f.Field, f.Value, e.ExpiresUtc);
+            }
+        }
+
+        private static void ApplyMemberExpiries(SetEnvelope s, List<PendingExpiry> expiries)
+        {
+            HashSet<byte[]> members = new HashSet<byte[]>(s.Members, ByteOrder.Instance);
+            HashSet<byte[]> done = new HashSet<byte[]>(ByteOrder.Instance);
+            foreach (PendingExpiry e in expiries)
+            {
+                if (!members.Contains(e.Field)) throw Bad(e.Path, "Expiry for a member that is not in Value.");
+                if (!done.Add(e.Field)) throw Bad(e.Path, "Duplicate member expiry.");
+                s.MemberExpiries.Add(new SetMemberExpiry(e.Field, e.ExpiresUtc));
             }
         }
 

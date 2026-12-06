@@ -182,7 +182,7 @@ namespace PepperX.Core.Memory.Engine
             return head.SequenceEqual(_HllMagic);
         }
 
-        private static ValueEnvelope? ToEnvelope(MemoryValue value)
+        internal static ValueEnvelope? ToEnvelope(MemoryValue value)
         {
             switch (value)
             {
@@ -204,6 +204,7 @@ namespace PepperX.Core.Memory.Engine
                 case MemorySetValue set:
                     SetEnvelope s = new SetEnvelope();
                     foreach (ByteKey member in set.Members) s.Members.Add(member.Bytes);
+                    foreach (KeyValuePair<ByteKey, long> expiry in set.MemberExpiries) s.MemberExpiries.Add(new SetMemberExpiry(expiry.Key.Bytes, MemoryEngineCore.FromUnixMs(expiry.Value)));
                     return s;
 
                 case MemorySortedSetValue zset:
@@ -270,7 +271,7 @@ namespace PepperX.Core.Memory.Engine
             return x;
         }
 
-        private static MemoryValue? FromEnvelope(ValueEnvelope envelope, long nowMs)
+        internal static MemoryValue? FromEnvelope(ValueEnvelope envelope, long nowMs)
         {
             switch (envelope)
             {
@@ -296,8 +297,17 @@ namespace PepperX.Core.Memory.Engine
                 case SetEnvelope s:
                     if (s.Members.Count == 0) return null;
                     MemorySetValue set = new MemorySetValue();
-                    foreach (byte[] member in s.Members) set.Add(new ByteKey(member));
-                    return set;
+                    Dictionary<byte[], DateTime>? memberExpiries = s.MemberExpiries.Count > 0 ? s.ExpiryIndex() : null;
+                    foreach (byte[] member in s.Members)
+                    {
+                        DateTime at;
+                        long ms = memberExpiries != null && memberExpiries.TryGetValue(member, out at) ? MemoryEntry.ToUnixMs(at) : 0;
+                        if (ms != 0 && ms <= nowMs) continue;
+                        ByteKey name = new ByteKey(member);
+                        set.Add(name);
+                        if (ms != 0) set.SetMemberExpiry(name, ms);
+                    }
+                    return set.MemberCount == 0 ? null : set;
 
                 case SortedSetEnvelope z:
                     if (z.Entries.Count == 0) return null;
@@ -326,7 +336,7 @@ namespace PepperX.Core.Memory.Engine
             }
         }
 
-        private static MemoryStreamValue StreamFromEnvelope(StreamEnvelope x, long nowMs)
+        internal static MemoryStreamValue StreamFromEnvelope(StreamEnvelope x, long nowMs)
         {
             MemoryStreamValue stream = new MemoryStreamValue();
             StreamId last = StreamId.Min;

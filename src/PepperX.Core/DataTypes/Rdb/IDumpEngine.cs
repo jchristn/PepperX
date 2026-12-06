@@ -6,8 +6,8 @@ namespace PepperX.Core.DataTypes.Rdb
 
     /// <summary>
     /// <c>DUMP</c> and <c>RESTORE</c> (D36): a value moves between PepperX and Redis as Redis's RDB value payload
-    /// (<see cref="RdbValueCodec"/>). Not yet composed into <see cref="IDataTypeEngine"/>; M11F-02 implements it in
-    /// both engines and composes it.
+    /// (<see cref="RdbValueCodec"/>). Composed into <see cref="IDataTypeEngine"/> and implemented by both engines
+    /// (M11F-02).
     /// </summary>
     public interface IDumpEngine
     {
@@ -17,8 +17,7 @@ namespace PepperX.Core.DataTypes.Rdb
         /// payload. Does not touch the key's access time beyond a normal read.
         /// <para>Redis: <c>DUMP</c>.</para>
         /// <para>Complexity: O(N) in the value's members in both modes.</para>
-        /// <para>Errors: none (any type can be dumped; a Redis 8 type is dumped once its library maps it to module
-        /// items).</para>
+        /// <para>Errors: none (every type can be dumped).</para>
         /// </summary>
         /// <param name="context">Operation context (container, caller, clock).</param>
         /// <param name="request">Request.</param>

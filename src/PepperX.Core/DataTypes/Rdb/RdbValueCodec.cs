@@ -405,7 +405,7 @@ namespace PepperX.Core.DataTypes.Rdb
                         EncodeList(w, l);
                         break;
                     case SetEnvelope s:
-                        EncodeSet(w, s, value.SetMemberExpiries);
+                        EncodeSet(w, s, value.SetMemberExpiries.Count > 0 ? value.SetMemberExpiries : EnvelopeExpiries(s));
                         break;
                     case SortedSetEnvelope z:
                         EncodeSortedSet(w, z);
@@ -613,6 +613,7 @@ namespace PepperX.Core.DataTypes.Rdb
                     }
             }
             if (env.Members.Count == 0) throw new RdbFormatException("Empty key.");
+            foreach (RdbSetMemberExpiry e in v.SetMemberExpiries) env.MemberExpiries.Add(new SetMemberExpiry(e.Member, DateTimeOffset.FromUnixTimeMilliseconds(e.ExpiresUnixMs).UtcDateTime));
             env.Count = env.Members.Count;
             return v;
         }
@@ -1163,6 +1164,13 @@ namespace PepperX.Core.DataTypes.Rdb
             if (fill < 0) return newSize > sizeLimit;
             if (newSize > _SizeSafetyLimit) return true;
             return newCount > countLimit;
+        }
+
+        private static List<RdbSetMemberExpiry> EnvelopeExpiries(SetEnvelope s)
+        {
+            List<RdbSetMemberExpiry> list = new List<RdbSetMemberExpiry>(s.MemberExpiries.Count);
+            foreach (SetMemberExpiry e in s.MemberExpiries) list.Add(new RdbSetMemberExpiry(e.Member, e.ToUnixMs()));
+            return list;
         }
 
         private void EncodeSet(RdbWriter w, SetEnvelope s, List<RdbSetMemberExpiry> expiries)
