@@ -98,6 +98,12 @@ del "%OUTF%" 2>nul
 mc cp %ALIAS%/%BUCKET%/hello.txt "%OUTF%" >nul 2>&1
 call :res "cp (get object)" %errorlevel%
 
+mc cp %ALIAS%/%BUCKET%/hello.txt %ALIAS%/%BUCKET%/copy.txt >nul 2>&1
+call :res "cp (server-side copy)" %errorlevel%
+
+mc rm %ALIAS%/%BUCKET%/copy.txt >nul 2>&1
+call :res "rm (copied object)" %errorlevel%
+
 mc cat %ALIAS%/%BUCKET%/hello.txt >nul 2>&1
 call :res "cat (read object)" %errorlevel%
 

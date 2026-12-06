@@ -121,8 +121,8 @@ access control and business logic.
   replication, sharded pub/sub, `MONITOR`, or `WAIT`. Memory-mode persistence is not available in
   0.2.0. [RESP_API.md](RESP_API.md) lists every command and every known difference.
 - **Not a full S3.** Buckets and objects, with ranged and large-object reads, multi-object delete,
-  bucket and object tags, and the full multipart lifecycle. No versioning, ACLs, lifecycle rules, or
-  whole-object `CopyObject`.
+  server-side `CopyObject`, bucket and object tags, and the full multipart lifecycle. No versioning,
+  ACLs, or lifecycle rules.
 
 ---
 

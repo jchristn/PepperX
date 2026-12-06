@@ -231,6 +231,24 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   library routes copies to its own `UploadPartCopy` callback, which PepperX had not set. It is wired
   again and now also honors the `x-amz-copy-source-if-*` conditions (412 `PreconditionFailed`), rejects
   a range outside the source with 416 `InvalidRange`, and accepts only the `null` source version id.
+- **S3 `PutObject` ETag.** `PutObject` replied without an `ETag` header, so SDKs with checksum
+  validation, `rclone`, and `s3cmd` saw none. It now returns the quoted MD5 of the stored bytes (the
+  value `HeadObject`, `GetObject`, and `ListObjects` report), in both modes; an envelope `PutObject`
+  returns the MD5 of the envelope bytes the client sent.
+- **S3 `CopyObject`.** It answered 501 `NotImplemented`, because S3Server routes a copy to its own
+  `Copy` callback, which PepperX had not set. It now copies within and across buckets, honors
+  `x-amz-metadata-directive` and `x-amz-tagging-directive` (`COPY` or `REPLACE`) and the
+  `x-amz-copy-source-if-*` conditions, and replies with `CopyObjectResult` (`ETag`, `LastModified`). A
+  structured value copies as a structured value, as RESP `COPY` does; the module types `COPY` refuses
+  are refused with 501 `NotImplemented`.
+- **S3 `HeadObject` content type.** `HeadObject` of a string reported `application/octet-stream`
+  instead of the stored content type that `GetObject` returns.
+- **Memory-mode `COPY` keeps labels and tags.** A Memory-mode `COPY` dropped the source's labels and
+  tags, which a Durable-mode `COPY` keeps.
+- **Postman and CLI scripts.** The S3 folder gains Copy object and Get copied object, Put object
+  and Head object check the ETag, and Upload part (copy) no longer accepts a 501 as a known gap.
+  `tests/AwsCliTest.bat` runs `copy-object` (with and without `REPLACE`) and
+  `tests/MinioClientTest.bat` a server-side `mc cp`.
 
 ## [0.1.4] - 2026-12-05
 
