@@ -854,10 +854,10 @@ vectors exactly.
 
 ## Phase M2: Memory storage driver
 
-- [ ] **M2-01** `MemoryPayload` and `MemoryPayloadStream` (segmented, immutable, seekable, ranges).
-- [ ] **M2-02** `MemoryExtentStorageDriver` implementing all of `IExtentStorageDriver`, hashing while
+- [x] **M2-01** `MemoryPayload` and `MemoryPayloadStream` (segmented, immutable, seekable, ranges).
+- [x] **M2-02** `MemoryExtentStorageDriver` implementing all of `IExtentStorageDriver`, hashing while
   reading and enforcing `MaxObjectBytes` before buffering an oversized body.
-- [ ] **M2-03** Expiry records, manifests, capacity (limit and accounted bytes), multipart parts
+- [x] **M2-03** Expiry records, manifests, capacity (limit and accounted bytes), multipart parts
   counted against the memory limit, temp cleanup returning 0.
 
 **Tests:** T-MSD-01 to T-MSD-40 and the storage contract suite T-CON-S for both drivers. **Gate:**

@@ -29,6 +29,8 @@ namespace Test.Shared
                     ValueEnvelopeSuite.Build(),
                     ExtentFormatSuite.Build(),
                     DiskStorageDriverSuite.Build(),
+                    DiskStorageDriverSuite.Build(TestTargetEnum.Memory),
+                    MemoryStorageDriverSuite.Build(),
                     ContainerCacheSettingsValidationSuite.Build(),
                     DatabaseMigrationSuite.Build(),
                     DatabaseContainerSuite.Build(),

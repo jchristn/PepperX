@@ -528,10 +528,11 @@ namespace Test.Shared.Suites
                     Check.True(t.Validate(out error), "a per-object limit above the memory limit is allowed, as in Redis: " + error);
                 }),
 
-                Case("T-SET-41", "The Memory drivers are refused by the factories until they land (M2, M3)", () =>
+                Case("T-SET-41", "The factories build the Memory storage driver (M2); the Memory metadata driver is refused until M3", () =>
                 {
                     PepperXSettings s = Pair(StorageDriverTypeEnum.Memory, DatabaseTypeEnum.Memory);
-                    Check.Throws<NotSupportedException>(() => ExtentStorageDriverFactory.Create(s.Storage), "storage");
+                    IExtentStorageDriver storage = ExtentStorageDriverFactory.Create(s.Storage);
+                    Check.Equal(StorageDriverTypeEnum.Memory, storage.Type, "storage");
                     Check.Throws<NotSupportedException>(() => MetadataDatabaseDriverFactory.Create(s.Database), "metadata");
                 })
             };
