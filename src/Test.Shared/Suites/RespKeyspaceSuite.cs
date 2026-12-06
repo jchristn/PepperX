@@ -11,6 +11,8 @@ namespace Test.Shared.Suites
     using System.Threading.Tasks;
     using Amazon.S3;
     using Amazon.S3.Model;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Events;
     using Touchstone.Core;
 
     /// <summary>
@@ -490,6 +492,53 @@ namespace Test.Shared.Suites
                     }
                 }
             }, skipReason: PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"));
+
+            cases.Add(Case("T-KSN-43", "Member expiry notifies sexpired, and del when the set empties; the Deleted event is named del (as Redis 8.12.1)", "KEA", async (p, server, ct) =>
+            {
+                using (ObjectEventSubscription sub = server.Server.Events!.Subscribe(new ObjectEventFilter { KeyPrefix = "ksn43", ValueTypes = new List<ValueTypeEnum> { ValueTypeEnum.Set } }))
+                {
+                    await p.RunAsync("SADD", "ksn43s", "a").ConfigureAwait(false);
+                    await p.RunAsync("SPEXPIRE", "ksn43s", "30", "MEMBERS", "1", "a").ConfigureAwait(false);
+                    List<string> seen = await p.WaitForAsync("KE del ksn43s", TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                    Expect(seen, "sexpired then del", "KS ksn43s sexpired", "KE sexpired ksn43s", "KS ksn43s del", "KE del ksn43s");
+                    await ExpectExpiryEventsAsync(sub, "ksn43s", "sexpired").ConfigureAwait(false);
+                }
+            }));
+
+            cases.Add(Case("T-KSN-44", "Field expiry that empties a hash publishes Modified hexpired then Deleted named del", "KEA", async (p, server, ct) =>
+            {
+                using (ObjectEventSubscription sub = server.Server.Events!.Subscribe(new ObjectEventFilter { KeyPrefix = "ksn44", ValueTypes = new List<ValueTypeEnum> { ValueTypeEnum.Hash } }))
+                {
+                    await p.RunAsync("HSET", "ksn44h", "a", "1").ConfigureAwait(false);
+                    await p.RunAsync("HPEXPIRE", "ksn44h", "30", "FIELDS", "1", "a").ConfigureAwait(false);
+                    await p.WaitForAsync("KE del ksn44h", TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                    await ExpectExpiryEventsAsync(sub, "ksn44h", "hexpired").ConfigureAwait(false);
+                }
+            }));
+
+            cases.Add(Case("T-KSN-45", "A command that meets expired fields or members notifies hexpired or sexpired, then del when the value empties (as Redis 8.12.1)", "KEA", async (p, server, ct) =>
+            {
+                await p.RunAsync("HSET", "h1", "a", "1").ConfigureAwait(false);
+                await p.RunAsync("HSET", "h2", "a", "1").ConfigureAwait(false);
+                await p.RunAsync("SADD", "s1", "a").ConfigureAwait(false);
+                await p.RunAsync("SADD", "s2", "a").ConfigureAwait(false);
+                await p.RunAsync("HPEXPIRE", "h1", "50", "FIELDS", "1", "a").ConfigureAwait(false);
+                await p.RunAsync("HPEXPIRE", "h2", "50", "FIELDS", "1", "a").ConfigureAwait(false);
+                await p.RunAsync("SPEXPIRE", "s1", "50", "MEMBERS", "1", "a").ConfigureAwait(false);
+                await p.RunAsync("SPEXPIRE", "s2", "50", "MEMBERS", "1", "a").ConfigureAwait(false);
+                await TestWait.UntilUtcAsync(DateTime.UtcNow.AddMilliseconds(300), ct).ConfigureAwait(false);
+
+                // Whether the command or the sweeper removes them first, the names and their order are the same.
+                List<string> seen = await p.RunAsync("HGETDEL", "h1", "FIELDS", "1", "a").ConfigureAwait(false);
+                seen.AddRange(await p.RunAsync("HRANDFIELD", "h2").ConfigureAwait(false));
+                seen.AddRange(await p.RunAsync("SPOP", "s1").ConfigureAwait(false));
+                seen.AddRange(await p.RunAsync("SADD", "s2", "b").ConfigureAwait(false));
+                Check.Equal("hexpired del", KeyEvents(seen, "h1"), "HGETDEL of the expired last field: " + String.Join(", ", seen));
+                Check.Equal("hexpired del", KeyEvents(seen, "h2"), "HRANDFIELD on a hash whose fields all expired: " + String.Join(", ", seen));
+                Check.Equal("sexpired del", KeyEvents(seen, "s1"), "SPOP on a set whose members all expired: " + String.Join(", ", seen));
+                Check.Equal("sexpired del sadd", KeyEvents(seen, "s2"), "SADD over a set whose members all expired: " + String.Join(", ", seen));
+                Check.Equal(seen.Count, 2 * (KeyEvents(seen, "h1") + " " + KeyEvents(seen, "h2") + " " + KeyEvents(seen, "s1") + " " + KeyEvents(seen, "s2")).Split(' ').Length, "keyspace and keyevent pairs only: " + String.Join(", ", seen));
+            }));
             return new TestSuiteDescriptor(SuiteId, "RESP keyspace notifications (T-KSN)", cases);
         }
 
@@ -570,6 +619,37 @@ namespace Test.Shared.Suites
                 string text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                 Check.True(response.IsSuccessStatusCode && text.Contains("Resp.NotifyKeyspaceEvents", StringComparison.Ordinal), "settings PUT applied live: " + text);
             }
+        }
+
+        /// <summary>
+        /// The keyevent names published for one key, in order, separated by spaces.
+        /// </summary>
+        private static string KeyEvents(List<string> events, string key)
+        {
+            List<string> names = new List<string>();
+            foreach (string line in events)
+            {
+                if (!line.StartsWith("KE ", StringComparison.Ordinal) || !line.EndsWith(" " + key, StringComparison.Ordinal)) continue;
+                names.Add(line.Substring(3, line.Length - 4 - key.Length));
+            }
+            return String.Join(" ", names);
+        }
+
+        /// <summary>
+        /// Expect Modified with the expiry event name, then Deleted named del, for one key.
+        /// </summary>
+        private static async Task ExpectExpiryEventsAsync(ObjectEventSubscription sub, string key, string expiredName)
+        {
+            List<string> seen = new List<string>();
+            while (true)
+            {
+                ObjectEvent? evt = await ExpiryTestHelper.NextAsync(sub).ConfigureAwait(false);
+                if (evt == null) break;
+                if (evt.Key != key) continue;
+                seen.Add(evt.EventType + ":" + (evt.Command ?? "(null)"));
+                if (evt.EventType == ObjectEventTypeEnum.Deleted) break;
+            }
+            Check.True(seen.Count >= 2 && seen[seen.Count - 2] == "Modified:" + expiredName && seen[seen.Count - 1] == "Deleted:del", "Modified " + expiredName + " then Deleted del: " + String.Join(", ", seen));
         }
 
         private static void Expect(List<string> actual, string what, params string[] expected)

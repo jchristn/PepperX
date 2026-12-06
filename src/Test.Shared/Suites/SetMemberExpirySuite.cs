@@ -430,10 +430,10 @@ namespace Test.Shared.Suites
                             ObjectEvent? evt = await ExpiryTestHelper.NextAsync(sub).ConfigureAwait(false);
                             if (evt == null) break;
                             if (evt.EventType == ObjectEventTypeEnum.Modified && evt.Command == "sexpired" && evt.ValueType == ValueTypeEnum.Set) sawExpired = true;
-                            if (evt.EventType == ObjectEventTypeEnum.Deleted && evt.Key == "b") sawDeleted = true;
+                            if (evt.EventType == ObjectEventTypeEnum.Deleted && evt.Key == "b" && evt.Command == "del") sawDeleted = true;
                         }
                         Check.True(sawExpired, "Modified sexpired published");
-                        Check.True(sawDeleted, "Deleted published for b");
+                        Check.True(sawDeleted, "Deleted named del published for b");
                     }
                 }));
             }
