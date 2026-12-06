@@ -7,6 +7,7 @@ namespace PepperX.Core.Memory.Engine
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.DataTypes.Rdb;
     using PepperX.Core.DataTypes.Streams;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
@@ -75,7 +76,7 @@ namespace PepperX.Core.Memory.Engine
                     created.AddEntry(added);
                     created.LastId = id;
                     created.EntriesAdded = 1;
-                    if (request.Trim != null) MemoryStreamSupport.Trim(created, request.Trim, request.Policy);
+                    if (request.Trim != null) MemoryStreamSupport.Trim(created, request.Trim, request.Policy, _Core.StreamNodeMaxEntries);
                     MemoryEntry inserted = _Core.Insert(container, request.Key, created, _Core.DefaultExpiry(container));
                     _Core.PublishModified(container, inserted, "xadd");
                     result.Id = id;
@@ -86,7 +87,7 @@ namespace PepperX.Core.Memory.Engine
                 stream.AddEntry(added);
                 stream.LastId = id;
                 stream.EntriesAdded++;
-                long trimmed = request.Trim != null ? MemoryStreamSupport.Trim(stream, request.Trim, request.Policy) : 0;
+                long trimmed = request.Trim != null ? MemoryStreamSupport.Trim(stream, request.Trim, request.Policy, _Core.StreamNodeMaxEntries) : 0;
                 _Core.Settle(container, entry, reserved, true);
                 _Core.Touched(entry);
                 _Core.PublishModified(container, entry, "xadd");
@@ -112,7 +113,7 @@ namespace PepperX.Core.Memory.Engine
                 MemoryEntry? entry;
                 MemoryStreamValue? stream = _Core.Lookup<MemoryStreamValue>(container, request.Key, out entry);
                 if (stream == null || entry == null || container == null) return result;
-                result.Count = MemoryStreamSupport.Trim(stream, request.Trim, request.Policy);
+                result.Count = MemoryStreamSupport.Trim(stream, request.Trim, request.Policy, _Core.StreamNodeMaxEntries);
                 if (result.Count > 0)
                 {
                     _Core.Settle(container, entry, 0, true);
@@ -980,8 +981,9 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
-        /// See <see cref="IStreamEngine.StreamInfoAsync"/>. The radix-tree figures are estimates from
-        /// <see cref="MemoryStreamSupport.NodeSize"/>; the idempotency fields report Redis's defaults (no producer
+        /// See <see cref="IStreamEngine.StreamInfoAsync"/>. <c>radix-tree-keys</c> counts the nodes Redis would lay
+        /// out for the entries under the live <c>stream-node-max-entries</c> (<see cref="StreamNodeSizer"/>), and
+        /// <c>radix-tree-nodes</c> is estimated from it; the idempotency fields report Redis's defaults (no producer
         /// ids are tracked).
         /// </summary>
         /// <param name="context">Context.</param>
@@ -999,12 +1001,12 @@ namespace PepperX.Core.Memory.Engine
                 if (stream == null) throw new CommandException(RedisErrors.NoSuchKey);
 
                 long length = stream.Entries.Count;
-                long nodes = (length + MemoryStreamSupport.NodeSize - 1) / MemoryStreamSupport.NodeSize;
+                long nodes = stream.NodeCount(_Core.StreamNodeMaxEntries);
                 MemoryStreamEntry? first = stream.Entries.First;
                 MemoryStreamEntry? last = stream.Entries.Last;
                 result.Length = length;
                 result.RadixTreeKeys = nodes;
-                result.RadixTreeNodes = Math.Max(1, nodes);
+                result.RadixTreeNodes = StreamNodeSizer.EstimateRadixTreeNodes(nodes);
                 result.LastGeneratedId = stream.LastId;
                 result.MaxDeletedEntryId = stream.MaxDeletedId;
                 result.EntriesAdded = stream.EntriesAdded;

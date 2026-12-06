@@ -652,7 +652,7 @@
       "RespMaxTransactionCommands": "一次 MULTI 或事务调用中最多可排队的命令数。",
       "RespMaxSubscriptionsPerConnection": "一个连接最多可订阅的频道和模式数。",
       "RespPubSubOutputBufferBytes": "落后超过此值的订阅者将被断开连接。",
-      "RespStreamNodeMaxEntries": "每个流存储节点的条目数。"
+      "RespStreamNodeMaxEntries": "每个流存储节点的条目数。0 表示不限制条目数。"
     },
     "storageErrors": {
       "integer": "请输入整数。",

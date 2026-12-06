@@ -148,6 +148,8 @@ namespace Test.Shared
                     TestTarget.Retarget(RespGeoSuite.Build(), TestTargetEnum.Memory),
                     RespStreamSuite.Build(),
                     TestTarget.Retarget(RespStreamSuite.Build(), TestTargetEnum.Memory),
+                    RespStreamNodeSuite.Build(),
+                    TestTarget.Retarget(RespStreamNodeSuite.Build(), TestTargetEnum.Memory),
                     RespStreamGroupSuite.Build(),
                     TestTarget.Retarget(RespStreamGroupSuite.Build(), TestTargetEnum.Memory, RespStreamGroupSuite.MemorySkips),
                     RespHashSuite.Build(),

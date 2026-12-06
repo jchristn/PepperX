@@ -58,7 +58,7 @@ namespace PepperX.Core.Memory.Engine
                 if (entry == null) return new DumpResult();
                 RdbValue? value = ToRdbValue(entry.Value, request.Key);
                 if (value == null) return new DumpResult();
-                return new DumpResult { Payload = RdbValueCodec.Default.Encode(value) };
+                return new DumpResult { Payload = new RdbValueCodec { StreamNodeMaxEntries = _Core.StreamNodeMaxEntries }.Encode(value) };
             }
         }
 

@@ -469,11 +469,11 @@ reports cross-field errors so `PUT /v1.0/admin/settings` can return `400`.
 | `Resp.MaxTransactionCommands` | 1 to 1,000,000 | |
 | `Resp.MaxSubscriptionsPerConnection` | 1 to 1,000,000 | |
 | `Resp.PubSubOutputBufferBytes` | 1 MiB to 1 GiB | A subscriber past this is disconnected, like Redis's pubsub output buffer limit |
-| `Resp.StreamNodeMaxEntries` | 1 to 1,000,000 | Exposed as `stream-node-max-entries` for `XADD ... LIMIT` semantics |
+| `Resp.StreamNodeMaxEntries` | 0 to 1,000,000 | Exposed as `stream-node-max-entries` (`CONFIG GET`/`SET`); `0` means no entry limit (nodes close at 4096 bytes only). Both engines read it live for approximate trims (`~`, default `LIMIT` 100 times it), `XINFO STREAM` node counts, and `DUMP` |
 | `RequestHistory.MemoryMaxEntries` | 0 to 1,000,000 | Memory mode only; `0` disables capture |
 
 **Live changes without restart:** eviction policy, memory limit (lowering it evicts immediately or,
-under `noeviction`, refuses growth), sample size, keyspace notification flags, active-expiry knobs,
+under `noeviction`, refuses growth), sample size, keyspace notification flags, `stream-node-max-entries`, active-expiry knobs,
 snapshot delay. They change through `PUT /v1.0/admin/settings` and RESP `CONFIG SET`; `CONFIG GET`
 reflects them. Changes that need a restart say so in the response and the dashboard, and a change
 of mode in either direction carries a data-loss warning.

@@ -652,7 +652,7 @@
       "RespMaxTransactionCommands": "1 つの MULTI またはトランザクション呼び出しでキューに入れられるコマンドの最大数です。",
       "RespMaxSubscriptionsPerConnection": "1 つの接続がサブスクライブできるチャンネルとパターンの最大数です。",
       "RespPubSubOutputBufferBytes": "これより遅れたサブスクライバーは切断されます。",
-      "RespStreamNodeMaxEntries": "ストリームのストレージノードあたりのエントリ数です。"
+      "RespStreamNodeMaxEntries": "ストリームのストレージノードあたりのエントリ数です。0 はエントリ数の制限なしを意味します。"
     },
     "storageErrors": {
       "integer": "整数を入力してください。",

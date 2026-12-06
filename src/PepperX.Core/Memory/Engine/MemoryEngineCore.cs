@@ -43,6 +43,24 @@ namespace PepperX.Core.Memory.Engine
         internal long MaxJsonDocumentBytes { get; set; } = PepperX.Core.DataTypes.Json.JsonEngineSupport.DefaultMaxDocumentBytes;
 
         /// <summary>
+        /// The RESP settings whose <c>StreamNodeMaxEntries</c> the stream commands read live, or null for Redis's
+        /// default.
+        /// </summary>
+        internal PepperX.Core.Settings.RespSettings? Resp { get; set; } = null;
+
+        /// <summary>
+        /// The live <c>stream-node-max-entries</c> (0 for no entry limit).
+        /// </summary>
+        internal long StreamNodeMaxEntries
+        {
+            get
+            {
+                PepperX.Core.Settings.RespSettings? resp = Resp;
+                return resp != null ? resp.StreamNodeMaxEntries : PepperX.Core.DataTypes.Rdb.StreamNodeSizer.DefaultMaxEntries;
+            }
+        }
+
+        /// <summary>
         /// Whether publishing an event would deliver it.
         /// </summary>
         internal bool EventsEnabled
@@ -86,7 +104,7 @@ namespace PepperX.Core.Memory.Engine
         /// <returns>The view.</returns>
         internal MemoryEngineCore ForTransaction()
         {
-            return new MemoryEngineCore(Store, Events, true) { MaxJsonDocumentBytes = MaxJsonDocumentBytes };
+            return new MemoryEngineCore(Store, Events, true) { MaxJsonDocumentBytes = MaxJsonDocumentBytes, Resp = Resp };
         }
 
         /// <summary>

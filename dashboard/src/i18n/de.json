@@ -652,7 +652,7 @@
       "RespMaxTransactionCommands": "Höchstzahl der Befehle, die in einem MULTI oder Transaktionsaufruf eingereiht werden.",
       "RespMaxSubscriptionsPerConnection": "Höchstzahl der Kanäle und Muster, die eine Verbindung abonnieren darf.",
       "RespPubSubOutputBufferBytes": "Ein Abonnent, der weiter zurückliegt, wird getrennt.",
-      "RespStreamNodeMaxEntries": "Einträge pro Stream-Speicherknoten."
+      "RespStreamNodeMaxEntries": "Einträge pro Stream-Speicherknoten; 0 bedeutet keine Begrenzung der Einträge."
     },
     "storageErrors": {
       "integer": "Geben Sie eine ganze Zahl ein.",

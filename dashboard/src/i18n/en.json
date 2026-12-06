@@ -652,7 +652,7 @@
       "RespMaxTransactionCommands": "Most commands queued in one MULTI or transaction call.",
       "RespMaxSubscriptionsPerConnection": "Most channels and patterns one connection may subscribe to.",
       "RespPubSubOutputBufferBytes": "A subscriber further behind than this is disconnected.",
-      "RespStreamNodeMaxEntries": "Entries per stream storage node."
+      "RespStreamNodeMaxEntries": "Entries per stream storage node; 0 means no entry limit."
     },
     "storageErrors": {
       "integer": "Enter a whole number.",

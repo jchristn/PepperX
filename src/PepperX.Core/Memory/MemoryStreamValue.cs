@@ -91,6 +91,11 @@ namespace PepperX.Core.Memory
         private long _EntryBytes = 0;
         private long _ConsumerCount = 0;
         private long _PendingCount = 0;
+        private long _EntryVersion = 0;
+        private long _CachedNodes = -1;
+        private long _CachedNodesVersion = -1;
+        private long _CachedNodesMaxEntries = -1;
+        private readonly object _NodeCacheLock = new object();
 
         #endregion
 
@@ -116,6 +121,7 @@ namespace PepperX.Core.Memory
         {
             if (!_Entries.Add(entry)) return false;
             _EntryBytes += entry.AccountedBytes;
+            _EntryVersion++;
             return true;
         }
 
@@ -129,7 +135,30 @@ namespace PepperX.Core.Memory
             MemoryStreamEntry removed;
             if (!_Entries.Remove(id, out removed)) return false;
             _EntryBytes -= removed.AccountedBytes;
+            _EntryVersion++;
             return true;
+        }
+
+        /// <summary>
+        /// The number of stream nodes Redis would hold for the current entries appended in id order with a
+        /// <c>stream-node-max-entries</c> of <paramref name="maxEntries"/> (<c>radix-tree-keys</c>). Cached until the
+        /// entries or the setting change, so repeated <c>XINFO STREAM</c> calls do not walk the stream.
+        /// </summary>
+        /// <param name="maxEntries"><c>stream-node-max-entries</c> (0 for no entry limit).</param>
+        /// <returns>Nodes.</returns>
+        internal long NodeCount(long maxEntries)
+        {
+            // Readers share the key lock, so the cache has its own.
+            lock (_NodeCacheLock)
+            {
+                if (_CachedNodesVersion == _EntryVersion && _CachedNodesMaxEntries == maxEntries) return _CachedNodes;
+                PepperX.Core.DataTypes.Rdb.StreamNodeSizer sizer = new PepperX.Core.DataTypes.Rdb.StreamNodeSizer(maxEntries);
+                foreach (MemoryStreamEntry e in _Entries.Range(StreamId.Min, StreamId.Max, false)) sizer.Append(e.Id, e.FieldsAndValues);
+                _CachedNodes = sizer.Nodes;
+                _CachedNodesVersion = _EntryVersion;
+                _CachedNodesMaxEntries = maxEntries;
+                return _CachedNodes;
+            }
         }
 
         /// <summary>

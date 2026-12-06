@@ -652,7 +652,7 @@
       "RespMaxTransactionCommands": "Nombre maximal de commandes en file dans un appel MULTI ou une transaction.",
       "RespMaxSubscriptionsPerConnection": "Nombre maximal de canaux et de motifs auxquels une connexion peut s'abonner.",
       "RespPubSubOutputBufferBytes": "Un abonné plus en retard que cette valeur est déconnecté.",
-      "RespStreamNodeMaxEntries": "Entrées par nœud de stockage de flux."
+      "RespStreamNodeMaxEntries": "Entrées par nœud de stockage de flux ; 0 signifie aucune limite d'entrées."
     },
     "storageErrors": {
       "integer": "Saisissez un nombre entier.",
