@@ -389,8 +389,8 @@ namespace Test.Shared.Suites
                         Extent before = (await stack.Db.Extents.ReadActiveAsync(context.Container.Id, "s", ct).ConfigureAwait(false))!;
                         Check.Equal(3L, before.MemberCount, "three members");
                         Check.Equal(6L, before.MemberBytes, "member bytes");
-                        await Task.Delay(700, ct).ConfigureAwait(false);
-                        await ExpectAsync(engine, context, ":1\r\n", ct, "SCARD", "s").ConfigureAwait(false);
+                        // Member expiry is judged on the PostgreSQL clock: wait for the state rather than sleep a fixed time.
+                        Check.True(await TestWait.UntilAsync(async () => await EngineScript.ExecuteAsync(engine, context, new string[] { "SCARD", "s" }, ct).ConfigureAwait(false) == ":1\r\n", ct).ConfigureAwait(false), "SCARD s after the members expire");
                         Extent after = (await stack.Db.Extents.ReadActiveAsync(context.Container.Id, "s", ct).ConfigureAwait(false))!;
                         Check.Equal(1L, after.MemberCount, "member_count follows the purge");
                         Check.Equal(1L, after.MemberBytes, "member_bytes follows the purge");
@@ -410,9 +410,13 @@ namespace Test.Shared.Suites
                         await ExpectAsync(engine, context, ":1\r\n", ct, "SADD", "a", "z").ConfigureAwait(false);
                         await ExpectAsync(engine, context, ":1\r\n", ct, "SADDEX", "b", "PX", "300", "MEMBERS", "1", "x").ConfigureAwait(false);
                         Extent b = (await stack.Db.Extents.ReadActiveAsync(context.Container.Id, "b", ct).ConfigureAwait(false))!;
-                        await Task.Delay(700, ct).ConfigureAwait(false);
-
-                        long removed = await stack.Sweeper.SweepSetMembersAsync(ct).ConfigureAwait(false);
+                        // Member expiry is judged on the PostgreSQL clock: sweep until the three members are due and gone.
+                        long removed = 0;
+                        await TestWait.UntilAsync(async () =>
+                        {
+                            removed += await stack.Sweeper.SweepSetMembersAsync(ct).ConfigureAwait(false);
+                            return removed >= 3;
+                        }, ct).ConfigureAwait(false);
                         Check.True(removed >= 3, "at least the three expired members were removed");
                         Extent? a = await stack.Db.Extents.ReadActiveAsync(context.Container.Id, "a", ct).ConfigureAwait(false);
                         Check.True(a != null && a.MemberCount == 1 && a.MemberBytes == 1, "a keeps z with exact counters");

@@ -816,8 +816,8 @@ namespace Test.Shared.Suites.Vectors
 
             await OkAsync(engine, context, token, "VADD", "short", "VALUES", "1", "1", "x").ConfigureAwait(false);
             Check.Equal(":1\r\n", await RunAsync(engine, context, token, "PEXPIRE", "short", "30").ConfigureAwait(false), "PEXPIRE");
-            await Task.Delay(120, token).ConfigureAwait(false);
-            Check.Equal(":0\r\n", await RunAsync(engine, context, token, "EXISTS", "short").ConfigureAwait(false), "expired");
+            // Durable expiry is judged on the PostgreSQL clock: wait for the state rather than sleep a fixed time.
+            Check.True(await TestWait.UntilAsync(async () => await RunAsync(engine, context, token, "EXISTS", "short").ConfigureAwait(false) == ":0\r\n", token).ConfigureAwait(false), "expired");
             Check.Equal(":0\r\n", await RunAsync(engine, context, token, "VCARD", "short").ConfigureAwait(false), "an expired set reads as missing");
             Check.Equal("#t\r\n", await RunAsync(engine, context, token, "VADD", "short", "VALUES", "2", "1", "0", "y").ConfigureAwait(false), "a new set with another dimension after expiry");
 

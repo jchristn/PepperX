@@ -498,7 +498,7 @@ namespace Test.Shared.Suites
             Stopwatch sw = Stopwatch.StartNew();
             while (await stack.Storage.ExistsAsync(location, ct))
             {
-                Check.True(sw.Elapsed < TimeSpan.FromSeconds(10), "replaced extent file removed");
+                Check.True(sw.Elapsed < TimeSpan.FromSeconds(30), "replaced extent file removed");
                 await Task.Delay(50, ct);
             }
         }

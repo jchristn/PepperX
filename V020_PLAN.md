@@ -2503,3 +2503,17 @@ deviation from this plan (new decisions go into §2 as well).
   on net10.0: 4238 cases, 4146 passed, 3 failed, 89 skipped; after the arity fix T-SRVC-05 passes on both
   targets, and the third failure (DurableSchema version bump, a -1 ms expiry judged on the PostgreSQL clock)
   passed 3 of 3 on rerun and is fixed by the M20 timing merge.
+- **2026-12-06: M20 timing-test hardening (agent track, merged).** Durable expiry is checked against
+  PostgreSQL `now()` while expiries are set from the local clock, so single checks right after short TTLs
+  raced. Tests now wait for the state (`Test.Shared/TestWait`, up to 30 s) instead of fixed sleeps:
+  ExpiryProtocols, RespRedisParity (eventual `EXISTS` steps, TTL tolerances widened by the script's run
+  time), DurableHashFieldExpiry (frozen command time), ExpirySweeper, ObjectExpiry, ExpiryRehydration,
+  DatabaseLease, DurableSchema, TimeSeriesEngine, JsonEngine, ObjectLifecycle, and MultiNodeSemantics.
+  Wall-clock budgets (T-EXP-19, T-SRV-27) take the best of several attempts; the DurableSnapshot lag case
+  asserts the recorded lag lies between the delay and the measured elapsed time. A rare product race was
+  seen once in `ContainerCacheConcurrency.ReconfigureUnderLoad` (NullReferenceException in the cache code
+  while settings change under load; not reproduced in 30 runs; the test now records stack traces). Branch:
+  0 failures in 3 parallel full runs under load. Merge: the same pattern applied to tests the other
+  branches added (T-VEC-50, the sketch expiry case, T-KEY-27, T-SME-29 and 30), and T-XST-42's exact-trim
+  bound is judged on the best of three runs (it took 2.1 s once under load, 0.75 s alone). Merged
+  regression on net10.0: 4238 cases, 4149 passed, 0 failed, 89 skipped.

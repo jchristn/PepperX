@@ -41,15 +41,18 @@ namespace Test.Shared.Suites
                             string c;
                             Dictionary<string, string> locations = new Dictionary<string, string>();
                             DateTime longExpiry;
+                            // Rebuild judges expiry on the local clock. Five seconds leaves room for the writes and the
+                            // clearing of "persisted" under load; the rebuild waits until the moment has passed.
+                            DateTime lapseAt = DateTime.UtcNow.AddSeconds(5);
                             await using (IMetadataDatabaseDriver source = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(sourceDb), null, ct))
                             using (ServiceStack stack = await ServiceStack.CreateAsync(source, root, DeleteCoordinationModeEnum.Cluster, "rehy-src", ct))
                             {
                                 c = await ExpiryTestHelper.NewContainerAsync(stack, 900, ct);
                                 await ExpiryTestHelper.WriteAsync(stack, c, "forever", "a", ObjectExpiry.Never, ct);
                                 longExpiry = (await ExpiryTestHelper.WriteAsync(stack, c, "later", "b", ObjectExpiry.FromTtlSeconds(3600), ct)).ExpiresUtc!.Value;
-                                await ExpiryTestHelper.WriteAsync(stack, c, "lapsed", "c", ObjectExpiry.At(DateTime.UtcNow.AddSeconds(1)), ct);
+                                await ExpiryTestHelper.WriteAsync(stack, c, "lapsed", "c", ObjectExpiry.At(lapseAt), ct);
                                 await ExpiryTestHelper.WriteAsync(stack, c, "expired-later", "d", ObjectExpiry.FromTtlSeconds(3600), ct);
-                                await ExpiryTestHelper.WriteAsync(stack, c, "persisted", "e", ObjectExpiry.At(DateTime.UtcNow.AddSeconds(1)), ct);
+                                await ExpiryTestHelper.WriteAsync(stack, c, "persisted", "e", ObjectExpiry.At(lapseAt), ct);
 
                                 // Changes made after the write live in the sidecar, not the immutable header.
                                 await ExpiryTestHelper.ExpireNowAsync(stack, c, "expired-later", ct);
@@ -65,7 +68,7 @@ namespace Test.Shared.Suites
                                 }
                             }
 
-                            await Task.Delay(1500, ct);
+                            await TestWait.UntilUtcAsync(lapseAt.AddMilliseconds(100), ct);
 
                             await using (IMetadataDatabaseDriver target = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(targetDb), null, ct))
                             {

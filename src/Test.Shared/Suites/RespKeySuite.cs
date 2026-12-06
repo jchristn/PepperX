@@ -382,11 +382,13 @@ COPY {p}missing {p}missing
                 Check.Equal("+OK\r\n", await px.CommandAsync("SET", "live", "v"), "SET");
                 for (int i = 0; i < 30; i++) await px.CommandAsync("SET", "gone" + i.ToString(CultureInfo.InvariantCulture), "v", "PX", "20");
                 await Task.Delay(150, ct);
+                // Durable expiry is judged on the PostgreSQL clock: wait until the short keys count as expired.
+                Check.True(await TestWait.UntilAsync(async () => await px.CommandAsync("RANDOMKEY") == "$4\r\nlive\r\n", ct), "the short keys expire");
                 for (int i = 0; i < 100; i++) Check.Equal("$4\r\nlive\r\n", await px.CommandAsync("RANDOMKEY"), "only the live key");
                 await px.CommandAsync("DEL", "live");
                 for (int i = 0; i < 5; i++) await px.CommandAsync("SET", "short" + i.ToString(CultureInfo.InvariantCulture), "v", "PX", "20");
                 await Task.Delay(150, ct);
-                Check.Equal("$-1\r\n", await px.CommandAsync("RANDOMKEY"), "only expired keys left: nil");
+                Check.True(await TestWait.UntilAsync(async () => await px.CommandAsync("RANDOMKEY") == "$-1\r\n", ct), "only expired keys left: nil");
             }));
         }
 

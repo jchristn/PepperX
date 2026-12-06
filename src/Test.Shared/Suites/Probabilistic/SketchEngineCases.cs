@@ -407,8 +407,8 @@ namespace Test.Shared.Suites.Probabilistic
             string ttl = await s.RunAsync("TTL", "r").ConfigureAwait(false);
             Check.True(ttl == ":100\r\n" || ttl == ":99\r\n", "a write keeps the TTL on " + s.Target + ": " + ttl);
             Check.Equal(":1\r\n", await s.RunAsync("PEXPIRE", "r", "1").ConfigureAwait(false), "PEXPIRE");
-            await Task.Delay(30, token).ConfigureAwait(false);
-            Check.Equal(":0\r\n", await s.RunAsync("EXISTS", "r").ConfigureAwait(false), "expired on " + s.Target);
+            // Durable expiry is judged on the PostgreSQL clock: wait for the state rather than sleep a fixed time.
+            Check.True(await TestWait.UntilAsync(async () => await s.RunAsync("EXISTS", "r").ConfigureAwait(false) == ":0\r\n", token).ConfigureAwait(false), "expired on " + s.Target);
             string gone = await s.RunAsync(f.Reads[0][0], "r").ConfigureAwait(false);
             Check.True(gone.StartsWith("-", StringComparison.Ordinal), "an expired sketch is missing: " + gone);
 

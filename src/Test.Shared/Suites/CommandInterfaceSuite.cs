@@ -378,7 +378,7 @@ namespace Test.Shared.Suites
                 HttpClient client = await DataTypeApi.ClientAsync(ct);
                 bool command = false;
                 bool transaction = false;
-                DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+                DateTime deadline = DateTime.UtcNow.AddSeconds(30);
                 while ((!command || !transaction) && DateTime.UtcNow < deadline)
                 {
                     await Task.Delay(250, ct);
@@ -407,7 +407,7 @@ namespace Test.Shared.Suites
                     });
                     listener.Start();
                     await R(c, "tm", "SET", ct, "v");
-                    DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+                    DateTime deadline = DateTime.UtcNow.AddSeconds(30);
                     while (Volatile.Read(ref seen) == 0 && DateTime.UtcNow < deadline) await Task.Delay(50, ct);
                 }
                 Check.True(seen > 0, "request counted under the route template");
