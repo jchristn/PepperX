@@ -652,7 +652,7 @@
       "RespMaxTransactionCommands": "1 つの MULTI またはトランザクション呼び出しでキューに入れられるコマンドの最大数です。",
       "RespMaxSubscriptionsPerConnection": "1 つの接続がサブスクライブできるチャンネルとパターンの最大数です。",
       "RespPubSubOutputBufferBytes": "これより遅れたサブスクライバーは切断されます。",
-      "RespStreamNodeMaxEntries": "ストリームのストレージノードあたりのエントリ数です。"
+      "RespStreamNodeMaxEntries": "ストリームのストレージノードあたりのエントリ数です。0 はエントリ数の制限なしを意味します。"
     },
     "storageErrors": {
       "integer": "整数を入力してください。",
@@ -898,7 +898,7 @@
     "unavailable": "このノードでは検索を利用できません",
     "unavailableHint": "ノードが検索コマンドを不明と応答しました。検索コマンドはクエリエンジンとともに提供されます。それ以外のコンソール機能は検索なしで動作します。",
     "noIndexes": "検索インデックスはありません",
-    "noIndexesHint": "コマンドコンソールで FT.CREATE を使って作成してから、ここに戻ってください。",
+    "noIndexesHint": "「インデックスを作成」またはコマンドコンソールの FT.CREATE で作成してください。",
     "indexTitle": "インデックス {{name}}",
     "prefixes": "プレフィックス: {{prefixes}}",
     "documents": "ドキュメント",
@@ -939,7 +939,22 @@
     "count": "件数",
     "removeStep": "ステップを削除",
     "runAggregate": "集計を実行",
-    "total": "結果: {{formatted}}"
+    "total": "結果: {{formatted}}",
+    "createIndex": "インデックスを作成",
+    "dropIndex": "インデックスを削除",
+    "dbZeroHint": "検索インデックスは、RESP データベース 0 に割り当てられたコンテナ (または RESP データベースに割り当てられていないコンテナ) にのみ作成できます。Redis はほかのデータベースでの FT.CREATE を拒否します。",
+    "dbZeroBlocked": "コンテナ {{container}} は RESP データベース {{database}} に割り当てられているため、検索インデックスを持てません。データベース 0 に割り当てる (コンテナ、RESP データベース) か、別のコンテナを選んでください。",
+    "dbZeroError": "サーバーがインデックスを拒否しました: \"Cannot create index on db != 0\"。コンテナ {{container}} は RESP データベース {{database}} に割り当てられています。インデックスはデータベース 0 に割り当てられたコンテナにのみ作成できます。",
+    "createTitle": "{{container}} に検索インデックスを作成",
+    "createOn": "キーの種類",
+    "createPrefixes": "キーのプレフィックス",
+    "createPrefixesHint": "カンマ区切り。空にすると、その種類のすべてのキーをインデックスします。",
+    "createSchema": "スキーマ",
+    "createSchemaHint": "FT.CREATE の SCHEMA 以降と同じ形式のフィールド。例: title TEXT SORTABLE price NUMERIC",
+    "createNameRequired": "インデックスの名前を入力してください。",
+    "createSchemaRequired": "スキーマのフィールドを 1 つ以上入力してください (引用符は対にしてください)。",
+    "dropTitle": "インデックス {{name}} を削除しますか?",
+    "dropMessage": "FT.DROPINDEX はインデックス {{name}} を削除します。インデックスされたキーはコンテナに残ります。"
   },
   "backups": {
     "title": "バックアップ",

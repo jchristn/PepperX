@@ -5,6 +5,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
     using System.Threading;
     using PepperX.Core.DataTypes.Search.Aggregate;
     using PepperX.Core.DataTypes.Search.Index;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// One index of a container as an engine holds it: the definition (and the <c>FT.CREATE</c>/<c>FT.ALTER</c>
@@ -221,6 +222,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
         internal long Apply(string key, ISearchDocument? document, long dueMs)
         {
             long delta = 0;
+            int indexed = 0;
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
             _Lock.EnterWriteLock();
             try
@@ -235,6 +237,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 {
                     string? error;
                     long id = _Index.Upsert(document, out error);
+                    indexed = id == 0 ? -1 : 1;
                     if (id == 0)
                     {
                         Interlocked.Increment(ref _Failures);
@@ -259,6 +262,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
             {
                 _Lock.ExitWriteLock();
             }
+            if (indexed != 0) SearchTelemetry.RecordIndexed(indexed > 0);
             return delta;
         }
 

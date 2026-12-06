@@ -328,11 +328,8 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
   }
 
   /**
-   * Read the Memory-mode memory section with the `Memory` operation.
-   *
-   * Pending M14-02: the operation follows V020_PLAN.md; verify at merge. A server without it does
-   * not answer, so the call fails when the client's timeout elapses.
-   * @throws {NotSupportedInModeError} On a Durable node.
+   * Read memory accounting with the `Memory` operation. A Durable node answers with `applicable`
+   * false and zero counters; it does not throw.
    */
   async memoryStatistics(): Promise<MemoryStatistics> {
     return toMemoryStatistics(this.require(await this.send('Memory')));

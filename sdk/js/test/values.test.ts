@@ -19,7 +19,9 @@ import {
   JsonValue,
   ListValue,
   NotSupportedInModeError,
+  PepperXClient,
   PepperXError,
+  SearchIndexInfo,
   SetValue,
   SortedSetValue,
   StreamEntry,
@@ -35,7 +37,7 @@ import {
   transactionFromWire,
   transactionToWire,
 } from '../src/index.js';
-import { toBackup, toObjectEvent, toObjectMetadata, toStatistics, toTopKeys, toWriteResult } from '../src/mappers.js';
+import { toBackup, toMemoryStatistics, toObjectEvent, toObjectMetadata, toStatistics, toTopKeys, toWriteResult } from '../src/mappers.js';
 
 const fixtures = {
   hash: '{"Type":"Hash","Encoding":"Utf8","Count":2,"Value":{"name":"Ada","visits":"42"},"FieldExpiresUtc":{"visits":"2026-12-06T00:00:00.000Z"}}',
@@ -244,6 +246,100 @@ describe('CommandReply', () => {
   });
 });
 
+// FT.INFO as PepperX sends it over /command and the REST index route: a map, attributes as flat
+// arrays with value-less flags, doubles as text.
+const ftInfoMap = {
+  index_name: 'idx',
+  index_options: [],
+  index_definition: { key_type: 'HASH', prefixes: ['doc:', 'other:'], default_score: '1', indexes_all: 'false' },
+  attributes: [
+    ['identifier', 'name', 'attribute', 'name', 'type', 'TEXT', 'WEIGHT', '2', 'NOSTEM', 'SORTABLE'],
+    ['identifier', 'city', 'attribute', 'city', 'type', 'TAG', 'SEPARATOR', ';', 'CASESENSITIVE'],
+    ['identifier', 'n', 'attribute', 'n', 'type', 'NUMERIC', 'SORTABLE'],
+    ['identifier', 'v', 'attribute', 'v', 'type', 'VECTOR', 'algorithm', 'FLAT', 'data_type', 'FLOAT32', 'dim', 2, 'distance_metric', 'COSINE'],
+  ],
+  num_docs: 3,
+  max_doc_id: 4,
+  num_terms: 7,
+  num_records: 12,
+  hash_indexing_failures: 1,
+  total_indexing_time: '0.7619',
+  indexing: 1,
+  percent_indexed: '0.5',
+  number_of_uses: 9,
+  total_index_memory_sz_mb: '0.25',
+  gc_stats: { bytes_collected: '0' },
+};
+
+describe('SearchIndexInfo', () => {
+  it('parses the map PepperX sends, with flat attributes and text numbers', () => {
+    const info = SearchIndexInfo.fromReply(CommandReply.fromWire({ Reply: ftInfoMap }));
+    expect([info.indexName, info.keyType, info.prefixes, info.defaultScore]).toEqual(['idx', 'HASH', ['doc:', 'other:'], 1]);
+    expect(info.attributes).toHaveLength(4);
+    const name = info.attributes[0];
+    expect([name.identifier, name.attribute, name.type, name.option('weight'), name.flags]).toEqual(['name', 'name', 'TEXT', '2', ['NOSTEM', 'SORTABLE']]);
+    expect(name.sortable).toBe(true);
+    expect(info.attribute('city')!.hasFlag('casesensitive')).toBe(true);
+    expect(info.attribute('city')!.option('SEPARATOR')).toBe(';');
+    expect([info.attribute('n')!.sortable, info.attribute('n')!.options]).toEqual([true, {}]);
+    expect([info.attribute('v')!.option('dim'), info.attribute('v')!.option('distance_metric'), info.attribute('v')!.flags]).toEqual(['2', 'COSINE', []]);
+    expect([info.numDocs, info.maxDocId, info.numTerms, info.numRecords]).toEqual([3, 4, 7, 12]);
+    expect([info.indexing, info.percentIndexed, info.hashIndexingFailures, info.numberOfUses]).toEqual([true, 0.5, 1, 9]);
+    expect([info.totalIndexingTimeMs, info.totalIndexMemoryMb]).toEqual([0.7619, 0.25]);
+    expect(info.fields.has('gc_stats')).toBe(true);
+    expect(SearchIndexInfo.fromReply(ftInfoMap).indexName).toBe('idx'); // the REST route's body
+  });
+
+  it("parses Redis's RESP2 flat array and RESP3 attribute maps", () => {
+    const flat = SearchIndexInfo.fromReply(
+      new CommandReply([
+        'index_name', 'idx', 'index_options', ['NOOFFSETS'],
+        'index_definition', ['key_type', 'JSON', 'prefixes', [''], 'filter', '@n>1', 'default_language', 'german', 'default_score', '0.5'],
+        'attributes', [
+          ['identifier', '$.title', 'attribute', 'title', 'type', 'TEXT', 'WEIGHT', '1', 'SORTABLE', 'NOSTEM'],
+          ['identifier', '$.n', 'attribute', 'n', 'type', 'NUMERIC', 'SORTABLE', 'UNF'],
+        ],
+        'num_docs', '5', 'indexing', '0', 'percent_indexed', '1',
+      ]),
+    );
+    expect([flat.indexName, flat.keyType, flat.indexOptions, flat.prefixes]).toEqual(['idx', 'JSON', ['NOOFFSETS'], ['']]);
+    expect([flat.filter, flat.defaultLanguage, flat.defaultScore]).toEqual(['@n>1', 'german', 0.5]);
+    expect(flat.attribute('$.title')!.attribute).toBe('title');
+    expect(flat.attribute('title')!.hasFlag('SORTABLE') && flat.attribute('title')!.hasFlag('NOSTEM')).toBe(true);
+    expect(flat.attribute('n')!.flags).toEqual(['SORTABLE', 'UNF']);
+    expect([flat.numDocs, flat.indexing, flat.percentIndexed]).toEqual([5, false, 1]);
+
+    const resp3 = SearchIndexInfo.fromReply({
+      index_name: 'idx',
+      index_definition: { key_type: 'HASH', prefixes: ['doc:'], default_score: 1 },
+      attributes: [
+        { identifier: 'name', attribute: 'name', type: 'TEXT', WEIGHT: 2, flags: ['SORTABLE', 'NOSTEM'] },
+        { identifier: 'v', attribute: 'v', type: 'VECTOR', dim: 2, flags: [] },
+      ],
+      num_docs: 1,
+      indexing: 0,
+      percent_indexed: 1.0,
+    });
+    expect([resp3.attributes[0].sortable, resp3.attributes[0].hasFlag('NOSTEM'), resp3.attributes[0].option('WEIGHT')]).toEqual([true, true, '2']);
+    expect([resp3.attributes[1].option('dim'), resp3.attributes[1].flags]).toEqual(['2', []]);
+    expect([resp3.numDocs, resp3.percentIndexed]).toEqual([1, 1]);
+  });
+
+  it('reads the REST index route; 404 is null', async () => {
+    const fakeFetch = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/v1.0/containers/c/indexes/idx')) {
+        return new Response(JSON.stringify(ftInfoMap), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ Error: 'NotFound', Message: 'no index', StatusCode: 404 }), { status: 404 });
+    }) as typeof fetch;
+    const client = new PepperXClient('http://test', { fetch: fakeFetch });
+    const info = await client.readIndexInfo('c', 'idx');
+    expect([info!.indexName, info!.attributes.length]).toEqual(['idx', 4]);
+    expect(await client.readIndexInfo('c', 'missing')).toBeNull();
+  });
+});
+
 describe('errors', () => {
   it('chooses the subclass for each new error type', () => {
     expect(createPepperXError('InsufficientStorage', 507, 'full')).toBeInstanceOf(InsufficientStorageError);
@@ -325,8 +421,44 @@ describe('wire models', () => {
       valueType: 'Hash',
       bytes: 10,
       memberCount: 2,
+      expiresUtc: null,
+      idleSeconds: 0,
     });
     expect(toTopKeys([{ Container: 'c', Key: 'k', SizeBytes: 5 }]).keys[0].bytes).toBe(5);
     expect(toTopKeys({ Objects: [{ Key: 'k', MemoryBytes: 7 }] }).keys[0].bytes).toBe(7);
+  });
+
+  it('maps Applicable on the memory reports (false on a Durable node)', () => {
+    const durable = toMemoryStatistics({ Applicable: false, Mode: 'Durable', MaxMemoryBytes: 0 });
+    expect([durable.applicable, durable.mode, durable.maxMemoryBytes]).toEqual([false, 'Durable', 0]);
+    const memory = toMemoryStatistics({ Applicable: true, Mode: 'Memory', MaxMemoryBytes: 1048576, UsedBytes: 4200 });
+    expect([memory.applicable, memory.maxMemoryBytes, memory.usedBytes]).toEqual([true, 1048576, 4200]);
+    expect(toMemoryStatistics({ UsedBytes: 1 }).applicable).toBe(true);
+
+    const none = toTopKeys({ Applicable: false, Mode: 'Durable', KeysScanned: 0, Keys: [] });
+    expect([none.applicable, none.mode, none.keys.length]).toEqual([false, 'Durable', 0]);
+    const top = toTopKeys({
+      Applicable: true,
+      Mode: 'Memory',
+      KeysScanned: 7,
+      Keys: [{ Container: 'c', Key: 'big', ValueType: 'Hash', AccountedBytes: 4300, MemberCount: 1, ExpiresUtc: '2026-12-06T10:00:00Z', IdleSeconds: 3 }],
+    });
+    expect([top.applicable, top.keysScanned, top.keys[0].bytes, top.keys[0].idleSeconds]).toEqual([true, 7, 4300, 3]);
+    expect(top.keys[0].expiresUtc?.toISOString()).toBe('2026-12-06T10:00:00.000Z');
+    expect(toTopKeys([]).applicable).toBe(true);
+  });
+
+  it('reads Applicable false from a Durable node without throwing', async () => {
+    const durableFetch = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const body = url.includes('/top-keys')
+        ? { Applicable: false, Mode: 'Durable', KeysScanned: 0, Keys: [] }
+        : { Applicable: false, Mode: 'Durable', MaxMemoryBytes: 0 };
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    const client = new PepperXClient('http://test', { fetch: durableFetch });
+    expect((await client.memoryStatistics()).applicable).toBe(false);
+    const top = await client.topKeys(10);
+    expect([top.applicable, top.keys.length]).toEqual([false, 0]);
   });
 });

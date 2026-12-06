@@ -311,7 +311,7 @@ Wrappers cover the common operations of each family:
 | Bloom filters | `BloomReserveAsync`, `BloomAddAsync`, `BloomExistsAsync` |
 | Time series | `TimeSeriesCreateAsync`, `TimeSeriesAddAsync`, `TimeSeriesRangeAsync` |
 | Vector sets | `VectorAddAsync`, `VectorSimilarAsync` (by vector or by element) |
-| Search | `SearchIndexAsync`, `AggregateIndexAsync`, `ListIndexesAsync`, `IndexInfoAsync` |
+| Search | `SearchIndexAsync`, `AggregateIndexAsync`, `ListIndexesAsync`, `IndexInfoAsync` (raw), `SearchIndexInfoAsync` (typed) |
 
 ```csharp
 await client.SortedSetAddAsync("app", "leaderboard", new Dictionary<string, double> { { "ada", 120 }, { "grace", 99.5 } });
@@ -320,6 +320,19 @@ List<SortedSetEntry> top = await client.SortedSetRangeAsync("app", "leaderboard"
 
 The search wrappers are named `SearchIndexAsync` and `AggregateIndexAsync` because `SearchAsync`
 already searches objects by label and tag.
+
+`SearchIndexInfoAsync` runs `FT.INFO` and returns a `SearchIndexInfo`: the index name, key type and
+prefixes, document and term counts, `Indexing` and `PercentIndexed` for background indexing, and the
+schema as `SearchIndexAttribute` entries (identifier, attribute name, type, keyed `Options` such as
+`WEIGHT` or `SEPARATOR`, and value-less `Flags` such as `SORTABLE` or `NOSTEM`). Every other field
+stays in `Fields` under Redis's name. On the REST client, `ReadIndexInfoAsync` reads the same report
+from `GET /v1.0/containers/{container}/indexes/{name}` and returns null for a missing index.
+
+```csharp
+SearchIndexInfo info = await client.SearchIndexInfoAsync("app", "idx:products");
+bool ready = !info.Indexing;
+bool sortable = info.Attribute("price")?.Sortable ?? false;
+```
 
 ### Transactions
 
@@ -382,9 +395,11 @@ if (await client.ServerModeAsync() == ServerModeEnum.Memory)
 `RestartAsync(confirmDataLoss)` asks the node to restart onto its current settings file. A Memory
 node refuses with `DataLossConfirmationRequiredException` unless `confirmDataLoss` is true.
 
-`MemoryStatisticsAsync` and `TopKeysAsync` (REST) and the WebSocket `MemoryStatisticsAsync` call
-`GET /v1.0/admin/memory`, `GET /v1.0/admin/memory/top-keys`, and the WebSocket `Memory` operation.
-A Durable node has no memory limit: it answers these routes with an empty report marked `Applicable: false` on the wire, which the SDK's memory models do not expose, so check the mode first. See [MEMORY_MODE.md](../../MEMORY_MODE.md).
+`MemoryStatisticsAsync` and `TopKeysAsync` (REST, `GET /v1.0/admin/memory` and
+`GET /v1.0/admin/memory/top-keys`) and the WebSocket `MemoryStatisticsAsync` (the `Memory` operation)
+work on either mode. A Durable node answers without an error: the result has `Applicable` false, zero
+counters, and no keys, because Durable mode has no memory limit. Check `Applicable` before reading the
+numbers.
 
 ## Errors for data types
 
@@ -396,7 +411,7 @@ Each of these derives from `PepperXException`, so existing `catch` blocks still 
 | `CommandNotAllowedException` | The command runs only over RESP: blocking, pub/sub, connection, server, scripting, and transaction-control commands. |
 | `InvalidValueEnvelopeException` | A written envelope is malformed. `JsonPath` points at the offending member, such as `$.Value[0].Score`. |
 | `InsufficientStorageException` | A Memory node reached its memory limit (507). |
-| `NotSupportedInModeException` | The operation does not apply in this node's mode, such as backups on a Memory node. |
+| `NotSupportedInModeException` | The operation does not apply in this node's mode (409): backups or rehydrate on a Memory node, or changing memory settings (`PUT /v1.0/admin/memory`) on a Durable node. |
 | `DataLossConfirmationRequiredException` | Restarting a Memory node without confirming data loss. |
 
 Change notifications also report in-place changes: a command that modifies a value raises an event

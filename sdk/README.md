@@ -42,8 +42,10 @@ conventions:
   verbatim), and command not allowed.
 - Each SDK ships a data types walkthrough that runs against a node in either mode.
 
-Memory statistics and top keys (`GET /v1.0/admin/memory` and `/v1.0/admin/memory/top-keys`, the
-WebSocket `Memory` operation) describe a Memory-mode node. A Durable node has no memory limit: it answers these routes with an empty report marked `Applicable: false` on the wire, which the SDK's memory models do not expose, so check the mode first.
+The memory statistics and top-keys calls (`GET /v1.0/admin/memory` and
+`/v1.0/admin/memory/top-keys`) answer on either mode: a Durable node returns 200 with `Applicable`
+false and no data, because Durable mode has no memory limit. Only changing memory settings
+(`PUT /v1.0/admin/memory`) is refused on a Durable node, with 409 `NotSupportedInMode`.
 
 The C# SDK targets `net10.0`, the Python SDK needs Python 3.9 or newer, and the JavaScript SDK needs
 Node 18 or newer or a modern browser. See [DATA_TYPES.md](../DATA_TYPES.md) for the envelope of each

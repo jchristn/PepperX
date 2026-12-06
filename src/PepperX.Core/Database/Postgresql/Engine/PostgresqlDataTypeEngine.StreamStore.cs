@@ -12,6 +12,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.DataTypes.Rdb;
     using PepperX.Core.DataTypes.Streams;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
@@ -32,6 +33,7 @@ namespace PepperX.Core.Database.Postgresql
         #region Private-Members-Streams
 
         private static readonly byte[] _NackOwner = Array.Empty<byte>();
+        private const long _TrimPageSize = 1000;
 
         #endregion
 
@@ -354,16 +356,76 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// Trim by a rule and reference policy; returns the entries removed. Durable trims exactly, also for
-        /// <c>~</c>; with <c>~</c> a positive <c>LIMIT</c> caps the entries considered. Trimming, as in Redis,
-        /// does not move <c>max-deleted-entry-id</c>.
+        /// The entries Redis's approximate trim (<c>streamTrim</c> with <c>~</c>) removes: nodes are laid out from
+        /// the head as Redis lays out appended entries (<see cref="StreamNodeSizer"/>), and whole nodes go while the
+        /// stream stays at or above <c>MAXLEN</c> (or the node ends below <c>MINID</c>) and the work stays within
+        /// <c>LIMIT</c> (default 100 times <c>stream-node-max-entries</c>, 0 for none). Reads the head in pages and
+        /// stops at the first node that cannot go.
+        /// </summary>
+        private async Task<long> ApproximateTrimCountAsync(PostgresqlEngineSession s, Extent extent, StreamTrimSpec spec, CancellationToken token)
+        {
+            long nodeMaxEntries = _Settings.Resp.StreamNodeMaxEntries;
+            bool byMinId = spec.Strategy == StreamTrimStrategyEnum.MinId;
+            long max = Math.Max(0, spec.MaxLength);
+            long remaining = s.PendingCount(extent);
+            if (remaining <= 0 || !byMinId && remaining <= max) return 0;
+            long limit = spec.Limit.HasValue ? spec.Limit.Value : StreamNodeSizer.DefaultTrimLimit(nodeMaxEntries);
+
+            StreamNodeSizer sizer = new StreamNodeSizer(nodeMaxEntries);
+            long removed = 0;
+            long inNode = 0;
+            StreamId nodeLast = StreamId.Min;
+            StreamId cursor = StreamId.Min;
+            while (true)
+            {
+                List<StreamEntry> page = await Pg.Streams.RangeAsync(s.Connection, s.Transaction, extent.Id, cursor, StreamId.Max, _TrimPageSize, false, token).ConfigureAwait(false);
+                foreach (StreamEntry e in page)
+                {
+                    if (sizer.Append(e.Id, e.Fields) && inNode > 0)
+                    {
+                        if (!TakeTrimNode(spec, byMinId, max, limit, inNode, nodeLast, ref removed, ref remaining)) return removed;
+                        inNode = 0;
+                    }
+                    inNode++;
+                    nodeLast = e.Id;
+                }
+                if (page.Count < _TrimPageSize || !page[page.Count - 1].Id.TryIncrement(out cursor)) break;
+            }
+            if (inNode > 0) TakeTrimNode(spec, byMinId, max, limit, inNode, nodeLast, ref removed, ref remaining);
+            return removed;
+        }
+
+        private static bool TakeTrimNode(StreamTrimSpec spec, bool byMinId, long max, long limit, long inNode, StreamId nodeLast, ref long removed, ref long remaining)
+        {
+            if (!byMinId && remaining <= max) return false;
+            if (limit > 0 && removed + inNode > limit) return false;
+            bool eligible = byMinId ? nodeLast < spec.MinId : remaining - inNode >= max;
+            if (!eligible) return false;
+            removed += inNode;
+            remaining -= inNode;
+            return true;
+        }
+
+        /// <summary>
+        /// Trim by a rule and reference policy; returns the entries removed. With <c>~</c> only whole nodes go, as
+        /// Redis lays them out under the live <c>stream-node-max-entries</c> (<see cref="ApproximateTrimCountAsync"/>).
+        /// Trimming, as in Redis, does not move <c>max-deleted-entry-id</c>.
         /// </summary>
         private async Task<long> TrimStreamAsync(PostgresqlEngineSession s, DataTypeContainer container, Extent extent, StreamTrimSpec spec, StreamReferencePolicyEnum policy, string command, CancellationToken token)
         {
             if (spec == null || spec.Strategy == StreamTrimStrategyEnum.None) return 0;
             long? limit;
             StreamId upTo;
-            if (spec.Strategy == StreamTrimStrategyEnum.MaxLength)
+            if (spec.Approximate)
+            {
+                // Only KEEPREF removes whole nodes; the other policies trim nothing approximately (Redis 8.12).
+                if (policy != StreamReferencePolicyEnum.KeepRef) return 0;
+                long whole = await ApproximateTrimCountAsync(s, extent, spec, token).ConfigureAwait(false);
+                if (whole <= 0) return 0;
+                limit = whole;
+                upTo = StreamId.Max;
+            }
+            else if (spec.Strategy == StreamTrimStrategyEnum.MaxLength)
             {
                 long excess = s.PendingCount(extent) - Math.Max(0, spec.MaxLength);
                 if (excess <= 0) return 0;
@@ -377,7 +439,6 @@ namespace PepperX.Core.Database.Postgresql
                 upTo = below;
                 limit = null;
             }
-            if (spec.Approximate && spec.Limit.HasValue && spec.Limit.Value > 0) limit = limit.HasValue ? Math.Min(limit.Value, spec.Limit.Value) : spec.Limit.Value;
 
             List<StreamId> removed = new List<StreamId>();
             long bytes = 0;

@@ -241,7 +241,7 @@ Each wrapper is a thin call to the command interface and exists on both clients:
 | Bloom filters | `bloomReserve`, `bloomAdd`, `bloomExists` |
 | Time series | `timeSeriesCreate`, `timeSeriesAdd`, `timeSeriesRange` |
 | Vector sets | `vectorAdd`, `vectorSimilar` |
-| Query Engine | `searchIndex`, `aggregateIndex`, `listIndexes`, `indexInfo` (raw replies) |
+| Query Engine | `searchIndex`, `aggregateIndex`, `listIndexes`, `indexInfo` (raw replies), `searchIndexInfo` (typed) |
 
 ```ts
 await client.sortedSetAdd('game', 'leaderboard', { ada: 120, grace: 99.5 });
@@ -258,6 +258,19 @@ const similar = await client.vectorSimilar('app', 'docs', [1, 0, 0], 5);
 
 The Query Engine wrappers are named `searchIndex` and `aggregateIndex` because `search` already
 searches objects by key, label, and tag.
+
+`searchIndexInfo` runs `FT.INFO` and returns a `SearchIndexInfo`: the index name, key type and
+prefixes, document and term counts, `indexing` and `percentIndexed` for background indexing, and the
+schema as `SearchIndexAttribute` entries (identifier, attribute name, type, keyed `options` such as
+`WEIGHT` or `SEPARATOR`, and value-less `flags` such as `SORTABLE` or `NOSTEM`). Every other field
+stays in `fields` under Redis's name. On the REST client, `readIndexInfo` reads the same report from
+`GET /v1.0/containers/{container}/indexes/{name}` and resolves null for a missing index.
+
+```ts
+const info = await client.searchIndexInfo('app', 'idx:products');
+const ready = !info.indexing;
+const sortable = info.attribute('price')?.sortable ?? false;
+```
 
 ### Transactions
 
@@ -312,16 +325,18 @@ if ((await client.mode()) === 'Memory') {
 ```
 
 `memoryStatistics` and `topKeys` call `GET /v1.0/admin/memory` and `/v1.0/admin/memory/top-keys`,
-and the WebSocket client's `memoryStatistics` uses the `Memory` operation. A Durable node has no memory limit: it answers these routes with an empty report marked `Applicable: false` on the wire, which the SDK's memory models do not expose, so check the mode first.
-Restarting a Memory-mode node discards its data, so `restart()` there
-throws `DataLossConfirmationRequiredError` unless you pass `restart(true)`.
+and the WebSocket client's `memoryStatistics` uses the `Memory` operation. A Durable node answers
+them without an error: the result has `applicable: false`, zero counters, and no keys, because
+Durable mode has no memory limit. Check `applicable` before reading the numbers. Restarting a
+Memory-mode node discards its data, so `restart()` there throws `DataLossConfirmationRequiredError`
+unless you pass `restart(true)`.
 
 ### Errors for data types
 
 | Error class | `errorType` | Status | When |
 |---|---|---|---|
 | `InsufficientStorageError` | `InsufficientStorage` | 507 | Memory mode is full and nothing can be evicted |
-| `NotSupportedInModeError` | `NotSupportedInMode` | 409 or 404 | Backups or rehydrate in Memory mode, memory routes in Durable mode |
+| `NotSupportedInModeError` | `NotSupportedInMode` | 409 | Backups or rehydrate in Memory mode; changing memory settings (`PUT /v1.0/admin/memory`) in Durable mode |
 | `DataLossConfirmationRequiredError` | `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode node without confirmation |
 | `InvalidValueEnvelopeError` | `InvalidValueEnvelope` | 400 | A malformed envelope; `jsonPath` names the element, for example `$.Value[0].Score` |
 | `CommandError` | `CommandError` | 400 | Redis returned an error; `redisMessage` is its text verbatim |

@@ -42,6 +42,7 @@ namespace Test.Shared.Suites.Search
             Both(cases, "T-FTS-E08", "Every Query Engine operation runs through its command (no operation is unimplemented)", EveryOperationAsync);
             Both(cases, "T-FTS-E09", "200 concurrent writers and searchers: a written document is found whole by both of its fields at once", ConcurrentAsync);
             Both(cases, "T-FTS-E13", "RESTORE into the prefix indexes the document; RESTORE REPLACE reindexes it; a type change by RESTORE removes it", RestoreAsync);
+            Both(cases, "T-FTS-E14", "FT.INFO field flags in Redis 8.12.1's order: inline in RESP2, a flags array in each RESP3 attribute map", InfoFlagsAsync);
             cases.Add(MemoryOnly("T-FTS-E10-Memory", "Eviction removes evicted documents from the index (allkeys-lru)", EvictionAsync));
             cases.Add(DurableOnly("T-FTS-E11-Durable", "Two nodes: definitions, aliases, synonyms, and dictionaries made on one node apply on the other", TwoNodeCatalogAsync));
             cases.Add(DurableOnly("T-FTS-E12-Durable", "Two nodes: a write on one node is searchable on the other as soon as it commits; deletes and updates too", TwoNodeWritesAsync));
@@ -145,6 +146,67 @@ namespace Test.Shared.Suites.Search
             Check.Equal("js:1", await env.FindAsync("js", "@tags:{a}", token).ConfigureAwait(false), "the rest stays");
             await env.OkAsync(token, "JSON.DEL", "js:1").ConfigureAwait(false);
             Check.Equal("", await env.FindAsync("js", "@tags:{a}", token).ConfigureAwait(false), "JSON.DEL of the key");
+        }
+
+        private static async Task InfoFlagsAsync(FtsEnv env, CancellationToken token)
+        {
+            // Expected layouts captured from Redis 8.12.1 (FT.INFO on the same schema, RESP2 and RESP3).
+            await env.OkAsync(token, "FT.CREATE", "flg", "ON", "HASH", "PREFIX", "1", "flg:", "SCHEMA",
+                "t", "TEXT", "WEIGHT", "2", "NOSTEM", "SORTABLE",
+                "u", "TEXT", "NOINDEX", "SORTABLE", "UNF",
+                "g", "TAG", "CASESENSITIVE", "SEPARATOR", ";", "WITHSUFFIXTRIE",
+                "n", "NUMERIC", "INDEXMISSING",
+                "s", "NUMERIC", "SORTABLE",
+                "e", "TEXT", "PHONETIC", "dm:en", "INDEXEMPTY",
+                "v", "VECTOR", "FLAT", "6", "TYPE", "FLOAT32", "DIM", "2", "DISTANCE_METRIC", "L2").ConfigureAwait(false);
+
+            string resp2 = Words(await env.OkAsync(token, "FT.INFO", "flg").ConfigureAwait(false));
+            string[] expected2 = new string[]
+            {
+                "identifier t attribute t type TEXT WEIGHT 2 SORTABLE NOSTEM identifier",
+                "identifier u attribute u type TEXT WEIGHT 1 SORTABLE UNF NOINDEX identifier",
+                "identifier g attribute g type TAG SEPARATOR ; CASESENSITIVE WITHSUFFIXTRIE identifier",
+                "identifier n attribute n type NUMERIC INDEXMISSING identifier",
+                "identifier s attribute s type NUMERIC SORTABLE UNF identifier",
+                "identifier e attribute e type TEXT WEIGHT 1 INDEXEMPTY identifier",
+                "identifier v attribute v type VECTOR algorithm FLAT data_type FLOAT32 dim 2 distance_metric L2 num_docs"
+            };
+            foreach (string row in expected2) Check.True(resp2.Contains(row, StringComparison.Ordinal), "RESP2 attribute row: " + row + " in " + resp2);
+
+            DataTypeContext context = env.Context();
+            context.ReplyProtocol = ReplyProtocolEnum.Resp3;
+            string wire3 = await FtsKit.RunAsync(env.Engine, context, token, "FT.INFO", "flg").ConfigureAwait(false);
+            string resp3 = Words(wire3);
+            string[] expected3 = new string[]
+            {
+                "identifier t attribute t type TEXT WEIGHT 2 flags SORTABLE NOSTEM identifier",
+                "identifier u attribute u type TEXT WEIGHT 1 flags SORTABLE UNF NOINDEX identifier",
+                "identifier g attribute g type TAG SEPARATOR ; flags CASESENSITIVE WITHSUFFIXTRIE identifier",
+                "identifier n attribute n type NUMERIC flags INDEXMISSING identifier",
+                "identifier s attribute s type NUMERIC flags SORTABLE UNF identifier",
+                "identifier e attribute e type TEXT WEIGHT 1 flags INDEXEMPTY identifier",
+                "identifier v attribute v type VECTOR algorithm FLAT data_type FLOAT32 dim 2 distance_metric L2 flags num_docs"
+            };
+            foreach (string row in expected3) Check.True(resp3.Contains(row, StringComparison.Ordinal), "RESP3 attribute row: " + row + " in " + resp3);
+            Check.True(wire3.Contains("%5\r\n+identifier\r\n+t\r\n", StringComparison.Ordinal), "a RESP3 attribute is a map");
+            Check.True(wire3.Contains("+flags\r\n*0\r\n", StringComparison.Ordinal), "a field without flags has an empty flags array");
+            await env.OkAsync(token, "FT.DROPINDEX", "flg").ConfigureAwait(false);
+        }
+
+        private static string Words(string wire)
+        {
+            // The payloads of a reply's simple, bulk, integer, and double elements, space separated; headers dropped.
+            List<string> words = new List<string>();
+            string[] lines = wire.Split("\r\n");
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                if (line.Length == 0) continue;
+                char kind = line[0];
+                if (kind == '+' || kind == ':' || kind == ',') words.Add(line.Substring(1));
+                else if (kind == '$' && line != "$-1" && i + 1 < lines.Length) words.Add(lines[++i]);
+            }
+            return String.Join(" ", words);
         }
 
         private static async Task RestoreAsync(FtsEnv env, CancellationToken token)

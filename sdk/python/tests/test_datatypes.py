@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import math
 import os
+import time
 import uuid
 from typing import Iterator
 
@@ -355,10 +356,12 @@ def test_backups(client: PepperXClient, container: str) -> None:
             client.delete_container(target, force=True)
         started = client.create_backup(BackupCreateRequest(container=container), run_async=True)
         assert started.id
-        for _ in range(100):
+        deadline = time.monotonic() + 30.0
+        while time.monotonic() < deadline:
             current = client.read_backup(started.id)
             if current is not None and current.state != BackupState.CREATING:
                 break
+            time.sleep(0.05)
         assert client.delete_backup(started.id)
     finally:
         assert client.delete_backup(backup.id)
@@ -379,18 +382,19 @@ def test_restart_requires_confirmation_in_memory_mode(client: PepperXClient) -> 
 @requires_node
 @pytest.mark.skipif(not _memory_routes_present(), reason="Pending M13-03: /v1.0/admin/memory is not on this node")
 def test_memory_statistics_and_top_keys(client: PepperXClient, container: str) -> None:
-    """Memory mode returns memory statistics and top keys; Durable mode raises NotSupportedInMode."""
+    """Memory mode returns memory statistics and top keys; Durable mode answers with applicable False."""
     if MODE == ServerMode.DURABLE:
-        with pytest.raises(NotSupportedInModeError):
-            client.memory_statistics()
-        with pytest.raises(NotSupportedInModeError):
-            client.top_keys()
+        none = client.memory_statistics()
+        assert not none.applicable and none.mode == "Durable"
+        no_keys = client.top_keys()
+        assert not no_keys.applicable and no_keys.keys == []
         return
     client.list_push(container, "big", ["x" * 100] * 50)
     stats = client.memory_statistics()
-    assert stats.used_bytes > 0 and stats.keys >= 1
+    assert stats.applicable and stats.used_bytes > 0 and stats.keys >= 1
     top = client.top_keys(count=100)
-    assert any(k.key == "big" for k in top.keys)
+    assert top.applicable
+    assert any(k.key == "big" and k.bytes >= 5000 for k in top.keys)
 
 
 @requires_node
@@ -403,10 +407,24 @@ def test_search_wrappers(client: PepperXClient, container: str) -> None:
             pytest.skip("Pending M11E: FT.* is not integrated on this node")
         raise
     assert isinstance(indexes, list)
-    client.execute_command(container, None, "FT.CREATE", "pyidx", "ON", "HASH", "SCHEMA", "name", "TEXT")
+    client.execute_command(
+        container, None, "FT.CREATE", "pyidx", "ON", "HASH", "SCHEMA",
+        "name", "TEXT", "NOSTEM", "SORTABLE", "city", "TAG", "SEPARATOR", ";",
+    )  # fmt: skip
     client.hash_set(container, "doc:1", {"name": "ada"})
     assert "pyidx" in client.list_indexes(container)
     assert not client.index_info(container, "pyidx").is_null
+    info = client.search_index_info(container, "pyidx")
+    assert info.index_name == "pyidx" and info.key_type == "HASH" and len(info.attributes) == 2
+    name = info.attribute("name")
+    assert name is not None and name.has_flag("NOSTEM") and name.sortable
+    city = info.attribute("city")
+    assert city is not None and city.option("SEPARATOR") == ";"
+    rest = client.read_index_info(container, "pyidx")
+    assert rest is not None and rest.index_name == "pyidx" and len(rest.attributes) == 2
+    assert client.read_index_info(container, "missing") is None
+    with pytest.raises(CommandError):
+        client.search_index_info(container, "missing")
     assert not client.search_index(container, "pyidx", "ada").is_null
     assert not client.aggregate_index(container, "pyidx", "*").is_null
 
@@ -486,7 +504,8 @@ async def test_websocket_memory_operation() -> None:
         except PepperXError as exc:
             if exc.status_code == 504:
                 pytest.skip("Pending M14-02: the WebSocket Memory operation is not on this node")
-            if MODE == ServerMode.DURABLE and isinstance(exc, NotSupportedInModeError):
-                return
             raise
-        assert MODE == ServerMode.MEMORY and stats.max_memory_bytes > 0
+        if MODE == ServerMode.DURABLE:
+            assert not stats.applicable
+            return
+        assert stats.applicable and stats.max_memory_bytes > 0

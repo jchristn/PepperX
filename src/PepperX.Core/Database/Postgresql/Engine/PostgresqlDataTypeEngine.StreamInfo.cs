@@ -7,6 +7,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.DataTypes.Rdb;
     using PepperX.Core.DataTypes.Streams;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
@@ -14,7 +15,9 @@ namespace PepperX.Core.Database.Postgresql
 
     /// <summary>
     /// Stream information of the Durable engine: <c>XINFO STREAM</c>, <c>XINFO GROUPS</c>, and
-    /// <c>XINFO CONSUMERS</c>. The radix-tree figures are emulated (one key per 100 entries); <c>entries-read</c>
+    /// <c>XINFO CONSUMERS</c>. <c>radix-tree-keys</c> lays out the nodes Redis would hold under the live
+    /// <c>stream-node-max-entries</c> (extrapolated past <see cref="StreamInfoNodeSampleEntries"/> entries) and
+    /// <c>radix-tree-nodes</c> is estimated from it; <c>entries-read</c>
     /// and <c>lag</c> follow Redis 8.12's rules over the stored counters; idempotent-production fields report
     /// Redis's defaults.
     /// </summary>
@@ -33,13 +36,13 @@ namespace PepperX.Core.Database.Postgresql
                 StreamInfoResult result = new StreamInfoResult
                 {
                     Length = state.Length,
-                    RadixTreeKeys = (state.Length + 99) / 100,
                     LastGeneratedId = state.Meta.LastId,
                     MaxDeletedEntryId = state.Meta.MaxDeletedId,
                     EntriesAdded = state.Meta.EntriesAdded,
                     RecordedFirstEntryId = state.FirstId
                 };
-                result.RadixTreeNodes = Math.Max(1, result.RadixTreeKeys);
+                result.RadixTreeKeys = await StreamNodeCountAsync(s, extent, state.Length, token).ConfigureAwait(false);
+                result.RadixTreeNodes = StreamNodeSizer.EstimateRadixTreeNodes(result.RadixTreeKeys);
 
                 List<StreamGroupSnapshot> groups = await ListStreamGroupsAsync(s, extent, token).ConfigureAwait(false);
                 if (!request.Full)
@@ -148,6 +151,24 @@ namespace PepperX.Core.Database.Postgresql
         #endregion
 
         #region Private-Methods-StreamInfo
+
+        private async Task<long> StreamNodeCountAsync(PostgresqlEngineSession s, Extent extent, long length, CancellationToken token)
+        {
+            if (length <= 0) return 0;
+            StreamNodeSizer sizer = new StreamNodeSizer(_Settings.Resp.StreamNodeMaxEntries);
+            long sample = Math.Min(length, _StreamInfoNodeSampleEntries);
+            List<StreamEntry> head = await Pg.Streams.RangeAsync(s.Connection, s.Transaction, extent.Id, StreamId.Min, StreamId.Max, sample, false, token).ConfigureAwait(false);
+            foreach (StreamEntry e in head) sizer.Append(e.Id, e.Fields);
+            if (head.Count == 0) return 0;
+            if (head.Count >= length) return sizer.Nodes;
+
+            // Past the sample, extrapolate from the entries per closed node in the head.
+            long closed = sizer.Nodes - 1;
+            long inClosed = head.Count - sizer.Count;
+            if (closed <= 0 || inClosed <= 0) return sizer.Nodes;
+            double perNode = (double)inClosed / closed;
+            return closed + (long)Math.Ceiling((length - inClosed) / perNode);
+        }
 
         private static async Task<Extent> RequireInfoStreamAsync(PostgresqlEngineSession s, DataTypeContext context, string key, CancellationToken token)
         {

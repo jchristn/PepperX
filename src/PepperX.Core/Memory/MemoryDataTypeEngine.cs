@@ -18,6 +18,7 @@ namespace PepperX.Core.Memory
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Memory.Engine;
+    using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
 
     /// <summary>
@@ -49,6 +50,23 @@ namespace PepperX.Core.Memory
             get
             {
                 return _Core.Store;
+            }
+        }
+
+        /// <summary>
+        /// The RESP settings the engine reads live, or null for Redis's defaults: <c>StreamNodeMaxEntries</c>
+        /// (<c>stream-node-max-entries</c>) lays out the stream nodes of approximate trims, <c>XINFO STREAM</c>, and
+        /// <c>DUMP</c>. Pass the running settings object so <c>CONFIG SET</c> and the settings API take effect at once.
+        /// </summary>
+        public RespSettings? RespSettings
+        {
+            get
+            {
+                return _Core.Resp;
+            }
+            set
+            {
+                _Core.Resp = value;
             }
         }
 

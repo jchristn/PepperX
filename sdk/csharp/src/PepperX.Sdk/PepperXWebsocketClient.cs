@@ -407,13 +407,11 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
-        /// Read memory accounting on a Memory-mode node (the <c>Memory</c> operation).
-        /// Pending M14-02: the operation is specified in V020_PLAN.md and built separately; until a node supports it
-        /// the call times out after <see cref="Timeout"/>.
+        /// Read memory accounting (the <c>Memory</c> operation). A Durable node answers with
+        /// <see cref="MemoryStatistics.Applicable"/> false and zero counters; it does not raise.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>Memory statistics.</returns>
-        /// <exception cref="NotSupportedInModeException">The node runs in Durable mode.</exception>
+        /// <returns>Memory statistics; check <see cref="MemoryStatistics.Applicable"/>.</returns>
         public async Task<MemoryStatistics> MemoryStatisticsAsync(CancellationToken token = default)
         {
             WsResponseEnvelope response = await SendAsync(WsOperationEnum.Memory, null, null, null, token).ConfigureAwait(false);

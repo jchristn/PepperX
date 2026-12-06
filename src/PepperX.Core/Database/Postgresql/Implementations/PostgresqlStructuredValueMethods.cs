@@ -279,6 +279,16 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<long> CountSearchIndexesAsync(CancellationToken token = default)
+        {
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(SearchQueries.CountIndexes))
+            {
+                object? result = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                return result == null || result == DBNull.Value ? 0 : Convert.ToInt64(result);
+            }
+        }
+
+        /// <inheritdoc />
         public async Task<IAsyncDisposable?> TryClaimSnapshotAsync(string extentId, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(extentId)) throw new ArgumentNullException(nameof(extentId));

@@ -169,6 +169,7 @@ namespace PepperX.Core.Services
                 try
                 {
                     await _Statistics.GetDurableKeysByTypeAsync(token).ConfigureAwait(false);
+                    await _Statistics.GetDurableSearchIndexCountAsync(token).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {

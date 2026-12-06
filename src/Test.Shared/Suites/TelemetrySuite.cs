@@ -439,7 +439,91 @@ namespace Test.Shared.Suites
                             Check.Equal(1L, monitor.OomWarnings, "one OOM warning within the interval");
                         }
                     });
-                })            };
+                }),
+                Case("T-TEL-27", "pepperx.search.queries ({query}) and pepperx.search.query.duration (s) by command and status, in each mode", durable, async ct =>
+                {
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        foreach (TestTargetEnum target in TestTarget.All)
+                        {
+                            await WithSearchContainerAsync(target, ct, async (server, c) =>
+                            {
+                                string path = "/v1.0/containers/" + c + "/command";
+                                double search = capture.Sum("pepperx.search.queries", "pepperx.command", SearchTelemetry.CommandSearch, "pepperx.status", "ok");
+                                double aggregate = capture.Sum("pepperx.search.queries", "pepperx.command", SearchTelemetry.CommandAggregate, "pepperx.status", "ok");
+                                double cursor = capture.Sum("pepperx.search.queries", "pepperx.command", SearchTelemetry.CommandCursor, "pepperx.status", "ok");
+                                double profile = capture.Sum("pepperx.search.queries", "pepperx.command", SearchTelemetry.CommandProfile, "pepperx.status", "ok");
+                                double failed = capture.Sum("pepperx.search.queries", "pepperx.command", SearchTelemetry.CommandSearch, "pepperx.status", "error");
+                                await PostAsync(server, path, "{\"Command\":\"FT.SEARCH\",\"Arguments\":[\"tel\",\"red\"]}", ct);
+                                JsonElement agg = await PostAsync(server, path, "{\"Command\":\"FT.AGGREGATE\",\"Arguments\":[\"tel\",\"*\",\"LOAD\",\"1\",\"@n\",\"WITHCURSOR\",\"COUNT\",\"1\"]}", ct);
+                                string cursorId = agg.GetProperty("Reply")[1].ToString();
+                                await PostAsync(server, path, "{\"Command\":\"FT.CURSOR\",\"Arguments\":[\"READ\",\"tel\",\"" + cursorId + "\"]}", ct);
+                                await PostAsync(server, path, "{\"Command\":\"FT.PROFILE\",\"Arguments\":[\"tel\",\"SEARCH\",\"QUERY\",\"red\"]}", ct);
+                                HttpResponseMessage missing = await server.Client.PostAsync(path, new StringContent("{\"Command\":\"FT.SEARCH\",\"Arguments\":[\"nosuch\",\"*\"]}", Encoding.UTF8, "application/json"), ct);
+                                Check.True((int)missing.StatusCode >= 400, target + ": a search of a missing index fails");
+                                Check.Equal(search + 1, capture.Sum("pepperx.search.queries", "pepperx.command", SearchTelemetry.CommandSearch, "pepperx.status", "ok"), target + ": ft.search ok");
+                                Check.Equal(aggregate + 1, capture.Sum("pepperx.search.queries", "pepperx.command", SearchTelemetry.CommandAggregate, "pepperx.status", "ok"), target + ": ft.aggregate ok");
+                                Check.Equal(cursor + 1, capture.Sum("pepperx.search.queries", "pepperx.command", SearchTelemetry.CommandCursor, "pepperx.status", "ok"), target + ": ft.cursor ok");
+                                Check.Equal(profile + 1, capture.Sum("pepperx.search.queries", "pepperx.command", SearchTelemetry.CommandProfile, "pepperx.status", "ok"), target + ": ft.profile ok (its inner search is not counted again)");
+                                Check.Equal(failed + 1, capture.Sum("pepperx.search.queries", "pepperx.command", SearchTelemetry.CommandSearch, "pepperx.status", "error"), target + ": ft.search error");
+                                TelemetryMeasurement m = capture.Of("pepperx.search.query.duration").Last(x => x.Matches(new string[] { "pepperx.command", SearchTelemetry.CommandAggregate }));
+                                Check.True(m.Value >= 0, target + ": a duration");
+                                Check.Equal("ok", m.Tags["pepperx.status"], target + ": status tag");
+                            });
+                        }
+                        Check.Equal("{query}", capture.Instrument("pepperx.search.queries")!.Unit, "unit");
+                        Check.Equal("s", capture.Instrument("pepperx.search.query.duration")!.Unit, "unit");
+                        Check.True(capture.Instrument("pepperx.search.query.duration") is System.Diagnostics.Metrics.Histogram<double>, "histogram");
+                    }
+                }),
+                Case("T-TEL-28", "pepperx.search.indexing ({document}) counts indexed documents and refused ones, in each mode", durable, async ct =>
+                {
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        foreach (TestTargetEnum target in TestTarget.All)
+                        {
+                            double ok = capture.Sum("pepperx.search.indexing", "pepperx.status", "ok");
+                            double refused = capture.Sum("pepperx.search.indexing", "pepperx.status", "error");
+                            await WithSearchContainerAsync(target, ct, async (server, c) =>
+                            {
+                                string path = "/v1.0/containers/" + c + "/command";
+                                await PostAsync(server, path, "{\"Key\":\"tel:bad\",\"Command\":\"HSET\",\"Arguments\":[\"t\",\"x\",\"n\",\"not-a-number\"]}", ct);
+                                // Durable nodes apply committed changes before a query; a search makes sure this node has.
+                                await PostAsync(server, path, "{\"Command\":\"FT.SEARCH\",\"Arguments\":[\"tel\",\"*\"]}", ct);
+                                bool counted = await TestWait.UntilAsync(() => capture.Sum("pepperx.search.indexing", "pepperx.status", "ok") >= ok + 2, ct, _Wait);
+                                Check.True(counted, target + ": the two documents counted");
+                                bool failed = await TestWait.UntilAsync(() => capture.Sum("pepperx.search.indexing", "pepperx.status", "error") >= refused + 1, ct, _Wait);
+                                Check.True(failed, target + ": the refused document counted as error");
+                            });
+                        }
+                        Check.Equal("{document}", capture.Instrument("pepperx.search.indexing")!.Unit, "unit");
+                    }
+                }),
+                Case("T-TEL-29", "pepperx.search.indexes ({index}) follows FT.CREATE and FT.DROPINDEX, in each mode", durable, async ct =>
+                {
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        foreach (TestTargetEnum target in TestTarget.All)
+                        {
+                            RestTestServer server = await SharedServer.GetAsync(target, ct);
+                            // Durable counts are refreshed by the stats endpoint and the monitor; ask for them now.
+                            await server.Client.GetAsync("/v1.0/admin/stats", ct);
+                            double before = capture.Observe("pepperx.search.indexes") ?? 0;
+                            double created = 0;
+                            await WithSearchContainerAsync(target, ct, async (s, c) =>
+                            {
+                                await s.Client.GetAsync("/v1.0/admin/stats", ct);
+                                created = capture.Observe("pepperx.search.indexes") ?? 0;
+                                Check.True(created >= before + 1, target + ": FT.CREATE counted (" + before + " then " + created + ")");
+                            });
+                            await server.Client.GetAsync("/v1.0/admin/stats", ct);
+                            double dropped = capture.Observe("pepperx.search.indexes") ?? 0;
+                            Check.True(dropped <= created - 1, target + ": FT.DROPINDEX counted (" + created + " then " + dropped + ")");
+                        }
+                        Check.Equal("{index}", capture.Instrument("pepperx.search.indexes")!.Unit, "unit");
+                    }
+                })
+            };
 
             return new TestSuiteDescriptor(Suite, "Telemetry instruments, resource, and spans (M15)", cases);
         }
@@ -487,6 +571,37 @@ namespace Test.Shared.Suites
             catch (Exception e) when (e is not OperationCanceledException)
             {
                 return true;
+            }
+        }
+
+        private static async Task WithSearchContainerAsync(TestTargetEnum target, CancellationToken ct, Func<RestTestServer, string, Task> body)
+        {
+            // A container with index tel (prefix tel:, t TEXT, n NUMERIC SORTABLE) and two documents; the index is
+            // dropped and the container deleted afterwards.
+            RestTestServer server = await SharedServer.GetAsync(target, ct);
+            string c = DbTest.NewContainerName();
+            await server.Client.PutAsync("/v1.0/containers", new StringContent("{\"Name\":\"" + c + "\"}", Encoding.UTF8, "application/json"), ct);
+            string path = "/v1.0/containers/" + c + "/command";
+            try
+            {
+                await PostAsync(server, path, "{\"Command\":\"FT.CREATE\",\"Arguments\":[\"tel\",\"ON\",\"HASH\",\"PREFIX\",\"1\",\"tel:\",\"SCHEMA\",\"t\",\"TEXT\",\"n\",\"NUMERIC\",\"SORTABLE\"]}", ct);
+                await PostAsync(server, path, "{\"Key\":\"tel:1\",\"Command\":\"HSET\",\"Arguments\":[\"t\",\"red bike\",\"n\",\"1\"]}", ct);
+                await PostAsync(server, path, "{\"Key\":\"tel:2\",\"Command\":\"HSET\",\"Arguments\":[\"t\",\"blue car\",\"n\",\"2\"]}", ct);
+                bool ready = await TestWait.UntilAsync(async () =>
+                {
+                    JsonElement found = await PostAsync(server, path, "{\"Command\":\"FT.SEARCH\",\"Arguments\":[\"tel\",\"*\",\"NOCONTENT\"]}", ct);
+                    JsonElement reply = found.GetProperty("Reply");
+                    // RESP3 (the command endpoint's shape) is a map with total_results; RESP2 starts with the total.
+                    JsonElement total = reply.ValueKind == JsonValueKind.Object ? reply.GetProperty("total_results") : reply[0];
+                    return total.GetInt64() == 2;
+                }, ct, _Wait);
+                Check.True(ready, target + ": both documents searchable");
+                await body(server, c);
+            }
+            finally
+            {
+                await server.Client.PostAsync(path, new StringContent("{\"Command\":\"FT.DROPINDEX\",\"Arguments\":[\"tel\"]}", Encoding.UTF8, "application/json"), ct);
+                await server.Client.DeleteAsync("/v1.0/containers/" + c + "?force=true", ct);
             }
         }
 

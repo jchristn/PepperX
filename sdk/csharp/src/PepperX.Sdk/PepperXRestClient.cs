@@ -521,12 +521,11 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
-        /// Read memory accounting on a Memory-mode node (<c>GET /v1.0/admin/memory</c>).
-        /// Pending M13-03: the route is specified in V020_PLAN.md and built separately; verify the shape at merge.
+        /// Read memory accounting (<c>GET /v1.0/admin/memory</c>). A Durable node answers 200 with
+        /// <see cref="MemoryStatistics.Applicable"/> false and zero counters; it does not raise.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>Memory statistics.</returns>
-        /// <exception cref="NotSupportedInModeException">The node runs in Durable mode.</exception>
+        /// <returns>Memory statistics; check <see cref="MemoryStatistics.Applicable"/>.</returns>
         public async Task<MemoryStatistics> MemoryStatisticsAsync(CancellationToken token = default)
         {
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, Path("/v1.0/admin/memory")))
@@ -536,14 +535,13 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
-        /// Read the largest keys on a Memory-mode node (<c>GET /v1.0/admin/memory/top-keys</c>).
-        /// Pending M13-03: the route is specified in V020_PLAN.md and built separately; verify the shape at merge.
+        /// Read the largest keys on a Memory-mode node (<c>GET /v1.0/admin/memory/top-keys</c>). A Durable node answers
+        /// 200 with <see cref="TopKeysResponse.Applicable"/> false and no keys; it does not raise.
         /// </summary>
         /// <param name="count">Maximum keys, or null for the server default.</param>
         /// <param name="container">Only keys in this container, or null for every container.</param>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>The largest keys, largest first.</returns>
-        /// <exception cref="NotSupportedInModeException">The node runs in Durable mode.</exception>
+        /// <returns>The largest keys, largest first; check <see cref="TopKeysResponse.Applicable"/>.</returns>
         public async Task<TopKeysResponse> TopKeysAsync(int? count = null, string? container = null, CancellationToken token = default)
         {
             List<string> query = new List<string>();
@@ -555,6 +553,31 @@ namespace PepperX.Sdk
             {
                 JsonElement body = await SendAsync<JsonElement>(request, token).ConfigureAwait(false);
                 return TopKeysResponse.Parse(body);
+            }
+        }
+
+        /// <summary>
+        /// Read a search index's definition and statistics through the REST index route
+        /// (<c>GET /v1.0/containers/{container}/indexes/{name}</c>, the FT.INFO fields as JSON).
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="name">Index name or alias.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The report, or null when the container or the index does not exist.</returns>
+        public async Task<SearchIndexInfo?> ReadIndexInfoAsync(string container, string name, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(container)) throw new ArgumentNullException(nameof(container));
+            if (String.IsNullOrEmpty(name)) throw new ArgumentNullException(nameof(name));
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, Path("/v1.0/containers/" + Escape(container) + "/indexes/" + Escape(name))))
+            using (HttpResponseMessage response = await _Http.SendAsync(request, token).ConfigureAwait(false))
+            {
+                if (response.StatusCode == HttpStatusCode.NotFound) return null;
+                await EnsureSuccessAsync(response, token).ConfigureAwait(false);
+                string body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+                using (JsonDocument document = JsonDocument.Parse(body))
+                {
+                    return SearchIndexInfo.Parse(document.RootElement);
+                }
             }
         }
 

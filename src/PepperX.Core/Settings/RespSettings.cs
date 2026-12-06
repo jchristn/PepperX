@@ -164,8 +164,11 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
-        /// Redis <c>stream-node-max-entries</c>, used by approximate stream trimming. Clamped to the range 1
-        /// to 1,000,000. Default 100.
+        /// Redis <c>stream-node-max-entries</c>: the most entries in one stream node (0 for no entry limit, nodes
+        /// then close at 4096 bytes only). Both engines read it live to lay out stream nodes for approximate trims
+        /// (<c>XADD</c>/<c>XTRIM</c> with <c>~</c>, whose default <c>LIMIT</c> is 100 times this value),
+        /// <c>XINFO STREAM</c>'s <c>radix-tree-keys</c>, and <c>DUMP</c> payloads. Clamped to the range 0 to
+        /// 1,000,000. Default 100.
         /// </summary>
         public int StreamNodeMaxEntries
         {
@@ -175,7 +178,7 @@ namespace PepperX.Core.Settings
             }
             set
             {
-                _StreamNodeMaxEntries = Math.Clamp(value, 1, 1000000);
+                _StreamNodeMaxEntries = Math.Clamp(value, 0, 1000000);
             }
         }
 

@@ -43,6 +43,7 @@ from pepperx import (
     ObjectWriteResult,
     PepperXClient,
     PepperXError,
+    SearchIndexInfo,
     ServerMode,
     SetValue,
     SortedSetEntry,
@@ -367,3 +368,168 @@ def test_base64_helper() -> None:
     """Base64 envelopes decode their strings to bytes."""
     envelope = ListValue(encoding="Base64", items=[base64.b64encode(b"\x00\x01").decode()])
     assert envelope.to_bytes(envelope.items[0]) == b"\x00\x01"
+
+
+def test_memory_routes_report_applicable() -> None:
+    """A Durable node answers the memory routes with 200 and Applicable false; a Memory node with data."""
+    state = {"durable": True}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        durable = state["durable"]
+        if request.url.path == "/v1.0/admin/memory":
+            if durable:
+                return httpx.Response(200, json={"Applicable": False, "Mode": "Durable", "MaxMemoryBytes": 0})
+            body = {"Applicable": True, "Mode": "Memory", "MaxMemoryBytes": 1048576, "UsedBytes": 4200}
+            return httpx.Response(200, json=body)
+        if request.url.path == "/v1.0/admin/memory/top-keys":
+            if durable:
+                return httpx.Response(200, json={"Applicable": False, "Mode": "Durable", "KeysScanned": 0, "Keys": []})
+            key = {
+                "Container": "c",
+                "Key": "big",
+                "ValueType": "Hash",
+                "AccountedBytes": 4300,
+                "MemberCount": 1,
+                "ExpiresUtc": "2026-12-06T10:00:00Z",
+                "IdleSeconds": 3,
+            }
+            return httpx.Response(200, json={"Applicable": True, "Mode": "Memory", "KeysScanned": 7, "Keys": [key]})
+        return httpx.Response(404, json={"Error": "NotFound", "Message": "no route", "StatusCode": 404})
+
+    client = PepperXClient("http://test")
+    client._http = httpx.Client(base_url="http://test", transport=httpx.MockTransport(handler))
+    stats = client.memory_statistics()
+    assert not stats.applicable and stats.mode == "Durable" and stats.max_memory_bytes == 0
+    top = client.top_keys(count=10)
+    assert not top.applicable and top.keys == [] and top.mode == "Durable"
+
+    state["durable"] = False
+    stats = client.memory_statistics()
+    assert stats.applicable and stats.max_memory_bytes == 1048576
+    top = client.top_keys(count=10)
+    assert top.applicable and top.keys_scanned == 7
+    entry = top.keys[0]
+    assert entry.bytes == 4300 and entry.idle_seconds == 3 and entry.value_type == ValueType.HASH
+    assert entry.expires_utc is not None and entry.expires_utc.hour == 10
+    client.close()
+
+    assert MemoryStatistics.from_wire({"UsedBytes": 1}).applicable
+    assert TopKeysResponse.from_wire([]).applicable
+
+
+# FT.INFO as PepperX sends it over /command and the REST index route: a map, attributes as flat
+# arrays with value-less flags, doubles as text.
+FT_INFO_MAP = {
+    "index_name": "idx",
+    "index_options": [],
+    "index_definition": {
+        "key_type": "HASH", "prefixes": ["doc:", "other:"], "default_score": "1", "indexes_all": "false"
+    },
+    "attributes": [
+        ["identifier", "name", "attribute", "name", "type", "TEXT", "WEIGHT", "2", "NOSTEM", "SORTABLE"],
+        ["identifier", "city", "attribute", "city", "type", "TAG", "SEPARATOR", ";", "CASESENSITIVE"],
+        ["identifier", "n", "attribute", "n", "type", "NUMERIC", "SORTABLE"],
+        ["identifier", "v", "attribute", "v", "type", "VECTOR", "algorithm", "FLAT", "data_type", "FLOAT32", "dim", 2,
+         "distance_metric", "COSINE"],
+    ],
+    "num_docs": 3,
+    "max_doc_id": 4,
+    "num_terms": 7,
+    "num_records": 12,
+    "hash_indexing_failures": 1,
+    "total_indexing_time": "0.7619",
+    "indexing": 1,
+    "percent_indexed": "0.5",
+    "number_of_uses": 9,
+    "total_index_memory_sz_mb": "0.25",
+    "gc_stats": {"bytes_collected": "0"},
+}  # fmt: skip
+
+
+def test_search_index_info_from_map() -> None:
+    """FT.INFO parses from the map PepperX sends, with flat attributes and text numbers."""
+    info = SearchIndexInfo.from_reply(CommandReply.from_wire({"Reply": FT_INFO_MAP}))
+    assert (info.index_name, info.key_type, info.default_score) == ("idx", "HASH", 1.0)
+    assert info.prefixes == ["doc:", "other:"]
+    assert len(info.attributes) == 4
+    name = info.attributes[0]
+    assert (name.identifier, name.attribute, name.type) == ("name", "name", "TEXT")
+    assert name.option("weight") == "2" and name.flags == ["NOSTEM", "SORTABLE"] and name.sortable
+    city = info.attribute("city")
+    assert city is not None and city.has_flag("casesensitive") and city.option("SEPARATOR") == ";"
+    numeric = info.attribute("n")
+    assert numeric is not None and numeric.sortable and numeric.options == {}
+    vector = info.attribute("v")
+    assert vector is not None and vector.option("dim") == "2" and vector.option("distance_metric") == "COSINE"
+    assert vector.flags == []
+    assert (info.num_docs, info.max_doc_id, info.num_terms, info.num_records) == (3, 4, 7, 12)
+    assert info.indexing and info.percent_indexed == 0.5 and info.hash_indexing_failures == 1
+    assert info.total_indexing_time_ms == 0.7619 and info.total_index_memory_mb == 0.25 and info.number_of_uses == 9
+    assert "gc_stats" in info.fields
+    assert SearchIndexInfo.from_reply(FT_INFO_MAP).index_name == "idx"  # the REST route's body
+
+
+def test_search_index_info_from_resp2_and_resp3_shapes() -> None:
+    """FT.INFO parses from Redis's RESP2 flat array and RESP3 attribute maps."""
+    flat = SearchIndexInfo.from_reply(
+        CommandReply(
+            [
+                "index_name", "idx", "index_options", ["NOOFFSETS"],
+                "index_definition", ["key_type", "JSON", "prefixes", [""], "filter", "@n>1",
+                                     "default_language", "german", "default_score", "0.5"],
+                "attributes", [
+                    ["identifier", "$.title", "attribute", "title", "type", "TEXT",
+                     "WEIGHT", "1", "SORTABLE", "NOSTEM"],
+                    ["identifier", "$.n", "attribute", "n", "type", "NUMERIC", "SORTABLE", "UNF"],
+                ],
+                "num_docs", "5", "indexing", "0", "percent_indexed", "1",
+            ]
+        )
+    )  # fmt: skip
+    assert (flat.index_name, flat.key_type, flat.index_options, flat.prefixes) == ("idx", "JSON", ["NOOFFSETS"], [""])
+    assert (flat.filter, flat.default_language, flat.default_score) == ("@n>1", "german", 0.5)
+    title = flat.attribute("$.title")
+    assert title is not None and title.attribute == "title" and title.has_flag("SORTABLE") and title.has_flag("NOSTEM")
+    numeric = flat.attribute("n")
+    assert numeric is not None and numeric.flags == ["SORTABLE", "UNF"]
+    assert flat.num_docs == 5 and not flat.indexing and flat.percent_indexed == 1.0
+
+    resp3 = SearchIndexInfo.from_reply(
+        {
+            "index_name": "idx",
+            "index_definition": {"key_type": "HASH", "prefixes": ["doc:"], "default_score": 1},
+            "attributes": [
+                {
+                    "identifier": "name",
+                    "attribute": "name",
+                    "type": "TEXT",
+                    "WEIGHT": 2,
+                    "flags": ["SORTABLE", "NOSTEM"],
+                },
+                {"identifier": "v", "attribute": "v", "type": "VECTOR", "dim": 2, "flags": []},
+            ],
+            "num_docs": 1,
+            "indexing": 0,
+            "percent_indexed": 1.0,
+        }
+    )
+    assert resp3.attributes[0].sortable and resp3.attributes[0].has_flag("NOSTEM")
+    assert resp3.attributes[0].option("WEIGHT") == "2"
+    assert resp3.attributes[1].option("dim") == "2" and resp3.attributes[1].flags == []
+    assert resp3.num_docs == 1 and resp3.percent_indexed == 1.0
+
+
+def test_read_index_info_route() -> None:
+    """The REST index route parses to SearchIndexInfo; 404 is None."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1.0/containers/c/indexes/idx":
+            return httpx.Response(200, json=FT_INFO_MAP)
+        return httpx.Response(404, json={"Error": "NotFound", "Message": "Index 'x' was not found.", "StatusCode": 404})
+
+    client = PepperXClient("http://test")
+    client._http = httpx.Client(base_url="http://test", transport=httpx.MockTransport(handler))
+    info = client.read_index_info("c", "idx")
+    assert info is not None and info.index_name == "idx" and len(info.attributes) == 4
+    assert client.read_index_info("c", "missing") is None
+    client.close()

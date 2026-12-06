@@ -10,6 +10,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.DataTypes.TimeSeries;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
@@ -172,6 +173,65 @@ namespace Test.Shared.Suites
                 Check.Equal("+OK\r\n", await Run(engine, c, "FLUSHDB", ct), "FLUSHDB");
                 await ExpectKeysAsync(engine, c, "t=x", ct);
                 await ExpectKeysAsync(engine, c, "t=y", ct);
+            }));
+
+            cases.Add(BothCase("T-TSR-45b", "Every replace of a rule-linked series unlinks its rules as a delete would: RESTORE REPLACE, SET, DEL, RENAME, COPY REPLACE, and the envelope replace, of a source or a destination (as Redis 8.12.1)", durable, async (engine, cid, ct) =>
+            {
+                DataTypeContext c = TimeSeriesEngineHarness.Context(cid, ReplyProtocolEnum.Resp2, false);
+                const string NoRules = "rules\r\n*0\r\n";
+                const string NoSource = "sourceKey\r\n$-1\r\n";
+                const string Plain = "*1\r\n*2\r\n:1\r\n+100\r\n";
+                const string Empty = "*0\r\n";
+
+                // Expected outcomes captured from Redis 8.12.1 (database 0): the replaced series' rules, both the ones it
+                // owns and the ones feeding it, are gone; a later TS.ADD to the source writes nowhere.
+                List<KeyValuePair<string, Func<Task>>> ops = new List<KeyValuePair<string, Func<Task>>>
+                {
+                    Op("RESTORE dst REPLACE", async () => Check.Equal("+OK\r\n", await RestoreAsync(engine, c, "dst", await DumpAsync(engine, c, "plain", ct), ct), "RESTORE dst REPLACE")),
+                    Op("RESTORE src REPLACE", async () => Check.Equal("+OK\r\n", await RestoreAsync(engine, c, "src", await DumpAsync(engine, c, "plain", ct), ct), "RESTORE src REPLACE")),
+                    Op("SET dst", async () => Check.Equal("+OK\r\n", await Run(engine, c, "SET dst v", ct), "SET dst")),
+                    Op("SET src", async () => Check.Equal("+OK\r\n", await Run(engine, c, "SET src v", ct), "SET src")),
+                    Op("DEL dst", async () => Check.Equal(":1\r\n", await Run(engine, c, "DEL dst", ct), "DEL dst")),
+                    Op("DEL src", async () => Check.Equal(":1\r\n", await Run(engine, c, "DEL src", ct), "DEL src")),
+                    Op("RENAME x dst", async () => { await Run(engine, c, "TS.CREATE x", ct); Check.Equal("+OK\r\n", await Run(engine, c, "RENAME x dst", ct), "RENAME x dst"); }),
+                    Op("RENAME x src", async () => { await Run(engine, c, "TS.CREATE x", ct); Check.Equal("+OK\r\n", await Run(engine, c, "RENAME x src", ct), "RENAME x src"); }),
+                    Op("COPY plain dst REPLACE", async () => Check.Equal(":1\r\n", await Run(engine, c, "COPY plain dst REPLACE", ct), "COPY onto dst")),
+                    Op("COPY plain src REPLACE", async () => Check.Equal(":1\r\n", await Run(engine, c, "COPY plain src REPLACE", ct), "COPY onto src")),
+                    Op("envelope dst", async () => await engine.ValueReplaceAsync(c, new ValueReplaceRequest { Key = "dst", Envelope = await EnvelopeAsync(engine, c, "plain", ct) }, ct)),
+                    Op("envelope src", async () => await engine.ValueReplaceAsync(c, new ValueReplaceRequest { Key = "src", Envelope = await EnvelopeAsync(engine, c, "plain", ct) }, ct)),
+                    // No Redis counterpart: an envelope replace deletes then creates, so the destination's own envelope
+                    // written back (it names its source) is no longer fed, as after DEL and TS.CREATE.
+                    Op("envelope dst own", async () => await engine.ValueReplaceAsync(c, new ValueReplaceRequest { Key = "dst", Envelope = await EnvelopeAsync(engine, c, "dst", ct) }, ct))
+                };
+
+                foreach (KeyValuePair<string, Func<Task>> op in ops)
+                {
+                    await Run(engine, c, "DEL src dst x plain", ct);
+                    foreach (string line in new string[] { "TS.CREATE src", "TS.CREATE dst", "TS.CREATERULE src dst AGGREGATION sum 10", "TS.CREATE plain LABELS k v" })
+                    {
+                        Check.Equal("+OK\r\n", await Run(engine, c, line, ct), op.Key + ": " + line);
+                    }
+                    await Run(engine, c, "TS.ADD plain 1 100", ct);
+                    await op.Value();
+
+                    bool srcIsSeries = await Run(engine, c, "TYPE src", ct) == "+TSDB-TYPE\r\n";
+                    bool dstIsSeries = await Run(engine, c, "TYPE dst", ct) == "+TSDB-TYPE\r\n";
+                    if (srcIsSeries && dstIsSeries)
+                    {
+                        // First thing after the replace: the old link must not block a new rule.
+                        Check.Equal("+OK\r\n", await Run(engine, c, "TS.CREATERULE src dst AGGREGATION sum 10", ct), op.Key + ": a new rule from the source to the destination");
+                        Check.Equal("+OK\r\n", await Run(engine, c, "TS.DELETERULE src dst", ct), op.Key + ": and it deletes");
+                    }
+                    if (srcIsSeries) Check.True((await Run(engine, c, "TS.INFO src", ct)).Contains(NoRules, StringComparison.Ordinal), op.Key + ": the source lists no rule");
+                    if (dstIsSeries) Check.True((await Run(engine, c, "TS.INFO dst", ct)).Contains(NoSource, StringComparison.Ordinal), op.Key + ": the destination has no source");
+                    if (!srcIsSeries || !dstIsSeries) continue;
+
+                    await Run(engine, c, "TS.ADD src 2 5", ct);
+                    await Run(engine, c, "TS.ADD src 25 5", ct);
+                    bool plainAtDst = op.Key.EndsWith("dst REPLACE", StringComparison.Ordinal) || op.Key == "envelope dst";
+                    Check.Equal(plainAtDst ? Plain : Empty, await Run(engine, c, "TS.RANGE dst - +", ct), op.Key + ": nothing compacts into the destination");
+                }
+                await Run(engine, c, "DEL src dst x plain", ct);
             }));
 
             cases.Add(RespCase("T-TSR-46", "Keyspace notifications (ts.add, ts.add:dest, ts.create, ts.alter, ts.del, ts.createrule, ts.deleterule) reach subscribers", durable, async (port, ct) =>
@@ -503,6 +563,45 @@ namespace Test.Shared.Suites
             string masked = _ChunkCount.Replace(wire, "$1#");
             int i = masked.IndexOf("+Chunks\r\n", StringComparison.Ordinal);
             return i < 0 ? masked : masked.Substring(0, i) + "+Chunks#";
+        }
+
+        private static KeyValuePair<string, Func<Task>> Op(string name, Func<Task> body)
+        {
+            return new KeyValuePair<string, Func<Task>>(name, body);
+        }
+
+        private static async Task<byte[]> DumpAsync(IDataTypeEngine engine, DataTypeContext context, string key, CancellationToken ct)
+        {
+            DataTypeCommand command = DataTypeCommandParser.Parse("DUMP", key);
+            CommandReply reply = await command.ExecuteAsync(engine, context, ct).ConfigureAwait(false);
+            Check.NotNull(reply.Bytes, "DUMP " + key);
+            return reply.Bytes!;
+        }
+
+        private static async Task<string> RestoreAsync(IDataTypeEngine engine, DataTypeContext context, string key, byte[] payload, CancellationToken ct)
+        {
+            List<ReadOnlyMemory<byte>> args = new List<ReadOnlyMemory<byte>>
+            {
+                Encoding.ASCII.GetBytes("RESTORE"), Encoding.UTF8.GetBytes(key), Encoding.ASCII.GetBytes("0"), payload, Encoding.ASCII.GetBytes("REPLACE")
+            };
+            CommandReply reply;
+            try
+            {
+                reply = await DataTypeCommandParser.Parse(args).ExecuteAsync(engine, context, ct).ConfigureAwait(false);
+            }
+            catch (CommandException e)
+            {
+                reply = CommandReply.Error(e.Message);
+            }
+            return CommandReplyWire.Render(reply, context.ReplyProtocol);
+        }
+
+        private static async Task<TimeSeriesEnvelope> EnvelopeAsync(IDataTypeEngine engine, DataTypeContext context, string key, CancellationToken ct)
+        {
+            ValueReadResult read = await engine.ValueReadAsync(context, new ValueReadRequest { Key = key }, ct).ConfigureAwait(false);
+            TimeSeriesEnvelope? env = read.Envelope as TimeSeriesEnvelope;
+            Check.NotNull(env, "envelope of " + key);
+            return env!;
         }
 
         private static Task<string> Run(IDataTypeEngine engine, DataTypeContext context, string line, CancellationToken ct)

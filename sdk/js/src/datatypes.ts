@@ -7,6 +7,7 @@
 
 import {
   CommandReply,
+  SearchIndexInfo,
   StreamEntry,
   type AnyValueEnvelope,
   type CommandArgument,
@@ -407,9 +408,17 @@ export abstract class PepperXDataTypeClient {
     return (await this.executeCommand(container, null, 'FT._LIST')).asArray().map((i) => i.asString() ?? '');
   }
 
-  /** `FT.INFO`: index details as the raw reply. */
+  /** `FT.INFO`: index details as the raw reply; see {@link searchIndexInfo} for a typed report. */
   indexInfo(container: string, index: string): Promise<CommandReply> {
     return this.executeCommand(container, null, 'FT.INFO', index);
+  }
+
+  /**
+   * `FT.INFO`: index definition and statistics, typed.
+   * @throws {CommandError} When the index does not exist (`SEARCH_INDEX_NOT_FOUND`).
+   */
+  async searchIndexInfo(container: string, index: string): Promise<SearchIndexInfo> {
+    return SearchIndexInfo.fromReply(await this.executeCommand(container, null, 'FT.INFO', index));
   }
 }
 

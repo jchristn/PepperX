@@ -47,6 +47,7 @@ from .values import (
     Argument,
     CommandReply,
     CommandRequest,
+    SearchIndexInfo,
     TransactionRequest,
     TransactionResult,
     ValueEnvelope,
@@ -72,6 +73,11 @@ def _object_metadata_path(container: str, key: str) -> str:
 def _object_expiry_path(container: str, key: str) -> str:
     """Build the object-expiry path."""
     return f"/v1.0/containers/{quote(container, safe='')}/object/expiry?key={quote(key, safe='')}"
+
+
+def _index_path(container: str, name: str) -> str:
+    """Build the path of one search index (the REST view of ``FT.INFO``)."""
+    return f"/v1.0/containers/{quote(container, safe='')}/indexes/{quote(name, safe='')}"
 
 
 def _container_create_body(
@@ -551,8 +557,8 @@ class PepperXClient(DataTypeCommands):
     def memory_statistics(self) -> MemoryStatistics:
         """Read memory accounting from a Memory-mode node.
 
-        Pending M13-03: ``GET /v1.0/admin/memory`` follows V020_PLAN.md; verify at merge. A Durable
-        node raises :class:`~pepperx.NotSupportedInModeError`.
+        ``GET /v1.0/admin/memory``. A Durable node answers with ``applicable`` False and zero
+        counters; it does not raise.
         """
         response = self._http.get("/v1.0/admin/memory")
         _raise_for_status(response)
@@ -561,11 +567,21 @@ class PepperXClient(DataTypeCommands):
     def top_keys(self, count: Optional[int] = None, container: Optional[str] = None) -> TopKeysResponse:
         """List the largest keys on a Memory-mode node.
 
-        Pending M13-03: ``GET /v1.0/admin/memory/top-keys`` follows V020_PLAN.md; verify at merge.
+        ``GET /v1.0/admin/memory/top-keys``. A Durable node answers with ``applicable`` False and no keys.
         """
         response = self._http.get("/v1.0/admin/memory/top-keys", params=_top_keys_params(count, container))
         _raise_for_status(response)
         return TopKeysResponse.from_wire(response.json())
+
+    def read_index_info(self, container: str, name: str) -> Optional[SearchIndexInfo]:
+        """Read a search index's definition and statistics through the REST index route
+        (``GET /v1.0/containers/{container}/indexes/{name}``, the ``FT.INFO`` fields as JSON).
+        Returns None when the container or the index does not exist."""
+        response = self._http.get(_index_path(container, name))
+        if response.status_code == 404:
+            return None
+        _raise_for_status(response)
+        return SearchIndexInfo.from_reply(response.json())
 
     def restart(self, confirm_data_loss: bool = False) -> None:
         """Ask the node to restart. A Memory-mode node loses its data and requires ``confirm_data_loss``;
@@ -888,8 +904,8 @@ class AsyncPepperXClient(DataTypeCommands):
     async def memory_statistics(self) -> MemoryStatistics:
         """Read memory accounting from a Memory-mode node.
 
-        Pending M13-03: ``GET /v1.0/admin/memory`` follows V020_PLAN.md; verify at merge. A Durable
-        node raises :class:`~pepperx.NotSupportedInModeError`.
+        ``GET /v1.0/admin/memory``. A Durable node answers with ``applicable`` False and zero
+        counters; it does not raise.
         """
         response = await self._http.get("/v1.0/admin/memory")
         _raise_for_status(response)
@@ -898,11 +914,21 @@ class AsyncPepperXClient(DataTypeCommands):
     async def top_keys(self, count: Optional[int] = None, container: Optional[str] = None) -> TopKeysResponse:
         """List the largest keys on a Memory-mode node.
 
-        Pending M13-03: ``GET /v1.0/admin/memory/top-keys`` follows V020_PLAN.md; verify at merge.
+        ``GET /v1.0/admin/memory/top-keys``. A Durable node answers with ``applicable`` False and no keys.
         """
         response = await self._http.get("/v1.0/admin/memory/top-keys", params=_top_keys_params(count, container))
         _raise_for_status(response)
         return TopKeysResponse.from_wire(response.json())
+
+    async def read_index_info(self, container: str, name: str) -> Optional[SearchIndexInfo]:
+        """Read a search index's definition and statistics through the REST index route
+        (``GET /v1.0/containers/{container}/indexes/{name}``, the ``FT.INFO`` fields as JSON).
+        Returns None when the container or the index does not exist."""
+        response = await self._http.get(_index_path(container, name))
+        if response.status_code == 404:
+            return None
+        _raise_for_status(response)
+        return SearchIndexInfo.from_reply(response.json())
 
     async def restart(self, confirm_data_loss: bool = False) -> None:
         """Ask the node to restart. A Memory-mode node loses its data and requires ``confirm_data_loss``;

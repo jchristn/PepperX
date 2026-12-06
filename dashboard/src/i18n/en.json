@@ -652,7 +652,7 @@
       "RespMaxTransactionCommands": "Most commands queued in one MULTI or transaction call.",
       "RespMaxSubscriptionsPerConnection": "Most channels and patterns one connection may subscribe to.",
       "RespPubSubOutputBufferBytes": "A subscriber further behind than this is disconnected.",
-      "RespStreamNodeMaxEntries": "Entries per stream storage node."
+      "RespStreamNodeMaxEntries": "Entries per stream storage node; 0 means no entry limit."
     },
     "storageErrors": {
       "integer": "Enter a whole number.",
@@ -898,7 +898,7 @@
     "unavailable": "Search is not available on this node",
     "unavailableHint": "The node answered that the search commands are unknown. They arrive with the query engine; everything else in the console works without them.",
     "noIndexes": "No search indexes",
-    "noIndexesHint": "Create one with FT.CREATE in the command console, then come back here.",
+    "noIndexesHint": "Create one with Create index, or with FT.CREATE in the command console.",
     "indexTitle": "Index {{name}}",
     "prefixes": "Prefixes: {{prefixes}}",
     "documents": "Documents",
@@ -939,7 +939,22 @@
     "count": "Count",
     "removeStep": "Remove step",
     "runAggregate": "Run aggregate",
-    "total": "Results: {{formatted}}"
+    "total": "Results: {{formatted}}",
+    "createIndex": "Create index",
+    "dropIndex": "Drop index",
+    "dbZeroHint": "Search indexes can only be created on a container mapped to RESP database 0 (or not mapped to any RESP database). Redis refuses FT.CREATE on every other database.",
+    "dbZeroBlocked": "Container {{container}} is mapped to RESP database {{database}}, so it cannot hold search indexes. Map it to database 0 (Containers, RESP database) or pick another container.",
+    "dbZeroError": "The server refused the index: \"Cannot create index on db != 0\". Container {{container}} is mapped to RESP database {{database}}; indexes can only be created on a container mapped to database 0.",
+    "createTitle": "Create a search index in {{container}}",
+    "createOn": "Key type",
+    "createPrefixes": "Key prefixes",
+    "createPrefixesHint": "Comma-separated. Leave empty to index every key of the key type.",
+    "createSchema": "Schema",
+    "createSchemaHint": "Fields as FT.CREATE takes them after SCHEMA, for example: title TEXT SORTABLE price NUMERIC",
+    "createNameRequired": "Enter a name for the index.",
+    "createSchemaRequired": "Enter at least one schema field (with matching quotes).",
+    "dropTitle": "Drop index {{name}}?",
+    "dropMessage": "FT.DROPINDEX removes index {{name}}. The indexed keys stay in the container."
   },
   "backups": {
     "title": "Backups",

@@ -253,8 +253,8 @@ These instruments arrived with native data types, Memory mode, and backups in 0.
 
 **Data-type commands** (both modes). Every data-type command is counted, whichever protocol sent it:
 RESP, REST `/command` and `/transaction`, WebSockets `Command` and `Transaction`, and MCP
-`pepperx_command` and `pepperx_transaction`. Query Engine commands (`FT.*`) are in the `search` family;
-there are no separate search instruments.
+`pepperx_command` and `pepperx_transaction`. Query Engine commands (`FT.*`) are in the `search` family
+and also have their own instruments, below.
 
 | Metric | Type | Labels |
 |---|---|---|
@@ -314,6 +314,33 @@ values last published by the janitor and the backup service.
 | `pepperx_backup_count` | gauge | none; backups |
 | `pepperx_storage_retained_extents` / `pepperx_storage_retained_bytes` | gauge | none; extents kept only because a backup or a restored object still references them |
 | `pepperx_storage_unreferenced_files` / `pepperx_storage_unreferenced_bytes` | gauge | none; extent files that no database row names. They are reported, never deleted |
+
+#### Query Engine (`pepperx_search_query*`, `pepperx_search_indexing`, `pepperx_search_indexes`)
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_search_queries` | counter (`{query}`) | `pepperx_command` (`ft.search`, `ft.aggregate`, `ft.cursor`, `ft.profile`, `ft.hybrid`), `pepperx_status` |
+| `pepperx_search_query_duration` | histogram (s) | same |
+| `pepperx_search_indexing` | counter (`{document}`) | `pepperx_status` (`ok`, or `error` for a document the index refused, which `FT.INFO` counts in `hash_indexing_failures`) |
+| `pepperx_search_indexes` | gauge (`{index}`) | none |
+
+These cover `FT.*` queries on every protocol (RESP, REST `/command`, WebSockets, MCP) in both modes. Command
+names are lower case, as in `pepperx_datatype_operations`. `FT.PROFILE` counts once, as `ft.profile`; the
+query it profiles is not counted again. A query that fails (an unknown index, a syntax error) counts with
+`pepperx_status="error"`.
+
+`pepperx_search_indexing` counts every document added to or updated in an index: by the write path, by the
+background scan after `FT.CREATE` or `FT.ALTER`, and, in Durable mode, by each node applying the changes other
+nodes committed. Each node counts the indexing work it did, so in a Durable cluster one write is counted on
+every node that holds the index. Removals are not counted.
+
+`pepperx_search_indexes` is the number of indexes in the node's Memory-mode containers, or in Durable mode
+the cluster-wide count from `search_indexes`, refreshed with the keyspace counts (by the telemetry monitor
+and by `GET /v1.0/admin/stats`). Every Durable node reports the same number, so use `max`, not `sum`, across
+nodes.
+
+`pepperx_search_duration` and `pepperx_search_operations` above are object search and enumeration
+(`POST /v1.0/objects/enumerate` and the per-container listing), not the Query Engine. The `PepperX - Data Types` dashboard has a **Search** row with query
+rate by command and status, p95 query latency by command, documents indexed by status, and the index count.
 
 #### Runtime & database (subscribed instrumentation)
 - **.NET runtime** (`OpenTelemetry.Instrumentation.Runtime`): GC collections/heap/allocations, thread

@@ -118,6 +118,7 @@ namespace PepperX.Server.Api.S3
             {
                 _Server.Object.CreateMultipartUpload = InstrumentResult("CreateMultipartUpload", CreateMultipartUploadAsync);
                 _Server.Object.UploadPart = InstrumentVoid("UploadPart", UploadPartAsync);
+                _Server.Object.UploadPartCopy = InstrumentResult("UploadPartCopy", UploadPartCopyAsync);
                 _Server.Object.CompleteMultipartUpload = InstrumentResult<CompleteMultipartUpload, CompleteMultipartUploadResult>("CompleteMultipartUpload", CompleteMultipartUploadAsync);
                 _Server.Object.AbortMultipartUpload = InstrumentVoid("AbortMultipartUpload", AbortMultipartUploadAsync);
                 _Server.Object.ReadParts = InstrumentResult("ReadParts", ReadPartsAsync);
@@ -637,13 +638,6 @@ namespace PepperX.Server.Api.S3
         {
             try
             {
-                string? copySource = ctx.Http.Request.Headers["x-amz-copy-source"];
-                if (!String.IsNullOrEmpty(copySource))
-                {
-                    await UploadPartCopyAsync(ctx, copySource).ConfigureAwait(false);
-                    return;
-                }
-
                 Stream payload = ctx.Request.Data ?? Stream.Null;
                 string? contentSha = ctx.Http.Request.Headers["x-amz-content-sha256"];
                 if (!String.IsNullOrEmpty(contentSha) && contentSha.StartsWith("STREAMING", StringComparison.OrdinalIgnoreCase))
@@ -660,37 +654,95 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        private async Task UploadPartCopyAsync(S3Context ctx, string copySource)
+        private async Task<CopyPartResult> UploadPartCopyAsync(S3Context ctx)
         {
-            string source = copySource.Trim();
-            if (source.StartsWith("/", StringComparison.Ordinal)) source = source.Substring(1);
+            string sourceBucket = ctx.Request.CopySourceBucket ?? String.Empty;
+            string sourceKey = ctx.Request.CopySourceKey ?? String.Empty;
+            try
+            {
+                if (String.IsNullOrEmpty(sourceBucket) || String.IsNullOrEmpty(sourceKey))
+                    throw new S3Exception(new Error(ErrorCode.InvalidArgument, ctx.Request.Key));
 
-            int versionMarker = source.IndexOf('?');
-            if (versionMarker >= 0) source = source.Substring(0, versionMarker);
+                // PepperX keeps no object versions: only the "null" version (the current object of an unversioned
+                // bucket) can be named, as Amazon S3 does for a bucket that never had versioning enabled.
+                string? versionId = ctx.Request.CopySourceVersionId;
+                if (!String.IsNullOrEmpty(versionId) && !String.Equals(versionId, "null", StringComparison.Ordinal))
+                    throw new S3Exception(new Error(ErrorCode.InvalidArgument, sourceKey));
 
-            int slash = source.IndexOf('/');
-            if (slash <= 0 || slash >= source.Length - 1) throw new PepperX.Core.Exceptions.PepperXException(PepperX.Core.Enums.ApiErrorEnum.BadRequest, 400, "Invalid x-amz-copy-source header.");
+                PepperX.Core.Models.ObjectMetadata? source = await _Reads.ReadMetadataAsync(sourceBucket, sourceKey, ctx.Http.Token).ConfigureAwait(false);
+                if (source == null) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
 
-            string sourceBucket = HttpUtility.UrlDecode(source.Substring(0, slash));
-            string sourceKey = HttpUtility.UrlDecode(source.Substring(slash + 1));
+                // Multipart uploads always produce strings; a structured value has no byte payload to copy.
+                if (source.ValueType != ValueTypeEnum.String) throw new S3Exception(new Error(ErrorCode.InvalidArgument, sourceKey));
 
-            long? rangeStart = null;
-            long? rangeCount = null;
-            string? rangeHeader = ctx.Http.Request.Headers["x-amz-copy-source-range"];
-            if (!String.IsNullOrEmpty(rangeHeader)) ParseCopyRange(rangeHeader, out rangeStart, out rangeCount);
+                string sourceEtag = ResolveEtag(source.Etag, source.Md5, source.Sha256);
+                if (!CopySourceConditionsPass(ctx, sourceEtag, source.CreatedUtc))
+                    throw new S3Exception(new Error(ErrorCode.PreconditionFailed, sourceKey));
 
-            PepperX.Core.Models.MultipartPart part = await _Multipart.UploadPartCopyAsync(ctx.Request.Bucket, ctx.Request.UploadId, ctx.Request.PartNumber, sourceBucket, sourceKey, rangeStart, rangeCount, ctx.Http.Token).ConfigureAwait(false);
+                long? rangeStart = null;
+                long? rangeCount = null;
+                if (ctx.Request.CopySourceRangeStart.HasValue)
+                {
+                    long start = ctx.Request.CopySourceRangeStart.Value;
+                    long end = ctx.Request.CopySourceRangeEnd ?? (source.SizeBytes - 1);
+                    if (start < 0 || end < start || end >= source.SizeBytes)
+                        throw new S3Exception(new Error(ErrorCode.InvalidRange, sourceKey));
+                    rangeStart = start;
+                    rangeCount = end - start + 1;
+                }
 
-            string xml =
-                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
-                "<CopyPartResult>" +
-                "<LastModified>" + DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ") + "</LastModified>" +
-                "<ETag>&quot;" + part.Md5 + "&quot;</ETag>" +
-                "</CopyPartResult>";
+                PepperX.Core.Models.MultipartPart part = await _Multipart.UploadPartCopyAsync(ctx.Request.Bucket, ctx.Request.UploadId, ctx.Request.PartNumber, sourceBucket, sourceKey, rangeStart, rangeCount, ctx.Http.Token).ConfigureAwait(false);
+                return new CopyPartResult("\"" + part.Md5 + "\"", part.CreatedUtc);
+            }
+            catch (Exception ex)
+            {
+                if (ex is PepperX.Core.Exceptions.ObjectNotFoundException) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
+                throw S3ErrorMapper.Map(ex, ctx.Request.Key);
+            }
+        }
 
-            ctx.Response.StatusCode = 200;
-            ctx.Response.ContentType = "application/xml";
-            await ctx.Response.Send(xml).ConfigureAwait(false);
+        private static bool CopySourceConditionsPass(S3Context ctx, string sourceEtag, DateTime lastModifiedUtc)
+        {
+            // Amazon S3 rules for the copy-source conditions: a passing If-Match overrides a failing
+            // If-Unmodified-Since, and a passing If-None-Match overrides a failing If-Modified-Since.
+            // HTTP dates have one-second resolution, so compare at whole seconds.
+            DateTime modified = new DateTime(lastModifiedUtc.Ticks - (lastModifiedUtc.Ticks % TimeSpan.TicksPerSecond), DateTimeKind.Utc);
+
+            List<string>? ifMatch = ctx.Request.CopySourceIfMatch;
+            if (ifMatch != null && ifMatch.Count > 0)
+            {
+                if (!EtagListMatches(ifMatch, sourceEtag)) return false;
+            }
+            else if (ctx.Request.CopySourceIfUnmodifiedSince.HasValue && modified > ctx.Request.CopySourceIfUnmodifiedSince.Value.ToUniversalTime())
+            {
+                return false;
+            }
+
+            List<string>? ifNoneMatch = ctx.Request.CopySourceIfNoneMatch;
+            if (ifNoneMatch != null && ifNoneMatch.Count > 0)
+            {
+                if (EtagListMatches(ifNoneMatch, sourceEtag)) return false;
+            }
+            else if (ctx.Request.CopySourceIfModifiedSince.HasValue && modified <= ctx.Request.CopySourceIfModifiedSince.Value.ToUniversalTime())
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        private static bool EtagListMatches(List<string> tags, string etag)
+        {
+            foreach (string raw in tags)
+            {
+                if (raw == null) continue;
+                string candidate = raw.Trim();
+                if (candidate == "*") return true;
+                if (candidate.StartsWith("W/", StringComparison.Ordinal)) candidate = candidate.Substring(2);
+                candidate = candidate.Trim('"');
+                if (String.Equals(candidate, etag, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
         }
 
         private async Task<CompleteMultipartUploadResult> CompleteMultipartUploadAsync(S3Context ctx, CompleteMultipartUpload upload)
@@ -812,21 +864,6 @@ namespace PepperX.Server.Api.S3
             catch (Exception ex)
             {
                 throw S3ErrorMapper.Map(ex, ctx.Request.Bucket);
-            }
-        }
-
-        private static void ParseCopyRange(string header, out long? start, out long? count)
-        {
-            start = null;
-            count = null;
-            string value = header.Trim();
-            if (value.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase)) value = value.Substring("bytes=".Length);
-            string[] parts = value.Split('-');
-            if (parts.Length != 2) return;
-            if (long.TryParse(parts[0], out long s) && long.TryParse(parts[1], out long e) && e >= s)
-            {
-                start = s;
-                count = e - s + 1;
             }
         }
 

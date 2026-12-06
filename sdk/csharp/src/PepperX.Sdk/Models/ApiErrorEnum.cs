@@ -32,8 +32,8 @@ namespace PepperX.Sdk.Models
         /// <summary>Memory mode: the memory limit is reached and nothing can be evicted (507).</summary>
         InsufficientStorage,
 
-        /// <summary>The operation is not available in the node's mode: backups or rehydrate in Memory mode (409),
-        /// or a Memory-only route on a Durable node (404).</summary>
+        /// <summary>The operation is not available in the node's mode (409): backups or rehydrate in Memory mode,
+        /// or changing memory settings on a Durable node.</summary>
         NotSupportedInMode,
 
         /// <summary>The operation discards data and needs explicit confirmation (409).</summary>

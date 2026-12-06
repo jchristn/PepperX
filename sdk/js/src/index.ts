@@ -45,6 +45,8 @@ export {
   HashValue,
   JsonValue,
   ListValue,
+  SearchIndexAttribute,
+  SearchIndexInfo,
   SetValue,
   SketchValue,
   SortedSetValue,

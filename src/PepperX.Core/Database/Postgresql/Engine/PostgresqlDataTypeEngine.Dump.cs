@@ -50,7 +50,7 @@ namespace PepperX.Core.Database.Postgresql
                     value = RdbValue.FromEnvelope(envelope, meta);
                     value.KeyName = request.Key;
                 }
-                return new DumpResult { Payload = RdbValueCodec.Default.Encode(value) };
+                return new DumpResult { Payload = new RdbValueCodec { StreamNodeMaxEntries = _Settings.Resp.StreamNodeMaxEntries }.Encode(value) };
             }, token);
         }
 

@@ -140,6 +140,8 @@ export function toNode(n: Record<string, any>): Node {
 /** Map memory statistics. */
 export function toMemoryStatistics(m: Record<string, any>): MemoryStatistics {
   return {
+    applicable: m.Applicable ?? true,
+    mode: m.Mode ?? null,
     maxMemoryBytes: m.MaxMemoryBytes ?? 0,
     usedBytes: m.UsedBytes ?? 0,
     entryBytes: m.EntryBytes ?? 0,
@@ -199,21 +201,28 @@ export function toStatistics(data: Record<string, any>): Statistics {
 }
 
 /**
- * Map a top-keys report. Pending M13-03: parsed leniently (keys under `Keys`, `Objects`, or a bare
- * array; container from `ContainerName` or `Container`; bytes from `Bytes`, `SizeBytes`, or
- * `MemoryBytes`).
+ * Map a top-keys report, leniently: keys under `Keys`, `Objects`, or a bare array; container from
+ * `ContainerName` or `Container`; bytes from `AccountedBytes` (the server's name), `Bytes`,
+ * `SizeBytes`, or `MemoryBytes`.
  */
 export function toTopKeys(data: unknown): TopKeysResponse {
-  const record = (data ?? {}) as Record<string, any>;
+  const record = (Array.isArray(data) ? {} : (data ?? {})) as Record<string, any>;
   const list: Record<string, any>[] = Array.isArray(data) ? data : (record.Keys ?? record.Objects ?? []);
   const keys: TopKeyEntry[] = list.map((k) => ({
     containerName: k.ContainerName ?? k.Container ?? '',
     key: k.Key ?? '',
     valueType: (k.ValueType ?? 'String') as ValueType,
-    bytes: k.Bytes ?? k.SizeBytes ?? k.MemoryBytes ?? 0,
+    bytes: k.AccountedBytes ?? k.Bytes ?? k.SizeBytes ?? k.MemoryBytes ?? 0,
     memberCount: k.MemberCount ?? 0,
+    expiresUtc: toOptionalDate(k.ExpiresUtc),
+    idleSeconds: k.IdleSeconds ?? 0,
   }));
-  return { keys };
+  return {
+    applicable: record.Applicable ?? true,
+    mode: record.Mode ?? null,
+    keysScanned: record.KeysScanned ?? 0,
+    keys,
+  };
 }
 
 /** Map a backup. */

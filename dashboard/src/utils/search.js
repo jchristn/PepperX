@@ -3,7 +3,7 @@
  * the form state, reading the FT.INFO fields the view shows, and splitting highlighted text.
  */
 
-import { infoToObject } from './valueTypes.js';
+import { infoToObject, tokenizeCommandLine } from './valueTypes.js';
 
 /** Query dialects the pinned Redis supports. */
 export const DIALECTS = [1, 2, 3, 4];
@@ -126,6 +126,73 @@ export function buildAggregatePipeline(steps = [], { dialect = 2 } = {}) {
 }
 
 /**
+ * FT.CREATE's arguments after the index name, from the create form: `on` (`HASH` or `JSON`), `prefixes`
+ * (typed as `doc:, item:`), and `schema` (typed as `title TEXT SORTABLE price NUMERIC`, quoted the way
+ * redis-cli quotes). Returns null when the schema has an unterminated quote.
+ */
+export function buildCreateIndexArgs({ on = 'HASH', prefixes = '', schema = '' } = {}) {
+  const fields = tokenizeCommandLine(schema);
+  if (fields === null) return null;
+  const definition = ['ON', on === 'JSON' ? 'JSON' : 'HASH'];
+  const prefixList = fieldList(prefixes);
+  if (prefixList.length > 0) definition.push('PREFIX', prefixList.length, ...prefixList);
+  definition.push('SCHEMA', ...fields);
+  return definition;
+}
+
+/**
+ * Whether FT.CREATE can work on a container: Redis refuses it outside database 0, so PepperX refuses a
+ * container mapped to any other RESP database. A container with no RESP mapping is not a RESP database.
+ */
+export function canCreateIndexOn(container) {
+  const index = container?.RespDatabaseIndex;
+  return index === undefined || index === null || Number(index) === 0;
+}
+
+/**
+ * FT.INFO's value-less field flags. In RESP2 (and the flat JSON form) Redis lists them inline after the
+ * keyed options (`type TEXT WEIGHT 1 SORTABLE NOSTEM`); in RESP3 they sit in a `flags` array.
+ */
+export const FIELD_FLAGS = ['SORTABLE', 'UNF', 'NOSTEM', 'NOINDEX', 'CASESENSITIVE', 'WITHSUFFIXTRIE', 'INDEXEMPTY', 'INDEXMISSING'];
+
+const ATTRIBUTE_NAMES = ['identifier', 'attribute', 'type', 'Identifier', 'Attribute', 'Type'];
+
+/**
+ * One FT.INFO attribute as `{ entries, flags }`: its keyed options and its value-less flags, whichever
+ * shape it arrives in (a flat RESP2 array with inline flags, or an array or object with a `flags` list).
+ */
+export function parseIndexAttribute(attribute) {
+  const entries = {};
+  const flags = [];
+  const addFlags = (value) => {
+    for (const flag of Array.isArray(value) ? value : [value]) {
+      if (flag !== null && flag !== undefined && flag !== '') flags.push(String(flag));
+    }
+  };
+  if (Array.isArray(attribute)) {
+    for (let index = 0; index < attribute.length; index += 1) {
+      const name = String(attribute[index]);
+      if (FIELD_FLAGS.includes(name.toUpperCase())) {
+        flags.push(name);
+      } else if (name === 'flags') {
+        addFlags(attribute[index + 1]);
+        index += 1;
+      } else {
+        entries[name] = attribute[index + 1];
+        index += 1;
+      }
+    }
+  } else if (attribute && typeof attribute === 'object') {
+    for (const [name, value] of Object.entries(attribute)) {
+      if (name === 'flags') addFlags(value);
+      else if (FIELD_FLAGS.includes(name.toUpperCase()) && (value === true || value === null || value === name)) flags.push(name);
+      else entries[name] = value;
+    }
+  }
+  return { entries, flags };
+}
+
+/**
  * The FT.INFO facts the view shows, from either the REST route's JSON or the command reply. Numbers
  * arrive as numbers or strings depending on the source, so they are coerced here.
  */
@@ -134,14 +201,18 @@ export function indexSummary(info) {
   const definition = infoToObject(object.index_definition ?? object.IndexDefinition) ?? {};
   const number = (value) => (value === undefined || value === null || value === '' ? null : Number(value));
   const attributes = (object.attributes ?? object.Attributes ?? []).map((attribute) => {
-    const entry = infoToObject(attribute) ?? {};
+    const { entries, flags } = parseIndexAttribute(attribute);
     return {
-      identifier: entry.identifier ?? entry.Identifier ?? entry.attribute ?? '',
-      attribute: entry.attribute ?? entry.Attribute ?? entry.identifier ?? '',
-      type: entry.type ?? entry.Type ?? '',
-      options: Object.entries(entry)
-        .filter(([name]) => !['identifier', 'attribute', 'type', 'Identifier', 'Attribute', 'Type'].includes(name))
-        .map(([name, value]) => (value === true || value === name ? name : `${name}=${Array.isArray(value) ? value.join(',') : value}`)),
+      identifier: entries.identifier ?? entries.Identifier ?? entries.attribute ?? '',
+      attribute: entries.attribute ?? entries.Attribute ?? entries.identifier ?? '',
+      type: entries.type ?? entries.Type ?? '',
+      options: [
+        ...Object.entries(entries)
+          .filter(([name]) => !ATTRIBUTE_NAMES.includes(name))
+          .map(([name, value]) => `${name}=${Array.isArray(value) ? value.join(',') : value}`),
+        ...flags,
+      ],
+      flags,
     };
   });
   return {

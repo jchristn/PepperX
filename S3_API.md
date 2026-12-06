@@ -171,7 +171,7 @@ so an object uploaded by an SDK is byte-identical to the same object uploaded by
 |---|---|
 | `CreateMultipartUpload` | Returns an opaque `UploadId` |
 | `UploadPart` | Per-part ETag is the part's MD5 |
-| `UploadPartCopy` | Copies a part from an existing object; honors `x-amz-copy-source-range` |
+| `UploadPartCopy` | Copies a part from an existing object (whole, or the `x-amz-copy-source-range` bytes) and replies with `CopyPartResult`; honors the `x-amz-copy-source-if-*` conditions |
 | `CompleteMultipartUpload` | Assembles the parts into one object |
 | `AbortMultipartUpload` | Discards staged parts |
 | `ListParts` | Paginated (`max-parts`, `part-number-marker`) |
@@ -194,6 +194,14 @@ Semantics worth knowing:
 - **ETag.** The per-part ETag is the part's MD5. The completed object's ETag is
   `hex(MD5(concatenation of the raw part MD5s)) + "-" + partCount` — the standard S3 multipart form —
   and it is returned on `GetObject`, `HeadObject`, and `ListObjects` alike.
+- **UploadPartCopy.** `x-amz-copy-source` is URL-decoded (`bucket/key`, leading slash optional). The
+  range `bytes=first-last` must lie inside the source object (`InvalidRange` otherwise, never clamped).
+  The `x-amz-copy-source-if-match`, `-if-none-match`, `-if-modified-since`, and `-if-unmodified-since`
+  conditions follow Amazon S3: a passing `if-match` overrides a failing `if-unmodified-since`, and a
+  passing `if-none-match` overrides a failing `if-modified-since`; a failure replies `PreconditionFailed`.
+  PepperX keeps no versions, so a `versionId` in the copy source is accepted only as `null`. The source
+  must hold a string (bytes); a structured value is refused with `InvalidArgument`. The copied part's
+  ETag is its MD5, exactly as if its bytes had been uploaded with `UploadPart`.
 - **Multi-node.** Parts and their metadata are shared cluster-wide, so a client may upload parts against
   one node and complete against another.
 - **Expiry.** An upload that is never completed or aborted is reclaimed after the container's
@@ -298,6 +306,10 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | Part missing or ETag mismatch on complete | `InvalidPart` | 400 |
 | Parts not in ascending order | `InvalidPartOrder` | 400 |
 | Non-final part below the minimum size | `EntityTooSmall` | 400 |
+| `UploadPartCopy` source missing | `NoSuchKey` | 404 |
+| `UploadPartCopy` range outside the source object | `InvalidRange` | 416 |
+| `UploadPartCopy` copy-source condition failed | `PreconditionFailed` | 412 |
+| `UploadPartCopy` source `versionId` other than `null`, or a structured-value source | `InvalidArgument` | 400 |
 | Unsupported operation | `NotImplemented` | 501 |
 
 ---

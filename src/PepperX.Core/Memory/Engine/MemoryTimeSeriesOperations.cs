@@ -232,7 +232,9 @@ namespace PepperX.Core.Memory.Engine
 
         /// <summary>
         /// Replace a key with a series written as an envelope (§5.2). Every rule destination must already be a
-        /// series; it is pointed back at the key as its source. An empty series is kept, as in Redis.
+        /// series; it is pointed back at the key as its source. An empty series is kept, as in Redis. The write
+        /// replaces the key as a delete and a create would: the envelope's source key is ignored, so nothing feeds
+        /// the new series (rules of other series to the key no longer match and are dropped when next read).
         /// </summary>
         /// <param name="core">Engine core.</param>
         /// <param name="context">Context.</param>
@@ -244,6 +246,7 @@ namespace PepperX.Core.Memory.Engine
         {
             ValueReplaceResult result = new ValueReplaceResult();
             TimeSeriesMeta meta = TimeSeriesEnvelopeCodec.RestoreMeta(envelope);
+            meta.SourceKey = null;
             MemoryContainer container = core.EnsureContainer(context.Container);
             List<string> keys = new List<string> { request.Key };
             foreach (CompactionRule r in meta.Rules)

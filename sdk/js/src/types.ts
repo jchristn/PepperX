@@ -315,8 +315,15 @@ export interface HealthInfo {
   mode: ServerMode;
 }
 
-/** Memory-mode accounting and counters. */
+/**
+ * Memory-mode accounting and counters. A Durable node answers `GET /v1.0/admin/memory` with
+ * `applicable` false and zero counters: Durable mode has no memory limit.
+ */
 export interface MemoryStatistics {
+  /** False on a Durable node, where the report does not apply. */
+  applicable: boolean;
+  /** The node's mode as the server reports it (`Memory` or `Durable`), or null when absent. */
+  mode: string | null;
   /** Memory limit in bytes. */
   maxMemoryBytes: number;
   /** Accounted bytes in use. */
@@ -377,11 +384,7 @@ export interface BackupStatistics {
   unreferencedBytes: number;
 }
 
-/**
- * One key in a top-keys report.
- *
- * Pending M13-03: the shape follows V020_PLAN.md and is parsed leniently; verify at merge.
- */
+/** One key in a top-keys report. */
 export interface TopKeyEntry {
   /** Container name. */
   containerName: string;
@@ -393,10 +396,23 @@ export interface TopKeyEntry {
   bytes: number;
   /** Member count. */
   memberCount: number;
+  /** When the key expires, or null when it has no expiry. */
+  expiresUtc: Date | null;
+  /** Seconds since the key was last read or written. */
+  idleSeconds: number;
 }
 
-/** The largest keys on a Memory-mode node (pending M13-03). */
+/**
+ * The largest keys on a Memory-mode node. A Durable node answers with `applicable` false and no
+ * keys.
+ */
 export interface TopKeysResponse {
+  /** False on a Durable node, where the report does not apply. */
+  applicable: boolean;
+  /** The node's mode as the server reports it (`Memory` or `Durable`), or null when absent. */
+  mode: string | null;
+  /** Keys the server scanned to build the report. */
+  keysScanned: number;
   /** Keys, largest first. */
   keys: TopKeyEntry[];
 }

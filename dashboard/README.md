@@ -111,12 +111,12 @@ need a running node and dev server:
 
 ```bash
 npm install --no-save playwright
-node qa/visual.mjs ./qa-output           # 12 routes × 3 widths × 2 themes
-node qa/locales.mjs ./qa-output-locales  # the locales listed in the script
+node qa/visual.mjs ./qa-output           # 8 routes × 3 widths × 2 themes
+node qa/locales.mjs ./qa-output-locales  # all six locales
 ```
 
 Both fail on console errors and horizontal overflow. Review the screenshots even when the report is
-clean: they catch things assertions do not, like colliding axis labels or an unbalanced card header.
+clean, they catch things assertions do not, like colliding axis labels or an unbalanced card header.
 
 ---
 
