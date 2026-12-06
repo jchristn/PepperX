@@ -128,10 +128,12 @@ namespace PepperX.Core.Services
                 // RestartRequired names what waits for the next start; Warnings stays for data-loss notices only, so a
                 // client can show it as an alert without filtering.
 
+                // The warning describes what the next start does to the running node's data, so it is judged
+                // against the running mode: setting the file back to the running mode loses nothing.
                 ServerModeEnum after = _Settings.GetMode();
-                if (after != before)
+                if (after != before && after != _RunningMode)
                 {
-                    if (before == ServerModeEnum.Memory)
+                    if (_RunningMode == ServerModeEnum.Memory)
                     {
                         response.Warnings.Add("Switching from Memory to Durable mode at the next restart discards every key this node holds in memory: Memory mode persists nothing (D14).");
                     }
