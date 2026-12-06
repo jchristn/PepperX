@@ -27,6 +27,7 @@ namespace Test.Shared
                     ModeSettingsSuite.Build(),
                     DataTypeAlgorithmSuite.Build(),
                     ValueEnvelopeSuite.Build(),
+                    JsonSuite.Build(),
                     DataTypeParserSuite.Build(),
                     DataTypeEngineContractSuite.Build(),
                     ExtentFormatSuite.Build(),
