@@ -18,7 +18,7 @@
 ## Status
 
 **Alpha, v0.1.4.** Everything documented here works and is covered by tests — 257 backend tests
-across three runners (console, xUnit, NUnit), on .NET 8 and .NET 10 — but it has not been run in
+across three runners (console, xUnit, NUnit), on .NET 10, but it has not been run in
 production. Interfaces and the on-disk extent format may change before 1.0. Pin your versions.
 
 ---

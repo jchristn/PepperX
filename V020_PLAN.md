@@ -160,6 +160,7 @@ decision in the table and in the Progress Log; do not drift silently.
 | **D31** | Vector sets | **`V*` commands (`VADD`, `VSIM`, `VREM`, `VCARD`, `VDIM`, `VEMB`, `VGETATTR`, `VSETATTR`, `VINFO`, `VLINKS`, `VRANDMEMBER`, and the rest of the pinned release) with `Q8`, `BIN`, and `NOQUANT` quantization, `REDUCE` random projection, `FILTER` expressions over attributes, `EF`, `EPSILON`, and `TRUTH`.** Memory: an HNSW graph per key with Redis's `M` and `EF` defaults. Durable: elements, quantized vectors, and attributes in `vset_elements`, with a per-node HNSW cache keyed by extent id and version, rebuilt from rows on first use and updated in place by local writes; `VSIM ... TRUTH` and sets below `Storage.VectorExactScanThreshold` (default 1,000) use an exact scan. Results are approximate as in Redis; tests compare recall against exact search and require exact equality only where Redis's results are deterministic (`TRUTH`, small sets). |
 | **D32** | Query Engine | **`FT.*` over hashes and JSON documents in the same container (RESP database): `FT.CREATE` with `ON HASH|JSON`, `PREFIX`, `FILTER`, `LANGUAGE`, `SCORE`, `STOPWORDS`, and `TEXT`, `TAG`, `NUMERIC`, `GEO`, `GEOSHAPE`, and `VECTOR` (`FLAT`, `HNSW`) fields; `FT.SEARCH` and `FT.AGGREGATE` (with `FT.CURSOR`) in every query dialect the pinned Redis supports; `FT.EXPLAIN`, `FT.PROFILE`, `FT.INFO`, `FT._LIST`, `FT.ALTER`, `FT.DROPINDEX [DD]`, aliases, dictionaries, synonyms, `FT.TAGVALS`, `FT.SPELLCHECK`, and `FT.CONFIG`.** The index is updated inside the same atomic step as the write that changes an indexed key, on every protocol: Memory under the key's stripe, Durable in the same PostgreSQL transaction (`search_indexes`, `search_terms`, `search_numeric`, `search_tags`, `search_geo`, `search_vectors`). So a search on any node sees every committed write. Tokenizing, stop words, and Snowball stemming follow Redis; scoring uses the pinned Redis's default scorer, and parity tests compare order exactly and scores to six significant digits. `FT.CREATE` on existing data indexes in the background and reports `indexing` and `percent_indexed` in `FT.INFO`, as Redis does. |
 | **D33** | Keyless commands on the command interface | `FT.*`, `TS.MGET`, `TS.MRANGE`, `TS.MREVRANGE`, `TS.QUERYINDEX`, and `JSON.MGET`/`JSON.MSET` address several keys or none. On `/command` they are sent with no `key`; every key they name must be in the URL's container. |
+| **D34** | Target framework *(owner: decided)* | **.NET 10 only.** Every C# project (server, tests, C# SDK) targets `net10.0`; .NET 8 is dropped. The server image builds on `sdk:10.0-alpine` and runs on `runtime:10.0-alpine`, and CI runs one framework. |
 
 ---
 
@@ -824,7 +825,7 @@ sites, every REST route file, the S3, WebSocket, and MCP handlers, `PepperXTelem
 - [x] **M0-08** Owner confirmation of D3 recorded in the Progress Log: all Redis 8 types are in
   v0.2.0.
 
-**Tests:** T-SET-01 to T-SET-40. **Gate:** zero-warning build on net8.0 and net10.0; all existing
+**Tests:** T-SET-01 to T-SET-40. **Gate:** zero-warning build on net10.0; all existing
 suites green.
 
 ---
@@ -1326,7 +1327,7 @@ Runs alongside M2 onward; each piece lands before the first phase that needs it.
 - [ ] **M20-07** External interop scripts in `tests/` (redis-py, ioredis, `redis-benchmark`) and the
   Newman script, each exiting non-zero on a mismatch.
 
-**Gate:** Appendix A implemented, registered, and green on all three runners (console on net8.0 and
+**Gate:** Appendix A implemented, registered, and green on all three runners (console on
 net10.0, xUnit, NUnit), three consecutive runs for the concurrency and soak suites.
 
 ---
@@ -1419,9 +1420,9 @@ Every step here happens after M22 is closed.
 - [ ] **M23-01** Conformance sweep across `src/` and `sdk/csharp/` (the scripted greps from
   CACHING.md C9-07) and the backend, test, frontend, and i18n requirement documents; findings fixed
   or filed in the Progress Log.
-- [ ] **M23-02** Release build with zero warnings on net8.0 and net10.0; dashboard lint, test, and
+- [ ] **M23-02** Release build with zero warnings on net10.0; dashboard lint, test, and
   build clean; Python and JS SDK tests and lint clean.
-- [ ] **M23-03** Full green run: console runner (net8.0 and net10.0), xUnit, NUnit, dashboard vitest
+- [ ] **M23-03** Full green run: console runner (net10.0), xUnit, NUnit, dashboard vitest
   and Playwright, SDK suites, Newman, external interop scripts, and the Redis parity suites with the
   pinned Redis present (no parity case skipped).
 - [ ] **M23-04** Fire drill on both compose stacks with telemetry: every type through redis-cli,
@@ -2109,3 +2110,4 @@ deviation from this plan (new decisions go into §2 as well).
   (3) Envelope group and consumer names follow `Encoding` too. Tests: T-ENV-01 to T-ENV-60 (54 pass;
   T-ENV-45 to T-ENV-50 need the engine and object routes and are skipped with that reason until M6 and
   M14).
+- **2026-12-05: .NET 8 dropped (D34).** Owner: remove net8.0 from the entire solution. Both `Directory.Build.props` files (server solution and C# SDK) now set `TargetFramework` to `net10.0`; the server image builds on `sdk:10.0-alpine` and runs on `runtime:10.0-alpine`; CI runs net10.0 only. The net8.0-only `System.IO.Hashing` NuGet warning is gone with it, so the whole solution builds with zero warnings. Console runner on net10.0: 438 cases, 431 passed, 0 failed, 7 skipped.

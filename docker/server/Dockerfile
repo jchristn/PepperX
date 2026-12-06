@@ -7,7 +7,7 @@
 # directory, so mount one at /app/pepperx.json -- baking configuration into the image would mean
 # rebuilding to change a port, and would put a database password in an image layer.
 
-FROM mcr.microsoft.com/dotnet/sdk:8.0-alpine AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0-alpine AS build
 
 WORKDIR /build
 
@@ -17,20 +17,17 @@ COPY src/PepperX.Core/PepperX.Core.csproj ./src/PepperX.Core/
 COPY src/PepperX.Server/PepperX.Server.csproj ./src/PepperX.Server/
 COPY pepperx.json ./
 
-# The projects multi-target net8.0 and net10.0; the image only needs one, and restoring both would
-# pull a framework this base image does not carry.
-RUN dotnet restore src/PepperX.Server/PepperX.Server.csproj -p:TargetFramework=net8.0
+RUN dotnet restore src/PepperX.Server/PepperX.Server.csproj
 
 COPY src/PepperX.Core/ ./src/PepperX.Core/
 COPY src/PepperX.Server/ ./src/PepperX.Server/
 
 RUN dotnet publish src/PepperX.Server/PepperX.Server.csproj \
     -c Release \
-    -f net8.0 \
     --no-restore \
     -o /publish
 
-FROM mcr.microsoft.com/dotnet/runtime:8.0-alpine AS runtime
+FROM mcr.microsoft.com/dotnet/runtime:10.0-alpine AS runtime
 
 LABEL org.opencontainers.image.title="PepperX" \
       org.opencontainers.image.description="High-performance key-value store with rich metadata, immutable extents, and dual persistence" \

@@ -6,6 +6,12 @@ All notable changes to PepperX are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **.NET 10 only.** The server, the test projects, the C# SDK, and the server image target `net10.0`
+  alone; .NET 8 is no longer supported. The image is built on `mcr.microsoft.com/dotnet/sdk:10.0-alpine`
+  and runs on `mcr.microsoft.com/dotnet/runtime:10.0-alpine`.
+
 ## [0.1.4] - 2026-12-05
 
 ### Fixed
