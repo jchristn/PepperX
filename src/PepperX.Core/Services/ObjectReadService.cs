@@ -363,7 +363,7 @@ namespace PepperX.Core.Services
                 Version = extent.Version,
                 MemberCount = extent.MemberCount,
                 MemberBytes = extent.MemberBytes,
-                EncodingHint = extent.EncodingHint
+                EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Public(extent.EncodingHint)
             };
         }
 
@@ -390,7 +390,7 @@ namespace PepperX.Core.Services
                 Version = source.Version,
                 MemberCount = source.MemberCount,
                 MemberBytes = source.MemberBytes,
-                EncodingHint = source.EncodingHint
+                EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Public(source.EncodingHint)
             };
         }
 
@@ -477,7 +477,7 @@ namespace PepperX.Core.Services
                     Version = extent.Version,
                     MemberCount = extent.MemberCount,
                     MemberBytes = extent.MemberBytes,
-                    EncodingHint = extent.EncodingHint
+                    EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Public(extent.EncodingHint)
                 };
                 return Task.FromResult(ExtentPayloadStream.FromMemory(Array.Empty<byte>(), header));
             }
@@ -535,7 +535,7 @@ namespace PepperX.Core.Services
                 Version = extent.Version,
                 MemberCount = extent.MemberCount,
                 MemberBytes = extent.MemberBytes,
-                EncodingHint = extent.EncodingHint
+                EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Public(extent.EncodingHint)
             };
         }
 

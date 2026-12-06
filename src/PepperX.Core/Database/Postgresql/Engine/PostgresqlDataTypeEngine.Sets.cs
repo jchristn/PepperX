@@ -107,9 +107,19 @@ namespace PepperX.Core.Database.Postgresql
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Set, token).ConfigureAwait(false);
                 long count = request.Count ?? 1;
                 if (extent == null || count <= 0) return result;
+                long size = s.PendingCount(extent);
                 result.Members = await Pg.Sets.PopRandomAsync(s.Connection, s.Transaction, extent.Id, count, token).ConfigureAwait(false);
                 long bytes = 0;
                 foreach (byte[] m in result.Members) bytes += PostgresqlMemberBytes.SetMember(m);
+                // Redis pops most of a hashtable set by building a new set from the members that stay, which starts
+                // over at listpack (M10-06).
+                long remaining = size - result.Members.Count;
+                if (request.Count.HasValue && remaining > 0 && remaining * _SpopMoveStrategyMultiplier < count
+                    && String.Equals(extent.EncodingHint, PepperX.Core.Helpers.ValueEncodingHints.Hashtable, StringComparison.Ordinal))
+                {
+                    await Pg.Structured.SetEncodingHintAsync(s.Connection, s.Transaction, extent.Id, PepperX.Core.Helpers.ValueEncodingHints.Listpack, token).ConfigureAwait(false);
+                    extent.EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Listpack;
+                }
                 if (result.Members.Count > 0) s.Changed(context.Container, extent, -result.Members.Count, -bytes, "spop");
                 return result;
             }, token);

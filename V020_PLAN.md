@@ -1036,7 +1036,7 @@ existing RESP suites green on both targets; new parity scripts match Redis byte 
   conflict errors.
 - [x] **M10-05** `*SCAN` cursors for hashes, sets, and sorted sets in both modes (Durable cursors
   encode the last member seen, so they stay valid across nodes).
-- [ ] **M10-06** Empty values delete the key; `Modified` events and type-specific notifications for
+- [x] **M10-06** Empty values delete the key; `Modified` events and type-specific notifications for
   every mutating command; `WRONGTYPE` on every cross-type command; `OBJECT ENCODING` reports
   Redis-compatible encodings (`listpack`, `hashtable`, `quicklist`, `intset`, `skiplist`) by Redis's
   size thresholds.
@@ -1086,9 +1086,9 @@ the digit; stream parity scripts match.
   filters, recursive descent, slices, unions, and legacy paths with their single-value replies),
   `JsonFormatter` (byte-identical `JSON.GET` output with `INDENT`/`NEWLINE`/`SPACE`).
 - [x] **M11A-02** Engine operations in both engines (D28); `Storage.MaxJsonDocumentBytes`.
-- [ ] **M11A-03** `RespJsonCommands` for every command in §6, RESP2 and RESP3 reply shapes, Redis's
+- [x] **M11A-03** `RespJsonCommands` for every command in §6, RESP2 and RESP3 reply shapes, Redis's
   error texts (`ERR new objects must be created at the root`, path errors, wrong types).
-- [ ] **M11A-04** JSON envelope reads and writes on every protocol; `Modified` events and `json.*`
+- [x] **M11A-04** JSON envelope reads and writes on every protocol; `Modified` events and `json.*`
   keyspace notifications.
 
 **Tests:** T-JSN, its T-RPS scripts, T-ATM JSON cases, per target. **Gate:** parity scripts match Redis
@@ -1103,7 +1103,7 @@ byte for byte, including formatting and number output.
 - [x] **M11B-02** `CountMinSketch`, `TopK` (HeavyKeeper with Redis's decay and lookup table), and
   `TDigest` (Redis's merging digest, compression, and interpolation).
 - [x] **M11B-03** Engine operations in both engines (D29); Durable page-level writes in `sketch_pages`.
-- [ ] **M11B-04** RESP families for `BF`, `CF`, `CMS`, `TOPK`, `TDIGEST`; envelopes; events and
+- [x] **M11B-04** RESP families for `BF`, `CF`, `CMS`, `TOPK`, `TDIGEST`; envelopes; events and
   notifications.
 
 **Tests:** T-BLM, T-CUK, T-CMS, T-TPK, T-TDG, their T-RPS scripts, per target. **Gate:** identical
@@ -1119,7 +1119,7 @@ the reverse.
   release), `LabelFilter` (`=`, `!=`, `=(a,b)`, `!=(a,b)`, empty-value forms), `CompactionRule`.
 - [x] **M11C-02** Engine operations in both engines (D30), including duplicate policies, `IGNORE`,
   retention trimming, and compaction inside the write.
-- [ ] **M11C-03** `RespTimeSeriesCommands`; multi-key commands over the container's label index;
+- [x] **M11C-03** `RespTimeSeriesCommands`; multi-key commands over the container's label index;
   `GROUPBY`/`REDUCE`; envelopes; events and `ts.*` notifications.
 
 **Tests:** T-TSR, its T-RPS scripts, per target. **Gate:** parity scripts match Redis, including every
@@ -1134,7 +1134,7 @@ aggregator and bucket-alignment case.
   `VectorFilterExpression` (Redis's filter grammar over JSON attributes).
 - [x] **M11D-02** Engine operations in both engines (D31), including the Durable per-node graph cache
   and exact scan below `Storage.VectorExactScanThreshold`.
-- [ ] **M11D-03** `RespVectorSetCommands` with `VALUES`/`FP32` input forms, `WITHSCORES`,
+- [x] **M11D-03** `RespVectorSetCommands` with `VALUES`/`FP32` input forms, `WITHSCORES`,
   `WITHATTRIBS`, `COUNT`, `FILTER-EF`, `TRUTH`, `NOTHREAD` (accepted); envelopes; events and
   notifications.
 
@@ -2573,3 +2573,19 @@ deviation from this plan (new decisions go into §2 as well).
   key. Debug-build benchmark in Memory mode: unpipelined SET 0.96 and GET 0.85 of Redis; 16-deep
   pipelines 0.29 and 0.33 (target 0.40), to recheck on Release in M21. Merged regression on net10.0:
   4459 cases, 4378 passed, 0 failed, 81 skipped.
+- **2026-12-06: M11A-03, M11A-04, M11B-04, M11C-03, M11D-03, M10-06 (agent track, merged).** Parity: new
+  suites RespJson, RespBloom, RespCuckoo, RespCountMin, RespTopK, RespTDigest, RespTimeSeries, and
+  RespVectorSet replay the captured fixtures live in RESP2 and RESP3, with keyspace and command-table blocks
+  for each type; Redis8Protocol T-R8P-01 to 16 checks every protocol and envelope for the eight Redis 8 types;
+  RespEncoding T-ENC-01 to 07. M10-06: sets, sorted sets, and lists keep Redis's encoding after shrinking
+  (Durable in `encoding_hint`), Durable COPY carries the encoding, Memory GEOADD publishes `zadd`; COMMAND
+  DOCS and LIST spell vector commands upper-case. Deviations: Durable TS.INFO chunk fields are masked; NOQUANT
+  scores may differ by one ulp; VSIM tie order is free; lists are modelled as one node, so a quicklist over
+  two nodes returns to listpack sooner; SADD and ZADD don't use the argument count as a size hint. Redis
+  findings: TOPK decay draws a random seed per command; RedisJSON multi-path JSON.GET member order varies;
+  RedisTimeSeries 8.12.1 mishandles compaction rules outside db 0. Harness: the MCP test client renews
+  expired sessions; the parity runner gained a per-script db, masks, and JSON-member and one-ulp compares.
+  Merge: COPY of module keys (BF, CF, CMS, TOPK, TDIGEST, vector sets) was refused on both sides; kept the
+  branch's single check in each engine's copy path (`RedisErrors.ModuleCopyNotSupported`), and the sketch
+  keyspace case keeps both sides' checks (COPY onto an existing key, refused REPLACE, envelope copies).
+  Merged regression on net10.0: 4595 cases, 4531 passed, 0 failed, 64 skipped.

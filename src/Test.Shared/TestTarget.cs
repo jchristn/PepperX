@@ -43,6 +43,20 @@ namespace Test.Shared
         }
 
         /// <summary>
+        /// Run a body with <see cref="Current"/> set to a target (for cases that cover both targets in one case).
+        /// The setting does not leak to the caller.
+        /// </summary>
+        /// <param name="target">Target.</param>
+        /// <param name="body">Body.</param>
+        /// <returns>Task.</returns>
+        public static async Task RunAsAsync(TestTargetEnum target, Func<Task> body)
+        {
+            if (body == null) throw new ArgumentNullException(nameof(body));
+            _Current.Value = target;
+            await body().ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// Run every case of a Durable suite on another target: the suite id gains the target suffix, display
         /// names the target prefix, and each body runs with <see cref="Current"/> set. A case whose reason is in
         /// <paramref name="skips"/> is skipped on that target with the reason given.

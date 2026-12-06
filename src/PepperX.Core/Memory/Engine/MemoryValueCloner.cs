@@ -42,6 +42,7 @@ namespace PepperX.Core.Memory.Engine
             {
                 MemoryListValue copy = new MemoryListValue();
                 for (int i = 0; i < list.Count; i++) copy.PushTail(list.Get(i));
+                copy.IsQuicklist = list.IsQuicklist;
                 return copy;
             }
 
@@ -52,6 +53,7 @@ namespace PepperX.Core.Memory.Engine
                 foreach (ByteKey member in set.Members) copy.Add(member);
                 foreach (KeyValuePair<ByteKey, long> pair in set.MemberExpiries) copy.SetMemberExpiry(pair.Key, pair.Value);
                 copy.ExpiryEncoding = set.ExpiryEncoding;
+                copy.EncodingFloor = set.EncodingFloor;
                 return copy;
             }
 
@@ -60,6 +62,7 @@ namespace PepperX.Core.Memory.Engine
             {
                 MemorySortedSetValue copy = new MemorySortedSetValue();
                 foreach (KeyValuePair<ByteKey, double> pair in zset.Scores) copy.Set(pair.Key, pair.Value);
+                copy.IsBtree = zset.IsBtree;
                 return copy;
             }
 
@@ -76,11 +79,9 @@ namespace PepperX.Core.Memory.Engine
             }
             MemoryTimeSeriesValue? series = source as MemoryTimeSeriesValue;
             if (series != null) return MemoryTimeSeriesOperations.CloneValue(series);
-            MemorySketchValue? sketch = source as MemorySketchValue;
-            // Redis's probabilistic module types (Bloom, Cuckoo, Count-min, Top-K, t-digest) have no copy callback.
-            if (sketch != null) throw new CommandException(VectorSetErrors.CopyNotSupported);
-            // Redis's vector set module type has no copy callback.
-            if (source is MemoryVectorSetValue) throw new CommandException(VectorSetErrors.CopyNotSupported);
+            // Redis's vector set and RedisBloom module types (Bloom, Cuckoo, Count-min, Top-K, t-digest) have no copy
+            // callback, so COPY of them is refused.
+            if (source is MemorySketchValue || source is MemoryVectorSetValue) throw new CommandException(RedisErrors.ModuleCopyNotSupported);
 
             throw new CommandException("ERR COPY of a " + source.ValueType + " value is not supported yet");
         }

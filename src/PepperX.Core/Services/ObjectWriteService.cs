@@ -549,7 +549,7 @@ namespace PepperX.Core.Services
                 Version = extent.Version,
                 MemberCount = extent.MemberCount,
                 MemberBytes = extent.MemberBytes,
-                EncodingHint = extent.EncodingHint
+                EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Public(extent.EncodingHint)
             };
 
             try

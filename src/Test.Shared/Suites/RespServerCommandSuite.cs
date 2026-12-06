@@ -36,7 +36,8 @@ namespace Test.Shared.Suites
                 Check.True(names.Contains("get") && names.Contains("hset") && names.Contains("xgroup|create") && names.Contains("client|info"), "LIST has commands and subcommands");
                 foreach (DataTypeCommandSpec spec in DataTypeCommandParser.Specs)
                 {
-                    Check.True(names.Contains(spec.Name.ToLowerInvariant()), "every registered data-type command is listed: " + spec.Name);
+                    // Redis spells module commands as their module registers them (vector sets in upper case).
+                    Check.True(names.Exists(n => String.Equals(n, spec.Name, StringComparison.OrdinalIgnoreCase)), "every registered data-type command is listed: " + spec.Name);
                 }
                 List<string> pattern = Bulks(await px.CommandAsync("COMMAND", "LIST", "FILTERBY", "PATTERN", "xgr*"));
                 Check.True(pattern.Contains("xgroup") && pattern.Contains("xgroup|create") && !pattern.Contains("get"), "FILTERBY PATTERN");

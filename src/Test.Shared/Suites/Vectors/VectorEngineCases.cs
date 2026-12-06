@@ -290,7 +290,7 @@ namespace Test.Shared.Suites.Vectors
             cases.Add(SnapshotCase());
 
             cases.Add(new TestCaseDescriptor(VectorKit.Suite, "T-VEC-52", "T-VEC-52: Keyspace notifications (__keyspace@ and __keyevent@) delivered for VADD, VREM, VSETATTR",
-                _ => Task.CompletedTask, skipReason: "Needs the RESP keyspace notifier (M11D-03 with M12)"));
+                _ => Task.CompletedTask, skipReason: "Keyspace notification delivery: M12-03 (RespKeyspaceNotifier)"));
         }
 
         #endregion

@@ -85,8 +85,8 @@ namespace Test.Shared
                 }
                 finally
                 {
-                    await CleanAsync(RedisReference.Endpoint, prefix, token).ConfigureAwait(false);
-                    await CleanAsync(pepperx, prefix, token).ConfigureAwait(false);
+                    await CleanAsync(RedisReference.Endpoint, prefix, script.Database, token).ConfigureAwait(false);
+                    await CleanAsync(pepperx, prefix, script.Database, token).ConfigureAwait(false);
                 }
 
                 int r = 0;
@@ -119,7 +119,7 @@ namespace Test.Shared
             using (RawResp client = await RawResp.ConnectAsync(endpoint, token).ConfigureAwait(false))
             {
                 if (protocol == 3) await client.CommandAsync("HELLO", "3").ConfigureAwait(false);
-                await client.CommandAsync("SELECT", Database.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+                await client.CommandAsync("SELECT", (script.Database ?? Database).ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
                 foreach (RedisScriptStep step in script.Steps)
                 {
                     if (step.OnlyProtocol != 0 && step.OnlyProtocol != protocol) continue;
@@ -138,6 +138,16 @@ namespace Test.Shared
         /// <returns>True when they agree.</returns>
         public static bool Matches(RedisScriptStep step, string expected, string actual)
         {
+            if (step.MaskFields.Count > 0)
+            {
+                expected = Mask(expected, step.MaskFields);
+                actual = Mask(actual, step.MaskFields);
+            }
+            if (step.DurableMaskFields.Count > 0 && TestTarget.Current == TestTargetEnum.Durable)
+            {
+                expected = Mask(expected, step.DurableMaskFields);
+                actual = Mask(actual, step.DurableMaskFields);
+            }
             switch (step.Mode)
             {
                 case RedisCompareModeEnum.Ignore:
@@ -157,6 +167,10 @@ namespace Test.Shared
                     return Canonical(expected, 1) == Canonical(actual, 1);
                 case RedisCompareModeEnum.UnorderedPairs:
                     return Canonical(expected, 2) == Canonical(actual, 2);
+                case RedisCompareModeEnum.WithinOneUlp:
+                    return expected == actual || Suites.Vectors.VectorKit.WithinOneUlp(expected, actual);
+                case RedisCompareModeEnum.JsonMembers:
+                    return expected == actual || Suites.JsonSuite.SameJsonMembers(expected, actual);
                 default:
                     return expected == actual;
             }
@@ -177,13 +191,93 @@ namespace Test.Shared
 
         #region Private-Methods
 
-        private static async Task CleanAsync(string endpoint, string prefix, CancellationToken token)
+        /// <summary>
+        /// Replace the value after each string element named in <paramref name="fields"/> (at any depth) with a
+        /// placeholder.
+        /// </summary>
+        /// <param name="wire">Wire text.</param>
+        /// <param name="fields">Field names.</param>
+        /// <returns>Masked wire text.</returns>
+        public static string Mask(string wire, IReadOnlyList<string> fields)
+        {
+            if (String.IsNullOrEmpty(wire)) return wire;
+            StringBuilder sb = new StringBuilder(wire.Length);
+            int pos = 0;
+            while (pos < wire.Length) pos = MaskElement(wire, pos, fields, sb);
+            return sb.ToString();
+        }
+
+        private static int MaskElement(string wire, int pos, IReadOnlyList<string> fields, StringBuilder sb)
+        {
+            // Copy one element, masking the element that follows a named string inside an aggregate.
+            int eol = wire.IndexOf("\r\n", pos, StringComparison.Ordinal);
+            if (eol < 0)
+            {
+                sb.Append(wire, pos, wire.Length - pos);
+                return wire.Length;
+            }
+            string line = wire.Substring(pos, eol - pos);
+            char type = line.Length > 0 ? line[0] : ' ';
+            int count;
+            if ((type == '*' || type == '~' || type == '>' || type == '%' || type == '|') && Int32.TryParse(line.Substring(1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out count) && count >= 0)
+            {
+                sb.Append(line).Append("\r\n");
+                int next = eol + 2;
+                int elements = type == '%' || type == '|' ? count * 2 : count;
+                bool maskNext = false;
+                for (int i = 0; i < elements && next < wire.Length; i++)
+                {
+                    if (maskNext)
+                    {
+                        int end = Skip(wire, next);
+                        sb.Append("+<masked>\r\n");
+                        next = end;
+                        maskNext = false;
+                        continue;
+                    }
+                    string? name = StringAt(wire, next);
+                    next = MaskElement(wire, next, fields, sb);
+                    if (name != null)
+                    {
+                        foreach (string f in fields)
+                        {
+                            if (String.Equals(f, name, StringComparison.Ordinal)) maskNext = true;
+                        }
+                    }
+                }
+                if (type == '|' && next < wire.Length) next = MaskElement(wire, next, fields, sb);
+                return next;
+            }
+            int finish = Skip(wire, pos);
+            sb.Append(wire, pos, finish - pos);
+            return finish;
+        }
+
+        private static string? StringAt(string wire, int pos)
+        {
+            int eol = wire.IndexOf("\r\n", pos, StringComparison.Ordinal);
+            if (eol < 0) return null;
+            string line = wire.Substring(pos, eol - pos);
+            if (line.Length == 0) return null;
+            if (line[0] == '+') return line.Substring(1);
+            if (line[0] == '$')
+            {
+                int len;
+                if (!Int32.TryParse(line.Substring(1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out len) || len < 0) return null;
+                return wire.Substring(eol + 2, len);
+            }
+            return null;
+        }
+
+        private static async Task CleanAsync(string endpoint, string prefix, int? scriptDatabase, CancellationToken token)
         {
             try
             {
                 using (RawResp client = await RawResp.ConnectAsync(endpoint, token).ConfigureAwait(false))
                 {
-                    foreach (int db in new int[] { Database, Database + 1 })
+                    List<int> databases = new List<int> { Database, Database + 1 };
+                    if (scriptDatabase != null && !databases.Contains(scriptDatabase.Value)) databases.Add(scriptDatabase.Value);
+                    foreach (int db in databases)
                     {
                         await client.CommandAsync("SELECT", db.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
                         string cursor = "0";
@@ -252,6 +346,7 @@ namespace Test.Shared
             int pos = 0;
             string header = FirstLine(wire);
             if (header.Length == 0 || "*~%>".IndexOf(header[0]) < 0) return wire;
+            if (header[0] == '%' && group < 2) group = 2;
             pos = header.Length + 2;
             List<string> elements = new List<string>();
             while (pos < wire.Length)

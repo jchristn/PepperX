@@ -14,7 +14,8 @@ namespace Test.Shared
     /// with <c>\"</c>, <c>\\</c>, <c>\r</c>, <c>\n</c>, <c>\t</c>, and <c>\xHH</c> escapes; single quotes taken
     /// literally; <c>{p}</c> anywhere becomes the run's unique key prefix; blank lines and lines starting with
     /// <c>#</c> are ignored. Leading directives change the comparison: <c>@unordered</c>, <c>@pairs</c>,
-    /// <c>@near=N</c>, <c>@type</c>, <c>@len</c>, <c>@ignore</c>, and <c>@resp2</c> or <c>@resp3</c> to run a line
+    /// <c>@near=N</c>, <c>@type</c>, <c>@len</c>, <c>@ignore</c>, <c>@jsonmembers</c>, <c>@mask=field,...</c> (mask the
+    /// values of named fields, such as a memory size, before comparing), and <c>@resp2</c> or <c>@resp3</c> to run a line
     /// under one protocol only.
     /// </para>
     /// </summary>
@@ -31,6 +32,11 @@ namespace Test.Shared
         /// Steps.
         /// </summary>
         public IReadOnlyList<RedisScriptStep> Steps => _Steps;
+
+        /// <summary>
+        /// The database the script runs in on both servers, or null for <see cref="RedisParityRunner.Database"/>.
+        /// </summary>
+        public int? Database { get; set; } = null;
 
         #endregion
 
@@ -96,6 +102,7 @@ namespace Test.Shared
             RedisCompareModeEnum mode = RedisCompareModeEnum.Exact;
             long tolerance = 0;
             int protocol = 0;
+            List<string>? masks = null;
             List<byte[]> args = new List<byte[]>();
             bool inDirectives = true;
             foreach (byte[] token in tokens)
@@ -113,6 +120,12 @@ namespace Test.Shared
                     else if (text == "@type") mode = RedisCompareModeEnum.Type;
                     else if (text == "@len") mode = RedisCompareModeEnum.Length;
                     else if (text == "@ignore") mode = RedisCompareModeEnum.Ignore;
+                    else if (text == "@jsonmembers") mode = RedisCompareModeEnum.JsonMembers;
+                    else if (text.StartsWith("@mask=", StringComparison.Ordinal))
+                    {
+                        if (masks == null) masks = new List<string>();
+                        masks.AddRange(text.Substring(6).Split(','));
+                    }
                     else if (text == "@resp2") protocol = 2;
                     else if (text == "@resp3") protocol = 3;
                     else throw new FormatException("Unknown script directive " + text + " in: " + line);
@@ -122,7 +135,7 @@ namespace Test.Shared
                 args.Add(token);
             }
             if (args.Count == 0) throw new FormatException("A script line needs a command: " + line);
-            _Steps.Add(new RedisScriptStep(args, mode, tolerance, protocol, line));
+            _Steps.Add(new RedisScriptStep(args, mode, tolerance, protocol, line, masks));
             return this;
         }
 
@@ -136,6 +149,18 @@ namespace Test.Shared
             List<byte[]> bytes = new List<byte[]>();
             foreach (string a in args) bytes.Add(Encoding.UTF8.GetBytes(a));
             _Steps.Add(new RedisScriptStep(bytes, RedisCompareModeEnum.Exact, 0, 0, String.Join(" ", args)));
+            return this;
+        }
+
+        /// <summary>
+        /// Append a prepared step.
+        /// </summary>
+        /// <param name="step">Step.</param>
+        /// <returns>This script.</returns>
+        public RedisScript Add(RedisScriptStep step)
+        {
+            if (step == null) throw new ArgumentNullException(nameof(step));
+            _Steps.Add(step);
             return this;
         }
 

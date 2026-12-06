@@ -85,6 +85,10 @@ namespace PepperX.Core.DataTypes.Engine
         /// <summary><c>COPY</c> or <c>MOVE</c> onto itself.</summary>
         public static string SameObject => "ERR source and destination objects are the same";
 
+        /// <summary><c>COPY</c> of a module value whose type has no copy callback in Redis (vector sets and the
+        /// RedisBloom types: Bloom, Cuckoo, Count-min, Top-K, and t-digest).</summary>
+        public static string ModuleCopyNotSupported => "ERR not supported for this module key";
+
         /// <summary>A database index that is not mapped (<c>COPY ... DB</c>, <c>MOVE</c>).</summary>
         public static string DatabaseIndexOutOfRange => "ERR DB index is out of range";
 

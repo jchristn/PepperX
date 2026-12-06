@@ -185,10 +185,12 @@ namespace PepperX.Core.Database.Postgresql
 
                 if (change.Command != null)
                 {
-                    if (change.Extent.ValueType == ValueTypeEnum.SortedSet)
+                    ValueTypeEnum type = change.Extent.ValueType;
+                    if (counters.MemberCount > 0 && (type == ValueTypeEnum.SortedSet || type == ValueTypeEnum.Set || type == ValueTypeEnum.List))
                     {
-                        // A sorted set last written by a GEO* command is a geo key (metadata EncodingHint, section 3.1).
-                        string? hint = change.Geo ? ValueEncodingHints.Geo : null;
+                        // A sorted set last written by a GEO* command is a geo key (metadata EncodingHint, section 3.1);
+                        // sets, sorted sets, and lists keep the encoding Redis would hold after the write (M10-06).
+                        string? hint = await Engine.NextEncodingHintAsync(this, change.Extent, counters.MemberCount, counters.MemberBytes, change.Command, change.Geo, token).ConfigureAwait(false);
                         if (!String.Equals(hint, change.Extent.EncodingHint, StringComparison.Ordinal))
                         {
                             await Pg.Structured.SetEncodingHintAsync(Connection, Transaction, change.Extent.Id, hint, token).ConfigureAwait(false);

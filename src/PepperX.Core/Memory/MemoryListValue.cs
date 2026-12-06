@@ -50,6 +50,12 @@ namespace PepperX.Core.Memory
 
         #endregion
 
+        /// <summary>
+        /// Whether the list is held as a <c>quicklist</c>. It becomes one when it outgrows a listpack node and returns to
+        /// <c>listpack</c> only when a shrinking command leaves it under half a node, as in Redis (M10-06).
+        /// </summary>
+        public bool IsQuicklist { get; set; } = false;
+
         #region Private-Members
 
         private readonly MemoryDeque<byte[]> _Items = new MemoryDeque<byte[]>();

@@ -571,11 +571,17 @@ namespace PepperX.Core.Database.Postgresql
                 return;
             }
 
-            // Redis's vector set and probabilistic module types have no copy callback.
-            if (source.ValueType == ValueTypeEnum.VectorSet || source.ValueType == ValueTypeEnum.BloomFilter || source.ValueType == ValueTypeEnum.CuckooFilter
-                || source.ValueType == ValueTypeEnum.CountMinSketch || source.ValueType == ValueTypeEnum.TopK || source.ValueType == ValueTypeEnum.TDigest)
+            // Redis's vector set and RedisBloom module types (Bloom, Cuckoo, Count-min, Top-K, t-digest) have no copy
+            // callback, so COPY of them is refused.
+            switch (source.ValueType)
             {
-                throw new CommandException(VectorSetErrors.CopyNotSupported);
+                case ValueTypeEnum.VectorSet:
+                case ValueTypeEnum.BloomFilter:
+                case ValueTypeEnum.CuckooFilter:
+                case ValueTypeEnum.CountMinSketch:
+                case ValueTypeEnum.TopK:
+                case ValueTypeEnum.TDigest:
+                    throw new CommandException(RedisErrors.ModuleCopyNotSupported);
             }
             Extent copy = await s.CreateAsync(to, destinationKey, source.ValueType, source.ExpiresUtc, false, token).ConfigureAwait(false);
             long count = source.MemberCount;
@@ -635,7 +641,12 @@ namespace PepperX.Core.Database.Postgresql
                 cmd.Parameters.AddWithValue("dcid", to.Id);
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
-            if (source.EncodingHint != null) copy.EncodingHint = source.EncodingHint;
+            if (source.EncodingHint != null)
+            {
+                // The copy keeps the source's encoding state (Redis duplicates the encoding, M10-06).
+                await Pg.Structured.SetEncodingHintAsync(s.Connection, s.Transaction, copy.Id, source.EncodingHint, token).ConfigureAwait(false);
+                copy.EncodingHint = source.EncodingHint;
+            }
             s.Changed(to, copy, count, bytes, command);
         }
 
@@ -679,82 +690,24 @@ namespace PepperX.Core.Database.Postgresql
                     }
                 case ValueTypeEnum.List:
                     {
-                        long count = 0;
-                        long longest = 0;
-                        long total = 0;
-                        await using (NpgsqlCommand cmd = s.Command(EngineQueries.ListEncodingStats))
-                        {
-                            cmd.Parameters.AddWithValue("id", e.Id);
-                            await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                            {
-                                if (await reader.ReadAsync(token).ConfigureAwait(false))
-                                {
-                                    count = reader.GetInt64(0);
-                                    longest = Convert.ToInt64(reader.GetValue(1), CultureInfo.InvariantCulture);
-                                    total = Convert.ToInt64(reader.GetValue(2), CultureInfo.InvariantCulture);
-                                }
-                            }
-                        }
-                        // One listpack node holds up to 8 KiB (list-max-listpack-size -2), about two bytes of overhead
-                        // per entry plus the header.
-                        return total + 2 * count + 6 <= _ListListpackBytes && longest <= _ListListpackBytes ? "listpack" : "quicklist";
+                        if (String.Equals(e.EncodingHint, ValueEncodingHints.Quicklist, StringComparison.Ordinal)) return "quicklist";
+                        return ListBytes(e.MemberCount, e.MemberBytes) <= _ListListpackBytes ? "listpack" : "quicklist";
                     }
                 case ValueTypeEnum.Set:
                     {
-                        List<byte[]> sample = new List<byte[]>();
-                        await using (NpgsqlCommand cmd = s.Command(EngineQueries.SetSample))
-                        {
-                            cmd.Parameters.AddWithValue("id", e.Id);
-                            cmd.Parameters.AddWithValue("limit", _SetIntsetEntries + 1);
-                            await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                            {
-                                while (await reader.ReadAsync(token).ConfigureAwait(false)) sample.Add((byte[])reader.GetValue(0));
-                            }
-                        }
                         // A set with a member expiry is kept in an expiry-capable encoding (D36).
                         bool expiring = await Pg.Sets.HasExpiryAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false);
-                        if (sample.Count <= _SetIntsetEntries && !expiring)
-                        {
-                            bool ints = true;
-                            foreach (byte[] m in sample)
-                            {
-                                if (!IsRedisInteger(m))
-                                {
-                                    ints = false;
-                                    break;
-                                }
-                            }
-                            if (ints) return "intset";
-                        }
-                        if (sample.Count <= _ListpackEntries)
-                        {
-                            bool small = true;
-                            foreach (byte[] m in sample)
-                            {
-                                if (m.Length > _ListpackValue) small = false;
-                            }
-                            if (small) return expiring ? "listpackex" : "listpack";
-                        }
-                        return "hashtable";
+                        int level = Math.Max(SetFloor(e.EncodingHint), await SetContentLevelAsync(s, e, expiring, token).ConfigureAwait(false));
+                        if (expiring) return level >= 2 ? "hashtable" : "listpackex";
+                        if (level == 0) return "intset";
+                        return level == 1 ? "listpack" : "hashtable";
                     }
                 case ValueTypeEnum.SortedSet:
                     {
-                        long count = 0;
-                        long longest = 0;
-                        await using (NpgsqlCommand cmd = s.Command(EngineQueries.SortedSetEncodingStats))
-                        {
-                            cmd.Parameters.AddWithValue("id", e.Id);
-                            await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                            {
-                                if (await reader.ReadAsync(token).ConfigureAwait(false))
-                                {
-                                    count = reader.GetInt64(0);
-                                    longest = Convert.ToInt64(reader.GetValue(1), CultureInfo.InvariantCulture);
-                                }
-                            }
-                        }
-                        // Redis 8.12 keeps a sorted set past the listpack limits as a B+ tree (skiplist is transient).
-                        return count <= _ListpackEntries && longest <= _ListpackValue ? "listpack" : "btree";
+                        // Redis 8.12 keeps a sorted set past the listpack limits as a B+ tree (skiplist is transient)
+                        // and never converts it back.
+                        if (ValueEncodingHints.IsBtree(e.EncodingHint)) return "btree";
+                        return await SortedSetOverListpackAsync(s, e, token).ConfigureAwait(false) ? "btree" : "listpack";
                     }
                 case ValueTypeEnum.Stream:
                     return "stream";

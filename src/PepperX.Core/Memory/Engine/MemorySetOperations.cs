@@ -187,6 +187,7 @@ namespace PepperX.Core.Memory.Engine
                 if (set == null || entry == null) return result;
                 long count = request.Count.HasValue ? request.Count.Value : 1;
                 if (count <= 0) return result;
+                bool hashtable = request.Count.HasValue && String.Equals(MemoryEncodings.SetEncoding(set), "hashtable", StringComparison.Ordinal);
                 List<ByteKey> chosen = Distinct(set, count);
                 foreach (ByteKey member in chosen)
                 {
@@ -194,6 +195,10 @@ namespace PepperX.Core.Memory.Engine
                     result.Members.Add(member.Bytes);
                 }
 
+                // Redis pops most of a hashtable set by building a new set from the members that stay, which starts
+                // over at listpack (M10-06).
+                long remaining = set.MemberCount;
+                if (hashtable && remaining > 0 && remaining * MemoryEncodings.SpopMoveStrategyMultiplier < count) set.EncodingFloor = 1;
                 Finish(held.Container!, entry, "spop");
                 return result;
             }

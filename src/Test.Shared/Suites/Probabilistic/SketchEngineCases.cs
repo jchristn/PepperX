@@ -25,8 +25,6 @@ namespace Test.Shared.Suites.Probabilistic
     {
         #region Internal-Members
 
-        internal const string ProtocolsLater = "RESP families: M11B-04 (RESP dispatch track); REST, WebSocket, and MCP: M13 and M14";
-
         internal const string NotificationsLater = "Keyspace notifications: M12-03 (RespKeyspaceNotifier); the Modified events they map are covered above";
 
         internal const string DumpRestoreLater = "DUMP and RESTORE: M11F-02";
@@ -43,7 +41,7 @@ namespace Test.Shared.Suites.Probabilistic
         internal static void AddCommon(List<TestCaseDescriptor> cases, string suite, SketchFamily f, ref int number)
         {
             cases.Add(Both(suite, f, ref number, "TYPE " + f.TypeName + ", OBJECT ENCODING, SCAN TYPE, and MEMORY USAGE", (s, ct) => TypeAsync(s, f)));
-            cases.Add(Skip(suite, f, ref number, "Commands over RESP, REST, WebSocket, and MCP reach the " + f.Display + " engine", ProtocolsLater));
+            cases.Add(SketchSuiteCases.Case(suite, f.Code, ref number, "Commands over RESP, REST, WebSocket, and MCP reach the " + f.Display + " engine (both targets)", ct => ProtocolsAsync(f, ct)));
             if (f.BigCreate.Length > 0)
             {
                 cases.Add(DurableOnly(suite, f, ref number, "Durable: sketch_meta and sketch_pages hold the sketch; a write rewrites only its dirty pages", (s, ct) => DirtyPagesAsync(s, f)));
@@ -104,6 +102,13 @@ namespace Test.Shared.Suites.Probabilistic
         {
             string id = "T-" + f.Code + "-" + (number++).ToString("D2", CultureInfo.InvariantCulture);
             return new TestCaseDescriptor(suite, id, id + ": " + name, _ => Task.CompletedTask, skipReason: reason);
+        }
+
+        internal static async Task ProtocolsAsync(SketchFamily f, CancellationToken token)
+        {
+            Redis8.Redis8Sample sample = Redis8.Redis8Sample.For(f.ValueType.ToString());
+            await TestTarget.RunAsAsync(TestTargetEnum.Memory, () => Redis8.Redis8ProtocolSuite.ReachAsync(sample, token)).ConfigureAwait(false);
+            if (PostgresTestFixture.IsAvailable()) await TestTarget.RunAsAsync(TestTargetEnum.Durable, () => Redis8.Redis8ProtocolSuite.ReachAsync(sample, token)).ConfigureAwait(false);
         }
 
         internal static async Task BothAsync(Func<SketchEngineScope, CancellationToken, Task> body, CancellationToken token)
@@ -389,11 +394,15 @@ namespace Test.Shared.Suites.Probabilistic
             await s.Engine.ValueReplaceAsync(s.Context, new ValueReplaceRequest { Key = "env", Envelope = again.Envelope }, token).ConfigureAwait(false);
             Check.Equal(expected, await ReadsAsync(s, f, "env", false).ConfigureAwait(false), "replace overwrites on " + s.Target);
 
-            // Redis's probabilistic module types have no copy callback: COPY is refused and creates nothing (Redis
-            // 8.12.1 replies the same for all five, found by the differential fuzzer). RENAME moves the sketch.
-            Check.Equal("-ERR not supported for this module key\r\n", await s.RunAsync("COPY", "k", "c").ConfigureAwait(false), "COPY refused");
-            Check.Equal("-ERR not supported for this module key\r\n", await s.RunAsync("COPY", "k", "c", "REPLACE").ConfigureAwait(false), "COPY REPLACE refused");
+            // COPY is refused as in Redis (RedisBloom types have no copy callback), with or without REPLACE, and
+            // leaves the destination alone; RENAME moves the sketch.
+            Check.Equal("-ERR not supported for this module key\r\n", await s.RunAsync("COPY", "k", "c").ConfigureAwait(false), "COPY");
             Check.Equal(":0\r\n", await s.RunAsync("EXISTS", "c").ConfigureAwait(false), "a refused COPY creates nothing");
+            await BuildAsync(s, f, "c").ConfigureAwait(false);
+            Check.Equal(":0\r\n", await s.RunAsync("COPY", "k", "c").ConfigureAwait(false), "COPY onto an existing key without REPLACE");
+            Check.Equal("-ERR not supported for this module key\r\n", await s.RunAsync("COPY", "k", "c", "REPLACE").ConfigureAwait(false), "COPY REPLACE");
+            Check.Equal(expected, await ReadsAsync(s, f, "c", true).ConfigureAwait(false), "a refused COPY REPLACE keeps the destination on " + s.Target);
+            // An envelope copy is the supported way to duplicate a sketch.
             await s.Engine.ValueReplaceAsync(s.Context, new ValueReplaceRequest { Key = "c", Envelope = again.Envelope }, token).ConfigureAwait(false);
             Check.Equal(expected, await ReadsAsync(s, f, "c", true).ConfigureAwait(false), "an envelope copy answers the same on " + s.Target);
             await s.OkAsync(SketchFamily.At(f.Write, "c")).ConfigureAwait(false);

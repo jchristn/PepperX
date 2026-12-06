@@ -63,6 +63,12 @@ namespace PepperX.Core.Memory
 
         #endregion
 
+        /// <summary>
+        /// Whether the sorted set has held the <c>btree</c> encoding (past the listpack limits). Redis never converts
+        /// it back to <c>listpack</c>, so <c>OBJECT ENCODING</c> keeps reporting <c>btree</c> (M10-06).
+        /// </summary>
+        public bool IsBtree { get; set; } = false;
+
         #region Private-Members
 
         private readonly SkipList _Index = new SkipList();
