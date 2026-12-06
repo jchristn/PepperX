@@ -155,6 +155,47 @@ namespace PepperX.Core.DataTypes.Probabilistic
             return cf;
         }
 
+        /// <summary>
+        /// A filter with zeroed sub-filters of the given bucket counts, as RedisBloom's RDB load builds it (each
+        /// sub-filter's bucket count is stored rather than derived from the expansion). The caller has applied
+        /// RedisBloom's load checks; this returns null only when the allocation is refused.
+        /// </summary>
+        /// <param name="numItems">Items.</param>
+        /// <param name="numBuckets">Buckets of the first sub-filter (as the header records it).</param>
+        /// <param name="numDeletes">Deletes.</param>
+        /// <param name="bucketSize">Slots per bucket.</param>
+        /// <param name="maxIterations">Kick-out iterations.</param>
+        /// <param name="expansion">Expansion.</param>
+        /// <param name="subFilterBuckets">Bucket count of each sub-filter, in order (at least one).</param>
+        /// <param name="maxBytes">Allocation ceiling.</param>
+        /// <returns>Filter or null.</returns>
+        public static CuckooFilter? FromSubFilters(ulong numItems, ulong numBuckets, ulong numDeletes, ushort bucketSize, ushort maxIterations, ushort expansion, IReadOnlyList<ulong> subFilterBuckets, long maxBytes)
+        {
+            if (subFilterBuckets == null) throw new ArgumentNullException(nameof(subFilterBuckets));
+            if (subFilterBuckets.Count == 0 || bucketSize < 1 || bucketSize > ProbabilisticSettings.CuckooBucketSizeMax) throw new ArgumentOutOfRangeException(nameof(subFilterBuckets));
+            CuckooFilter cf = new CuckooFilter(null, maxBytes);
+            cf.NumItems = numItems;
+            cf.NumBuckets = numBuckets;
+            cf.NumDeletes = numDeletes;
+            cf.BucketSize = bucketSize;
+            cf.MaxIterations = maxIterations;
+            cf.Expansion = expansion;
+            long total = 0;
+            foreach (ulong buckets in subFilterBuckets)
+            {
+                if (buckets == 0 || buckets > MaxNumBuckets) throw new ArgumentOutOfRangeException(nameof(subFilterBuckets));
+                if (bucketSize > UInt64.MaxValue / buckets) return null;
+                ulong bytes = buckets * bucketSize;
+                if (bytes > (ulong)(maxBytes - total)) return null;
+                total += (long)bytes;
+                CuckooSubFilter f = new CuckooSubFilter(buckets, (byte)bucketSize, cf.Pages);
+                cf._Filters.Add(f);
+                cf._Regions.Add(f.Data);
+            }
+            cf.Relayout();
+            return cf;
+        }
+
         #endregion
 
         #region Public-Methods
