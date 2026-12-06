@@ -53,6 +53,11 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// Streams and consumer groups.
         /// </summary>
-        Stream
+        Stream,
+
+        /// <summary>
+        /// The Query Engine (<c>FT.*</c>): search indexes, queries, aggregations, dictionaries, suggestions.
+        /// </summary>
+        Search
     }
 }
