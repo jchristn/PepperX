@@ -148,7 +148,15 @@ namespace PepperX.Server.Api.Rest
 
         #region Private-Methods
 
-        private static void Add(Dictionary<string, OpenApiSchemaMetadata> schemas, Type type, string description, object? example, string? name = null)
+        /// <summary>
+        /// Add a schema built from a type's public properties (shared with <c>AnalyticsOpenApi</c>).
+        /// </summary>
+        /// <param name="schemas">Schemas.</param>
+        /// <param name="type">Type.</param>
+        /// <param name="description">Description.</param>
+        /// <param name="example">Example, or null.</param>
+        /// <param name="name">Schema name; the type name when null.</param>
+        internal static void Add(Dictionary<string, OpenApiSchemaMetadata> schemas, Type type, string description, object? example, string? name = null)
         {
             string key = name ?? type.Name;
             OpenApiSchemaMetadata schema = ObjectSchema(schemas, type, new HashSet<Type>());
@@ -164,7 +172,8 @@ namespace PepperX.Server.Api.Rest
             foreach (PropertyInfo p in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
             {
                 if (!p.CanRead || p.GetIndexParameters().Length > 0) continue;
-                if (p.GetCustomAttribute<System.Text.Json.Serialization.JsonIgnoreAttribute>() != null) continue;
+                System.Text.Json.Serialization.JsonIgnoreAttribute? ignore = p.GetCustomAttribute<System.Text.Json.Serialization.JsonIgnoreAttribute>();
+                if (ignore != null && ignore.Condition == System.Text.Json.Serialization.JsonIgnoreCondition.Always) continue;
                 OpenApiSchemaMetadata property = PropertySchema(schemas, p.PropertyType, visiting);
                 NullabilityInfo nullability = _Nullability.Create(p);
                 if (nullability.ReadState == NullabilityState.Nullable || Nullable.GetUnderlyingType(p.PropertyType) != null) property.Nullable = true;
