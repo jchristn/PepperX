@@ -57,6 +57,7 @@ namespace PepperX.Core.Database.Postgresql
         #region Private-Members
 
         private readonly List<ChangeRecord> _Changes = new List<ChangeRecord>();
+        private readonly HashSet<long> _HeldLocks = new HashSet<long>();
         private readonly Dictionary<string, SetExpiryPurge> _SetPurges = new Dictionary<string, SetExpiryPurge>(StringComparer.Ordinal);
         private readonly SortedDictionary<string, long[]> _CounterDeltas = new SortedDictionary<string, long[]>(StringComparer.Ordinal);
         private readonly List<ObjectEvent> _CommandEvents = new List<ObjectEvent>();
@@ -111,6 +112,7 @@ namespace PepperX.Core.Database.Postgresql
                     object? result = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
                     if (result is DateTime dt) clock = dt;
                 }
+                foreach (long id in lockIds) _HeldLocks.Add(id);
             }
 
             if (frozenNow.HasValue)
@@ -139,8 +141,18 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>Task.</returns>
         internal async Task LockMoreAsync(long[] lockIds, CancellationToken token)
         {
-            if (lockIds.Length == 0) return;
-            await Pg.KeyLocks.AcquireIdsAsync(Connection, Transaction, lockIds, token).ConfigureAwait(false);
+            // Each command of a transaction asks again for the locks the transaction took up front; those are held
+            // until it ends, so only new ones cost a round trip.
+            List<long>? missing = null;
+            foreach (long id in lockIds)
+            {
+                if (_HeldLocks.Contains(id)) continue;
+                if (missing == null) missing = new List<long>();
+                missing.Add(id);
+            }
+            if (missing == null) return;
+            await Pg.KeyLocks.AcquireIdsAsync(Connection, Transaction, missing.ToArray(), token).ConfigureAwait(false);
+            foreach (long id in missing) _HeldLocks.Add(id);
         }
 
         /// <summary>
@@ -264,6 +276,23 @@ namespace PepperX.Core.Database.Postgresql
             List<StagedObjectWrite> all = new List<StagedObjectWrite>(_Staged);
             all.AddRange(_CommandStaged);
             return all;
+        }
+
+        /// <summary>
+        /// Flush to disk the string files this session's kept commands wrote (staged with a deferred flush), all at
+        /// once, before the transaction commits the rows that point at them. Called once per commit.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task FlushStagedAsync(CancellationToken token)
+        {
+            if (_Staged.Count == 0) return;
+            List<string> locations = new List<string>(_Staged.Count);
+            foreach (StagedObjectWrite staged in _Staged)
+            {
+                if (!String.IsNullOrEmpty(staged.Extent.StorageLocation)) locations.Add(staged.Extent.StorageLocation);
+            }
+            await Engine.Storage.FlushAsync(locations, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1043,7 +1072,7 @@ namespace PepperX.Core.Database.Postgresql
             StagedObjectWrite staged;
             try
             {
-                staged = await Engine.Writes.StageAsync(info, key, value, contentType, labels, tags, metadataObject, expiresUtc, token).ConfigureAwait(false);
+                staged = await Engine.Writes.StageAsync(info, key, value, contentType, labels, tags, metadataObject, expiresUtc, true, token).ConfigureAwait(false);
             }
             catch (ObjectTooLargeException)
             {

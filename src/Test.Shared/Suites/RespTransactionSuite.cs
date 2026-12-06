@@ -2,6 +2,7 @@ namespace Test.Shared.Suites
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Globalization;
     using System.Net.WebSockets;
     using System.Text;
@@ -302,6 +303,15 @@ a GET {p}k
                     {
                         await writer.CommandAsync("SELECT", "9").ConfigureAwait(false);
                         await reader.CommandAsync("SELECT", "9").ConfigureAwait(false);
+                        // A round with no reader first: the cost of the transaction alone, to compare with the
+                        // rounds under reader contention.
+                        Stopwatch alone = Stopwatch.StartNew();
+                        await writer.CommandAsync("MULTI").ConfigureAwait(false);
+                        foreach (string name in names) await writer.SendAsync("SET", name, "r-1").ConfigureAwait(false);
+                        for (int i = 0; i < keys; i++) Check.Equal("+QUEUED\r\n", await writer.ReadAsync().ConfigureAwait(false), "queued");
+                        Check.True((await writer.CommandAsync("EXEC").ConfigureAwait(false)).StartsWith("*1000\r\n", StringComparison.Ordinal), "1,000 replies");
+                        alone.Stop();
+                        List<double> execMs = new List<double>();
                         int reads = 0;
                         using (CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(token))
                         {
@@ -323,12 +333,16 @@ a GET {p}k
                                 await writer.CommandAsync("MULTI").ConfigureAwait(false);
                                 foreach (string name in names) await writer.SendAsync("SET", name, "r" + round).ConfigureAwait(false);
                                 for (int i = 0; i < keys; i++) Check.Equal("+QUEUED\r\n", await writer.ReadAsync().ConfigureAwait(false), "queued");
+                                Stopwatch sw = Stopwatch.StartNew();
                                 string exec = await writer.CommandAsync("EXEC").ConfigureAwait(false);
+                                execMs.Add(sw.Elapsed.TotalMilliseconds);
                                 Check.True(exec.StartsWith("*1000\r\n", StringComparison.Ordinal), "1,000 replies");
                             }
                             stop.Cancel();
                             await reading.ConfigureAwait(false);
                         }
+                        Console.WriteLine("  T-TXN-24 " + TestTarget.Current + ": EXEC alone " + alone.Elapsed.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture)
+                            + " ms (with MULTI and queueing); EXEC under MGET readers ms " + String.Join(", ", execMs.ConvertAll(m => m.ToString("F0", CultureInfo.InvariantCulture))) + "; " + reads + " reads");
                         Check.True(reads > 0, "the reader ran (" + reads + " reads)");
                         List<string> del = new List<string> { "DEL" };
                         del.AddRange(names);

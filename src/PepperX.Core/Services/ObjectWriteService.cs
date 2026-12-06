@@ -450,7 +450,29 @@ namespace PepperX.Core.Services
         /// <param name="token">Cancellation token.</param>
         /// <returns>The staged write.</returns>
         /// <exception cref="ObjectTooLargeException">The payload, key, or metadata exceeds a limit.</exception>
-        public async Task<StagedObjectWrite> StageAsync(Container container, string key, byte[] payload, string? contentType, List<string>? labels, Dictionary<string, string>? tags, object? metadataObject, DateTime? expiresUtc, CancellationToken token = default)
+        public Task<StagedObjectWrite> StageAsync(Container container, string key, byte[] payload, string? contentType, List<string>? labels, Dictionary<string, string>? tags, object? metadataObject, DateTime? expiresUtc, CancellationToken token = default)
+        {
+            return StageAsync(container, key, payload, contentType, labels, tags, metadataObject, expiresUtc, false, token);
+        }
+
+        /// <summary>
+        /// Stage a write as <see cref="StageAsync(Container, string, byte[], string?, List{string}?, Dictionary{string, string}?, object?, DateTime?, CancellationToken)"/>,
+        /// optionally leaving the file's flush to disk to the caller, which must call
+        /// <see cref="IExtentStorageDriver.FlushAsync"/> with <see cref="Extent.StorageLocation"/> before it commits the
+        /// row (the data-type engine flushes every string a command or transaction wrote at once).
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="payload">Payload.</param>
+        /// <param name="contentType">Content type, or null.</param>
+        /// <param name="labels">Labels, or null.</param>
+        /// <param name="tags">Tags, or null.</param>
+        /// <param name="metadataObject">Metadata object, or null.</param>
+        /// <param name="expiresUtc">Expiry, or null.</param>
+        /// <param name="deferFlush">Leave the flush to disk to the caller.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The staged write.</returns>
+        public async Task<StagedObjectWrite> StageAsync(Container container, string key, byte[] payload, string? contentType, List<string>? labels, Dictionary<string, string>? tags, object? metadataObject, DateTime? expiresUtc, bool deferFlush, CancellationToken token = default)
         {
             if (container == null) throw new ArgumentNullException(nameof(container));
             if (payload == null) throw new ArgumentNullException(nameof(payload));
@@ -469,7 +491,7 @@ namespace PepperX.Core.Services
             {
                 using (MemoryStream ms = new MemoryStream(payload, false))
                 {
-                    result = await _Storage.WriteAsync(header, ms, token).ConfigureAwait(false);
+                    result = await _Storage.WriteAsync(header, ms, deferFlush, token).ConfigureAwait(false);
                 }
             }
             catch (Exception)

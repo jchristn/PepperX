@@ -197,6 +197,12 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
 - S3 `GetBucketTagging` on a bucket without tags returned an empty `TagSet`; it now fails with
   `404 NoSuchTagSet`, as Amazon S3 does.
 - The S3 error for a copy onto itself without `REPLACE` now carries Amazon S3's message.
+- A Durable `EXEC` of 1,000 `SET`s took 7 to 12 s and could pass a client's 30 s timeout while another
+  node read the same keys (T-TXN-24). The time was the transaction itself, not lock contention: each
+  string file was flushed to disk (about 4 ms) one after another, and every queued command took its
+  key's lock again. String files a command or transaction writes are now flushed together, in parallel,
+  just before it commits, and locks the transaction already holds are not taken again: 3.1 to 4.8 s per
+  `EXEC` run alone and 6.0 to 7.1 s inside a full suite run, with or without readers.
 - Durable `FT.AGGREGATE` over many matches read their documents on one connection: 1,000 documents of
   a 1,000,000-document index took 15 ms on average (p99 46.5 ms for a `GROUPBY` on a non-sortable
   tag). Document loads of more than 100 keys now run in up to 8 parallel chunks: 4.5 ms on average, p99

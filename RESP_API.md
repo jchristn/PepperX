@@ -565,7 +565,9 @@ data between Redis and PepperX; see [`MEMORY_MODE.md`](MEMORY_MODE.md#moving-a-w
 - `EXEC` runs the queue atomically and isolated. In Memory mode it takes the lock of every key in the
   queue (or the container's gate for a container-wide command). In Durable mode the whole queue is
   one PostgreSQL transaction holding every key's advisory lock, so it is atomic and isolated across
-  nodes.
+  nodes. The string files the queue writes are flushed to disk together, in parallel, just before the
+  transaction commits (as are those of a multi-key command such as `MSET`); a 1,000-`SET` `EXEC` takes
+  about 3 to 4.5 s on a laptop, most of it one PostgreSQL round trip after another.
 - A command that fails to queue (unknown command, wrong arity) aborts the transaction with
   `EXECABORT`; a runtime error is returned in its slot and the other commands still run, as in Redis.
   `EXEC` with the wrong arity also aborts.
