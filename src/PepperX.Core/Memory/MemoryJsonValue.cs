@@ -38,6 +38,17 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Canonical text length in bytes, as last reported with <see cref="SetSize"/>.
+        /// </summary>
+        public long TextLength
+        {
+            get
+            {
+                return _TextLength;
+            }
+        }
+
+        /// <summary>
         /// The engine's document object.
         /// </summary>
         public object? Document { get; set; } = null;
@@ -67,7 +78,7 @@ namespace PepperX.Core.Memory
         /// <summary>
         /// Report the document's size.
         /// </summary>
-        /// <param name="canonicalTextLength">Canonical text length in characters.</param>
+        /// <param name="canonicalTextLength">Canonical text length in bytes (UTF-8).</param>
         /// <param name="nodeCount">Node count.</param>
         public void SetSize(long canonicalTextLength, long nodeCount)
         {

@@ -10,7 +10,7 @@ namespace PepperX.Core.Memory.Engine
     /// Deep copies of Memory values for <c>COPY</c>. A string copy shares the immutable payload but never the
     /// payload record (the copy is accounted on its own and owns nothing). Collections copy their members (member
     /// byte arrays are immutable once stored, so they are shared); a stream copies entries, groups, consumers, and
-    /// pending entries; a hash copies its field expiries.
+    /// pending entries; a hash copies its field expiries; a JSON document is deep-copied.
     /// </summary>
     internal static class MemoryValueCloner
     {
@@ -62,6 +62,15 @@ namespace PepperX.Core.Memory.Engine
 
             MemoryStreamValue? stream = source as MemoryStreamValue;
             if (stream != null) return CloneStream(stream);
+
+            MemoryJsonValue? json = source as MemoryJsonValue;
+            if (json != null && json.Document != null)
+            {
+                MemoryJsonValue copy = new MemoryJsonValue();
+                copy.Document = ((PepperX.Core.DataTypes.Json.JsonValue)json.Document).DeepClone();
+                copy.SetSize(json.TextLength, json.MemberCount);
+                return copy;
+            }
 
             throw new CommandException("ERR COPY of a " + source.ValueType + " value is not supported yet");
         }

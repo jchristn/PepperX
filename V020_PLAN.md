@@ -1085,7 +1085,7 @@ the digit; stream parity scripts match.
 - [x] **M11A-01** `JsonDocument` (ordered objects, Redis number semantics), `JsonPath` (JSONPath with
   filters, recursive descent, slices, unions, and legacy paths with their single-value replies),
   `JsonFormatter` (byte-identical `JSON.GET` output with `INDENT`/`NEWLINE`/`SPACE`).
-- [ ] **M11A-02** Engine operations in both engines (D28); `Storage.MaxJsonDocumentBytes`.
+- [x] **M11A-02** Engine operations in both engines (D28); `Storage.MaxJsonDocumentBytes`.
 - [ ] **M11A-03** `RespJsonCommands` for every command in §6, RESP2 and RESP3 reply shapes, Redis's
   error texts (`ERR new objects must be created at the root`, path errors, wrong types).
 - [ ] **M11A-04** JSON envelope reads and writes on every protocol; `Modified` events and `json.*`
@@ -2376,3 +2376,20 @@ deviation from this plan (new decisions go into §2 as well).
   95 skipped.
 - **2026-12-06: D35 done.** Npgsql 11.0.0 (from 10.0.4). Full regression on net10.0 unchanged: 2047
   cases, 1952 passed, 0 failed, 95 skipped.
+- **2026-12-06: M11A-02 (agent track, merged).** JSON in both engines: key locks, accounting, eviction,
+  expiry, `Modified`/`Deleted` events with `json.*` names, `COPY`, `RENAME`, `DEL`, envelopes,
+  snapshots, rehydration, `TYPE ReJSON-RL`, `SCAN ... TYPE`, `Storage.MaxJsonDocumentBytes` (env
+  `PEPPERX_MAX_JSON_DOCUMENT_BYTES`), and `JsonCommandParser` registered centrally. Durable
+  `json_documents` stores the canonical text, a NUL, and one byte per array recording its element type,
+  with exact number parsing on load, so reloads keep values and typed arrays. Tests: JsonEngine 113 of
+  113 (Durable), JsonEngineMemory 112 passed and 1 skipped, 106 captured Redis blocks replayed through
+  both engines byte for byte in RESP2 and RESP3, T-ENG-140 to T-ENG-161. Deviations: one `Modified` per
+  changed key per command (Redis emits one per `JSON.MSET` triplet); Memory may briefly overcommit
+  during a write that settles its size afterwards; a failed write keeps changes made before the error
+  (as RedisJSON does); arrays arriving through an envelope or snapshot have their element types
+  re-inferred. Infrastructure: with seven agents running full suites, the shared test PostgreSQL filled
+  its 4 GB tmpfs and then ran out of connections; idle test databases were dropped, agents moved to
+  private PostgreSQL instances, and merge regressions now run on a dedicated instance (port 5434).
+  Merged regression on net10.0: 2313 cases, 2220 passed, 1 failed, 92 skipped; the failure
+  (`ExpiryProtocols` S3 metadata, a short-TTL timing check under heavy machine load) passed 3 of 3 on
+  rerun.

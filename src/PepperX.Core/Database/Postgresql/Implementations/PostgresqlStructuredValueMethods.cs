@@ -10,6 +10,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using PepperX.Core.Database.Postgresql.Queries;
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.DataTypes.Json;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
 
@@ -29,6 +30,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private readonly PostgresqlSetMethods _Sets;
         private readonly PostgresqlSortedSetMethods _SortedSets;
         private readonly PostgresqlStreamMethods _Streams;
+        private readonly PostgresqlJsonMethods _Json = new PostgresqlJsonMethods();
 
         #endregion
 
@@ -282,6 +284,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
             DateTime now = DateTime.UtcNow;
             List<HashFieldEntry>? liveFields = null;
+            byte[]? jsonDocument = null;
             long count;
             long bytes = 0;
             switch (value)
@@ -312,6 +315,14 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     foreach (StreamEntry e in x.Entries) bytes += PostgresqlMemberBytes.StreamEntry(e.Fields);
                     count = x.Entries.Count;
                     break;
+                case JsonEnvelope j:
+                    {
+                        JsonValue root = JsonDocumentCodec.Decode(j.Document);
+                        jsonDocument = JsonDocumentCodec.Encode(root);
+                        bytes = jsonDocument.LongLength;
+                        count = root.NodeCount();
+                        break;
+                    }
                 default:
                     throw new NotSupportedException("Restoring a " + value.ValueType + " is not supported yet.");
             }
@@ -347,6 +358,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     case StreamEnvelope x:
                         await _Streams.InsertAllAsync(connection, tx, extent.Id, x, token).ConfigureAwait(false);
                         break;
+                    case JsonEnvelope:
+                        await _Json.WriteAsync(connection, tx, extent.Id, jsonDocument!, token).ConfigureAwait(false);
+                        break;
                 }
                 await PostgresqlExtentMethods.AdjustCountersAsync(connection, tx, extent.ContainerId, 1, bytes, token).ConfigureAwait(false);
                 await tx.CommitAsync(token).ConfigureAwait(false);
@@ -373,6 +387,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     return new SortedSetEnvelope { Entries = await _SortedSets.ReadAllAsync(connection, tx, extent.Id, token).ConfigureAwait(false) };
                 case ValueTypeEnum.Stream:
                     return await _Streams.ReadAllAsync(connection, tx, extent.Id, token).ConfigureAwait(false);
+                case ValueTypeEnum.Json:
+                    {
+                        byte[]? document = await _Json.ReadAsync(connection, tx, extent.Id, token).ConfigureAwait(false);
+                        return document == null ? null : new JsonEnvelope { Document = JsonDocumentCodec.StoredText(document) };
+                    }
                 default:
                     // The Redis 8 types gain snapshots in their own phases (M11A to M11D).
                     return null;

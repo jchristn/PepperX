@@ -6,6 +6,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.DataTypes.Json;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Helpers;
@@ -127,6 +128,11 @@ namespace PepperX.Core.Database.Postgresql
                     return new SortedSetEnvelope { Entries = await Pg.SortedSets.ReadAllAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false) };
                 case ValueTypeEnum.Stream:
                     return await Pg.Streams.ReadAllAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false);
+                case ValueTypeEnum.Json:
+                    {
+                        byte[]? document = await Pg.Json.ReadAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false);
+                        return document == null ? null : new JsonEnvelope { Document = JsonDocumentCodec.StoredText(document) };
+                    }
                 default:
                     return null;
             }
@@ -157,6 +163,14 @@ namespace PepperX.Core.Database.Postgresql
                     return await Pg.SortedSets.InsertManyAsync(s.Connection, e.Id, z.Entries, token).ConfigureAwait(false);
                 case StreamEnvelope x:
                     return await Pg.Streams.InsertAllAsync(s.Connection, s.Transaction, e.Id, x, token).ConfigureAwait(false);
+                case JsonEnvelope j:
+                    {
+                        JsonValue root = JsonDocumentCodec.Decode(j.Document);
+                        byte[] document = JsonDocumentCodec.Encode(root);
+                        if (document.LongLength > _MaxJsonDocumentBytes) throw new ObjectTooLargeException(JsonEngineSupport.DocumentTooLargeError);
+                        await Pg.Json.WriteAsync(s.Connection, s.Transaction, e.Id, document, token).ConfigureAwait(false);
+                        return new MemberCountResult(root.NodeCount(), document.LongLength);
+                    }
                 default:
                     throw new CommandException("ERR a " + envelope.ValueType + " envelope is not supported in Durable mode yet");
             }

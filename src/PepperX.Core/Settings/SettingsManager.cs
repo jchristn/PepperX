@@ -73,7 +73,8 @@ namespace PepperX.Core.Settings
         /// </summary>
         /// <param name="settings">Settings to override.</param>
         /// <exception cref="ArgumentNullException"><paramref name="settings"/> is null.</exception>
-        /// <exception cref="ArgumentException"><c>PEPPERX_MODE</c> or <c>PEPPERX_MEMORY_EVICTION_POLICY</c> is not a known value.</exception>
+        /// <exception cref="ArgumentException"><c>PEPPERX_MODE</c> or <c>PEPPERX_MEMORY_EVICTION_POLICY</c> is not a known value, or
+        /// <c>PEPPERX_MEMORY_MAX_BYTES</c> or <c>PEPPERX_MAX_JSON_DOCUMENT_BYTES</c> is not a whole number.</exception>
         public static void ApplyEnvironmentOverrides(PepperXSettings settings)
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
@@ -98,6 +99,17 @@ namespace PepperX.Core.Settings
                     throw new ArgumentException("PEPPERX_MEMORY_MAX_BYTES '" + memoryMax + "' is not a whole number of bytes.");
                 }
                 settings.Storage.Memory.MaxMemoryBytes = parsedMax;
+            }
+
+            string? jsonMax = Environment.GetEnvironmentVariable("PEPPERX_MAX_JSON_DOCUMENT_BYTES");
+            if (!String.IsNullOrEmpty(jsonMax))
+            {
+                long parsedJsonMax;
+                if (!Int64.TryParse(jsonMax, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedJsonMax))
+                {
+                    throw new ArgumentException("PEPPERX_MAX_JSON_DOCUMENT_BYTES '" + jsonMax + "' is not a whole number of bytes.");
+                }
+                settings.Storage.MaxJsonDocumentBytes = parsedJsonMax;
             }
 
             string? evictionPolicy = Environment.GetEnvironmentVariable("PEPPERX_MEMORY_EVICTION_POLICY");

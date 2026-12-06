@@ -16,15 +16,16 @@ namespace Test.Shared.Suites
     /// <summary>
     /// T-JSN: JSON documents. The command cases replay blocks captured from Redis 8.12.1 (RedisJSON 8.12) on
     /// RESP2 and RESP3 (<c>Fixtures/json/redis_json_vectors.jsonl</c>) through <see cref="JsonCommandParser"/> and
-    /// <see cref="JsonOperations"/> and compare every reply byte for byte. Cases that need the engines, the
-    /// protocols or storage skip until M11A-02.
+    /// <see cref="JsonOperations"/> and compare every reply byte for byte. The cases that need an engine (the
+    /// document size cap, events, concurrency, rehydration) and the engine replays of the same vectors run per target
+    /// in <see cref="JsonEngineSuite"/>; the parity script blocks wait for RESP (M11A-03).
     /// </summary>
     public static class JsonSuite
     {
         #region Private-Members
 
         private const string Suite = "Json";
-        private const string NeedsEngine = "Needs engine integration (M11A-02)";
+        private const string NeedsResp = "Needs RESP dispatch of JSON commands (M11A-03, T-RPS)";
         private const string VectorResource = "Fixtures/json/redis_json_vectors.jsonl";
 
         #endregion
@@ -56,6 +57,7 @@ namespace Test.Shared.Suites
             {
                 string id = n.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
                 string caseId = "T-JSN-" + id;
+                if (JsonEngineSuite.EngineOnlyCases.Contains(caseId)) continue;
                 List<Vector>? block;
                 if (blocks.TryGetValue(id, out block))
                 {
@@ -77,13 +79,9 @@ namespace Test.Shared.Suites
             switch (id)
             {
                 case "T-JSN-96": return Fixed(id, "JSON.DEBUG MEMORY reports the accounting estimate (documented per mode)", DebugMemory);
-                case "T-JSN-108": return Skip(id, "The document size cap (Storage.MaxJsonDocumentBytes)");
                 case "T-JSN-109": return Fixed(id, "JSON envelope round trip keeps key order and canonicalizes", EnvelopeRoundTrip);
                 case "T-JSN-110": return Fixed(id, "Canonical encoding and snapshot round trip keep values and order", CanonicalRoundTrip);
                 case "T-JSN-111": return Fixed(id, "Operations report changed documents and json.* event names", ChangeEvents);
-                case "T-JSN-112": return Skip(id, "Modified events and json.* keyspace notifications are delivered");
-                case "T-JSN-113": return Skip(id, "Concurrent JSON.NUMINCRBY on one path from 200 connections (1, 2N)");
-                case "T-JSN-114": return Skip(id, "Rehydrate restores a document (Durable)");
                 default: return Skip(id, "Parity script block " + id + " (T-RPS)");
             }
         }
@@ -99,10 +97,14 @@ namespace Test.Shared.Suites
 
         private static TestCaseDescriptor Skip(string id, string name)
         {
-            return new TestCaseDescriptor(Suite, id, id + ": " + name, _ => Task.CompletedTask, skipReason: NeedsEngine);
+            return new TestCaseDescriptor(Suite, id, id + ": " + name, _ => Task.CompletedTask, skipReason: NeedsResp);
         }
 
-        private static List<Vector> LoadVectors()
+        /// <summary>
+        /// The captured Redis vectors, in file order.
+        /// </summary>
+        /// <returns>Vectors.</returns>
+        internal static List<Vector> LoadVectors()
         {
             List<Vector> vectors = new List<Vector>();
             using (Stream? s = typeof(JsonSuite).Assembly.GetManifestResourceStream(VectorResource))
@@ -144,7 +146,13 @@ namespace Test.Shared.Suites
             }
         }
 
-        private static bool IsMultiPathGet(string[] args)
+        /// <summary>
+        /// Whether a command is a <c>JSON.GET</c> with several paths (its reply's member order is documented to follow
+        /// the arguments, so it is compared by members).
+        /// </summary>
+        /// <param name="args">Command.</param>
+        /// <returns>True for a multi-path get.</returns>
+        internal static bool IsMultiPathGet(string[] args)
         {
             if (!args[0].Equals("JSON.GET", StringComparison.OrdinalIgnoreCase)) return false;
             int paths = 0;
@@ -161,7 +169,13 @@ namespace Test.Shared.Suites
             return paths > 1;
         }
 
-        private static bool SameJsonMembers(string expectedWire, string actualWire)
+        /// <summary>
+        /// Whether two bulk replies hold JSON objects with the same members.
+        /// </summary>
+        /// <param name="expectedWire">Expected wire text.</param>
+        /// <param name="actualWire">Actual wire text.</param>
+        /// <returns>True when equal as member sets.</returns>
+        internal static bool SameJsonMembers(string expectedWire, string actualWire)
         {
             string? a = BulkPayload(expectedWire);
             string? b = BulkPayload(actualWire);
@@ -284,7 +298,10 @@ namespace Test.Shared.Suites
 
         #region Private-Classes
 
-        private sealed class Vector
+        /// <summary>
+        /// One captured command and its reply.
+        /// </summary>
+        internal sealed class Vector
         {
             public string Id { get; }
 

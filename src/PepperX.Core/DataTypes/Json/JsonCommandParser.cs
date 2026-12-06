@@ -11,9 +11,9 @@ namespace PepperX.Core.DataTypes.Json
 
     /// <summary>
     /// Parses the <c>JSON.*</c> commands into <see cref="DataTypeCommand"/> objects with RedisJSON 8.12.1's arity,
-    /// argument rules and error texts. The family is not registered in the central
-    /// <see cref="DataTypeCommandParser"/> list yet; callers use <see cref="TryParse(CommandArguments, out DataTypeCommand?)"/>.
-    /// The commands execute over an engine that implements <see cref="IJsonEngine"/>.
+    /// argument rules and error texts. The family is registered in the central <see cref="DataTypeCommandParser"/>
+    /// table, so every surface that parses there accepts <c>JSON.*</c>; <see cref="TryParse(CommandArguments, out DataTypeCommand?)"/>
+    /// parses this family alone. The commands execute over an engine that implements <see cref="IJsonEngine"/>.
     /// </summary>
     public static class JsonCommandParser
     {
@@ -47,7 +47,7 @@ namespace PepperX.Core.DataTypes.Json
             new DataTypeCommandSpec("JSON.OBJKEYS", -2, DataTypeFamilyEnum.Json, DataTypeCommandFlagsEnum.ReadOnly, ParseObjKeys),
             new DataTypeCommandSpec("JSON.OBJLEN", -2, DataTypeFamilyEnum.Json, DataTypeCommandFlagsEnum.ReadOnly, ParseObjLen),
             new DataTypeCommandSpec("JSON.CLEAR", -2, DataTypeFamilyEnum.Json, DataTypeCommandFlagsEnum.Write, ParseClear),
-            new DataTypeCommandSpec("JSON.DEBUG", -2, DataTypeFamilyEnum.Json, DataTypeCommandFlagsEnum.ReadOnly, ParseDebug),
+            new DataTypeCommandSpec("JSON.DEBUG", -2, DataTypeFamilyEnum.Json, DataTypeCommandFlagsEnum.ReadOnly | DataTypeCommandFlagsEnum.MovableKeys, ParseDebug),
             new DataTypeCommandSpec("JSON.RESP", -2, DataTypeFamilyEnum.Json, DataTypeCommandFlagsEnum.ReadOnly, ParseResp)
         };
 

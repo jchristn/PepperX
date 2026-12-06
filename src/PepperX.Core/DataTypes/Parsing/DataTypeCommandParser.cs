@@ -10,6 +10,7 @@ namespace PepperX.Core.DataTypes.Parsing
     using PepperX.Core.DataTypes.Geo;
     using PepperX.Core.DataTypes.Hashes;
     using PepperX.Core.DataTypes.HyperLogLogs;
+    using PepperX.Core.DataTypes.Json;
     using PepperX.Core.DataTypes.KeySpace;
     using PepperX.Core.DataTypes.Lists;
     using PepperX.Core.DataTypes.Sets;
@@ -182,6 +183,7 @@ namespace PepperX.Core.DataTypes.Parsing
             all.AddRange(SortedSetCommandParser.Specs);
             all.AddRange(GeoCommandParser.Specs);
             all.AddRange(StreamCommandParser.Specs);
+            all.AddRange(JsonCommandParser.Specs);
             return all;
         }
 
