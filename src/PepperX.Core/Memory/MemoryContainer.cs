@@ -133,10 +133,38 @@ namespace PepperX.Core.Memory
             }
         }
 
+        /// <summary>
+        /// The container's Query Engine catalog (M11E), created on first use. <see cref="MemoryStore"/> keeps its
+        /// indexes current through <see cref="MemoryStore.SearchIndexer"/>.
+        /// </summary>
+        internal PepperX.Core.DataTypes.Search.Engine.SearchContainerState SearchState
+        {
+            get
+            {
+                PepperX.Core.DataTypes.Search.Engine.SearchContainerState? state = Volatile.Read(ref _SearchState);
+                if (state != null) return state;
+                Interlocked.CompareExchange(ref _SearchState, new PepperX.Core.DataTypes.Search.Engine.SearchContainerState(_Id), null);
+                return _SearchState!;
+            }
+        }
+
+        /// <summary>
+        /// Whether the container has at least one search index.
+        /// </summary>
+        internal bool HasSearchIndexes
+        {
+            get
+            {
+                PepperX.Core.DataTypes.Search.Engine.SearchContainerState? state = Volatile.Read(ref _SearchState);
+                return state != null && state.Count > 0;
+            }
+        }
+
         #endregion
 
         #region Private-Members
 
+        private PepperX.Core.DataTypes.Search.Engine.SearchContainerState? _SearchState = null;
         private TimeSeriesLabelIndex? _TimeSeriesIndex = null;
         private readonly string _Id;
         private readonly object _Sync = new object();

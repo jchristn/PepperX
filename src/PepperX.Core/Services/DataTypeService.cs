@@ -111,6 +111,24 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Run a read-only Query Engine command (<c>FT._LIST</c>, <c>FT.INFO</c>) in an existing container, for the
+        /// REST index routes. The container is not created.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="args">Command and arguments.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The reply (RESP3 shape).</returns>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        /// <exception cref="CommandException">A Redis error, with Redis's text.</exception>
+        public async Task<CommandReply> SearchReadAsync(string containerName, string[] args, CancellationToken token = default)
+        {
+            if (args == null || args.Length == 0) throw new ArgumentException("A command is required.", nameof(args));
+            DataTypeContext context = await ContextAsync(containerName, false, CommandSourceEnum.Rest, token).ConfigureAwait(false);
+            DataTypeCommand command = DataTypeCommandParser.Parse(CommandArguments.FromStrings(args));
+            return await command.ExecuteAsync(_Engine, context, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// Run a transaction (REST <c>/transaction</c>, WebSocket <c>Transaction</c>, MCP
         /// <c>pepperx_transaction</c>): every command is parsed first (a parse error discards the transaction with
         /// <c>EXECABORT</c>, as Redis does), then the commands run atomically under every key's lock after the

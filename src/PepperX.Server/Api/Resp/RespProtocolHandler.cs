@@ -300,7 +300,7 @@ namespace PepperX.Server.Api.Resp
                 string subName = Encoding.UTF8.GetString(args[1]);
                 RespCommandSpec? sub = spec.FindSubcommand(subName);
                 if (sub == null) return Reject(spec.Name, RedisErrors.UnknownSubcommand(subName, spec.Name));
-                if (!sub.AcceptsArgumentCount(args.Count)) return Reject(sub.Name, RedisErrors.WrongArgumentCount(sub.Name));
+                if (!sub.AcceptsArgumentCount(args.Count)) return Reject(sub.Name, ArityError(sub.Name));
                 target = sub;
             }
 
@@ -374,6 +374,8 @@ namespace PepperX.Server.Api.Resp
             {
                 return PepperX.Core.DataTypes.Vectors.VectorSetErrors.WrongArity(name);
             }
+            // Query Engine commands and subcommands (FT.SEARCH, FT.CURSOR|READ) too.
+            if (name.StartsWith("FT.", StringComparison.OrdinalIgnoreCase)) return PepperX.Core.DataTypes.Vectors.VectorSetErrors.WrongArity(name);
             return RedisErrors.WrongArgumentCount(name);
         }
 

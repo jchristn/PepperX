@@ -105,6 +105,7 @@ namespace PepperX.Core.DataTypes.Parsing
             {
                 // Module commands (vector sets) name themselves in upper case in arity errors.
                 if (spec.Family == DataTypeFamilyEnum.VectorSet) throw new CommandException(VectorSetErrors.WrongArity(spec.Name));
+                if (spec.Family == DataTypeFamilyEnum.Search) throw new CommandException(VectorSetErrors.WrongArity(spec.Name));
                 throw new CommandException(RedisErrors.WrongArgumentCount(spec.Name));
             }
             return spec.Parse(args);
@@ -123,7 +124,12 @@ namespace PepperX.Core.DataTypes.Parsing
             foreach (DataTypeCommandSpec sub in parent.Subcommands)
             {
                 if (!String.Equals(sub.Name, full, StringComparison.Ordinal)) continue;
-                if (!sub.AcceptsArgumentCount(args.Count)) throw new CommandException(RedisErrors.WrongArgumentCount(sub.Name));
+                if (!sub.AcceptsArgumentCount(args.Count))
+                {
+                    // Query Engine subcommands (FT.CURSOR|READ, FT.CONFIG|GET) name themselves in upper case.
+                    if (sub.Family == DataTypeFamilyEnum.Search) throw new CommandException(VectorSetErrors.WrongArity(sub.Name));
+                    throw new CommandException(RedisErrors.WrongArgumentCount(sub.Name));
+                }
                 return sub.Parse(args);
             }
             throw new CommandException(RedisErrors.UnknownSubcommand(args.Text(1), parent.Name));
@@ -196,6 +202,7 @@ namespace PepperX.Core.DataTypes.Parsing
             all.AddRange(ProbabilisticCommandParser.Specs);
             all.AddRange(VectorSetCommandParser.Specs);
             all.AddRange(PepperX.Core.DataTypes.Rdb.DumpCommandParser.Specs);
+            all.AddRange(PepperX.Core.DataTypes.Search.SearchCommandParser.Specs);
             return all;
         }
 

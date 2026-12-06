@@ -20,7 +20,6 @@ namespace Test.Shared.Suites
     public static class SearchScoringSuite
     {
         private const string Suite = "SearchScoring";
-        private const string EngineSkip = "Needs engine integration (M11E-02)";
 
         /// <summary>
         /// Build the suite.
@@ -34,7 +33,22 @@ namespace Test.Shared.Suites
             AddRedisCapturedCases(cases);
             AddScorerUnitCases(cases);
             AddEvaluatorCases(cases);
-            cases.Add(new TestCaseDescriptor(Suite, "T-SSC-90", "T-SSC-90: FT.SEARCH WITHSCORES EXPLAINSCORE reply through the engine", _ => Task.CompletedTask, skipReason: EngineSkip));
+            cases.Add(Test.Shared.Suites.Search.FtsParity.Case(Suite, "T-SSC-90", "FT.SEARCH WITHSCORES EXPLAINSCORE reply through the engine equals Redis 8.12.1 for every scorer (RESP2 and RESP3)", RedisScript.Parse("T-SSC-90",
+                "FT.CREATE {p}s PREFIX 1 {p}s: SCORE_FIELD sc PAYLOAD_FIELD pl SCHEMA t TEXT WEIGHT 2 b TEXT n NUMERIC\n" +
+                "HSET {p}s:1 t \"hello world\" b foo n 1\n" +
+                "HSET {p}s:2 t \"hello hello there running\" n 2 sc 0.5 pl abcd\n" +
+                "HSET {p}s:3 t \"world peace and love\" b hello n 3\n" +
+                "HSET {p}s:4 t \"something else entirely\" b \"bar baz\" n 4\n" +
+                "FT.SEARCH {p}s hello WITHSCORES EXPLAINSCORE NOCONTENT\n" +
+                "FT.SEARCH {p}s \"hello|world\" WITHSCORES EXPLAINSCORE NOCONTENT\n" +
+                "FT.SEARCH {p}s hello WITHSCORES EXPLAINSCORE NOCONTENT SCORER TFIDF\n" +
+                "FT.SEARCH {p}s hello WITHSCORES EXPLAINSCORE NOCONTENT SCORER TFIDF.DOCNORM\n" +
+                "FT.SEARCH {p}s hello WITHSCORES EXPLAINSCORE NOCONTENT SCORER BM25\n" +
+                "FT.SEARCH {p}s hello WITHSCORES EXPLAINSCORE NOCONTENT SCORER BM25STD.TANH\n" +
+                "FT.SEARCH {p}s hello WITHSCORES EXPLAINSCORE NOCONTENT SCORER DISMAX\n" +
+                "FT.SEARCH {p}s hello WITHSCORES EXPLAINSCORE NOCONTENT SCORER DOCSCORE\n" +
+                "FT.SEARCH {p}s hello WITHSCORES NOCONTENT SCORER HAMMING PAYLOAD abcd\n" +
+                "FT.SEARCH {p}s \"@n:[1 3]\" WITHSCORES EXPLAINSCORE NOCONTENT\n")));
             return new TestSuiteDescriptor(Suite, "Search scoring and EXPLAINSCORE (T-SSC)", cases);
         }
 

@@ -44,8 +44,21 @@ namespace PepperX.Core.DataTypes.Search.Index
                 if (m == "IP") return 1.0f - dot;
                 if (m == "COSINE")
                 {
-                    float denom = MathF.Sqrt(na) * MathF.Sqrt(nb);
-                    return denom == 0 ? 1.0f : 1.0f - dot / denom;
+                    // VecSim normalizes each FLOAT32 vector (component / norm) and then takes 1 - inner product.
+                    // The norm is summed in double precision and narrowed once, as VecSim does.
+                    double sa = 0;
+                    double sb = 0;
+                    for (int i = 0; i < n; i++)
+                    {
+                        sa += (double)(float)a[i] * (float)a[i];
+                        sb += (double)(float)b[i] * (float)b[i];
+                    }
+                    float ra = (float)Math.Sqrt(sa);
+                    float rb = (float)Math.Sqrt(sb);
+                    if (ra == 0 || rb == 0) return 1.0f;
+                    float ndot = 0;
+                    for (int i = 0; i < n; i++) ndot += ((float)a[i] / ra) * ((float)b[i] / rb);
+                    return 1.0f - ndot;
                 }
                 return l2;
             }

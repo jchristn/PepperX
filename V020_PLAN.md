@@ -1145,28 +1145,28 @@ results reach recall of at least 0.95 at the default `EF` on a 100,000-element s
 
 ## Phase M11E: Query Engine
 
-- [ ] **M11E-01** `SearchIndexDefinition` and `FT.CREATE`/`FT.ALTER`/`FT.DROPINDEX`/`FT.INFO`/`FT._LIST`,
+- [x] **M11E-01** `SearchIndexDefinition` and `FT.CREATE`/`FT.ALTER`/`FT.DROPINDEX`/`FT.INFO`/`FT._LIST`,
   aliases, background indexing of existing keys with progress in `FT.INFO`, index persistence in
   both modes (Durable: `search_indexes`; Memory: lost on restart with the data).
-- [ ] **M11E-02** Index maintenance inside the write path on every protocol, both modes (D32): hash and
+- [x] **M11E-02** Index maintenance inside the write path on every protocol, both modes (D32): hash and
   JSON writes, field expiry, key expiry, eviction, rename, delete, and type change all update or
   remove the document.
-- [ ] **M11E-03** `Tokenizer`, `StopWords`, `SnowballStemmer` (every language the pinned Redis
+- [x] **M11E-03** `Tokenizer`, `StopWords`, `SnowballStemmer` (every language the pinned Redis
   supports), field weights, `NOSTEM`, `PHONETIC`, `SORTABLE`, `UNF`, `NOINDEX`, `WITHSUFFIXTRIE`,
   `INDEXEMPTY`, `INDEXMISSING`, `CASESENSITIVE`, `SEPARATOR`.
 - [x] **M11E-04** `QueryParser` for each dialect: terms, phrases, `SLOP`/`INORDER`, prefix, suffix,
   infix, wildcard, fuzzy, numeric ranges, tags, geo radius and `GEOSHAPE` (`WITHIN`, `CONTAINS`,
   `INTERSECTS`, `DISJOINT`), vector KNN and range queries with `PARAMS`, boolean, negation,
   optional terms, field modifiers, attributes (`$weight`, `$slop`, `$inorder`, `$phonetic`).
-- [ ] **M11E-05** `FT.SEARCH` options: `NOCONTENT`, `VERBATIM`, `NOSTOPWORDS`, `WITHSCORES`,
+- [x] **M11E-05** `FT.SEARCH` options: `NOCONTENT`, `VERBATIM`, `NOSTOPWORDS`, `WITHSCORES`,
   `WITHPAYLOADS`, `WITHSORTKEYS`, `FILTER`, `GEOFILTER`, `INKEYS`, `INFIELDS`, `RETURN` (with `AS`
   and JSON paths), `SUMMARIZE`, `HIGHLIGHT`, `SCORER`, `EXPLAINSCORE`, `SORTBY`, `LIMIT`, `TIMEOUT`,
   `PARAMS`, `DIALECT`; every `Scorer`.
-- [ ] **M11E-06** `FT.AGGREGATE`: `LOAD`, `GROUPBY` with every `Reducer`, `APPLY` with every function in
+- [x] **M11E-06** `FT.AGGREGATE`: `LOAD`, `GROUPBY` with every `Reducer`, `APPLY` with every function in
   Redis's expression language, `FILTER`, `SORTBY` with `MAX`, `LIMIT`, `WITHCURSOR`, `FT.CURSOR`.
-- [ ] **M11E-07** `FT.EXPLAIN`, `FT.EXPLAINCLI`, `FT.PROFILE`, `FT.TAGVALS`, `FT.SPELLCHECK` with
+- [x] **M11E-07** `FT.EXPLAIN`, `FT.EXPLAINCLI`, `FT.PROFILE`, `FT.TAGVALS`, `FT.SPELLCHECK` with
   dictionaries, synonyms, `FT.CONFIG`.
-- [ ] **M11E-08** REST `GET /indexes` and `/indexes/{name}`; Durable two-node consistency (a write on
+- [x] **M11E-08** REST `GET /indexes` and `/indexes/{name}`; Durable two-node consistency (a write on
   node A is searchable on node B as soon as it commits).
 
 **Tests:** T-FTS, its T-RPS scripts, T-ATM search cases, per target and 2N. **Gate:** parity scripts
@@ -2606,3 +2606,21 @@ deviation from this plan (new decisions go into §2 as well).
   M10-06 encoding state, so a restored 200-member set shrunk to one member reported `listpack` (Redis keeps
   `hashtable`, and `btree` for sorted sets); both engines now record it on restore (T-ENC-08, both targets).
   Merged regression on net10.0: 4845 cases, 4799 passed, 0 failed, 46 skipped.
+- **2026-12-06: M11E (agent track, merged).** Query Engine in both engines: `ISearchEngine` composed into
+  `IDataTypeEngine`, FT.* specs registered centrally, write-path indexing in both engines, REST
+  `GET /v1.0/containers/{c}/indexes` and `/indexes/{name}`. Tests: SearchEngine 54 passed and 2 skipped (the
+  1M-document cases, gated by `PEPPERX_TEST_LARGE=1`); 30 parity scripts against Redis in RESP2 and RESP3, result
+  order exact and scores to 6 significant digits; SearchEngineMemory 33 passed; T-ENG-FTS contract cases on both
+  targets. 1M run: Memory built in 20.9 s, p99 1.6 ms text, 0.63 numeric, 7.4 tag, 3.75 aggregate; Durable built
+  in 55.7 s, p99 6.2 text, 3.2 numeric, 13.6 tag, 34.4 aggregate (over 25 ms because GROUPBY on a non-sortable tag
+  loads every matched document; loading only the needed fields should fix it). Deviations: Durable keeps no
+  posting tables (each node holds the index in memory, replays a trigger-fed change log, and reloads when the
+  catalog version changes); indexes are per container, so FT commands from db other than 0 don't see db-0
+  indexes; FT.SUG* refused; FT.INFO memory figures and FT.PROFILE timings approximate; FT.HYBRID best effort;
+  SKIPINITIALSCAN still reindexes, and FT.SYNUPDATE with it can diverge between nodes. Redis findings: after
+  FT.CREATE, FT.ALTER, or FT.SYNUPDATE Redis rescans in the background and can index a document twice, so the
+  harness waits for `indexing` to reach 0; FLUSHDB frees indexes and aliases; tag terms carry IDF. Open: search
+  telemetry counters (M15); docs for `/indexes` (M22); no dedicated WebSocket or MCP cases for the search write
+  path. Merge: registries kept both sides (IDumpEngine and ISearchEngine, RDB and FTS groups, IndexRoutes beside
+  the M13 admin properties); added T-FTS-E13 (RESTORE and RESTORE REPLACE index and reindex, both targets).
+  Merged regression on net10.0: 5000 cases, 4958 passed, 0 failed, 42 skipped.

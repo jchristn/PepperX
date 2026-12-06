@@ -129,6 +129,19 @@ namespace PepperX.Server.Api.Rest
                 P("ReplyEncoding", Enum("Base64")));
             s["CommandResponse"].Example = new { Reply = 43 };
 
+            s["IndexListResponse"] = Obj("The container's Query Engine indexes (FT._LIST).", new string[] { "Indexes" },
+                P("Indexes", Arr(Str("Index name"), "Index names")));
+            s["IndexListResponse"].Example = new { Indexes = new string[] { "idx:products" } };
+
+            s["IndexInfoResponse"] = Obj("One index: the FT.INFO fields with Redis's names (index_name, index_options, index_definition, attributes, num_docs, max_doc_id, num_terms, num_records, indexing, percent_indexed, hash_indexing_failures, cursor_stats, dialect_stats, and the rest). Memory figures are estimates.",
+                new string[] { "index_name" },
+                P("index_name", Str("Index name")),
+                P("index_definition", Any("key_type, prefixes, default_score, and the other definition fields")),
+                P("attributes", Arr(Any("One attribute: identifier, attribute, type, and its options"), "Schema attributes")),
+                P("num_docs", Int("Indexed documents")),
+                P("indexing", Int("1 while existing keys are being indexed in the background")),
+                P("percent_indexed", Num("Background indexing progress, 0 to 1")));
+
             s["TransactionWatch"] = Obj("A watched key: the transaction runs only if the key still has this version.", new string[] { "Key", "Version" },
                 P("Key", Str("Key")),
                 P("Version", Int("Version from x-pepperx-version or metadata; 0 when the key did not exist")));

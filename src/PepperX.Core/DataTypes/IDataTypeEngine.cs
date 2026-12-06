@@ -80,6 +80,7 @@ namespace PepperX.Core.DataTypes
         IDataTypeTransactionEngine,
         IJsonEngine,
         PepperX.Core.DataTypes.Rdb.IDumpEngine,
+        PepperX.Core.DataTypes.Search.ISearchEngine,
         IDisposable
     {
         /// <summary>

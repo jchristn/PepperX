@@ -199,7 +199,58 @@ namespace PepperX.Core.Database.Postgresql
         {
             List<string> statements = NativeDataTypes();
             statements.AddRange(BackupsAndReferences());
+            statements.AddRange(QueryEngineChangeLog());
             return statements;
+        }
+
+        private static List<string> QueryEngineChangeLog()
+        {
+            // D32 (M11E-08). Migration 7 is unreleased, so the Query Engine's catalog version and change log join it;
+            // every statement is idempotent. Triggers on extents log each hash or JSON key a transaction writes,
+            // renames, expires, or deletes (when its container has an index), with the transaction id, so every
+            // node's index cache sees every committed write on any protocol without the write paths knowing.
+            return new List<string>
+            {
+                @"ALTER TABLE search_synonyms ADD COLUMN IF NOT EXISTS ordinal bigserial;",
+                @"CREATE TABLE IF NOT EXISTS search_catalog (
+                    container_id varchar(64) PRIMARY KEY,
+                    version bigint NOT NULL DEFAULT 0
+                );",
+                @"CREATE TABLE IF NOT EXISTS search_changes (
+                    container_id varchar(64) NOT NULL,
+                    object_key varchar(1024) NOT NULL,
+                    xid xid8 NOT NULL,
+                    changed_utc timestamptz NOT NULL DEFAULT now(),
+                    PRIMARY KEY (container_id, object_key)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_search_changes_xid ON search_changes (container_id, xid);",
+                @"CREATE INDEX IF NOT EXISTS ix_search_changes_age ON search_changes (changed_utc);",
+                @"CREATE OR REPLACE FUNCTION pepperx_search_log() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF TG_OP = 'INSERT' OR TG_OP = 'UPDATE' THEN
+                        IF EXISTS (SELECT 1 FROM search_indexes WHERE container_id = NEW.container_id) THEN
+                            INSERT INTO search_changes (container_id, object_key, xid, changed_utc)
+                            VALUES (NEW.container_id, NEW.object_key, pg_current_xact_id(), now())
+                            ON CONFLICT (container_id, object_key) DO UPDATE SET xid = EXCLUDED.xid, changed_utc = EXCLUDED.changed_utc;
+                        END IF;
+                    END IF;
+                    IF TG_OP = 'DELETE' OR (TG_OP = 'UPDATE' AND (OLD.object_key <> NEW.object_key OR OLD.container_id <> NEW.container_id)) THEN
+                        IF EXISTS (SELECT 1 FROM search_indexes WHERE container_id = OLD.container_id) THEN
+                            INSERT INTO search_changes (container_id, object_key, xid, changed_utc)
+                            VALUES (OLD.container_id, OLD.object_key, pg_current_xact_id(), now())
+                            ON CONFLICT (container_id, object_key) DO UPDATE SET xid = EXCLUDED.xid, changed_utc = EXCLUDED.changed_utc;
+                        END IF;
+                    END IF;
+                    RETURN NULL;
+                END;
+                $$;",
+                @"CREATE OR REPLACE TRIGGER trg_extents_search_insert AFTER INSERT ON extents FOR EACH ROW
+                    WHEN (NEW.value_type IN (1, 6)) EXECUTE FUNCTION pepperx_search_log();",
+                @"CREATE OR REPLACE TRIGGER trg_extents_search_delete AFTER DELETE ON extents FOR EACH ROW
+                    WHEN (OLD.value_type IN (1, 6)) EXECUTE FUNCTION pepperx_search_log();",
+                @"CREATE OR REPLACE TRIGGER trg_extents_search_update AFTER UPDATE OF state, version, object_key, container_id, expires_utc, value_type ON extents FOR EACH ROW
+                    WHEN (OLD.value_type IN (1, 6) OR NEW.value_type IN (1, 6)) EXECUTE FUNCTION pepperx_search_log();"
+            };
         }
 
         private static List<string> BackupsAndReferences()

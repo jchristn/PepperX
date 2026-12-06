@@ -26,6 +26,8 @@ namespace PepperX.Core.DataTypes.Search.Index
 
         internal HashSet<int> Missing { get; } = new HashSet<int>();
 
+        internal long Bytes { get; set; } = 0;
+
         #endregion
     }
 }

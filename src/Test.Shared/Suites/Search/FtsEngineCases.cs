@@ -1,0 +1,444 @@
+namespace Test.Shared.Suites.Search
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Globalization;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.Database;
+    using PepperX.Core.Database.Postgresql;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.Parsing;
+    using PepperX.Core.DataTypes.Rdb;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Memory;
+    using PepperX.Core.Responses;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// T-FTS engine cases: the Query Engine driven through the command parser against the Memory engine and the
+    /// Durable engine (two nodes over one PostgreSQL database), covering background indexing, the write path
+    /// (every mutation, key and field expiry, rename, type change, flush, eviction), FT.ALTER and FT.DROPINDEX,
+    /// cursors with expiry, two-node consistency, and concurrent writers and searchers.
+    /// </summary>
+    internal static class FtsEngineCases
+    {
+        #region Internal-Methods
+
+        /// <summary>
+        /// Add the cases.
+        /// </summary>
+        /// <param name="cases">Case list.</param>
+        internal static void Add(List<TestCaseDescriptor> cases)
+        {
+            Both(cases, "T-FTS-E01", "Background indexing of existing keys: FT.INFO indexing and percent_indexed, then every key searchable", BackgroundAsync);
+            Both(cases, "T-FTS-E02", "Hash write path: HSET, partial update, HINCRBYFLOAT, HDEL, DEL, UNLINK, RENAME in and out of the prefix, COPY, type change", HashWritesAsync);
+            Both(cases, "T-FTS-E03", "Key expiry and hash field expiry remove the document or the field from the index", ExpiryAsync);
+            Both(cases, "T-FTS-E04", "JSON write path: JSON.SET at the root and at a path, JSON.NUMINCRBY, JSON.ARRAPPEND, JSON.DEL", JsonWritesAsync);
+            Both(cases, "T-FTS-E05", "FLUSHDB frees every index and alias of the database, as RediSearch does; a new index starts empty", FlushAsync);
+            Both(cases, "T-FTS-E06", "FT.ALTER indexes existing documents; FT.DROPINDEX keeps the keys and DD deletes them", AlterDropAsync);
+            Both(cases, "T-FTS-E07", "Cursors: WITHCURSOR COUNT pages, FT.CURSOR READ to the end, FT.CURSOR DEL, MAXIDLE expiry", CursorAsync);
+            Both(cases, "T-FTS-E08", "Every Query Engine operation runs through its command (no operation is unimplemented)", EveryOperationAsync);
+            Both(cases, "T-FTS-E09", "200 concurrent writers and searchers: a written document is found whole by both of its fields at once", ConcurrentAsync);
+            Both(cases, "T-FTS-E13", "RESTORE into the prefix indexes the document; RESTORE REPLACE reindexes it; a type change by RESTORE removes it", RestoreAsync);
+            cases.Add(MemoryOnly("T-FTS-E10-Memory", "Eviction removes evicted documents from the index (allkeys-lru)", EvictionAsync));
+            cases.Add(DurableOnly("T-FTS-E11-Durable", "Two nodes: definitions, aliases, synonyms, and dictionaries made on one node apply on the other", TwoNodeCatalogAsync));
+            cases.Add(DurableOnly("T-FTS-E12-Durable", "Two nodes: a write on one node is searchable on the other as soon as it commits; deletes and updates too", TwoNodeWritesAsync));
+        }
+
+        #endregion
+
+        #region Cases
+
+        private static async Task BackgroundAsync(FtsEnv env, CancellationToken token)
+        {
+            int count = env.Durable ? 1500 : 12000;
+            await env.BulkAsync(count, i => new string[] { "HSET", "bg:" + I(i), "t", "word" + I(i % 10) + " common", "n", I(i) }, token).ConfigureAwait(false);
+            await env.OkAsync(token, "FT.CREATE", "bgi", "PREFIX", "1", "bg:", "SCHEMA", "t", "TEXT", "n", "NUMERIC", "SORTABLE").ConfigureAwait(false);
+            string info = String.Empty;
+            bool done = await TestWait.UntilAsync(async () =>
+            {
+                info = await env.OkAsync(token, "FT.INFO", "bgi").ConfigureAwait(false);
+                return FtsKit.Info(info, "indexing") == "0";
+            }, token, TimeSpan.FromSeconds(60)).ConfigureAwait(false);
+            Check.True(done, "background indexing finished: " + FtsKit.Info(info, "percent_indexed"));
+            Check.Equal(I(count), FtsKit.Info(info, "num_docs"), "num_docs");
+            Check.Equal("1", FtsKit.Info(info, "percent_indexed"), "percent_indexed");
+            Check.Equal((long)count, FtsKit.Total(await env.OkAsync(token, "FT.SEARCH", "bgi", "common", "LIMIT", "0", "0").ConfigureAwait(false)), "every key searchable");
+            Check.Equal((long)(count / 10), FtsKit.Total(await env.OkAsync(token, "FT.SEARCH", "bgi", "word3", "LIMIT", "0", "0").ConfigureAwait(false)), "one tenth");
+            Check.Equal("bg:7", String.Join(",", FtsKit.Keys(await env.OkAsync(token, "FT.SEARCH", "bgi", "@n:[7 7]", "NOCONTENT").ConfigureAwait(false))), "numeric");
+        }
+
+        private static async Task HashWritesAsync(FtsEnv env, CancellationToken token)
+        {
+            await env.OkAsync(token, "FT.CREATE", "hw", "PREFIX", "1", "hw:", "SCHEMA", "t", "TEXT", "n", "NUMERIC", "g", "TAG").ConfigureAwait(false);
+            await env.OkAsync(token, "HSET", "hw:1", "t", "alpha", "n", "1", "g", "x").ConfigureAwait(false);
+            await env.OkAsync(token, "HSET", "hw:2", "t", "alpha beta", "n", "2").ConfigureAwait(false);
+            await env.OkAsync(token, "HSET", "other:1", "t", "alpha").ConfigureAwait(false);
+            Check.Equal("hw:1,hw:2", await env.FindAsync("hw", "alpha", token).ConfigureAwait(false), "insert, prefix filter");
+            await env.OkAsync(token, "HSET", "hw:1", "t", "gamma").ConfigureAwait(false);
+            Check.Equal("hw:2", await env.FindAsync("hw", "alpha", token).ConfigureAwait(false), "update removes old terms");
+            Check.Equal("hw:1", await env.FindAsync("hw", "@g:{x} gamma", token).ConfigureAwait(false), "partial update keeps other fields");
+            await env.OkAsync(token, "HINCRBYFLOAT", "hw:2", "n", "10.5").ConfigureAwait(false);
+            Check.Equal("hw:2", await env.FindAsync("hw", "@n:[12.5 12.5]", token).ConfigureAwait(false), "HINCRBYFLOAT");
+            await env.OkAsync(token, "HDEL", "hw:1", "g").ConfigureAwait(false);
+            Check.Equal("", await env.FindAsync("hw", "@g:{x}", token).ConfigureAwait(false), "HDEL removes the field");
+            await env.OkAsync(token, "HSETNX", "hw:3", "t", "delta").ConfigureAwait(false);
+            await env.OkAsync(token, "HMSET", "hw:4", "t", "delta", "n", "4").ConfigureAwait(false);
+            Check.Equal("hw:3,hw:4", await env.FindAsync("hw", "delta", token).ConfigureAwait(false), "HSETNX and HMSET");
+            await env.OkAsync(token, "RENAME", "hw:3", "hw:9").ConfigureAwait(false);
+            Check.Equal("hw:4,hw:9", await env.FindAsync("hw", "delta", token).ConfigureAwait(false), "RENAME within the prefix");
+            await env.OkAsync(token, "RENAME", "hw:9", "elsewhere:9").ConfigureAwait(false);
+            Check.Equal("hw:4", await env.FindAsync("hw", "delta", token).ConfigureAwait(false), "RENAME out of the prefix");
+            await env.OkAsync(token, "RENAME", "elsewhere:9", "hw:8").ConfigureAwait(false);
+            Check.Equal("hw:4,hw:8", await env.FindAsync("hw", "delta", token).ConfigureAwait(false), "RENAME into the prefix");
+            await env.OkAsync(token, "COPY", "hw:8", "hw:7").ConfigureAwait(false);
+            Check.Equal("hw:4,hw:7,hw:8", await env.FindAsync("hw", "delta", token).ConfigureAwait(false), "COPY");
+            await env.OkAsync(token, "DEL", "hw:8").ConfigureAwait(false);
+            await env.OkAsync(token, "UNLINK", "hw:7").ConfigureAwait(false);
+            Check.Equal("hw:4", await env.FindAsync("hw", "delta", token).ConfigureAwait(false), "DEL and UNLINK");
+            await env.OkAsync(token, "DEL", "hw:4").ConfigureAwait(false);
+            await env.OkAsync(token, "SET", "hw:4", "delta").ConfigureAwait(false);
+            Check.Equal("", await env.FindAsync("hw", "delta", token).ConfigureAwait(false), "type change to a string");
+            await env.OkAsync(token, "DEL", "hw:4").ConfigureAwait(false);
+            await env.OkAsync(token, "HSET", "hw:4", "t", "delta").ConfigureAwait(false);
+            Check.Equal("hw:4", await env.FindAsync("hw", "delta", token).ConfigureAwait(false), "back to a hash");
+            string info = await env.OkAsync(token, "FT.INFO", "hw").ConfigureAwait(false);
+            Check.Equal("3", FtsKit.Info(info, "num_docs"), "num_docs after the churn");
+        }
+
+        private static async Task ExpiryAsync(FtsEnv env, CancellationToken token)
+        {
+            await env.OkAsync(token, "FT.CREATE", "ex", "PREFIX", "1", "ex:", "SCHEMA", "a", "TEXT", "b", "TEXT").ConfigureAwait(false);
+            await env.OkAsync(token, "HSET", "ex:1", "a", "keep", "b", "fieldgone").ConfigureAwait(false);
+            await env.OkAsync(token, "HSET", "ex:2", "a", "keyexpires").ConfigureAwait(false);
+            await env.OkAsync(token, "HSET", "ex:3", "a", "keep").ConfigureAwait(false);
+            await env.OkAsync(token, "PEXPIRE", "ex:2", "300").ConfigureAwait(false);
+            await env.OkAsync(token, "HPEXPIRE", "ex:1", "300", "FIELDS", "1", "b").ConfigureAwait(false);
+            Check.Equal("ex:2", await env.FindAsync("ex", "keyexpires", token).ConfigureAwait(false), "before expiry");
+            bool gone = await TestWait.UntilAsync(async () => await env.FindAsync("ex", "keyexpires", token).ConfigureAwait(false) == "", token, TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+            Check.True(gone, "an expired key leaves the index");
+            bool fieldGone = await TestWait.UntilAsync(async () => await env.FindAsync("ex", "fieldgone", token).ConfigureAwait(false) == "", token, TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+            Check.True(fieldGone, "an expired field leaves the index");
+            Check.Equal("ex:1,ex:3", await env.FindAsync("ex", "keep", token).ConfigureAwait(false), "the rest of the document stays");
+            await env.OkAsync(token, "PERSIST", "ex:3").ConfigureAwait(false);
+            await env.OkAsync(token, "EXPIRE", "ex:3", "1000").ConfigureAwait(false);
+            Check.Equal("ex:1,ex:3", await env.FindAsync("ex", "keep", token).ConfigureAwait(false), "a future expiry keeps the document");
+        }
+
+        private static async Task JsonWritesAsync(FtsEnv env, CancellationToken token)
+        {
+            await env.OkAsync(token, "FT.CREATE", "js", "ON", "JSON", "PREFIX", "1", "js:", "SCHEMA", "$.name", "AS", "name", "TEXT", "$.n", "AS", "n", "NUMERIC", "$.tags[*]", "AS", "tags", "TAG").ConfigureAwait(false);
+            await env.OkAsync(token, "JSON.SET", "js:1", "$", "{\"name\":\"red apple\",\"n\":1,\"tags\":[\"a\"]}").ConfigureAwait(false);
+            await env.OkAsync(token, "JSON.SET", "js:2", "$", "{\"name\":\"green pear\",\"n\":2,\"tags\":[]}").ConfigureAwait(false);
+            Check.Equal("js:1", await env.FindAsync("js", "apple", token).ConfigureAwait(false), "root set");
+            await env.OkAsync(token, "JSON.SET", "js:1", "$.name", "\"yellow banana\"").ConfigureAwait(false);
+            Check.Equal("", await env.FindAsync("js", "apple", token).ConfigureAwait(false), "path set removes old terms");
+            Check.Equal("js:1", await env.FindAsync("js", "banana", token).ConfigureAwait(false), "path set adds new terms");
+            await env.OkAsync(token, "JSON.NUMINCRBY", "js:2", "$.n", "5").ConfigureAwait(false);
+            Check.Equal("js:2", await env.FindAsync("js", "@n:[7 7]", token).ConfigureAwait(false), "NUMINCRBY");
+            await env.OkAsync(token, "JSON.ARRAPPEND", "js:2", "$.tags", "\"b\"").ConfigureAwait(false);
+            Check.Equal("js:2", await env.FindAsync("js", "@tags:{b}", token).ConfigureAwait(false), "ARRAPPEND");
+            await env.OkAsync(token, "JSON.DEL", "js:1", "$.name").ConfigureAwait(false);
+            Check.Equal("", await env.FindAsync("js", "banana", token).ConfigureAwait(false), "JSON.DEL at a path");
+            Check.Equal("js:1", await env.FindAsync("js", "@tags:{a}", token).ConfigureAwait(false), "the rest stays");
+            await env.OkAsync(token, "JSON.DEL", "js:1").ConfigureAwait(false);
+            Check.Equal("", await env.FindAsync("js", "@tags:{a}", token).ConfigureAwait(false), "JSON.DEL of the key");
+        }
+
+        private static async Task RestoreAsync(FtsEnv env, CancellationToken token)
+        {
+            await env.OkAsync(token, "FT.CREATE", "rs", "PREFIX", "1", "rs:", "SCHEMA", "t", "TEXT", "n", "NUMERIC").ConfigureAwait(false);
+            await env.OkAsync(token, "HSET", "src:1", "t", "alpha", "n", "1").ConfigureAwait(false);
+            await env.OkAsync(token, "HSET", "src:2", "t", "beta", "n", "2").ConfigureAwait(false);
+            await env.OkAsync(token, "SADD", "src:3", "alpha").ConfigureAwait(false);
+            byte[] first = (await env.Engine.DumpAsync(env.Context(), new KeyRequest { Key = "src:1" }, token).ConfigureAwait(false)).Payload!;
+            byte[] second = (await env.Engine.DumpAsync(env.Context(), new KeyRequest { Key = "src:2" }, token).ConfigureAwait(false)).Payload!;
+            byte[] set = (await env.Engine.DumpAsync(env.Context(), new KeyRequest { Key = "src:3" }, token).ConfigureAwait(false)).Payload!;
+            await env.Engine.RestoreAsync(env.Context(), new RestoreRequest { Key = "rs:1", Payload = first }, token).ConfigureAwait(false);
+            Check.Equal("rs:1", await env.FindAsync("rs", "alpha", token).ConfigureAwait(false), "RESTORE indexes the document");
+            await env.Engine.RestoreAsync(env.Context(), new RestoreRequest { Key = "rs:1", Payload = second, Replace = true }, token).ConfigureAwait(false);
+            Check.Equal("", await env.FindAsync("rs", "alpha", token).ConfigureAwait(false), "RESTORE REPLACE drops the old terms");
+            Check.Equal("rs:1", await env.FindAsync("rs", "@n:[2 2]", token).ConfigureAwait(false), "RESTORE REPLACE indexes the new value");
+            await env.Engine.RestoreAsync(env.Context(), new RestoreRequest { Key = "rs:1", Payload = set, Replace = true }, token).ConfigureAwait(false);
+            Check.Equal("", await env.FindAsync("rs", "beta", token).ConfigureAwait(false), "a type change by RESTORE removes the document");
+        }
+
+        private static async Task FlushAsync(FtsEnv env, CancellationToken token)
+        {
+            await env.OkAsync(token, "FT.CREATE", "fl", "PREFIX", "1", "fl:", "SCHEMA", "t", "TEXT").ConfigureAwait(false);
+            await env.OkAsync(token, "FT.ALIASADD", "fla", "fl").ConfigureAwait(false);
+            await env.OkAsync(token, "HSET", "fl:1", "t", "hello").ConfigureAwait(false);
+            await env.OkAsync(token, "HSET", "fl:2", "t", "hello").ConfigureAwait(false);
+            Check.Equal("fl:1,fl:2", await env.FindAsync("fl", "hello", token).ConfigureAwait(false), "before");
+            await env.OkAsync(token, "FLUSHDB").ConfigureAwait(false);
+            Check.Equal("*0\r\n", await env.RunAsync(token, "FT._LIST").ConfigureAwait(false), "RediSearch frees every index on a flush");
+            Check.Equal("-SEARCH_INDEX_NOT_FOUND Index not found: fla\r\n", await env.RunAsync(token, "FT.INFO", "fla").ConfigureAwait(false), "and the aliases");
+            await env.OkAsync(token, "HSET", "fl:3", "t", "hello").ConfigureAwait(false);
+            await env.OkAsync(token, "FT.CREATE", "fl", "PREFIX", "1", "fl:", "SCHEMA", "t", "TEXT").ConfigureAwait(false);
+            bool loaded = await TestWait.UntilAsync(async () => await env.FindAsync("fl", "hello", token).ConfigureAwait(false) == "fl:3", token, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            Check.True(loaded, "a new index over the flushed database holds only the new key");
+        }
+
+        private static async Task AlterDropAsync(FtsEnv env, CancellationToken token)
+        {
+            await env.OkAsync(token, "FT.CREATE", "al", "PREFIX", "1", "al:", "SCHEMA", "t", "TEXT").ConfigureAwait(false);
+            await env.OkAsync(token, "HSET", "al:1", "t", "one", "n", "3").ConfigureAwait(false);
+            await env.OkAsync(token, "HSET", "al:2", "t", "two", "n", "9").ConfigureAwait(false);
+            await env.OkAsync(token, "FT.ALTER", "al", "SCHEMA", "ADD", "n", "NUMERIC").ConfigureAwait(false);
+            bool indexed = await TestWait.UntilAsync(async () => await env.FindAsync("al", "@n:[1 5]", token).ConfigureAwait(false) == "al:1", token, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            Check.True(indexed, "FT.ALTER indexes the new attribute of existing documents");
+            await env.OkAsync(token, "FT.DROPINDEX", "al").ConfigureAwait(false);
+            Check.Equal(":2\r\n", await env.RunAsync(token, "EXISTS", "al:1", "al:2").ConfigureAwait(false), "keys kept without DD");
+            await env.OkAsync(token, "FT.CREATE", "al", "PREFIX", "1", "al:", "SCHEMA", "t", "TEXT").ConfigureAwait(false);
+            bool loaded = await TestWait.UntilAsync(async () => FtsKit.Info(await env.OkAsync(token, "FT.INFO", "al").ConfigureAwait(false), "indexing") == "0", token, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            Check.True(loaded, "re-created index loaded");
+            await env.OkAsync(token, "FT.DROPINDEX", "al", "DD").ConfigureAwait(false);
+            Check.Equal(":0\r\n", await env.RunAsync(token, "EXISTS", "al:1", "al:2").ConfigureAwait(false), "DD deletes the documents");
+            Check.True((await env.RunAsync(token, "FT.INFO", "al").ConfigureAwait(false)).StartsWith("-", StringComparison.Ordinal), "the index is gone");
+        }
+
+        private static async Task CursorAsync(FtsEnv env, CancellationToken token)
+        {
+            await env.OkAsync(token, "FT.CREATE", "cu", "PREFIX", "1", "cu:", "SCHEMA", "n", "NUMERIC", "SORTABLE").ConfigureAwait(false);
+            for (int i = 0; i < 7; i++) await env.OkAsync(token, "HSET", "cu:" + I(i), "n", I(i)).ConfigureAwait(false);
+            string first = await env.OkAsync(token, "FT.AGGREGATE", "cu", "*", "LOAD", "1", "@n", "SORTBY", "2", "@n", "ASC", "WITHCURSOR", "COUNT", "3").ConfigureAwait(false);
+            long cursor = FtsKit.CursorId(first);
+            Check.True(cursor != 0, "a cursor is open after the first page");
+            int rows = FtsKit.CountOccurrences(first, "$1\r\nn\r\n");
+            int pages = 1;
+            while (cursor != 0)
+            {
+                string page = await env.OkAsync(token, "FT.CURSOR", "READ", "cu", cursor.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+                rows += FtsKit.CountOccurrences(page, "$1\r\nn\r\n");
+                cursor = FtsKit.CursorId(page);
+                pages++;
+            }
+            Check.Equal(7, rows, "every row exactly once");
+            Check.Equal(3, pages, "3 + 3 + 1");
+            string open = await env.OkAsync(token, "FT.AGGREGATE", "cu", "*", "LOAD", "1", "@n", "WITHCURSOR", "COUNT", "2").ConfigureAwait(false);
+            string id = FtsKit.CursorId(open).ToString(CultureInfo.InvariantCulture);
+            Check.Equal("+OK\r\n", await env.RunAsync(token, "FT.CURSOR", "DEL", "cu", id).ConfigureAwait(false), "FT.CURSOR DEL");
+            Check.Equal("-Cursor does not exist\r\n", await env.RunAsync(token, "FT.CURSOR", "DEL", "cu", id).ConfigureAwait(false), "deleted twice");
+            Check.Equal("-Cursor not found, id: " + id + "\r\n", await env.RunAsync(token, "FT.CURSOR", "READ", "cu", id).ConfigureAwait(false), "read after DEL");
+            string idle = await env.OkAsync(token, "FT.AGGREGATE", "cu", "*", "LOAD", "1", "@n", "WITHCURSOR", "COUNT", "2", "MAXIDLE", "200").ConfigureAwait(false);
+            string idleId = FtsKit.CursorId(idle).ToString(CultureInfo.InvariantCulture);
+            bool expired = await TestWait.UntilAsync(async () => (await env.RunAsync(token, "FT.CURSOR", "READ", "cu", idleId).ConfigureAwait(false)).StartsWith("-Cursor not found", StringComparison.Ordinal), token, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            Check.True(expired, "an idle cursor expires after MAXIDLE");
+        }
+
+        internal static async Task EveryOperationAsync(FtsEnv env, CancellationToken token)
+        {
+            await env.OkAsync(token, "HSET", "op:1", "t", "hello world", "g", "a,b", "n", "1").ConfigureAwait(false);
+            string[][] commands = new string[][]
+            {
+                new string[] { "FT.CREATE", "op", "PREFIX", "1", "op:", "SCHEMA", "t", "TEXT", "g", "TAG", "n", "NUMERIC" },
+                new string[] { "FT.ALTER", "op", "SCHEMA", "ADD", "u", "TEXT" },
+                new string[] { "FT.INFO", "op" },
+                new string[] { "FT._LIST" },
+                new string[] { "FT.ALIASADD", "opa", "op" },
+                new string[] { "FT.ALIASUPDATE", "opa", "op" },
+                new string[] { "FT.SEARCH", "opa", "hello" },
+                new string[] { "FT.ALIASDEL", "opa" },
+                new string[] { "FT.TAGVALS", "op", "g" },
+                new string[] { "FT.DICTADD", "opd", "hullo" },
+                new string[] { "FT.DICTDUMP", "opd" },
+                new string[] { "FT.DICTDEL", "opd", "hullo" },
+                new string[] { "FT.SYNUPDATE", "op", "s1", "hello", "hi" },
+                new string[] { "FT.SYNDUMP", "op" },
+                new string[] { "FT.CONFIG", "GET", "TIMEOUT" },
+                new string[] { "FT.CONFIG", "SET", "TIMEOUT", "500" },
+                new string[] { "FT.CONFIG", "HELP", "TIMEOUT" },
+                new string[] { "FT.SEARCH", "op", "hello", "WITHSCORES", "EXPLAINSCORE" },
+                new string[] { "FT.AGGREGATE", "op", "*", "LOAD", "1", "@t" },
+                new string[] { "FT.AGGREGATE", "op", "*", "LOAD", "1", "@t", "WITHCURSOR", "COUNT", "1" },
+                new string[] { "FT.EXPLAIN", "op", "hello world" },
+                new string[] { "FT.EXPLAINCLI", "op", "hello world" },
+                new string[] { "FT.PROFILE", "op", "SEARCH", "QUERY", "hello" },
+                new string[] { "FT.PROFILE", "op", "AGGREGATE", "QUERY", "*" },
+                new string[] { "FT.SPELLCHECK", "op", "helo" },
+                new string[] { "FT.HYBRID", "op", "SEARCH", "hello", "VSIM", "@v", "$q", "PARAMS", "2", "q", "xxxx" },
+                new string[] { "FT.DROPINDEX", "op" }
+            };
+            foreach (string[] c in commands)
+            {
+                string wire = await env.RunAsync(token, c).ConfigureAwait(false);
+                Check.False(wire.Contains("not implement", StringComparison.OrdinalIgnoreCase), String.Join(" ", c) + " is implemented: " + wire.TrimEnd());
+                if (c[0] != "FT.HYBRID") Check.False(wire.StartsWith("-", StringComparison.Ordinal), String.Join(" ", c) + ": " + wire.TrimEnd());
+            }
+            await env.OkAsync(token, "FT.CONFIG", "SET", "TIMEOUT", "500").ConfigureAwait(false);
+            await env.OkAsync(token, "FT.CREATE", "op2", "PREFIX", "1", "op:", "SCHEMA", "t", "TEXT").ConfigureAwait(false);
+            string cursorWire = await env.OkAsync(token, "FT.AGGREGATE", "op2", "*", "WITHCURSOR", "COUNT", "1").ConfigureAwait(false);
+            Check.Equal(0L, FtsKit.CursorId(cursorWire), "one row fits the first page");
+            foreach (string sug in new string[] { "FT.SUGADD", "FT.SUGGET", "FT.SUGDEL", "FT.SUGLEN" })
+            {
+                string[] args = sug == "FT.SUGADD" ? new string[] { sug, "sg", "hello", "1" } : sug == "FT.SUGLEN" ? new string[] { sug, "sg" } : new string[] { sug, "sg", "hello" };
+                string wire = await env.RunAsync(token, args).ConfigureAwait(false);
+                Check.True(wire.StartsWith("-ERR the FT.SUG* suggestion dictionaries are not supported", StringComparison.Ordinal), sug + " is refused (recorded deviation): " + wire.TrimEnd());
+            }
+        }
+
+        private static async Task ConcurrentAsync(FtsEnv env, CancellationToken token)
+        {
+            await env.OkAsync(token, "FT.CREATE", "cc", "PREFIX", "1", "cc:", "SCHEMA", "t", "TEXT", "n", "NUMERIC").ConfigureAwait(false);
+            List<Task> tasks = new List<Task>();
+            List<string> failures = new List<string>();
+            object gate = new object();
+            for (int w = 0; w < 200; w++)
+            {
+                int id = w;
+                tasks.Add(Task.Run(async () =>
+                {
+                    IDataTypeEngine writer = id % 2 == 0 ? env.Engine : env.Other;
+                    IDataTypeEngine reader = id % 2 == 0 ? env.Other : env.Engine;
+                    string key = "cc:" + I(id);
+                    string word = "w" + I(id);
+                    await FtsKit.OkAsync(writer, env.Context(), token, "HSET", key, "t", word + " shared", "n", I(id)).ConfigureAwait(false);
+                    string wire = await FtsKit.OkAsync(reader, env.Context(), token, "FT.SEARCH", "cc", "@t:" + word + " @n:[" + I(id) + " " + I(id) + "]", "NOCONTENT").ConfigureAwait(false);
+                    string any = await FtsKit.OkAsync(reader, env.Context(), token, "FT.SEARCH", "cc", "shared", "NOCONTENT", "LIMIT", "0", "0").ConfigureAwait(false);
+                    string got = String.Join(",", FtsKit.Keys(wire));
+                    if (got != key || FtsKit.Total(any) < 1)
+                    {
+                        lock (gate) failures.Add(key + " found as [" + got + "]");
+                    }
+                }, token));
+            }
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+            Check.Equal(0, failures.Count, String.Join("; ", failures));
+            Check.Equal(200L, FtsKit.Total(await env.OkAsync(token, "FT.SEARCH", "cc", "shared", "LIMIT", "0", "0").ConfigureAwait(false)), "all 200");
+        }
+
+        private static async Task EvictionAsync(CancellationToken token)
+        {
+            MemoryStore store = MemoryTestHelper.NewStore(8L * 1024 * 1024, "allkeys-lru", 16);
+            using (MemoryDataTypeEngine engine = new MemoryDataTypeEngine(store, null, true))
+            {
+                FtsEnv env = new FtsEnv(engine, engine, false);
+                await env.OkAsync(token, "FT.CREATE", "ev", "PREFIX", "1", "ev:", "SCHEMA", "t", "TEXT").ConfigureAwait(false);
+                string payload = new string('x', 2000);
+                for (int i = 0; i < 20000; i++)
+                {
+                    await env.RunAsync(token, "HSET", "ev:" + I(i), "t", "doc" + I(i) + " common", "pad", payload).ConfigureAwait(false);
+                }
+                long size = Int64.Parse((await env.OkAsync(token, "DBSIZE").ConfigureAwait(false)).Substring(1).TrimEnd(), CultureInfo.InvariantCulture);
+                Check.True(size < 20000, "eviction happened (" + size + " keys left)");
+                long total = FtsKit.Total(await env.OkAsync(token, "FT.SEARCH", "ev", "common", "LIMIT", "0", "0").ConfigureAwait(false));
+                Check.Equal(size, total, "the index holds exactly the surviving keys");
+                Check.Equal(I((int)size), FtsKit.Info(await env.OkAsync(token, "FT.INFO", "ev").ConfigureAwait(false), "num_docs"), "num_docs");
+            }
+        }
+
+        private static async Task TwoNodeCatalogAsync(FtsEnv env, CancellationToken token)
+        {
+            IDataTypeEngine a = env.Engine;
+            IDataTypeEngine b = env.Other;
+            DataTypeContext ctx = env.Context();
+            await FtsKit.OkAsync(a, ctx, token, "FT.CREATE", "tn", "PREFIX", "1", "tn:", "SCHEMA", "t", "TEXT").ConfigureAwait(false);
+            Check.True((await FtsKit.OkAsync(b, ctx, token, "FT._LIST").ConfigureAwait(false)).Contains("tn\r\n", StringComparison.Ordinal), "FT.CREATE on A is listed on B");
+            await FtsKit.OkAsync(b, ctx, token, "HSET", "tn:1", "t", "car").ConfigureAwait(false);
+            await FtsKit.OkAsync(b, ctx, token, "FT.ALIASADD", "tna", "tn").ConfigureAwait(false);
+            Check.Equal(1L, FtsKit.Total(await FtsKit.OkAsync(a, ctx, token, "FT.SEARCH", "tna", "car").ConfigureAwait(false)), "alias made on B resolves on A");
+            await FtsKit.OkAsync(a, ctx, token, "FT.SYNUPDATE", "tn", "g1", "car", "automobile").ConfigureAwait(false);
+            Check.Equal(1L, FtsKit.Total(await FtsKit.OkAsync(b, ctx, token, "FT.SEARCH", "tn", "automobile", "NOCONTENT").ConfigureAwait(false)), "synonyms made on A apply on B");
+            await FtsKit.OkAsync(a, ctx, token, "FT.DICTADD", "tnd", "zebra").ConfigureAwait(false);
+            Check.Equal("*1\r\n$5\r\nzebra\r\n", await FtsKit.OkAsync(b, ctx, token, "FT.DICTDUMP", "tnd").ConfigureAwait(false), "dictionary terms added on A are on B");
+            await FtsKit.OkAsync(b, ctx, token, "FT.ALTER", "tn", "SCHEMA", "ADD", "n", "NUMERIC").ConfigureAwait(false);
+            await FtsKit.OkAsync(a, ctx, token, "HSET", "tn:2", "n", "5").ConfigureAwait(false);
+            Check.Equal("tn:2", String.Join(",", FtsKit.Keys(await FtsKit.OkAsync(b, ctx, token, "FT.SEARCH", "tn", "@n:[5 5]", "NOCONTENT").ConfigureAwait(false))), "FT.ALTER on B applies to writes on A");
+            await FtsKit.OkAsync(a, ctx, token, "FT.DROPINDEX", "tn").ConfigureAwait(false);
+            Check.True((await FtsKit.RunAsync(b, ctx, token, "FT.INFO", "tn").ConfigureAwait(false)).StartsWith("-SEARCH_INDEX_NOT_FOUND", StringComparison.Ordinal), "FT.DROPINDEX on A is seen on B");
+            await FtsKit.OkAsync(a, ctx, token, "FT.DICTDEL", "tnd", "zebra").ConfigureAwait(false);
+        }
+
+        private static async Task TwoNodeWritesAsync(FtsEnv env, CancellationToken token)
+        {
+            IDataTypeEngine a = env.Engine;
+            IDataTypeEngine b = env.Other;
+            DataTypeContext ctx = env.Context();
+            await FtsKit.OkAsync(a, ctx, token, "FT.CREATE", "tw", "PREFIX", "1", "tw:", "SCHEMA", "t", "TEXT", "n", "NUMERIC", "SORTABLE").ConfigureAwait(false);
+            for (int i = 0; i < 20; i++)
+            {
+                IDataTypeEngine w = i % 2 == 0 ? a : b;
+                IDataTypeEngine r = i % 2 == 0 ? b : a;
+                await FtsKit.OkAsync(w, ctx, token, "HSET", "tw:" + I(i), "t", "item" + I(i), "n", I(i)).ConfigureAwait(false);
+                Check.Equal("tw:" + I(i), String.Join(",", FtsKit.Keys(await FtsKit.OkAsync(r, ctx, token, "FT.SEARCH", "tw", "item" + I(i), "NOCONTENT").ConfigureAwait(false))), "write " + i + " visible on the other node at once");
+            }
+            await FtsKit.OkAsync(a, ctx, token, "HSET", "tw:3", "t", "changed").ConfigureAwait(false);
+            Check.Equal(0L, FtsKit.Total(await FtsKit.OkAsync(b, ctx, token, "FT.SEARCH", "tw", "item3").ConfigureAwait(false)), "update on A seen on B");
+            await FtsKit.OkAsync(b, ctx, token, "DEL", "tw:4").ConfigureAwait(false);
+            Check.Equal(0L, FtsKit.Total(await FtsKit.OkAsync(a, ctx, token, "FT.SEARCH", "tw", "item4").ConfigureAwait(false)), "delete on B seen on A");
+            string onA = await FtsKit.OkAsync(a, ctx, token, "FT.SEARCH", "tw", "*", "SORTBY", "n", "NOCONTENT", "LIMIT", "0", "100").ConfigureAwait(false);
+            string onB = await FtsKit.OkAsync(b, ctx, token, "FT.SEARCH", "tw", "*", "SORTBY", "n", "NOCONTENT", "LIMIT", "0", "100").ConfigureAwait(false);
+            Check.Equal(onA, onB, "both nodes answer identically");
+            string aggA = await FtsKit.OkAsync(a, ctx, token, "FT.AGGREGATE", "tw", "*", "LOAD", "1", "@n").ConfigureAwait(false);
+            string aggB = await FtsKit.OkAsync(b, ctx, token, "FT.AGGREGATE", "tw", "*", "LOAD", "1", "@n").ConfigureAwait(false);
+            Check.Equal(aggA, aggB, "document id order is the same on both nodes");
+        }
+
+        #endregion
+
+        #region Harness
+
+        private static void Both(List<TestCaseDescriptor> cases, string id, string name, Func<FtsEnv, CancellationToken, Task> body)
+        {
+            cases.Add(FtsKit.Async(id + "-Memory", "[Memory] " + name, async ct =>
+            {
+                using (MemoryDataTypeEngine engine = new MemoryDataTypeEngine(TestTarget.NewStore(), null, true))
+                {
+                    await body(new FtsEnv(engine, engine, false), ct).ConfigureAwait(false);
+                }
+            }));
+            cases.Add(DurableOnly(id + "-Durable", "[Durable 2N] " + name, body));
+        }
+
+        private static TestCaseDescriptor MemoryOnly(string id, string name, Func<CancellationToken, Task> body)
+        {
+            return FtsKit.Async(id, "[Memory] " + name, body);
+        }
+
+        private static TestCaseDescriptor DurableOnly(string id, string name, Func<FtsEnv, CancellationToken, Task> body)
+        {
+            if (!PostgresTestFixture.IsAvailable()) return FtsKit.Skipped(id, name, FtsKit.NoDatabase);
+            return FtsKit.Async(id, name, async ct =>
+            {
+                IMetadataDatabaseDriver driver = await PostgresTestFixture.GetSharedAsync(ct).ConfigureAwait(false);
+                string root = StorageTestHelper.NewRoot();
+                try
+                {
+                    using (ServiceStack node1 = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, "ftsnode1", ct).ConfigureAwait(false))
+                    using (ServiceStack node2 = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, "ftsnode2", ct).ConfigureAwait(false))
+                    {
+                        ContainerResponse c = await DurableTestHelper.NewContainerAsync(node1, ct).ConfigureAwait(false);
+                        using (PostgresqlDataTypeEngine one = node1.CreateEngine())
+                        using (PostgresqlDataTypeEngine two = node2.CreateEngine())
+                        {
+                            FtsEnv env = new FtsEnv(one, two, true);
+                            env.ContainerId = c.Id;
+                            env.ContainerName = c.Name;
+                            try
+                            {
+                                await body(env, ct).ConfigureAwait(false);
+                            }
+                            finally
+                            {
+                                await env.DropAllAsync(CancellationToken.None).ConfigureAwait(false);
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    StorageTestHelper.Cleanup(root);
+                }
+            });
+        }
+
+        private static string I(int i)
+        {
+            return i.ToString(CultureInfo.InvariantCulture);
+        }
+
+        #endregion
+    }
+}
