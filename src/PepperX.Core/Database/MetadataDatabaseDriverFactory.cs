@@ -22,6 +22,7 @@ namespace PepperX.Core.Database
         /// <param name="logging">Optional logging module.</param>
         /// <returns>A database driver.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="settings"/> is null.</exception>
+        /// <exception cref="NotSupportedException">The provider is not available in this build.</exception>
         /// <exception cref="ArgumentException">The provider type is not supported.</exception>
         public static IMetadataDatabaseDriver Create(DatabaseSettings settings, LoggingModule? logging = null)
         {
@@ -31,6 +32,8 @@ namespace PepperX.Core.Database
             {
                 case DatabaseTypeEnum.Postgresql:
                     return new PostgresqlMetadataDatabaseDriver(settings, logging);
+                case DatabaseTypeEnum.Memory:
+                    throw new NotSupportedException("The Memory metadata driver is not available in this build yet.");
                 default:
                     throw new ArgumentException("Unsupported database type: " + settings.Type);
             }

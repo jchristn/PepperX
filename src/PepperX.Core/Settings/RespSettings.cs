@@ -1,6 +1,8 @@
 namespace PepperX.Core.Settings
 {
     using System;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Helpers;
 
     /// <summary>
     /// Redis RESP listener configuration.
@@ -79,7 +81,9 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
-        /// Retry count for INCR-family compare-and-swap loops. Clamped to the range 1 to 100. Default 8.
+        /// Obsolete since v0.2.0 and ignored: read-modify-write commands are atomic under a key lock in both
+        /// modes. Still accepted in settings files so older files load. Clamped to the range 1 to 100.
+        /// Default 8.
         /// </summary>
         public int CasRetryCount
         {
@@ -93,6 +97,88 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// Keyspace notification classes in Redis <c>notify-keyspace-events</c> syntax. Empty (the default)
+        /// turns notifications off. Valid strings are stored in Redis's canonical form; an invalid string is
+        /// kept as given and reported by <see cref="Validate"/>.
+        /// </summary>
+        public string NotifyKeyspaceEvents
+        {
+            get
+            {
+                return _NotifyKeyspaceEvents;
+            }
+            set
+            {
+                KeyspaceEventClassEnum flags;
+                if (KeyspaceEventFlags.TryParse(value, out flags)) _NotifyKeyspaceEvents = KeyspaceEventFlags.Format(flags);
+                else _NotifyKeyspaceEvents = value ?? String.Empty;
+            }
+        }
+
+        /// <summary>
+        /// Most commands queued in one MULTI transaction. Clamped to the range 1 to 1,000,000. Default 10,000.
+        /// </summary>
+        public int MaxTransactionCommands
+        {
+            get
+            {
+                return _MaxTransactionCommands;
+            }
+            set
+            {
+                _MaxTransactionCommands = Math.Clamp(value, 1, 1000000);
+            }
+        }
+
+        /// <summary>
+        /// Most pub/sub channel and pattern subscriptions per connection. Clamped to the range 1 to
+        /// 1,000,000. Default 10,000.
+        /// </summary>
+        public int MaxSubscriptionsPerConnection
+        {
+            get
+            {
+                return _MaxSubscriptionsPerConnection;
+            }
+            set
+            {
+                _MaxSubscriptionsPerConnection = Math.Clamp(value, 1, 1000000);
+            }
+        }
+
+        /// <summary>
+        /// Bytes of undelivered pub/sub messages a subscriber may hold before it is disconnected, like
+        /// Redis's pubsub output buffer limit. Clamped to the range 1 MiB to 1 GiB. Default 32 MiB.
+        /// </summary>
+        public long PubSubOutputBufferBytes
+        {
+            get
+            {
+                return _PubSubOutputBufferBytes;
+            }
+            set
+            {
+                _PubSubOutputBufferBytes = Math.Clamp(value, 1048576L, 1073741824L);
+            }
+        }
+
+        /// <summary>
+        /// Redis <c>stream-node-max-entries</c>, used by approximate stream trimming. Clamped to the range 1
+        /// to 1,000,000. Default 100.
+        /// </summary>
+        public int StreamNodeMaxEntries
+        {
+            get
+            {
+                return _StreamNodeMaxEntries;
+            }
+            set
+            {
+                _StreamNodeMaxEntries = Math.Clamp(value, 1, 1000000);
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -102,6 +188,11 @@ namespace PepperX.Core.Settings
         private string _ContainerPrefix = "resp";
         private long _MaxValueBytes = 67108864L;
         private int _CasRetryCount = 8;
+        private string _NotifyKeyspaceEvents = String.Empty;
+        private int _MaxTransactionCommands = 10000;
+        private int _MaxSubscriptionsPerConnection = 10000;
+        private long _PubSubOutputBufferBytes = 33554432L;
+        private int _StreamNodeMaxEntries = 100;
 
         #endregion
 
@@ -112,6 +203,38 @@ namespace PepperX.Core.Settings
         /// </summary>
         public RespSettings()
         {
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// The parsed keyspace notification classes; none when the flag string is invalid.
+        /// </summary>
+        /// <returns>Classes.</returns>
+        public KeyspaceEventClassEnum GetKeyspaceEventClasses()
+        {
+            KeyspaceEventClassEnum flags;
+            return KeyspaceEventFlags.TryParse(_NotifyKeyspaceEvents, out flags) ? flags : KeyspaceEventClassEnum.None;
+        }
+
+        /// <summary>
+        /// Report invalid values, naming the field.
+        /// </summary>
+        /// <param name="error">Reason when the result is false.</param>
+        /// <returns>True when valid.</returns>
+        public bool Validate(out string? error)
+        {
+            KeyspaceEventClassEnum flags;
+            if (!KeyspaceEventFlags.TryParse(_NotifyKeyspaceEvents, out flags))
+            {
+                error = "Resp.NotifyKeyspaceEvents: " + KeyspaceEventFlags.InvalidCharacterMessage;
+                return false;
+            }
+
+            error = null;
+            return true;
         }
 
         #endregion

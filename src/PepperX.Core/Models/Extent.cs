@@ -178,6 +178,70 @@ namespace PepperX.Core.Models
         public DateTime? ExpiresUtc { get; set; } = null;
 
         /// <summary>
+        /// The value's data type. Strings (including HyperLogLog and bitmap strings) are
+        /// <see cref="ValueTypeEnum.String"/>; geo keys are <see cref="ValueTypeEnum.SortedSet"/>, as Redis reports.
+        /// </summary>
+        public ValueTypeEnum ValueType { get; set; } = ValueTypeEnum.String;
+
+        /// <summary>
+        /// Change counter for optimistic concurrency (<c>WATCH</c>, the transaction endpoint's <c>Watch</c>,
+        /// and <c>x-pepperx-version</c>): raised by every write, in-place modification, expiry change, and
+        /// metadata update of this key. Zero for a value written before v0.2.0.
+        /// </summary>
+        public long Version
+        {
+            get
+            {
+                return _Version;
+            }
+            set
+            {
+                if (value < 0) throw new ArgumentOutOfRangeException(nameof(Version));
+                _Version = value;
+            }
+        }
+
+        /// <summary>
+        /// Number of members (fields, items, members, entries, or elements) of a structured value; zero for a
+        /// string.
+        /// </summary>
+        public long MemberCount
+        {
+            get
+            {
+                return _MemberCount;
+            }
+            set
+            {
+                if (value < 0) throw new ArgumentOutOfRangeException(nameof(MemberCount));
+                _MemberCount = value;
+            }
+        }
+
+        /// <summary>
+        /// Accounted bytes of a structured value's members (what memory limits and quotas count); zero for a
+        /// string, whose size is <see cref="SizeBytes"/>.
+        /// </summary>
+        public long MemberBytes
+        {
+            get
+            {
+                return _MemberBytes;
+            }
+            set
+            {
+                if (value < 0) throw new ArgumentOutOfRangeException(nameof(MemberBytes));
+                _MemberBytes = value;
+            }
+        }
+
+        /// <summary>
+        /// Informational encoding hint (<c>hyperloglog</c> or <c>geo</c>, see <see cref="Helpers.ValueEncodingHints"/>),
+        /// or null.
+        /// </summary>
+        public string? EncodingHint { get; set; } = null;
+
+        /// <summary>
         /// UTC creation timestamp.
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
@@ -195,6 +259,9 @@ namespace PepperX.Core.Models
         private string _ContainerId = String.Empty;
         private string _Key = String.Empty;
         private long _SizeBytes = 0;
+        private long _Version = 0;
+        private long _MemberCount = 0;
+        private long _MemberBytes = 0;
         private string _Sha256 = String.Empty;
         private string _StorageLocation = String.Empty;
         private List<string> _Labels = new List<string>();

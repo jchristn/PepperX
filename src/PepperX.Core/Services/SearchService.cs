@@ -138,6 +138,11 @@ namespace PepperX.Core.Services
                     Object = null,
                     HasMetadataObject = extent.HasMetadataObject,
                     CreatedUtc = extent.CreatedUtc,
+                    ValueType = extent.ValueType,
+                    Version = extent.Version,
+                    MemberCount = extent.MemberCount,
+                    MemberBytes = extent.MemberBytes,
+                    EncodingHint = extent.EncodingHint,
                     ExpiresUtc = extent.ExpiresUtc
                 });
             }

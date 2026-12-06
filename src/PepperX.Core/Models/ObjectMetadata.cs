@@ -1,6 +1,7 @@
 namespace PepperX.Core.Models
 {
     using System;
+    using PepperX.Core.Enums;
     using System.Collections.Generic;
 
     /// <summary>
@@ -106,6 +107,31 @@ namespace PepperX.Core.Models
         /// Absolute UTC expiry, or null when the object never expires.
         /// </summary>
         public DateTime? ExpiresUtc { get; set; } = null;
+
+        /// <summary>
+        /// The value's data type.
+        /// </summary>
+        public ValueTypeEnum ValueType { get; set; } = ValueTypeEnum.String;
+
+        /// <summary>
+        /// Change counter for optimistic concurrency; see <see cref="Extent.Version"/>.
+        /// </summary>
+        public long Version { get; set; } = 0;
+
+        /// <summary>
+        /// Number of members of a structured value; zero for a string.
+        /// </summary>
+        public long MemberCount { get; set; } = 0;
+
+        /// <summary>
+        /// Accounted bytes of a structured value's members; zero for a string.
+        /// </summary>
+        public long MemberBytes { get; set; } = 0;
+
+        /// <summary>
+        /// Informational encoding hint (<c>hyperloglog</c> or <c>geo</c>), or null.
+        /// </summary>
+        public string? EncodingHint { get; set; } = null;
 
         /// <summary>
         /// UTC creation timestamp.

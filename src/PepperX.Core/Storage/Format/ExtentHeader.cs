@@ -1,6 +1,7 @@
 namespace PepperX.Core.Storage.Format
 {
     using System;
+    using PepperX.Core.Enums;
     using System.Collections.Generic;
 
     /// <summary>
@@ -120,9 +121,36 @@ namespace PepperX.Core.Storage.Format
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
 
         /// <summary>
-        /// Format version that produced the file.
+        /// The value's type (version 2). Version 1 files are strings and read as <see cref="ValueTypeEnum.String"/>.
         /// </summary>
-        public int FormatVersion { get; set; } = ExtentFormatConstants.FormatVersion;
+        public ValueTypeEnum ValueType { get; set; } = ValueTypeEnum.String;
+
+        /// <summary>
+        /// The key's version when the file was written (version 2), or 0.
+        /// </summary>
+        public long Version { get; set; } = 0;
+
+        /// <summary>
+        /// Member count of a structured value (version 2), or 0.
+        /// </summary>
+        public long MemberCount { get; set; } = 0;
+
+        /// <summary>
+        /// Accounted member bytes of a structured value (version 2), or 0.
+        /// </summary>
+        public long MemberBytes { get; set; } = 0;
+
+        /// <summary>
+        /// Informational encoding hint, or null.
+        /// </summary>
+        public string? EncodingHint { get; set; } = null;
+
+        /// <summary>
+        /// Format version of the file: set from the file's prefix when read; written as
+        /// <see cref="ExtentFormatConstants.StringFormatVersion"/> for strings and
+        /// <see cref="ExtentFormatConstants.FormatVersion"/> for structured values.
+        /// </summary>
+        public int FormatVersion { get; set; } = ExtentFormatConstants.StringFormatVersion;
 
         #endregion
 

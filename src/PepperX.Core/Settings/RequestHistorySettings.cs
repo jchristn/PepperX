@@ -79,6 +79,22 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// Memory mode: most captured requests kept in the in-memory ring buffer. <c>0</c> disables capture.
+        /// Not counted against the memory limit. Clamped to the range 0 to 1,000,000. Default 10,000.
+        /// </summary>
+        public int MemoryMaxEntries
+        {
+            get
+            {
+                return _MemoryMaxEntries;
+            }
+            set
+            {
+                _MemoryMaxEntries = Math.Clamp(value, 0, 1000000);
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -86,6 +102,7 @@ namespace PepperX.Core.Settings
         private int _MaxRequestBodyBytes = 65536;
         private int _MaxResponseBodyBytes = 65536;
         private int _RetentionDays = 30;
+        private int _MemoryMaxEntries = 10000;
         private List<string> _ExcludeBodyPaths = new List<string>();
 
         #endregion

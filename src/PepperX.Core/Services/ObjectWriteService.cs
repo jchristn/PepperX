@@ -326,7 +326,12 @@ namespace PepperX.Core.Services
                 Object = metadataObject,
                 HasMetadataObject = extent.HasMetadataObject,
                 CreatedUtc = extent.CreatedUtc,
-                ExpiresUtc = extent.ExpiresUtc
+                ExpiresUtc = extent.ExpiresUtc,
+                ValueType = extent.ValueType,
+                Version = extent.Version,
+                MemberCount = extent.MemberCount,
+                MemberBytes = extent.MemberBytes,
+                EncodingHint = extent.EncodingHint
             };
 
             try
@@ -495,7 +500,9 @@ namespace PepperX.Core.Services
                 Md5 = extent.Md5,
                 ContentType = extent.ContentType,
                 Replaced = replaced,
-                ExpiresUtc = extent.ExpiresUtc
+                ExpiresUtc = extent.ExpiresUtc,
+                ValueType = extent.ValueType,
+                Version = extent.Version
             };
         }
 

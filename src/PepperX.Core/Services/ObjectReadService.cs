@@ -342,7 +342,12 @@ namespace PepperX.Core.Services
                 Sha256 = extent.Sha256,
                 Object = metadata.Object,
                 CreatedUtc = extent.CreatedUtc,
-                ExpiresUtc = extent.ExpiresUtc
+                ExpiresUtc = extent.ExpiresUtc,
+                ValueType = extent.ValueType,
+                Version = extent.Version,
+                MemberCount = extent.MemberCount,
+                MemberBytes = extent.MemberBytes,
+                EncodingHint = extent.EncodingHint
             };
         }
 
@@ -364,7 +369,12 @@ namespace PepperX.Core.Services
                 Object = source.Object,
                 HasMetadataObject = source.HasMetadataObject,
                 CreatedUtc = source.CreatedUtc,
-                ExpiresUtc = source.ExpiresUtc
+                ExpiresUtc = source.ExpiresUtc,
+                ValueType = source.ValueType,
+                Version = source.Version,
+                MemberCount = source.MemberCount,
+                MemberBytes = source.MemberBytes,
+                EncodingHint = source.EncodingHint
             };
         }
 
@@ -481,7 +491,12 @@ namespace PepperX.Core.Services
                 Tags = new System.Collections.Generic.Dictionary<string, string>(extent.Tags),
                 HasMetadataObject = extent.HasMetadataObject,
                 CreatedUtc = extent.CreatedUtc,
-                ExpiresUtc = extent.ExpiresUtc
+                ExpiresUtc = extent.ExpiresUtc,
+                ValueType = extent.ValueType,
+                Version = extent.Version,
+                MemberCount = extent.MemberCount,
+                MemberBytes = extent.MemberBytes,
+                EncodingHint = extent.EncodingHint
             };
         }
 

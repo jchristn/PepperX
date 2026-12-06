@@ -11,7 +11,7 @@ namespace PepperX.Server
     using PepperX.Core.Serialization;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
-    using PepperX.Core.Storage.Disk;
+    using PepperX.Core.Storage;
     using PepperX.Server.Services;
     using SyslogLogging;
 
@@ -30,7 +30,24 @@ namespace PepperX.Server
         /// <returns>Process exit code.</returns>
         public static async Task<int> RunAsync(string[] args)
         {
-            PepperXSettings settings = SettingsManager.Load();
+            PepperXSettings settings;
+            string? settingsError;
+            try
+            {
+                settings = SettingsManager.Load();
+            }
+            catch (ArgumentException ex)
+            {
+                Console.Error.WriteLine("PepperX cannot start: " + ex.Message);
+                return 2;
+            }
+
+            if (!settings.Validate(out settingsError))
+            {
+                Console.Error.WriteLine("PepperX cannot start: " + settingsError);
+                return 2;
+            }
+
             LoggingModule logging = CreateLogging(settings.Logging);
 
             if (args.Length > 0 && String.Equals(args[0], "rehydrate", StringComparison.OrdinalIgnoreCase))
@@ -91,8 +108,7 @@ namespace PepperX.Server
             IMetadataDatabaseDriver db = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(settings.Database, logging).ConfigureAwait(false);
             try
             {
-                DiskExtentStorageDriver storage = new DiskExtentStorageDriver(settings.Storage.Disk);
-                await storage.InitializeAsync().ConfigureAwait(false);
+                IExtentStorageDriver storage = await ExtentStorageDriverFactory.CreateAndInitializeAsync(settings.Storage).ConfigureAwait(false);
 
                 RehydrationService rehydration = new RehydrationService(db, storage, logging);
                 RehydrationReport report = await rehydration.RehydrateAsync(mode).ConfigureAwait(false);

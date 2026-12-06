@@ -1,6 +1,7 @@
 namespace PepperX.Core.Responses
 {
     using System;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// Result of writing (creating or replacing) an object.
@@ -48,6 +49,16 @@ namespace PepperX.Core.Responses
         /// Whether the write replaced an existing object (true) or created a new one (false).
         /// </summary>
         public bool Replaced { get; set; } = false;
+
+        /// <summary>
+        /// The value's data type.
+        /// </summary>
+        public ValueTypeEnum ValueType { get; set; } = ValueTypeEnum.String;
+
+        /// <summary>
+        /// The key's version after the write.
+        /// </summary>
+        public long Version { get; set; } = 0;
 
         /// <summary>
         /// Absolute UTC expiry of the written object, or null when it never expires. Reflects the container

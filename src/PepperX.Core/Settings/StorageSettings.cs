@@ -31,6 +31,102 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Memory-mode settings. Never null. Ignored in Durable mode.
+        /// </summary>
+        public MemoryStorageSettings Memory
+        {
+            get
+            {
+                return _Memory;
+            }
+            set
+            {
+                _Memory = value ?? new MemoryStorageSettings();
+            }
+        }
+
+        /// <summary>
+        /// Durable mode: seconds after a structured value changes before its extent snapshot is written.
+        /// <c>0</c> writes the snapshot synchronously before the command returns. Clamped to the range 0 to
+        /// 3,600. Default 5.
+        /// </summary>
+        public int StructuredSnapshotDelaySeconds
+        {
+            get
+            {
+                return _StructuredSnapshotDelaySeconds;
+            }
+            set
+            {
+                _StructuredSnapshotDelaySeconds = Math.Clamp(value, 0, 3600);
+            }
+        }
+
+        /// <summary>
+        /// Largest JSON value envelope accepted on a write over REST, S3, WebSockets, or MCP, in bytes.
+        /// Clamped to the range 1 KiB to 1 GiB. Default 64 MiB.
+        /// </summary>
+        public long MaxStructuredWriteBytes
+        {
+            get
+            {
+                return _MaxStructuredWriteBytes;
+            }
+            set
+            {
+                _MaxStructuredWriteBytes = Math.Clamp(value, 1024L, 1073741824L);
+            }
+        }
+
+        /// <summary>
+        /// Most members rendered in one JSON value envelope before it is truncated. Clamped to the range 1
+        /// to 10,000,000. Default 100,000.
+        /// </summary>
+        public int MaxRenderMembers
+        {
+            get
+            {
+                return _MaxRenderMembers;
+            }
+            set
+            {
+                _MaxRenderMembers = Math.Clamp(value, 1, 10000000);
+            }
+        }
+
+        /// <summary>
+        /// Largest JSON document (the JSON data type) in bytes of canonical text. Clamped to the range 1 KiB
+        /// to 1 GiB. Default 64 MiB.
+        /// </summary>
+        public long MaxJsonDocumentBytes
+        {
+            get
+            {
+                return _MaxJsonDocumentBytes;
+            }
+            set
+            {
+                _MaxJsonDocumentBytes = Math.Clamp(value, 1024L, 1073741824L);
+            }
+        }
+
+        /// <summary>
+        /// Durable mode: vector sets with fewer elements than this are searched exactly rather than through
+        /// the per-node HNSW graph. Clamped to the range 0 to 1,000,000. Default 1,000.
+        /// </summary>
+        public int VectorExactScanThreshold
+        {
+            get
+            {
+                return _VectorExactScanThreshold;
+            }
+            set
+            {
+                _VectorExactScanThreshold = Math.Clamp(value, 0, 1000000);
+            }
+        }
+
+        /// <summary>
         /// Whether to verify the payload checksum on every read. Default false (checksums are always verified
         /// during rehydration regardless of this setting).
         /// </summary>
@@ -148,6 +244,12 @@ namespace PepperX.Core.Settings
         #region Private-Members
 
         private DiskStorageSettings _Disk = new DiskStorageSettings();
+        private MemoryStorageSettings _Memory = new MemoryStorageSettings();
+        private int _StructuredSnapshotDelaySeconds = 5;
+        private long _MaxStructuredWriteBytes = 67108864L;
+        private int _MaxRenderMembers = 100000;
+        private long _MaxJsonDocumentBytes = 67108864L;
+        private int _VectorExactScanThreshold = 1000;
         private long _MaxObjectBytes = 5368709120L;
         private int _MaxKeyBytes = 1024;
         private int _MaxLabels = 64;
@@ -165,6 +267,20 @@ namespace PepperX.Core.Settings
         /// </summary>
         public StorageSettings()
         {
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Whether Durable-mode structured value snapshots are written synchronously, before the command
+        /// returns (<see cref="StructuredSnapshotDelaySeconds"/> is 0).
+        /// </summary>
+        /// <returns>True for synchronous snapshots.</returns>
+        public bool IsSynchronousSnapshot()
+        {
+            return _StructuredSnapshotDelaySeconds == 0;
         }
 
         #endregion

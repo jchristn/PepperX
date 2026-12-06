@@ -306,7 +306,12 @@ namespace PepperX.Core.Services
                 Labels = new List<string>(header.Labels),
                 Tags = new Dictionary<string, string>(header.Tags),
                 CreatedUtc = header.CreatedUtc,
-                ExpiresUtc = header.ExpiresUtc
+                ExpiresUtc = header.ExpiresUtc,
+                ValueType = header.ValueType,
+                Version = header.Version,
+                MemberCount = header.MemberCount,
+                MemberBytes = header.MemberBytes,
+                EncodingHint = header.EncodingHint
             };
         }
 

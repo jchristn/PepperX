@@ -1,0 +1,2111 @@
+# PepperX v0.2.0: Native Data Types and Memory Mode
+
+PepperX v0.2.0 does two things.
+
+1. **Native Redis data types in every deployment.** Hashes, lists, sets, sorted sets, streams,
+   geospatial indexes, HyperLogLog, bitmaps, and bitfields become first-class PepperX values, next
+   to the strings PepperX stores today. So do the types Redis 8 added: JSON documents, Bloom and
+   Cuckoo filters, Count-min sketches, Top-K, t-digest, time series, and vector sets, plus the
+   Query Engine (`FT.*`) that indexes and searches hashes and JSON documents. They are atomic, they work across a multi-node cluster, and
+   they work in both modes below. RESP gains the commands that operate on them, plus transactions,
+   pub/sub, keyspace notifications, and blocking commands. REST, S3, WebSockets, and MCP can read
+   and write the same values as JSON, and REST, WebSockets, and MCP can also run data-type commands
+   directly.
+2. **Memory mode.** A new single-node deployment that keeps everything in process memory, needs no
+   PostgreSQL and no extent volume, enforces a memory limit with Redis's eviction policies, and is
+   built for the latency Redis users expect. The existing deployment (PostgreSQL metadata, extent
+   files on disk, any number of nodes, full persistence) is now called **Durable mode**. It keeps
+   every capability it has today and gains the data types.
+
+Every surface of the product changes: the server, all five protocols, the REST API and its OpenAPI
+document, the PostgreSQL schema, the extent format, the dashboard, the three SDKs, the Postman
+collection, the docker assets, telemetry, every document in the repository, and the test suites.
+
+**Status:** Not started. This is the build guide for v0.2.0; annotate it while implementing.
+
+**Branch:** all work happens on **`feature/v0.2.0`**. Nothing is merged to `main` until the last
+phase (M23), after the documentation is complete.
+
+**Version:** `0.2.0` for the server, dashboard, images, SDK packages, and Postman collection, with
+no `-alpha` suffix. The README's Status section and badge state that the release is alpha. The
+owner has approved this version and its label; the bump itself happens in M23.
+
+---
+
+## Contents
+
+- [0. How to use this document](#0-how-to-use-this-document)
+- [1. Goals and non-goals](#1-goals-and-non-goals)
+- [2. Decision Log](#2-decision-log)
+- [3. Architecture](#3-architecture)
+- [4. Settings and configuration](#4-settings-and-configuration)
+- [5. Data types on the other protocols](#5-data-types-on-the-other-protocols)
+- [6. RESP command coverage](#6-resp-command-coverage)
+- [7. Error mapping](#7-error-mapping)
+- [8. New and modified files](#8-new-and-modified-files)
+- [9. Conformance rules that apply most here](#9-conformance-rules-that-apply-most-here)
+- [Phases M0 to M23](#phase-m0-foundations)
+- [Appendix A: Test catalog](#appendix-a-test-catalog)
+- [Appendix B: Performance targets](#appendix-b-performance-targets)
+- [Appendix C: Progress Log](#appendix-c-progress-log)
+
+---
+
+## 0. How to use this document
+
+Work the phases in order, **M0 through M23** (with M11A to M11E after M11). The dependency graph is:
+
+```
+M0 -> M1 -> (M2 -> M3 -> M4 -> M5 -> M6)        Memory mode engine
+         -> (M7 -> M8)                            Durable mode engine
+M6 + M8 -> M9 -> M10 -> M11 -> M12                RESP surface, both engines
+M11 -> M11A -> (M11B, M11C, M11D) -> M11E         Redis 8 types; Query Engine last
+M11E + M12 -> M13 to M19                         (parallel) API, protocols, telemetry,
+                                                  dashboard, SDKs, Postman, docker
+M20 runs alongside from M2 onward                 test infrastructure and cross-cutting suites
+M21 -> M22 -> M23                                 performance, documentation, release
+```
+
+Each task is a checkbox, `- [ ] **Mxx-yy**`; flip it to `- [x]` when done and append an entry to the
+[Progress Log](#appendix-c-progress-log) at each phase gate. A phase is not closed until its **gate**
+passes. Test work is not deferred: every phase names the test IDs from
+[Appendix A](#appendix-a-test-catalog) that must be green before its gate closes.
+
+All C# follows the Non-Negotiable Code Conformance Rules in [`PEPPERX_PLAN.md` §6](PEPPERX_PLAN.md),
+distilled from `~/Code/agents/requirements/CODE_STYLE.md` and `BACKEND_ARCHITECTURE.md`. Dashboard
+work follows `FRONTEND_ARCHITECTURE.md`, `DASHBOARD_STYLE_AND_USABILITY.md`, and `I18N.md`. Every
+document follows `WRITING_DOCUMENTS.md`: **no em-dashes anywhere**, and every prose document gets a
+humanizer pass before it is closed.
+
+Decisions in [§2](#2-decision-log) are settled. If a phase discovers one cannot be met, record the new
+decision in the table and in the Progress Log; do not drift silently.
+
+---
+
+## 1. Goals and non-goals
+
+### Goals
+
+1. **Every Redis data type, natively, in both modes.** A PepperX value has a type: string,
+   hash, list, set, sorted set, stream, JSON, Bloom filter, Cuckoo filter, Count-min sketch, Top-K,
+   t-digest, time series, or vector set. Geospatial indexes are sorted sets, HyperLogLog values
+   and bitmaps are strings, exactly as in Redis. Each type is stored in a structure built for it
+   (not serialized into a blob and rewritten on every change), so `HSET` on a hash with a million
+   fields touches one field. Search indexes (`FT.CREATE`) are maintained in the same atomic step as
+   the write that changes an indexed key, in both modes.
+2. **Atomic commands everywhere.** `INCR`, `HINCRBY`, `LPOP`, `SPOP`, `ZINCRBY`, `XADD`, and every
+   other command are atomic. In Durable mode they are atomic across every node in the cluster. A
+   counter hammered from 200 connections spread over two nodes ends at exactly the right value with
+   zero errors. The compare-and-swap retry loop that `INCR` uses today goes away in both modes.
+3. **The Redis server features people build on:** `MULTI`/`EXEC`/`WATCH`, pub/sub, keyspace
+   notifications, and blocking commands (`BLPOP`, `BZPOPMIN`, `XREAD BLOCK`, and the rest), in both
+   modes, cluster-wide in Durable mode.
+4. **Reply-for-reply parity with Redis.** Every supported command, including its error strings,
+   gives the same reply as the pinned Redis release, proven by scripts that run against PepperX in
+   both modes and against a real Redis.
+5. **Data types on every protocol, clearly documented.** REST, S3, WebSockets, and MCP read a hash or
+   a stream as JSON, write one by sending the same JSON, and (REST, WebSockets, MCP) run data-type
+   commands without a Redis client. A new document, `DATA_TYPES.md`, explains every rule.
+6. **Memory mode at Redis-class latency** on a single node, with a memory limit and Redis's eviction
+   policies, so it can serve as a cache, session store, rate limiter, queue, or leaderboard.
+
+### Non-goals for v0.2.0
+
+- **Persistence of a Memory-mode node.** A Memory-mode node keeps its data in process memory only,
+  so its data is gone when the process stops. This is a property of Memory mode alone. **Durable
+  mode keeps full persistence** (PostgreSQL plus extent files, rehydration, multiple nodes), now
+  extended to the new data types. Optional snapshots for Memory mode are the lead v0.3.0 candidate.
+- **Multi-node Memory mode**, replication, and the Redis Cluster protocol. Durable mode is the
+  multi-node option.
+- **Lua scripting and functions** (`EVAL`, `EVALSHA`, `SCRIPT`, `FUNCTION`, `FCALL`), **ACLs**,
+  **loading third-party modules** (`MODULE LOAD`), `MONITOR`, `CLIENT KILL`/`PAUSE`, `DEBUG`, `DUMP`/`RESTORE`, `MIGRATE`, `SWAPDB`,
+  `MOVE`, and sharded pub/sub (`SSUBSCRIBE`). These are server or cluster features, not data types.
+
+---
+
+## 2. Decision Log
+
+| # | Decision | Resolution |
+|---|---|---|
+| **D1** | How the mode is selected *(owner: agreed)* | **`Storage.Driver` and `Database.Type` together.** `Memory` + `Memory` is Memory mode; `Disk` + `Postgresql` is Durable mode. Any mixed pair fails startup with one line naming the fix, so a durable node can never be switched by editing one field. `PEPPERX_MODE=Memory` or `Durable` sets both (docker). |
+| **D2** | Memory-mode topology | **Single node.** With no shared database a Memory node cannot coordinate with peers. At startup it forces `Cluster.DeleteCoordinationMode = Local` and `Notifications.ClusterFanout = false`, logging a warning for each forced value. Two Memory nodes behind a load balancer are two unrelated datasets; the docs say so in bold. |
+| **D3** | Which Redis types are in scope *(owner: all of them in v0.2.0)* | **Core Redis types:** strings (including bitmaps, bitfields, and HyperLogLog, which Redis stores as strings), hashes (including per-field expiration), lists, sets, sorted sets, streams (including consumer groups), and geospatial indexes (which Redis stores as sorted sets). **Redis 8 types:** JSON, Bloom filters, Cuckoo filters, Count-min sketches, Top-K, t-digest, time series, and vector sets, plus the Query Engine (`FT.*`) over hashes and JSON. Each gets its own phase (M11A to M11E) and is native in both modes. `TYPE` replies with Redis's module type names (`ReJSON-RL`, `MBbloom--`, `MBbloomCF`, `CMSk-TYPE`, `TopK-TYPE`, `TDIS-TYPE`, `TSDB-TYPE`, `vectorset`). |
+| **D4** | Redis baseline for parity | **The current stable Redis 8.x image, pinned to an exact tag in M0**, replacing `redis:7.4` in `docker/compose.test.yaml`. The existing expiry parity scripts are re-baselined against it. Redis 8.0 hash commands (`HGETDEL`, `HGETEX`, `HSETEX`) are therefore in scope. |
+| **D5** | One value model, two engines | **`IDataTypeEngine`** (Core) defines every data-type operation once: `HashSetAsync`, `ListPushAsync`, `SortedSetRangeAsync`, `StreamAddAsync`, and so on, each taking a container, a key, and typed arguments, and returning typed results. `MemoryDataTypeEngine` implements it over `MemoryStore`; `PostgresqlDataTypeEngine` implements it over PostgreSQL member tables. RESP, the REST command endpoint, WebSockets, and MCP all call the engine, so each command's semantics live in exactly one place per mode, and the parity scripts run against both engines. |
+| **D6** | Durable storage of structured values | **Members live in PostgreSQL tables, one family per type** (`hash_fields`, `list_items`, `set_members`, `zset_members`, `stream_entries`, `stream_meta`, `stream_groups`, `stream_consumers`, `stream_pending`), keyed by the extent id of the value's `extents` row, added by migration 7. A mutation touches only the members it changes. The `extents` row gains `value_type`, `version`, `member_count`, `member_bytes`, `snapshot_utc`, and `encoding_hint`. PostgreSQL is already the durable, shared, authoritative store, so structured values are durable and cluster-wide from the moment a command returns. |
+| **D7** | Rehydration of structured values | **Extent snapshots, written after the change.** Rehydration (rebuilding the database from extent files) is the disaster-recovery path; it needs a structured value on disk too. After a structured value changes, the snapshot writer writes a typed extent snapshot (PXE1 format version 2, [§3.4](#34-durable-mode-structured-values)) within `Storage.StructuredSnapshotDelaySeconds` (default 5; `0` writes it synchronously before the command returns, at a latency cost). `rehydrate --mode Rebuild` restores structured values as of their last snapshot; `--mode Verify` reports values whose snapshot is older than their last change. Strings are unchanged: their extent file is the value. |
+| **D8** | Atomicity in Durable mode | **One PostgreSQL transaction per command, serialized per key by a transaction-scoped advisory lock** (`pg_advisory_xact_lock` on a 64-bit hash of container id and key). Multi-key commands take their locks in ascending lock-id order, so they cannot deadlock. This also makes the string commands (`INCR`, `SETNX`, `GETSET`, `APPEND`, `SETBIT`, and the rest) atomic across nodes, replacing the compare-and-swap loop. `Resp.CasRetryCount` is kept for compatibility, ignored, and marked obsolete in the docs. |
+| **D9** | Atomicity in Memory mode | **Striped async key locks plus a per-container gate.** Single-key commands take one of `Storage.Memory.LockStripes` stripes (default 4,096). Multi-key commands take their stripes in ascending order. Container-wide commands (`FLUSHDB`, `KEYS`, `SCAN` pages, `DBSIZE`, `RANDOMKEY`) take the container gate's write side; all others take its read side. |
+| **D10** | Transactions | **`MULTI`/`EXEC`/`DISCARD`/`WATCH`/`UNWATCH` in both modes.** Memory: `EXEC` takes the stripes of every key in the queue (or the gate's write side if a queued command is container-wide). Durable: `EXEC` runs the queue in one PostgreSQL transaction holding every key's advisory lock, so it is atomic and isolated across nodes. Queuing errors reply `EXECABORT`; runtime errors are returned per command without rollback, as in Redis. `WATCH` compares each key's `version` (bumped by every write path on every protocol, by expiry, and by eviction) inside the `EXEC` lock. String writes inside a Durable `EXEC` write their extent files before commit; if the transaction aborts, the janitor removes the orphaned files (M8-09). |
+| **D11** | Mutating structured values in place *(owner: agreed)* | Structured values change in place under the key lock, in both modes. The extent-immutability rule in PEPPERX.md stays as it is for strings and is documented as applying to string payloads. Readers on other protocols get a consistent snapshot taken under the lock. |
+| **D12** | Data types on the other protocols | **Read and write as JSON; run commands natively.** Reading a structured value over REST, S3, WebSockets, or MCP returns its JSON envelope ([§5](#5-data-types-on-the-other-protocols)). Writing the same envelope with `Content-Type: application/vnd.pepperx.value+json` creates or replaces a structured value of the type the envelope names. A write with any other content type stores a string, which matches Redis, where `SET` replaces a hash. REST, WebSockets, and MCP also get a command interface (D13). |
+| **D13** | Command interface outside RESP | **`POST /v1.0/containers/{c}/command`** runs one data-type command against one key, and **`POST /v1.0/containers/{c}/transaction`** runs a list of commands atomically (the equivalent of `MULTI`/`EXEC`, with optional `Watch`). The same pair is a WebSocket operation (`Command`, `Transaction`) and an MCP tool pair (`pepperx_command`, `pepperx_transaction`). Arguments are JSON strings or numbers, replies are typed JSON ([§5.4](#54-the-command-interface)). Blocking commands, pub/sub, and connection commands are excluded. |
+| **D14** | Persistence by mode *(owner: corrected wording)* | **Durable mode is the persistent mode and is unchanged in that respect**: PostgreSQL and extent files hold everything, including the new data types (D6, D7), and rehydration and multi-node operation work as before. **A Memory-mode node does not persist data**: its data is lost when the process stops. In Memory mode, rehydrate is refused with a clear message, and `POST /v1.0/admin/restart` requires `?confirmDataLoss=true`. Memory-mode snapshots are a v0.3.0 candidate. |
+| **D15** | Memory limit and eviction (Memory mode) | **`Storage.Memory.MaxMemoryBytes` with Redis's eight policies under Redis's names:** `noeviction` (default), `allkeys-lru`, `allkeys-lfu`, `allkeys-random`, `volatile-lru`, `volatile-lfu`, `volatile-random`, `volatile-ttl`. LRU and LFU are approximated by sampling, as in Redis (sample size 5, a 16-entry eviction pool). The limit is global. `0` means 75% of `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`, which honors a container's cgroup limit. Durable mode has no memory limit; its capacity is disk and PostgreSQL, as today. |
+| **D16** | Read leases and delete drain | **Memory mode:** not needed. A string payload is an immutable buffer that a reader keeps until it finishes; the lease methods are no-ops. **Durable mode:** strings keep today's leases and drain. Structured values never touch an extent file on the read path (members come from PostgreSQL), so they take no lease. |
+| **D17** | Expiry | **Both modes keep the existing key-expiry semantics.** Memory mode uses Redis's model, lazy on access plus an active sampler every `Storage.Memory.ActiveExpiryIntervalMs` (default 100), on the node's UTC clock with millisecond precision. Durable mode keeps the PostgreSQL clock and the existing sweeper. **Hash field expiration** (`HEXPIRE`, `HPEXPIRE`, `HEXPIREAT`, `HPEXPIREAT`, `HTTL`, `HPTTL`, `HEXPIRETIME`, `HPEXPIRETIME`, `HPERSIST`, `HGETEX`, `HSETEX`) is implemented with the same lazy-plus-active model per field. |
+| **D18** | Pub/sub *(owner: agreed)* | **Both modes.** Memory: an in-process broker. Durable: cluster-wide fan-out through the existing `LISTEN`/`NOTIFY` channel mechanism; PostgreSQL caps a notification at 8,000 bytes, so Durable mode rejects a message over 7,900 bytes with `-ERR message exceeds 7900 bytes in Durable mode`. |
+| **D19** | Keyspace notifications | **Redis `notify-keyspace-events` semantics in both modes**, set by `Resp.NotifyKeyspaceEvents` (default empty, which is off) or at runtime by `CONFIG SET`. Driven by `ObjectEventBus`, so a REST write, an expiry, or an eviction produces the same `__keyspace@<db>__` and `__keyevent@<db>__` messages as a RESP write. Cluster-wide in Durable mode through the existing fan-out. |
+| **D20** | Blocking commands | **Both modes.** A per-node wait registry holds blocked clients per key in arrival order. In Durable mode a push on any node publishes a small wake-up on the `pepperx_resp_wakeup` channel, and the waiting node retries the pop inside its own key lock, so a waiter on node B is served by a push on node A. Fairness is per node (arrival order on that node) and documented as such. |
+| **D21** | Per-container cache | **Durable mode:** caches strings only; structured values bypass it (their reads are member queries, not extent reads). **Memory mode:** not constructed; cache settings are accepted, stored, and ignored, and `GET /v1.0/containers/{c}/cache` returns `Applicable: false`. |
+| **D22** | New event type | **`Modified`** joins `ObjectEventTypeEnum` for in-place changes to a structured value, carrying `ValueType` and `Command` (for example `hset`). Strings keep emitting `Written`. |
+| **D23** | Server mode reporting | **`ServerModeEnum { Durable, Memory }`**, derived from settings, reported by health, stats, RESP `INFO server`, the startup banner, the telemetry resource attribute `pepperx.mode`, and the dashboard's Memory-mode banner. |
+| **D24** | Request history in Memory mode | A ring buffer, `RequestHistory.MemoryMaxEntries` (default 10,000), reported separately and never counted against `MaxMemoryBytes`, so request capture cannot evict user data. |
+| **D25** | Value size ceilings | Strings: `Storage.MaxObjectBytes` (Durable, unchanged) and `Storage.Memory.MaxObjectBytes` (Memory, default 512 MiB, Redis's limit); `Resp.MaxValueBytes` still caps a RESP argument. Structured values: no total cap beyond memory or disk, as in Redis; each member is capped by `Resp.MaxValueBytes`. A JSON envelope written over another protocol is capped by `Storage.MaxStructuredWriteBytes` (default 64 MiB), because it is parsed in memory. |
+| **D26** | Test strategy | **Every suite that can run per mode does.** `DbTest`, `ServiceStack`, and the shared servers gain a target dimension (Durable, Memory). Memory cases always run; Durable cases skip when PostgreSQL is unavailable, as today. Every RESP command family has a parity script run against both targets and against the pinned Redis. Durable mode also gets two-node cases for every atomicity, blocking, transaction, and pub/sub behavior. |
+| **D27** | Branch and release | **All work on `feature/v0.2.0`.** The final phase updates the version, completes the documentation, merges `feature/v0.2.0` into `main`, commits and pushes, then runs `build-all v0.2.0`. |
+| **D28** | JSON documents | **RedisJSON semantics, both JSONPath (`$...`) and legacy (`.`) paths, every `JSON.*` command the pinned Redis ships.** Memory: a mutable document tree per key. Durable: the document's canonical text in `json_documents`, read and rewritten under the key lock (RedisJSON also rewrites the tree in memory; a document is capped by `Storage.MaxJsonDocumentBytes`, default 64 MiB). Key order is preserved as written, numbers keep Redis's formatting (integers stay integers, doubles use its shortest round-trip form), and `JSON.GET` formatting options (`INDENT`, `NEWLINE`, `SPACE`) match byte for byte. The envelope's `Value` is the document itself, so a JSON value reads over REST as plain JSON inside the envelope. |
+| **D29** | Probabilistic types | **Bloom (`BF.*`, scaling and non-scaling), Cuckoo (`CF.*`), Count-min sketch (`CMS.*`), Top-K (`TOPK.*`), and t-digest (`TDIGEST.*`), with Redis's algorithms, hash functions, and defaults, so the same inputs give the same answers as Redis.** Memory: native structures. Durable: the sketch's bytes in `sketch_pages` (1 MiB pages; a write rewrites only the pages it touched), under the key lock. `BF.SCANDUMP`/`BF.LOADCHUNK` and `CF.SCANDUMP`/`CF.LOADCHUNK` use Redis's chunk format, so a filter dumped from Redis loads into PepperX and the reverse. The envelope carries the parameters, the `INFO` fields, and the raw sketch as base64 (in the `SCANDUMP` format for Bloom and Cuckoo). |
+| **D30** | Time series | **`TS.*` with retention, duplicate policies, `IGNORE`, labels, compaction rules with every aggregator, `TS.MRANGE`/`TS.MREVRANGE`/`TS.MGET`/`TS.QUERYINDEX` with Redis's label filter syntax, `GROUPBY`/`REDUCE`, `FILTER_BY_TS`, `FILTER_BY_VALUE`, `ALIGN`, `BUCKETTIMESTAMP`, and `EMPTY`.** Memory: chunked sample arrays per series with a label inverted index per container. Durable: `ts_samples` (one row per sample), `ts_meta`, `ts_labels`, and `ts_rules`; compaction rules run in the same transaction as the `TS.ADD` that feeds them. Retention trimming runs lazily on write and in the sweeper. |
+| **D31** | Vector sets | **`V*` commands (`VADD`, `VSIM`, `VREM`, `VCARD`, `VDIM`, `VEMB`, `VGETATTR`, `VSETATTR`, `VINFO`, `VLINKS`, `VRANDMEMBER`, and the rest of the pinned release) with `Q8`, `BIN`, and `NOQUANT` quantization, `REDUCE` random projection, `FILTER` expressions over attributes, `EF`, `EPSILON`, and `TRUTH`.** Memory: an HNSW graph per key with Redis's `M` and `EF` defaults. Durable: elements, quantized vectors, and attributes in `vset_elements`, with a per-node HNSW cache keyed by extent id and version, rebuilt from rows on first use and updated in place by local writes; `VSIM ... TRUTH` and sets below `Storage.VectorExactScanThreshold` (default 1,000) use an exact scan. Results are approximate as in Redis; tests compare recall against exact search and require exact equality only where Redis's results are deterministic (`TRUTH`, small sets). |
+| **D32** | Query Engine | **`FT.*` over hashes and JSON documents in the same container (RESP database): `FT.CREATE` with `ON HASH|JSON`, `PREFIX`, `FILTER`, `LANGUAGE`, `SCORE`, `STOPWORDS`, and `TEXT`, `TAG`, `NUMERIC`, `GEO`, `GEOSHAPE`, and `VECTOR` (`FLAT`, `HNSW`) fields; `FT.SEARCH` and `FT.AGGREGATE` (with `FT.CURSOR`) in every query dialect the pinned Redis supports; `FT.EXPLAIN`, `FT.PROFILE`, `FT.INFO`, `FT._LIST`, `FT.ALTER`, `FT.DROPINDEX [DD]`, aliases, dictionaries, synonyms, `FT.TAGVALS`, `FT.SPELLCHECK`, and `FT.CONFIG`.** The index is updated inside the same atomic step as the write that changes an indexed key, on every protocol: Memory under the key's stripe, Durable in the same PostgreSQL transaction (`search_indexes`, `search_terms`, `search_numeric`, `search_tags`, `search_geo`, `search_vectors`). So a search on any node sees every committed write. Tokenizing, stop words, and Snowball stemming follow Redis; scoring uses the pinned Redis's default scorer, and parity tests compare order exactly and scores to six significant digits. `FT.CREATE` on existing data indexes in the background and reports `indexing` and `percent_indexed` in `FT.INFO`, as Redis does. |
+| **D33** | Keyless commands on the command interface | `FT.*`, `TS.MGET`, `TS.MRANGE`, `TS.MREVRANGE`, `TS.QUERYINDEX`, and `JSON.MGET`/`JSON.MSET` address several keys or none. On `/command` they are sent with no `key`; every key they name must be in the URL's container. |
+
+---
+
+## 3. Architecture
+
+### 3.1 Value model (shared)
+
+`ValueTypeEnum { String, Hash, List, Set, SortedSet, Stream, Json, BloomFilter, CuckooFilter,
+CountMinSketch, TopK, TDigest, TimeSeries, VectorSet }` is added to `Extent`,
+`ObjectMetadata`, `ObjectEvent`, and every object response. Geospatial keys report `SortedSet`, and
+HyperLogLog and bitmap keys report `String`, because Redis reports them that way (`TYPE` returns
+`zset` and `string`) and clients depend on it. An `EncodingHint` (`hyperloglog`, `geo`) is exposed
+on metadata where PepperX can tell (an HLL string starts with Redis's `HYLL` header; a geo key was
+last written by a `GEO*` command), for the dashboard and docs only.
+
+Every value, whatever its type, keeps what PepperX objects have today: a container, a key, an
+extent id, labels, tags, a metadata object, created and updated times, and an optional expiry. So
+a leaderboard sorted set can be labeled, tagged, searched, and listed in the dashboard.
+
+### 3.2 Component map
+
+```
+   RESP          REST / WebSockets / MCP                    REST / S3 / WebSockets / MCP
+     |           command and transaction endpoints          object read and write
+     v                 |                                            |
+ RespProtocolHandler   |                                            v
+ (framing, dispatch,   |                              ObjectWriteService / ObjectReadService
+  RespCommandTable)    |                              (JSON envelope in and out, strings
+     |                 |                               as today)
+     v                 v                                            |
+   +---------------------------+                                    |
+   |      IDataTypeEngine      | <----------------------------------+
+   +---------------------------+
+      |                      |
+      v                      v
+ MemoryDataTypeEngine    PostgresqlDataTypeEngine
+      |                      |  member tables, advisory locks,
+      v                      |  StructuredSnapshotWriter -> extent files
+  MemoryStore                v
+  (Memory mode)          PostgreSQL + IExtentStorageDriver (Durable mode)
+
+ Cross-cutting: ObjectEventBus (events, keyspace notifications), PubSubBroker
+ (Memory: in-process, Durable: LISTEN/NOTIFY), BlockingRegistry (per node, wake-ups
+ over LISTEN/NOTIFY in Durable mode), TransactionCoordinator, expiry service per mode.
+```
+
+String reads and writes from REST and S3 keep going through the existing services and drivers, so
+streaming, ranges, multipart, checksums, caching, and leases are untouched for strings in Durable
+mode. String commands from RESP go through the engine (D5), which in Durable mode calls the same
+services inside its key lock.
+
+### 3.3 Memory mode
+
+One `MemoryStore` per process holds everything. `MemoryMetadataDatabaseDriver` (implements
+`IMetadataDatabaseDriver`) and `MemoryExtentStorageDriver` (implements `IExtentStorageDriver`) are
+adapters over it, so every service runs unchanged. `MemoryDataTypeEngine` works on the same store.
+
+- `MemoryContainer`: the `Container` model, a `ConcurrentDictionary<string, MemoryEntry>`, live
+  counters, the ordered key index for paging, `KEYS`, and `SCAN`, label and tag inverted indexes
+  for search, and the container gate.
+- `MemoryEntry`: key, extent id, value type, labels, tags, metadata object, content type, MD5 and
+  SHA-256 for strings, created and updated UTC, `ExpiresUtc`, `Version`, the LRU clock and LFU
+  counter (as Redis keeps them), accounted bytes, and the value:
+  - `MemoryStringValue`: immutable `MemoryPayload` (one array up to 64 KiB, otherwise chained 64 KiB
+    segments, so nothing lands on the large object heap).
+  - `MemoryHashValue`: field to value dictionary over `ByteKey`, plus a per-field expiry map.
+  - `MemoryListValue`: a growable ring-buffer deque.
+  - `MemorySetValue`: `HashSet<ByteKey>`.
+  - `MemorySortedSetValue`: a skip list ordered by (score, member) plus a member-to-score map, with
+    Redis's complexity for insert, rank, and range.
+  - `MemoryStreamValue`: entries in a B+ tree keyed by stream id (milliseconds, sequence), last id,
+    max deleted id, entries-added counter, and consumer groups (last delivered id, consumers, and a
+    pending-entries list indexed by id and by consumer).
+- `ByteKey`: a struct over `byte[]` with ordinal equality and a cached hash, so members are
+  binary-safe and never converted to strings.
+- `MemoryAccountant`, `MemoryEvictor`, `MemoryExpiryIndex`, `MemoryActiveExpiry`, as described in
+  M4 and M5.
+
+**Accounting formula** (deterministic, so tests assert it exactly):
+
+```
+entry bytes = 96 + 2 * key length (UTF-16)
+            + value bytes
+            + sum(label length * 2 + 24) + sum((tag key + tag value length) * 2 + 48)
+            + metadata object bytes
+string     = payload length + 24 per 64 KiB segment
+hash       = sum(field + value length + 64) + 32 per field with an expiry
+list       = sum(element length + 32)
+set        = sum(member length + 48)
+sorted set = sum(member length + 96)
+stream     = sum(entry field and value lengths + 48 per field + 64 per entry)
+           + per group 128 + per consumer 96 + per pending entry 80
+json       = canonical document text length * 2 + 32 per node
+sketches   = allocated sketch bytes + 128 (Bloom, Cuckoo, CMS, Top-K, t-digest)
+time series= 16 per sample + 64 per chunk + label bytes + 96 per rule
+vector set = per element: element length + quantized vector bytes + attribute bytes
+             + 16 * (links in the HNSW graph) + 64
+search     = per index: postings bytes + 48 per document, reported per index in FT.INFO
+```
+
+`INFO memory` reports `used_memory` (accounted) and `used_memory_rss` (real working set), so
+operators see both.
+
+### 3.4 Durable mode: structured values
+
+**Schema (migration 7, "Native data types"),** idempotent and applied at startup like migrations
+1 to 6:
+
+```sql
+ALTER TABLE extents ADD COLUMN IF NOT EXISTS value_type    SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE extents ADD COLUMN IF NOT EXISTS version       BIGINT   NOT NULL DEFAULT 0;
+ALTER TABLE extents ADD COLUMN IF NOT EXISTS member_count  BIGINT   NOT NULL DEFAULT 0;
+ALTER TABLE extents ADD COLUMN IF NOT EXISTS member_bytes  BIGINT   NOT NULL DEFAULT 0;
+ALTER TABLE extents ADD COLUMN IF NOT EXISTS snapshot_utc  TIMESTAMPTZ NULL;
+ALTER TABLE extents ADD COLUMN IF NOT EXISTS encoding_hint VARCHAR(16) NULL;
+
+CREATE TABLE IF NOT EXISTS hash_fields (
+  extent_id VARCHAR(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+  field BYTEA NOT NULL, value BYTEA NOT NULL, expires_utc TIMESTAMPTZ NULL,
+  PRIMARY KEY (extent_id, field));
+CREATE INDEX IF NOT EXISTS ix_hash_fields_expiry ON hash_fields (expires_utc) WHERE expires_utc IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS list_items (
+  extent_id VARCHAR(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+  position BIGINT NOT NULL, value BYTEA NOT NULL,
+  PRIMARY KEY (extent_id, position));
+
+CREATE TABLE IF NOT EXISTS set_members (
+  extent_id VARCHAR(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+  member BYTEA NOT NULL, PRIMARY KEY (extent_id, member));
+
+CREATE TABLE IF NOT EXISTS zset_members (
+  extent_id VARCHAR(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+  member BYTEA NOT NULL, score DOUBLE PRECISION NOT NULL,
+  PRIMARY KEY (extent_id, member));
+CREATE INDEX IF NOT EXISTS ix_zset_order ON zset_members (extent_id, score, member);
+
+CREATE TABLE IF NOT EXISTS stream_entries (
+  extent_id VARCHAR(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+  id_ms BIGINT NOT NULL, id_seq BIGINT NOT NULL, fields BYTEA NOT NULL,
+  PRIMARY KEY (extent_id, id_ms, id_seq));
+CREATE TABLE IF NOT EXISTS stream_meta (...);       -- last id, max deleted id, entries added
+CREATE TABLE IF NOT EXISTS stream_groups (...);     -- name, last delivered id, entries read
+CREATE TABLE IF NOT EXISTS stream_consumers (...);  -- group, name, seen and active times
+CREATE TABLE IF NOT EXISTS stream_pending (...);    -- group, entry id, consumer, delivery time, count
+
+CREATE TABLE IF NOT EXISTS json_documents (...);    -- extent id, canonical document text (BYTEA)
+CREATE TABLE IF NOT EXISTS sketch_pages (...);      -- extent id, page number, page bytes (1 MiB pages)
+CREATE TABLE IF NOT EXISTS sketch_meta (...);       -- extent id, kind, parameters, counters
+CREATE TABLE IF NOT EXISTS ts_samples (...);        -- extent id, timestamp ms, value; PK (extent_id, ts)
+CREATE TABLE IF NOT EXISTS ts_meta (...);           -- retention, chunk size, duplicate policy, ignore
+CREATE TABLE IF NOT EXISTS ts_labels (...);         -- extent id, name, value; index on (container, name, value)
+CREATE TABLE IF NOT EXISTS ts_rules (...);          -- source, destination, aggregator, bucket, alignment
+CREATE TABLE IF NOT EXISTS vset_elements (...);     -- extent id, element, quantized vector, attributes
+CREATE TABLE IF NOT EXISTS vset_meta (...);         -- dimensions, quantization, projection, M, EF
+CREATE TABLE IF NOT EXISTS search_indexes (...);    -- container, name, definition (JSON), state, aliases
+CREATE TABLE IF NOT EXISTS search_terms (...);      -- index, field, term, extent id, frequency, positions
+CREATE TABLE IF NOT EXISTS search_numeric (...);    -- index, field, extent id, value
+CREATE TABLE IF NOT EXISTS search_tags (...);       -- index, field, tag, extent id
+CREATE TABLE IF NOT EXISTS search_geo (...);        -- index, field, extent id, geohash, longitude, latitude
+CREATE TABLE IF NOT EXISTS search_vectors (...);    -- index, field, extent id, vector
+CREATE TABLE IF NOT EXISTS search_documents (...);  -- index, extent id, document length, score, payload
+CREATE TABLE IF NOT EXISTS search_dictionaries (...); -- container, dictionary, term
+CREATE TABLE IF NOT EXISTS search_synonyms (...);   -- index, group id, term
+```
+
+All SQL lives in `Database/Postgresql/Queries/`, handwritten and parameterized, per
+`BACKEND_ARCHITECTURE.md`. The column types for ids match the existing `extents.id` column.
+
+**Lists** use sparse positions: `LPUSH` takes `min(position) - 2^20`, `RPUSH` takes
+`max(position) + 2^20`, and `LINSERT` takes the midpoint of its neighbors. When a gap is exhausted,
+the list is renumbered inside the same transaction. `LINDEX` and `LRANGE` use `ORDER BY position
+OFFSET n`, which is O(n) like Redis's `LINDEX`.
+
+**Sorted-set rank** (`ZRANK`, `ZRANGE` by rank) uses the `(extent_id, score, member)` index with a
+count, which is O(rank) rather than Redis's O(log n). That is acceptable for Durable mode and noted
+in `DATA_TYPES.md`; Memory mode keeps O(log n).
+
+**Atomicity** (D8). Each command opens a transaction, takes `pg_advisory_xact_lock(key_lock_id)` for
+each key in ascending order, reads the `extents` row (creating it for a new key), applies the
+change to the member table, updates `version`, `member_count`, `member_bytes`, `last_update_utc`,
+and container counters, and commits. Events are published after commit.
+
+**Snapshots** (D7). `StructuredSnapshotWriter` keeps a set of dirty extent ids. Every
+`StructuredSnapshotDelaySeconds` it reads each dirty value in one repeatable-read transaction,
+writes a PXE1 version 2 extent file (the header gains `ValueType`; the payload is the canonical
+binary encoding of the members, not JSON), and updates `snapshot_utc`. A node that dies before
+writing leaves the value dirty in PostgreSQL (tracked by `snapshot_utc < last_update_utc`), and any
+node's writer picks it up. Rehydration reads version 2 files and rebuilds member rows; version 1
+readers (older nodes) skip version 2 files with a warning, which is why the CHANGELOG says all nodes
+must be upgraded together.
+
+**Replacement.** Writing a string to a key that holds a structured value (or the reverse) follows the
+existing replace path: a new extent row becomes active, the old one is marked deleting, and the
+janitor deletes its member rows (cascade) and snapshot file.
+
+### 3.5 The parity checklist
+
+Every behavior below must hold the same whatever protocol writes a key, in both modes.
+`ProtocolParitySuite` (extended) has one case per row and direction.
+
+| # | Behavior |
+|---|---|
+| P1 | The container is auto-created on first write where the protocol allows it (RESP and the command endpoint do; REST object writes require the container, as today). |
+| P2 | Container default TTL applies to a write with no expiry, including the first write that creates a structured value. |
+| P3 | Key, value, and member size limits are enforced with each protocol's error. |
+| P4 | `Written`, `Modified`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, and `Expired` events are published once, with the right type, key, container, and value type. |
+| P5 | Memory mode accounting moves by exactly the entry estimate on create, replace, mutate, and delete. |
+| P6 | Memory mode eviction is triggered by a write from any path. |
+| P7 | An expired key (and an expired hash field) is invisible on every protocol immediately. |
+| P8 | Counters in `GET /v1.0/admin/stats` agree with `DBSIZE` and `INFO keyspace`. |
+| P9 | ETag/MD5 of a string written over RESP matches a REST read of the same bytes. |
+| P10 | Telemetry counters move for every path. |
+| P11 | Keyspace notifications fire for writes from every path. |
+| P12 | `WATCH` notices a change made over any protocol between `WATCH` and `EXEC`. |
+| P13 | A structured value written as JSON over REST reads back identically over RESP, and the reverse. |
+
+### 3.6 Background services by mode
+
+| Service | Durable mode | Memory mode |
+|---|---|---|
+| `NodeHeartbeatService` | As today | Runs against the one-row in-memory node table |
+| `JanitorService` | As today, plus purging member rows and snapshot files of replaced structured values, and orphaned extent files from aborted transactions | Purges abandoned multipart uploads only |
+| `ExpirySweeperService` | As today, plus hash-field expiry | Replaced by `MemoryActiveExpiry` (keys and hash fields) |
+| `StructuredSnapshotWriter` | New (D7) | Not constructed |
+| `ObjectEventBus` | As today (cluster fan-out) | Local only |
+| `RequestHistoryCaptureService` | As today | Ring buffer (D24) |
+| `ContainerCacheManager` | Strings only (D21) | Not constructed |
+| `RehydrationService` | As today, plus version 2 snapshots | Not constructed; refused (D14) |
+
+---
+
+## 4. Settings and configuration
+
+Setters clamp rather than throw, as `ContainerCacheSettings` does, and `Validate(out string? error)`
+reports cross-field errors so `PUT /v1.0/admin/settings` can return `400`.
+
+**Memory mode** (`pepperx.json`):
+
+```json
+{
+  "Database": { "Type": "Memory" },
+  "Storage": {
+    "Driver": "Memory",
+    "Memory": {
+      "MaxMemoryBytes": 0,
+      "EvictionPolicy": "noeviction",
+      "EvictionSampleSize": 5,
+      "MaxObjectBytes": 536870912,
+      "ActiveExpiryIntervalMs": 100,
+      "ActiveExpirySampleSize": 20,
+      "LockStripes": 4096
+    }
+  }
+}
+```
+
+**Durable mode** keeps today's blocks and adds:
+
+```json
+{
+  "Storage": {
+    "StructuredSnapshotDelaySeconds": 5,
+    "MaxStructuredWriteBytes": 67108864,
+    "MaxRenderMembers": 100000,
+    "MaxJsonDocumentBytes": 67108864,
+    "VectorExactScanThreshold": 1000
+  }
+}
+```
+
+**Both modes:**
+
+```json
+{
+  "Resp": {
+    "NotifyKeyspaceEvents": "",
+    "MaxTransactionCommands": 10000,
+    "MaxSubscriptionsPerConnection": 10000,
+    "PubSubOutputBufferBytes": 33554432,
+    "StreamNodeMaxEntries": 100
+  },
+  "RequestHistory": { "MemoryMaxEntries": 10000 }
+}
+```
+
+| Setting | Range | Notes |
+|---|---|---|
+| `Storage.Memory.MaxMemoryBytes` | `0`, or 16 MiB to 1 TiB | `0` = 75% of available memory (D15) |
+| `Storage.Memory.EvictionPolicy` | The eight Redis names, case-insensitive; PascalCase also accepted | Serialized as the Redis name |
+| `Storage.Memory.EvictionSampleSize` | 1 to 64 | Redis `maxmemory-samples` |
+| `Storage.Memory.MaxObjectBytes` | 1 KiB to `Storage.MaxObjectBytes` | D25 |
+| `Storage.Memory.ActiveExpiryIntervalMs` | 10 to 10,000 | D17 |
+| `Storage.Memory.ActiveExpirySampleSize` | 1 to 1,000 | D17 |
+| `Storage.Memory.LockStripes` | 64 to 65,536, rounded up to a power of two | D9 |
+| `Storage.StructuredSnapshotDelaySeconds` | 0 to 3,600 | `0` = synchronous snapshot (D7) |
+| `Storage.MaxStructuredWriteBytes` | 1 KiB to 1 GiB | D25 |
+| `Storage.MaxRenderMembers` | 1 to 10,000,000 | [§5.1](#51-reading-a-structured-value) |
+| `Storage.MaxJsonDocumentBytes` | 1 KiB to 1 GiB | D28; both modes |
+| `Storage.VectorExactScanThreshold` | 0 to 1,000,000 | D31; Durable mode |
+| `Resp.NotifyKeyspaceEvents` | Redis flag string | Invalid flags: `400`, and Redis's error from `CONFIG SET` |
+| `Resp.MaxTransactionCommands` | 1 to 1,000,000 | |
+| `Resp.MaxSubscriptionsPerConnection` | 1 to 1,000,000 | |
+| `Resp.PubSubOutputBufferBytes` | 1 MiB to 1 GiB | A subscriber past this is disconnected, like Redis's pubsub output buffer limit |
+| `Resp.StreamNodeMaxEntries` | 1 to 1,000,000 | Exposed as `stream-node-max-entries` for `XADD ... LIMIT` semantics |
+| `RequestHistory.MemoryMaxEntries` | 0 to 1,000,000 | Memory mode only; `0` disables capture |
+
+**Live changes without restart:** eviction policy, memory limit (lowering it evicts immediately or,
+under `noeviction`, refuses growth), sample size, keyspace notification flags, active-expiry knobs,
+snapshot delay. They change through `PUT /v1.0/admin/settings` and RESP `CONFIG SET`; `CONFIG GET`
+reflects them. Changes that need a restart say so in the response and the dashboard, and a change
+of mode in either direction carries a data-loss warning.
+
+**Environment overrides:** `PEPPERX_MODE`, `PEPPERX_MEMORY_MAX_BYTES`,
+`PEPPERX_MEMORY_EVICTION_POLICY`.
+
+---
+
+## 5. Data types on the other protocols
+
+`DATA_TYPES.md` is written from this section and the shipped behavior. The rules have to be
+simple enough to state in a paragraph each.
+
+### 5.1 Reading a structured value
+
+Reading a hash, list, set, sorted set, or stream over REST (`GET /object`), S3 (`GetObject`),
+WebSockets (`Read`), or MCP (`pepperx_object_read`) returns its **JSON envelope** with
+`Content-Type: application/vnd.pepperx.value+json`. Strings are returned as their bytes, exactly as
+today.
+
+```json
+{ "Type": "Hash", "Encoding": "Utf8", "Count": 2,
+  "Value": { "name": "Ada", "visits": "42" },
+  "FieldExpiresUtc": { "visits": "2026-12-06T00:00:00.000Z" } }
+
+{ "Type": "List", "Encoding": "Utf8", "Count": 3, "Value": [ "job-1", "job-2", "job-3" ] }
+
+{ "Type": "Set", "Encoding": "Utf8", "Count": 2, "Value": [ "blue", "red" ] }
+
+{ "Type": "SortedSet", "Encoding": "Utf8", "Count": 2,
+  "Value": [ { "Member": "ada", "Score": 120 }, { "Member": "grace", "Score": 99.5 } ] }
+
+{ "Type": "Stream", "Encoding": "Utf8", "Count": 2, "LastId": "1733400000000-1",
+  "Value": [ { "Id": "1733400000000-0", "Fields": [ "temp", "21.5" ] },
+             { "Id": "1733400000000-1", "Fields": [ "temp", "21.7" ] } ],
+  "Groups": [ { "Name": "workers", "LastDeliveredId": "1733400000000-0",
+                "EntriesRead": 1, "Consumers": [ "w1" ], "Pending": 1 } ] }
+
+{ "Type": "Json", "Value": { "name": "Ada", "langs": [ "en", "fr" ], "age": 36 } }
+
+{ "Type": "BloomFilter", "Parameters": { "ErrorRate": 0.01, "Capacity": 1000, "Expansion": 2,
+  "NonScaling": false }, "Info": { "Filters": 1, "Items": 2, "SizeBytes": 1880 },
+  "Data": [ { "Iterator": 1, "Chunk": "<base64, BF.SCANDUMP format>" } ] }
+
+{ "Type": "TopK", "Parameters": { "K": 3, "Width": 8, "Depth": 7, "Decay": 0.9 },
+  "Value": [ { "Item": "page:/home", "Count": 412 } ], "Data": "<base64>" }
+
+{ "Type": "TimeSeries", "Retention": 86400000, "DuplicatePolicy": "BLOCK",
+  "Labels": { "sensor": "t1" }, "Rules": [ { "DestinationKey": "t1:hourly",
+  "Aggregation": "avg", "BucketDuration": 3600000, "AlignTimestamp": 0 } ],
+  "Count": 2, "Value": [ [ 1733400000000, 21.5 ], [ 1733400060000, 21.7 ] ] }
+
+{ "Type": "VectorSet", "Dimensions": 3, "Quantization": "Q8", "Count": 1,
+  "Value": [ { "Element": "doc:1", "Vector": [ 0.12, -0.4, 0.9 ],
+               "Attributes": { "year": 1999 } } ] }
+```
+
+The other probabilistic types follow the Top-K shape: `CuckooFilter` (parameters, `Info`, and
+`CF.SCANDUMP` chunks), `CountMinSketch` (`Width`, `Depth`, `Count`, `Data`), and `TDigest`
+(`Compression`, `Count`, `Min`, `Max`, `Data`). Search indexes are not keys and have no envelope;
+REST exposes them read-only at `GET /v1.0/containers/{c}/indexes` and `/indexes/{name}` (the
+`FT.INFO` fields as JSON), and they are created and changed with `FT.*` over RESP or `/command`.
+
+Rules that `DATA_TYPES.md` states one by one:
+
+- **Order is deterministic.** Hash fields by field bytes, sets by member bytes, sorted sets by score
+  then member (Redis order), lists by position, streams by id. Two reads of an unchanged value
+  return identical bytes and the same ETag.
+- **Encoding.** If any field, member, element, or stream field is not valid UTF-8, `Encoding` is
+  `Base64` and every string inside `Value` (and the `FieldExpiresUtc` keys) is base64.
+- **Scores** are JSON numbers, shortest round-trip; `inf` and `-inf` are the strings `"inf"` and
+  `"-inf"`.
+- **Stream fields** are a flat array of field, value pairs, because Redis allows repeated field
+  names within one entry.
+- **`Count`** is the total member count, even when the body is paged or truncated.
+- **Size.** Values with more than `Storage.MaxRenderMembers` members are truncated with
+  `"Truncated": true`. `?offset=&count=` pages through members of any structured value.
+- **Headers.** `x-pepperx-value-type`, `x-pepperx-member-count`, and `x-pepperx-version` on REST GET
+  and HEAD; `x-amz-meta-pepperx-value-type` on S3. `Content-Length` and ETag describe the JSON body.
+  Range requests apply to the JSON body.
+- **Listing.** Enumeration, search, and S3 `ListObjectsV2` show `ValueType`; `SizeBytes` (and S3
+  `Size`) for a structured value is the member byte total, not the JSON length.
+- **Geospatial and HyperLogLog** keys are a sorted set and a string respectively, exactly as Redis
+  stores them, so a geo key reads as a `SortedSet` envelope whose scores are 52-bit geohashes. The
+  metadata `EncodingHint` says `geo` or `hyperloglog`.
+- **Over RESP**, `GET` on a structured key replies `WRONGTYPE`, as in Redis.
+- **JSON** values put the document itself in `Value`, with key order and number formatting as
+  stored. Non-UTF-8 does not arise (JSON strings are Unicode).
+- **Sketches** (Bloom, Cuckoo, Count-min, Top-K, t-digest) are opaque: `Data` is base64 of the
+  sketch, readable only by writing it back (or, for Bloom and Cuckoo, by `LOADCHUNK` on Redis).
+  `Info` and Top-K's `Value` are informational and ignored on write.
+- **Vector sets** report vectors as the stored (quantized) values converted back to floats, so a
+  `Q8` or `BIN` set reads back with quantization error. Writing an envelope quantizes again.
+- **Time series** samples are `[timestamp ms, value]` pairs in timestamp order. Compaction rules are
+  written with the series; a destination key a rule names must already exist when the envelope is
+  written.
+
+### 5.2 Writing a structured value
+
+**Send the same envelope you read**, with `Content-Type: application/vnd.pepperx.value+json`, to
+REST `PUT /object`, S3 `PutObject`, WebSockets `Write` (`ValueType` plus `Value` fields), or MCP
+`pepperx_object_write` (`valueType` plus `value`). The key's existing value (of any type) is
+replaced with a new value of the envelope's `Type`, the same way `SET` replaces any value. Labels,
+tags, metadata object, and expiry are set exactly as for a string write.
+
+- `Count`, `Truncated`, and `LastId` are ignored on write. A stream envelope may include `Groups`
+  (restored with their last delivered ids; pending entries are not restored) and must give entry
+  ids in increasing order.
+- Duplicate hash fields or set members in the envelope are a `400`. A list may contain duplicates.
+- An envelope larger than `Storage.MaxStructuredWriteBytes` is a `413`.
+- Any other `Content-Type`, including plain `application/json`, stores the body as a **string**.
+  That is how PepperX behaves today, and it means an application that stores its own JSON documents
+  is unaffected.
+- Multipart uploads always produce strings.
+- An empty structured value (no members) is not stored and the key is deleted, because Redis never
+  keeps an empty hash, list, set, or sorted set. A stream with no entries but with `Groups` is kept,
+  as Redis keeps it.
+
+### 5.3 Metadata and expiry on structured values
+
+`PUT /object/metadata` (labels, tags, metadata object) and `PUT /object/expiry` work on every type
+and never change the value. Over RESP, `EXPIRE`, `TTL`, `PERSIST`, and the rest apply to any type.
+Hash field expiry is available over RESP and the command interface.
+
+### 5.4 The command interface
+
+```
+POST /v1.0/containers/{container}/command?key={key}
+{ "Command": "HINCRBY", "Arguments": [ "visits", 1 ] }
+
+200 { "Reply": 43 }
+```
+
+```
+POST /v1.0/containers/{container}/transaction
+{ "Watch": [ { "Key": "stock:42", "Version": 17 } ],
+  "Commands": [
+    { "Key": "stock:42", "Command": "DECRBY", "Arguments": [ 1 ] },
+    { "Key": "orders",   "Command": "RPUSH",  "Arguments": [ "order-981" ] } ] }
+
+200 { "Executed": true, "Replies": [ 6, 12 ] }
+200 { "Executed": false, "Replies": null }        (a watched key changed)
+```
+
+- The key is in the URL (or in each transaction entry), never in `Arguments`, which are the
+  command's remaining arguments. Commands with more than one key (`SMOVE`, `ZUNIONSTORE`, `LMOVE`,
+  `RENAME`) take the extra keys as arguments, and they must be in the same container.
+- Allowed: every data-type, string, bit, HyperLogLog, geo, stream, and key command in
+  [§6](#6-resp-command-coverage) that is not blocking, pub/sub, connection, server, or transaction
+  control.
+- **Reply mapping** (documented as a table in `DATA_TYPES.md`): simple and bulk strings become
+  JSON strings (base64 with `"ReplyEncoding": "Base64"` when not UTF-8), integers become numbers,
+  doubles become numbers (`"inf"`, `"-inf"`, `"nan"` as strings), nil becomes `null`, arrays become
+  arrays, maps become objects (or arrays of pairs when keys are not strings), sets become arrays,
+  and booleans become booleans. A Redis error reply becomes `400` with `ApiErrorEnum.CommandError`
+  and the Redis message verbatim (for example `WRONGTYPE Operation against a key holding the wrong
+  kind of value`).
+- `Version` for `Watch` comes from `x-pepperx-version` on any read, or from metadata.
+- Keyless commands (D33) such as `FT.SEARCH`, `TS.MRANGE`, and `JSON.MGET` omit `?key=`; the index
+  name or keys go in `Arguments`, and every key they reach must be in the URL's container.
+- WebSockets `Command`/`Transaction` and MCP `pepperx_command`/`pepperx_transaction` take the same
+  JSON and return the same replies.
+
+---
+
+## 6. RESP command coverage
+
+All commands below work in **both modes** unless the Mode column says otherwise. Every family has a
+parity script (T-RPS) and client interop cases (T-RIO). `COMMAND`, `COMMAND INFO`, and
+`COMMAND DOCS` are generated from one `RespCommandTable` (arity, flags, key specs, ACL categories),
+which the handler also uses for dispatch, arity errors, and key extraction.
+
+| Family | Commands | Mode |
+|---|---|---|
+| Connection | `PING`, `ECHO`, `HELLO`, `SELECT`, `QUIT`, `RESET`, `AUTH` (error), `CLIENT ID/GETNAME/SETNAME/INFO/LIST/NO-EVICT/NO-TOUCH`, `COMMAND`, `COMMAND COUNT/INFO/DOCS/LIST`, `CONFIG GET/SET/RESETSTAT`, `INFO` (all sections, real values), `TIME`, `LASTSAVE`, `DBSIZE` | Both |
+| Strings | `GET`, `SET` (all options), `SETNX`, `SETEX`, `PSETEX`, `GETEX`, `GETSET`, `GETDEL`, `MGET`, `MSET`, `MSETNX`, `STRLEN`, `APPEND`, `GETRANGE`, `SUBSTR`, `SETRANGE`, `INCR`, `DECR`, `INCRBY`, `DECRBY`, `INCRBYFLOAT`, `LCS` | Both |
+| Bitmaps and bitfields | `SETBIT`, `GETBIT`, `BITCOUNT`, `BITPOS`, `BITOP` (every operation the pinned Redis supports), `BITFIELD`, `BITFIELD_RO` | Both |
+| HyperLogLog | `PFADD`, `PFCOUNT`, `PFMERGE` | Both |
+| Keys | `DEL`, `UNLINK`, `EXISTS`, `TYPE`, `KEYS`, `SCAN` (with `TYPE`), `RENAME`, `RENAMENX`, `COPY` (same db), `TOUCH`, `RANDOMKEY`, `OBJECT ENCODING/FREQ/IDLETIME/REFCOUNT/HELP`, `MEMORY USAGE/STATS` | Both (`OBJECT FREQ/IDLETIME` and `MEMORY` report real values in Memory mode and documented approximations in Durable mode) |
+| Flush | `FLUSHDB [ASYNC\|SYNC]`, `FLUSHALL [ASYNC\|SYNC]` | Both (`FLUSHALL` clears every RESP-mapped container) |
+| Expiry | `EXPIRE`, `PEXPIRE`, `EXPIREAT`, `PEXPIREAT`, `PERSIST`, `TTL`, `PTTL`, `EXPIRETIME`, `PEXPIRETIME` | Both |
+| Hashes | `HSET`, `HSETNX`, `HGET`, `HMGET`, `HMSET`, `HGETALL`, `HDEL`, `HEXISTS`, `HLEN`, `HSTRLEN`, `HKEYS`, `HVALS`, `HINCRBY`, `HINCRBYFLOAT`, `HRANDFIELD`, `HSCAN`, `HGETDEL`, `HGETEX`, `HSETEX` | Both |
+| Hash field expiry | `HEXPIRE`, `HPEXPIRE`, `HEXPIREAT`, `HPEXPIREAT`, `HTTL`, `HPTTL`, `HEXPIRETIME`, `HPEXPIRETIME`, `HPERSIST` | Both |
+| Lists | `LPUSH`, `RPUSH`, `LPUSHX`, `RPUSHX`, `LPOP`, `RPOP`, `LLEN`, `LRANGE`, `LINDEX`, `LSET`, `LINSERT`, `LREM`, `LTRIM`, `LPOS`, `LMOVE`, `RPOPLPUSH`, `LMPOP` | Both |
+| Sets | `SADD`, `SREM`, `SMEMBERS`, `SISMEMBER`, `SMISMEMBER`, `SCARD`, `SPOP`, `SRANDMEMBER`, `SMOVE`, `SINTER`, `SINTERCARD`, `SINTERSTORE`, `SUNION`, `SUNIONSTORE`, `SDIFF`, `SDIFFSTORE`, `SSCAN` | Both |
+| Sorted sets | `ZADD` (NX/XX/GT/LT/CH/INCR), `ZINCRBY`, `ZREM`, `ZCARD`, `ZSCORE`, `ZMSCORE`, `ZRANK`, `ZREVRANK` (WITHSCORE), `ZCOUNT`, `ZLEXCOUNT`, `ZRANGE` (BYSCORE/BYLEX/REV/LIMIT/WITHSCORES), `ZRANGESTORE`, `ZREVRANGE`, `ZRANGEBYSCORE`, `ZREVRANGEBYSCORE`, `ZRANGEBYLEX`, `ZREVRANGEBYLEX`, `ZREMRANGEBYRANK`, `ZREMRANGEBYSCORE`, `ZREMRANGEBYLEX`, `ZPOPMIN`, `ZPOPMAX`, `ZMPOP`, `ZRANDMEMBER`, `ZUNION`, `ZINTER`, `ZDIFF`, `ZUNIONSTORE`, `ZINTERSTORE`, `ZDIFFSTORE`, `ZINTERCARD`, `ZSCAN` | Both |
+| Geospatial | `GEOADD` (NX/XX/CH), `GEOPOS`, `GEODIST`, `GEOHASH`, `GEOSEARCH`, `GEOSEARCHSTORE`, `GEORADIUS`, `GEORADIUSBYMEMBER`, `GEORADIUS_RO`, `GEORADIUSBYMEMBER_RO` | Both |
+| Streams | `XADD` (NOMKSTREAM, MAXLEN/MINID with `=`/`~` and LIMIT, explicit, `*`, and `ms-*` ids), `XLEN`, `XRANGE`, `XREVRANGE`, `XREAD` (COUNT, BLOCK, `$`, `+`), `XDEL`, `XTRIM`, `XSETID`, `XGROUP CREATE/CREATECONSUMER/DELCONSUMER/DESTROY/SETID`, `XREADGROUP` (`>`, ids, NOACK, BLOCK), `XACK`, `XPENDING` (summary and extended, IDLE), `XCLAIM` (all options), `XAUTOCLAIM`, `XINFO STREAM [FULL]/GROUPS/CONSUMERS` | Both |
+| JSON | `JSON.SET` (NX/XX), `JSON.GET` (paths, INDENT/NEWLINE/SPACE), `JSON.MGET`, `JSON.MSET`, `JSON.MERGE`, `JSON.DEL`, `JSON.FORGET`, `JSON.TYPE`, `JSON.CLEAR`, `JSON.TOGGLE`, `JSON.NUMINCRBY`, `JSON.NUMMULTBY`, `JSON.STRAPPEND`, `JSON.STRLEN`, `JSON.ARRAPPEND`, `JSON.ARRINDEX`, `JSON.ARRINSERT`, `JSON.ARRLEN`, `JSON.ARRPOP`, `JSON.ARRTRIM`, `JSON.OBJKEYS`, `JSON.OBJLEN`, `JSON.RESP`, `JSON.DEBUG MEMORY` | Both (D28) |
+| Bloom and Cuckoo | `BF.RESERVE`, `BF.ADD`, `BF.MADD`, `BF.INSERT`, `BF.EXISTS`, `BF.MEXISTS`, `BF.CARD`, `BF.INFO`, `BF.SCANDUMP`, `BF.LOADCHUNK`, `CF.RESERVE`, `CF.ADD`, `CF.ADDNX`, `CF.INSERT`, `CF.INSERTNX`, `CF.EXISTS`, `CF.MEXISTS`, `CF.DEL`, `CF.COUNT`, `CF.INFO`, `CF.SCANDUMP`, `CF.LOADCHUNK` | Both (D29) |
+| Count-min, Top-K, t-digest | `CMS.INITBYDIM`, `CMS.INITBYPROB`, `CMS.INCRBY`, `CMS.QUERY`, `CMS.MERGE`, `CMS.INFO`, `TOPK.RESERVE`, `TOPK.ADD`, `TOPK.INCRBY`, `TOPK.QUERY`, `TOPK.COUNT`, `TOPK.LIST`, `TOPK.INFO`, `TDIGEST.CREATE`, `TDIGEST.ADD`, `TDIGEST.MERGE`, `TDIGEST.RESET`, `TDIGEST.QUANTILE`, `TDIGEST.CDF`, `TDIGEST.RANK`, `TDIGEST.REVRANK`, `TDIGEST.BYRANK`, `TDIGEST.BYREVRANK`, `TDIGEST.MIN`, `TDIGEST.MAX`, `TDIGEST.TRIMMED_MEAN`, `TDIGEST.INFO` | Both (D29) |
+| Time series | `TS.CREATE`, `TS.ALTER`, `TS.ADD`, `TS.MADD`, `TS.INCRBY`, `TS.DECRBY`, `TS.DEL`, `TS.GET`, `TS.MGET`, `TS.RANGE`, `TS.REVRANGE`, `TS.MRANGE`, `TS.MREVRANGE`, `TS.QUERYINDEX`, `TS.INFO [DEBUG]`, `TS.CREATERULE`, `TS.DELETERULE` | Both (D30) |
+| Vector sets | `VADD`, `VSIM`, `VREM`, `VCARD`, `VDIM`, `VEMB`, `VGETATTR`, `VSETATTR`, `VINFO`, `VLINKS`, `VRANDMEMBER`, and any other `V*` command in the pinned release | Both (D31) |
+| Query Engine | `FT.CREATE`, `FT.ALTER`, `FT.DROPINDEX`, `FT.INFO`, `FT._LIST`, `FT.SEARCH`, `FT.AGGREGATE`, `FT.CURSOR READ/DEL`, `FT.EXPLAIN`, `FT.EXPLAINCLI`, `FT.PROFILE`, `FT.ALIASADD/UPDATE/DEL`, `FT.TAGVALS`, `FT.SPELLCHECK`, `FT.DICTADD/DEL/DUMP`, `FT.SYNUPDATE/SYNDUMP`, `FT.CONFIG GET/SET` | Both (D32) |
+| Blocking | `BLPOP`, `BRPOP`, `BLMOVE`, `BRPOPLPUSH`, `BLMPOP`, `BZPOPMIN`, `BZPOPMAX`, `BZMPOP`, `XREAD BLOCK`, `XREADGROUP BLOCK` | Both (D20) |
+| Transactions | `MULTI`, `EXEC`, `DISCARD`, `WATCH`, `UNWATCH` | Both (D10) |
+| Pub/sub | `SUBSCRIBE`, `UNSUBSCRIBE`, `PSUBSCRIBE`, `PUNSUBSCRIBE`, `PUBLISH`, `PUBSUB CHANNELS/NUMSUB/NUMPAT` | Both (D18) |
+| Keyspace notifications | `__keyspace@<db>__:<key>`, `__keyevent@<db>__:<event>`, all Redis flag classes including hash-field-expiry events | Both (D19) |
+| Not supported | `EVAL*`, `SCRIPT`, `FUNCTION`, `FCALL*`, `ACL`, `MODULE`, `MONITOR`, `CLIENT KILL/PAUSE/UNPAUSE/UNBLOCK/TRACKING`, `DEBUG`, `SAVE`, `BGSAVE`, `BGREWRITEAOF`, `REPLICAOF`, `SLAVEOF`, `CLUSTER`, `SWAPDB`, `MOVE`, `MIGRATE`, `DUMP`, `RESTORE`, `SSUBSCRIBE`, `SPUBLISH`, `SUNSUBSCRIBE`, `WAIT`, `WAITAOF`, `FAILOVER`, `SHUTDOWN`, `PFDEBUG`, `PFSELFTEST`, `FT.ADD`/`FT.GET` and other commands the pinned Redis itself no longer ships | Reply `-ERR unknown command '<cmd>', with args beginning with: ...` exactly as Redis words it |
+
+**HyperLogLog** uses Redis's exact representation (the `HYLL` header, sparse and dense encodings,
+MurmurHash64A, the same register estimator), so `PFCOUNT` returns the same number Redis does for the
+same inputs, and an HLL string copied between PepperX and Redis with `GET`/`SET` keeps working.
+
+**Geospatial** uses Redis's 52-bit geohash interleaving, its WGS84 bounds, and its haversine
+distance with the same earth radius, so `GEOPOS`, `GEODIST`, `GEOHASH`, and search ordering match
+Redis to the digit.
+
+---
+
+## 7. Error mapping
+
+| Condition | REST | S3 | RESP | WebSockets / MCP |
+|---|---|---|---|---|
+| Memory mode: write exceeds `MaxMemoryBytes`, nothing evictable | `507 Insufficient Storage`, `InsufficientStorage` | `503 SlowDown` naming the memory limit | `-OOM command not allowed when used memory > 'maxmemory'.` | `InsufficientStorage` |
+| String over the size ceiling | `413 ObjectTooLarge` | `EntityTooLarge` | `-ERR string exceeds maximum allowed size (proto-max-bulk-len)` | `ObjectTooLarge` |
+| Envelope over `MaxStructuredWriteBytes` | `413 ObjectTooLarge` | `EntityTooLarge` | n/a | `ObjectTooLarge` |
+| Malformed envelope (bad JSON, unknown `Type`, duplicate members, decreasing stream ids, bad base64, non-numeric score) | `400 InvalidValueEnvelope` naming the problem and the JSON path | `400 InvalidArgument` | n/a | `InvalidValueEnvelope` |
+| Command against the wrong type | `400 CommandError` with the Redis text | n/a | `-WRONGTYPE Operation against a key holding the wrong kind of value` | `CommandError` |
+| Any other Redis error from a command | `400 CommandError` with the Redis text | n/a | The Redis text | `CommandError` |
+| Command not allowed on the command interface | `400 CommandNotAllowed` | n/a | n/a | `CommandNotAllowed` |
+| Transaction aborted by a watched key | `200` with `Executed: false` | n/a | Null array (RESP2 `*-1`, RESP3 `_`) | `Executed: false` |
+| Durable pub/sub message over 7,900 bytes | n/a | n/a | `-ERR message exceeds 7900 bytes in Durable mode` | n/a |
+| Rehydrate in Memory mode | `409 NotSupportedInMode` | n/a | n/a | n/a |
+| Restart in Memory mode without confirmation | `409 DataLossConfirmationRequired` | n/a | n/a | n/a |
+| Memory-only endpoint in Durable mode (`/admin/memory`) | `404 NotSupportedInMode` | n/a | n/a | `NotSupportedInMode` |
+
+---
+
+## 8. New and modified files
+
+### New files (one public type per file)
+
+**Core, shared (`src/PepperX.Core/DataTypes/`):** `IDataTypeEngine.cs`, `DataTypeEngineFactory.cs`,
+`ValueEnvelope.cs`, `ValueEnvelopeReader.cs`, `ValueEnvelopeWriter.cs`, `ValueSnapshotCodec.cs`
+(binary encoding for PXE1 v2), `StreamId.cs`, `StreamEntry.cs`, `StreamGroupInfo.cs`,
+`StreamPendingEntry.cs`, `ScoreBound.cs`, `LexBound.cs`, `ScoreFormatter.cs`, `GeoHash.cs`,
+`GeoMath.cs`, `HyperLogLog.cs`, `MurmurHash64A.cs`, `BitOperations.cs`, `BitFieldOperation.cs`,
+`GlobPattern.cs`, `CommandReply.cs` (typed reply tree), `CommandReplyJsonMapper.cs`,
+`KeyLockOrder.cs`, plus request and result types per operation family (`HashSetResult.cs`,
+`ListPopResult.cs`, `SortedSetRangeQuery.cs`, `StreamReadQuery.cs`, and so on; named types, no
+tuples).
+
+**Core, cross-cutting:** `Services/TransactionCoordinator.cs`, `Services/IPubSubBroker.cs`,
+`Services/LocalPubSubBroker.cs`, `Services/PostgresqlPubSubBroker.cs`,
+`Services/BlockingRegistry.cs`, `Services/StructuredSnapshotWriter.cs`,
+`Services/HashFieldExpiryService.cs`, `Enums/ValueTypeEnum.cs`, `Enums/ServerModeEnum.cs`,
+`Enums/EvictionPolicyEnum.cs`, `Settings/MemoryStorageSettings.cs`,
+`Exceptions/CommandException.cs`, `Exceptions/InsufficientStorageException.cs`,
+`Exceptions/InvalidValueEnvelopeException.cs`.
+
+**Memory mode (`src/PepperX.Core/Memory/`, `Database/Memory/`, `Storage/Memory/`):** `MemoryStore`,
+`MemoryContainer`, `MemoryContainerGate`, `MemoryEntry`, `MemoryValue` and one subclass per type,
+`SkipList`, `StreamTree`, `ByteKey`, `MemoryPayload`, `MemoryPayloadStream`, `MemoryLockTable`,
+`MemoryAccountant`, `MemoryEvictor`, `EvictionPool`, `MemoryExpiryIndex`, `MemoryActiveExpiry`,
+`MemoryDataTypeEngine`, `MemoryStatistics`, `MemoryMetadataDatabaseDriver` with
+`Implementations/Memory*Methods.cs` for each interface, and `MemoryExtentStorageDriver`.
+
+**Durable mode (`src/PepperX.Core/Database/Postgresql/`):** `PostgresqlDataTypeEngine.cs`,
+`Implementations/PostgresqlHashMethods.cs`, `PostgresqlListMethods.cs`, `PostgresqlSetMethods.cs`,
+`PostgresqlSortedSetMethods.cs`, `PostgresqlStreamMethods.cs`, `PostgresqlKeyLockMethods.cs`,
+`Queries/` files for each, and migration 7 in `PostgresqlMigrations.cs`.
+
+**Server (`src/PepperX.Server/Api/Resp/`):** `RespCommandTable.cs`, `RespCommandSpec.cs`,
+`RespKeySpec.cs`, one file per family (`RespStringCommands`, `RespBitCommands`,
+`RespHyperLogLogCommands`, `RespKeyCommands`, `RespHashCommands`, `RespListCommands`,
+`RespSetCommands`, `RespSortedSetCommands`, `RespGeoCommands`, `RespStreamCommands`,
+`RespTransactionCommands`, `RespPubSubCommands`, `RespServerCommands`), `RespReplyWriter.cs`
+(`CommandReply` to RESP2 and RESP3), and `RespKeyspaceNotifier.cs`. `RespProtocolHandler.cs` (958
+lines today) shrinks to framing, connection state, and dispatch.
+
+**Redis 8 types (`src/PepperX.Core/DataTypes/Json/`, `Probabilistic/`, `TimeSeries/`, `Vectors/`,
+`Search/`):** `JsonDocument`, `JsonPath` (JSONPath and legacy parser and evaluator),
+`JsonFormatter`; `BloomFilter`, `ScalingBloomFilter`, `CuckooFilter`, `CountMinSketch`, `TopK`
+(HeavyKeeper), `TDigest`, `ChunkDumpCodec`; `TimeSeriesChunk`, `Aggregator` (one per aggregation),
+`LabelFilter`, `CompactionRule`; `HnswGraph`, `VectorQuantizer`, `RandomProjection`,
+`VectorFilterExpression`; `SearchIndexDefinition`, `Tokenizer`, `SnowballStemmer`, `StopWords`,
+`QueryParser` (per dialect), `QueryPlan`, `Scorer` (BM25STD, BM25, TFIDF, TFIDF.DOCNORM, DISMAX,
+DOCSCORE, HAMMING), `AggregatePipeline`, `Reducer` (one per reducer), `ApplyExpression`,
+`SearchCursorTable`, `MemorySearchIndex`, `PostgresqlSearchIndex`. RESP families
+`RespJsonCommands`, `RespBloomCommands`, `RespCuckooCommands`, `RespCountMinCommands`,
+`RespTopKCommands`, `RespTDigestCommands`, `RespTimeSeriesCommands`, `RespVectorSetCommands`,
+`RespSearchCommands`.
+
+**Server REST:** `Api/Rest/CommandRoutes.cs` (command and transaction), `Api/Rest/MemoryRoutes.cs`,
+`Api/Rest/IndexRoutes.cs`.
+
+**Tests:** `TestTarget.cs`, `TestTargetEnum.cs`, `SharedMemoryServer.cs`, `TwoNodeCluster.cs`,
+`RedisScript.cs` (generalized from `RespScriptStep`), `RedisParityRunner.cs`,
+`MultiConnectionScript.cs`, `RedisFuzzer.cs`, `Fixtures/` (a v0.1.4 database dump for migration
+tests), and the suites in Appendix A.
+
+**Docs and assets:** `DATA_TYPES.md`, `MEMORY_MODE.md`, `SEARCH.md`, `docker/compose.memory.yaml`,
+`docker/config/memory.json`, `pepperx.memory.json`, `docker/grafana/dashboards/pepperx-memory.json`,
+`docker/grafana/dashboards/pepperx-data-types.json`, `tests/RedisBenchmark.sh` and `.bat`,
+`tests/redis-py/interop.py`, `tests/ioredis/interop.mjs`, `tests/newman.sh` and `.bat`.
+
+### Modified files (highlights)
+
+`StorageDriverTypeEnum`, `DatabaseTypeEnum`, `StorageSettings`, `RespSettings`,
+`RequestHistorySettings`, `SettingsManager`, `MetadataDatabaseDriverFactory`, a new
+`ExtentStorageDriverFactory` (replacing direct construction in `PepperXServer` and `Bootstrapper`),
+`PepperXServer`, `Bootstrapper`, `Extent`, `ObjectMetadata`, `ObjectEvent`, `ObjectEventTypeEnum`,
+`EnumerationQuery`, `Converters`, `PostgresqlExtentMethods` (new columns, version bump on write),
+`ExtentHeader`, `ExtentFormatConstants`, `ExtentFormatReader`, `ExtentFormatWriter` (format version
+2), `RehydrationService`, `JanitorService`, `ExpirySweeperService`, `ObjectReadService`,
+`ObjectWriteService`, `ObjectDeleteService`, `StatisticsService`, `ContainerCacheManager` call
+sites, every REST route file, the S3, WebSocket, and MCP handlers, `PepperXTelemetry`,
+`TelemetryModule`, `ApiErrorEnum`, `docker/compose.test.yaml`.
+
+---
+
+## 9. Conformance rules that apply most here
+
+- **No `var`, no tuples, usings inside the namespace, one public type per file, XML docs on public
+  members, `_PascalCase` private fields, `ConfigureAwait(false)` on every await in Core and Server,
+  a `CancellationToken` on every async method, `TreatWarningsAsErrors`.** The engine interface has
+  well over a hundred operations; each returns a named type.
+- **SQL only in `Database/Postgresql/Queries/`**, handwritten and parameterized. Member values are
+  always parameters (`bytea`), never interpolated.
+- **No `lock` around an `await`.** Memory stripes and gates are async-aware. Lock order is always
+  ascending, in both modes, and `KeyLockOrder` is the single place that computes it.
+- **No hidden allocations on the Memory-mode hot path.** `GET`/`SET`/`INCR`/`HGET`/`HSET` must not
+  allocate beyond the reply buffer and the value: no LINQ, no capturing closures, no binary-to-string
+  conversions except the cached object key.
+- **Core references no protocol types.** `CommandReply` is a Core type; RESP framing stays in Server.
+- **Tunables are properties over private defaults**, not `const`.
+- **Existing interfaces keep their shape.** New capabilities go on new interfaces
+  (`IDataTypeEngine`, `IPubSubBroker`); if an existing interface needs a member, it gets a default
+  implementation and a Progress Log note.
+- **Docs: no em-dashes, humanizer pass on every prose document.**
+
+---
+
+## Phase M0: Foundations
+
+- [x] **M0-01** Add `Memory` to `StorageDriverTypeEnum` and `DatabaseTypeEnum`.
+- [x] **M0-02** `ValueTypeEnum`, `ServerModeEnum`, `EvictionPolicyEnum` (Redis-name serialization,
+  PascalCase accepted).
+- [x] **M0-03** `MemoryStorageSettings` and the new `Storage`, `Resp`, and `RequestHistory` settings
+  per [§4](#4-settings-and-configuration), with clamped setters, `Validate`, and `Clone`.
+- [x] **M0-04** `PepperXSettings.Mode` (computed) and mode validation (D1); `SettingsManager`
+  environment overrides; a startup failure prints one line and exits non-zero.
+- [x] **M0-05** `ExtentStorageDriverFactory` and the `Memory` branch in
+  `MetadataDatabaseDriverFactory` (throwing until M2 and M3 land, under a test that expects it).
+- [x] **M0-06** `ApiErrorEnum`: `InsufficientStorage`, `NotSupportedInMode`,
+  `DataLossConfirmationRequired`, `InvalidValueEnvelope`, `CommandError`, `CommandNotAllowed`, with
+  HTTP mapping in `RouteHelpers`.
+- [x] **M0-07** Pin the Redis 8.x parity image (D4) in `docker/compose.test.yaml`; re-run the
+  existing `RespRedisParitySuite` against it and re-baseline any reply that changed since 7.4,
+  recording each change in the Progress Log.
+- [x] **M0-08** Owner confirmation of D3 recorded in the Progress Log: all Redis 8 types are in
+  v0.2.0.
+
+**Tests:** T-SET-01 to T-SET-40. **Gate:** zero-warning build on net8.0 and net10.0; all existing
+suites green.
+
+---
+
+## Phase M1: Value model, envelope, and codecs
+
+- [x] **M1-01** `ValueType`, `Version`, `MemberCount`, `MemberBytes`, `EncodingHint` on `Extent`,
+  `ObjectMetadata`, `ObjectEvent`, and response DTOs; `Modified` event type and `Command` (D22).
+- [x] **M1-02** `IDataTypeEngine` with every operation family, its request and result types, and
+  `CommandReply`. Document each operation's Redis command and complexity in XML docs.
+- [x] **M1-03** `ValueEnvelopeWriter` and `ValueEnvelopeReader` per
+  [§5](#5-data-types-on-the-other-protocols), with deterministic ordering, UTF-8 detection and
+  base64, score formatting, paging, truncation, and error reporting by JSON path.
+- [x] **M1-04** `ValueSnapshotCodec`: compact binary encoding of each type for PXE1 version 2, and
+  `ExtentFormat*` support for version 2 headers with `ValueType`. Version 1 files still read.
+- [x] **M1-05** Shared algorithms, each unit-tested against vectors captured from the pinned Redis:
+  `ScoreFormatter` (RESP2 and RESP3 double formatting), `ScoreBound`, `LexBound`, `GlobPattern`,
+  `StreamId` (parse, compare, increment, `*` and `ms-*` generation), `GeoHash` and `GeoMath`,
+  `HyperLogLog` with `MurmurHash64A` (sparse, dense, merge, estimator), `BitOperations`, and
+  `BitFieldOperation`.
+- [x] **M1-06** `CommandReplyJsonMapper` per [§5.4](#54-the-command-interface).
+
+**Tests:** T-ENV-01 to T-ENV-60, T-ALG-01 to T-ALG-80. **Gate:** codecs and algorithms match Redis
+vectors exactly.
+
+---
+
+## Phase M2: Memory storage driver
+
+- [ ] **M2-01** `MemoryPayload` and `MemoryPayloadStream` (segmented, immutable, seekable, ranges).
+- [ ] **M2-02** `MemoryExtentStorageDriver` implementing all of `IExtentStorageDriver`, hashing while
+  reading and enforcing `MaxObjectBytes` before buffering an oversized body.
+- [ ] **M2-03** Expiry records, manifests, capacity (limit and accounted bytes), multipart parts
+  counted against the memory limit, temp cleanup returning 0.
+
+**Tests:** T-MSD-01 to T-MSD-40 and the storage contract suite T-CON-S for both drivers. **Gate:**
+contract parity with the disk driver.
+
+---
+
+## Phase M3: Memory metadata driver
+
+- [ ] **M3-01** `MemoryStore`: containers, RESP index map (unique), ordered key index, label and tag
+  indexes, side tables.
+- [ ] **M3-02** `MemoryContainerMethods`, `MemoryExtentMethods` (the full active/deleting state
+  machine, expiry conditions with `beforeCommit`, claim, counts, enumeration with every
+  `EnumerationQuery` field), `MemoryReadLeaseMethods` (D16), `MemoryNodeMethods`,
+  `MemoryEventMethods`, `MemoryRequestHistoryMethods` (ring buffer, D24), `MemoryMultipartMethods`.
+- [ ] **M3-03** `MemoryMetadataDatabaseDriver`; enumeration stable under concurrent writes.
+
+**Tests:** T-MMD-01 to T-MMD-60, plus every `Database*Suite` case on the Memory target. **Gate:**
+metadata contract suites green on both drivers with identical case lists.
+
+---
+
+## Phase M4: Memory accounting and eviction
+
+- [ ] **M4-01** `MemoryAccountant` with the formula in [§3.3](#33-memory-mode), and `MemoryStatistics`.
+- [ ] **M4-02** Admission under the key stripe: reserve, evict if needed, retry once, else
+  `InsufficientStorageException`. Shrinking writes never fail.
+- [ ] **M4-03** `MemoryEvictor` and `EvictionPool` with all eight policies, Redis-style LRU clock and
+  logarithmic LFU counter with decay (`lfu-log-factor` 10, `lfu-decay-time` 1). Eviction publishes
+  `Deleted` with reason `Evicted` and the `evicted` notification.
+- [ ] **M4-04** Live limit and policy changes; background eviction after lowering the limit.
+
+**Tests:** T-ACC-01 to T-ACC-30, T-EVI-01 to T-EVI-45. **Gate:** exact accounting for every type;
+each policy picks the right victims.
+
+---
+
+## Phase M5: Memory expiry
+
+- [ ] **M5-01** `MemoryExpiryIndex`, lazy expiry on every access path, `Expired` emitted once.
+- [ ] **M5-02** `MemoryActiveExpiry` for keys and hash fields (D17), with the `pepperx.expiry.*`
+  metrics, a 25 ms budget per pass, and an injectable clock for tests.
+- [ ] **M5-03** All existing expiry semantics hold in Memory mode.
+
+**Tests:** T-EXP-01 to T-EXP-40. **Gate:** expiry parity with Durable mode and Redis.
+
+---
+
+## Phase M6: Memory engine and server wiring
+
+- [ ] **M6-01** `MemoryDataTypeEngine` for every operation in `IDataTypeEngine` (strings, bits, HLL,
+  keys, hashes with field expiry, lists, sets, sorted sets, geo, streams), atomic under stripes
+  (D9), honoring the parity checklist.
+- [ ] **M6-02** `PepperXServer` in Memory mode: drivers from the factories; skip the cache manager,
+  rehydration service, snapshot writer, and Durable sweeper; start active expiry; force the D2
+  settings with warnings; startup banner; shutdown log of discarded keys and bytes.
+- [ ] **M6-03** `Bootstrapper` rehydrate refuses in Memory mode (exit code 2, one line).
+- [ ] **M6-04** `StatisticsService` mode and memory section.
+
+**Tests:** T-SRV-01 to T-SRV-35; every existing suite that is not inherently Durable runs on the
+Memory target. **Gate:** the whole existing product works in Memory mode before new RESP features.
+
+---
+
+## Phase M7: Durable schema
+
+- [ ] **M7-01** Migration 7 per [§3.4](#34-durable-mode-structured-values): idempotent, version-gated,
+  a no-op on a second start, and safe on a database with v0.1.4 data (existing extents become
+  `value_type = String`, `version = 0`).
+- [ ] **M7-02** `Converters` and `PostgresqlExtentMethods` read and write the new columns; every
+  write path bumps `version`.
+- [ ] **M7-03** Queries for each member table, in `Queries/`.
+- [ ] **M7-04** The Redis 8 type tables (JSON, sketches, time series, vector sets, search) in the same
+  migration, so a v0.2.0 database has one schema version; their queries land with each type's phase.
+
+**Tests:** T-DMG-01 to T-DMG-15. **Gate:** migration clean on a fresh database and on a copy of a
+v0.1.4 database (fixture dump committed under `src/Test.Shared/Fixtures/`).
+
+---
+
+## Phase M8: Durable engine
+
+- [ ] **M8-01** `PostgresqlKeyLockMethods`: 64-bit lock ids from container id and key, ascending
+  acquisition, transaction scope.
+- [ ] **M8-02** `PostgresqlDataTypeEngine` for every operation in `IDataTypeEngine`, one transaction
+  per command (D8), using the member tables. String commands run the existing services inside the
+  key lock, so strings keep their extent files, checksums, cache, and leases.
+- [ ] **M8-03** Replace the compare-and-swap loop for the `INCR` family and the other read-modify-write
+  string commands with the key lock; `Resp.CasRetryCount` becomes ignored and documented as obsolete.
+- [ ] **M8-04** List position allocation and renumbering; sorted-set rank queries; stream id
+  generation under the key lock; consumer-group pending-entries bookkeeping.
+- [ ] **M8-05** Hash field expiry: lazy checks in every hash query (`expires_utc > now()`), and the
+  sweeper extended to delete expired fields (and the key when the last field expires), with
+  `hexpired` notifications.
+- [ ] **M8-06** `StructuredSnapshotWriter` (D7): dirty tracking, debounced writes, synchronous mode at
+  `0`, pickup of dirty values left by a dead node, and the `snapshot_utc` column.
+- [ ] **M8-07** `RehydrationService`: version 2 snapshots rebuild member rows; `Verify` reports stale
+  snapshots; `Rebuild` restores values as of their snapshot.
+- [ ] **M8-08** Replacement between string and structured values through the existing replace path;
+  janitor purges member rows (cascade) and snapshot files.
+- [ ] **M8-09** Janitor removes extent files with no `extents` row older than one hour (orphans from
+  aborted Durable transactions, D10), logged at Info.
+- [ ] **M8-10** Cache manager bypass for structured values (D21).
+
+**Tests:** T-DEN-01 to T-DEN-60, T-DSN-01 to T-DSN-25. **Gate:** every engine operation passes the
+same engine contract suite (T-ENG) as the Memory engine; two-node atomicity cases green.
+
+---
+
+## Phase M9: RESP restructuring, strings, bits, HyperLogLog, keys, server commands
+
+- [ ] **M9-01** `RespCommandTable` for every command in [§6](#6-resp-command-coverage); `COMMAND`,
+  `COMMAND INFO`, `COMMAND DOCS`, `COMMAND COUNT`, and `COMMAND LIST` generated from it; arity errors
+  in Redis's text.
+- [ ] **M9-02** Split `RespProtocolHandler` into framing, dispatch, and per-family files over
+  `IDataTypeEngine`; `RespReplyWriter` for RESP2 and RESP3; `denyoom` refusal in Memory mode;
+  telemetry once in dispatch.
+- [ ] **M9-03** String, bit, HyperLogLog, and key families, both modes.
+- [ ] **M9-04** `INFO` with real `server`, `clients`, `memory`, `stats`, `persistence` (Durable:
+  PostgreSQL and snapshot state; Memory: disabled), `keyspace`, `commandstats`, and `errorstats`
+  sections; `CONFIG GET/SET` for the keys in §4 plus the read-only keys clients probe.
+- [ ] **M9-05** `OBJECT` and `MEMORY` per mode; `CLIENT INFO/LIST/NO-EVICT/NO-TOUCH`; `RESET`.
+
+**Tests:** T-STR, T-BIT, T-HLL, T-KEY, T-SRVC, and their T-RPS scripts, per target. **Gate:**
+existing RESP suites green on both targets; new parity scripts match Redis byte for byte.
+
+---
+
+## Phase M10: Hashes, lists, sets, sorted sets
+
+- [ ] **M10-01** Hash family including `HGETDEL`, `HGETEX`, `HSETEX`, and field expiry commands.
+- [ ] **M10-02** List family including `LPOS` options and `LMPOP`.
+- [ ] **M10-03** Set family including `SINTERCARD` and the store variants.
+- [ ] **M10-04** Sorted-set family with every range form, `WEIGHTS`/`AGGREGATE`, and Redis's flag
+  conflict errors.
+- [ ] **M10-05** `*SCAN` cursors for hashes, sets, and sorted sets in both modes (Durable cursors
+  encode the last member seen, so they stay valid across nodes).
+- [ ] **M10-06** Empty values delete the key; `Modified` events and type-specific notifications for
+  every mutating command; `WRONGTYPE` on every cross-type command; `OBJECT ENCODING` reports
+  Redis-compatible encodings (`listpack`, `hashtable`, `quicklist`, `intset`, `skiplist`) by Redis's
+  size thresholds.
+
+**Tests:** T-HSH, T-HFE, T-LST, T-SETD, T-ZST, their T-RPS scripts, T-ATM cases for each, per
+target. **Gate:** parity scripts match Redis; two-node atomicity green.
+
+---
+
+## Phase M11: Geospatial and streams
+
+- [ ] **M11-01** Geo family over sorted sets, with Redis's geohash, distance, unit, and ordering
+  rules, `ANY`, `COUNT`, `ASC`/`DESC`, `WITHCOORD`/`WITHDIST`/`WITHHASH`, `STOREDIST`.
+- [ ] **M11-02** Stream entries: `XADD` (all id forms, trimming with exact and approximate `MAXLEN`
+  and `MINID`, `LIMIT`, `NOMKSTREAM`), `XLEN`, `XRANGE`/`XREVRANGE` (exclusive `(` bounds, `COUNT`),
+  `XDEL`, `XTRIM`, `XSETID`, and non-blocking `XREAD`.
+- [ ] **M11-03** Consumer groups: `XGROUP` subcommands, non-blocking `XREADGROUP` (`>` and history),
+  `XACK`, `XPENDING` (summary, extended, `IDLE`, consumer filter), `XCLAIM` (`IDLE`, `TIME`,
+  `RETRYCOUNT`, `FORCE`, `JUSTID`, `LASTID`), `XAUTOCLAIM` (deleted-id reporting),
+  `XINFO STREAM [FULL]`, `XINFO GROUPS`, `XINFO CONSUMERS`, with entries-read and lag as Redis
+  computes them. Blocking forms land in M12.
+
+**Tests:** T-GEO, T-XST, T-XGR, their T-RPS scripts, per target. **Gate:** geo values match Redis to
+the digit; stream parity scripts match.
+
+---
+
+## Phase M11A: JSON
+
+- [ ] **M11A-01** `JsonDocument` (ordered objects, Redis number semantics), `JsonPath` (JSONPath with
+  filters, recursive descent, slices, unions, and legacy paths with their single-value replies),
+  `JsonFormatter` (byte-identical `JSON.GET` output with `INDENT`/`NEWLINE`/`SPACE`).
+- [ ] **M11A-02** Engine operations in both engines (D28); `Storage.MaxJsonDocumentBytes`.
+- [ ] **M11A-03** `RespJsonCommands` for every command in §6, RESP2 and RESP3 reply shapes, Redis's
+  error texts (`ERR new objects must be created at the root`, path errors, wrong types).
+- [ ] **M11A-04** JSON envelope reads and writes on every protocol; `Modified` events and `json.*`
+  keyspace notifications.
+
+**Tests:** T-JSN, its T-RPS scripts, T-ATM JSON cases, per target. **Gate:** parity scripts match Redis
+byte for byte, including formatting and number output.
+
+---
+
+## Phase M11B: Probabilistic types
+
+- [ ] **M11B-01** `BloomFilter`/`ScalingBloomFilter` and `CuckooFilter` with Redis's hash functions,
+  sizing, expansion, and `SCANDUMP`/`LOADCHUNK` chunk format (`ChunkDumpCodec`).
+- [ ] **M11B-02** `CountMinSketch`, `TopK` (HeavyKeeper with Redis's decay and lookup table), and
+  `TDigest` (Redis's merging digest, compression, and interpolation).
+- [ ] **M11B-03** Engine operations in both engines (D29); Durable page-level writes in `sketch_pages`.
+- [ ] **M11B-04** RESP families for `BF`, `CF`, `CMS`, `TOPK`, `TDIGEST`; envelopes; events and
+  notifications.
+
+**Tests:** T-BLM, T-CUK, T-CMS, T-TPK, T-TDG, their T-RPS scripts, per target. **Gate:** identical
+answers to Redis for the same inputs; a filter dumped from Redis loads into PepperX in both modes and
+the reverse.
+
+---
+
+## Phase M11C: Time series
+
+- [ ] **M11C-01** `TimeSeriesChunk` (Memory), every `Aggregator` (`avg`, `sum`, `min`, `max`, `range`,
+  `count`, `first`, `last`, `std.p`, `std.s`, `var.p`, `var.s`, `twa`, and any others in the pinned
+  release), `LabelFilter` (`=`, `!=`, `=(a,b)`, `!=(a,b)`, empty-value forms), `CompactionRule`.
+- [ ] **M11C-02** Engine operations in both engines (D30), including duplicate policies, `IGNORE`,
+  retention trimming, and compaction inside the write.
+- [ ] **M11C-03** `RespTimeSeriesCommands`; multi-key commands over the container's label index;
+  `GROUPBY`/`REDUCE`; envelopes; events and `ts.*` notifications.
+
+**Tests:** T-TSR, its T-RPS scripts, per target. **Gate:** parity scripts match Redis, including every
+aggregator and bucket-alignment case.
+
+---
+
+## Phase M11D: Vector sets
+
+- [ ] **M11D-01** `HnswGraph` (insert, delete with relinking, search with `EF` and `EPSILON`),
+  `VectorQuantizer` (`Q8`, `BIN`, `NOQUANT`), `RandomProjection` for `REDUCE`, and
+  `VectorFilterExpression` (Redis's filter grammar over JSON attributes).
+- [ ] **M11D-02** Engine operations in both engines (D31), including the Durable per-node graph cache
+  and exact scan below `Storage.VectorExactScanThreshold`.
+- [ ] **M11D-03** `RespVectorSetCommands` with `VALUES`/`FP32` input forms, `WITHSCORES`,
+  `WITHATTRIBS`, `COUNT`, `FILTER-EF`, `TRUTH`, `NOTHREAD` (accepted); envelopes; events and
+  notifications.
+
+**Tests:** T-VEC, its T-RPS scripts, per target. **Gate:** exact results equal Redis; approximate
+results reach recall of at least 0.95 at the default `EF` on a 100,000-element set.
+
+---
+
+## Phase M11E: Query Engine
+
+- [ ] **M11E-01** `SearchIndexDefinition` and `FT.CREATE`/`FT.ALTER`/`FT.DROPINDEX`/`FT.INFO`/`FT._LIST`,
+  aliases, background indexing of existing keys with progress in `FT.INFO`, index persistence in
+  both modes (Durable: `search_indexes`; Memory: lost on restart with the data).
+- [ ] **M11E-02** Index maintenance inside the write path on every protocol, both modes (D32): hash and
+  JSON writes, field expiry, key expiry, eviction, rename, delete, and type change all update or
+  remove the document.
+- [ ] **M11E-03** `Tokenizer`, `StopWords`, `SnowballStemmer` (every language the pinned Redis
+  supports), field weights, `NOSTEM`, `PHONETIC`, `SORTABLE`, `UNF`, `NOINDEX`, `WITHSUFFIXTRIE`,
+  `INDEXEMPTY`, `INDEXMISSING`, `CASESENSITIVE`, `SEPARATOR`.
+- [ ] **M11E-04** `QueryParser` for each dialect: terms, phrases, `SLOP`/`INORDER`, prefix, suffix,
+  infix, wildcard, fuzzy, numeric ranges, tags, geo radius and `GEOSHAPE` (`WITHIN`, `CONTAINS`,
+  `INTERSECTS`, `DISJOINT`), vector KNN and range queries with `PARAMS`, boolean, negation,
+  optional terms, field modifiers, attributes (`$weight`, `$slop`, `$inorder`, `$phonetic`).
+- [ ] **M11E-05** `FT.SEARCH` options: `NOCONTENT`, `VERBATIM`, `NOSTOPWORDS`, `WITHSCORES`,
+  `WITHPAYLOADS`, `WITHSORTKEYS`, `FILTER`, `GEOFILTER`, `INKEYS`, `INFIELDS`, `RETURN` (with `AS`
+  and JSON paths), `SUMMARIZE`, `HIGHLIGHT`, `SCORER`, `EXPLAINSCORE`, `SORTBY`, `LIMIT`, `TIMEOUT`,
+  `PARAMS`, `DIALECT`; every `Scorer`.
+- [ ] **M11E-06** `FT.AGGREGATE`: `LOAD`, `GROUPBY` with every `Reducer`, `APPLY` with every function in
+  Redis's expression language, `FILTER`, `SORTBY` with `MAX`, `LIMIT`, `WITHCURSOR`, `FT.CURSOR`.
+- [ ] **M11E-07** `FT.EXPLAIN`, `FT.EXPLAINCLI`, `FT.PROFILE`, `FT.TAGVALS`, `FT.SPELLCHECK` with
+  dictionaries, synonyms, `FT.CONFIG`.
+- [ ] **M11E-08** REST `GET /indexes` and `/indexes/{name}`; Durable two-node consistency (a write on
+  node A is searchable on node B as soon as it commits).
+
+**Tests:** T-FTS, its T-RPS scripts, T-ATM search cases, per target and 2N. **Gate:** parity scripts
+match Redis (result order exactly, scores to six significant digits); search consistent across
+nodes; 1,000,000-document index built and searched within the Appendix B targets.
+
+---
+
+## Phase M12: Transactions, pub/sub, notifications, blocking
+
+- [ ] **M12-01** `TransactionCoordinator` and the RESP transaction commands, both modes (D10);
+  `MaxTransactionCommands`; `WATCH` against `version`.
+- [ ] **M12-02** `IPubSubBroker`: `LocalPubSubBroker` (Memory) and `PostgresqlPubSubBroker` (Durable,
+  D18) with a per-node echo filter; RESP2 subscribe-mode restrictions and RESP3 push frames;
+  bounded per-subscriber output; `PUBSUB` introspection (counts are node-local in Durable mode,
+  matching Redis Cluster's per-node behavior, and documented as such).
+- [ ] **M12-03** `RespKeyspaceNotifier` (D19) over `ObjectEventBus`.
+- [ ] **M12-04** `BlockingRegistry` (D20) for every blocking command including `XREAD BLOCK` and
+  `XREADGROUP BLOCK`; cross-node wake-ups in Durable mode; blocking commands inside `MULTI` behave
+  as non-blocking.
+
+**Tests:** T-TXN, T-PUB, T-KSN, T-BLK, their T-RPS scripts, T-RIO, per target, plus two-node cases.
+**Gate:** transactions atomic under 200 connections across two nodes; pub/sub and blocking identical
+to Redis in the parity scripts.
+
+---
+
+## Phase M13: REST API and OpenAPI
+
+- [ ] **M13-01** Typed reads and writes on the object routes per
+  [§5.1](#51-reading-a-structured-value) and [§5.2](#52-writing-a-structured-value): envelope content
+  type, headers, member paging, `x-pepperx-version`, and the `valueType` filter on enumeration and
+  search.
+- [ ] **M13-02** `CommandRoutes`: `POST /command` and `POST /transaction` per
+  [§5.4](#54-the-command-interface).
+- [ ] **M13-03** Health and stats `Mode`; `GET /v1.0/admin/memory` and
+  `/v1.0/admin/memory/top-keys` (Memory); Durable stats gain per-type key counts and snapshot lag.
+- [ ] **M13-04** Settings GET and PUT with the new blocks, live-versus-restart reporting, and
+  data-loss warnings on mode changes; restart confirmation and rehydrate refusal in Memory mode
+  (D14); cache `Applicable` (D21).
+- [ ] **M13-05** Fluent OpenAPI annotations for every new and changed route, with schemas for each
+  envelope type, request and response examples, the new error codes, and a `Data Types` tag.
+- [ ] **M13-06** Request history captures the new routes.
+
+**Tests:** T-API-01 to T-API-70, T-CMD-01 to T-CMD-50. **Gate:** `/openapi.json` validates and
+Swagger UI renders every new route with examples.
+
+---
+
+## Phase M14: S3, WebSockets, and MCP
+
+- [ ] **M14-01** S3: envelope reads and writes keyed on `Content-Type`,
+  `x-amz-meta-pepperx-value-type`, `ListObjectsV2` sizes, `503 SlowDown` on Memory-mode OOM.
+- [ ] **M14-02** WebSockets: `ValueType` and `Value` on read and write, `Command` and `Transaction`
+  operations, `Modified` events, `ValueTypes` subscription filter, a `Memory` stats operation.
+- [ ] **M14-03** MCP: `valueType`/`value` on object tools, `pepperx_command`, `pepperx_transaction`,
+  `pepperx_memory_stats`, `pepperx_memory_top_keys`, `mode` in `pepperx_stats`, and tool
+  descriptions that explain data types and the mode, so an agent can use them without reading the
+  docs.
+
+**Tests:** T-S3T, T-WST, T-MCT, per target. **Gate:** parity checklist T-PAR green on both targets.
+
+---
+
+## Phase M15: Telemetry and Grafana
+
+- [ ] **M15-01** Instruments: `pepperx.memory.used_bytes`, `.limit_bytes`, `.rss_bytes`, `.keys` (by
+  container and type), `.evictions` (by policy), `.oom_rejections`, `.keyspace.hits`, `.misses`;
+  `pepperx.datatype.operations` and `.operation.duration` (by type and command);
+  `pepperx.resp.pubsub.messages`, `.subscribers`; `pepperx.resp.transactions` (by outcome);
+  `pepperx.resp.blocked_clients`; `pepperx.snapshot.writes`, `.lag_seconds`, `.dirty`.
+- [ ] **M15-02** Resource attribute `pepperx.mode`.
+- [ ] **M15-03** No span per Memory-mode command beyond the RESP command span; spans for eviction
+  passes, active expiry passes, snapshot passes, and Durable data-type transactions.
+- [ ] **M15-04** Grafana: `pepperx-memory.json` (Memory) and `pepperx-data-types.json` (both modes:
+  operations by type, latency by command, transactions, pub/sub, blocked clients, snapshot lag), and
+  a mode row on the overview dashboard.
+- [ ] **M15-05** Rate-limited log lines for eviction pressure, OOM refusals, snapshot lag, and
+  policy or limit changes. Keys only at Debug; values never.
+
+**Tests:** T-TEL-01 to T-TEL-25. **Gate:** both dashboards show live data in the compose repro.
+
+---
+
+## Phase M16: Dashboard
+
+- [ ] **M16-01** `api.js`: mode, memory stats, top keys, typed reads with paging, typed writes,
+  command and transaction calls, restart with confirmation, the new settings.
+- [ ] **M16-02** Memory-mode banner in the shell: persistent, not dismissable, theme-token colors,
+  "Memory mode: single node, data is lost on restart".
+- [ ] **M16-03** Home: per-type key counts in both modes; in Memory mode a memory gauge, hit rate,
+  evictions, expirations, and the policy; in Durable mode snapshot lag.
+- [ ] **M16-04** Capacity: mode-aware (memory per container, type distribution, top keys in Memory
+  mode; disk and database as today in Durable mode).
+- [ ] **M16-05** Objects view: `ValueType` column and filter; a value viewer per type (hash table with
+  field TTLs, list with index, set, sorted set with score and rank, stream entries with id and
+  fields plus a consumer-group panel with pending counts, geo members with longitude and latitude,
+  HyperLogLog showing its estimated cardinality, a JSON tree with path copy, Bloom and Cuckoo info
+  with a membership tester, Count-min and Top-K tables, t-digest quantile chart, time-series chart
+  with range and aggregation pickers and rules, vector set elements with attributes and a
+  similarity tester), paged, binary-safe with a base64 toggle, and copy-as-envelope.
+- [ ] **M16-05A** **Search** view: indexes in the container with `FT.INFO` details, indexing
+  progress, a query box with dialect and options, results with scores and highlighting, and an
+  aggregate builder.
+- [ ] **M16-06** Object editor: create or replace a structured value from an envelope with validation
+  messages by JSON path, and a **command console** on the object (runs the command endpoint, shows
+  the typed reply, keeps a short history).
+- [ ] **M16-07** Containers: cache panel replaced by an explanation in Memory mode.
+- [ ] **M16-08** Settings: Storage section with mode, memory settings, snapshot delay, keyspace
+  notification flag checkboxes, live-versus-restart labels, and a typed confirmation (`memory` or
+  `durable`) for a mode change.
+- [ ] **M16-09** Restart in Memory mode states the keys and bytes that will be discarded and requires
+  typing `restart`.
+- [ ] **M16-10** Setup wizard explains both modes; Connect view shows client snippets for hashes,
+  streams, transactions, and pub/sub, and the command endpoint with curl.
+- [ ] **M16-11** Observability links to both new Grafana dashboards; API Explorer lists the new
+  routes.
+- [ ] **M16-12** i18n for every new string in all six locales with key parity; formatters for bytes,
+  counts, scores, and stream ids; empty, loading, and error states; keyboard focus order in new
+  modals; light and dark themes.
+
+**Tests:** T-DSH-01 to T-DSH-70 (vitest) and the Playwright sweeps in both modes, both themes, and
+six locales. **Gate:** `npm run lint` (zero warnings), `npm test`, `npm run build` clean; sweep
+screenshots reviewed.
+
+---
+
+## Phase M17: SDKs (C#, Python, JavaScript)
+
+The SDKs remain REST plus WebSockets. They now cover data types through the envelope and the
+command interface, so an application can use hashes or streams without a Redis client.
+
+- [ ] **M17-01** Models: `ValueType`, `ServerMode`, `ValueEnvelope` with typed subclasses
+  (`HashValue`, `ListValue`, `SetValue`, `SortedSetValue`, `StreamValue` with `StreamEntry` and
+  `StreamGroup`, `JsonValue`, `BloomFilterValue`, `CuckooFilterValue`, `CountMinSketchValue`,
+  `TopKValue`, `TDigestValue`, `TimeSeriesValue`, `VectorSetValue`), `SearchIndexInfo`, `CommandRequest`, `CommandReply` (typed, with helpers `AsInteger`, `AsString`,
+  `AsArray`, `AsMap`), `TransactionRequest`/`TransactionResult`, `MemoryStatistics`,
+  `TopKeysResponse`, new settings, `Modified` events, `Version` on metadata.
+- [ ] **M17-02** Methods: typed read (`ReadValueAsync<T>`) and write (`WriteValueAsync`), member
+  paging, `ExecuteCommandAsync`, `ExecuteTransactionAsync`, and convenience wrappers for the common
+  operations of each type (`HashSetAsync`, `HashGetAllAsync`, `ListPushAsync`, `SortedSetAddAsync`,
+  `SortedSetRangeAsync`, `StreamAddAsync`, `StreamRangeAsync`, `JsonGetAsync`, `JsonSetAsync`,
+  `BloomAddAsync`, `TimeSeriesAddAsync`, `TimeSeriesRangeAsync`, `VectorAddAsync`,
+  `VectorSimilarAsync`, `SearchAsync`, `AggregateAsync`, and so on, each a thin call to the command
+  endpoint); index listing and details; memory stats and top keys; restart with confirmation. Same surface over
+  WebSockets.
+- [ ] **M17-03** Errors: `InsufficientStorage`, `NotSupportedInMode`, `DataLossConfirmationRequired`,
+  `InvalidValueEnvelope` (with JSON path), `CommandError` (with the Redis message),
+  `CommandNotAllowed`.
+- [ ] **M17-04** Console apps and examples: a data-types walkthrough (leaderboard, session hash, job
+  queue with a stream and consumer group, atomic transfer with a transaction) that runs in either
+  mode.
+- [ ] **M17-05** SDK READMEs and `sdk/README.md`.
+
+**Tests:** T-SDK-CS-01 to 60, T-SDK-PY-01 to 60, T-SDK-JS-01 to 60, against both modes. **Gate:** all
+SDK suites green; console apps run end to end.
+
+---
+
+## Phase M18: Postman
+
+- [ ] **M18-01** Environment: `memoryBaseUrl` beside `baseUrl`.
+- [ ] **M18-02** Folder **Data types**: write and read an envelope for each type, member paging,
+  enumeration by `valueType`, a malformed envelope (`400` example), the command endpoint for each
+  type, a transaction that commits and one aborted by a watched version, a command error example.
+- [ ] **M18-02A** Folder **Redis 8 types and search**: envelope write and read for JSON, each sketch,
+  a time series, and a vector set; `JSON.GET`, `TS.RANGE`, `VSIM`, `FT.CREATE`, `FT.SEARCH`, and
+  `FT.AGGREGATE` through `/command`; `GET /indexes` and `/indexes/{name}`.
+- [ ] **M18-03** Folder **Memory mode**: health mode, memory stats, top keys, live policy and limit
+  change, restart with and without confirmation, rehydrate refused, a `507` example, cache
+  `Applicable: false`.
+- [ ] **M18-04** Saved responses on every existing object request updated with `ValueType`,
+  `Version`, and the new headers.
+- [ ] **M18-05** `pm.test` assertions on every request so Newman runs clean; descriptions with no
+  em-dashes.
+
+**Tests:** T-PST-01 to T-PST-06. **Gate:** Newman green against a Durable stack and a Memory node.
+
+---
+
+## Phase M19: Docker and deployment
+
+- [ ] **M19-01** `docker/config/memory.json`, root `pepperx.memory.json`.
+- [ ] **M19-02** `docker/compose.memory.yaml`: one Memory node, the dashboard, optional bundled
+  telemetry, no PostgreSQL, `mem_limit` from `PEPPERX_MEMORY_LIMIT` (default `2g`).
+- [ ] **M19-03** `docker/.env` additions; factory reset scripts handle Memory mode.
+- [ ] **M19-04** Durable compose: confirm migration 7 runs on the existing volume on upgrade.
+- [ ] **M19-05** `docker/README.md`: Memory mode, upgrading a Durable stack to 0.2.0 (all nodes
+  together, D7), the RedisInsight checklist, and running Memory mode beside the Durable stack.
+
+**Gate:** both compose files come up healthy from a clean machine; redis-cli, the dashboard, and
+Grafana work against each.
+
+---
+
+## Phase M20: Test infrastructure and cross-cutting suites
+
+Runs alongside M2 onward; each piece lands before the first phase that needs it.
+
+- [ ] **M20-01** `TestTarget` dimension (D26) in `DbTest`, `ServiceStack`, and the shared servers;
+  case ids suffixed `@Durable` and `@Memory`; inherently Durable suites stay Durable-only and say so.
+- [ ] **M20-02** `SharedMemoryServer` and `TwoNodeCluster` (two Durable nodes on one PostgreSQL, used
+  by every cross-node case).
+- [ ] **M20-03** `RedisScript`, `MultiConnectionScript`, and `RedisParityRunner`: scripts run against
+  PepperX Memory, PepperX Durable, and the pinned Redis (`PEPPERX_TEST_REDIS`, default
+  `127.0.0.1:6391`), under RESP2 and RESP3, requiring byte-identical replies (with documented,
+  per-step tolerances only for wall-clock values and stream ids generated from time).
+- [ ] **M20-04** Engine contract suite (T-ENG): every `IDataTypeEngine` operation tested directly
+  against both engines with identical expectations.
+- [ ] **M20-05** `RespDifferentialFuzzSuite`: seeded random commands over the whole command table,
+  compared with Redis, printing the seed and the first divergent command.
+- [ ] **M20-06** Register every suite in `PepperXSuites.All`; xUnit and NUnit pick them up through
+  `PepperXSuiteProvider`.
+- [ ] **M20-07** External interop scripts in `tests/` (redis-py, ioredis, `redis-benchmark`) and the
+  Newman script, each exiting non-zero on a mismatch.
+
+**Gate:** Appendix A implemented, registered, and green on all three runners (console on net8.0 and
+net10.0, xUnit, NUnit), three consecutive runs for the concurrency and soak suites.
+
+---
+
+## Phase M21: Performance
+
+- [ ] **M21-01** `Test.Performance`: `--mode memory` (in-process), `--mode durable` (existing docker
+  stack), and `--compare-redis`.
+- [ ] **M21-02** Workloads: `get-set-small`, `set-large`, `incr-hot-key`, `pipeline-16`,
+  `hash-session`, `hash-field-ttl`, `list-queue`, `zset-leaderboard`, `geo-search`,
+  `stream-consumer-group`, `pfadd-pfcount`, `json-get-set`, `json-numincrby`, `bf-add-exists`,
+  `topk-add`, `ts-add-range`, `ts-mrange`, `vsim-knn`, `ft-search-text`, `ft-search-hybrid`,
+  `ft-aggregate`, `pubsub-fanout`, `multi-exec`, `cache-eviction`
+  (Memory), `rest-command`, `rest-envelope-read`, and `mixed-protocol`.
+- [ ] **M21-03** Output with a PepperX versus Redis column and ratio, p50 to p99.9 latency, ops/s,
+  allocated bytes per op, and GC counts; JSON results archived.
+- [ ] **M21-04** Profile and fix to the [Appendix B](#appendix-b-performance-targets) targets, or
+  record the gap and cause for the owner.
+- [ ] **M21-05** One-hour Memory soak at 90% of the limit under `allkeys-lru`, and one-hour Durable
+  soak on a two-node stack with mixed data types: no errors, no accounting drift, stable RSS, no
+  growing snapshot lag.
+
+**Gate:** targets met or gaps accepted by the owner; results committed.
+
+---
+
+## Phase M22: Documentation
+
+Written against the running product, following `WRITING_DOCUMENTS.md`, with a humanizer pass on each
+prose document. **The data-type documentation has to be clear enough that a reader who has never
+used PepperX knows, for any type and any protocol, exactly what a read returns and exactly what a
+write does.**
+
+- [ ] **M22-01** **`DATA_TYPES.md`** (new): each type, how it is stored in each mode, the JSON
+  envelope with a full example per type, the encoding, ordering, paging, and truncation rules, how
+  to write each type from REST, S3, WebSockets, and MCP (with curl, AWS CLI, and SDK examples), what
+  happens when the type changes, the command interface with the full reply-mapping table, the
+  transaction endpoint and `Watch`, metadata and expiry on structured values, how geo and
+  HyperLogLog appear, durability and snapshots in Durable mode, complexity differences between the
+  modes, and a "which protocol for which job" section. Covers every Redis 8 type with the same
+  depth: JSON paths and formatting, sketch envelopes and dump portability with Redis, time-series
+  envelopes and rules, vector quantization on round-trip.
+- [ ] **M22-01A** **`SEARCH.md`** (new): the Query Engine in PepperX: creating indexes on hashes and JSON,
+  field types, how and when the index is updated (atomically with the write, on every protocol, in
+  both modes), query syntax by dialect, scoring, aggregation, cursors, vector search, consistency
+  across Durable nodes, limits, and differences from Redis (if any remain at release).
+- [ ] **M22-02** **`MEMORY_MODE.md`** (new): what Memory mode is, choosing between the modes and
+  Redis, configuration, the accounting formula, eviction policies with guidance, expiry and the node
+  clock, single-node constraints, what restart does, operating and sizing it, and moving a workload
+  from Redis.
+- [ ] **M22-03** **README.md**: Status "Alpha, v0.2.0" with the alpha badge; the two modes; native
+  data types; replace "Not a Redis replacement" with an accurate statement of where each mode fits
+  and what is not supported (Lua, loading third-party modules, cluster protocol, Memory-mode
+  persistence); the Redis 8 types and search listed under Capabilities; Capabilities
+  and Deployment shapes updated; test count updated.
+- [ ] **M22-04** **RESP_API.md**: rewritten around [§6](#6-resp-command-coverage): one section per
+  family, mode notes, semantics notes (atomicity per mode, Durable complexity differences, blocking
+  fairness per node, pub/sub size cap in Durable mode, `OBJECT`/`MEMORY` per mode), the parity
+  claim and how it is tested; the old "INCR is compare-and-swap" and "Only strings" sections
+  removed.
+- [ ] **M22-05** **REST_API.md**, **S3_API.md**, **WEBSOCKETS_API.md**, **MCP_API.md**: typed reads and
+  writes, the command and transaction interfaces, new headers, errors, events, operations, tools,
+  and admin endpoints, each linking to `DATA_TYPES.md` rather than restating it.
+- [ ] **M22-06** **TELEMETRY.md** (new instruments, dashboards, troubleshooting), **CACHING.md** (strings
+  only in Durable mode; not applicable in Memory mode), **MULTIPART.md** (multipart always produces
+  strings).
+- [ ] **M22-07** **PEPPERX.md** and **PEPPERX_PLAN.md**: decision-log entry pointing to this plan;
+  immutability now stated as applying to string payloads (D11); rehydration covering structured
+  values through snapshots (D7).
+- [ ] **M22-08** **docker/README.md**, **DOCKERHUB_README.md**, **dashboard/README.md**,
+  **sdk/README.md** and each SDK README.
+- [ ] **M22-09** **CHANGELOG.md** `0.2.0`: Added (data types including JSON, probabilistic types, time
+  series, vector sets, and the Query Engine, commands, transactions, pub/sub,
+  notifications, blocking, command interface, envelope reads and writes, Memory mode, eviction,
+  endpoints, tools, metrics, dashboards, SDK APIs), Changed (`ValueType` and `Version` in
+  responses, `Modified` events, real `INFO`/`COMMAND`, atomic `INCR` family in Durable mode,
+  `Resp.CasRetryCount` obsolete, PXE1 format version 2), Upgrade notes (migration 7 runs at
+  startup; upgrade all Durable nodes together), Known issues.
+- [ ] **M22-10** Em-dash check (`grep -rn $'\xe2\x80\x94'` over every changed document returns
+  nothing, including the existing one in README.md's Status paragraph) and a final humanizer pass.
+
+**Gate:** every document matches the shipped behavior; links resolve; no em-dashes.
+
+---
+
+## Phase M23: Release
+
+Every step here happens after M22 is closed.
+
+- [ ] **M23-01** Conformance sweep across `src/` and `sdk/csharp/` (the scripted greps from
+  CACHING.md C9-07) and the backend, test, frontend, and i18n requirement documents; findings fixed
+  or filed in the Progress Log.
+- [ ] **M23-02** Release build with zero warnings on net8.0 and net10.0; dashboard lint, test, and
+  build clean; Python and JS SDK tests and lint clean.
+- [ ] **M23-03** Full green run: console runner (net8.0 and net10.0), xUnit, NUnit, dashboard vitest
+  and Playwright, SDK suites, Newman, external interop scripts, and the Redis parity suites with the
+  pinned Redis present (no parity case skipped).
+- [ ] **M23-04** Fire drill on both compose stacks with telemetry: every type through redis-cli,
+  including JSON, each sketch, a time series with a rule, a vector set, and an `FT.SEARCH` over
+  hashes written by REST on the other node;
+  `redis-benchmark -q -n 100000`; a stream consumer group across both Durable nodes; a transaction
+  across nodes; pub/sub across nodes; keyspace notifications from a REST write; an envelope written
+  over S3 and read over RESP; the dashboard viewers and command console; Memory-mode eviction
+  visible in the dashboard and Grafana; Memory restart with confirmation coming back empty; a
+  Durable rehydrate `Verify` and `Rebuild` restoring structured values; an upgrade of a v0.1.4
+  Durable volume to v0.2.0. Recorded in the Progress Log.
+- [ ] **M23-05** Version `0.2.0` (no `-alpha`) in `src/Directory.Build.props`, `Constants.cs`, the SDK
+  manifests, `dashboard/package.json` and lock (preserving CRLF), `docker/.env`, compose files, build
+  scripts, `DOCKERHUB_README.md`, the Postman collection, and the README version badge, with the
+  README stating the release is alpha.
+- [ ] **M23-06** Commit the final changes on `feature/v0.2.0`, merge `feature/v0.2.0` into `main`,
+  and push `main` (and the branch) to GitHub.
+- [ ] **M23-07** Run `build-all.sh v0.2.0` from `main` and confirm the `v0.2.0` and `latest` tags of
+  `jchristn77/pepperx-server` and `jchristn77/pepperx-dashboard` are published.
+- [ ] **M23-08** Remind the owner to integrate v0.2.0 into Switchboard.
+
+**Definition of done:** every Redis data type (core and Redis 8, plus the Query Engine) is native in both modes, atomic, cluster-wide in
+Durable mode, and reply-identical to the pinned Redis; Memory mode serves them on a single node
+within the Appendix B targets and a memory limit; every protocol reads and writes them as documented
+in `DATA_TYPES.md`; Durable mode keeps full persistence and rehydration, now including structured
+values; every test in Appendix A is green on every runner; the documentation describes the product
+as shipped; and `main` carries the merged work with v0.2.0 images published.
+
+---
+
+## Appendix A: Test catalog
+
+Each ID is one Touchstone case unless marked **per target** (one case for Durable and one for
+Memory) or **per command** (one case per command in the family). Suites live in
+`src/Test.Shared/Suites/`. **2N** marks cases that also run on `TwoNodeCluster` in Durable mode.
+
+### T-SET: Settings and mode (`ModeSettingsSuite`)
+
+T-SET-01 to T-SET-40: defaults for every new setting (1); clamping of each new numeric setting at
+both ends (13); eviction policy parsing by Redis name and PascalCase, rejection of unknown names,
+serialization to Redis names (4); mode validation for all four combinations of driver and database
+type (4); `PEPPERX_MODE` values `Memory`, `Durable`, and invalid (3); `PEPPERX_MEMORY_*` overrides
+(2); keyspace notification flags (valid combinations, `A` expansion, invalid flags, flags without `K`
+or `E`) (4); a Memory settings file with no database connection fields loads (1); a v0.1.4 settings
+file loads as Durable with defaults (1); JSON round-trip of every new field (1); `Clone` is deep (1);
+null blocks coalesce to defaults (1); derived memory limit from available memory (1);
+`StructuredSnapshotDelaySeconds = 0` selects synchronous mode (1); `CasRetryCount` still parses and
+is ignored (1); `Validate` messages name the field (1).
+
+### T-ENV and T-ALG: Envelope and algorithms (`ValueEnvelopeSuite`, `DataTypeAlgorithmSuite`)
+
+T-ENV-01 to T-ENV-60: write-then-read of each type with UTF-8 content (5); the same with binary
+content switching to Base64 (5); ordering rules for each type (5); score rendering for `0`, `-0`,
+`1e-300`, max double, `inf`, `-inf`, and six representative values (1); deterministic bytes and ETag
+(1); paging with offset and count at start, middle, end, and past the end (4); truncation (1);
+`Count` with paging and truncation (1); stream envelope with repeated field names (1); stream groups
+restored on write and pending entries not restored (2); hash field expiry in and out of the envelope
+(2); every malformed-envelope case with its JSON path (unknown type, missing `Value`, wrong `Value`
+shape per type, duplicate hash field, duplicate set member, non-numeric score, `nan` score,
+decreasing stream ids, invalid stream id, bad base64, unknown `Encoding`, envelope over the size cap)
+(16); empty envelope deletes the key for each collection type (4); stream with groups and no entries
+is kept (1); plain `application/json` stores a string (1); `Count`, `Truncated`, `LastId` ignored on
+write (1); snapshot codec round-trip for each type, including 1,000,000-member values (5); version 1
+extent files still read, and version 2 files read by the new reader (2); plus 2 cases for envelope
+writes over 1 MiB that stream through the parser without exceeding twice their size in allocations.
+
+T-ALG-01 to T-ALG-80, each checked against vectors captured from the pinned Redis: RESP2 and RESP3
+double formatting (10); score bound parsing (6); lex bound parsing (5); glob matching with every
+pattern form and escapes (10); stream id parsing, comparison, increment at sequence overflow, `*`
+monotonic under a clock that goes backwards, `ms-*` (8); geohash encode and decode at the poles, the
+antimeridian, and the equator, distance in every unit, radius and box search membership at the edges
+(15); HyperLogLog `PFADD` changed flag, `PFCOUNT` at 0, 1, 100, 10,000, and 1,000,000 elements equal
+to Redis, sparse-to-dense promotion at Redis's threshold, `PFMERGE`, and a Redis-produced HLL string
+loaded with `SET` then counted (12); `MurmurHash64A` vectors (2); `BITCOUNT`, `BITPOS`, and `BITOP`
+vectors (6); `BITFIELD` signed and unsigned types with each overflow mode (6).
+
+### T-MSD and T-CON-S: Memory storage driver
+
+T-MSD-01 to T-MSD-40: round-trip at sizes 0, 1, 64 KiB minus 1, 64 KiB, 64 KiB plus 1, 1 MiB, and
+100 MiB (7); hashes match `HashHelper` (1); range reads at start, middle, end, across a segment
+boundary, of length 0, and past the end (6); oversize write fails early (1); no allocation over
+85,000 bytes during a 10 MiB write (1); cancelled and faulting writes leave nothing behind (2); header
+read (1); delete true then false (1); a reader finishes after delete (1); exists (1); expiry record
+round-trip (1); manifests (1); container delete frees all bytes (1); capacity (1); multipart parts
+written, opened, deleted, counted against the limit, bulk-deleted, and orphans cleaned (6); temp
+cleanup returns 0 (1); 64 parallel writers and 64 parallel readers (2); reads racing deletes never
+partial (1); payload stream seek semantics, write rejection, span and array reads agree,
+`CopyToAsync`, idempotent dispose (5). T-CON-S converts every `DiskStorageDriverSuite` case to run
+per driver.
+
+### T-MMD: Memory metadata driver
+
+Every case of `DatabaseContainerSuite`, `DatabaseContainerCacheSuite`, `DatabaseExtentSuite`,
+`DatabaseLeaseSuite`, `DatabaseEnumerationSuite`, `DatabaseRequestHistorySuite`, and
+`DatabaseMultipartSuite` runs per target. Memory-specific cases T-MMD-01 to T-MMD-60: container
+create, read, exists, duplicate name, duplicate RESP index, clearing an index (6); enumeration
+ordering, paging, continuation, tag filters (4); each container update method (4); counters exact
+under 64 parallel adjusters (1); statistics (1); extent create, read, replace, mark deleting with
+`liveOnly` on live and expired extents, purge, exists (8); enumeration by each `EnumerationQuery`
+field including `ValueTypes` (12); enumeration under 32 concurrent writers (1); `UpdateExpiryAsync`
+for each condition with and without an expiry (10); `beforeCommit` ordering and rollback (2); claim
+under 8 parallel claimers, counts, deleting list (3); leases are no-ops (1); one-row nodes table (1);
+request history operations and ring eviction (5).
+
+### T-ACC and T-EVI: Memory accounting and eviction
+
+T-ACC-01 to T-ACC-30: formula exactness for a string at four sizes (4); labels, tags, and metadata
+(3); each structured type at 1, 100, and 10,000 members (6, one per type); replace, delete, and expiry
+release (3); each member mutation adjusts exactly (one case per mutating family, 6); `FLUSHALL`
+returns to zero (1); per-container and per-type totals (1); 200 concurrent mixed writers match a
+recount (1); failed writes change nothing (1); `MEMORY USAGE` equals the entry (1); `INFO memory` (1);
+request history excluded (1); 5-minute soak keeps the heap within 1.6 times accounted bytes plus
+baseline (1).
+
+T-EVI-01 to T-EVI-45: `noeviction` refusal on every protocol (5); reads, deletes, and shrinking writes
+allowed at the limit (3); `denyoom` gating (1); each `allkeys-*` policy chooses the right victims in a
+crafted pattern (3); LFU decay (1); each `volatile-*` policy only touches keys with a TTL (4);
+`volatile-*` with no candidates behaves as `noeviction` (4); `volatile-ttl` order (1); global limit
+across containers (1); eviction events and notifications (2); stats and telemetry (2); live limit
+lowering under each policy family (2); live policy change through `CONFIG SET` (1); `CONFIG SET
+maxmemory` units (1); a value larger than the limit (1); slow reader of an evicted key (1); no eviction
+of keys inside a running `EXEC` (1); 200 writers never exceed the limit (1); no deadlock with
+multi-key commands (1); `OBJECT FREQ` and `IDLETIME` per policy (2); `TOUCH` and `CLIENT NO-TOUCH`
+(2); multipart refused at the limit (1); request history untouched (1); blocked client on an evicted
+key (1); eviction storm does not stall `PING` beyond 50 ms (1); hot set stays resident under
+`allkeys-lru` (1).
+
+### T-EXP and T-HFE: Expiry and hash field expiry (per target)
+
+T-EXP-01 to T-EXP-40: an expired key is invisible on each of 15 read paths across the five protocols
+(15); lazy expiry emits once under 32 racing readers (1); active expiry removes unread keys (1);
+repeat-while-over-25% (1, Memory); 25 ms budget with a million expiring keys (1, Memory); events and
+notifications (2); metrics (1); millisecond precision (1); each structured type expires (5);
+`PERSIST` on a structured value (1); expiry kept by `RENAME` and copied by `COPY` (2); default TTL on
+the first structured write (1); `KEEPTTL` replacing a structured value (1); `INFO keyspace` expires
+and `avg_ttl` (1); `WATCH` aborted by expiry (1); blocked client on an expiring key (1); every
+existing `ObjectExpirySuite` and `ExpiryProtocolSuite` case (1, grouped); Durable sweeper removes
+expired structured values and their member rows (1); 2N expiry seen by both nodes (1).
+
+T-HFE-01 to T-HFE-40: each field-expiry command with every condition flag (`NX`, `XX`, `GT`, `LT`)
+and its per-field return codes (`-2`, `0`, `1`, `2`) (20); past times delete the field at once (2);
+the last field expiring deletes the key (1); `HGETEX` and `HSETEX` with every option (`EX`, `PX`,
+`EXAT`, `PXAT`, `PERSIST`, `KEEPTTL`, `FNX`, `FXX`) (8); `HGETDEL` (2); `hexpired` notifications (1);
+field TTLs in the envelope (1); expired fields invisible to `HGETALL`, `HLEN`, `HSCAN`, and envelope
+reads (4); active and lazy field expiry in Memory mode, sweeper in Durable mode (1).
+
+### T-ENG: Engine contract (`DataTypeEngineContractSuite`, per target)
+
+One case per `IDataTypeEngine` operation (well over 150 operations), calling the engine directly with
+identical expectations for both engines, including error results. This suite is what keeps the two
+engines from drifting.
+
+### T-SRV: Mode wiring (`ModeServerSuite`)
+
+T-SRV-01 to T-SRV-35: Memory node starts without PostgreSQL (1); forced settings with warnings (2);
+banner (1); health and stats mode (2); one node listed (1); rehydrate refused over REST and CLI (2);
+restart with and without confirmation (2); cache `Applicable: false` (1); shutdown log (1); all five
+protocols serve the same object (1); janitor in Memory mode (1); Durable sweeper not running in Memory
+mode (1); request history bounded (1); Durable server unchanged for strings (every pre-0.2.0 case
+green) (1); mode mismatch fails startup (1); settings PUT mode-switch warning (1); live policy change
+(1); two Memory servers in one process are independent (1); `pepperx.mode` attribute (1); OTLP log
+bridge in Memory mode (1); library telemetry in Memory mode (1); active expiry survives an exception
+(1); startup under 1 second (1); Durable startup runs migration 7 once (1); snapshot writer started in
+Durable mode and not in Memory mode (2); `PEPPERX_MODE` in a container (1, docker smoke); every
+existing protocol suite on the Memory target (1, grouped).
+
+### T-DMG, T-DEN, T-DSN: Durable schema, engine, and snapshots
+
+T-DMG-01 to T-DMG-15: migration 7 on a fresh database (1); on the committed v0.1.4 fixture (1); a
+second start is a no-op (1); every new column and table with correct types, defaults, keys, and
+indexes (8); existing extents read as strings with version 0 (1); existing objects still readable,
+searchable, and deletable after migration (3).
+
+T-DEN-01 to T-DEN-60: advisory lock ids are stable and collision-tested over 10 million keys (2);
+ascending lock order under random multi-key commands (1); 2N runs of the T-ATM cases grouped by
+family (10); list position allocation at both ends, midpoint insert, renumbering when a gap is
+exhausted, order preserved through renumbering (5); `LINDEX` and `LRANGE` on a 1,000,000-element list
+within budget (2); sorted-set rank correctness with ties (2); stream ids strictly increasing under
+concurrency across two nodes (1); consumer-group pending list consistency across two nodes (2);
+`SCAN` cursors valid across nodes (3); replacement between string and each structured type and back
+(10); janitor purges replaced member rows and snapshot files (2); orphaned extent files from aborted
+transactions removed after one hour and not before (2); cache bypass for structured values with
+strings still cached (2); `INCR` family atomic with no retries and `CasRetryCount` ignored (2); a
+PostgreSQL connection drop mid-command rolls back cleanly (1); a deadlock-prone pair of multi-key
+commands never deadlocks over 60 seconds (1); an injected failure mid-command leaves no partial
+member changes, one case per type (5); plus 7 cases for Durable `KEYS`, `SCAN`, `DBSIZE`, and
+`RANDOMKEY` across a 1,000,000-key container within budget.
+
+T-DSN-01 to T-DSN-25: snapshot written within the delay after a change (1); synchronous snapshot with
+delay `0` (1); repeated changes within the delay produce one write (1); dirty values left by a killed
+node are picked up by the other (1, 2N); `snapshot_utc` tracking (1); `rehydrate Verify` reports stale
+snapshots (1); `rehydrate Rebuild` restores each type exactly as of its snapshot, including stream
+groups and hash field TTLs (6); rebuild with a mix of strings and structured values (1); a version 1
+reader (simulated) skips version 2 files with a warning (1); snapshot of a 1,000,000-member value
+does not block commands on that key beyond its read (1); snapshot metrics and lag (2); deleting a
+value removes its snapshot (1); snapshot corruption detected by checksum (2); snapshot writer absent
+in Memory mode (1); snapshots survive a node restart (1); container delete removes snapshots (1);
+expiry removes snapshots (1); an empty value never gets a snapshot (1).
+
+### T-STR, T-BIT, T-HLL, T-KEY, T-SRVC: Strings, bits, HyperLogLog, keys, server (per target)
+
+T-STR-01 to T-STR-70: every existing string case (1, grouped); `APPEND` (4); `GETRANGE` and `SUBSTR`
+(5); `SETRANGE` including padding, an empty value on a missing key, and the offset ceiling (5);
+`MSETNX` (3); `LCS` with each option (6); `INCR` error texts (4); `INCRBYFLOAT` formatting (1);
+`inf`/`nan` errors (1); every legal and illegal `SET` option combination (12); `WRONGTYPE` from each
+string command on a structured key (per command); `SET` over each structured type replaces it (5);
+binary-safe values (1); empty values and keys (2); size boundary (2); `MGET` across types (1); RESP and
+REST byte and MD5 parity (1); 2N `APPEND` and `SETRANGE` from two nodes (2); plus 14 cases for the
+Durable string path inside the key lock (each read-modify-write command once).
+
+T-BIT-01 to T-BIT-45: `SETBIT` and `GETBIT` at five offsets and errors (7); `BITCOUNT` forms (4);
+`BITPOS` forms (8); each `BITOP` operation the pinned Redis supports, with equal and unequal lengths
+and missing keys (12); `BITOP NOT` arity error (1); `BITFIELD` types, `#` offsets, overflow modes, and
+`u64` rejection (10); `BITFIELD_RO` (1); `WRONGTYPE` (1); 2N concurrent `SETBIT` (1).
+
+T-HLL-01 to T-HLL-25: `PFADD` changed flag and creation (3); `PFCOUNT` single and multi-key equal to
+Redis at five cardinalities (6); `PFMERGE` into new, existing, and missing destinations (3); sparse to
+dense promotion (1); `GET` returns Redis-compatible bytes (1); a Redis-made HLL loaded by `SET` counts
+correctly (1); a corrupted HLL string gives Redis's `INVALIDOBJ` error (1); `TYPE` is `string` and
+`EncodingHint` is `hyperloglog` (1); envelope and REST reads show a string (1); 200 concurrent `PFADD`
+connections (1, 2N); `PFCOUNT` cache-flag behavior matches Redis (1); HLL through the command endpoint
+(1); `PFDEBUG` and `PFSELFTEST` unknown (2); `OBJECT ENCODING` (1); parity script (1).
+
+T-KEY-01 to T-KEY-50: `RENAME` cases, metadata kept, each type renamed, `RENAMENX` (13); `COPY` cases
+and independence of the copy for each type (9); `TOUCH` (1); `RANDOMKEY` empty, single, coverage,
+never expired (4); `OBJECT ENCODING` for every encoding (8); `OBJECT REFCOUNT` and `HELP` (2);
+`MEMORY USAGE` and `STATS` per mode (3); `SCAN TYPE` for each type (6); `SCAN` coverage under churn,
+completion, `COUNT`, and `MATCH` (4).
+
+T-SRVC-01 to T-SRVC-30: `COMMAND COUNT` and `LIST` (2); `COMMAND INFO` matches Redis (per command);
+`COMMAND DOCS` (1); unknown-command text (1); arity errors (per command); `INFO` per section (per
+section); `INFO keyspace`, `commandstats`, and `errorstats` (3); `CONFIG GET` globs (1); `CONFIG SET`
+per supported key and the unsupported-key error (per key); `CONFIG RESETSTAT` (1); `TIME` and
+`LASTSAVE` (2); `CLIENT INFO` and `LIST` parse with redis-py (2); `RESET` clears five kinds of state
+(5); `HELLO 2`, `HELLO 3`, and `HELLO AUTH` (3); `SELECT` bounds (1); `FLUSHALL` (1).
+
+### T-HSH, T-LST, T-SETD, T-ZST: Collections (per target)
+
+T-HSH-01 to T-HSH-70: `HSET` counts and odd arity, `HSETNX`, `HGET`, `HMGET`, `HMSET`, `HGETALL` in
+RESP2 and RESP3, `HDEL` including last-field deletion, `HEXISTS`, `HLEN`, `HSTRLEN`, `HKEYS`, `HVALS`,
+`HINCRBY` errors and overflow, `HINCRBYFLOAT` formatting, `HRANDFIELD` count forms and `WITHVALUES`,
+`HSCAN` with `MATCH`, `COUNT`, and `NOVALUES` (46); `WRONGTYPE` (per command); binary fields (1); a
+1,000,000-field hash within budget (1); `Modified` events and `hset` notifications (2); 200-connection
+`HINCRBY` (1, 2N); `HGETALL` never torn under concurrent `HSET` (1); parity script blocks (7);
+envelope round-trip through REST then RESP (1).
+
+T-LST-01 to T-LST-75: push and pushx forms (8); pop forms with counts and nil forms (10); last pop
+deletes the key (1); `LLEN` (2); `LRANGE` forms (5); `LINDEX` (3); `LSET` (3); `LINSERT` (4); `LREM`
+(3); `LTRIM` (3); `LPOS` options (6); `LMOVE` four directions and rotation (5); `RPOPLPUSH` (1);
+`LMPOP` (3); `WRONGTYPE` (per command); a 1,000,000-element list at both ends (1); deque wrap-around
+(1, Memory); 200-connection `LPUSH` (1, 2N); `LMOVE` under contention (1, 2N); events and
+notifications (1, grouped); parity script blocks (7); plus 2 cases for Durable renumbering under
+concurrent `LINSERT`.
+
+T-SETD-01 to T-SETD-60: `SADD`, `SREM`, `SMEMBERS` in RESP2 and RESP3, `SISMEMBER`, `SMISMEMBER`,
+`SCARD`, `SPOP` and `SRANDMEMBER` forms, `SPOP` uniformity, `SMOVE` cases, set algebra with 1, 2, and
+5 keys, store variants overwriting any type and deleting on empty results, `SINTERCARD`, `SSCAN` (42);
+`intset` to `hashtable` conversion (1); `WRONGTYPE` (per command); 200-connection `SADD` (1, 2N); store
+commands never deadlock (1, 2N); binary members (1); events (1); parity script blocks (13).
+
+T-ZST-01 to T-ZST-95: `ZADD` with each flag, illegal combinations, `nan`, and infinities (13);
+`ZINCRBY` (3); `ZREM`, `ZCARD`, `ZSCORE`, `ZMSCORE` (4); ranks with `WITHSCORE` (6); tie ordering (1);
+`ZCOUNT` and `ZLEXCOUNT` bounds (8); `ZRANGE` in every form and illegal combination (10); legacy range
+commands (5); `ZRANGESTORE` (2); remove-range commands (3); pops and `ZMPOP` (6); `ZRANDMEMBER` (4);
+`ZUNION`, `ZINTER`, and `ZDIFF` with `WEIGHTS`, `AGGREGATE`, and plain sets as inputs (8); store
+variants (3); `ZINTERCARD` (1); `ZSCAN` (1); score formatting in RESP2 and RESP3 (1); `WRONGTYPE` (per
+command); skip list invariants after a million random operations (1, Memory); Durable rank
+correctness at 100,000 members (1, Durable); 200-connection `ZINCRBY` (1, 2N); leaderboard top 10 of
+100,000 within budget (1); events (1); parity script blocks and a sorted-set fuzz seed set (6); plus
+5 cases for score edge values through the envelope and the command endpoint.
+
+### T-GEO: Geospatial (per target)
+
+T-GEO-01 to T-GEO-40: `GEOADD` with `NX`, `XX`, `CH`, and invalid coordinates (5); `GEOPOS` for present
+and missing members (2); `GEODIST` in `m`, `km`, `mi`, and `ft` (4); `GEOHASH` strings equal to Redis
+(1); `GEOSEARCH` with `FROMMEMBER` and `FROMLONLAT`, `BYRADIUS` and `BYBOX`, `ASC` and `DESC`, `COUNT`
+with and without `ANY`, `WITHCOORD`, `WITHDIST`, and `WITHHASH` (14); `GEOSEARCHSTORE` with and without
+`STOREDIST` (2); legacy `GEORADIUS*` forms including `_RO` (6); searches near the poles and across the
+antimeridian equal to Redis (2); geo keys read as sorted sets with `EncodingHint: geo` (1); `ZRANGE`
+and `ZREM` on geo keys (2); parity script (1).
+
+### T-XST and T-XGR: Streams and consumer groups (per target)
+
+T-XST-01 to T-XST-50: `XADD` with `*`, explicit ids, `ms-*`, ids at or below the last (error text),
+`0-0` (error), and `NOMKSTREAM` (7); trimming by exact and approximate `MAXLEN` and `MINID`, with
+`LIMIT` (6); `XLEN` (1); `XRANGE` and `XREVRANGE` with `-` and `+`, exclusive bounds, and `COUNT` (6);
+`XDEL` (2); `XTRIM` forms (4); `XSETID` with `ENTRIESADDED` and `MAXDELETEDID` and their errors (4);
+non-blocking `XREAD` with `COUNT`, multiple streams, `$`, and `+` (5); `XINFO STREAM` and `FULL`
+fields equal to Redis (2); stream envelope round-trip (1); `TYPE stream` and `WRONGTYPE` (2); unique,
+increasing ids from 200 concurrent `XADD`s (1, 2N); `XADD` on a 10,000,000-entry stream within budget
+(1); events and `xadd`, `xtrim`, and `xdel` notifications (3); parity script blocks (5).
+
+T-XGR-01 to T-XGR-50: `XGROUP CREATE` with `$`, an id, `MKSTREAM`, `ENTRIESREAD`, and the duplicate
+group error (5); `CREATECONSUMER`, `DELCONSUMER` returning its pending count, `DESTROY`, `SETID` (4);
+`XREADGROUP` with `>`, history ids, `COUNT`, `NOACK`, and a missing group error (5); `XACK` counts (2);
+`XPENDING` summary, extended with `IDLE`, consumer filter, and ranges (5); `XCLAIM` with each option
+(7); `XAUTOCLAIM` with `COUNT`, `JUSTID`, and deleted-entry reporting (4); `XINFO GROUPS` lag and
+entries-read as Redis computes them, including after `XDEL` and `XTRIM` (4); `XINFO CONSUMERS` (2);
+delivery counts increment (1); 10 consumers across two nodes process 100,000 entries exactly once
+with acks (1, 2N); a crashed consumer's entries reclaimed with `XAUTOCLAIM` (1, 2N); group state
+restored by rehydrate (1, Durable); parity script blocks (8).
+
+### T-JSN: JSON (per target)
+
+T-JSN-01 to T-JSN-120: `JSON.SET` root creation, nested creation errors, `NX`/`XX`, and replacing
+other types (8); `JSON.GET` with no path, one path, several paths, legacy and JSONPath forms, and
+formatting options byte for byte (12); JSONPath features: wildcards, recursive descent, slices with
+negative steps, unions, filters with comparison, logical, and regex operators, and filter paths on
+missing members (20); `JSON.MGET` across present, missing, and wrong-type keys (3); `JSON.MSET`
+atomicity (2); `JSON.MERGE` RFC 7396 cases including null deletion (6); `DEL`/`FORGET`/`CLEAR`/`TOGGLE`
+(6); number commands with integer and double results, overflow, and Redis number formatting (10);
+string commands (4); array commands with negative indexes, out-of-range indexes, and `ARRTRIM`
+edge cases (16); object commands (4); `JSON.TYPE` and `JSON.RESP` (4); `JSON.DEBUG MEMORY` (1, value
+documented per mode); legacy-path single replies versus JSONPath array replies (6); Unicode, escaped
+characters, and deep nesting limits (5); the document size cap (1); envelope round-trip with key
+order preserved (2); `Modified` events and notifications (2); concurrent `NUMINCRBY` on one path from
+200 connections (1, 2N); rehydrate restores a document (1, Durable); parity script blocks (6).
+
+### T-BLM, T-CUK, T-CMS, T-TPK, T-TDG: Probabilistic types (per target)
+
+T-BLM-01 to T-BLM-40: `BF.RESERVE` options and errors (6); `ADD`/`MADD`/`INSERT` with `NOCREATE`,
+`CAPACITY`, `ERROR`, `EXPANSION`, `NONSCALING` (8); `EXISTS`/`MEXISTS` with zero false negatives over
+1,000,000 items (2); measured false-positive rate within the configured bound (2); scaling adds
+sub-filters at Redis's thresholds (2); `BF.CARD` and `BF.INFO` fields equal to Redis (4);
+`SCANDUMP`/`LOADCHUNK` round-trip in both modes and across PepperX and Redis in both directions (4);
+non-scaling filter full error (1); envelope round-trip (2); Durable page-level writes touch only the
+changed pages (1, Durable); 200-connection `BF.ADD` (1, 2N); parity script blocks (7).
+
+T-CUK-01 to T-CUK-40: the same shape for Cuckoo filters, plus `ADDNX`, `INSERTNX`, `DEL` of a
+duplicate-added item, `COUNT` upper bounds, bucket size and max iterations, and filter-full behavior
+(40).
+
+T-CMS-01 to T-CMS-25: `INITBYDIM` and `INITBYPROB` sizing equal to Redis (4); `INCRBY` and `QUERY`
+estimates equal to Redis for a fixed input (4); never under-counting (1); `MERGE` with and without
+weights and dimension-mismatch errors (5); `INFO` (1); overflow handling (2); envelope round-trip (1);
+atomicity (1, 2N); parity script blocks (6).
+
+T-TPK-01 to T-TPK-25: `RESERVE` defaults (2); `ADD` returning expelled items exactly as Redis (4);
+`INCRBY` (2); `QUERY`, `COUNT`, and `LIST [WITHCOUNT]` equal to Redis for a fixed input (6);
+`INFO` (1); decay behavior (2); envelope round-trip (1); atomicity (1, 2N); parity script blocks (6).
+
+T-TDG-01 to T-TDG-35: `CREATE` with `COMPRESSION` (2); `ADD` with NaN and infinity errors (3);
+`QUANTILE`, `CDF`, `RANK`, `REVRANK`, `BYRANK`, `BYREVRANK` at the edges and inside (12); `MIN`,
+`MAX`, `TRIMMED_MEAN` (4); `MERGE` with `COMPRESSION` and `OVERRIDE` (4); `RESET` (1); `INFO` (1);
+results equal to Redis to 12 significant digits for a fixed input (2); envelope round-trip (1);
+parity script blocks (5).
+
+### T-TSR: Time series (per target)
+
+T-TSR-01 to T-TSR-110: `TS.CREATE` and `TS.ALTER` with every option and error (12); `TS.ADD` with `*`,
+explicit timestamps, and auto-create (4); each duplicate policy on insert and on `ON_DUPLICATE`
+override (8); `IGNORE` thresholds (4); retention trimming on write and in the sweeper (4); `TS.MADD`
+partial errors (2); `TS.INCRBY`/`TS.DECRBY` with timestamps (4); `TS.DEL` ranges (3); `TS.GET` with
+`LATEST` (2); `TS.RANGE`/`TS.REVRANGE` with `COUNT`, `FILTER_BY_TS`, `FILTER_BY_VALUE`, `ALIGN`
+(`start`, `end`, a value), every aggregator, `BUCKETTIMESTAMP` forms, and `EMPTY` (30); label
+filter syntax for every operator in `TS.MGET`, `TS.MRANGE`, and `TS.QUERYINDEX` (12); `WITHLABELS`
+and `SELECTED_LABELS` (3); `GROUPBY`/`REDUCE` with each reducer (8); compaction rules created,
+deleted, fed by `ADD` and `MADD`, and the `LATEST` partial bucket (6); `TS.INFO` fields (2);
+envelope round-trip with rules (2); concurrent `TS.ADD` from 200 connections (1, 2N); a
+10,000,000-sample series ranged within budget (1); rehydrate restores samples, labels, and rules
+(1, Durable); parity script blocks (8).
+
+### T-VEC: Vector sets (per target)
+
+T-VEC-01 to T-VEC-70: `VADD` with `VALUES` and `FP32`, `REDUCE`, each quantization, `CAS` (accepted),
+`SETATTR`, `M`, `EF`, and dimension-mismatch errors (12); `VSIM` by vector and by element, with
+`WITHSCORES`, `WITHATTRIBS`, `COUNT`, `EF`, `EPSILON`, `TRUTH`, and `FILTER` (14); the filter
+expression grammar: arithmetic, comparison, logical, `in`, string and number literals, missing
+attributes (12); `VREM` relinking keeps recall (2); `VCARD`, `VDIM`, `VEMB [RAW]`, `VGETATTR`,
+`VSETATTR`, `VINFO`, `VLINKS [WITHSCORES]`, `VRANDMEMBER` with counts (10); `TRUTH` results equal to
+Redis (3); recall of at least 0.95 on 100,000 vectors (1); Durable graph cache rebuilt after a write
+on another node (1, 2N); exact-scan threshold (1, Durable); quantization error within bounds on
+envelope round-trip (2); events and notifications (2); concurrent `VADD` from 200 connections (1,
+2N); parity script blocks (8).
+
+### T-FTS: Query Engine (per target, with 2N cases)
+
+T-FTS-01 to T-FTS-220: `FT.CREATE` on hashes and JSON with every field type and option, prefixes,
+`FILTER`, `LANGUAGE`, `SCORE`, `STOPWORDS`, and errors (25); background indexing of existing keys and
+`FT.INFO` progress (3); index updates on write, partial update, delete, expiry, field expiry,
+eviction, rename, and type change from every protocol (14); text queries: terms, phrases, slop,
+in-order, prefix, suffix, infix, wildcard, fuzzy at distances 1 to 3, stemming per language, stop
+words, field modifiers, weights, optional and negated terms, and unions (30); numeric ranges with
+exclusive and infinite bounds (6); tags with separators, case sensitivity, escaping, and empty and
+missing values (8); geo radius and `GEOSHAPE` predicates (8); vector KNN, range queries, hybrid
+queries with prefilters, and `PARAMS` (10); each dialect's differences (8); `FT.SEARCH` options from
+M11E-05 (24); every scorer with `EXPLAINSCORE` (8); `FT.AGGREGATE` with each reducer, `APPLY`
+functions, `FILTER`, `SORTBY ... MAX`, `LIMIT`, and cursors including expiry and `FT.CURSOR DEL`
+(30); `FT.EXPLAIN`, `FT.EXPLAINCLI`, `FT.PROFILE` (4); `FT.TAGVALS` (2); `FT.SPELLCHECK` with
+dictionaries and distances (5); synonyms (3); aliases (4); `FT.ALTER` reindexing (2); `FT.DROPINDEX`
+with and without `DD` (2); `FT.CONFIG` (2); timeouts and `ON_TIMEOUT` (2); 2N a write on one node
+searchable on the other immediately after commit (2); 200 concurrent writers and searchers never see
+a half-indexed document (1, 2N); a 1,000,000-document index (1); REST `/indexes` (3); parity script
+blocks (14).
+
+### T-TXN, T-PUB, T-KSN, T-BLK: Server features (per target, with 2N cases)
+
+T-TXN-01 to T-TXN-55: queued replies and `EXEC` (1); `DISCARD` (1); misuse errors (3); nested
+`MULTI` (1); `EXECABORT` on queuing errors (2); runtime errors in place (1); `WATCH` with no change,
+with a change over RESP, REST, S3, WebSockets, and MCP, by expiry, by eviction (Memory), by creation
+of a missing key, and by `FLUSHDB` (10); `UNWATCH` and watches cleared by `EXEC` and `DISCARD` (2);
+`WATCH` inside `MULTI` (1); optimistic-lock loop with 200 connections ends exact (1, 2N); a
+1,000-command transaction never observed half-applied (1, 2N); no deadlock with concurrent multi-key
+commands (1, 2N); a transaction containing `FLUSHDB` (1); queue limit (1); blocking commands inside
+`MULTI` (2); `SELECT` inside `MULTI` (1); connection drop during `MULTI` (1); `denyoom` inside `EXEC`
+(1, Memory); string writes in an aborted Durable `EXEC` leave an orphan the janitor removes (1,
+Durable); a transaction spanning every data type (1); the REST transaction endpoint with and without
+`Watch`, aborted, with a runtime error in place, and with a disallowed command (5); WebSocket and MCP
+transactions (2); StackExchange.Redis `ITransaction` with three condition kinds (3); redis-py
+`pipeline(transaction=True)` with `watch` (1, script); parity script blocks (9).
+
+T-PUB-01 to T-PUB-45: subscribe confirmations (2); `PUBLISH` counts and order (1); pattern forms (5);
+channel-plus-pattern double delivery (1); unsubscribe forms (4); RESP2 subscribe-mode restrictions
+(1); RESP3 push interleaving (1); `PUBSUB` introspection (4); binary channels and payloads (1); 1,000
+subscribers (1); slow-subscriber disconnect (1); disconnect cleanup (1); subscription limit (1);
+`RESET` (1); pub/sub leaves the keyspace and accounting alone (1); 2N a publish on one node reaches
+subscribers on both (1); 2N no self-echo duplicates (1); Durable size cap (1); StackExchange.Redis
+`ISubscriber` (2); telemetry (1); parity script blocks with two connections (12).
+
+T-KSN-01 to T-KSN-40: off by default (1); `K` and `E` separately (2); each class flag gates its events
+(10); `A` alias as the pinned Redis defines it (1); event names grouped by family (8); lazy and active
+`expired` (2); `evicted` (1, Memory); REST and S3 writes produce notifications (2); db index from the
+container mapping (1); unmapped containers silent (1); runtime `CONFIG SET` (1); `new` with `n` (1);
+2N a write on one node notifies a subscriber on the other (1); parity of the captured stream with
+Redis (1); plus 7 cases for hash-field-expiry and stream consumer-group events.
+
+T-BLK-01 to T-BLK-50: immediate service when data exists (2); served by a later push (1); served by an
+`EXEC` (1); timeouts and nil forms (2); fractional and zero timeouts (2); negative timeout error (1);
+multiple keys (1); arrival-order fairness (1); one push serving several waiters (1); disconnect
+cleanup and `blocked_clients` (1); `BLMOVE` and `BRPOPLPUSH` (2); `BLMPOP` (1); `BZPOPMIN`,
+`BZPOPMAX`, and `BZMPOP` immediate and waiting (6); key deleted, renamed, or expired while blocked
+(3); wrong type (1); `XREAD BLOCK` with `$` served by a later `XADD`, with `+`, and with multiple
+streams (3); `XREADGROUP BLOCK` with `>` (2); a producer and consumer queue of 100,000 items with no
+loss (1); 10,000 simultaneously blocked clients (1); shutdown unblocks waiters (1); 2N a waiter on
+node B served by a push on node A for lists, sorted sets, and streams (3); 2N two waiters on
+different nodes and one push, exactly one served (1); parity script blocks with multiple connections
+(10).
+
+### T-ATM: Atomicity under contention (per target, 2N in Durable)
+
+T-ATM-01 to T-ATM-45, each with 200 connections, asserting exact final state and zero errors:
+`INCR`, `INCRBY`, `INCRBYFLOAT`, `SETNX`, `SET NX`, a `GETSET` chain, `GETDEL`, `MSETNX`, `APPEND`,
+`SETRANGE`, `RENAME` ping-pong, `COPY` racing writes, `EXPIRE GT`, `DEL` racing `SET`, a rate-limiter
+pattern, `HINCRBY`, `HSETNX`, `HEXPIRE GT`, an `LPUSH`/`RPOP` queue, `LMOVE` rotation, `SADD`/`SREM`
+churn, `SPOP`, `SMOVE`, `ZINCRBY`, `ZADD GT`, `ZPOPMIN`, `SINTERSTORE` racing `SADD`, `GEOADD` racing
+`GEOSEARCH`, `XADD` id ordering, `XREADGROUP` exactly-once, an `XCLAIM` race, `PFADD`,
+`BITFIELD INCRBY`, `SETBIT`, REST writes racing RESP `INCR`, command-endpoint `HINCRBY` racing RESP
+`HINCRBY`, and a lock pattern with `SET NX PX` and a watched delete (37); the 8 most important
+repeated with RESP3 and pipelining depth 16 (8).
+
+### T-PAR: Cross-protocol parity (per target)
+
+One case per checklist row P1 to P13 in each direction (26), plus every existing
+`ProtocolParitySuite` case per target.
+
+### T-RPS and T-FUZ: Redis parity and differential fuzzing
+
+T-RPS: one parity suite per family (connection, strings, bits, HyperLogLog, keys, expiry, hashes, hash
+field expiry, lists, sets, sorted sets, geo, streams, consumer groups, transactions, pub/sub, keyspace
+notifications, blocking, server and config, errors and arity, JSON, Bloom, Cuckoo, Count-min,
+Top-K, t-digest, time series, vector sets, and the Query Engine: 29 suites), each with four cases
+(documented replies, PepperX Memory against Redis, PepperX Durable against Redis, RESP3 variant): 116
+cases. The scripts total at least 8,000 commands. The fuzzer (T-FUZ) covers the Redis 8 types too.
+
+T-FUZ-01 to T-FUZ-40: 20 fixed seeds of 10,000 commands each, against each target.
+
+### T-RIO: Client interop
+
+T-RIO-01 to T-RIO-25: StackExchange.Redis per family (14); its default connect handshake without
+warnings (1); redis-py per family under RESP2 and RESP3 (1, script); ioredis per family including
+pipelines and `multi` (1, script); `redis-cli --scan`, `--bigkeys`, `--memkeys`, and `--stat` (4);
+`redis-benchmark` default tests with zero errors per target (2); the RedisInsight manual checklist for
+browsing and editing every type (1, documented); a BullMQ-style queue smoke test over lists and
+streams (1, script).
+
+### T-API and T-CMD: REST (per target where applicable)
+
+T-API-01 to T-API-70: health and stats mode (4); `/admin/memory` and top keys, and their Durable `404`
+(6); settings GET, live PUT changes, invalid values per field, and the mode-switch warning (12);
+restart and rehydrate in Memory mode (4); `507` body (1); GET, HEAD, and metadata for each type (15);
+envelope PUT for each type (5); replacing across types in each direction (5); member paging
+validation (3); `valueType` filter in query string and body (4); `x-pepperx-version` (2); cache
+`Applicable` (1); OpenAPI completeness (1); request history (1); CORS and header fixes on new routes
+(1); every existing `RestApiSuite` case per target (1, grouped); a stream envelope with groups (1); an
+envelope over the size cap (1); a range request on an envelope (1); a concurrent envelope PUT and RESP
+mutation leaving one complete value (1).
+
+T-CMD-01 to T-CMD-50: one command per family through `/command` with its typed reply (14); every reply
+kind in the mapping table, including base64 replies, nil, maps with binary keys, doubles, and
+infinities (10); Redis error passthrough with exact text (3); disallowed commands (blocking, pub/sub,
+connection, transaction control) (4); multi-key commands with extra keys in arguments (3); keys in
+another container refused (1); `/transaction` commits, aborts on `Watch`, returns runtime errors in
+place, refuses disallowed commands, and respects the queue limit (5); auto-creation of the container
+(1); request history and telemetry (2); WebSocket `Command` and `Transaction` (2); MCP
+`pepperx_command` and `pepperx_transaction` over HTTP and TCP (4); numeric and string argument types
+(1).
+
+### T-S3T, T-WST, T-MCT: Other protocols (per target)
+
+T-S3T-01 to T-S3T-25: GET and HEAD of each type (10); envelope `PutObject` for each type (5); a plain
+`PutObject` replaces a structured value with a string (1); `ListObjectsV2` sizes and metadata (2);
+Memory-mode `503` on `PutObject`, `UploadPart`, and `CompleteMultipartUpload` (3); multipart produces
+strings (1); `DeleteObjects` across types (1); object tags on a hash (1); the AWS SDK and MinIO
+client against a Memory node (1).
+
+T-WST-01 to T-WST-30: read and write of each type (10); `Modified` events per family (6); `ValueTypes`
+subscription filter (2); `InsufficientStorage` (1); the `Memory` operation (1); eviction and expiry
+events (2); every existing `WebsocketProtocolSuite` case per target (1, grouped); 10,000 events per
+second to 10 subscribers without drops (1); burst edge cases such as unsubscribe during a burst and
+disconnect during delivery (6).
+
+T-MCT-01 to T-MCT-30: `valueType` and `value` on object tools for each type (10); memory tools in each
+mode (4); `mode` in `pepperx_stats` (1); OOM tool error (1); camelCase schema validation of every new
+tool (4); HTTP and TCP transports (2); every existing `McpProtocolSuite` case per target (1, grouped);
+tool descriptions mention data types and the mode (1); paging through a large value (2); command and
+transaction tool replies cross-checked with REST (4).
+
+### T-TEL: Telemetry
+
+T-TEL-01 to T-TEL-25: each new instrument publishes with its documented name, unit, and attributes
+(20); `pepperx.mode` in an OTLP export (1); no per-command span for Memory-mode commands beyond the
+RESP span (1); spans for eviction, active expiry, and snapshot passes (3).
+
+### T-DSH: Dashboard (vitest and Playwright)
+
+T-DSH-01 to T-DSH-100 (the extra 30 cover the Redis 8 type viewers and the Search view): Memory banner shown only in Memory mode and not dismissable (2); Home tiles per
+mode, with memory thresholds at 50%, 80%, and 95% (5); Capacity per mode (2); top keys table (2);
+Objects `ValueType` column and filter (2); a value viewer for each type including field TTLs,
+consumer groups, geo coordinates, HLL cardinality, paging, and the base64 toggle (14); envelope
+editor validation by JSON path for each malformed case (8); command console runs, renders each reply
+kind, shows Redis errors, and keeps history (6); Containers cache explanation (1); Settings fields and
+validation (6); notification flag checkboxes compose and parse the flag string (2); mode-switch typed
+confirmation (2); restart typed confirmation with live counts (2); setup wizard (2); Connect snippets
+(2); API Explorer routes (1); locale key parity (1); formatters for bytes, counts, scores, and stream
+ids (4); empty, loading, and error states for each new panel (4); focus order in new modals (2).
+Playwright sweeps screenshot every view in both modes, both themes, and all six locales.
+
+### T-SDK: SDKs (each against both modes)
+
+T-SDK-CS-01 to 60, T-SDK-PY-01 to 60, T-SDK-JS-01 to 60, the same matrix in each language: health mode
+(1); typed read and write of each Redis 8 type (8); search and aggregate wrappers and index details
+(4); JSON, time-series, and vector wrappers (3); memory stats and top keys, and their Durable errors (4); typed read of each type with paging and
+base64 (10); typed write of each type (5); replacing across types (1); envelope errors with JSON path
+(2); a command for each family with typed replies (10); transaction commit, watch abort, and runtime
+error (3); `Modified` events over WebSockets (1); WebSocket command and memory operations (2); 507
+and 409 exception types (3); restart with confirmation (1); settings round-trip (1); model
+deserialization from recorded JSON fixtures (1). The JS suite adds `tsc --noEmit` type tests for every
+new type.
+
+### T-PST: Postman (Newman)
+
+T-PST-01 the full collection against a Durable stack; T-PST-02 against a Memory node with
+Durable-only requests skipped by a variable; T-PST-03 the Data types folder alone; T-PST-04 the Memory
+mode folder alone; T-PST-05 every saved example's status matches the live response; T-PST-06 every
+request has a `pm.test`.
+
+### Totals
+
+| Group | Minimum new cases |
+|---|---|
+| Settings, envelope, algorithms | about 180 |
+| Memory driver, metadata, accounting, eviction, expiry | about 280 |
+| Durable schema, engine, snapshots | about 100 |
+| Engine contract (per target) | about 300 |
+| Strings, bits, HyperLogLog, keys, server | about 330 (more with per-command cases) |
+| Hashes, field expiry, lists, sets, sorted sets | about 620 |
+| Geo, streams, consumer groups | about 280 |
+| Transactions, pub/sub, notifications, blocking, atomicity | about 470 |
+| JSON, probabilistic types, time series, vector sets, Query Engine | about 1,370 (per target) |
+| Parity, fuzzing, interop | about 180 |
+| REST, command interface, S3, WebSockets, MCP, telemetry | about 380 |
+| Existing suites re-run on the Memory target | about 200 |
+| **Server-side Touchstone total** | **about 4,700, up from 257** |
+| Dashboard, SDKs, Postman | about 290 |
+
+---
+
+## Appendix B: Performance targets
+
+Measured by `Test.Performance` (M21) on one host, with the pinned Redis (persistence off) given the
+same cores, the load generator on the same host, loopback networking, 50 connections unless stated,
+and 30-second runs after a 10-second warm-up. Ratios are PepperX divided by Redis.
+
+**Memory mode**
+
+| Workload | Throughput | Latency |
+|---|---|---|
+| `get-set-small`, no pipelining | at least 0.6 of Redis | p50 under 0.3 ms, p99 under 1.5 ms |
+| `get-set-small`, pipeline 16 | at least 0.4 of Redis | p99 under 3 ms |
+| `set-large` (64 KiB) | at least 0.5 of Redis | p99 under 5 ms |
+| `incr-hot-key` (200 connections) | at least 0.5 of Redis, zero errors | p99 under 5 ms |
+| `hash-session`, `hash-field-ttl` | at least 0.5 of Redis | p99 under 2 ms |
+| `list-queue` | at least 0.5 of Redis | end-to-end p99 under 5 ms |
+| `zset-leaderboard`, `geo-search` | at least 0.4 of Redis | p99 under 3 ms |
+| `stream-consumer-group` | at least 0.4 of Redis | end-to-end p99 under 10 ms |
+| `pfadd-pfcount` | at least 0.4 of Redis | p99 under 3 ms |
+| `pubsub-fanout` (100 subscribers) | at least 0.4 of Redis messages delivered | p99 delivery under 10 ms |
+| `multi-exec` | at least 0.4 of Redis | p99 under 5 ms |
+| `cache-eviction` | at least 0.4 of Redis; hit rate within 3 points of Redis | p99 under 5 ms |
+| `json-get-set`, `json-numincrby`, `bf-add-exists`, `topk-add`, `ts-add-range` | at least 0.4 of Redis | p99 under 3 ms |
+| `ts-mrange` (1,000 series), `vsim-knn` (100,000 x 384, `Q8`) | at least 0.3 of Redis | p99 under 20 ms |
+| `ft-search-text`, `ft-search-hybrid`, `ft-aggregate` (1,000,000 docs) | at least 0.3 of Redis | p99 under 25 ms |
+| `rest-command`, `rest-envelope-read` | n/a | p50 under 1 ms, p99 under 5 ms |
+| Allocation | at most 256 bytes per `GET`/`SET`/`HGET`/`HSET` beyond the value | n/a |
+
+**Durable mode** (two nodes, compose stack, PostgreSQL on the same host). Durable mode pays a
+PostgreSQL transaction per command, so it is not compared with Redis on throughput. Its targets are
+absolute: p50 under 3 ms and p99 under 15 ms for single-key data-type commands; zero errors and exact
+results in every contention workload; snapshot lag under `StructuredSnapshotDelaySeconds` plus 5
+seconds at the `hash-session` rate. Numbers are recorded for every workload so later releases can
+track them.
+
+The Memory targets are deliberately below Redis: Redis is single-threaded C with no managed heap,
+and PepperX pays for .NET, async dispatch, and a richer object model. If M21 shows a target cannot be
+reached without breaking a decision above, the gap and its cause go to the owner before release.
+
+---
+
+## Appendix C: Progress Log
+
+Append one entry per phase gate: date, phase, what was verified, test counts by runner, and any
+deviation from this plan (new decisions go into §2 as well).
+
+- **2026-12-05: Plan revised.** Owner agreed to D1, D11, and D18. D14 reworded: Durable mode keeps
+  full persistence; only a Memory-mode node does not persist. Native data types are required in both
+  modes (D3, D5 to D8, D10, D12, D13). Version is `0.2.0` without `-alpha`, with the README stating
+  alpha. All work on `feature/v0.2.0`; merge, push, and `build-all v0.2.0` are the last steps, after
+  documentation (D27). Open for the owner: D3, whether any Redis 8 module type (JSON first) belongs
+  in v0.2.0.
+- **2026-12-05: D3 settled.** Owner: every Redis 8 type is in v0.2.0. Added D28 to D33, phases M11A
+  to M11E, the Redis 8 tables in migration 7, `SEARCH.md`, and the T-JSN, T-BLM, T-CUK, T-CMS,
+  T-TPK, T-TDG, T-TSR, T-VEC, and T-FTS catalogs. M0 started.
+- **2026-12-05: M0 closed.** Enums (`Memory` driver and database, `ValueTypeEnum` with all 14 types,
+  `ServerModeEnum`, `EvictionPolicyEnum`, `KeyspaceEventClassEnum`), every new setting with clamping,
+  `Validate`, and `Clone`, mode selection (`GetMode`, `SetMode`, `ValidateMode`), `PEPPERX_MODE` and
+  `PEPPERX_MEMORY_*` overrides, startup refusal (exit code 2, one line), `ExtentStorageDriverFactory`
+  (server and rehydrate now use it), the six new `ApiErrorEnum` values with exceptions and S3 mapping.
+  Redis pinned to **8.12.1** (`redis:8.12.1`; bundles JSON, Bloom, TimeSeries, Search, and vector
+  sets; 461 commands). Its `notify-keyspace-events` grammar is wider than Redis 7: valid characters
+  are `Ag$lshzxeKEtmdnocaSTIV` plus `b`, and `A` now means `g$lshzxetdba`; `KeyspaceEventFlags`
+  matches it, including the canonical `CONFIG GET` order, verified against the live server. The
+  existing `RespRedisParitySuite` passes against 8.12.1 unchanged, so nothing needed re-baselining.
+  Deviation: `Storage.Memory.MaxObjectBytes` may exceed the memory limit (as `proto-max-bulk-len` may
+  exceed `maxmemory` in Redis); admission refuses such a write instead of validation. Tests: T-SET-01
+  to T-SET-41 (41 cases; T-SET-41 asserts the factories refuse the Memory drivers until M2 and M3 and
+  changes then). Console runner: 298 cases, 297 passed, 1 skipped (the opt-in cache soak), on both
+  net8.0 and net10.0. Core and Server build with zero warnings; the test projects carry one
+  pre-existing NuGet warning on net8.0 (`System.IO.Hashing` 11.0.0 via AWSSDK.Core), to resolve in
+  M23-02.
+- **2026-12-05: M1-05 done (T-ALG-01 to T-ALG-80, 80 of 80 passing on net8.0 and net10.0).** The
+  algorithms live in `PepperX.Core.DataTypes` (`RedisDouble` stands in for the planned
+  `ScoreFormatter`, `RedisBitOperations` for `BitOperations`). Findings from the differential run:
+  (1) Redis formats doubles with grisu2 (fpconv), which does not always give the shortest digits, so
+  `Grisu2` is a direct port and .NET's round-trip formatting is not used. (2) Redis 8 parses decimal
+  scores with fast_float, not strtod: a decimal is refused when its 19-digit mantissa's exponent is
+  outside [-342, 308], or, with more than 19 significant digits, when it rounds to zero or infinity;
+  otherwise underflow gives 0 and overflow gives `inf`. Hexadecimal input keeps the strtod `ERANGE`
+  rule. (3) Stream id parts use Redis `string2ull`, which falls back to `strtoull`, so leading
+  whitespace, `+`, and `01` are accepted, and the first `-` splits the id (`-0` is invalid).
+  (4) An empty score bound parses as 0. (5) `SSCAN ... MATCH *` skips matching, so it returns the
+  empty member even though `*` does not glob-match an empty string. (6) Deviation: the reference
+  Redis in `docker/compose.test.yaml` is pinned to `linux/amd64`. GCC fuses multiply-adds on arm64,
+  so arm64 Redis differs from x86-64 Redis in the last digits of `GEOPOS` and `GEODIST`; PepperX
+  matches x86-64, which is verified under emulation on Apple silicon. `RespRedisParitySuite` still
+  passes against the amd64 container.
+- **2026-12-05: M1 closed.** `ValueType`, `Version`, `MemberCount`, `MemberBytes`, and `EncodingHint`
+  on `Extent`, `ObjectMetadata`, `ExtentHeader`, and the read, search, write, cache, and rehydration
+  mappings; `ValueType` and `Version` on `ObjectWriteResponse`; `ObjectEventTypeEnum.Modified` and
+  `ObjectEvent.ValueType`, `Command`, and `Version` (D22). They persist in PostgreSQL with migration 7
+  (M7). `CommandReply` (one kind per RESP3 type, with RESP2 null-array distinction) and
+  `CommandReplyJsonMapper` (`{ "Reply": ... }`, `ReplyEncoding`, maps as objects or pair arrays,
+  nested errors as `{ "Error": ... }`, transaction bodies); its tests are in T-CMD (M13). Envelopes
+  live in `PepperX.Core.DataTypes.Envelopes` (`HashEnvelope`, `ListEnvelope`, `SetEnvelope`,
+  `SortedSetEnvelope`, `StreamEnvelope`, `JsonEnvelope`), with `ValueEnvelopePager` (ordering,
+  paging, truncation), `ValueEnvelopeWriter`, and `ValueEnvelopeReader`. The reader streams over
+  `Utf8JsonReader` in two passes and builds JSON paths only on error, so a 1.5 MiB envelope reads in
+  under twice its size in allocations. `ValueSnapshotCodec` (`PXV` codec version 1) keeps what the
+  envelope does not: a stream's pending entries, `entries-added`, and `max-deleted-entry-id`. PXE1
+  version 2 carries the value type; strings still write version 1 so nodes that predate v0.2.0 read
+  them during an upgrade, and only structured values write version 2. Deviations: (1) `IDataTypeEngine`
+  is a composition of one interface per operation family, and each family's interface (with its
+  request and result types) is added in the phase that implements it, instead of all families in M1.
+  (2) The envelope types, pager, reader, and writer cover the Redis 8 types in their own phases (M11A
+  to M11E); until then a `BloomFilter` or other Redis 8 envelope is refused with "not supported yet".
+  (3) Envelope group and consumer names follow `Encoding` too. Tests: T-ENV-01 to T-ENV-60 (54 pass;
+  T-ENV-45 to T-ENV-50 need the engine and object routes and are skipped with that reason until M6 and
+  M14).

@@ -7,8 +7,14 @@ namespace PepperX.Core.Enums
     public enum DatabaseTypeEnum
     {
         /// <summary>
-        /// PostgreSQL. The shared, authoritative metadata store.
+        /// PostgreSQL. The shared, authoritative metadata store. Used in Durable mode.
         /// </summary>
-        Postgresql
+        Postgresql,
+
+        /// <summary>
+        /// Process memory. Used in Memory mode (single node, no persistence) together with
+        /// <see cref="StorageDriverTypeEnum.Memory"/>.
+        /// </summary>
+        Memory
     }
 }

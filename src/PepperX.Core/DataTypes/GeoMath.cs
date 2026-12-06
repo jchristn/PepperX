@@ -1,0 +1,98 @@
+namespace PepperX.Core.DataTypes
+{
+    using System;
+
+    /// <summary>
+    /// Redis's geospatial distance math: haversine on a sphere with Redis's earth radius, and its unit
+    /// conversions.
+    /// </summary>
+    public static class GeoMath
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// The earth radius Redis uses, in meters.
+        /// </summary>
+        public static double EarthRadiusMeters
+        {
+            get
+            {
+                return 6372797.560856;
+            }
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        private static readonly double _DegToRad = Math.PI / 180.0;
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Distance in meters between two points (Redis <c>geohashGetDistance</c>).
+        /// </summary>
+        /// <param name="lon1">First longitude.</param>
+        /// <param name="lat1">First latitude.</param>
+        /// <param name="lon2">Second longitude.</param>
+        /// <param name="lat2">Second latitude.</param>
+        /// <returns>Meters.</returns>
+        public static double Distance(double lon1, double lat1, double lon2, double lat2)
+        {
+            double lon1r = lon1 * _DegToRad;
+            double lon2r = lon2 * _DegToRad;
+            double v = Math.Sin((lon2r - lon1r) / 2);
+            if (v == 0.0) return LatitudeDistance(lat1, lat2);
+            double lat1r = lat1 * _DegToRad;
+            double lat2r = lat2 * _DegToRad;
+            double u = Math.Sin((lat2r - lat1r) / 2);
+            double a = u * u + Math.Cos(lat1r) * Math.Cos(lat2r) * v * v;
+            return 2.0 * EarthRadiusMeters * Math.Asin(Math.Sqrt(a));
+        }
+
+        /// <summary>
+        /// Distance along a meridian (Redis <c>geohashGetLatDistance</c>).
+        /// </summary>
+        /// <param name="lat1">First latitude.</param>
+        /// <param name="lat2">Second latitude.</param>
+        /// <returns>Meters.</returns>
+        public static double LatitudeDistance(double lat1, double lat2)
+        {
+            return EarthRadiusMeters * Math.Abs(lat2 * _DegToRad - lat1 * _DegToRad);
+        }
+
+        /// <summary>
+        /// Meters per unit for Redis's unit names (<c>m</c>, <c>km</c>, <c>ft</c>, <c>mi</c>), case-insensitive.
+        /// </summary>
+        /// <param name="unit">Unit name.</param>
+        /// <param name="metersPerUnit">Conversion factor.</param>
+        /// <returns>False for an unknown unit (Redis replies <c>ERR unsupported unit provided. please use M, KM, FT, MI</c>).</returns>
+        public static bool TryGetUnit(string unit, out double metersPerUnit)
+        {
+            metersPerUnit = 0;
+            if (unit == null) return false;
+            switch (unit.ToLowerInvariant())
+            {
+                case "m": metersPerUnit = 1; return true;
+                case "km": metersPerUnit = 1000; return true;
+                case "ft": metersPerUnit = 0.3048; return true;
+                case "mi": metersPerUnit = 1609.34; return true;
+                default: return false;
+            }
+        }
+
+        /// <summary>
+        /// Format a distance the way GEODIST and WITHDIST do (four decimals).
+        /// </summary>
+        /// <param name="distance">Distance in the requested unit.</param>
+        /// <returns>Text.</returns>
+        public static string FormatDistance(double distance)
+        {
+            return distance.ToString("F4", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        #endregion
+    }
+}

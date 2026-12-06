@@ -150,6 +150,8 @@ namespace PepperX.Core.Storage.Format
             {
                 ExtentHeader header = _Serializer.DeserializeJson<ExtentHeader>(Encoding.UTF8.GetString(headerJson));
                 if (header == null) throw new ExtentCorruptException("Extent file '" + path + "' has a null header.");
+                header.FormatVersion = version;
+                if (version < 2) header.ValueType = PepperX.Core.Enums.ValueTypeEnum.String;
                 return header;
             }
             catch (ExtentCorruptException)

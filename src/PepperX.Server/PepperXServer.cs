@@ -10,7 +10,7 @@ namespace PepperX.Server
     using PepperX.Core.Helpers;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
-    using PepperX.Core.Storage.Disk;
+    using PepperX.Core.Storage;
     using PepperX.Core.Telemetry;
     using PepperX.Server.Api.Mcp;
     using PepperX.Server.Api.Resp;
@@ -46,7 +46,7 @@ namespace PepperX.Server
         private readonly DateTime _StartUtc = DateTime.UtcNow;
 
         private IMetadataDatabaseDriver? _Db;
-        private DiskExtentStorageDriver? _Storage;
+        private IExtentStorageDriver? _Storage;
         private LocalLockRegistry? _LocalLocks;
         private ContainerCacheManager? _Cache;
         private NodeHeartbeatService? _Heartbeat;
@@ -90,8 +90,7 @@ namespace PepperX.Server
         {
             _Db = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(_Settings.Database, _Logging, token).ConfigureAwait(false);
 
-            _Storage = new DiskExtentStorageDriver(_Settings.Storage.Disk);
-            await _Storage.InitializeAsync(token).ConfigureAwait(false);
+            _Storage = await ExtentStorageDriverFactory.CreateAndInitializeAsync(_Settings.Storage, token).ConfigureAwait(false);
 
             _LocalLocks = new LocalLockRegistry();
             _Cache = new ContainerCacheManager(_Logging);

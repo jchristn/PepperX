@@ -3,6 +3,7 @@ namespace PepperX.Core.Settings
     using System;
     using System.Globalization;
     using System.IO;
+    using PepperX.Core.Enums;
     using PepperX.Core.Serialization;
 
     /// <summary>
@@ -72,9 +73,43 @@ namespace PepperX.Core.Settings
         /// </summary>
         /// <param name="settings">Settings to override.</param>
         /// <exception cref="ArgumentNullException"><paramref name="settings"/> is null.</exception>
+        /// <exception cref="ArgumentException"><c>PEPPERX_MODE</c> or <c>PEPPERX_MEMORY_EVICTION_POLICY</c> is not a known value.</exception>
         public static void ApplyEnvironmentOverrides(PepperXSettings settings)
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
+
+            string? mode = Environment.GetEnvironmentVariable("PEPPERX_MODE");
+            if (!String.IsNullOrWhiteSpace(mode))
+            {
+                ServerModeEnum parsedMode;
+                if (!Enum.TryParse(mode.Trim(), ignoreCase: true, out parsedMode) || !Enum.IsDefined(typeof(ServerModeEnum), parsedMode))
+                {
+                    throw new ArgumentException("PEPPERX_MODE '" + mode + "' is not valid: use Memory or Durable.");
+                }
+                settings.SetMode(parsedMode);
+            }
+
+            string? memoryMax = Environment.GetEnvironmentVariable("PEPPERX_MEMORY_MAX_BYTES");
+            if (!String.IsNullOrEmpty(memoryMax))
+            {
+                long parsedMax;
+                if (!Int64.TryParse(memoryMax, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedMax))
+                {
+                    throw new ArgumentException("PEPPERX_MEMORY_MAX_BYTES '" + memoryMax + "' is not a whole number of bytes.");
+                }
+                settings.Storage.Memory.MaxMemoryBytes = parsedMax;
+            }
+
+            string? evictionPolicy = Environment.GetEnvironmentVariable("PEPPERX_MEMORY_EVICTION_POLICY");
+            if (!String.IsNullOrWhiteSpace(evictionPolicy))
+            {
+                EvictionPolicyEnum parsedPolicy;
+                if (!PepperX.Core.Helpers.EvictionPolicyNames.TryParse(evictionPolicy, out parsedPolicy))
+                {
+                    throw new ArgumentException("PEPPERX_MEMORY_EVICTION_POLICY '" + evictionPolicy + "' is not a known policy.");
+                }
+                settings.Storage.Memory.EvictionPolicy = evictionPolicy;
+            }
 
             string? dbHost = Environment.GetEnvironmentVariable("PEPPERX_DB_HOSTNAME");
             if (!String.IsNullOrEmpty(dbHost)) settings.Database.Hostname = dbHost;

@@ -29,6 +29,13 @@ namespace PepperX.Core.Enums
         /// An expired object was removed by the expiry sweeper. The object stopped being visible at its
         /// expiry time; this event is emitted when its storage is reclaimed.
         /// </summary>
-        Expired
+        Expired,
+
+        /// <summary>
+        /// A structured value (hash, list, set, sorted set, stream, or a Redis 8 type) was changed in place by a
+        /// command. The event carries the value type and the command (for example <c>hset</c>). Strings keep
+        /// emitting <see cref="Written"/>.
+        /// </summary>
+        Modified
     }
 }

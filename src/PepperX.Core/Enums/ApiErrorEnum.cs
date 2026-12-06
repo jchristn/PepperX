@@ -43,6 +43,42 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// An unexpected server-side error occurred. Maps to HTTP 500.
         /// </summary>
-        InternalError
+        InternalError,
+
+        /// <summary>
+        /// Memory mode: the write would exceed the memory limit and nothing could be evicted. Maps to
+        /// HTTP 507.
+        /// </summary>
+        InsufficientStorage,
+
+        /// <summary>
+        /// The operation is not available in the server's current mode (Memory or Durable). Maps to HTTP
+        /// 409, or 404 for a mode-specific endpoint.
+        /// </summary>
+        NotSupportedInMode,
+
+        /// <summary>
+        /// The operation would discard data (for example restarting a Memory-mode node) and was not
+        /// confirmed. Maps to HTTP 409.
+        /// </summary>
+        DataLossConfirmationRequired,
+
+        /// <summary>
+        /// A structured-value JSON envelope was malformed. Maps to HTTP 400; the message names the problem
+        /// and the JSON path.
+        /// </summary>
+        InvalidValueEnvelope,
+
+        /// <summary>
+        /// A data-type command returned a Redis error (for example WRONGTYPE). Maps to HTTP 400; the message
+        /// is the Redis error text verbatim.
+        /// </summary>
+        CommandError,
+
+        /// <summary>
+        /// The command is not allowed on the command interface (blocking, pub/sub, connection, server, or
+        /// transaction control). Maps to HTTP 400.
+        /// </summary>
+        CommandNotAllowed
     }
 }

@@ -18,11 +18,15 @@ services:
     tmpfs:
       - /var/lib/postgresql/data
 
-  # Real Redis, used only by the RESP expiry differential suite (RespRedisParity): the same command
-  # script runs against PepperX and against this server and the replies must match. The suite skips
-  # its differential half when this is not running.
+  # Real Redis, the parity baseline for the RESP differential suites: the same command script runs
+  # against PepperX and against this server and the replies must match. Pinned to an exact 8.x
+  # release (it bundles JSON, Bloom, TimeSeries, Search, and vector sets). The differential halves
+  # skip when this is not running. Pinned to linux/amd64: GCC fuses multiply-adds on arm64, so an
+  # arm64 Redis differs from x86-64 Redis in the last digits of geo coordinates and distances, and
+  # PepperX matches the x86-64 build (emulated on Apple silicon).
   redis:
-    image: redis:7.4
+    image: redis:8.12.1
+    platform: linux/amd64
     container_name: pepperx-test-redis
     ports:
       - "6391:6379"

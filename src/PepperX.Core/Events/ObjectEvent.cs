@@ -49,6 +49,22 @@ namespace PepperX.Core.Events
         public long? SizeBytes { get; set; } = null;
 
         /// <summary>
+        /// The value's data type after the change (before it, for <c>Deleted</c> and <c>Expired</c>).
+        /// </summary>
+        public ValueTypeEnum ValueType { get; set; } = ValueTypeEnum.String;
+
+        /// <summary>
+        /// The command that made a <c>Modified</c> change, lowercase as Redis names it in keyspace
+        /// notifications (for example <c>hset</c>), or null for other event types.
+        /// </summary>
+        public string? Command { get; set; } = null;
+
+        /// <summary>
+        /// The key's version after the change, when known. Null otherwise.
+        /// </summary>
+        public long? Version { get; set; } = null;
+
+        /// <summary>
         /// The object's expiry after the change, or null when it never expires (or for <c>Deleted</c>).
         /// </summary>
         public DateTime? ExpiresUtc
