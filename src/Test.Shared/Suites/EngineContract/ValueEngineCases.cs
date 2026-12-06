@@ -32,11 +32,11 @@ namespace Test.Shared.Suites.EngineContract
 
         internal static void Add(List<EngineCase> cases)
         {
-            EngineCase read = new EngineCase("T-ENG-136", "ValueReadAsync", "envelopes are ordered and paged with the total count, strings and missing keys have none, expiries are reported", Reason);
+            EngineCase read = new EngineCase("T-ENG-136", "ValueReadAsync", "envelopes are ordered and paged with the total count, strings and missing keys have none, expiries are reported, and a read envelope is the caller's own copy for every type", Reason);
             read.TypedBody = ReadAsync;
             cases.Add(read);
 
-            EngineCase replace = new EngineCase("T-ENG-137", "ValueReplaceAsync", "replaces a value of any type with an envelope's value and expiry, honours NoOverwrite, and deletes for an empty envelope", Reason);
+            EngineCase replace = new EngineCase("T-ENG-137", "ValueReplaceAsync", "replaces a value of any type with an envelope's value and expiry, honours NoOverwrite, deletes for an empty envelope, and keeps nothing the caller passed in", Reason);
             replace.TypedBody = ReplaceAsync;
             cases.Add(replace);
 
@@ -114,6 +114,9 @@ namespace Test.Shared.Suites.EngineContract
             ValueReadResult missing = await e.ValueReadAsync(c, new ValueReadRequest { Key = p + "missing" }, t).ConfigureAwait(false);
             Check.False(missing.Exists, "missing key");
             Check.True(missing.Envelope == null, "missing key has no envelope");
+
+            // Every enveloped type: a read envelope is the caller's own copy.
+            await ValueIsolationChecks.ReadAsync(e, c, p + "iso:", t).ConfigureAwait(false);
         }
 
         private static async Task ReplaceAsync(IDataTypeEngine e, DataTypeContext c, CancellationToken t)
@@ -163,6 +166,9 @@ namespace Test.Shared.Suites.EngineContract
             ValueReplaceResult gone = await e.ValueReplaceAsync(c, new ValueReplaceRequest { Key = k, Envelope = new ListEnvelope() }, t).ConfigureAwait(false);
             Check.True(gone.Deleted, "an envelope with no members deletes the key");
             await EngineScript.ExpectAsync(e, c, ":0\r\n", t, "EXISTS", k).ConfigureAwait(false);
+
+            // Every enveloped type: the engine keeps nothing the caller passed in.
+            await ValueIsolationChecks.ReplaceAsync(e, c, p + "iso:", t).ConfigureAwait(false);
         }
 
         private static async Task VersionAsync(IDataTypeEngine e, DataTypeContext c, CancellationToken t)
