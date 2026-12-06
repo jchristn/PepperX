@@ -46,6 +46,31 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
+        /// Create a bytea parameter. Member values of structured values always travel as bytea parameters,
+        /// never interpolated into SQL text.
+        /// </summary>
+        /// <param name="name">Parameter name.</param>
+        /// <param name="value">Bytes.</param>
+        /// <returns>An Npgsql bytea parameter.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="value"/> is null.</exception>
+        public static NpgsqlParameter ByteaParam(string name, byte[] value)
+        {
+            if (value == null) throw new ArgumentNullException(nameof(value));
+            return new NpgsqlParameter(name, NpgsqlDbType.Bytea) { Value = value };
+        }
+
+        /// <summary>
+        /// Create a nullable timestamptz parameter.
+        /// </summary>
+        /// <param name="name">Parameter name.</param>
+        /// <param name="value">Timestamp, or null for SQL NULL.</param>
+        /// <returns>An Npgsql timestamptz parameter.</returns>
+        public static NpgsqlParameter TimestampParam(string name, DateTime? value)
+        {
+            return new NpgsqlParameter(name, NpgsqlDbType.TimestampTz) { Value = value.HasValue ? AsUtc(value.Value) : DBNull.Value };
+        }
+
+        /// <summary>
         /// Deserialize a jsonb string into a string dictionary.
         /// </summary>
         /// <param name="json">JSON text.</param>
@@ -174,6 +199,35 @@ namespace PepperX.Core.Database.Postgresql
             {
                 int etagOrdinal = reader.GetOrdinal("etag");
                 extent.Etag = reader.IsDBNull(etagOrdinal) ? null : reader.GetString(etagOrdinal);
+            }
+
+            // Native data type columns (migration v7). Guarded like the columns above; a row written before
+            // v7 reads as a string at version 0.
+            if (HasColumn(reader, "value_type"))
+            {
+                extent.ValueType = (ValueTypeEnum)reader.GetInt16(reader.GetOrdinal("value_type"));
+            }
+            if (HasColumn(reader, "version"))
+            {
+                extent.Version = reader.GetInt64(reader.GetOrdinal("version"));
+            }
+            if (HasColumn(reader, "member_count"))
+            {
+                extent.MemberCount = reader.GetInt64(reader.GetOrdinal("member_count"));
+            }
+            if (HasColumn(reader, "member_bytes"))
+            {
+                extent.MemberBytes = reader.GetInt64(reader.GetOrdinal("member_bytes"));
+            }
+            if (HasColumn(reader, "snapshot_utc"))
+            {
+                int snapOrdinal = reader.GetOrdinal("snapshot_utc");
+                extent.SnapshotUtc = reader.IsDBNull(snapOrdinal) ? (DateTime?)null : DateTime.SpecifyKind(reader.GetDateTime(snapOrdinal), DateTimeKind.Utc);
+            }
+            if (HasColumn(reader, "encoding_hint"))
+            {
+                int hintOrdinal = reader.GetOrdinal("encoding_hint");
+                extent.EncodingHint = reader.IsDBNull(hintOrdinal) ? null : reader.GetString(hintOrdinal);
             }
 
             return extent;

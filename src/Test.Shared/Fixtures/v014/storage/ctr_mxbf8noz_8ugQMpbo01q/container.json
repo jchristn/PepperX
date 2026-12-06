@@ -1,0 +1,18 @@
+{
+  "Id": "ctr_mxbf8noz_8ugQMpbo01q",
+  "Name": "legacy-docs",
+  "Tags": {
+    "team": "platform",
+    "env": "prod"
+  },
+  "CreatedUtc": "2026-12-06T05:49:13.331247Z",
+  "Cache": {
+    "Enabled": true,
+    "Policy": "LRU",
+    "MaxObjects": 1000,
+    "MaxMemoryBytes": 268435456,
+    "EvictCount": 10,
+    "MaxCacheableObjectBytes": 1048576,
+    "MaxObjectsCeiling": 10000000
+  }
+}

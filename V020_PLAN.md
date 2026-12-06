@@ -924,13 +924,13 @@ Memory target. **Gate:** the whole existing product works in Memory mode before 
 
 ## Phase M7: Durable schema
 
-- [ ] **M7-01** Migration 7 per [§3.4](#34-durable-mode-structured-values): idempotent, version-gated,
+- [x] **M7-01** Migration 7 per [§3.4](#34-durable-mode-structured-values): idempotent, version-gated,
   a no-op on a second start, and safe on a database with v0.1.4 data (existing extents become
   `value_type = String`, `version = 0`).
-- [ ] **M7-02** `Converters` and `PostgresqlExtentMethods` read and write the new columns; every
+- [x] **M7-02** `Converters` and `PostgresqlExtentMethods` read and write the new columns; every
   write path bumps `version`.
-- [ ] **M7-03** Queries for each member table, in `Queries/`.
-- [ ] **M7-04** The Redis 8 type tables (JSON, sketches, time series, vector sets, search) in the same
+- [x] **M7-03** Queries for each member table, in `Queries/`.
+- [x] **M7-04** The Redis 8 type tables (JSON, sketches, time series, vector sets, search) in the same
   migration, so a v0.2.0 database has one schema version; their queries land with each type's phase.
 
 **Tests:** T-DMG-01 to T-DMG-15. **Gate:** migration clean on a fresh database and on a copy of a

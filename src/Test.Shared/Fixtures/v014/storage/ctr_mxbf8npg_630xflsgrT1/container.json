@@ -1,0 +1,16 @@
+{
+  "Id": "ctr_mxbf8npg_630xflsgrT1",
+  "Name": "legacy-cache",
+  "Tags": {},
+  "CreatedUtc": "2026-12-06T05:49:13.348743Z",
+  "RespDatabaseIndex": 3,
+  "Cache": {
+    "Enabled": true,
+    "Policy": "LRU",
+    "MaxObjects": 1000,
+    "MaxMemoryBytes": 0,
+    "EvictCount": 10,
+    "MaxCacheableObjectBytes": 1048576,
+    "MaxObjectsCeiling": 10000000
+  }
+}

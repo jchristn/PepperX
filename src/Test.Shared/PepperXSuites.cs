@@ -31,6 +31,8 @@ namespace Test.Shared
                     DiskStorageDriverSuite.Build(),
                     ContainerCacheSettingsValidationSuite.Build(),
                     DatabaseMigrationSuite.Build(),
+                    DurableSchemaSuite.Build(),
+                    DurableMemberQuerySuite.Build(),
                     DatabaseContainerSuite.Build(),
                     DatabaseContainerCacheSuite.Build(),
                     DatabaseExtentSuite.Build(),

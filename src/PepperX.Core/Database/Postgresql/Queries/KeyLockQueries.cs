@@ -1,0 +1,24 @@
+namespace PepperX.Core.Database.Postgresql.Queries
+{
+    /// <summary>
+    /// SQL for per-key advisory locks (D8). Lock ids come from <see cref="PepperX.Core.DataTypes.KeyLockOrder"/>.
+    /// </summary>
+    internal static class KeyLockQueries
+    {
+        /// <summary>
+        /// Take one transaction-scoped lock. Parameter: <c>@id</c> bigint.
+        /// </summary>
+        internal const string Acquire = "SELECT pg_advisory_xact_lock(@id);";
+
+        /// <summary>
+        /// Take several transaction-scoped locks in array order. The caller passes the ids already in
+        /// ascending order; <c>unnest</c> yields array elements in order. Parameter: <c>@ids</c> bigint[].
+        /// </summary>
+        internal const string AcquireMany = "SELECT pg_advisory_xact_lock(u.id) FROM unnest(@ids::bigint[]) AS u(id);";
+
+        /// <summary>
+        /// Try one transaction-scoped lock without waiting. Parameter: <c>@id</c> bigint. Returns boolean.
+        /// </summary>
+        internal const string TryAcquire = "SELECT pg_try_advisory_xact_lock(@id);";
+    }
+}

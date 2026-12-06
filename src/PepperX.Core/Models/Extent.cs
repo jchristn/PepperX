@@ -242,6 +242,13 @@ namespace PepperX.Core.Models
         public string? EncodingHint { get; set; } = null;
 
         /// <summary>
+        /// Durable mode: UTC time of the structured value's last extent snapshot, or null when it has none. A
+        /// snapshot older than <see cref="LastUpdateUtc"/> is stale. Always null for a string, whose extent
+        /// file is the value.
+        /// </summary>
+        public DateTime? SnapshotUtc { get; set; } = null;
+
+        /// <summary>
         /// UTC creation timestamp.
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;

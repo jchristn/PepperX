@@ -12,6 +12,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- v0.1.4 database dump and extent files for the migration 7 tests (T-DMG). -->
+    <EmbeddedResource Include="Fixtures\**\*" LogicalName="Fixtures/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\PepperX.Core\PepperX.Core.csproj" />
     <ProjectReference Include="..\PepperX.Server\PepperX.Server.csproj" />
   </ItemGroup>
