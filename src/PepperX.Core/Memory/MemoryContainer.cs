@@ -4,6 +4,7 @@ namespace PepperX.Core.Memory
     using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Threading;
+    using PepperX.Core.DataTypes.TimeSeries;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -105,10 +106,37 @@ namespace PepperX.Core.Memory
             }
         }
 
+        /// <summary>
+        /// The container's time series label index (M11C), created on first use. <see cref="MemoryStore"/> keeps it
+        /// current when a series is committed or removed by any path; <c>TS.ALTER</c> updates it through the engine.
+        /// </summary>
+        public TimeSeriesLabelIndex TimeSeriesIndex
+        {
+            get
+            {
+                TimeSeriesLabelIndex? index = Volatile.Read(ref _TimeSeriesIndex);
+                if (index != null) return index;
+                Interlocked.CompareExchange(ref _TimeSeriesIndex, new TimeSeriesLabelIndex(), null);
+                return _TimeSeriesIndex!;
+            }
+        }
+
+        /// <summary>
+        /// Whether the time series label index has been created.
+        /// </summary>
+        public bool HasTimeSeriesIndex
+        {
+            get
+            {
+                return Volatile.Read(ref _TimeSeriesIndex) != null;
+            }
+        }
+
         #endregion
 
         #region Private-Members
 
+        private TimeSeriesLabelIndex? _TimeSeriesIndex = null;
         private readonly string _Id;
         private readonly object _Sync = new object();
         private readonly MemoryContainerGate _Gate = new MemoryContainerGate();

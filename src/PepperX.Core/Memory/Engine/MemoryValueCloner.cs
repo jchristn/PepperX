@@ -63,6 +63,9 @@ namespace PepperX.Core.Memory.Engine
             MemoryStreamValue? stream = source as MemoryStreamValue;
             if (stream != null) return CloneStream(stream);
 
+            MemoryTimeSeriesValue? series = source as MemoryTimeSeriesValue;
+            if (series != null) return MemoryTimeSeriesOperations.CloneValue(series);
+
             throw new CommandException("ERR COPY of a " + source.ValueType + " value is not supported yet");
         }
 

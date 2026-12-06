@@ -1117,7 +1117,7 @@ the reverse.
 - [x] **M11C-01** `TimeSeriesChunk` (Memory), every `Aggregator` (`avg`, `sum`, `min`, `max`, `range`,
   `count`, `first`, `last`, `std.p`, `std.s`, `var.p`, `var.s`, `twa`, and any others in the pinned
   release), `LabelFilter` (`=`, `!=`, `=(a,b)`, `!=(a,b)`, empty-value forms), `CompactionRule`.
-- [ ] **M11C-02** Engine operations in both engines (D30), including duplicate policies, `IGNORE`,
+- [x] **M11C-02** Engine operations in both engines (D30), including duplicate policies, `IGNORE`,
   retention trimming, and compaction inside the write.
 - [ ] **M11C-03** `RespTimeSeriesCommands`; multi-key commands over the container's label index;
   `GROUPBY`/`REDUCE`; envelopes; events and `ts.*` notifications.

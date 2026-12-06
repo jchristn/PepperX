@@ -104,6 +104,8 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<ValueReplaceResult> ValueReplaceAsync(DataTypeContext context, ValueReplaceRequest request, CancellationToken token)
         {
             if (request.Envelope == null) throw new InvalidValueEnvelopeException("$", "the envelope is missing");
+            PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope? series = request.Envelope as PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope;
+            if (series != null) return await MemoryTimeSeriesOperations.ReplaceAsync(_Core, context, request, series, token).ConfigureAwait(false);
             MemoryValue? value = FromEnvelope(request.Envelope, _Core.Store.Clock.UnixTimeMilliseconds);
             ValueReplaceResult result = new ValueReplaceResult();
 
@@ -207,6 +209,9 @@ namespace PepperX.Core.Memory.Engine
 
                 case MemoryStreamValue stream:
                     return StreamToEnvelope(stream);
+
+                case MemoryTimeSeriesValue series:
+                    return MemoryTimeSeriesOperations.ToEnvelope(series);
 
                 default:
                     return null;

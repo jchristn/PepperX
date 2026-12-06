@@ -16,6 +16,7 @@ namespace PepperX.Core.DataTypes.Parsing
     using PepperX.Core.DataTypes.SortedSets;
     using PepperX.Core.DataTypes.Streams;
     using PepperX.Core.DataTypes.Strings;
+    using PepperX.Core.DataTypes.TimeSeries;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
 
@@ -182,6 +183,7 @@ namespace PepperX.Core.DataTypes.Parsing
             all.AddRange(SortedSetCommandParser.Specs);
             all.AddRange(GeoCommandParser.Specs);
             all.AddRange(StreamCommandParser.Specs);
+            all.AddRange(TimeSeriesCommandParser.Specs);
             return all;
         }
 

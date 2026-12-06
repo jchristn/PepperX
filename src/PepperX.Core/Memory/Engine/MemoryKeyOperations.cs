@@ -162,7 +162,8 @@ namespace PepperX.Core.Memory.Engine
             MemoryContainer? container = _Core.FindContainer(context.Container);
             if (container == null) throw new CommandException(RedisErrors.NoSuchKey);
             string[] keys = new string[] { request.Source, request.Destination };
-            using (MemoryMultiLock held = await _Core.LockKeysAsync(container, keys, token).ConfigureAwait(false))
+            // A time series' compaction links are re-pointed on rename, so their keys are locked too.
+            using (MemoryMultiLock held = await MemoryTimeSeriesOperations.LockClosureAsync(_Core, container, keys, token).ConfigureAwait(false))
             {
                 MemoryEntry? source = _Core.Lookup(container, request.Source);
                 if (source == null) throw new CommandException(RedisErrors.NoSuchKey);
@@ -177,6 +178,8 @@ namespace PepperX.Core.Memory.Engine
                 if (existing != null) _Core.Remove(container, existing);
 
                 MemoryEntry moved = Rekey(container, source, container, request.Destination);
+                MemoryTimeSeriesValue? series = moved.Value as MemoryTimeSeriesValue;
+                if (series != null) MemoryTimeSeriesOperations.Renamed(_Core, container, request.Source, request.Destination, series);
                 _Core.PublishDeleted(container, source, "rename_from");
                 _Core.PublishModified(container, moved, "rename_to");
                 result.Value = true;

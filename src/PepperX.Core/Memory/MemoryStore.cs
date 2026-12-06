@@ -734,6 +734,8 @@ namespace PepperX.Core.Memory
             _Keys.Add(entry);
             _ExpiryIndex.TrackKey(entry);
             _ExpiryIndex.TrackFields(entry);
+            MemoryTimeSeriesValue? series = entry.Value as MemoryTimeSeriesValue;
+            if (series != null && series.Meta != null) container.TimeSeriesIndex.Set(entry.Key, series.Meta.Labels);
         }
 
         /// <summary>
@@ -772,6 +774,7 @@ namespace PepperX.Core.Memory
 
             _Keys.Remove(entry);
             _ExpiryIndex.Forget(entry);
+            if (entry.Value is MemoryTimeSeriesValue && container.HasTimeSeriesIndex) container.TimeSeriesIndex.Remove(entry.Key);
             _ActiveById.TryRemove(new KeyValuePair<string, MemoryEntry>(entry.ExtentId, entry));
             if (adjustCounters) container.AdjustCounters(-1, -entry.Metadata.SizeBytes);
 

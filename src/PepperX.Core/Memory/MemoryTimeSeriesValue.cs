@@ -1,5 +1,6 @@
 namespace PepperX.Core.Memory
 {
+    using PepperX.Core.DataTypes.TimeSeries;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -38,9 +39,14 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// The engine's series object.
+        /// The series metadata (options, labels, rules, counters), or null for a value built only to test accounting.
         /// </summary>
-        public object? Series { get; set; } = null;
+        public TimeSeriesMeta? Meta { get; set; } = null;
+
+        /// <summary>
+        /// The series samples in chunks, or null for a value built only to test accounting.
+        /// </summary>
+        public TimeSeriesMemoryStore? Samples { get; set; } = null;
 
         #endregion
 
@@ -79,6 +85,18 @@ namespace PepperX.Core.Memory
             _Chunks = chunks < 0 ? 0 : chunks;
             _LabelBytes = labelBytes < 0 ? 0 : labelBytes;
             _Rules = rules < 0 ? 0 : rules;
+        }
+
+        /// <summary>
+        /// Recompute the shape from <see cref="Meta"/> and <see cref="Samples"/>, so <see cref="ValueBytes"/> equals
+        /// <see cref="TimeSeriesAccounting.Bytes"/> of the series.
+        /// </summary>
+        public void Refresh()
+        {
+            if (Meta == null || Samples == null) return;
+            long rules = Meta.Rules.Count;
+            long labelBytes = TimeSeriesAccounting.Bytes(Meta, 0, 0) - rules * TimeSeriesAccounting.BytesPerRule;
+            SetSize(Samples.SampleCount, Samples.Chunks.Count, labelBytes, rules);
         }
 
         #endregion

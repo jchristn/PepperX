@@ -78,6 +78,9 @@ namespace PepperX.Core.DataTypes.Envelopes
                         Entries = v.Entries.OrderBy(e => e.Element, ByteOrder.Instance).Skip(skip).Take(takeInt).ToList()
                     };
                     break;
+                case PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope t:
+                    result = new PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope { Meta = t.Meta.Clone(), Samples = t.Samples.Skip(skip).Take(takeInt).ToList() };
+                    break;
                 case JsonEnvelope j:
                     result = new JsonEnvelope { Document = j.Document };
                     total = 1;

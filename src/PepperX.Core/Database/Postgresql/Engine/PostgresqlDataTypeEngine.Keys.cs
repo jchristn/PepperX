@@ -97,6 +97,7 @@ namespace PepperX.Core.Database.Postgresql
 
                 Extent? destination = await s.GetAsync(context.Container, request.Destination, token).ConfigureAwait(false);
                 if (destination != null && request.OnlyIfDestinationMissing) return new BooleanResult { Value = false };
+                if (source.ValueType == ValueTypeEnum.TimeSeries) await LockSeriesLinksAsync(s, context.Container, request.GetKeys(), token).ConfigureAwait(false);
 
                 await MoveValueAsync(s, context.Container, source, context.Container, request.Destination, destination, token).ConfigureAwait(false);
                 return new BooleanResult { Value = true };
@@ -381,7 +382,7 @@ namespace PepperX.Core.Database.Postgresql
                 Extent? e = await s.GetAsync(context.Container, request.Key, token).ConfigureAwait(false);
                 if (e == null) return new KeyMemoryUsageResult();
                 // Bytes held: the payload (strings) or member bytes (structured values) plus a fixed per-key cost.
-                long bytes = 56 + System.Text.Encoding.UTF8.GetByteCount(e.Key) + (e.ValueType == ValueTypeEnum.String ? e.SizeBytes : e.MemberBytes + 16 * e.MemberCount);
+                long bytes = 56 + System.Text.Encoding.UTF8.GetByteCount(e.Key) + (e.ValueType == ValueTypeEnum.String ? e.SizeBytes : e.MemberBytes + (e.ValueType == ValueTypeEnum.TimeSeries ? 0 : 16 * e.MemberCount));
                 return new KeyMemoryUsageResult { Bytes = bytes };
             }, token);
         }
@@ -398,6 +399,22 @@ namespace PepperX.Core.Database.Postgresql
         #endregion
 
         #region Private-Methods-Keys
+
+        /// <summary>
+        /// Lock the keys compaction rules link to <paramref name="keys"/> (a renamed series re-points them).
+        /// </summary>
+        private static async Task LockSeriesLinksAsync(PostgresqlEngineSession s, DataTypeContainer container, IReadOnlyList<string> keys, CancellationToken token)
+        {
+            List<string> linked = await PostgresqlTimeSeriesMethods.LinkedKeysAsync(s.Connection, s.Transaction, container.Id, keys, token).ConfigureAwait(false);
+            HashSet<string> held = new HashSet<string>(keys, StringComparer.Ordinal);
+            List<string> more = new List<string>();
+            foreach (string k in linked)
+            {
+                if (!held.Contains(k)) more.Add(k);
+            }
+            if (more.Count == 0) return;
+            await s.LockMoreAsync(KeyLockOrder.Order(KeyLockOrder.LockIds(container.Id, more)), token).ConfigureAwait(false);
+        }
 
         private static string ExpireCommandName(ExpirationKindEnum kind)
         {
@@ -495,6 +512,10 @@ namespace PepperX.Core.Database.Postgresql
                 await PostgresqlExtentMethods.AdjustCountersAsync(s.Connection, s.Transaction, from.Id, -1, -source.SizeBytes, token).ConfigureAwait(false);
                 await PostgresqlExtentMethods.AdjustCountersAsync(s.Connection, s.Transaction, to.Id, 1, source.SizeBytes, token).ConfigureAwait(false);
             }
+            if (source.ValueType == ValueTypeEnum.TimeSeries)
+            {
+                await PostgresqlTimeSeriesMethods.MovedAsync(s.Connection, s.Transaction, source.Id, from.Id, to.Id, source.Key, destinationKey, token).ConfigureAwait(false);
+            }
             source.ContainerId = to.Id;
             source.Key = destinationKey;
             s.Changed(to, source, 0, 0, "rename_to");
@@ -516,6 +537,13 @@ namespace PepperX.Core.Database.Postgresql
             Extent copy = await s.CreateAsync(to, destinationKey, source.ValueType, source.ExpiresUtc, false, token).ConfigureAwait(false);
             long count = source.MemberCount;
             long bytes = source.MemberBytes;
+            if (source.ValueType == ValueTypeEnum.TimeSeries)
+            {
+                // Samples, options, and labels; not compaction rules or the source link, as in Redis.
+                MemberCountResult copied = await PostgresqlTimeSeriesMethods.CopyAsync(s.Connection, s.Transaction, source.Id, copy.Id, to.Id, destinationKey, s.Now, token).ConfigureAwait(false);
+                count = copied.Count;
+                bytes = copied.Bytes;
+            }
             string sql;
             switch (source.ValueType)
             {
@@ -524,8 +552,11 @@ namespace PepperX.Core.Database.Postgresql
                 case ValueTypeEnum.Set: sql = EngineQueries.CopySet; break;
                 case ValueTypeEnum.SortedSet: sql = EngineQueries.CopySortedSet; break;
                 case ValueTypeEnum.Stream: sql = EngineQueries.CopyStream; break;
+                case ValueTypeEnum.TimeSeries: sql = String.Empty; break;
                 default: throw new CommandException("ERR COPY of a " + source.ValueType + " is not supported yet");
             }
+            if (sql.Length > 0)
+            {
             await using (NpgsqlCommand cmd = s.Command(sql))
             {
                 cmd.Parameters.AddWithValue("src", source.Id);
@@ -546,6 +577,7 @@ namespace PepperX.Core.Database.Postgresql
                 {
                     await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                 }
+            }
             }
             await using (NpgsqlCommand cmd = s.Command(EngineQueries.CopyLabelsAndTags))
             {
