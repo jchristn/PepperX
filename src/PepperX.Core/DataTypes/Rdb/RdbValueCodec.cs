@@ -892,6 +892,10 @@ namespace PepperX.Core.DataTypes.Rdb
                     else if (read > Int64.MaxValue || (long)read > env.EntriesAdded) throw new RdbFormatException("Stream cgroup entries_read inconsistent with entries_added.");
                     else group.EntriesRead = (long)read;
                 }
+                else
+                {
+                    group.EntriesRead = EstimateEntriesRead(env, meta.FirstId!.Value, group.LastDeliveredId);
+                }
                 SortedDictionary<StreamId, StreamPendingEntry> pel = new SortedDictionary<StreamId, StreamPendingEntry>();
                 int pelSize = r.ReadCount();
                 for (int i = 0; i < pelSize; i++)
@@ -968,6 +972,27 @@ namespace PepperX.Core.DataTypes.Rdb
             }
             env.Count = env.Entries.Count;
             return new RdbValue { ValueType = ValueTypeEnum.Stream, RdbType = t, Envelope = env, Stream = meta };
+        }
+
+        private static long? EstimateEntriesRead(StreamEnvelope s, StreamId firstId, StreamId id)
+        {
+            // streamEstimateDistanceFromFirstEverEntry, used for groups loaded from version 1 streams.
+            long length = s.Entries.Count;
+            if (s.EntriesAdded == 0) return 0;
+            if (length == 0 && id.CompareTo(s.LastId) < 1) return s.EntriesAdded;
+            bool idZero = id.Ms == 0 && id.Seq == 0;
+            if (!idZero && id.CompareTo(s.MaxDeletedId) < 0) return null;
+            int cmpLast = id.CompareTo(s.LastId);
+            if (cmpLast == 0) return s.EntriesAdded;
+            if (cmpLast > 0) return null;
+            int cmpFirst = id.CompareTo(firstId);
+            bool noDeletes = (s.MaxDeletedId.Ms == 0 && s.MaxDeletedId.Seq == 0) || s.MaxDeletedId.CompareTo(firstId) < 0;
+            if (noDeletes)
+            {
+                if (cmpFirst < 0) return s.EntriesAdded - length;
+                if (cmpFirst == 0) return s.EntriesAdded - length + 1;
+            }
+            return null;
         }
 
         private static long StreamInt(List<ListpackEntry> lp, ref int p)
