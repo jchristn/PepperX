@@ -1339,16 +1339,12 @@ curl -X PUT http://localhost:8000/v1.0/admin/settings \
 | `RespMaxTransactionCommands` | `Resp.MaxTransactionCommands` | 1 to 1,000,000 | Live |
 | `RespMaxSubscriptionsPerConnection` | `Resp.MaxSubscriptionsPerConnection` | 1 to 1,000,000 | Restart |
 | `RespPubSubOutputBufferBytes` | `Resp.PubSubOutputBufferBytes` | 1 MiB to 1 GiB | Restart |
-| `RespStreamNodeMaxEntries` | `Resp.StreamNodeMaxEntries` | 1 to 1,000,000 | Live (see the note below) |
+| `RespStreamNodeMaxEntries` | `Resp.StreamNodeMaxEntries` | 0 to 1,000,000 (0: no entry limit per node) | Live |
 
 A value out of range is refused with `400` naming the field, for example
 `MemoryEvictionSampleSize: 99 is out of range; use 1 to 64.` An invalid keyspace-event flag gets the
 same message Redis's `CONFIG SET` gives. The fields marked live also change through RESP
 `CONFIG SET`, and `CONFIG GET` reflects them.
-
-`Resp.StreamNodeMaxEntries` is stored, reported, and returned by `CONFIG GET stream-node-max-entries`,
-but in this release the engines and the `DUMP` encoder use a fixed stream node size of 100 regardless
-of its value.
 
 The response is the updated [`GET /v1.0/admin/settings`](#get-v10adminsettings) view with three lists
 filled in:

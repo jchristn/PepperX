@@ -31,6 +31,7 @@ the command interface), [`RESP_API.md`](RESP_API.md), [`REST_API.md`](REST_API.m
 - [Using search from REST, WebSockets, and MCP](#using-search-from-rest-websockets-and-mcp)
 - [Consistency across Durable nodes](#consistency-across-durable-nodes)
 - [Events and keyspace notifications](#events-and-keyspace-notifications)
+- [Telemetry](#telemetry)
 - [Limits](#limits)
 - [Measured performance](#measured-performance)
 - [Differences from Redis](#differences-from-redis)
@@ -443,6 +444,23 @@ They do not create the container. Indexes are created and changed only with `FT.
 `FT.*` commands publish no keyspace notifications and no PepperX object events of their own, as in
 Redis. `FT.DROPINDEX <index> DD` deletes each indexed document, and each deletion publishes `del`
 and a `Deleted` event, as a `DEL` would. Writes to indexed keys publish their usual events.
+
+---
+
+## Telemetry
+
+With telemetry on, the node exports four Query Engine instruments, in both modes and for `FT.*`
+commands on every protocol:
+
+| Instrument | Meaning |
+|---|---|
+| `pepperx.search.queries` | Queries (`FT.SEARCH`, `FT.AGGREGATE`, `FT.CURSOR`, `FT.PROFILE`, `FT.HYBRID`), by command and status |
+| `pepperx.search.query.duration` | Query duration in seconds, by command and status |
+| `pepperx.search.indexing` | Documents added to or updated in an index, by status (`error` for a document the index refused) |
+| `pepperx.search.indexes` | Index count: this node's Memory-mode indexes, or the cluster-wide count in Durable mode |
+
+In a Durable cluster each node counts the indexing it did, so one write is counted on every node that
+holds the index. Labels and dashboard panels are in [`TELEMETRY.md`](TELEMETRY.md).
 
 ---
 

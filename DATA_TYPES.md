@@ -318,7 +318,9 @@ directions, and `DUMP`/`RESTORE` works for all five types.
 - `Rules` are the compaction rules this series feeds. `State` is base64 of the rule's open bucket, so
   a copy continues aggregating where the original stopped; it may be omitted on write. A destination
   key a rule names must already exist when the envelope is written. `SourceKey` names the series that
-  feeds this one, if any.
+  feeds this one, if any. It is reported on reads and ignored on writes: an envelope write replaces the
+  key the way a delete followed by a create would, so any rule that fed the old series is unlinked and
+  nothing feeds the new one, as when Redis replaces a series.
 - Only `Value` is required on write. Paging and truncation apply to samples.
 
 ### VectorSet
@@ -761,7 +763,6 @@ a few operations cost more than in Redis:
 | `LINDEX`, `LRANGE`, `LSET` by index | O(n) to the index | O(n) to the index (`OFFSET`), with renumbering when list positions run out |
 | Set algebra (`SINTER`, `SUNION`, `SDIFF`, and their `STORE` forms), sorted-set combines (`ZUNION`, `ZINTER`, `ZDIFF`, ...), geo searches | As Redis | Load the whole values involved |
 | `SPOP`, `SRANDMEMBER` with a count | As Redis in Redis; O(set size) in Memory mode | O(set size) |
-| Approximate trim (`XADD`/`XTRIM` with `~`) | Trims whole nodes of 100 entries | Trims exactly |
 | `VSIM` on a set below `Storage.VectorExactScanThreshold` (default 1,000), or with `TRUTH` | HNSW, or exact with `TRUTH` | Exact scan over the rows |
 | `SCAN`, `HSCAN`, `SSCAN`, `ZSCAN` cursors | Redis cursors | Cursors based on a hash of the key |
 

@@ -538,7 +538,7 @@ stack are in [`docker/README.md`](docker/README.md#memory-mode).
 
 1. **Check the command list.** Every command family a Redis 8 application uses is implemented,
    including the Redis 8 types and the Query Engine. Scripts (`EVAL`, `FUNCTION`), `WAIT`, `MIGRATE`,
-   `MOVE`, `SWAPDB`, and cluster commands are not. [`RESP_API.md`](RESP_API.md) has the full list.
+   `SWAPDB`, and cluster commands are not. [`RESP_API.md`](RESP_API.md) has the full list.
 2. **Map databases.** `SELECT n` addresses the container `resp{n}` (or a container assigned that
    RESP index), with `Resp.DatabaseCount` databases (16 by default). Keys in different databases are
    in different containers, visible over REST and S3 under those names.
@@ -589,10 +589,13 @@ What a Redis user is most likely to meet in Memory mode:
   the point at which eviction starts differs from Redis for the same data.
 - **`HINCRBYFLOAT` and `INCRBYFLOAT`** use 64-bit doubles where Redis uses long double, so results
   can differ in the last digits.
-- **Keys are text.** Keys are decoded as UTF-8, so a key with invalid UTF-8 bytes does not round-trip,
-  and the empty key is refused. Values and members are binary-safe.
-- **Approximate stream trimming** (`XADD ... MAXLEN ~`, `XTRIM ... ~`) uses a fixed node size of 100
-  entries; `stream-node-max-entries` can be set but is not yet read live.
+- **Keys are text.** Keys are decoded as UTF-8. Invalid UTF-8 bytes are replaced with U+FFFD, so such
+  a key does not round-trip and two different invalid keys can name the same value. The empty key is
+  refused. Values and members are binary-safe.
+- **`stream-node-max-entries`** is read live, as in Redis, but changing it also re-lays existing
+  streams for approximate trimming and `XINFO`, where Redis keeps the node boundaries it already has.
+  `stream-node-max-bytes` is fixed at 4096. `CONFIG SET` accepts 0 to 1,000,000 (Redis accepts any
+  non-negative 64-bit value).
 - **`SPOP` and `SRANDMEMBER` with a count** take time proportional to the set's size.
 - **Keyspace notification flags** `o`, `c`, and `m` are accepted but produce no events.
 - **A large JSON write** may briefly overcommit memory while the document settles to its final size.
