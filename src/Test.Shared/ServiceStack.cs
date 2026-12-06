@@ -6,6 +6,7 @@ namespace Test.Shared
     using PepperX.Core.Caching;
     using PepperX.Core.DataTypes;
     using PepperX.Core.Database;
+    using PepperX.Core.Database.Postgresql;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Helpers;
@@ -176,6 +177,16 @@ namespace Test.Shared
 
             return new ServiceStack(resolvedNode, db, storage, locks, cache, containers, writes, reads, deletes, search, statistics, rehydration, janitor, multipart, settings.S3,
                 settings, events, expiry, sweeper);
+        }
+
+        /// <summary>
+        /// A Durable data-type engine over this stack's driver, storage, and services (PostgreSQL only).
+        /// </summary>
+        /// <param name="snapshots">Snapshot writer, or null.</param>
+        /// <returns>Engine.</returns>
+        public PostgresqlDataTypeEngine CreateEngine(StructuredSnapshotWriter? snapshots = null)
+        {
+            return new PostgresqlDataTypeEngine((PostgresqlMetadataDatabaseDriver)Db, Storage, Settings, Writes, Reads, Deletes, Cache, Events, snapshots);
         }
 
         /// <summary>

@@ -2,6 +2,7 @@ namespace Test.Shared.Suites
 {
     using System.Collections.Generic;
     using PepperX.Core.Enumeration;
+    using PepperX.Core.Enums;
     using PepperX.Core.Models;
     using Touchstone.Core;
 
@@ -77,6 +78,29 @@ namespace Test.Shared.Suites
                         EnumerationQuery query = new EnumerationQuery { Prefix = "2026/07/" };
                         EnumerationResult<Extent> result = await driver.Extents.EnumerateAsync(c.Id, query, ct);
                         Check.Equal(2L, result.TotalRecords, "two with prefix");
+                    }),
+
+                    DbTest.Case(target, "DatabaseEnumeration", "ValueTypes", "Value-type filter matches any listed type; an empty list does not filter", async (driver, ct) =>
+                    {
+                        Container c = await DbTest.NewContainerAsync(driver, ct);
+                        Extent s = DbTest.MakeExtent(c.Id, "s", 1);
+                        Extent h = DbTest.MakeExtent(c.Id, "h", 1);
+                        h.ValueType = ValueTypeEnum.Hash;
+                        Extent z = DbTest.MakeExtent(c.Id, "z", 1);
+                        z.ValueType = ValueTypeEnum.SortedSet;
+                        Extent l = DbTest.MakeExtent(c.Id, "l", 1);
+                        l.ValueType = ValueTypeEnum.List;
+                        await driver.Extents.CreateAsync(s, ct);
+                        await driver.Extents.CreateAsync(h, ct);
+                        await driver.Extents.CreateAsync(z, ct);
+                        await driver.Extents.CreateAsync(l, ct);
+
+                        EnumerationQuery query = new EnumerationQuery { ValueTypes = new List<ValueTypeEnum> { ValueTypeEnum.Hash, ValueTypeEnum.SortedSet } };
+                        EnumerationResult<Extent> result = await driver.Extents.EnumerateAsync(c.Id, query, ct);
+                        Check.Equal(2L, result.TotalRecords, "hash and sorted set");
+                        foreach (Extent e in result.Objects) Check.True(e.ValueType == ValueTypeEnum.Hash || e.ValueType == ValueTypeEnum.SortedSet, "only listed types");
+                        result = await driver.Extents.EnumerateAsync(c.Id, new EnumerationQuery { ValueTypes = new List<ValueTypeEnum>() }, ct);
+                        Check.Equal(4L, result.TotalRecords, "empty list does not filter");
                     }),
 
                     DbTest.Case(target, "DatabaseEnumeration", "ContinuationToken", "Paging by continuation token covers all records once", async (driver, ct) =>

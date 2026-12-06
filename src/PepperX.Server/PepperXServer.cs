@@ -9,6 +9,7 @@ namespace PepperX.Server
     using PepperX.Core.DataTypes;
     using PepperX.Core.Database;
     using PepperX.Core.Enums;
+    using PepperX.Core.Database.Postgresql;
     using PepperX.Core.Events;
     using PepperX.Core.Helpers;
     using PepperX.Core.Memory;
@@ -153,6 +154,12 @@ namespace PepperX.Server
                 return _StartupWarnings;
             }
         }
+        /// <summary>
+        /// The Durable-mode data-type engine (PostgreSQL metadata), created by <see cref="StartAsync"/>, or null before
+        /// start and when the metadata driver has no member tables. Later phases dispatch RESP and REST data-type
+        /// commands through it.
+        /// </summary>
+        public PostgresqlDataTypeEngine? DurableEngine { get; private set; }
 
         #endregion
 
@@ -290,8 +297,14 @@ namespace PepperX.Server
                     _Snapshots.Start();
                 }
 
-                _Sweeper = new ExpirySweeperService(_Db, deletes, _Settings, _Events, _Logging);
+                _Sweeper = new ExpirySweeperService(_Db, deletes, _Settings, _Events, _Logging, _Snapshots);
                 _Sweeper.Start();
+
+                if (_Db is PostgresqlMetadataDatabaseDriver pg && _Db.StructuredValues != null)
+                {
+                    DurableEngine = new PostgresqlDataTypeEngine(pg, _Storage, _Settings, writes, reads, deletes, _Cache, _Events, _Snapshots, _Logging);
+                    _DataTypes = DurableEngine;
+                }
             }
 
             _Capture = new RequestHistoryCaptureService(_Db, _Settings.RequestHistory, _Logging);
@@ -307,7 +320,7 @@ namespace PepperX.Server
 
             if (_Settings.Resp.Enabled)
             {
-                _RespHandler = new RespProtocolHandler(containers, writes, reads, deletes, expiry, _Db, _Settings.Resp, _Logging);
+                _RespHandler = new RespProtocolHandler(containers, writes, reads, deletes, expiry, _Db, _Settings.Resp, _Logging, DurableEngine);
                 _RespHandler.Start();
                 _Logging.Info(_Header + "RESP listener started on port " + _Settings.Resp.Port);
             }

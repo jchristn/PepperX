@@ -1,0 +1,858 @@
+namespace PepperX.Core.Database.Postgresql
+{
+    using System;
+    using System.Collections.Generic;
+    using System.IO;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using Npgsql;
+    using NpgsqlTypes;
+    using PepperX.Core.Caching;
+    using PepperX.Core.Database.Postgresql.Implementations;
+    using PepperX.Core.Database.Postgresql.Queries;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Events;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Models;
+    using PepperX.Core.Services;
+    using PepperX.Core.Storage;
+    using PepperX.Core.Storage.Format;
+
+    /// <summary>
+    /// One PostgreSQL transaction of <see cref="PostgresqlDataTypeEngine"/> (D8): its connection, its clock, the
+    /// key-level operations every family uses (lookup with the type check, create, change accounting, delete,
+    /// expiry, string reads and writes), and the work deferred until commit (events, snapshot notifications,
+    /// tombstone destruction, staged string files). A plain command is one session; a transaction (D10) is one
+    /// session running several commands, each inside a savepoint. Not thread-safe: one command at a time.
+    /// </summary>
+    internal sealed class PostgresqlEngineSession
+    {
+        #region Internal-Members
+
+        /// <summary>The open connection.</summary>
+        internal NpgsqlConnection Connection { get; }
+
+        /// <summary>The transaction every statement joins.</summary>
+        internal NpgsqlTransaction Transaction { get; }
+
+        /// <summary>The engine.</summary>
+        internal PostgresqlDataTypeEngine Engine { get; }
+
+        /// <summary>The PostgreSQL driver.</summary>
+        internal PostgresqlMetadataDatabaseDriver Pg => Engine.Pg;
+
+        /// <summary>The command's clock (UTC, millisecond precision).</summary>
+        internal DateTime Now { get; private set; }
+
+        /// <summary>The command's clock as Unix milliseconds.</summary>
+        internal long NowMs { get; private set; }
+
+        /// <summary>True while running the commands of a transaction.</summary>
+        internal bool IsTransaction { get; }
+
+        #endregion
+
+        #region Private-Members
+
+        private readonly List<ChangeRecord> _Changes = new List<ChangeRecord>();
+        private readonly List<ObjectEvent> _CommandEvents = new List<ObjectEvent>();
+        private readonly List<Func<Task>> _CommandAfterCommit = new List<Func<Task>>();
+        private readonly List<StagedObjectWrite> _CommandStaged = new List<StagedObjectWrite>();
+        private readonly List<ObjectEvent> _Events = new List<ObjectEvent>();
+        private readonly List<Func<Task>> _AfterCommit = new List<Func<Task>>();
+        private readonly List<StagedObjectWrite> _Staged = new List<StagedObjectWrite>();
+        private readonly Dictionary<string, StagedObjectWrite> _StagedById = new Dictionary<string, StagedObjectWrite>(StringComparer.Ordinal);
+        private readonly Dictionary<string, Container?> _Containers = new Dictionary<string, Container?>(StringComparer.Ordinal);
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="engine">Engine.</param>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction.</param>
+        /// <param name="isTransaction">True for a multi-command transaction.</param>
+        internal PostgresqlEngineSession(PostgresqlDataTypeEngine engine, NpgsqlConnection connection, NpgsqlTransaction transaction, bool isTransaction)
+        {
+            Engine = engine;
+            Connection = connection;
+            Transaction = transaction;
+            IsTransaction = isTransaction;
+        }
+
+        #endregion
+
+        #region Internal-Methods-Lifecycle
+
+        /// <summary>
+        /// Take advisory locks (ascending) and fix the clock: the frozen time when given, otherwise PostgreSQL's
+        /// wall clock read after the lock wait.
+        /// </summary>
+        /// <param name="lockIds">Lock ids, ascending and distinct.</param>
+        /// <param name="frozenNow">Frozen time, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task LockAsync(long[] lockIds, DateTime? frozenNow, CancellationToken token)
+        {
+            DateTime? clock = null;
+            if (lockIds.Length > 0)
+            {
+                await using (NpgsqlCommand cmd = Command(EngineQueries.LockAndClock))
+                {
+                    cmd.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = lockIds });
+                    object? result = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                    if (result is DateTime dt) clock = dt;
+                }
+            }
+
+            if (frozenNow.HasValue)
+            {
+                SetNow(frozenNow.Value);
+                return;
+            }
+
+            if (!clock.HasValue)
+            {
+                await using (NpgsqlCommand cmd = Command(EngineQueries.Clock))
+                {
+                    object? result = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                    clock = result is DateTime dt ? dt : DateTime.UtcNow;
+                }
+            }
+            SetNow(clock.Value);
+        }
+
+        /// <summary>
+        /// Take more locks inside a running session (a command of a transaction that addresses a key the
+        /// transaction did not declare, such as a <c>COPY ... DB</c> destination). Advisory locks are re-entrant.
+        /// </summary>
+        /// <param name="lockIds">Lock ids, ascending.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task LockMoreAsync(long[] lockIds, CancellationToken token)
+        {
+            if (lockIds.Length == 0) return;
+            await Pg.KeyLocks.AcquireIdsAsync(Connection, Transaction, lockIds, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Fix the command clock.
+        /// </summary>
+        /// <param name="now">UTC time.</param>
+        internal void SetNow(DateTime now)
+        {
+            DateTime utc = Converters.AsUtc(now);
+            long ms = new DateTimeOffset(utc).ToUnixTimeMilliseconds();
+            NowMs = ms;
+            Now = DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime;
+        }
+
+        /// <summary>
+        /// Run a statement that returns nothing.
+        /// </summary>
+        /// <param name="sql">SQL.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task ExecuteAsync(string sql, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = Command(sql))
+            {
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Finish the current command: record each changed value once (version, counters), delete values the
+        /// command emptied, and queue their events and snapshot notifications.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task EndCommandAsync(CancellationToken token)
+        {
+            foreach (ChangeRecord change in _Changes)
+            {
+                if (change.Deleted) continue;
+                StructuredValueCounters counters = await Pg.Structured.TouchAsync(Connection, Transaction, change.Extent.Id, change.CountDelta, change.BytesDelta, token).ConfigureAwait(false);
+                change.Extent.Version = counters.Version;
+                change.Extent.MemberCount = counters.MemberCount;
+                change.Extent.MemberBytes = counters.MemberBytes;
+                change.Extent.SizeBytes = counters.MemberBytes;
+
+                if (change.Command != null)
+                {
+                    QueueEvent(ObjectEventTypeEnum.Modified, change.Container, change.Extent, change.Command);
+                }
+
+                if (counters.MemberCount <= 0 && change.Extent.ValueType != ValueTypeEnum.Stream)
+                {
+                    await DeleteAsync(change.Container, change.Extent, true, token).ConfigureAwait(false);
+                    continue;
+                }
+
+                string id = change.Extent.Id;
+                _CommandAfterCommit.Add(() => Engine.NotifySnapshotAsync(id));
+            }
+            _Changes.Clear();
+        }
+
+        /// <summary>
+        /// Keep the current command's deferred work (it succeeded).
+        /// </summary>
+        internal void KeepCommand()
+        {
+            _Events.AddRange(_CommandEvents);
+            _AfterCommit.AddRange(_CommandAfterCommit);
+            _Staged.AddRange(_CommandStaged);
+            ClearCommand();
+        }
+
+        /// <summary>
+        /// Drop the current command's deferred work (it failed and was rolled back); its staged string files are
+        /// returned for removal.
+        /// </summary>
+        /// <returns>Staged writes to abandon.</returns>
+        internal List<StagedObjectWrite> DiscardCommand()
+        {
+            List<StagedObjectWrite> abandoned = new List<StagedObjectWrite>(_CommandStaged);
+            foreach (StagedObjectWrite s in _CommandStaged) _StagedById.Remove(s.Extent.Id);
+            ClearCommand();
+            return abandoned;
+        }
+
+        /// <summary>
+        /// Every staged write of the session (kept or not), for removal after a rollback.
+        /// </summary>
+        /// <returns>Staged writes.</returns>
+        internal List<StagedObjectWrite> AllStaged()
+        {
+            List<StagedObjectWrite> all = new List<StagedObjectWrite>(_Staged);
+            all.AddRange(_CommandStaged);
+            return all;
+        }
+
+        /// <summary>
+        /// After commit: publish events in order, then run deferred work (snapshot notifications, tombstone
+        /// destruction, staged-write completion). Failures of deferred work are logged, never thrown: the
+        /// command has committed.
+        /// </summary>
+        /// <returns>Task.</returns>
+        internal async Task AfterCommitAsync()
+        {
+            foreach (ObjectEvent evt in _Events) Engine.Publish(evt);
+            foreach (Func<Task> action in _AfterCommit)
+            {
+                try
+                {
+                    await action().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Engine.LogDebug("deferred work failed: " + ex.Message);
+                }
+            }
+        }
+
+        #endregion
+
+        #region Internal-Methods-Keys
+
+        /// <summary>
+        /// Create a command on the session's connection and transaction.
+        /// </summary>
+        /// <param name="sql">SQL.</param>
+        /// <returns>Command.</returns>
+        internal NpgsqlCommand Command(string sql)
+        {
+            return new NpgsqlCommand(sql, Connection, Transaction);
+        }
+
+        /// <summary>
+        /// Add the command clock as <c>@now</c>.
+        /// </summary>
+        /// <param name="cmd">Command.</param>
+        internal void AddNow(NpgsqlCommand cmd)
+        {
+            cmd.Parameters.Add(new NpgsqlParameter("now", NpgsqlDbType.TimestampTz) { Value = Now });
+        }
+
+        /// <summary>
+        /// The live row of a key, or null when the key is missing or expired.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Row (without labels and tags) or null.</returns>
+        internal async Task<Extent?> GetAsync(DataTypeContainer container, string key, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.Columns + EngineQueries.ReadLiveWhere))
+            {
+                cmd.Parameters.AddWithValue("cid", container.Id);
+                cmd.Parameters.AddWithValue("key", key);
+                AddNow(cmd);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (!await reader.ReadAsync(token).ConfigureAwait(false)) return null;
+                    return Converters.ReadExtent(reader);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The live rows of several keys, keyed by key.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="keys">Keys.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Rows by key.</returns>
+        internal async Task<Dictionary<string, Extent>> GetManyAsync(DataTypeContainer container, IReadOnlyCollection<string> keys, CancellationToken token)
+        {
+            Dictionary<string, Extent> rows = new Dictionary<string, Extent>(StringComparer.Ordinal);
+            if (keys.Count == 0) return rows;
+            string[] array = new string[keys.Count];
+            int i = 0;
+            foreach (string k in keys) array[i++] = k;
+            await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.Columns + EngineQueries.ReadLiveManyWhere))
+            {
+                cmd.Parameters.AddWithValue("cid", container.Id);
+                cmd.Parameters.Add(new NpgsqlParameter("keys", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = array });
+                AddNow(cmd);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        Extent e = Converters.ReadExtent(reader);
+                        rows[e.Key] = e;
+                    }
+                }
+            }
+            return rows;
+        }
+
+        /// <summary>
+        /// The live row of a key that must hold a given type, or null when missing.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="type">Required type.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Row or null.</returns>
+        /// <exception cref="CommandException">WRONGTYPE.</exception>
+        internal async Task<Extent?> GetTypedAsync(DataTypeContainer container, string key, ValueTypeEnum type, CancellationToken token)
+        {
+            Extent? extent = await GetAsync(container, key, token).ConfigureAwait(false);
+            if (extent != null && extent.ValueType != type) throw new CommandException(RedisErrors.WrongType);
+            return extent;
+        }
+
+        /// <summary>
+        /// The live row of a key that must hold a given type, created empty (with the container's default time to
+        /// live, P2) when missing.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="type">Type.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Row.</returns>
+        /// <exception cref="CommandException">WRONGTYPE.</exception>
+        internal async Task<Extent> GetOrCreateAsync(DataTypeContainer container, string key, ValueTypeEnum type, CancellationToken token)
+        {
+            Extent? extent = await GetTypedAsync(container, key, type, token).ConfigureAwait(false);
+            if (extent != null) return extent;
+            return await CreateAsync(container, key, type, null, true, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Create the row of a new structured value. Any active row still holding the key (it is expired, or the
+        /// caller deleted it in this command) is tombstoned first; the new row continues the key's version.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="type">Type (not String).</param>
+        /// <param name="expiresUtc">Expiry, or null.</param>
+        /// <param name="useDefaultTtl">Apply the container's default time to live when <paramref name="expiresUtc"/> is null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Row.</returns>
+        internal Task<Extent> CreateAsync(DataTypeContainer container, string key, ValueTypeEnum type, DateTime? expiresUtc, bool useDefaultTtl, CancellationToken token)
+        {
+            return CreateAsync(container, key, type, expiresUtc, useDefaultTtl, null, null, token);
+        }
+
+        /// <summary>
+        /// Create the row of a new structured value with labels and tags (an envelope replace); see the overload
+        /// without them.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="type">Type (not String).</param>
+        /// <param name="expiresUtc">Expiry, or null.</param>
+        /// <param name="useDefaultTtl">Apply the container's default time to live when <paramref name="expiresUtc"/> is null.</param>
+        /// <param name="labels">Labels, or null.</param>
+        /// <param name="tags">Tags, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Row.</returns>
+        internal async Task<Extent> CreateAsync(DataTypeContainer container, string key, ValueTypeEnum type, DateTime? expiresUtc, bool useDefaultTtl, List<string>? labels, Dictionary<string, string>? tags, CancellationToken token)
+        {
+            Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
+            List<Extent> prior = await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
+            long priorVersion = -1;
+            foreach (Extent p in prior)
+            {
+                priorVersion = Math.Max(priorVersion, p.Version);
+                ChangeRecord? record = Find(p.Id);
+                if (record != null) record.Deleted = true;
+                DeferDestroy(p);
+            }
+
+            Extent extent = new Extent
+            {
+                ContainerId = container.Id,
+                Key = key,
+                ValueType = type,
+                State = ExtentStateEnum.Active,
+                Sha256 = String.Empty,
+                StorageDriver = StorageDriverTypeEnum.Disk,
+                CreatedUtc = DateTime.UtcNow,
+                LastUpdateUtc = DateTime.UtcNow,
+                ExpiresUtc = expiresUtc ?? (useDefaultTtl ? DefaultExpiry(info) : null)
+            };
+            if (labels != null) extent.Labels = new List<string>(labels);
+            if (tags != null) extent.Tags = new Dictionary<string, string>(tags);
+            extent.Version = PostgresqlExtentMethods.NextVersion(0, priorVersion);
+            await PostgresqlExtentMethods.InsertExtentAsync(Connection, Transaction, extent, token).ConfigureAwait(false);
+            await PostgresqlExtentMethods.AdjustCountersAsync(Connection, Transaction, container.Id, 1, 0, token).ConfigureAwait(false);
+            return extent;
+        }
+
+        /// <summary>
+        /// Record a change to a structured value's members; the version and counters are written once per command
+        /// in <see cref="EndCommandAsync"/>, and a value left with no members is deleted then.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="extent">Row.</param>
+        /// <param name="countDelta">Change in member count.</param>
+        /// <param name="bytesDelta">Change in member bytes (<see cref="PostgresqlMemberBytes"/>).</param>
+        /// <param name="command">Lowercase Redis event name for the <c>Modified</c> event, or null for none.</param>
+        internal void Changed(DataTypeContainer container, Extent extent, long countDelta, long bytesDelta, string? command)
+        {
+            ChangeRecord? record = Find(extent.Id);
+            if (record == null)
+            {
+                record = new ChangeRecord(container, extent);
+                _Changes.Add(record);
+            }
+            record.CountDelta += countDelta;
+            record.BytesDelta += bytesDelta;
+            if (command != null) record.Command = command;
+        }
+
+        /// <summary>
+        /// A value's member count including this command's pending changes.
+        /// </summary>
+        /// <param name="extent">Row.</param>
+        /// <returns>Count.</returns>
+        internal long PendingCount(Extent extent)
+        {
+            ChangeRecord? record = Find(extent.Id);
+            return extent.MemberCount + (record?.CountDelta ?? 0);
+        }
+
+        /// <summary>
+        /// Delete a key in this transaction (any type): tombstone its row, release its container counters, and
+        /// after commit destroy it (string file, member rows by cascade, snapshot file) and publish <c>Deleted</c>.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="extent">Row.</param>
+        /// <param name="publish">Publish a <c>Deleted</c> event.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the row was active and is now tombstoned.</returns>
+        internal async Task<bool> DeleteAsync(DataTypeContainer container, Extent extent, bool publish, CancellationToken token)
+        {
+            ChangeRecord? record = Find(extent.Id);
+            if (record != null) record.Deleted = true;
+
+            Extent? tomb = null;
+            await using (NpgsqlCommand cmd = Command(EngineQueries.TombstoneByIdReturning + PostgresqlExtentMethods.Columns + ";"))
+            {
+                cmd.Parameters.AddWithValue("id", extent.Id);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (await reader.ReadAsync(token).ConfigureAwait(false)) tomb = Converters.ReadExtent(reader);
+                }
+            }
+            if (tomb == null) return false;
+
+            await PostgresqlExtentMethods.AdjustCountersAsync(Connection, Transaction, container.Id, -1, -tomb.SizeBytes, token).ConfigureAwait(false);
+            DeferDestroy(tomb);
+            if (publish) QueueEvent(ObjectEventTypeEnum.Deleted, container, tomb, null);
+            return true;
+        }
+
+        /// <summary>
+        /// Delete a key if it is live.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="publish">Publish a <c>Deleted</c> event.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when a live key was deleted.</returns>
+        internal async Task<bool> DeleteKeyAsync(DataTypeContainer container, string key, bool publish, CancellationToken token)
+        {
+            Extent? extent = await GetAsync(container, key, token).ConfigureAwait(false);
+            if (extent == null) return false;
+            return await DeleteAsync(container, extent, publish, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Change a key's expiry in place (any type), writing the storage sidecar when the value has a file, and
+        /// publish <c>ExpiryChanged</c>. A time at or before the command clock deletes the key at once, as Redis does.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="extent">Row.</param>
+        /// <param name="expiresUtc">New expiry, or null to persist.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task SetExpiryAsync(DataTypeContainer container, Extent extent, DateTime? expiresUtc, CancellationToken token)
+        {
+            if (expiresUtc.HasValue && expiresUtc.Value <= Now)
+            {
+                await DeleteAsync(container, extent, true, token).ConfigureAwait(false);
+                return;
+            }
+
+            await using (NpgsqlCommand cmd = Command(EngineQueries.SetExpiry))
+            {
+                cmd.Parameters.AddWithValue("id", extent.Id);
+                cmd.Parameters.Add(new NpgsqlParameter("exp", NpgsqlDbType.TimestampTz) { Value = expiresUtc.HasValue ? Converters.AsUtc(expiresUtc.Value) : DBNull.Value });
+                object? version = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                if (version is long v) extent.Version = v;
+            }
+            extent.ExpiresUtc = expiresUtc;
+
+            if (!String.IsNullOrEmpty(extent.StorageLocation))
+            {
+                ExtentExpiryRecord record = new ExtentExpiryRecord { ExtentId = extent.Id, ExpiresUtc = expiresUtc, UpdatedUtc = DateTime.UtcNow };
+                await Engine.Storage.WriteExpiryRecordAsync(extent.StorageLocation, record, token).ConfigureAwait(false);
+            }
+            if (extent.ValueType != ValueTypeEnum.String)
+            {
+                string id = extent.Id;
+                _CommandAfterCommit.Add(() => Engine.NotifySnapshotAsync(id));
+            }
+            QueueEvent(ObjectEventTypeEnum.ExpiryChanged, container, extent, null);
+        }
+
+        /// <summary>
+        /// The container row (cached for the session).
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Row.</returns>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        internal async Task<Container> RequireContainerAsync(DataTypeContainer container, CancellationToken token)
+        {
+            if (!_Containers.TryGetValue(container.Id, out Container? row))
+            {
+                // On this session's connection: a second pooled connection while holding key locks could starve
+                // the pool when many commands wait on one key.
+                await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlContainerMethods.Columns + EngineQueries.ContainerByIdWhere))
+                {
+                    cmd.Parameters.AddWithValue("cid", container.Id);
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        row = await reader.ReadAsync(token).ConfigureAwait(false) ? Converters.ReadContainer(reader) : null;
+                    }
+                }
+                _Containers[container.Id] = row;
+            }
+            if (row == null) throw new ContainerNotFoundException(container.Name);
+            return row;
+        }
+
+        /// <summary>
+        /// The expiry the container's default time to live gives a value created now, or null.
+        /// </summary>
+        /// <param name="container">Container row.</param>
+        /// <returns>Expiry or null.</returns>
+        internal DateTime? DefaultExpiry(Container container)
+        {
+            if (!container.DefaultTtlSeconds.HasValue) return null;
+            return ObjectExpiry.AddSeconds(Now, container.DefaultTtlSeconds.Value);
+        }
+
+        /// <summary>
+        /// Labels and tags of a row (strings carry them through in-place rewrites).
+        /// </summary>
+        /// <param name="extent">Row; its lists are filled.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task LoadLabelsAndTagsAsync(Extent extent, CancellationToken token)
+        {
+            extent.Labels.Clear();
+            extent.Tags.Clear();
+            await using (NpgsqlCommand cmd = Command(StructuredValueQueries.Labels))
+            {
+                cmd.Parameters.AddWithValue("id", extent.Id);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) extent.Labels.Add(reader.GetString(0));
+                }
+            }
+            await using (NpgsqlCommand cmd = Command(StructuredValueQueries.Tags))
+            {
+                cmd.Parameters.AddWithValue("id", extent.Id);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) extent.Tags[reader.GetString(0)] = reader.GetString(1);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Queue an event for publication after commit.
+        /// </summary>
+        /// <param name="type">Event type.</param>
+        /// <param name="container">Container.</param>
+        /// <param name="extent">Row the event is about.</param>
+        /// <param name="command">Redis event name for <c>Modified</c>, or null.</param>
+        internal void QueueEvent(ObjectEventTypeEnum type, DataTypeContainer container, Extent extent, string? command)
+        {
+            _CommandEvents.Add(new ObjectEvent
+            {
+                EventType = type,
+                ContainerId = container.Id,
+                ContainerName = container.Name,
+                Key = extent.Key,
+                ExtentId = extent.Id,
+                SizeBytes = extent.SizeBytes,
+                ValueType = extent.ValueType,
+                Command = command,
+                Version = extent.Version,
+                ExpiresUtc = extent.ExpiresUtc,
+                TimestampUtc = DateTime.UtcNow
+            });
+        }
+
+        /// <summary>
+        /// Run work after the transaction commits.
+        /// </summary>
+        /// <param name="action">Work.</param>
+        internal void AfterCommit(Func<Task> action)
+        {
+            _CommandAfterCommit.Add(action);
+        }
+
+        #endregion
+
+        #region Internal-Methods-Strings
+
+        /// <summary>
+        /// Read a string value's bytes: a value staged earlier in this transaction comes from memory; a committed
+        /// one comes through the read service (cache and read lease), falling back to the extent file when a
+        /// concurrent replace moved the key.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="extent">The string's row.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Bytes.</returns>
+        internal async Task<byte[]> ReadStringAsync(DataTypeContainer container, Extent extent, CancellationToken token)
+        {
+            if (_StagedById.TryGetValue(extent.Id, out StagedObjectWrite? staged)) return staged.Payload;
+            if (extent.SizeBytes == 0) return Array.Empty<byte>();
+
+            // The cache when it holds this very extent; otherwise the extent file. No read lease is taken: engine
+            // writers are serialized by the key lock this command holds, and a lease would need a second pooled
+            // connection while holding the lock (pool starvation under contention).
+            ContainerCache? cache = Engine.Cache.Get(container.Id);
+            if (cache != null && cache.TryGet(extent.Key, out CachedObject? hit) && hit != null && String.Equals(hit.ExtentId, extent.Id, StringComparison.Ordinal))
+            {
+                return hit.Payload;
+            }
+
+            await using (ExtentPayloadStream payload = await Engine.Storage.OpenReadAsync(extent.StorageLocation, false, token).ConfigureAwait(false))
+            {
+                return await DrainAsync(payload, extent.SizeBytes, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Write a string under a key in this transaction, replacing a value of any type: the extent file is
+        /// written now, the row is inserted (and any prior row tombstoned) in the transaction, and after commit the
+        /// cache is filled, <c>Written</c> is published, and the replaced extents are destroyed.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="value">Bytes.</param>
+        /// <param name="expiresUtc">Expiry, or null for none.</param>
+        /// <param name="carryFrom">A prior string whose content type, labels, tags, and metadata object carry over (an
+        /// in-place change such as APPEND), or null for a fresh value.</param>
+        /// <param name="encodingHint">Encoding hint stored on the row (<c>hyperloglog</c> for HyperLogLog values), or
+        /// null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The new row.</returns>
+        /// <exception cref="CommandException">The value exceeds the string ceiling.</exception>
+        internal async Task<Extent> WriteStringAsync(DataTypeContainer container, string key, byte[] value, DateTime? expiresUtc, Extent? carryFrom, string? encodingHint, CancellationToken token)
+        {
+            Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
+            if (value.LongLength > Engine.MaxStringBytes) throw new CommandException(RedisErrors.StringTooLong);
+
+            string? contentType = Constants.OctetStreamContentType;
+            List<string>? labels = null;
+            Dictionary<string, string>? tags = null;
+            object? metadataObject = null;
+            if (carryFrom != null && carryFrom.ValueType == ValueTypeEnum.String)
+            {
+                contentType = carryFrom.ContentType;
+                if (_StagedById.TryGetValue(carryFrom.Id, out StagedObjectWrite? prior))
+                {
+                    labels = prior.Extent.Labels;
+                    tags = prior.Extent.Tags;
+                    metadataObject = prior.MetadataObject;
+                }
+                else
+                {
+                    await LoadLabelsAndTagsAsync(carryFrom, token).ConfigureAwait(false);
+                    labels = carryFrom.Labels;
+                    tags = carryFrom.Tags;
+                    if (carryFrom.HasMetadataObject && !String.IsNullOrEmpty(carryFrom.StorageLocation))
+                    {
+                        ExtentHeader header = await Engine.Storage.ReadHeaderAsync(carryFrom.StorageLocation, token).ConfigureAwait(false);
+                        metadataObject = header.Object;
+                    }
+                }
+            }
+
+            StagedObjectWrite staged;
+            try
+            {
+                staged = await Engine.Writes.StageAsync(info, key, value, contentType, labels, tags, metadataObject, expiresUtc, token).ConfigureAwait(false);
+            }
+            catch (ObjectTooLargeException)
+            {
+                throw new CommandException(RedisErrors.StringTooLong);
+            }
+            _CommandStaged.Add(staged);
+            _StagedById[staged.Extent.Id] = staged;
+
+            List<Extent> prior2 = await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
+            long priorVersion = -1;
+            foreach (Extent p in prior2)
+            {
+                priorVersion = Math.Max(priorVersion, p.Version);
+                ChangeRecord? record = Find(p.Id);
+                if (record != null) record.Deleted = true;
+            }
+
+            Extent extent = staged.Extent;
+            extent.Version = PostgresqlExtentMethods.NextVersion(0, priorVersion);
+            extent.EncodingHint = encodingHint;
+            await PostgresqlExtentMethods.InsertExtentAsync(Connection, Transaction, extent, token).ConfigureAwait(false);
+            // TombstoneKeyAsync already took the prior rows off the counters.
+            await PostgresqlExtentMethods.AdjustCountersAsync(Connection, Transaction, container.Id, 1, extent.SizeBytes, token).ConfigureAwait(false);
+
+            List<Extent> replaced = new List<Extent>();
+            foreach (Extent p in prior2)
+            {
+                if (p.ValueType == ValueTypeEnum.String) replaced.Add(p);
+                else DeferDestroy(p);
+            }
+            Engine.Cache.Get(container.Id)?.Remove(key);
+            _CommandAfterCommit.Add(() =>
+            {
+                Engine.Writes.CompleteStaged(staged, replaced);
+                return Task.CompletedTask;
+            });
+            return extent;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private ChangeRecord? Find(string extentId)
+        {
+            foreach (ChangeRecord r in _Changes)
+            {
+                if (String.Equals(r.Extent.Id, extentId, StringComparison.Ordinal)) return r;
+            }
+            return null;
+        }
+
+        private void ClearCommand()
+        {
+            _Changes.Clear();
+            _CommandEvents.Clear();
+            _CommandAfterCommit.Clear();
+            _CommandStaged.Clear();
+        }
+
+        private async Task<List<Extent>> TombstoneKeyAsync(DataTypeContainer container, string key, CancellationToken token)
+        {
+            List<Extent> prior = new List<Extent>();
+            await using (NpgsqlCommand cmd = Command(EngineQueries.TombstoneKeyReturning + PostgresqlExtentMethods.Columns + ";"))
+            {
+                cmd.Parameters.AddWithValue("cid", container.Id);
+                cmd.Parameters.AddWithValue("key", key);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) prior.Add(Converters.ReadExtent(reader));
+                }
+            }
+
+            long bytes = 0;
+            foreach (Extent p in prior)
+            {
+                bytes += p.SizeBytes;
+                // A row already expired at the command clock was invisible; retiring it here is its expiry.
+                if (p.ExpiresUtc.HasValue && p.ExpiresUtc.Value <= Now) QueueEvent(ObjectEventTypeEnum.Expired, container, p, null);
+            }
+            if (prior.Count > 0) await PostgresqlExtentMethods.AdjustCountersAsync(Connection, Transaction, container.Id, -prior.Count, -bytes, token).ConfigureAwait(false);
+            return prior;
+        }
+
+        private void DeferDestroy(Extent tomb)
+        {
+            if (tomb.ValueType == ValueTypeEnum.String) Engine.Cache.Get(tomb.ContainerId)?.Remove(tomb.Key);
+            _CommandAfterCommit.Add(() => Engine.DestroyAsync(tomb));
+        }
+
+        private static async Task<byte[]> DrainAsync(Stream source, long expectedLength, CancellationToken token)
+        {
+            using (MemoryStream ms = new MemoryStream(expectedLength > 0 && expectedLength < Int32.MaxValue ? (int)expectedLength : 0))
+            {
+                await source.CopyToAsync(ms, token).ConfigureAwait(false);
+                return ms.ToArray();
+            }
+        }
+
+        #endregion
+
+        #region Private-Classes
+
+        private sealed class ChangeRecord
+        {
+            internal DataTypeContainer Container { get; }
+
+            internal Extent Extent { get; }
+
+            internal long CountDelta { get; set; }
+
+            internal long BytesDelta { get; set; }
+
+            internal string? Command { get; set; }
+
+            internal bool Deleted { get; set; }
+
+            internal ChangeRecord(DataTypeContainer container, Extent extent)
+            {
+                Container = container;
+                Extent = extent;
+            }
+        }
+
+        #endregion
+    }
+}

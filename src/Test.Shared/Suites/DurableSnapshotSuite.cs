@@ -9,24 +9,30 @@ namespace Test.Shared.Suites
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Database;
+    using PepperX.Core.Database.Memory;
+    using PepperX.Core.Database.Postgresql;
     using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Envelopes;
     using PepperX.Core.Enums;
+    using PepperX.Core.Memory;
     using PepperX.Core.Models;
     using PepperX.Core.Responses;
     using PepperX.Core.Services;
+    using PepperX.Core.Settings;
     using PepperX.Core.Storage.Format;
+    using PepperX.Core.Storage.Memory;
+    using Test.Shared.Suites.EngineContract;
     using Touchstone.Core;
 
     /// <summary>
     /// T-DSN: structured snapshots (M8-06) and rehydration of version 2 extents (M8-07). Values are seeded
-    /// directly through the member-table methods; cases that need engine commands are registered as skipped.
+    /// directly through the member-table methods; cases that need commands run the Durable engine.
     /// Every case runs on a fresh database and storage root, since pickup and rehydration scan everything.
     /// </summary>
     public static class DurableSnapshotSuite
     {
         private const string SuiteId = "DurableSnapshot";
-        private const string NeedsEngine = "Needs the Durable engine (M8-02)";
 
         /// <summary>
         /// Build the suite.
@@ -337,10 +343,10 @@ namespace Test.Shared.Suites
                         }
                     }),
 
-                    Skipped("T-DSN-Huge", "Snapshot of a 1,000,000-member value does not block commands on that key beyond its read (1)", NeedsEngine),
-                    Skipped("T-DSN-Lag", "Snapshot lag metric (1)", NeedsEngine),
-                    Skipped("T-DSN-Memory", "Snapshot writer absent in Memory mode (1)", "Needs the Memory metadata driver (other branch)"),
-                    Skipped("T-DSN-Kill2N", "Dirty values left by a killed node are picked up by the other, two real nodes (1)", NeedsEngine)
+                    HugeCase(),
+                    LagCase(),
+                    MemoryCase(),
+                    Kill2NCase()
                 });
         }
 
@@ -355,9 +361,145 @@ namespace Test.Shared.Suites
             return new TestCaseDescriptor(SuiteId, caseId, displayName, ct => DurableTestHelper.WithFreshStackAsync((stack, root) => body(stack, root, ct), ct));
         }
 
-        private static TestCaseDescriptor Skipped(string caseId, string displayName, string reason)
+        private static TestCaseDescriptor HugeCase()
         {
-            return new TestCaseDescriptor(SuiteId, caseId, displayName, _ => Task.CompletedTask, skipReason: reason);
+            return Case("T-DSN-Huge", "Snapshot of a 1,000,000-member value does not block commands on that key beyond its read", async (stack, root, ct) =>
+            {
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(stack, ct);
+                DataTypeContext context = new DataTypeContext(new DataTypeContainer(c.Id, c.Name, 0));
+                PostgresqlDataTypeEngine engine = stack.CreateEngine();
+                HashEnvelope big = new HashEnvelope();
+                for (int i = 0; i < 1000000; i++) big.Fields.Add(new HashFieldEntry(DurableTestHelper.B("f" + i), DurableTestHelper.B("v")));
+                ValueReplaceResult replaced = await engine.ValueReplaceAsync(context, new ValueReplaceRequest { Key = "h", Envelope = big }, ct);
+
+                using (StructuredSnapshotWriter writer = DurableTestHelper.Writer(stack, 0))
+                {
+                    Task<bool> snapshot = Task.Run(() => writer.WriteSnapshotAsync(replaced.ExtentId!, ct), ct);
+                    int during = 0;
+                    TimeSpan slowest = TimeSpan.Zero;
+                    while (!snapshot.IsCompleted)
+                    {
+                        Stopwatch sw = Stopwatch.StartNew();
+                        string reply = await EngineScript.ExecuteAsync(engine, context, new[] { "HSET", "h", "n" + during, "v" }, ct);
+                        if (sw.Elapsed > slowest) slowest = sw.Elapsed;
+                        Check.Equal(":1\r\n", reply, "HSET during the snapshot");
+                        during++;
+                    }
+                    await snapshot;
+                    Check.True(during > 0, "commands ran while the snapshot was being written");
+                    Check.True(slowest < TimeSpan.FromSeconds(2), "no command waited on the snapshot: slowest " + slowest);
+                    Check.Equal(0L, writer.SnapshotsFailed, "no failure");
+                    // The changes made during the write supersede it; the next write is current.
+                    if (writer.SnapshotsWritten == 0) Check.True(await writer.WriteSnapshotAsync(replaced.ExtentId!, ct), "a current snapshot follows");
+                    Extent row = (await stack.Db.Extents.ReadByIdAsync(replaced.ExtentId!, ct))!;
+                    ExtentHeader header = await stack.Storage.ReadHeaderAsync(row.StorageLocation, ct);
+                    Check.Equal(row.Version, header.Version, "the recorded snapshot is the current version");
+                    Check.Equal(1000000L + during, header.MemberCount, "every member in the snapshot");
+                }
+            });
+        }
+
+        private static TestCaseDescriptor LagCase()
+        {
+            return Case("T-DSN-Lag", "Snapshot lag metric", async (stack, root, ct) =>
+            {
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(stack, ct);
+                DataTypeContext context = new DataTypeContext(new DataTypeContainer(c.Id, c.Name, 0));
+                using (StructuredSnapshotWriter writer = DurableTestHelper.Writer(stack, 1))
+                {
+                    PostgresqlDataTypeEngine engine = stack.CreateEngine(writer);
+                    Check.Equal(TimeSpan.Zero, writer.SnapshotLag, "no lag before any change");
+                    writer.Start();
+                    Check.Equal(":1\r\n", await EngineScript.ExecuteAsync(engine, context, new[] { "HSET", "h", "f", "v" }, ct), "HSET");
+                    await Task.Delay(300, ct);
+                    Check.True(writer.SnapshotLag >= TimeSpan.FromMilliseconds(250), "pending lag grows: " + writer.SnapshotLag);
+                    Check.True(await WaitAsync(() => writer.SnapshotsWritten == 1, TimeSpan.FromSeconds(6), ct), "written within the delay plus 5 seconds");
+                    Check.Equal(TimeSpan.Zero, writer.SnapshotLag, "no lag once written");
+                    Check.True(writer.LastSnapshotLag >= TimeSpan.FromSeconds(1), "written no sooner than the delay: " + writer.LastSnapshotLag);
+                    Check.True(writer.LastSnapshotLag < TimeSpan.FromSeconds(6), "lag under the delay plus 5 seconds: " + writer.LastSnapshotLag);
+                    Check.Equal(writer.LastSnapshotLag, writer.MaxSnapshotLag, "one write: the maximum is the last");
+                }
+            });
+        }
+
+        private static TestCaseDescriptor MemoryCase()
+        {
+            return new TestCaseDescriptor(SuiteId, "T-DSN-Memory", "Snapshot writer absent in Memory mode", async ct =>
+            {
+                using (MemoryStore store = TestTarget.NewStore())
+                {
+                    MemoryMetadataDatabaseDriver meta = new MemoryMetadataDatabaseDriver(store);
+                    MemoryExtentStorageDriver storage = await TestTarget.NewMemoryStorageAsync(store, ct);
+                    Check.True(((IMetadataDatabaseDriver)meta).StructuredValues == null, "the Memory driver has no member tables");
+                    bool refused = false;
+                    try
+                    {
+                        using (StructuredSnapshotWriter writer = new StructuredSnapshotWriter(meta, storage, new StorageSettings()))
+                        {
+                        }
+                    }
+                    catch (ArgumentException)
+                    {
+                        refused = true;
+                    }
+                    Check.True(refused, "a snapshot writer cannot be built over the Memory driver");
+                }
+            });
+        }
+
+        private static TestCaseDescriptor Kill2NCase()
+        {
+            const string caseId = "T-DSN-Kill2N";
+            const string displayName = "Dirty values left by a killed node are picked up by the other, two real nodes";
+            if (!PostgresTestFixture.IsAvailable())
+            {
+                return new TestCaseDescriptor(SuiteId, caseId, displayName, _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable");
+            }
+            return new TestCaseDescriptor(SuiteId, caseId, displayName, async ct =>
+            {
+                string dbName = await PostgresTestFixture.CreateDatabaseAsync(ct);
+                string root = StorageTestHelper.NewRoot();
+                try
+                {
+                    await using (IMetadataDatabaseDriver driver = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(dbName), null, ct))
+                    using (ServiceStack node1 = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, "node1", ct))
+                    using (ServiceStack node2 = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, "node2", ct))
+                    {
+                        ContainerResponse c = await DurableTestHelper.NewContainerAsync(node1, ct);
+                        DataTypeContext context = new DataTypeContext(new DataTypeContainer(c.Id, c.Name, 0));
+
+                        // Node 1 changes three values under a long delay, then dies before writing any of them.
+                        StructuredSnapshotWriter writer1 = DurableTestHelper.Writer(node1, 3600);
+                        writer1.Start();
+                        PostgresqlDataTypeEngine engine1 = node1.CreateEngine(writer1);
+                        await EngineScript.ExecuteAsync(engine1, context, new[] { "HSET", "h", "f", "v" }, ct);
+                        await EngineScript.ExecuteAsync(engine1, context, new[] { "RPUSH", "l", "a", "b" }, ct);
+                        await EngineScript.ExecuteAsync(engine1, context, new[] { "ZADD", "z", "1", "m" }, ct);
+                        Check.Equal(3, writer1.PendingCount, "three dirty values on node 1");
+                        writer1.Dispose();
+
+                        // Node 2 never saw these changes; its stale pickup finds them.
+                        using (StructuredSnapshotWriter writer2 = DurableTestHelper.Writer(node2, 1))
+                        {
+                            writer2.PickupGrace = TimeSpan.FromMilliseconds(500);
+                            await Task.Delay(700, ct);
+                            Check.Equal(3, await writer2.PickupStaleAsync(ct), "node 2 writes all three");
+                        }
+                        foreach (string key in new[] { "h", "l", "z" })
+                        {
+                            Extent row = (await node2.Db.Extents.ReadActiveAsync(c.Id, key, ct))!;
+                            Check.False(String.IsNullOrEmpty(row.StorageLocation), key + " has a snapshot");
+                            ExtentHeader header = await node2.Storage.ReadHeaderAsync(row.StorageLocation, ct);
+                            Check.Equal(row.Version, header.Version, key + " snapshot is current");
+                        }
+                    }
+                }
+                finally
+                {
+                    StorageTestHelper.Cleanup(root);
+                    await PostgresTestFixture.DropDatabaseAsync(dbName, ct);
+                }
+            });
         }
 
         private static TestCaseDescriptor RebuildCase(string caseId, string displayName, ValueEnvelope value)

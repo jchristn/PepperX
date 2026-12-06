@@ -947,21 +947,21 @@ v0.1.4 database (fixture dump committed under `src/Test.Shared/Fixtures/`).
 
 - [x] **M8-01** `PostgresqlKeyLockMethods`: 64-bit lock ids from container id and key, ascending
   acquisition, transaction scope.
-- [ ] **M8-02** `PostgresqlDataTypeEngine` for every operation in `IDataTypeEngine`, one transaction
+- [x] **M8-02** `PostgresqlDataTypeEngine` for every operation in `IDataTypeEngine`, one transaction
   per command (D8), using the member tables. String commands run the existing services inside the
   key lock, so strings keep their extent files, checksums, cache, and leases.
-- [ ] **M8-03** Replace the compare-and-swap loop for the `INCR` family and the other read-modify-write
+- [x] **M8-03** Replace the compare-and-swap loop for the `INCR` family and the other read-modify-write
   string commands with the key lock; `Resp.CasRetryCount` becomes ignored and documented as obsolete.
-- [ ] **M8-04** List position allocation and renumbering; sorted-set rank queries; stream id
+- [x] **M8-04** List position allocation and renumbering; sorted-set rank queries; stream id
   generation under the key lock; consumer-group pending-entries bookkeeping.
-- [ ] **M8-05** Hash field expiry: lazy checks in every hash query (`expires_utc > now()`), and the
+- [x] **M8-05** Hash field expiry: lazy checks in every hash query (`expires_utc > now()`), and the
   sweeper extended to delete expired fields (and the key when the last field expires), with
   `hexpired` notifications.
 - [x] **M8-06** `StructuredSnapshotWriter` (D7): dirty tracking, debounced writes, synchronous mode at
   `0`, pickup of dirty values left by a dead node, and the `snapshot_utc` column.
 - [x] **M8-07** `RehydrationService`: version 2 snapshots rebuild member rows; `Verify` reports stale
   snapshots; `Rebuild` restores values as of their snapshot.
-- [ ] **M8-08** Replacement between string and structured values through the existing replace path;
+- [x] **M8-08** Replacement between string and structured values through the existing replace path;
   janitor purges member rows (cascade) and snapshot files.
 - [x] **M8-09** Janitor removes extent files with no `extents` row older than one hour (orphans from
   aborted Durable transactions, D10), logged at Info.
@@ -2320,3 +2320,35 @@ deviation from this plan (new decisions go into §2 as well).
   `RESTORE` ignores trailing bytes; a zero CRC skips the check; Redis drops idempotent-producer records
   older than `stream-idmp-duration` when loading a stream, so the IDMP vector is excluded from the live
   round trip (the merge regression's one failure, fixed by that exclusion).
+- **2026-12-06: M11B-01 and M11B-02 (agent track, merged).** Scaling Bloom, Cuckoo, Count-min,
+  Top-K (HeavyKeeper), and t-digest with RedisBloom's hashing and layouts, `SketchStorage` with
+  page-addressable images and dirty-page tracking for `sketch_pages`, the `SCANDUMP`/`LOADCHUNK` chunk
+  codec, five family contracts with parsers and replies (`ProbabilisticCommandParser`, not yet central),
+  `SketchEnvelope`, and 580 Redis vectors. Tests: 39 passed, 25 skipped (engine integration); every
+  captured script replays byte for byte in Memory and Durable style, RESP2 and RESP3; Bloom and Cuckoo
+  dumps cross-load both ways. Deviations: `CF.COMPACT` is flagged write; `TDIGEST.RESET` zeroes unused
+  nodes. Findings: `CF.RESERVE k 10 X MAXITERATIONS` (keyword last) reads past the arguments in the
+  Redis source (suspected crash, never sent); `TOPK` truncates items at a NUL byte (mirrored).
+- **2026-12-06: M11D-01 (agent track, merged).** `HnswGraph` (Redis's insert, delete with relinking,
+  `EF`, `FILTER-EF`, `TRUTH`, level draw, defaults), `VectorQuantizer`, `RandomProjection`,
+  `VectorFilterExpression`, `IVectorSetEngine` for all 13 `V*` commands, Durable row codec and per-node
+  graph cache, envelope and snapshot. Tests: T-VEC 47 passed, 9 skipped (engine integration); 519
+  captured commands replay in both protocols; recall at least 0.95 at default `EF` on 100,000 vectors
+  and after deleting half of a set. Deviations: `NOQUANT` scores may differ from Redis by one float ulp
+  at some dimensions (order matches); `hnsw-max-node-uid` after a Durable rebuild is the largest stored
+  id. Findings: `TRUTH` ties come out oldest first; `FILTER "."` compiles and matches nothing.
+- **2026-12-06: M8 closed (agent track, merged).** `PostgresqlDataTypeEngine` for every core operation
+  (one transaction per command under ascending advisory locks), the `INCR` family and other
+  read-modify-write string commands under the key lock (`Resp.CasRetryCount` ignored and obsolete),
+  list positions and renumbering, rank queries, stream ids and pending lists, hash field expiry in every
+  query and the sweeper, string and structured replacement, and the transaction engine. Two-node cases
+  exposed a pool exhaustion (commands now return their connection before after-commit work) and slow
+  `SCAN` pages (`ix_extents_scan` in migration 7). Snapshot lag metrics added. Tests: T-ENG 141 of 141
+  on Durable, T-DEN 53 of 53, T-DSN 28 of 28, T-DHF 5 of 5. `PepperXServer.DataTypes` is the Memory
+  engine in Memory mode and the Durable engine in Durable mode. Deviations: expiry clamped to year
+  9999; `SCAN`-family cursors are key-hash based; Durable `TOUCH` keeps no access clock (`OBJECT FREQ`
+  refused, `IDLETIME` from last change); `MEMORY USAGE` is an estimate; long-double float text is
+  emulated; set algebra, sorted-set combines, and geo searches load whole values; `~` trims exactly and
+  trimming does not move the max deleted id; a hash's member count includes expired fields until the
+  sweeper runs; snapshot reads use a database snapshot rather than the key lock. Merged regression
+  (with M6, M11B, M11D, M11F) on net10.0: 1727 cases, 1659 passed, 0 failed, 68 skipped.

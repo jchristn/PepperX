@@ -5,7 +5,11 @@ namespace PepperX.Core.Services
     using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
+    using Npgsql;
     using PepperX.Core.Database;
+    using PepperX.Core.Database.Postgresql;
+    using PepperX.Core.Database.Postgresql.Implementations;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Models;
@@ -23,6 +27,14 @@ namespace PepperX.Core.Services
     /// same row, and an extent still being read is left in the Deleting state for the janitor to drain and
     /// destroy. Thread-safe; at most one pass runs at a time per instance.
     /// </para>
+    /// <para>
+    /// On PostgreSQL each pass also removes expired hash fields (M8-05): for each live hash holding fields past
+    /// their expiry it takes the key's advisory lock without waiting (a key busy with a command is left for the
+    /// next pass), deletes the expired fields, records the change once on the value
+    /// (<see cref="PostgresqlStructuredValueMethods.TouchAsync"/>), and publishes <c>Modified</c> with command
+    /// <c>hexpired</c>; a hash left with no fields is deleted (<c>Deleted</c>). The member count counts expired
+    /// fields until they are removed here or by a write.
+    /// </para>
     /// </summary>
     public sealed class ExpirySweeperService : IDisposable
     {
@@ -33,6 +45,7 @@ namespace PepperX.Core.Services
         private readonly ObjectDeleteService _DeleteService;
         private readonly ExpirySettings _Settings;
         private readonly ObjectEventBus? _Events;
+        private readonly StructuredSnapshotWriter? _Snapshots;
         private readonly LoggingModule? _Logging;
         private readonly Dictionary<string, string> _ContainerNames = new Dictionary<string, string>();
         private readonly object _NamesLock = new object();
@@ -52,8 +65,10 @@ namespace PepperX.Core.Services
         /// <param name="settings">Application settings (the <c>Expiry</c> section is used).</param>
         /// <param name="events">Optional event bus; when set, each reclaimed object publishes <c>Expired</c>.</param>
         /// <param name="logging">Optional logging module.</param>
+        /// <param name="snapshots">Optional snapshot writer, told about hashes whose fields expired (otherwise any
+        /// node's writer picks them up as stale).</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public ExpirySweeperService(IMetadataDatabaseDriver db, ObjectDeleteService deleteService, PepperXSettings settings, ObjectEventBus? events = null, LoggingModule? logging = null)
+        public ExpirySweeperService(IMetadataDatabaseDriver db, ObjectDeleteService deleteService, PepperXSettings settings, ObjectEventBus? events = null, LoggingModule? logging = null, StructuredSnapshotWriter? snapshots = null)
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             _Db = db ?? throw new ArgumentNullException(nameof(db));
@@ -61,6 +76,7 @@ namespace PepperX.Core.Services
             _Settings = settings.Expiry;
             _Events = events;
             _Logging = logging;
+            _Snapshots = snapshots;
         }
 
         #endregion
@@ -120,8 +136,12 @@ namespace PepperX.Core.Services
                     if (claimed.Count < _Settings.SweepBatchSize) break;
                 }
 
+                long fields = await SweepHashFieldsAsync(token).ConfigureAwait(false);
+
                 __act?.SetTag("pepperx.swept", claimedTotal);
+                __act?.SetTag("pepperx.swept_hash_fields", fields);
                 if (claimedTotal > 0) _Logging?.Debug(_Header + "reclaimed " + claimedTotal + " expired object(s)");
+                if (fields > 0) _Logging?.Debug(_Header + "removed " + fields + " expired hash field(s)");
                 return claimedTotal;
             }
             catch (Exception __ex)
@@ -134,6 +154,44 @@ namespace PepperX.Core.Services
             {
                 PepperXTelemetry.RecordExpirySweep(Stopwatch.GetElapsedTime(__ts).TotalSeconds, claimedTotal, __ok);
             }
+        }
+
+        /// <summary>
+        /// Remove expired hash fields now (PostgreSQL only; a no-op on other drivers), in batches of
+        /// <see cref="ExpirySettings.SweepBatchSize"/> hashes up to <see cref="ExpirySettings.MaxBatchesPerPass"/>.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The number of expired fields removed.</returns>
+        public async Task<long> SweepHashFieldsAsync(CancellationToken token = default)
+        {
+            PostgresqlMetadataDatabaseDriver? pg = _Db as PostgresqlMetadataDatabaseDriver;
+            if (pg == null) return 0;
+
+            long removed = 0;
+            for (int batch = 0; batch < _Settings.MaxBatchesPerPass; batch++)
+            {
+                token.ThrowIfCancellationRequested();
+                List<Extent> candidates;
+                await using (NpgsqlConnection connection = await pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+                {
+                    candidates = await pg.Hashes.ExpiredFieldCandidatesAsync(connection, _Settings.SweepBatchSize, token).ConfigureAwait(false);
+                }
+
+                foreach (Extent candidate in candidates)
+                {
+                    try
+                    {
+                        removed += await SweepHashAsync(pg, candidate, token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (!(ex is OperationCanceledException))
+                    {
+                        _Logging?.Debug(_Header + "hash field sweep of extent " + candidate.Id + " deferred: " + ex.Message);
+                    }
+                }
+
+                if (candidates.Count < _Settings.SweepBatchSize) break;
+            }
+            return removed;
         }
 
         /// <summary>
@@ -169,6 +227,85 @@ namespace PepperX.Core.Services
                     Interlocked.Exchange(ref _Running, 0);
                 }
             });
+        }
+
+        /// <summary>
+        /// Remove one hash's expired fields under its key lock, in its own transaction; publish after commit.
+        /// </summary>
+        private async Task<long> SweepHashAsync(PostgresqlMetadataDatabaseDriver pg, Extent candidate, CancellationToken token)
+        {
+            MemberCountResult purged;
+            StructuredValueCounters counters;
+            Extent? tomb = null;
+            await using (NpgsqlConnection connection = await pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            {
+                await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+                {
+                    long lockId = KeyLockOrder.LockId(candidate.ContainerId, candidate.Key);
+                    if (!await pg.Hashes.TryKeyLockAsync(connection, tx, lockId, token).ConfigureAwait(false)) return 0;
+                    if (!await pg.Hashes.IsLiveHashAsync(connection, tx, candidate.Id, token).ConfigureAwait(false)) return 0;
+
+                    purged = await pg.Hashes.PurgeExpiredAsync(connection, tx, candidate.Id, token).ConfigureAwait(false);
+                    if (purged.Count == 0) return 0;
+
+                    counters = await pg.Structured.TouchAsync(connection, tx, candidate.Id, -purged.Count, -purged.Bytes, token).ConfigureAwait(false);
+                    if (counters.MemberCount <= 0)
+                    {
+                        tomb = await pg.Hashes.TombstoneEmptyAsync(connection, tx, candidate.Id, token).ConfigureAwait(false);
+                        if (tomb != null) await PostgresqlExtentMethods.AdjustCountersAsync(connection, tx, candidate.ContainerId, -1, -tomb.SizeBytes, token).ConfigureAwait(false);
+                    }
+                    await tx.CommitAsync(token).ConfigureAwait(false);
+                }
+            }
+
+            if (_Events != null && _Events.Enabled)
+            {
+                string name = await ContainerNameAsync(candidate.ContainerId, token).ConfigureAwait(false);
+                _Events.Publish(HashEvent(ObjectEventTypeEnum.Modified, candidate, name, "hexpired", counters.Version, counters.MemberBytes));
+                if (tomb != null) _Events.Publish(HashEvent(ObjectEventTypeEnum.Deleted, candidate, name, null, tomb.Version, tomb.SizeBytes));
+            }
+
+            if (tomb != null)
+            {
+                try
+                {
+                    await _DeleteService.FinishTombstonedAsync(tomb, token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!(ex is OperationCanceledException))
+                {
+                    // The row is already Deleting; the janitor retries destruction.
+                    _Logging?.Debug(_Header + "deferred emptied hash " + tomb.Id + " to the janitor: " + ex.Message);
+                }
+            }
+            else if (_Snapshots != null)
+            {
+                try
+                {
+                    await _Snapshots.NotifyChangedAsync(candidate.Id, token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!(ex is OperationCanceledException))
+                {
+                    _Logging?.Debug(_Header + "snapshot notification for " + candidate.Id + " failed: " + ex.Message);
+                }
+            }
+            return purged.Count;
+        }
+
+        private static ObjectEvent HashEvent(ObjectEventTypeEnum type, Extent candidate, string containerName, string? command, long version, long sizeBytes)
+        {
+            return new ObjectEvent
+            {
+                EventType = type,
+                ContainerId = candidate.ContainerId,
+                ContainerName = containerName,
+                Key = candidate.Key,
+                ExtentId = candidate.Id,
+                SizeBytes = sizeBytes,
+                ValueType = ValueTypeEnum.Hash,
+                Command = command,
+                Version = version,
+                TimestampUtc = DateTime.UtcNow
+            };
         }
 
         private async Task<string> ContainerNameAsync(string containerId, CancellationToken token)

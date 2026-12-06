@@ -274,9 +274,170 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             return new MemberCountResult(values.Count, bytes);
         }
 
+        /// <summary>
+        /// Insert a run of elements at the given free positions in one statement.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="positions">Positions.</param>
+        /// <param name="values">Elements, one per position.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public async Task InsertRunAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, long[] positions, byte[][] values, CancellationToken token = default)
+        {
+            if (positions == null) throw new ArgumentNullException(nameof(positions));
+            if (values == null) throw new ArgumentNullException(nameof(values));
+            if (positions.Length != values.Length) throw new ArgumentException("Positions and values differ in length.", nameof(values));
+            if (positions.Length == 0) return;
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(ListQueries.InsertRun, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(new NpgsqlParameter("positions", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = positions });
+                cmd.Parameters.Add(new NpgsqlParameter("values", NpgsqlDbType.Array | NpgsqlDbType.Bytea) { Value = values });
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Delete up to a number of elements from one end and return them in pop order (the end first).
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="limit">Maximum number of elements.</param>
+        /// <param name="fromTail">Pop from the tail.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Popped elements, nearest the end first.</returns>
+        public async Task<List<ListItem>> PopAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, long limit, bool fromTail, CancellationToken token = default)
+        {
+            List<ListItem> results = new List<ListItem>();
+            if (limit <= 0) return results;
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(fromTail ? ListQueries.PopFromTail : ListQueries.PopFromHead, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.AddWithValue("limit", limit);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) results.Add(new ListItem(reader.GetInt64(0), (byte[])reader.GetValue(1)));
+                }
+            }
+            if (fromTail) results.Sort((a, b) => b.Position.CompareTo(a.Position));
+            else results.Sort((a, b) => a.Position.CompareTo(b.Position));
+            return results;
+        }
+
+        /// <summary>
+        /// Position of the first element (from the head) equal to a value (LINSERT pivot).
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="value">Value.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Position, or null when absent.</returns>
+        public async Task<long?> FirstPositionOfAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, byte[] value, CancellationToken token = default)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(ListQueries.FirstPositionOf, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(Converters.ByteaParam("value", value));
+                object? result = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                if (result == null || result == DBNull.Value) return null;
+                return (long)result;
+            }
+        }
+
+        /// <summary>
+        /// Delete elements equal to a value (LREM).
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="value">Value.</param>
+        /// <param name="limit">Maximum number to delete, or null for all.</param>
+        /// <param name="fromTail">Walk from the tail.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Elements and member bytes removed.</returns>
+        public Task<MemberCountResult> RemoveMatchesAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, byte[] value, long? limit, bool fromTail, CancellationToken token = default)
+        {
+            NpgsqlCommand cmd = new NpgsqlCommand(fromTail ? ListQueries.RemoveFromTail : ListQueries.RemoveFromHead, connection, transaction);
+            cmd.Parameters.AddWithValue("eid", extentId);
+            cmd.Parameters.Add(Converters.ByteaParam("value", value));
+            cmd.Parameters.Add(NullableBigint("limit", limit));
+            return ReadCountAndBytesAsync(cmd, token);
+        }
+
+        /// <summary>
+        /// Delete every element outside an inclusive range of positions (LTRIM).
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="low">Lowest position kept.</param>
+        /// <param name="high">Highest position kept.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Elements and member bytes removed.</returns>
+        public Task<MemberCountResult> DeleteOutsideAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, long low, long high, CancellationToken token = default)
+        {
+            NpgsqlCommand cmd = new NpgsqlCommand(ListQueries.DeleteOutside, connection, transaction);
+            cmd.Parameters.AddWithValue("eid", extentId);
+            cmd.Parameters.AddWithValue("lo", low);
+            cmd.Parameters.AddWithValue("hi", high);
+            return ReadCountAndBytesAsync(cmd, token);
+        }
+
+        /// <summary>
+        /// Indexes of elements equal to a value (LPOS), counted from the end walked.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="value">Value.</param>
+        /// <param name="fromTail">Walk from the tail.</param>
+        /// <param name="maxLength">Elements compared at most, or null for all.</param>
+        /// <param name="skip">Matches skipped first.</param>
+        /// <param name="limit">Matches returned at most, or null for all.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Indexes in walk order.</returns>
+        public async Task<List<long>> MatchesAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, byte[] value, bool fromTail, long? maxLength, long skip, long? limit, CancellationToken token = default)
+        {
+            List<long> results = new List<long>();
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(fromTail ? ListQueries.MatchesFromTail : ListQueries.MatchesFromHead, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(Converters.ByteaParam("value", value));
+                cmd.Parameters.Add(NullableBigint("maxlen", maxLength));
+                cmd.Parameters.AddWithValue("skip", Math.Max(0, skip));
+                cmd.Parameters.Add(NullableBigint("limit", limit));
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) results.Add(reader.GetInt64(0));
+                }
+            }
+            return results;
+        }
+
         #endregion
 
         #region Private-Methods
+
+        private static NpgsqlParameter NullableBigint(string name, long? value)
+        {
+            return new NpgsqlParameter(name, NpgsqlDbType.Bigint) { Value = value.HasValue ? (object)value.Value : DBNull.Value };
+        }
+
+        private static async Task<MemberCountResult> ReadCountAndBytesAsync(NpgsqlCommand command, CancellationToken token)
+        {
+            await using (command)
+            {
+                await using (NpgsqlDataReader reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    await reader.ReadAsync(token).ConfigureAwait(false);
+                    return new MemberCountResult(reader.GetInt64(0), reader.GetInt64(1));
+                }
+            }
+        }
 
         private static async Task<List<ListItem>> ReadItemsAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string sql, string extentId, long offset, long? limit, CancellationToken token)
         {

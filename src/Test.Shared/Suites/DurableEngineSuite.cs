@@ -26,7 +26,6 @@ namespace Test.Shared.Suites
     public static class DurableEngineSuite
     {
         private const string SuiteId = "DurableEngine";
-        private const string NeedsEngine = "Needs the Durable engine (M8-02)";
 
         /// <summary>
         /// Build the suite.
@@ -34,10 +33,7 @@ namespace Test.Shared.Suites
         /// <returns>Suite descriptor.</returns>
         public static TestSuiteDescriptor Build()
         {
-            return new TestSuiteDescriptor(
-                suiteId: SuiteId,
-                displayName: "Durable engine groundwork (locks, janitor, cache bypass)",
-                cases: new List<TestCaseDescriptor>
+            List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>
                 {
                     new TestCaseDescriptor(SuiteId, "T-DEN-01", "Advisory lock ids are stable", _ =>
                     {
@@ -220,20 +216,13 @@ namespace Test.Shared.Suites
                             using (MemoryStream ms = new MemoryStream()) await handle!.Payload.CopyToAsync(ms, ct);
                         }
                         Check.Equal(1, stack.Cache.Statistics(c.Id)!.CurrentCount, "the string is cached");
-                    }),
-
-                    Skipped("T-DEN-ATM", "2N runs of the T-ATM cases grouped by family (10)"),
-                    Skipped("T-DEN-ListBudget", "LINDEX and LRANGE on a 1,000,000-element list within budget (2)"),
-                    Skipped("T-DEN-StreamIds2N", "Stream ids strictly increasing under concurrency across two nodes (1)"),
-                    Skipped("T-DEN-Pending2N", "Consumer-group pending list consistency across two nodes (2)"),
-                    Skipped("T-DEN-Scan", "SCAN cursors valid across nodes (3)"),
-                    Skipped("T-DEN-Replace", "Replacement between string and each structured type and back (10)"),
-                    Skipped("T-DEN-Incr", "INCR family atomic with no retries; CasRetryCount ignored (2)"),
-                    Skipped("T-DEN-ConnDrop", "A PostgreSQL connection drop mid-command rolls back cleanly (1)"),
-                    Skipped("T-DEN-Deadlock60s", "A deadlock-prone pair of multi-key commands never deadlocks over 60 seconds (1)"),
-                    Skipped("T-DEN-Injected", "An injected failure mid-command leaves no partial member changes, per type (5)"),
-                    Skipped("T-DEN-Keyspace", "Durable KEYS, SCAN, DBSIZE, RANDOMKEY across 1,000,000 keys within budget (7)")
-                });
+                    })
+                };
+            DurableEngineCases.Add(cases);
+            return new TestSuiteDescriptor(
+                suiteId: SuiteId,
+                displayName: "Durable engine (locks, janitor, cache bypass, two-node atomicity, budgets)",
+                cases: cases);
         }
 
         #region Private-Members
@@ -244,11 +233,6 @@ namespace Test.Shared.Suites
         #endregion
 
         #region Private-Methods
-
-        private static TestCaseDescriptor Skipped(string caseId, string displayName)
-        {
-            return new TestCaseDescriptor(SuiteId, caseId, displayName, _ => Task.CompletedTask, skipReason: NeedsEngine);
-        }
 
         private static async Task<string> MakeOrphanAsync(ServiceStack stack, CancellationToken ct)
         {

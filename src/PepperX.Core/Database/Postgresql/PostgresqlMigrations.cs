@@ -211,6 +211,9 @@ namespace PepperX.Core.Database.Postgresql
                 // Snapshot pickup: live structured values whose snapshot is missing or older than their last
                 // change. Proportional to the dirty set, not to the table.
                 @"CREATE INDEX IF NOT EXISTS ix_extents_snapshot_stale ON extents (last_update_utc) WHERE state = 'Active' AND value_type <> 0 AND (snapshot_utc IS NULL OR snapshot_utc < last_update_utc);",
+                // Key-space SCAN and RANDOMKEY: the cursor is a key's 32-bit hashtext, so a page is an index range
+                // read rather than a pass over the container.
+                @"CREATE INDEX IF NOT EXISTS ix_extents_scan ON extents (container_id, ((hashtext(object_key)::bigint & 4294967295)), object_key) WHERE state = 'Active';",
 
                 // Core Redis types. Member values are bytea and binary-safe; every table is keyed by the
                 // extent id of the value's extents row and cascades from it, so purging the row purges the value.

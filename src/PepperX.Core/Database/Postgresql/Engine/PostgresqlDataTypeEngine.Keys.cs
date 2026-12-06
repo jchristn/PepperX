@@ -1,0 +1,723 @@
+namespace PepperX.Core.Database.Postgresql
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Globalization;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using Npgsql;
+    using NpgsqlTypes;
+    using PepperX.Core.Database.Postgresql.Implementations;
+    using PepperX.Core.Database.Postgresql.Queries;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.KeySpace;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Models;
+
+    /// <summary>
+    /// Key-space operations of the Durable engine.
+    /// </summary>
+    public sealed partial class PostgresqlDataTypeEngine
+    {
+        #region Private-Members-Keys
+
+        private const int _HashListpackEntries = 128;
+        private const int _ListpackValue = 64;
+        private const int _SetIntsetEntries = 512;
+        private const int _ListListpackBytes = 8192;
+        private const int _EmbstrLimit = 44;
+
+        #endregion
+
+        #region Public-Methods-Keys
+
+        /// <inheritdoc/>
+        public Task<CountResult> KeyDeleteAsync(DataTypeContext context, KeysRequest request, CancellationToken token = default)
+        {
+            return RunAsync(context, request.Keys, async s =>
+            {
+                long deleted = 0;
+                HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string key in request.Keys)
+                {
+                    if (!seen.Add(key)) continue;
+                    if (await s.DeleteKeyAsync(context.Container, key, true, token).ConfigureAwait(false)) deleted++;
+                }
+                return new CountResult { Count = deleted };
+            }, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<CountResult> KeyExistsAsync(DataTypeContext context, KeysRequest request, CancellationToken token = default)
+        {
+            return RunAsync(context, request.Keys, async s =>
+            {
+                Dictionary<string, Extent> rows = await s.GetManyAsync(context.Container, request.Keys, token).ConfigureAwait(false);
+                long count = 0;
+                foreach (string key in request.Keys)
+                {
+                    if (rows.ContainsKey(key)) count++;
+                }
+                return new CountResult { Count = count };
+            }, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<CountResult> KeyTouchAsync(DataTypeContext context, KeysRequest request, CancellationToken token = default)
+        {
+            // Durable mode keeps no access clock (OBJECT IDLETIME is approximated from the last change), so TOUCH
+            // only counts.
+            return KeyExistsAsync(context, request, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<KeyTypeResult> KeyTypeAsync(DataTypeContext context, KeyRequest request, CancellationToken token = default)
+        {
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                Extent? e = await s.GetAsync(context.Container, request.Key, token).ConfigureAwait(false);
+                if (e == null) return new KeyTypeResult { Exists = false, TypeName = "none" };
+                return new KeyTypeResult { Exists = true, ValueType = e.ValueType, TypeName = PostgresqlEngineHelpers.RedisTypeName(e.ValueType) };
+            }, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<BooleanResult> KeyRenameAsync(DataTypeContext context, KeyRenameRequest request, CancellationToken token = default)
+        {
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                Extent? source = await s.GetAsync(context.Container, request.Source, token).ConfigureAwait(false);
+                if (source == null) throw new CommandException(RedisErrors.NoSuchKey);
+                if (String.Equals(request.Source, request.Destination, StringComparison.Ordinal))
+                {
+                    return new BooleanResult { Value = !request.OnlyIfDestinationMissing };
+                }
+
+                Extent? destination = await s.GetAsync(context.Container, request.Destination, token).ConfigureAwait(false);
+                if (destination != null && request.OnlyIfDestinationMissing) return new BooleanResult { Value = false };
+
+                await MoveValueAsync(s, context.Container, source, context.Container, request.Destination, destination, token).ConfigureAwait(false);
+                return new BooleanResult { Value = true };
+            }, token);
+        }
+
+        /// <inheritdoc/>
+        public async Task<BooleanResult> KeyCopyAsync(DataTypeContext context, KeyCopyRequest request, CancellationToken token = default)
+        {
+            DataTypeContainer target = context.Container;
+            if (request.DestinationDatabase.HasValue)
+            {
+                DataTypeContainer? resolved = context.ContainerResolver == null ? null
+                    : await context.ContainerResolver.ResolveDatabaseAsync(request.DestinationDatabase.Value, token).ConfigureAwait(false);
+                if (resolved == null) throw new CommandException(RedisErrors.DatabaseIndexOutOfRange);
+                target = resolved;
+            }
+            if (String.Equals(target.Id, context.Container.Id, StringComparison.Ordinal) && String.Equals(request.Source, request.Destination, StringComparison.Ordinal))
+            {
+                throw new CommandException(RedisErrors.SameObject);
+            }
+
+            long[] locks = new long[] { KeyLockOrder.LockId(context.Container.Id, request.Source), KeyLockOrder.LockId(target.Id, request.Destination) };
+            return await RunLockedAsync(context, locks, async s =>
+            {
+                Extent? source = await s.GetAsync(context.Container, request.Source, token).ConfigureAwait(false);
+                if (source == null) return new BooleanResult { Value = false };
+                Extent? destination = await s.GetAsync(target, request.Destination, token).ConfigureAwait(false);
+                if (destination != null && !request.Replace) return new BooleanResult { Value = false };
+                if (destination != null) await s.DeleteAsync(target, destination, false, token).ConfigureAwait(false);
+
+                await CopyValueAsync(s, context.Container, source, target, request.Destination, "copy_to", token).ConfigureAwait(false);
+                return new BooleanResult { Value = true };
+            }, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc/>
+        public async Task<BooleanResult> KeyMoveAsync(DataTypeContext context, KeyMoveRequest request, CancellationToken token = default)
+        {
+            DataTypeContainer? target = context.ContainerResolver == null ? null
+                : await context.ContainerResolver.ResolveDatabaseAsync(request.DestinationDatabase, token).ConfigureAwait(false);
+            if (target == null) throw new CommandException(RedisErrors.DatabaseIndexOutOfRange);
+            if (String.Equals(target.Id, context.Container.Id, StringComparison.Ordinal)) throw new CommandException(RedisErrors.SameObject);
+
+            long[] locks = new long[] { KeyLockOrder.LockId(context.Container.Id, request.Key), KeyLockOrder.LockId(target.Id, request.Key) };
+            return await RunLockedAsync(context, locks, async s =>
+            {
+                Extent? source = await s.GetAsync(context.Container, request.Key, token).ConfigureAwait(false);
+                if (source == null) return new BooleanResult { Value = false };
+                Extent? destination = await s.GetAsync(target, request.Key, token).ConfigureAwait(false);
+                if (destination != null) return new BooleanResult { Value = false };
+                await MoveValueAsync(s, context.Container, source, target, request.Key, null, token).ConfigureAwait(false);
+                return new BooleanResult { Value = true };
+            }, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc/>
+        public Task<BooleanResult> KeyExpireAsync(DataTypeContext context, KeyExpireRequest request, CancellationToken token = default)
+        {
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                Extent? e = await s.GetAsync(context.Container, request.Key, token).ConfigureAwait(false);
+                if (e == null) return new BooleanResult { Value = false };
+                long targetMs;
+                if (!request.Expiration.TryGetUnixMs(s.NowMs, out targetMs)) throw new CommandException(RedisErrors.InvalidExpireTime(ExpireCommandName(request.Expiration.Kind)));
+
+                long? currentMs = e.ExpiresUtc.HasValue ? PostgresqlEngineHelpers.ToUnixMs(e.ExpiresUtc.Value) : (long?)null;
+                if (!ExpiryConditionHolds(request.Condition, request.RequireExistingExpiry, currentMs, targetMs)) return new BooleanResult { Value = false };
+
+                await s.SetExpiryAsync(context.Container, e, PostgresqlEngineHelpers.FromUnixMs(targetMs), token).ConfigureAwait(false);
+                return new BooleanResult { Value = true };
+            }, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<BooleanResult> KeyPersistAsync(DataTypeContext context, KeyRequest request, CancellationToken token = default)
+        {
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                Extent? e = await s.GetAsync(context.Container, request.Key, token).ConfigureAwait(false);
+                if (e == null || !e.ExpiresUtc.HasValue) return new BooleanResult { Value = false };
+                await s.SetExpiryAsync(context.Container, e, null, token).ConfigureAwait(false);
+                return new BooleanResult { Value = true };
+            }, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<KeyExpiryResult> KeyExpiryAsync(DataTypeContext context, KeyRequest request, CancellationToken token = default)
+        {
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                Extent? e = await s.GetAsync(context.Container, request.Key, token).ConfigureAwait(false);
+                KeyExpiryResult result = new KeyExpiryResult { NowUnixMs = s.NowMs, Exists = e != null };
+                if (e != null && e.ExpiresUtc.HasValue) result.ExpiresUnixMs = PostgresqlEngineHelpers.ToUnixMs(e.ExpiresUtc.Value);
+                return result;
+            }, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<KeyScanResult> KeyScanAsync(DataTypeContext context, KeyScanRequest request, CancellationToken token = default)
+        {
+            return RunAsync(context, Array.Empty<string>(), async s =>
+            {
+                KeyScanResult result = new KeyScanResult();
+                if (request.Cursor > UInt32.MaxValue) return result;
+
+                int count = (int)Math.Clamp(request.Count, 1, 100000);
+                List<ScannedKey> page = new List<ScannedKey>();
+                await using (NpgsqlCommand cmd = s.Command(EngineQueries.ScanKeys))
+                {
+                    cmd.Parameters.AddWithValue("cid", context.Container.Id);
+                    cmd.Parameters.AddWithValue("from", (long)request.Cursor);
+                    cmd.Parameters.AddWithValue("limit", count);
+                    s.AddNow(cmd);
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        while (await reader.ReadAsync(token).ConfigureAwait(false)) page.Add(new ScannedKey(reader.GetString(0), (ValueTypeEnum)reader.GetInt16(1), reader.GetInt64(2)));
+                    }
+                }
+
+                if (page.Count >= count)
+                {
+                    // Finish the last hash bucket so a cursor never splits keys that share a hash.
+                    long last = page[page.Count - 1].Hash;
+                    HashSet<string> have = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (ScannedKey k in page)
+                    {
+                        if (k.Hash == last) have.Add(k.Key);
+                    }
+                    await using (NpgsqlCommand cmd = s.Command(EngineQueries.ScanKeysAtHash))
+                    {
+                        cmd.Parameters.AddWithValue("cid", context.Container.Id);
+                        cmd.Parameters.AddWithValue("h", last);
+                        s.AddNow(cmd);
+                        await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                        {
+                            while (await reader.ReadAsync(token).ConfigureAwait(false))
+                            {
+                                string k = reader.GetString(0);
+                                if (have.Add(k)) page.Add(new ScannedKey(k, (ValueTypeEnum)reader.GetInt16(1), last));
+                            }
+                        }
+                    }
+                    result.NextCursor = last >= UInt32.MaxValue ? 0 : (ulong)(last + 1);
+                }
+
+                foreach (ScannedKey k in page)
+                {
+                    if (request.Pattern != null && !GlobPattern.IsMatch(request.Pattern, PostgresqlEngineHelpers.KeyBytes(k.Key))) continue;
+                    if (request.TypeName != null && !String.Equals(request.TypeName, PostgresqlEngineHelpers.RedisTypeName(k.Type), StringComparison.OrdinalIgnoreCase)) continue;
+                    result.Keys.Add(k.Key);
+                }
+                return result;
+            }, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<KeyListResult> KeyListAsync(DataTypeContext context, KeyPatternRequest request, CancellationToken token = default)
+        {
+            return RunAsync(context, Array.Empty<string>(), async s =>
+            {
+                KeyListResult result = new KeyListResult();
+                bool all = request.Pattern.Length == 1 && request.Pattern[0] == (byte)'*';
+                string? after = null;
+                while (true)
+                {
+                    int read = 0;
+                    await using (NpgsqlCommand cmd = s.Command(EngineQueries.ListKeys))
+                    {
+                        cmd.Parameters.AddWithValue("cid", context.Container.Id);
+                        cmd.Parameters.Add(new NpgsqlParameter("after", NpgsqlDbType.Text) { Value = (object?)after ?? DBNull.Value });
+                        cmd.Parameters.AddWithValue("limit", 10000);
+                        s.AddNow(cmd);
+                        await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                        {
+                            while (await reader.ReadAsync(token).ConfigureAwait(false))
+                            {
+                                string key = reader.GetString(0);
+                                after = key;
+                                read++;
+                                if (all || GlobPattern.IsMatch(request.Pattern, PostgresqlEngineHelpers.KeyBytes(key))) result.Keys.Add(key);
+                            }
+                        }
+                    }
+                    if (read < 10000) break;
+                }
+                return result;
+            }, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<KeyRandomResult> KeyRandomAsync(DataTypeContext context, EmptyRequest request, CancellationToken token = default)
+        {
+            return RunAsync(context, Array.Empty<string>(), async s =>
+            {
+                long from = Random.Shared.NextInt64(0, (long)UInt32.MaxValue + 1);
+                string? key = await FirstScanKeyAsync(s, context.Container, from, token).ConfigureAwait(false);
+                if (key == null && from > 0) key = await FirstScanKeyAsync(s, context.Container, 0, token).ConfigureAwait(false);
+                return new KeyRandomResult { Key = key };
+            }, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<CountResult> KeyCountAsync(DataTypeContext context, EmptyRequest request, CancellationToken token = default)
+        {
+            return RunAsync(context, Array.Empty<string>(), async s =>
+            {
+                await using (NpgsqlCommand cmd = s.Command(EngineQueries.CountKeys))
+                {
+                    cmd.Parameters.AddWithValue("cid", context.Container.Id);
+                    s.AddNow(cmd);
+                    object? result = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                    return new CountResult { Count = result == null || result == DBNull.Value ? 0 : Convert.ToInt64(result, CultureInfo.InvariantCulture) };
+                }
+            }, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<OkResult> KeyFlushAsync(DataTypeContext context, KeyFlushRequest request, CancellationToken token = default)
+        {
+            return RunAsync(context, Array.Empty<string>(), async s =>
+            {
+                List<Extent> tombs = new List<Extent>();
+                await using (NpgsqlCommand cmd = s.Command(EngineQueries.TombstoneContainerReturning + PostgresqlExtentMethods.Columns + ";"))
+                {
+                    cmd.Parameters.AddWithValue("cid", context.Container.Id);
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        while (await reader.ReadAsync(token).ConfigureAwait(false)) tombs.Add(Converters.ReadExtent(reader));
+                    }
+                }
+
+                long bytes = 0;
+                foreach (Extent t in tombs) bytes += t.SizeBytes;
+                if (tombs.Count > 0) await PostgresqlExtentMethods.AdjustCountersAsync(s.Connection, s.Transaction, context.Container.Id, -tombs.Count, -bytes, token).ConfigureAwait(false);
+
+                Cache.Get(context.Container.Id)?.Clear();
+                foreach (Extent t in tombs)
+                {
+                    bool expired = t.ExpiresUtc.HasValue && t.ExpiresUtc.Value <= s.Now;
+                    s.QueueEvent(expired ? ObjectEventTypeEnum.Expired : ObjectEventTypeEnum.Deleted, context.Container, t, null);
+                    Extent tomb = t;
+                    s.AfterCommit(() => DestroyAsync(tomb));
+                }
+                return new OkResult();
+            }, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<KeyObjectResult> KeyObjectAsync(DataTypeContext context, KeyObjectRequest request, CancellationToken token = default)
+        {
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                Extent? e = await s.GetAsync(context.Container, request.Key, token).ConfigureAwait(false);
+                if (e == null) return new KeyObjectResult { Exists = false };
+                KeyObjectResult result = new KeyObjectResult { Exists = true };
+                switch (request.Kind)
+                {
+                    case ObjectInfoKindEnum.Encoding:
+                        result.Encoding = await EncodingAsync(s, context.Container, e, token).ConfigureAwait(false);
+                        break;
+                    case ObjectInfoKindEnum.Frequency:
+                        // Durable mode has no eviction and no LFU policy, as Redis without an LFU policy.
+                        throw new CommandException(RedisErrors.FrequencyWithoutLfu);
+                    case ObjectInfoKindEnum.IdleTime:
+                        // Approximation (§6): seconds since the last change; Durable mode keeps no access clock.
+                        result.Value = Math.Max(0, (long)(s.Now - Converters.AsUtc(e.LastUpdateUtc)).TotalSeconds);
+                        break;
+                    default:
+                        result.Value = 1;
+                        break;
+                }
+                return result;
+            }, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<KeyMemoryUsageResult> KeyMemoryUsageAsync(DataTypeContext context, KeyMemoryUsageRequest request, CancellationToken token = default)
+        {
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                Extent? e = await s.GetAsync(context.Container, request.Key, token).ConfigureAwait(false);
+                if (e == null) return new KeyMemoryUsageResult();
+                // Bytes held: the payload (strings) or member bytes (structured values) plus a fixed per-key cost.
+                long bytes = 56 + System.Text.Encoding.UTF8.GetByteCount(e.Key) + (e.ValueType == ValueTypeEnum.String ? e.SizeBytes : e.MemberBytes + 16 * e.MemberCount);
+                return new KeyMemoryUsageResult { Bytes = bytes };
+            }, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<KeySortResult> KeySortAsync(DataTypeContext context, KeySortRequest request, CancellationToken token = default)
+        {
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                return await SortAsync(s, context.Container, request, token).ConfigureAwait(false);
+            }, token);
+        }
+
+        #endregion
+
+        #region Private-Methods-Keys
+
+        private static string ExpireCommandName(ExpirationKindEnum kind)
+        {
+            switch (kind)
+            {
+                case ExpirationKindEnum.Milliseconds: return "pexpire";
+                case ExpirationKindEnum.UnixSeconds: return "expireat";
+                case ExpirationKindEnum.UnixMilliseconds: return "pexpireat";
+                default: return "expire";
+            }
+        }
+
+        private static bool ExpiryConditionHolds(ExpiryConditionEnum condition, bool requireExisting, long? currentMs, long targetMs)
+        {
+            if (requireExisting && !currentMs.HasValue) return false;
+            switch (condition)
+            {
+                case ExpiryConditionEnum.IfNoExpiry:
+                    return !currentMs.HasValue;
+                case ExpiryConditionEnum.IfHasExpiry:
+                    return currentMs.HasValue;
+                case ExpiryConditionEnum.IfGreater:
+                    // No expiry is an infinite TTL: nothing is greater.
+                    return currentMs.HasValue && targetMs > currentMs.Value;
+                case ExpiryConditionEnum.IfLess:
+                    return !currentMs.HasValue || targetMs < currentMs.Value;
+                default:
+                    return true;
+            }
+        }
+
+        private static async Task<string?> FirstScanKeyAsync(PostgresqlEngineSession s, DataTypeContainer container, long from, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = s.Command(EngineQueries.ScanKeys))
+            {
+                cmd.Parameters.AddWithValue("cid", container.Id);
+                cmd.Parameters.AddWithValue("from", from);
+                cmd.Parameters.AddWithValue("limit", 1);
+                s.AddNow(cmd);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (await reader.ReadAsync(token).ConfigureAwait(false)) return reader.GetString(0);
+                }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Move a value to another key (and container): structured values re-key their row (members stay); strings
+        /// are rewritten under the new key so the extent file's header names it (rehydration reads the header).
+        /// Any destination value is replaced. Publishes <c>Deleted</c> for the source and <c>Written</c> or
+        /// <c>Modified</c> (<c>rename_to</c>) for the destination.
+        /// </summary>
+        private async Task MoveValueAsync(PostgresqlEngineSession s, DataTypeContainer from, Extent source, DataTypeContainer to, string destinationKey, Extent? destination, CancellationToken token)
+        {
+            if (source.ValueType == ValueTypeEnum.String)
+            {
+                byte[] payload = await s.ReadStringAsync(from, source, token).ConfigureAwait(false);
+                await s.DeleteAsync(from, source, true, token).ConfigureAwait(false);
+                await s.WriteStringAsync(to, destinationKey, payload, source.ExpiresUtc, source, source.EncodingHint, token).ConfigureAwait(false);
+                return;
+            }
+
+            long version = source.Version + 1;
+            if (destination != null)
+            {
+                version = Math.Max(version, destination.Version + 1);
+                await s.DeleteAsync(to, destination, false, token).ConfigureAwait(false);
+            }
+            s.QueueEvent(ObjectEventTypeEnum.Deleted, from, source, null);
+
+            await using (NpgsqlCommand cmd = s.Command(EngineQueries.MoveRow))
+            {
+                cmd.Parameters.AddWithValue("id", source.Id);
+                cmd.Parameters.AddWithValue("dcid", to.Id);
+                cmd.Parameters.AddWithValue("dkey", destinationKey);
+                cmd.Parameters.AddWithValue("ver", version);
+                object? v = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                if (v is long nv) source.Version = nv;
+            }
+            if (!String.Equals(from.Id, to.Id, StringComparison.Ordinal))
+            {
+                await using (NpgsqlCommand cmd = s.Command(EngineQueries.MoveLabels))
+                {
+                    cmd.Parameters.AddWithValue("id", source.Id);
+                    cmd.Parameters.AddWithValue("dcid", to.Id);
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+                await using (NpgsqlCommand cmd = s.Command(EngineQueries.MoveTags))
+                {
+                    cmd.Parameters.AddWithValue("id", source.Id);
+                    cmd.Parameters.AddWithValue("dcid", to.Id);
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+                await PostgresqlExtentMethods.AdjustCountersAsync(s.Connection, s.Transaction, from.Id, -1, -source.SizeBytes, token).ConfigureAwait(false);
+                await PostgresqlExtentMethods.AdjustCountersAsync(s.Connection, s.Transaction, to.Id, 1, source.SizeBytes, token).ConfigureAwait(false);
+            }
+            source.ContainerId = to.Id;
+            source.Key = destinationKey;
+            s.Changed(to, source, 0, 0, "rename_to");
+        }
+
+        /// <summary>
+        /// Copy a value to a missing destination key (the caller deleted any destination): strings are rewritten;
+        /// structured values get a new row with the same type, expiry, labels, tags, and members.
+        /// </summary>
+        private async Task CopyValueAsync(PostgresqlEngineSession s, DataTypeContainer from, Extent source, DataTypeContainer to, string destinationKey, string command, CancellationToken token)
+        {
+            if (source.ValueType == ValueTypeEnum.String)
+            {
+                byte[] payload = await s.ReadStringAsync(from, source, token).ConfigureAwait(false);
+                await s.WriteStringAsync(to, destinationKey, payload, source.ExpiresUtc, source, source.EncodingHint, token).ConfigureAwait(false);
+                return;
+            }
+
+            Extent copy = await s.CreateAsync(to, destinationKey, source.ValueType, source.ExpiresUtc, false, token).ConfigureAwait(false);
+            long count = source.MemberCount;
+            long bytes = source.MemberBytes;
+            string sql;
+            switch (source.ValueType)
+            {
+                case ValueTypeEnum.Hash: sql = EngineQueries.CopyHashCounted; break;
+                case ValueTypeEnum.List: sql = EngineQueries.CopyList; break;
+                case ValueTypeEnum.Set: sql = EngineQueries.CopySet; break;
+                case ValueTypeEnum.SortedSet: sql = EngineQueries.CopySortedSet; break;
+                case ValueTypeEnum.Stream: sql = EngineQueries.CopyStream; break;
+                default: throw new CommandException("ERR COPY of a " + source.ValueType + " is not supported yet");
+            }
+            await using (NpgsqlCommand cmd = s.Command(sql))
+            {
+                cmd.Parameters.AddWithValue("src", source.Id);
+                cmd.Parameters.AddWithValue("dst", copy.Id);
+                s.AddNow(cmd);
+                if (source.ValueType == ValueTypeEnum.Hash)
+                {
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        if (await reader.ReadAsync(token).ConfigureAwait(false))
+                        {
+                            count = reader.GetInt64(0);
+                            bytes = Convert.ToInt64(reader.GetValue(1), CultureInfo.InvariantCulture);
+                        }
+                    }
+                }
+                else
+                {
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+            }
+            await using (NpgsqlCommand cmd = s.Command(EngineQueries.CopyLabelsAndTags))
+            {
+                cmd.Parameters.AddWithValue("src", source.Id);
+                cmd.Parameters.AddWithValue("dst", copy.Id);
+                cmd.Parameters.AddWithValue("dcid", to.Id);
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+            if (source.EncodingHint != null) copy.EncodingHint = source.EncodingHint;
+            s.Changed(to, copy, count, bytes, command);
+        }
+
+        private async Task<string> EncodingAsync(PostgresqlEngineSession s, DataTypeContainer container, Extent e, CancellationToken token)
+        {
+            switch (e.ValueType)
+            {
+                case ValueTypeEnum.String:
+                    // HyperLogLogs and strings changed in place are raw in Redis.
+                    if (e.EncodingHint != null) return "raw";
+                    if (e.SizeBytes <= 20)
+                    {
+                        byte[] value = await s.ReadStringAsync(container, e, token).ConfigureAwait(false);
+                        if (IsRedisInteger(value)) return "int";
+                    }
+                    return e.SizeBytes <= _EmbstrLimit ? "embstr" : "raw";
+                case ValueTypeEnum.Hash:
+                    {
+                        long count = 0;
+                        long longest = 0;
+                        bool ttl = false;
+                        await using (NpgsqlCommand cmd = s.Command(EngineQueries.HashEncodingStats))
+                        {
+                            cmd.Parameters.AddWithValue("id", e.Id);
+                            s.AddNow(cmd);
+                            await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                            {
+                                if (await reader.ReadAsync(token).ConfigureAwait(false))
+                                {
+                                    count = reader.GetInt64(0);
+                                    longest = Convert.ToInt64(reader.GetValue(1), CultureInfo.InvariantCulture);
+                                    ttl = reader.GetBoolean(2);
+                                }
+                            }
+                        }
+                        if (count <= _HashListpackEntries && longest <= _ListpackValue) return ttl ? "listpackex" : "listpack";
+                        return "hashtable";
+                    }
+                case ValueTypeEnum.List:
+                    {
+                        long count = 0;
+                        long longest = 0;
+                        long total = 0;
+                        await using (NpgsqlCommand cmd = s.Command(EngineQueries.ListEncodingStats))
+                        {
+                            cmd.Parameters.AddWithValue("id", e.Id);
+                            await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                            {
+                                if (await reader.ReadAsync(token).ConfigureAwait(false))
+                                {
+                                    count = reader.GetInt64(0);
+                                    longest = Convert.ToInt64(reader.GetValue(1), CultureInfo.InvariantCulture);
+                                    total = Convert.ToInt64(reader.GetValue(2), CultureInfo.InvariantCulture);
+                                }
+                            }
+                        }
+                        // One listpack node holds up to 8 KiB (list-max-listpack-size -2), about two bytes of overhead
+                        // per entry plus the header.
+                        return total + 2 * count + 6 <= _ListListpackBytes && longest <= _ListListpackBytes ? "listpack" : "quicklist";
+                    }
+                case ValueTypeEnum.Set:
+                    {
+                        List<byte[]> sample = new List<byte[]>();
+                        await using (NpgsqlCommand cmd = s.Command(EngineQueries.SetSample))
+                        {
+                            cmd.Parameters.AddWithValue("id", e.Id);
+                            cmd.Parameters.AddWithValue("limit", _SetIntsetEntries + 1);
+                            await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                            {
+                                while (await reader.ReadAsync(token).ConfigureAwait(false)) sample.Add((byte[])reader.GetValue(0));
+                            }
+                        }
+                        if (sample.Count <= _SetIntsetEntries)
+                        {
+                            bool ints = true;
+                            foreach (byte[] m in sample)
+                            {
+                                if (!IsRedisInteger(m))
+                                {
+                                    ints = false;
+                                    break;
+                                }
+                            }
+                            if (ints) return "intset";
+                        }
+                        if (sample.Count <= _HashListpackEntries)
+                        {
+                            bool small = true;
+                            foreach (byte[] m in sample)
+                            {
+                                if (m.Length > _ListpackValue) small = false;
+                            }
+                            if (small) return "listpack";
+                        }
+                        return "hashtable";
+                    }
+                case ValueTypeEnum.SortedSet:
+                    {
+                        long count = 0;
+                        long longest = 0;
+                        await using (NpgsqlCommand cmd = s.Command(EngineQueries.SortedSetEncodingStats))
+                        {
+                            cmd.Parameters.AddWithValue("id", e.Id);
+                            await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                            {
+                                if (await reader.ReadAsync(token).ConfigureAwait(false))
+                                {
+                                    count = reader.GetInt64(0);
+                                    longest = Convert.ToInt64(reader.GetValue(1), CultureInfo.InvariantCulture);
+                                }
+                            }
+                        }
+                        return count <= _HashListpackEntries && longest <= _ListpackValue ? "listpack" : "skiplist";
+                    }
+                case ValueTypeEnum.Stream:
+                    return "stream";
+                default:
+                    return "raw";
+            }
+        }
+
+        /// <summary>
+        /// Whether bytes are an integer Redis stores compactly: a canonical decimal (no sign on zero, no leading zeros or
+        /// spaces) that fits a 64-bit signed integer.
+        /// </summary>
+        internal static bool IsRedisInteger(byte[] value)
+        {
+            if (value.Length == 0 || value.Length > 20) return false;
+            int i = 0;
+            if (value[0] == (byte)'-')
+            {
+                if (value.Length == 1) return false;
+                i = 1;
+            }
+            if (value[i] == (byte)'0' && value.Length > i + 1) return false;
+            if (value[0] == (byte)'-' && value[1] == (byte)'0') return false;
+            for (int j = i; j < value.Length; j++)
+            {
+                if (value[j] < (byte)'0' || value[j] > (byte)'9') return false;
+            }
+            return Int64.TryParse(System.Text.Encoding.ASCII.GetString(value), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long _);
+        }
+
+        #endregion
+
+        #region Private-Classes-Keys
+
+        private sealed class ScannedKey
+        {
+            internal string Key { get; }
+
+            internal ValueTypeEnum Type { get; }
+
+            internal long Hash { get; }
+
+            internal ScannedKey(string key, ValueTypeEnum type, long hash)
+            {
+                Key = key;
+                Type = type;
+                Hash = hash;
+            }
+        }
+
+        #endregion
+    }
+}

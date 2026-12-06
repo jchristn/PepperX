@@ -83,5 +83,73 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// Binary COPY target for bulk insert.
         /// </summary>
         internal const string CopyIn = "COPY list_items (extent_id, position, value) FROM STDIN (FORMAT BINARY)";
+
+        /// <summary>
+        /// Insert a run of elements at given positions. Parameters <c>@positions</c> bigint[], <c>@values</c> bytea[]
+        /// (same length).
+        /// </summary>
+        internal const string InsertRun =
+            "INSERT INTO list_items (extent_id, position, value) SELECT @eid, u.p, u.v FROM unnest(@positions::bigint[], @values::bytea[]) AS u(p, v);";
+
+        /// <summary>
+        /// Delete up to <c>@limit</c> elements from the head and return them (in no particular order).
+        /// </summary>
+        internal const string PopFromHead =
+            "DELETE FROM list_items WHERE extent_id = @eid AND position IN " +
+            "(SELECT position FROM list_items WHERE extent_id = @eid ORDER BY position ASC LIMIT @limit) RETURNING position, value;";
+
+        /// <summary>
+        /// Delete up to <c>@limit</c> elements from the tail and return them (in no particular order).
+        /// </summary>
+        internal const string PopFromTail =
+            "DELETE FROM list_items WHERE extent_id = @eid AND position IN " +
+            "(SELECT position FROM list_items WHERE extent_id = @eid ORDER BY position DESC LIMIT @limit) RETURNING position, value;";
+
+        /// <summary>
+        /// Position of the first element (from the head) equal to <c>@value</c>.
+        /// </summary>
+        internal const string FirstPositionOf = "SELECT position FROM list_items WHERE extent_id = @eid AND value = @value ORDER BY position ASC LIMIT 1;";
+
+        /// <summary>
+        /// Delete the first <c>@limit</c> elements equal to <c>@value</c> walking from the head (all when null);
+        /// returns the count and bytes removed.
+        /// </summary>
+        internal const string RemoveFromHead =
+            "WITH d AS (DELETE FROM list_items WHERE extent_id = @eid AND position IN " +
+            "(SELECT position FROM list_items WHERE extent_id = @eid AND value = @value ORDER BY position ASC LIMIT @limit) " +
+            "RETURNING octet_length(value) AS b) SELECT count(*), COALESCE(sum(b), 0)::bigint FROM d;";
+
+        /// <summary>
+        /// Delete the first <c>@limit</c> elements equal to <c>@value</c> walking from the tail; returns the count and
+        /// bytes removed.
+        /// </summary>
+        internal const string RemoveFromTail =
+            "WITH d AS (DELETE FROM list_items WHERE extent_id = @eid AND position IN " +
+            "(SELECT position FROM list_items WHERE extent_id = @eid AND value = @value ORDER BY position DESC LIMIT @limit) " +
+            "RETURNING octet_length(value) AS b) SELECT count(*), COALESCE(sum(b), 0)::bigint FROM d;";
+
+        /// <summary>
+        /// Delete every element outside the positions <c>@lo</c> to <c>@hi</c> (inclusive); returns the count and
+        /// bytes removed.
+        /// </summary>
+        internal const string DeleteOutside =
+            "WITH d AS (DELETE FROM list_items WHERE extent_id = @eid AND (position < @lo OR position > @hi) " +
+            "RETURNING octet_length(value) AS b) SELECT count(*), COALESCE(sum(b), 0)::bigint FROM d;";
+
+        /// <summary>
+        /// Zero-based indexes (counted from the head) of elements equal to <c>@value</c> among the first
+        /// <c>@maxlen</c> elements (all when null), skipping <c>@skip</c> matches and returning at most
+        /// <c>@limit</c> (all when null).
+        /// </summary>
+        internal const string MatchesFromHead =
+            "SELECT s.i FROM (SELECT value, row_number() OVER (ORDER BY position ASC) - 1 AS i FROM list_items WHERE extent_id = @eid " +
+            "ORDER BY position ASC LIMIT @maxlen) s WHERE s.value = @value ORDER BY s.i OFFSET @skip LIMIT @limit;";
+
+        /// <summary>
+        /// As <see cref="MatchesFromHead"/>, walking from the tail; the indexes are counted from the tail.
+        /// </summary>
+        internal const string MatchesFromTail =
+            "SELECT s.i FROM (SELECT value, row_number() OVER (ORDER BY position DESC) - 1 AS i FROM list_items WHERE extent_id = @eid " +
+            "ORDER BY position DESC LIMIT @maxlen) s WHERE s.value = @value ORDER BY s.i OFFSET @skip LIMIT @limit;";
     }
 }

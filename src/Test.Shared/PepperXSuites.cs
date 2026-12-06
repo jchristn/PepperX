@@ -18,6 +18,7 @@ namespace Test.Shared
         {
             get
             {
+                DurableContractTarget durable = new DurableContractTarget();
                 return new List<TestSuiteDescriptor>
                 {
                     IdentifierSuite.Build(),
@@ -37,6 +38,8 @@ namespace Test.Shared
                     TopKSuite.Build(),
                     TDigestSuite.Build(),
                     VectorSetSuite.Build(),
+                    DataTypeEngineContractSuite.Build(durable.CreateEngine, null, "Durable", durable.BeforeAsync, durable.AfterAsync,
+                        DurableContractTarget.IsAvailable ? null : "PostgreSQL test database unavailable"),
                     ExtentFormatSuite.Build(),
                     DiskStorageDriverSuite.Build(),
                     DiskStorageDriverSuite.Build(TestTargetEnum.Memory),
@@ -50,6 +53,7 @@ namespace Test.Shared
                     DurableSchemaSuite.Build(),
                     DurableMemberQuerySuite.Build(),
                     DurableEngineSuite.Build(),
+                    DurableHashFieldExpirySuite.Build(),
                     DurableSnapshotSuite.Build(),
                     DatabaseContainerSuite.Build(),
                     DatabaseContainerSuite.Build(TestTargetEnum.Memory),
