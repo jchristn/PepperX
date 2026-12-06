@@ -211,18 +211,15 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   test send) are not supported; the node does not answer them.
 - With `OtlpProtocol` set to `http`, the OTLP exporter still posts to the endpoint URL without the
   `/v1/{signal}` path. Use `grpc`.
-- `Resp.StreamNodeMaxEntries` is not read live; stream trimming and `DUMP` use a node size of 100.
-- Keys are decoded as UTF-8, so a key with invalid UTF-8 bytes does not round-trip, a Durable key may not
-  contain a NUL byte, and the empty key is refused.
+- Keys are decoded as UTF-8, so a key with invalid UTF-8 bytes does not round-trip (invalid bytes become
+  U+FFFD, so two such keys can collide), a Durable key may not contain a NUL byte, and the empty key is
+  refused.
 - In Durable mode, `PUBSUB` counts and the reply of `PUBLISH` count only the receiving node's
   subscribers, though delivery reaches every node. Keyspace flags `o`, `c`, and `m` are accepted and
   produce no events. `INFO keyspace` reports `expires=0`.
 - Search indexes belong to one container, so `FT.*` commands sent from another RESP database do not see
   the indexes of database 0. `FT.SUG*` is not supported, and Chinese word segmentation is not ported.
-- `RESTORE REPLACE` over a time series that feeds compaction rules does not unlink those rules.
 - A structured value restored from a backup loses its metadata object.
-- An S3 `UploadPartCopy` request can be refused with `501` by the S3 protocol library before PepperX
-  handles it.
 - The `lrm` eviction policies of Redis 8.x are not supported.
 
 ### Fixed

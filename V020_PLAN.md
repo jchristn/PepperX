@@ -1438,7 +1438,7 @@ prose document. **The data-type documentation has to be clear enough that a read
 used PepperX knows, for any type and any protocol, exactly what a read returns and exactly what a
 write does.**
 
-- [ ] **M22-01** **`DATA_TYPES.md`** (new): each type, how it is stored in each mode, the JSON
+- [x] **M22-01** **`DATA_TYPES.md`** (new): each type, how it is stored in each mode, the JSON
   envelope with a full example per type, the encoding, ordering, paging, and truncation rules, how
   to write each type from REST, S3, WebSockets, and MCP (with curl, AWS CLI, and SDK examples), what
   happens when the type changes, the command interface with the full reply-mapping table, the
@@ -1447,11 +1447,11 @@ write does.**
   modes, and a "which protocol for which job" section. Covers every Redis 8 type with the same
   depth: JSON paths and formatting, sketch envelopes and dump portability with Redis, time-series
   envelopes and rules, vector quantization on round-trip.
-- [ ] **M22-01A** **`SEARCH.md`** (new): the Query Engine in PepperX: creating indexes on hashes and JSON,
+- [x] **M22-01A** **`SEARCH.md`** (new): the Query Engine in PepperX: creating indexes on hashes and JSON,
   field types, how and when the index is updated (atomically with the write, on every protocol, in
   both modes), query syntax by dialect, scoring, aggregation, cursors, vector search, consistency
   across Durable nodes, limits, and differences from Redis (if any remain at release).
-- [ ] **M22-02** **`MEMORY_MODE.md`** (new): what Memory mode is, choosing between the modes and
+- [x] **M22-02** **`MEMORY_MODE.md`** (new): what Memory mode is, choosing between the modes and
   Redis, configuration, the accounting formula, eviction policies with guidance, expiry and the node
   clock, single-node constraints, what restart does, operating and sizing it, and moving a workload
   from Redis.
@@ -1460,12 +1460,12 @@ write does.**
   and what is not supported (Lua, loading third-party modules, cluster protocol, Memory-mode
   persistence); the Redis 8 types and search listed under Capabilities; Capabilities
   and Deployment shapes updated; test count updated.
-- [ ] **M22-04** **RESP_API.md**: rewritten around [§6](#6-resp-command-coverage): one section per
+- [x] **M22-04** **RESP_API.md**: rewritten around [§6](#6-resp-command-coverage): one section per
   family, mode notes, semantics notes (atomicity per mode, Durable complexity differences, blocking
   fairness per node, pub/sub size cap in Durable mode, `OBJECT`/`MEMORY` per mode), the parity
   claim and how it is tested; the old "INCR is compare-and-swap" and "Only strings" sections
   removed.
-- [ ] **M22-05** **REST_API.md**, **S3_API.md**, **WEBSOCKETS_API.md**, **MCP_API.md**: typed reads and
+- [x] **M22-05** **REST_API.md**, **S3_API.md**, **WEBSOCKETS_API.md**, **MCP_API.md**: typed reads and
   writes, the command and transaction interfaces, new headers, errors, events, operations, tools,
   and admin endpoints, each linking to `DATA_TYPES.md` rather than restating it.
 - [x] **M22-06** **TELEMETRY.md** (new instruments, dashboards, troubleshooting), **CACHING.md** (strings
@@ -2676,3 +2676,28 @@ deviation from this plan (new decisions go into §2 as well).
   `IStructuredValueMethods` gained `CountSearchIndexesAsync`. Found and open: S3 PutObject sends no
   ETag; S3 CopyObject returns 501. Merged regression on net10.0: 5417 cases, 5387 passed, 0 failed,
   30 skipped; dashboard lint clean, vitest 143 of 143.
+- **2026-12-06: Task 1 of the handoff (D38) and M20 ticks.** D38, D39, and D40 recorded in §2. The
+  RedisRespServer fix is planned in `~/Code/RedisRespServer/BUG_FROM_PEPPERX.md` (not committed there; the
+  owner's agent implements it): inline commands, Redis's protocol errors behind earlier pipelined replies
+  through a `ProtocolError` event, the `POST`/`Host:` guard, limits, byte-based incremental parsing, an opt-in
+  `Redis` framing mode (the default `Typed` mode keeps the library's other users working), tests RRS-INL-01..25
+  checked against Redis 8.12.1, release 0.2.3, and PepperX's adoption steps. Findings while writing it:
+  malformed headers (`$abc`, `*abc`) also stall the connection and record nothing; `DataReceived` is never
+  raised (PepperX receives requests through `RespInterface.ArrayHandler`); Redis's guard fires only when the
+  first argument is exactly `POST` or `Host:`; parsing grows roughly cubically (20,000 arguments take 9.3 s);
+  `ClientDisconnected` fires twice on a server-side close. M20-01 to M20-04, M20-06, and M20-07 ticked after
+  checking the code: every suite with a `Build` is registered, and the interop and Newman scripts exit
+  non-zero on failure.
+- **2026-12-06: M22 part 1 (agent track, merged).** `DATA_TYPES.md`, `SEARCH.md`, `MEMORY_MODE.md`,
+  `BACKUPS.md`, the data-type, memory, and backup sections of `REST_API.md`, `S3_API.md`, `WEBSOCKETS_API.md`,
+  and `MCP_API.md`, brought up to date with M11E, M11F, M12, and the follow-ups, and `RESP_API.md` rewritten
+  (one section per family from the live `COMMAND LIST`/`DOCS`, 381 commands; inline commands, binary keys,
+  and the empty key described as they are today). M22-01, M22-01A, M22-02, M22-04, and M22-05 ticked; the S3
+  ETag and CopyObject sections are left to that branch. Findings: §6 was out of date (`MOVE`, `SSUBSCRIBE`,
+  `SPUBLISH`, `SUNSUBSCRIBE` work, and several Redis 8.x commands were missing; fixed in §6 after this merge);
+  invalid UTF-8 keys collide, not only fail to round-trip (`\xfe\xff` and `\xff\xfe` both decode to U+FFFD
+  pairs and name one key; M24 fixes it); `CONFIG SET` of `timeout`, `maxclients`, `hz`, and `save` is stored
+  and has no effect (documented). Merge: no conflicts; docs and the plan only. Merged regression on net10.0:
+  5417 cases, 5386 passed, 1 failed, 30 skipped; the failure is T-SRV-24 (the OTLP log bridge), which could
+  not bind ports 8000 to 8004 because a compose stack for the M15-04 check held them, and is rerun after
+  that stack is down.
