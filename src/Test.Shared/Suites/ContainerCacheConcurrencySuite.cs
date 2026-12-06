@@ -446,7 +446,7 @@ namespace Test.Shared.Suites
         private static string Detail(ConcurrentBag<Exception> errors)
         {
             System.Text.StringBuilder sb = new System.Text.StringBuilder();
-            foreach (Exception ex in errors) sb.Append(ex.GetType().Name).Append(": ").Append(ex.Message).Append(" | ");
+            foreach (Exception ex in errors) sb.Append(ex.GetType().Name).Append(": ").Append(ex.Message).Append(" at ").Append(ex.StackTrace).Append(" | ");
             return sb.ToString();
         }
 
