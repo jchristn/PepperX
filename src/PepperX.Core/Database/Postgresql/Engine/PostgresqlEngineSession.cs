@@ -64,6 +64,7 @@ namespace PepperX.Core.Database.Postgresql
         private readonly List<Func<Task>> _AfterCommit = new List<Func<Task>>();
         private readonly List<StagedObjectWrite> _Staged = new List<StagedObjectWrite>();
         private readonly Dictionary<string, StagedObjectWrite> _StagedById = new Dictionary<string, StagedObjectWrite>(StringComparer.Ordinal);
+        private readonly HashSet<string> _CreatedIds = new HashSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<string, Container?> _Containers = new Dictionary<string, Container?>(StringComparer.Ordinal);
 
         #endregion
@@ -197,12 +198,17 @@ namespace PepperX.Core.Database.Postgresql
                     }
 
                     QueueEvent(ObjectEventTypeEnum.Modified, change.Container, change.Extent, change.Command);
+                    if (change.FollowCommands != null)
+                    {
+                        foreach (string follow in change.FollowCommands) QueueEvent(ObjectEventTypeEnum.Modified, change.Container, change.Extent, follow);
+                    }
                 }
 
                 if (counters.MemberCount <= 0 && change.Extent.ValueType != ValueTypeEnum.Stream && change.Extent.ValueType != ValueTypeEnum.TimeSeries)
                 {
                     // Named "del" as the Memory engine names the removal of an emptied value.
-                    await DeleteAsync(change.Container, change.Extent, true, "del", token).ConfigureAwait(false);
+                    // A vector set emptied by VREM is named "vrem", which notifies nothing, as in Redis.
+                    await DeleteAsync(change.Container, change.Extent, true, change.Extent.ValueType == ValueTypeEnum.VectorSet ? "vrem" : "del", token).ConfigureAwait(false);
                     continue;
                 }
 
@@ -466,6 +472,7 @@ namespace PepperX.Core.Database.Postgresql
             extent.Version = PostgresqlExtentMethods.NextVersion(0, priorVersion);
             await PostgresqlExtentMethods.InsertExtentAsync(Connection, Transaction, extent, token).ConfigureAwait(false);
             await PostgresqlExtentMethods.AdjustCountersAsync(Connection, Transaction, container.Id, 1, 0, token).ConfigureAwait(false);
+            if (prior.Count == 0) _CreatedIds.Add(extent.Id);
             return extent;
         }
 
@@ -703,6 +710,7 @@ namespace PepperX.Core.Database.Postgresql
                 Command = command,
                 Version = extent.Version,
                 ExpiresUtc = extent.ExpiresUtc,
+                Created = (type == ObjectEventTypeEnum.Modified || type == ObjectEventTypeEnum.Written) && _CreatedIds.Remove(extent.Id),
                 TimestampUtc = DateTime.UtcNow
             });
         }
@@ -750,6 +758,31 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
+        /// Add a <c>Modified</c> event published (in call order) right after a changed value's event (<c>HSETEX ... EX</c>
+        /// notifies <c>hset</c> then <c>hexpire</c>). Call after <see cref="Changed"/> for the same row.
+        /// </summary>
+        /// <param name="extent">Row.</param>
+        /// <param name="command">Redis event name.</param>
+        internal void FollowChange(Extent extent, string command)
+        {
+            ChangeRecord? record = Find(extent.Id);
+            if (record == null) return;
+            if (record.FollowCommands == null) record.FollowCommands = new List<string>();
+            record.FollowCommands.Add(command);
+        }
+
+        /// <summary>
+        /// Publish an <c>ExpiryChanged</c> event right after a string write's <c>Written</c> event
+        /// (<c>SET ... EX</c> notifies <c>set</c> then <c>expire</c>).
+        /// </summary>
+        /// <param name="written">The row <see cref="WriteStringAsync"/> returned.</param>
+        /// <param name="expiryCommand">Redis event name.</param>
+        internal void FollowWrite(Extent written, string expiryCommand)
+        {
+            if (_StagedById.TryGetValue(written.Id, out StagedObjectWrite? staged)) staged.ExpiryCommand = expiryCommand;
+        }
+
+        /// <summary>
         /// Write a string under a key in this transaction, replacing a value of any type: the extent file is
         /// written now, the row is inserted (and any prior row tombstoned) in the transaction, and after commit the
         /// cache is filled, <c>Written</c> is published, and the replaced extents are destroyed.
@@ -762,10 +795,11 @@ namespace PepperX.Core.Database.Postgresql
         /// in-place change such as APPEND), or null for a fresh value.</param>
         /// <param name="encodingHint">Encoding hint stored on the row (<c>hyperloglog</c> for HyperLogLog values), or
         /// null.</param>
+        /// <param name="command">Redis event name for the <c>Written</c> event, or null for a plain write.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The new row.</returns>
         /// <exception cref="CommandException">The value exceeds the string ceiling.</exception>
-        internal async Task<Extent> WriteStringAsync(DataTypeContainer container, string key, byte[] value, DateTime? expiresUtc, Extent? carryFrom, string? encodingHint, CancellationToken token)
+        internal async Task<Extent> WriteStringAsync(DataTypeContainer container, string key, byte[] value, DateTime? expiresUtc, Extent? carryFrom, string? encodingHint, string? command, CancellationToken token)
         {
             Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
             if (value.LongLength > Engine.MaxStringBytes) throw new CommandException(RedisErrors.StringTooLong);
@@ -805,10 +839,12 @@ namespace PepperX.Core.Database.Postgresql
             {
                 throw new CommandException(RedisErrors.StringTooLong);
             }
+            staged.Command = command;
             _CommandStaged.Add(staged);
             _StagedById[staged.Extent.Id] = staged;
 
             List<Extent> prior2 = await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
+            staged.Created = prior2.Count == 0;
             long priorVersion = -1;
             foreach (Extent p in prior2)
             {
@@ -843,6 +879,24 @@ namespace PepperX.Core.Database.Postgresql
 
         #region Private-Methods
 
+        /// <summary>
+        /// Order one changed row's events before another's (<c>LMOVE</c> notifies the destination's push before the
+        /// source's pop). Does nothing unless both rows have changes recorded.
+        /// </summary>
+        /// <param name="first">The row whose events come first.</param>
+        /// <param name="second">The row whose events come after.</param>
+        internal void ChangeBefore(Extent first, Extent second)
+        {
+            ChangeRecord? a = Find(first.Id);
+            ChangeRecord? b = Find(second.Id);
+            if (a == null || b == null || ReferenceEquals(a, b)) return;
+            int ia = _Changes.IndexOf(a);
+            int ib = _Changes.IndexOf(b);
+            if (ia < ib) return;
+            _Changes.RemoveAt(ia);
+            _Changes.Insert(ib, a);
+        }
+
         private ChangeRecord? Find(string extentId)
         {
             foreach (ChangeRecord r in _Changes)
@@ -858,6 +912,7 @@ namespace PepperX.Core.Database.Postgresql
             _CommandEvents.Clear();
             _CommandAfterCommit.Clear();
             _CommandStaged.Clear();
+            _CreatedIds.Clear();
         }
 
         private async Task<List<Extent>> TombstoneKeyAsync(DataTypeContainer container, string key, CancellationToken token)
@@ -914,6 +969,8 @@ namespace PepperX.Core.Database.Postgresql
             internal long BytesDelta { get; set; }
 
             internal string? Command { get; set; }
+
+            internal List<string>? FollowCommands { get; set; }
 
             internal bool Deleted { get; set; }
 

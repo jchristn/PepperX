@@ -542,6 +542,8 @@ namespace PepperX.Core.Memory.Engine
                     if (created.MemberCount == 0) return result;
                     MemoryEntry inserted = _Core.Insert(container, request.Key, created, _Core.DefaultExpiry(container));
                     _Core.PublishModified(container, inserted, "hset");
+                    // HSETEX with a time notifies "hexpire" after "hset", as Redis does.
+                    if (expiration.HasTime) _Core.PublishModified(container, inserted, "hexpire");
                     return result;
                 }
 
@@ -551,6 +553,7 @@ namespace PepperX.Core.Memory.Engine
                 long reserved = _Core.Reserve(growth);
                 ApplySetEx(hash, request, expiration, target, nowMs);
                 Finish(container, entry!, reserved, "hset");
+                if (expiration.HasTime && hash.MemberCount > 0) _Core.PublishModified(container, entry!, "hexpire");
             }
 
             return result;

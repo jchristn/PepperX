@@ -76,6 +76,8 @@ namespace PepperX.Core.Database.Postgresql
             return RunAsync(context, request.GetKeys(), async s =>
             {
                 Extent extent = await RequirePendingGroupAsync(s, context, request.Key, request.Group, token).ConfigureAwait(false);
+                // Redis creates the consumer whether or not anything is claimed.
+                if (await InsertStreamConsumerAsync(s, extent, request.Group, request.Consumer, token).ConfigureAwait(false)) s.Changed(context.Container, extent, 0, 0, "xgroup-createconsumer");
                 StreamGroupSnapshot? group = await GetStreamGroupAsync(s, extent, request.Group, token).ConfigureAwait(false);
                 StreamClaimResult result = new StreamClaimResult();
                 bool changed = false;
@@ -112,7 +114,7 @@ namespace PepperX.Core.Database.Postgresql
 
                     if (!consumerReady)
                     {
-                        await TouchStreamConsumerAsync(s, extent, request.Group, request.Consumer, true, token).ConfigureAwait(false);
+                        await TouchStreamConsumerAsync(s, context.Container, extent, request.Group, request.Consumer, true, token).ConfigureAwait(false);
                         consumerReady = true;
                     }
                     pending.Consumer = request.Consumer;
@@ -136,6 +138,8 @@ namespace PepperX.Core.Database.Postgresql
             return RunAsync(context, request.GetKeys(), async s =>
             {
                 Extent extent = await RequirePendingGroupAsync(s, context, request.Key, request.Group, token).ConfigureAwait(false);
+                // Redis creates the consumer whether or not anything is claimed.
+                if (await InsertStreamConsumerAsync(s, extent, request.Group, request.Consumer, token).ConfigureAwait(false)) s.Changed(context.Container, extent, 0, 0, "xgroup-createconsumer");
                 StreamAutoClaimResult result = new StreamAutoClaimResult { NextStart = StreamId.Min };
                 long count = Math.Max(1, request.Count);
                 long attempts = count > Int64.MaxValue / 10 ? Int64.MaxValue : count * 10;
@@ -169,7 +173,7 @@ namespace PepperX.Core.Database.Postgresql
 
                         if (!consumerReady)
                         {
-                            await TouchStreamConsumerAsync(s, extent, request.Group, request.Consumer, true, token).ConfigureAwait(false);
+                            await TouchStreamConsumerAsync(s, context.Container, extent, request.Group, request.Consumer, true, token).ConfigureAwait(false);
                             consumerReady = true;
                         }
                         pending.Consumer = request.Consumer;

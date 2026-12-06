@@ -26,7 +26,15 @@ namespace PepperX.Server.Api.Resp
             DateTime now = DateTime.UtcNow;
             long age = (long)(now - state.ConnectedUtc).TotalSeconds;
             long idle = (long)(now - state.LastCommandUtc).TotalSeconds;
-            string flags = state.NoEvict ? "e" : String.Empty;
+            RespSubscriber? subscriber = state.Subscriber;
+            int sub = subscriber != null ? subscriber.Snapshot(PepperX.Core.Enums.PubSubKindEnum.Channel).Count : 0;
+            int psub = subscriber != null ? subscriber.Snapshot(PepperX.Core.Enums.PubSubKindEnum.Pattern).Count : 0;
+            int ssub = subscriber != null ? subscriber.Snapshot(PepperX.Core.Enums.PubSubKindEnum.Shard).Count : 0;
+            string flags = String.Empty;
+            if (sub + psub + ssub > 0) flags += "P";
+            if (state.Transaction.InMulti) flags += "x";
+            if (state.Blocked) flags += "b";
+            if (state.NoEvict) flags += "e";
             if (state.NoTouch) flags += "T";
             if (flags.Length == 0) flags = "N";
 
@@ -40,7 +48,12 @@ namespace PepperX.Server.Api.Resp
             sb.Append(" idle=").Append(idle.ToString(CultureInfo.InvariantCulture));
             sb.Append(" flags=").Append(flags);
             sb.Append(" db=").Append(state.DatabaseIndex.ToString(CultureInfo.InvariantCulture));
-            sb.Append(" sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=0 rbp=0 obl=0 oll=0 omem=0 omem-shared=0 omem-unshared=0 tot-mem=0 events=r");
+            sb.Append(" sub=").Append(sub.ToString(CultureInfo.InvariantCulture));
+            sb.Append(" psub=").Append(psub.ToString(CultureInfo.InvariantCulture));
+            sb.Append(" ssub=").Append(ssub.ToString(CultureInfo.InvariantCulture));
+            sb.Append(" multi=").Append((state.Transaction.InMulti ? state.Queued.Count : -1).ToString(CultureInfo.InvariantCulture));
+            sb.Append(" watch=").Append(state.Transaction.Watches.Count.ToString(CultureInfo.InvariantCulture));
+            sb.Append(" qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=0 rbp=0 obl=0 oll=0 omem=0 omem-shared=0 omem-unshared=0 tot-mem=0 events=r");
             sb.Append(" cmd=").Append(state.LastCommand);
             sb.Append(" user=default redir=-1");
             sb.Append(" resp=").Append(state.Resp3 ? "3" : "2");

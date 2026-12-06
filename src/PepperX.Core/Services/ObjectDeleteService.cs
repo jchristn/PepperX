@@ -248,7 +248,7 @@ namespace PepperX.Core.Services
         private async Task<bool> DeleteCoreAsync(string containerId, string? containerName, string key, bool liveOnly, CancellationToken token)
         {
             bool deleted = await DeleteTombstoneAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
-            if (deleted && _Events != null && _Events.Enabled)
+            if (deleted && _Events != null && _Events.Active)
             {
                 string name = containerName ?? (await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false))?.Name ?? String.Empty;
                 _Events.Publish(ObjectEventTypeEnum.Deleted, containerId, name, key, null, null, null);

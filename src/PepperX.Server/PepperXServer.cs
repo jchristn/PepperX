@@ -166,6 +166,22 @@ namespace PepperX.Server
         /// </summary>
         public BackupService? Backups { get; private set; }
 
+        /// <summary>
+        /// The pub/sub broker (D18), available after start when RESP is enabled: in-process in Memory mode,
+        /// cluster-wide through PostgreSQL in Durable mode.
+        /// </summary>
+        public IPubSubBroker? PubSub { get; private set; }
+
+        /// <summary>
+        /// The blocking-command registry (D20), available after start when RESP is enabled.
+        /// </summary>
+        public BlockingRegistry? Blocking { get; private set; }
+
+        /// <summary>
+        /// The keyspace notifier (D19), available after start when RESP is enabled.
+        /// </summary>
+        public RespKeyspaceNotifier? KeyspaceNotifier { get; private set; }
+
         #endregion
 
         #region Private-Members
@@ -336,7 +352,13 @@ namespace PepperX.Server
             if (_Settings.Resp.Enabled)
             {
                 if (_DataTypes == null) throw new InvalidOperationException("RESP needs the data-type engine; the metadata driver provides no structured values.");
-                _RespHandler = new RespProtocolHandler(containers, _Db, _Settings, _DataTypes, _MemoryStore, _Logging, _NodeId);
+                bool cluster = _MemoryStore == null && _Db is PepperX.Core.Database.Postgresql.PostgresqlMetadataDatabaseDriver;
+                PubSub = cluster ? new PostgresqlPubSubBroker(_Db, _NodeId, _Logging) : new LocalPubSubBroker();
+                await PubSub.StartAsync(token).ConfigureAwait(false);
+                Blocking = new BlockingRegistry(_Events, cluster ? _Db.Events : null, _NodeId, _Logging);
+                await Blocking.StartAsync(token).ConfigureAwait(false);
+                KeyspaceNotifier = new RespKeyspaceNotifier(_Settings.Resp, PubSub, _Events, _Db, _Logging);
+                _RespHandler = new RespProtocolHandler(containers, _Db, _Settings, _DataTypes, _MemoryStore, _Logging, _NodeId, PubSub, Blocking);
                 _RespHandler.Start();
                 _Logging.Info(_Header + "RESP listener started on port " + _Settings.Resp.Port);
             }
@@ -395,6 +417,12 @@ namespace PepperX.Server
 
             _S3Handler?.Stop();
             _RespHandler?.Stop();
+            KeyspaceNotifier?.Dispose();
+            KeyspaceNotifier = null;
+            Blocking?.Dispose();
+            Blocking = null;
+            PubSub?.Dispose();
+            PubSub = null;
             _WsHandler?.Stop();
             _McpHandler?.Stop();
 

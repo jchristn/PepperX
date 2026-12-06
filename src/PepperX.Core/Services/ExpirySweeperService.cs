@@ -130,10 +130,22 @@ namespace PepperX.Core.Services
                             _Logging?.Debug(_Header + "deferred extent " + extent.Id + " to the janitor: " + ex.Message);
                         }
 
-                        if (_Events != null && _Events.Enabled)
+                        if (_Events != null && _Events.Active)
                         {
                             string name = await ContainerNameAsync(extent.ContainerId, token).ConfigureAwait(false);
-                            _Events.Publish(ObjectEventTypeEnum.Expired, extent.ContainerId, name, extent.Key, extent.Id, extent.SizeBytes, extent.ExpiresUtc);
+                            _Events.Publish(new ObjectEvent
+                            {
+                                EventType = ObjectEventTypeEnum.Expired,
+                                ContainerId = extent.ContainerId,
+                                ContainerName = name,
+                                Key = extent.Key,
+                                ExtentId = extent.Id,
+                                SizeBytes = extent.SizeBytes,
+                                ValueType = extent.ValueType,
+                                Command = "expired",
+                                ExpiresUtc = extent.ExpiresUtc,
+                                TimestampUtc = DateTime.UtcNow
+                            });
                         }
                     }
 
@@ -355,11 +367,11 @@ namespace PepperX.Core.Services
                 }
             }
 
-            if (_Events != null && _Events.Enabled)
+            if (_Events != null && _Events.Active)
             {
                 string name = await ContainerNameAsync(candidate.ContainerId, token).ConfigureAwait(false);
                 _Events.Publish(HashEvent(ObjectEventTypeEnum.Modified, candidate, name, isSet ? "sexpired" : "hexpired", counters.Version, counters.MemberBytes));
-                if (tomb != null) _Events.Publish(HashEvent(ObjectEventTypeEnum.Deleted, candidate, name, null, tomb.Version, tomb.SizeBytes));
+                if (tomb != null) _Events.Publish(HashEvent(ObjectEventTypeEnum.Deleted, candidate, name, "del", tomb.Version, tomb.SizeBytes));
             }
 
             if (tomb != null)
@@ -418,7 +430,7 @@ namespace PepperX.Core.Services
             return trimmed.Count;
         }
 
-                private static ObjectEvent HashEvent(ObjectEventTypeEnum type, Extent candidate, string containerName, string? command, long version, long sizeBytes)
+        private static ObjectEvent HashEvent(ObjectEventTypeEnum type, Extent candidate, string containerName, string? command, long version, long sizeBytes)
         {
             return new ObjectEvent
             {

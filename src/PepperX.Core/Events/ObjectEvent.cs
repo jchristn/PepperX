@@ -79,6 +79,11 @@ namespace PepperX.Core.Events
         public long? Version { get; set; } = null;
 
         /// <summary>
+        /// Whether the change created the key (the first event of a new key; Redis notifies <c>new</c>).
+        /// </summary>
+        public bool Created { get; set; } = false;
+
+        /// <summary>
         /// The object's expiry after the change, or null when it never expires (or for <c>Deleted</c>).
         /// </summary>
         public DateTime? ExpiresUtc

@@ -28,7 +28,7 @@ namespace PepperX.Core.Database.Postgresql
                 Extent? e = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.String, token).ConfigureAwait(false);
                 byte[] value = await GrowForBitsAsync(s, context, e, request.Offset, token).ConfigureAwait(false);
                 int old = RedisBitOperations.SetBit(value, request.Offset, request.Value);
-                await WriteInPlaceAsync(s, context, request.Key, e, value, e == null ? null : ValueEncodingHints.RawString, token).ConfigureAwait(false);
+                await WriteInPlaceAsync(s, context, request.Key, e, value, e == null ? null : ValueEncodingHints.RawString, "setbit", token).ConfigureAwait(false);
                 return new BitValueResult { Bit = old };
             }, token);
         }
@@ -88,7 +88,7 @@ namespace PepperX.Core.Database.Postgresql
                 }
                 if (result.LongLength > MaxStringBytes) throw new CommandException(RedisErrors.StringTooLong);
                 DateTime? expires = s.DefaultExpiry(await s.RequireContainerAsync(context.Container, token).ConfigureAwait(false));
-                await s.WriteStringAsync(context.Container, request.Destination, result, expires, null, null, token).ConfigureAwait(false);
+                await s.WriteStringAsync(context.Container, request.Destination, result, expires, null, null, "set", token).ConfigureAwait(false);
                 return new CountResult { Count = result.LongLength };
             }, token);
         }
@@ -160,7 +160,7 @@ namespace PepperX.Core.Database.Postgresql
                 }
 
                 // A write subcommand grows (or creates) the string even when FAIL skipped every change, as in Redis.
-                if (writes) await WriteInPlaceAsync(s, context, request.Key, e, value, e == null ? null : ValueEncodingHints.RawString, token).ConfigureAwait(false);
+                if (writes) await WriteInPlaceAsync(s, context, request.Key, e, value, e == null ? null : ValueEncodingHints.RawString, "setbit", token).ConfigureAwait(false);
                 return result;
             }, token);
         }

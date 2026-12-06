@@ -476,7 +476,14 @@ namespace PepperX.Core.Services
             {
                 foreach (Extent old in replaced) FinishOldExtent(old);
             }
-            _Events?.Publish(ObjectEventTypeEnum.Written, staged.Container.Id, staged.Container.Name, staged.Extent.Key, staged.Extent.Id, staged.Extent.SizeBytes, staged.Extent.ExpiresUtc);
+            if (staged.Command == null)
+            {
+                _Events?.Publish(ObjectEventTypeEnum.Written, staged.Container.Id, staged.Container.Name, staged.Extent.Key, staged.Extent.Id, staged.Extent.SizeBytes, staged.Extent.ExpiresUtc);
+                return;
+            }
+            if (_Events == null || !_Events.Active) return;
+            _Events.Publish(StagedEvent(staged, ObjectEventTypeEnum.Written, staged.Command));
+            if (staged.ExpiryCommand != null) _Events.Publish(StagedEvent(staged, ObjectEventTypeEnum.ExpiryChanged, staged.ExpiryCommand));
         }
 
         /// <summary>
@@ -493,6 +500,25 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Private-Methods
+
+        private static ObjectEvent StagedEvent(StagedObjectWrite staged, ObjectEventTypeEnum type, string command)
+        {
+            return new ObjectEvent
+            {
+                EventType = type,
+                ContainerId = staged.Container.Id,
+                ContainerName = staged.Container.Name,
+                Key = staged.Extent.Key,
+                ExtentId = staged.Extent.Id,
+                SizeBytes = staged.Extent.SizeBytes,
+                ValueType = ValueTypeEnum.String,
+                Command = command,
+                Version = staged.Extent.Version,
+                ExpiresUtc = staged.Extent.ExpiresUtc,
+                Created = type == ObjectEventTypeEnum.Written && staged.Created,
+                TimestampUtc = DateTime.UtcNow
+            };
+        }
 
         private void FinishOldExtent(Extent old)
         {

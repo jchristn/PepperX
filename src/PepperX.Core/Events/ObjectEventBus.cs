@@ -43,6 +43,19 @@ namespace PepperX.Core.Events
         }
 
         /// <summary>
+        /// Whether publishing an event reaches anyone: notifications are enabled, or an in-process observer (the
+        /// RESP keyspace notifier or the blocking registry) is registered. Producers check this before building an
+        /// event.
+        /// </summary>
+        public bool Active
+        {
+            get
+            {
+                return _Settings.Enabled || Volatile.Read(ref _ObserverCount) > 0;
+            }
+        }
+
+        /// <summary>
         /// Whether this bus fans events out across nodes through the database.
         /// </summary>
         public bool ClusterFanout
@@ -103,6 +116,9 @@ namespace PepperX.Core.Events
         private Task? _ListenLoop;
         private TaskCompletionSource<bool> _ListeningSignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _Listening;
+        private int _ObserverCount;
+        private Action<ObjectEvent>[] _Observers = Array.Empty<Action<ObjectEvent>>();
+        private readonly object _ObserverLock = new object();
         private int _Started;
         private bool _Disposed;
 
@@ -168,9 +184,11 @@ namespace PepperX.Core.Events
         /// <see cref="ObjectEvent.TimestampUtc"/> are filled in when empty.</param>
         public void Publish(ObjectEvent evt)
         {
-            if (evt == null || !_Settings.Enabled || _Disposed) return;
-            if (String.IsNullOrEmpty(evt.EventId)) evt.EventId = IdGenerator.GenerateEventId();
+            if (evt == null || _Disposed) return;
             if (String.IsNullOrEmpty(evt.NodeId)) evt.NodeId = _NodeId;
+            Observe(evt);
+            if (!_Settings.Enabled) return;
+            if (String.IsNullOrEmpty(evt.EventId)) evt.EventId = IdGenerator.GenerateEventId();
 
             PepperXTelemetry.EventPublished(evt.EventType.ToString());
 
@@ -195,7 +213,7 @@ namespace PepperX.Core.Events
         /// <param name="expiresUtc">Expiry after the change, or null.</param>
         public void Publish(ObjectEventTypeEnum eventType, string containerId, string containerName, string key, string? extentId, long? sizeBytes, DateTime? expiresUtc)
         {
-            if (!_Settings.Enabled) return;
+            if (!Active) return;
             Publish(new ObjectEvent
             {
                 EventType = eventType,
@@ -232,6 +250,42 @@ namespace PepperX.Core.Events
         }
 
         /// <summary>
+        /// Register an in-process observer that sees every event this node produces, synchronously and before
+        /// any fan-out, whether or not notifications are enabled. Events from other nodes are not observed (use a
+        /// subscription for those). The observer runs on the producer's thread, possibly while the producer holds
+        /// key locks, so it must be fast, must not block, and must not throw.
+        /// </summary>
+        /// <param name="observer">Observer.</param>
+        /// <exception cref="ArgumentNullException">The observer is null.</exception>
+        public void AddObserver(Action<ObjectEvent> observer)
+        {
+            if (observer == null) throw new ArgumentNullException(nameof(observer));
+            lock (_ObserverLock)
+            {
+                List<Action<ObjectEvent>> list = new List<Action<ObjectEvent>>(_Observers);
+                list.Add(observer);
+                _Observers = list.ToArray();
+                Volatile.Write(ref _ObserverCount, list.Count);
+            }
+        }
+
+        /// <summary>
+        /// Remove an observer added with <see cref="AddObserver"/>.
+        /// </summary>
+        /// <param name="observer">Observer.</param>
+        public void RemoveObserver(Action<ObjectEvent> observer)
+        {
+            if (observer == null) return;
+            lock (_ObserverLock)
+            {
+                List<Action<ObjectEvent>> list = new List<Action<ObjectEvent>>(_Observers);
+                list.Remove(observer);
+                _Observers = list.ToArray();
+                Volatile.Write(ref _ObserverCount, list.Count);
+            }
+        }
+
+        /// <summary>
         /// Stop publishing and listening, and end every subscription.
         /// </summary>
         public void Dispose()
@@ -249,6 +303,22 @@ namespace PepperX.Core.Events
         #endregion
 
         #region Private-Methods
+
+        private void Observe(ObjectEvent evt)
+        {
+            Action<ObjectEvent>[] observers = Volatile.Read(ref _Observers);
+            for (int i = 0; i < observers.Length; i++)
+            {
+                try
+                {
+                    observers[i](evt);
+                }
+                catch (Exception ex)
+                {
+                    _Logging?.Debug(_Header + "observer failed: " + ex.Message);
+                }
+            }
+        }
 
         private void Dispatch(ObjectEvent evt)
         {

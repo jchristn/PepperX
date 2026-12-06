@@ -57,6 +57,7 @@ namespace PepperX.Core.Memory.Engine
             List<DataTypeLockKey> keys = request.GetLockKeys();
             await AddCrossDatabaseKeysAsync(request, keys, token).ConfigureAwait(false);
             List<string> wide = request.GetContainerWideContainerIds();
+            await AddFlushAllContainersAsync(request, wide, token).ConfigureAwait(false);
 
             // Every container the batch names must exist before its gate can be taken; a queued write creates its
             // container (P1), and a watch on a missing container simply sees a missing key.
@@ -78,12 +79,21 @@ namespace PepperX.Core.Memory.Engine
                 }
 
                 result.Executed = true;
+                DateTime now = _Core.Store.Clock.UtcNow;
                 foreach (DataTypeTransactionEntry entry in request.Entries)
                 {
+                    // One clock for the whole EXEC, as Redis freezes time for a transaction.
+                    DataTypeContext entryContext = entry.Context;
+                    if (!entryContext.NowUtc.HasValue)
+                    {
+                        entryContext = entry.Context.Clone();
+                        entryContext.NowUtc = now;
+                    }
+
                     CommandReply reply;
                     try
                     {
-                        reply = await entry.Command.ExecuteAsync(view, entry.Context, token).ConfigureAwait(false);
+                        reply = await entry.Command.ExecuteAsync(view, entryContext, token).ConfigureAwait(false);
                     }
                     catch (CommandException e)
                     {
@@ -115,6 +125,22 @@ namespace PepperX.Core.Memory.Engine
             version.Version = entry.Version;
             version.ValueType = entry.ValueType;
             return version;
+        }
+
+        private static async Task AddFlushAllContainersAsync(DataTypeTransactionRequest request, List<string> wide, CancellationToken token)
+        {
+            // FLUSHALL inside EXEC empties every RESP database, so the batch takes each one's write gate up front, in
+            // container order with the rest, rather than FLUSHALL taking them later while the batch holds others.
+            foreach (DataTypeTransactionEntry entry in request.Entries)
+            {
+                if (!String.Equals(entry.Command.Name, "FLUSHALL", StringComparison.Ordinal)) continue;
+                if (entry.Context.ContainerResolver == null) continue;
+                IReadOnlyList<DataTypeContainer> listed = await entry.Context.ContainerResolver.ListDatabasesAsync(token).ConfigureAwait(false);
+                foreach (DataTypeContainer container in listed)
+                {
+                    if (!wide.Contains(container.Id)) wide.Add(container.Id);
+                }
+            }
         }
 
         private async Task AddCrossDatabaseKeysAsync(DataTypeTransactionRequest request, List<DataTypeLockKey> keys, CancellationToken token)

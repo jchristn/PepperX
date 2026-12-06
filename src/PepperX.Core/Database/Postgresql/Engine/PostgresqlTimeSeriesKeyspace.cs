@@ -129,7 +129,8 @@ namespace PepperX.Core.Database.Postgresql.Engine
             if (!_Handles.TryGetValue(key, out h)) return;
             SeriesState? state = h.EngineState as SeriesState;
             if (state == null) return;
-            state.EventName = eventName;
+            if (state.EventName == null) state.EventName = eventName;
+            else state.LaterEventNames.Add(eventName);
             MarkDirty(state);
         }
 
@@ -153,6 +154,7 @@ namespace PepperX.Core.Database.Postgresql.Engine
                 await PostgresqlTimeSeriesMethods.WriteMetaAsync(_Session.Connection, _Session.Transaction, state.Extent.Id, _Container.Id, meta, state.Labels, token).ConfigureAwait(false);
                 long bytes = PostgresqlTimeSeriesMethods.AccountedBytes(meta);
                 _Session.Changed(_Container, state.Extent, meta.TotalSamples - state.InitialCount, bytes - state.InitialBytes, state.EventName);
+                foreach (string later in state.LaterEventNames) _Session.FollowChange(state.Extent, later);
             }
         }
 
@@ -191,6 +193,8 @@ namespace PepperX.Core.Database.Postgresql.Engine
             internal bool Labels { get; set; } = false;
 
             internal string? EventName { get; set; } = null;
+
+            internal List<string> LaterEventNames { get; } = new List<string>();
         }
 
         #endregion

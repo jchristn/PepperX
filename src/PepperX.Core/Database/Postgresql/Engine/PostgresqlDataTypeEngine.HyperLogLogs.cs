@@ -46,7 +46,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (!updated) return new BooleanResult { Value = false };
 
                 HyperLogLog.InvalidateCache(hll);
-                await WriteInPlaceAsync(s, context, request.Key, e, hll, ValueEncodingHints.HyperLogLog, token).ConfigureAwait(false);
+                await WriteInPlaceAsync(s, context, request.Key, e, hll, ValueEncodingHints.HyperLogLog, "pfadd", token).ConfigureAwait(false);
                 return new BooleanResult { Value = true };
             }, token);
         }
@@ -68,7 +68,7 @@ namespace PepperX.Core.Database.Postgresql
                     if (invalid) throw new CommandException(RedisErrors.CorruptHyperLogLog);
                     // Redis writes the cached cardinality back to the key.
                     HyperLogLog.WriteCache(hll, card);
-                    await WriteInPlaceAsync(s, context, request.Keys[0], e, hll, ValueEncodingHints.HyperLogLog, token).ConfigureAwait(false);
+                    await WriteInPlaceAsync(s, context, request.Keys[0], e, hll, ValueEncodingHints.HyperLogLog, "", token).ConfigureAwait(false);
                     return new CountResult { Count = (long)card };
                 }
 
@@ -112,7 +112,7 @@ namespace PepperX.Core.Database.Postgresql
 
                 byte[] target = destinationHll != null ? (byte[])destinationHll.Clone() : HyperLogLog.Create();
                 if (!HyperLogLog.StoreMerged(ref target, max, useDense)) throw new CommandException(RedisErrors.CorruptHyperLogLog);
-                await WriteInPlaceAsync(s, context, request.Destination, destination, target, ValueEncodingHints.HyperLogLog, token).ConfigureAwait(false);
+                await WriteInPlaceAsync(s, context, request.Destination, destination, target, ValueEncodingHints.HyperLogLog, "pfadd", token).ConfigureAwait(false);
                 return new OkResult();
             }, token);
         }

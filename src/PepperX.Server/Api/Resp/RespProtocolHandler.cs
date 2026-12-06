@@ -87,6 +87,21 @@ namespace PepperX.Server.Api.Resp
         /// </summary>
         internal ICollection<RespConnectionState> Connections => _States.Values;
 
+        /// <summary>
+        /// The node's pub/sub broker.
+        /// </summary>
+        internal IPubSubBroker Broker => _Broker;
+
+        /// <summary>
+        /// The node's blocking registry.
+        /// </summary>
+        internal BlockingRegistry Blocking => _Blocking;
+
+        /// <summary>
+        /// The marker a command returns when it wrote its own frames (subscribe and unsubscribe) or a raw reply.
+        /// </summary>
+        internal static readonly CommandReply NoReply = CommandReply.Simple("PEPPERX-NO-REPLY");
+
         #endregion
 
         #region Private-Members
@@ -104,6 +119,17 @@ namespace PepperX.Server.Api.Resp
         private readonly RespServerCommands _Server;
         private readonly RespContainerResolver _Resolver;
         private readonly DateTime _StartedUtc = DateTime.UtcNow;
+        private readonly IPubSubBroker _Broker;
+        private readonly BlockingRegistry _Blocking;
+        private readonly bool _OwnsBroker;
+        private readonly bool _OwnsBlocking;
+        private readonly TransactionCoordinator _Transactions;
+        private readonly RespPubSubCommands _PubSub;
+
+        private static readonly HashSet<string> _ImmediateInMulti = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "exec", "discard", "multi", "watch", "quit", "reset"
+        };
 
         private readonly ConcurrentDictionary<Guid, RespConnectionState> _States = new ConcurrentDictionary<Guid, RespConnectionState>();
         private readonly ConcurrentDictionary<Guid, Channel<List<byte[]>>> _Queues = new ConcurrentDictionary<Guid, Channel<List<byte[]>>>();
@@ -128,9 +154,15 @@ namespace PepperX.Server.Api.Resp
         /// <param name="store">The Memory-mode store, or null in Durable mode.</param>
         /// <param name="logging">Optional logging module.</param>
         /// <param name="nodeId">Node id.</param>
+        /// <param name="broker">The node's pub/sub broker, or null for a private in-process one.</param>
+        /// <param name="blocking">The node's blocking registry, or null for a private single-node one.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public RespProtocolHandler(ContainerService containers, IMetadataDatabaseDriver db, PepperXSettings settings, IDataTypeEngine engine, MemoryStore? store, LoggingModule? logging, string nodeId = "")
+        public RespProtocolHandler(ContainerService containers, IMetadataDatabaseDriver db, PepperXSettings settings, IDataTypeEngine engine, MemoryStore? store, LoggingModule? logging, string nodeId = "", IPubSubBroker? broker = null, BlockingRegistry? blocking = null)
         {
+            _OwnsBroker = broker == null;
+            _OwnsBlocking = blocking == null;
+            _Broker = broker ?? new LocalPubSubBroker();
+            _Blocking = blocking ?? new BlockingRegistry(null, null, String.IsNullOrEmpty(nodeId) ? "node" : nodeId, logging);
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
@@ -142,6 +174,8 @@ namespace PepperX.Server.Api.Resp
             _Table = new RespCommandTable(RespServerCommands.Names, DataTypeCommandParser.Specs);
             _Server = new RespServerCommands(this);
             _Resolver = new RespContainerResolver(this);
+            _Transactions = new TransactionCoordinator(engine, settings.Resp);
+            _PubSub = new RespPubSubCommands(this);
         }
 
         #endregion
@@ -170,6 +204,8 @@ namespace PepperX.Server.Api.Resp
                 catch (Exception)
                 {
                 }
+                state.ClientGuid = args.GUID;
+                AttachOutbound(state);
                 _States[args.GUID] = state;
                 _Statistics.RecordConnection();
                 StartQueue(args.GUID);
@@ -178,7 +214,7 @@ namespace PepperX.Server.Api.Resp
 
             _Interface.ClientDisconnectedAction = args =>
             {
-                _States.TryRemove(args.GUID, out _);
+                if (_States.TryRemove(args.GUID, out RespConnectionState? closed)) CloseConnection(closed);
                 if (_Queues.TryRemove(args.GUID, out Channel<List<byte[]>>? queue)) queue.Writer.TryComplete();
                 PepperXTelemetry.RespConnectionClosed();
             };
@@ -198,6 +234,12 @@ namespace PepperX.Server.Api.Resp
         public void Stop()
         {
             try { _Cts?.Cancel(); } catch (Exception) { }
+            foreach (RespConnectionState state in _States.Values)
+            {
+                try { state.Closing.Cancel(); } catch (ObjectDisposedException) { }
+            }
+            if (_OwnsBlocking) _Blocking.Dispose();
+            if (_OwnsBroker) _Broker.Dispose();
             try { _Listener?.Stop(); } catch (Exception) { }
             _Interface?.Dispose();
             _Listener?.Dispose();
@@ -275,7 +317,8 @@ namespace PepperX.Server.Api.Resp
 
         /// <summary>
         /// Run one command on a connection and return its reply, counting it in the statistics. Errors become error
-        /// replies with Redis's text.
+        /// replies with Redis's text. Applies the RESP2 subscribed-mode rules and <c>MULTI</c> queuing; returns
+        /// <see cref="NoReply"/> when the command wrote its own frames.
         /// </summary>
         /// <param name="args">Command and arguments as raw bytes.</param>
         /// <param name="state">Connection.</param>
@@ -283,6 +326,85 @@ namespace PepperX.Server.Api.Resp
         /// <returns>Reply.</returns>
         internal async Task<CommandReply> ExecuteAsync(IReadOnlyList<byte[]> args, RespConnectionState state, CancellationToken token)
         {
+            RespCommandSpec? target;
+            CommandReply? rejected = Resolve(args, out target);
+            if (rejected != null)
+            {
+                if (state.Transaction.InMulti) state.Transaction.QueueFailed = true;
+                return rejected;
+            }
+
+            string name = target!.Name;
+            string top = TopName(name);
+
+            if (!state.Resp3 && state.Subscriber != null && state.Subscriber.TotalCount > 0 && !RespPubSubCommands.AllowedWhileSubscribed.Contains(top))
+            {
+                return Reject(name, RespPubSubCommands.NotAllowedWhileSubscribed(name));
+            }
+
+            if (state.Transaction.InMulti && !_ImmediateInMulti.Contains(top))
+            {
+                string? limit = _Transactions.QueueLimitError(state.Queued.Count);
+                if (limit != null)
+                {
+                    state.Transaction.QueueFailed = true;
+                    return Reject(name, limit);
+                }
+                if (target.IsDenyOom && _Store != null && !HasMemoryFor())
+                {
+                    _Store.Statistics.RecordOomRejection();
+                    state.Transaction.QueueFailed = true;
+                    return Reject(name, RedisErrors.OutOfMemory);
+                }
+                state.Queued.Add(args);
+                return CommandReply.Queued;
+            }
+
+            return await RunAsync(target, args, state, false, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The pub/sub side of a connection, created (with queued output) on first use.
+        /// </summary>
+        /// <param name="state">Connection.</param>
+        /// <returns>Subscriber.</returns>
+        internal RespSubscriber SubscriberFor(RespConnectionState state)
+        {
+            if (state.Subscriber == null)
+            {
+                if (state.Outbound == null) AttachOutbound(state);
+                state.Subscriber = new RespSubscriber(state, state.Outbound!);
+            }
+            return state.Subscriber;
+        }
+
+        /// <summary>
+        /// The context for a command in a given database (a queued command after a queued <c>SELECT</c>).
+        /// </summary>
+        /// <param name="state">Connection.</param>
+        /// <param name="databaseIndex">Database index.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Context.</returns>
+        internal async Task<DataTypeContext> ContextAsync(RespConnectionState state, int databaseIndex, CancellationToken token)
+        {
+            if (databaseIndex == state.DatabaseIndex) return await ContextAsync(state, token).ConfigureAwait(false);
+            DataTypeContainer? container = await ResolveDatabaseAsync(databaseIndex, true, token).ConfigureAwait(false);
+            if (container == null) throw new CommandException("ERR the container for database " + databaseIndex + " could not be created");
+            DataTypeContext context = new DataTypeContext(container);
+            context.Source = CommandSourceEnum.Resp;
+            context.ReplyProtocol = state.Resp3 ? ReplyProtocolEnum.Resp3 : ReplyProtocolEnum.Resp2;
+            context.NoTouch = state.NoTouch;
+            context.ContainerResolver = _Resolver;
+            return context;
+        }
+
+        #endregion
+
+        #region Private-Methods-Dispatch
+
+        private CommandReply? Resolve(IReadOnlyList<byte[]> args, out RespCommandSpec? target)
+        {
+            target = null;
             string name = Encoding.UTF8.GetString(args[0]);
             RespCommandSpec? spec = name.IndexOf('|') >= 0 ? null : _Table.Find(name);
             if (spec == null)
@@ -294,21 +416,39 @@ namespace PepperX.Server.Api.Resp
 
             if (!spec.AcceptsArgumentCount(args.Count)) return Reject(spec.Name, ArityError(spec.Name));
 
-            RespCommandSpec target = spec;
+            target = spec;
             if (spec.Subcommands.Count > 0 && args.Count >= 2)
             {
                 string subName = Encoding.UTF8.GetString(args[1]);
                 RespCommandSpec? sub = spec.FindSubcommand(subName);
-                if (sub == null) return Reject(spec.Name, RedisErrors.UnknownSubcommand(subName, spec.Name));
-                if (!sub.AcceptsArgumentCount(args.Count)) return Reject(sub.Name, RedisErrors.WrongArgumentCount(sub.Name));
+                if (sub == null)
+                {
+                    target = null;
+                    return Reject(spec.Name, RedisErrors.UnknownSubcommand(subName, spec.Name));
+                }
+                if (!sub.AcceptsArgumentCount(args.Count))
+                {
+                    target = null;
+                    return Reject(sub.Name, RedisErrors.WrongArgumentCount(sub.Name));
+                }
                 target = sub;
             }
+            return null;
+        }
 
+        private static string TopName(string name)
+        {
+            int bar = name.IndexOf('|');
+            return bar < 0 ? name : name.Substring(0, bar);
+        }
+
+        private async Task<CommandReply> RunAsync(RespCommandSpec target, IReadOnlyList<byte[]> args, RespConnectionState state, bool inExec, CancellationToken token)
+        {
             state.LastCommand = target.Name;
             state.LastCommandUtc = DateTime.UtcNow;
             state.CommandCount++;
 
-            if (target.IsDenyOom && _Store != null && !HasMemoryFor())
+            if (!inExec && target.IsDenyOom && _Store != null && !HasMemoryFor())
             {
                 _Store.Statistics.RecordOomRejection();
                 return Reject(target.Name, RedisErrors.OutOfMemory);
@@ -318,15 +458,68 @@ namespace PepperX.Server.Api.Resp
             CommandReply reply;
             try
             {
-                if (target.IsServerCommand)
+                switch (target.Name)
                 {
-                    reply = await _Server.ExecuteAsync(target, args, state, token).ConfigureAwait(false);
-                }
-                else
-                {
-                    DataTypeCommand command = DataTypeCommandParser.Parse(ToMemory(args));
-                    DataTypeContext context = await ContextAsync(state, token).ConfigureAwait(false);
-                    reply = await command.ExecuteAsync(_Engine, context, token).ConfigureAwait(false);
+                    case "multi":
+                        reply = Multi(state);
+                        break;
+                    case "exec":
+                        reply = await ExecAsync(state, token).ConfigureAwait(false);
+                        break;
+                    case "discard":
+                        reply = Discard(state);
+                        break;
+                    case "watch":
+                        reply = await WatchAsync(args, state, token).ConfigureAwait(false);
+                        break;
+                    case "unwatch":
+                        state.Transaction.Unwatch();
+                        reply = CommandReply.Ok;
+                        break;
+                    case "subscribe":
+                    case "psubscribe":
+                    case "ssubscribe":
+                    case "unsubscribe":
+                    case "punsubscribe":
+                    case "sunsubscribe":
+                    case "publish":
+                    case "spublish":
+                    case "pubsub|channels":
+                    case "pubsub|shardchannels":
+                    case "pubsub|numsub":
+                    case "pubsub|shardnumsub":
+                    case "pubsub|numpat":
+                    case "pubsub|help":
+                        reply = await _PubSub.ExecuteAsync(target.Name, args, state, token).ConfigureAwait(false);
+                        break;
+                    case "client|unblock":
+                        reply = ClientUnblock(args);
+                        break;
+                    case "ping":
+                        if (!state.Resp3 && args.Count <= 2 && state.Subscriber != null && state.Subscriber.TotalCount > 0)
+                        {
+                            // RESP2 subscribed mode answers PING as a pub/sub frame.
+                            reply = CommandReply.Arr(CommandReply.Bulk("pong"), CommandReply.Bulk(args.Count > 1 ? args[1] : Array.Empty<byte>()));
+                        }
+                        else
+                        {
+                            reply = await _Server.ExecuteAsync(target, args, state, token).ConfigureAwait(false);
+                        }
+                        break;
+                    case "reset":
+                        ResetConnection(state);
+                        reply = await _Server.ExecuteAsync(target, args, state, token).ConfigureAwait(false);
+                        break;
+                    default:
+                        if (target.IsServerCommand)
+                        {
+                            reply = await _Server.ExecuteAsync(target, args, state, token).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            reply = await RunDataTypeAsync(args, state, inExec, token).ConfigureAwait(false);
+                        }
+                        break;
                 }
             }
             catch (CommandException ex)
@@ -344,6 +537,326 @@ namespace PepperX.Server.Api.Resp
             _Statistics.RecordCall(target.Name, micros, failed);
             if (failed) _Statistics.RecordError(reply.AsString() ?? String.Empty);
             return reply;
+        }
+
+        private async Task<CommandReply> RunDataTypeAsync(IReadOnlyList<byte[]> args, RespConnectionState state, bool inExec, CancellationToken token)
+        {
+            DataTypeCommand command = DataTypeCommandParser.Parse(ToMemory(args));
+            DataTypeContext context = await ContextAsync(state, token).ConfigureAwait(false);
+            context.CanBlock = !inExec;
+            CommandReply reply = await command.ExecuteAsync(_Engine, context, token).ConfigureAwait(false);
+            if (inExec || !command.IsBlockingMiss(reply)) return reply;
+            return await BlockAsync(command, context, state, token).ConfigureAwait(false);
+        }
+
+        private async Task<CommandReply> BlockAsync(DataTypeCommand command, DataTypeContext context, RespConnectionState state, CancellationToken token)
+        {
+            bool move = command.Name == "BLMOVE" || command.Name == "BRPOPLPUSH" || command.Name == "BLMOVEM";
+            bool serveAll = command.Spec.Family == DataTypeFamilyEnum.Stream || command.Name == "TS.READ";
+            BlockingRequest request = new BlockingRequest
+            {
+                ClientId = state.Id,
+                TimeoutSeconds = command.BlockTimeoutSeconds ?? 0,
+                ServeAllOnSignal = serveAll,
+                Attempt = async ct =>
+                {
+                    CommandReply retry;
+                    try
+                    {
+                        retry = await command.ExecuteAsync(_Engine, context, ct).ConfigureAwait(false);
+                    }
+                    catch (CommandException ex)
+                    {
+                        retry = CommandReply.Error(ex.Message);
+                    }
+                    catch (InsufficientStorageException)
+                    {
+                        retry = CommandReply.Error(RedisErrors.OutOfMemory);
+                    }
+                    if (command.IsBlockingMiss(retry)) return null;
+                    // A key that turned into another type keeps the client waiting, as Redis does; only a move's
+                    // destination of the wrong type is reported.
+                    if (retry.IsError && !move && (retry.AsString() ?? String.Empty).StartsWith("WRONGTYPE", StringComparison.Ordinal)) return null;
+                    return retry;
+                }
+            };
+            foreach (string key in command.Keys) request.Keys.Add(new DataTypeLockKey(context.Container.Id, key));
+
+            BlockingResult result;
+            state.Blocked = true;
+            try
+            {
+                using (CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, state.Closing.Token))
+                {
+                    result = await _Blocking.BlockAsync(request, linked.Token).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                state.Blocked = false;
+            }
+
+            switch (result.Outcome)
+            {
+                case BlockingOutcomeEnum.Served:
+                    return result.Reply!;
+                case BlockingOutcomeEnum.UnblockedError:
+                    return CommandReply.Error("UNBLOCKED client unblocked via CLIENT UNBLOCK");
+                case BlockingOutcomeEnum.Cancelled:
+                    return NoReply;
+                default:
+                    if (command.Name == "TS.READ")
+                    {
+                        DataTypeContext flush = context.Clone();
+                        flush.BlockTimedOut = true;
+                        return await command.ExecuteAsync(_Engine, flush, token).ConfigureAwait(false);
+                    }
+                    // Redis answers every timed-out list, sorted-set, and stream wait with a null array, even
+                    // BLMOVE and BRPOPLPUSH, whose immediate miss is a null bulk string.
+                    return CommandReply.NilArray;
+            }
+        }
+
+        private CommandReply ClientUnblock(IReadOnlyList<byte[]> args)
+        {
+            long id;
+            if (!Int64.TryParse(Encoding.UTF8.GetString(args[2]), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out id)) return CommandReply.Error(RedisErrors.NotInteger);
+            bool error = false;
+            if (args.Count > 3)
+            {
+                string option = Encoding.UTF8.GetString(args[3]);
+                if (String.Equals(option, "ERROR", StringComparison.OrdinalIgnoreCase)) error = true;
+                else if (!String.Equals(option, "TIMEOUT", StringComparison.OrdinalIgnoreCase)) return CommandReply.Error("ERR CLIENT UNBLOCK reason should be TIMEOUT or ERROR");
+            }
+            return CommandReply.Int(_Blocking.Unblock(id, error) ? 1 : 0);
+        }
+
+        private static CommandReply Multi(RespConnectionState state)
+        {
+            if (state.Transaction.InMulti) return CommandReply.Error("ERR MULTI calls can not be nested");
+            state.Transaction.InMulti = true;
+            state.Transaction.QueueFailed = false;
+            state.Queued.Clear();
+            return CommandReply.Ok;
+        }
+
+        private static CommandReply Discard(RespConnectionState state)
+        {
+            if (!state.Transaction.InMulti) return CommandReply.Error("ERR DISCARD without MULTI");
+            state.Queued.Clear();
+            state.Transaction.EndMulti();
+            state.Transaction.Unwatch();
+            PepperXTelemetry.TransactionCompleted("discarded");
+            return CommandReply.Ok;
+        }
+
+        private async Task<CommandReply> WatchAsync(IReadOnlyList<byte[]> args, RespConnectionState state, CancellationToken token)
+        {
+            if (state.Transaction.InMulti) return CommandReply.Error("ERR WATCH inside MULTI is not allowed");
+            List<string> keys = new List<string>(args.Count - 1);
+            for (int i = 1; i < args.Count; i++) keys.Add(Encoding.UTF8.GetString(args[i]));
+            DataTypeContext context = await ContextAsync(state, token).ConfigureAwait(false);
+            await _Transactions.WatchAsync(state.Transaction, context, keys, token).ConfigureAwait(false);
+            return CommandReply.Ok;
+        }
+
+        private async Task<CommandReply> ExecAsync(RespConnectionState state, CancellationToken token)
+        {
+            if (!state.Transaction.InMulti) return CommandReply.Error("ERR EXEC without MULTI");
+            List<IReadOnlyList<byte[]>> queued = new List<IReadOnlyList<byte[]>>(state.Queued);
+            state.Queued.Clear();
+
+            if (state.Transaction.QueueFailed)
+            {
+                state.Transaction.EndMulti();
+                state.Transaction.Unwatch();
+                PepperXTelemetry.TransactionCompleted("execabort");
+                return CommandReply.Error(TransactionCoordinator.ExecAbortError);
+            }
+
+            // A transaction with a denyoom command is refused as a whole while memory is over the limit.
+            if (_Store != null)
+            {
+                foreach (IReadOnlyList<byte[]> q in queued)
+                {
+                    RespCommandSpec? spec;
+                    if (Resolve(q, out spec) == null && spec != null && spec.IsDenyOom && !HasMemoryFor())
+                    {
+                        _Store.Statistics.RecordOomRejection();
+                        state.Transaction.EndMulti();
+                        state.Transaction.Unwatch();
+                        PepperXTelemetry.TransactionCompleted("execabort");
+                        return CommandReply.Error("EXECABORT Transaction discarded because of: " + RedisErrors.OutOfMemory.Substring(0));
+                    }
+                }
+            }
+
+            // Build the engine batch. Data-type commands run inside the engine's transaction; connection and server
+            // commands (PING, SELECT, PUBLISH, SUBSCRIBE, ...) run in order once it has committed. A queued SELECT
+            // moves later commands to its database.
+            List<DataTypeTransactionEntry> entries = new List<DataTypeTransactionEntry>();
+            List<int> slotEntry = new List<int>(queued.Count);
+            List<CommandReply?> slotReply = new List<CommandReply?>(queued.Count);
+            List<RespCommandSpec?> slotSpec = new List<RespCommandSpec?>(queued.Count);
+            int database = state.DatabaseIndex;
+            foreach (IReadOnlyList<byte[]> q in queued)
+            {
+                RespCommandSpec? spec;
+                CommandReply? error = Resolve(q, out spec);
+                if (error != null || spec == null)
+                {
+                    slotEntry.Add(-1);
+                    slotReply.Add(error ?? CommandReply.Error("ERR unknown command"));
+                    slotSpec.Add(null);
+                    continue;
+                }
+
+                if (spec.IsServerCommand)
+                {
+                    if (spec.Name == "select")
+                    {
+                        long index;
+                        if (Int64.TryParse(Encoding.UTF8.GetString(q[1]), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out index)
+                            && index >= 0 && index < _RespSettings.DatabaseCount)
+                        {
+                            database = (int)index;
+                        }
+                    }
+                    slotEntry.Add(-1);
+                    slotReply.Add(null);
+                    slotSpec.Add(spec);
+                    continue;
+                }
+
+                try
+                {
+                    DataTypeCommand command = DataTypeCommandParser.Parse(ToMemory(q));
+                    DataTypeContext context = await ContextAsync(state, database, token).ConfigureAwait(false);
+                    context.CanBlock = false;
+                    slotEntry.Add(entries.Count);
+                    slotReply.Add(null);
+                    slotSpec.Add(spec);
+                    entries.Add(new DataTypeTransactionEntry(context, command));
+                }
+                catch (CommandException ex)
+                {
+                    slotEntry.Add(-1);
+                    slotReply.Add(CommandReply.Error(ex.Message));
+                    slotSpec.Add(spec);
+                }
+            }
+
+            DataTypeContext own = await ContextAsync(state, token).ConfigureAwait(false);
+            DataTypeTransactionResult result;
+            if (entries.Count > 0)
+            {
+                result = await _Transactions.ExecuteAsync(state.Transaction, own, entries, token).ConfigureAwait(false);
+            }
+            else
+            {
+                bool hold = await _Transactions.WatchesHoldAsync(state.Transaction, own, token).ConfigureAwait(false);
+                state.Transaction.EndMulti();
+                state.Transaction.Unwatch();
+                result = new DataTypeTransactionResult { Executed = hold };
+                PepperXTelemetry.TransactionCompleted(hold ? "executed" : "aborted");
+            }
+            if (!result.Executed) return CommandReply.NilArray;
+
+            List<CommandReply> replies = new List<CommandReply>(queued.Count);
+            List<List<CommandReply>?> frames = new List<List<CommandReply>?>(queued.Count);
+            bool anyFrames = false;
+            for (int i = 0; i < queued.Count; i++)
+            {
+                if (slotEntry[i] >= 0)
+                {
+                    CommandReply r = result.Replies[slotEntry[i]];
+                    _Statistics.RecordCall(slotSpec[i]!.Name, 0, r.IsError);
+                    replies.Add(r);
+                    frames.Add(null);
+                    continue;
+                }
+                if (slotReply[i] != null)
+                {
+                    replies.Add(slotReply[i]!);
+                    frames.Add(null);
+                    continue;
+                }
+
+                state.ExecFrames = new List<CommandReply>();
+                CommandReply reply;
+                try
+                {
+                    reply = await RunAsync(slotSpec[i]!, queued[i], state, true, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    List<CommandReply> emitted = state.ExecFrames;
+                    state.ExecFrames = null;
+                    frames.Add(emitted.Count > 0 ? emitted : null);
+                    if (emitted.Count > 0) anyFrames = true;
+                }
+                replies.Add(reply);
+            }
+
+            if (!anyFrames) return CommandReply.Arr(replies);
+
+            // Subscribe commands inside EXEC write their frames in place of a reply, as Redis does.
+            System.Buffers.ArrayBufferWriter<byte> buffer = new System.Buffers.ArrayBufferWriter<byte>(256);
+            byte[] header = Encoding.ASCII.GetBytes("*" + replies.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\r\n");
+            System.Buffers.BuffersExtensions.Write(buffer, header);
+            for (int i = 0; i < replies.Count; i++)
+            {
+                if (frames[i] != null)
+                {
+                    foreach (CommandReply f in frames[i]!) RespReplyWriter.Write(buffer, f, state.Resp3);
+                }
+                else if (!ReferenceEquals(replies[i], NoReply))
+                {
+                    RespReplyWriter.Write(buffer, replies[i], state.Resp3);
+                }
+            }
+            state.RawReply = buffer.WrittenSpan.ToArray();
+            return NoReply;
+        }
+
+        private void ResetConnection(RespConnectionState state)
+        {
+            _PubSub.UnsubscribeAll(state);
+            state.Transaction.Reset();
+            state.Queued.Clear();
+        }
+
+        private void AttachOutbound(RespConnectionState state)
+        {
+            Guid guid = state.ClientGuid;
+            RespOutbound outbound = new RespOutbound(
+                () =>
+                {
+                    try
+                    {
+                        return _Listener?.RetrieveClientByGuid(guid)?.TcpClient;
+                    }
+                    catch (Exception)
+                    {
+                        return null;
+                    }
+                },
+                () =>
+                {
+                    try { _Listener?.DisconnectClientByGuid(guid); } catch (Exception) { }
+                },
+                (string message) => _Logging?.Debug("[RespProtocolHandler] client " + state.Id + ": " + message));
+            outbound.LimitBytes = _RespSettings.PubSubOutputBufferBytes;
+            state.Outbound = outbound;
+        }
+
+        private void CloseConnection(RespConnectionState state)
+        {
+            try { state.Closing.Cancel(); } catch (ObjectDisposedException) { }
+            _PubSub.UnsubscribeAll(state);
+            state.Transaction.Reset();
+            state.Queued.Clear();
+            state.Outbound?.Close();
         }
 
         #endregion
@@ -421,7 +934,7 @@ namespace PepperX.Server.Api.Resp
             {
                 while (channel.Reader.TryRead(out List<byte[]>? args))
                 {
-                    RespConnectionState state = _States.GetOrAdd(clientGuid, _ => new RespConnectionState { Id = Interlocked.Increment(ref _NextClientId) });
+                    RespConnectionState state = _States.GetOrAdd(clientGuid, _ => new RespConnectionState { Id = Interlocked.Increment(ref _NextClientId), ClientGuid = clientGuid });
 
                     string command = Encoding.UTF8.GetString(args[0]).ToUpperInvariant();
                     long startTs = Stopwatch.GetTimestamp();
@@ -456,13 +969,27 @@ namespace PepperX.Server.Api.Resp
                         PepperXTelemetry.RecordResp(command, Stopwatch.GetElapsedTime(startTs).TotalSeconds, ok);
                     }
 
-                    byte[] bytes = RespReplyWriter.ToBytes(reply, state.Resp3);
-                    state.BytesOut += bytes.Length;
-                    _Statistics.RecordBytes(0, bytes.Length);
-                    SendToClient(clientGuid, bytes);
+                    byte[] bytes;
+                    if (ReferenceEquals(reply, NoReply))
+                    {
+                        bytes = state.RawReply ?? Array.Empty<byte>();
+                        state.RawReply = null;
+                    }
+                    else
+                    {
+                        bytes = RespReplyWriter.ToBytes(reply, state.Resp3);
+                    }
+                    if (bytes.Length > 0)
+                    {
+                        state.BytesOut += bytes.Length;
+                        _Statistics.RecordBytes(0, bytes.Length);
+                        if (state.Outbound == null) AttachOutbound(state);
+                        state.Outbound!.Write(bytes);
+                    }
 
                     if (state.CloseRequested)
                     {
+                        if (state.Outbound != null) await state.Outbound.DrainAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                         try { _Listener?.DisconnectClientByGuid(clientGuid); } catch (Exception) { }
                         return;
                     }
@@ -484,31 +1011,6 @@ namespace PepperX.Server.Api.Resp
                 foreach (object? element in enumerable) args.Add(Encoding.Latin1.GetBytes(element?.ToString() ?? string.Empty));
             }
             return args;
-        }
-
-        private void SendToClient(Guid clientGuid, byte[] response)
-        {
-            try
-            {
-                ClientInfo? info = _Listener?.RetrieveClientByGuid(clientGuid);
-                TcpClient? client = info?.TcpClient;
-                if (client == null || !client.Connected) return;
-
-                // Small RESP replies interact badly with Nagle's algorithm plus delayed ACK, which stalls
-                // request/response traffic by roughly 200ms per operation.
-                if (!client.NoDelay) client.NoDelay = true;
-
-                NetworkStream stream = client.GetStream();
-                lock (client)
-                {
-                    stream.Write(response, 0, response.Length);
-                    stream.Flush();
-                }
-            }
-            catch (Exception ex)
-            {
-                _Logging?.Debug("[RespProtocolHandler] send failed: " + ex.Message);
-            }
         }
 
         #endregion

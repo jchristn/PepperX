@@ -95,6 +95,8 @@ namespace PepperX.Core.Memory.Engine
 
                 MemoryEntry entry = MemoryStringHelpers.Store(_Core, container, existing, request.Key, request.Value ?? Array.Empty<byte>(), expires);
                 _Core.PublishWritten(container, entry, "set");
+                // SET EX / PX / EXAT / PXAT, SETEX, and PSETEX notify "expire" after "set", as Redis does.
+                if (expires.HasValue && request.Expiration != null && request.Expiration.HasTime) _Core.PublishExpiryChanged(container, entry, "expire");
             }
 
             return result;

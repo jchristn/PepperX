@@ -1,7 +1,11 @@
 namespace PepperX.Server.Api.Resp
 {
     using System;
+    using System.Collections.Generic;
+    using System.Threading;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.Services;
 
     /// <summary>
     /// Per-connection RESP state: the client id, the selected database index (which maps to a container), the
@@ -108,6 +112,51 @@ namespace PepperX.Server.Api.Resp
         /// Whether the client asked to close the connection (<c>QUIT</c>).
         /// </summary>
         public bool CloseRequested { get; set; } = false;
+
+        /// <summary>
+        /// Transaction state (<c>MULTI</c> and <c>WATCH</c>).
+        /// </summary>
+        public TransactionState Transaction { get; } = new TransactionState();
+
+        /// <summary>
+        /// Commands queued inside <c>MULTI</c>, as received.
+        /// </summary>
+        public List<IReadOnlyList<byte[]>> Queued { get; } = new List<IReadOnlyList<byte[]>>();
+
+        /// <summary>
+        /// Whether a blocking command is waiting.
+        /// </summary>
+        public bool Blocked { get; set; } = false;
+
+        /// <summary>
+        /// Cancelled when the connection closes (ends a blocked wait).
+        /// </summary>
+        public CancellationTokenSource Closing { get; } = new CancellationTokenSource();
+
+        /// <summary>
+        /// The listener's identifier for the connection.
+        /// </summary>
+        public Guid ClientGuid { get; set; } = Guid.Empty;
+
+        /// <summary>
+        /// Frames emitted by subscribe commands running inside <c>EXEC</c>; null outside <c>EXEC</c>.
+        /// </summary>
+        internal List<CommandReply>? ExecFrames { get; set; } = null;
+
+        /// <summary>
+        /// Raw reply bytes to write in place of a reply (an <c>EXEC</c> that ran subscribe commands).
+        /// </summary>
+        internal byte[]? RawReply { get; set; } = null;
+
+        /// <summary>
+        /// The connection's output.
+        /// </summary>
+        internal RespOutbound? Outbound { get; set; } = null;
+
+        /// <summary>
+        /// The connection's pub/sub side, created on first subscribe.
+        /// </summary>
+        internal RespSubscriber? Subscriber { get; set; } = null;
 
         #endregion
 

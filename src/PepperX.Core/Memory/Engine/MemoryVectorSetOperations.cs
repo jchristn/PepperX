@@ -121,7 +121,8 @@ namespace PepperX.Core.Memory.Engine
                     bool alive = _Core.Settle(container, entry, 0);
                     if (alive) _Core.Touched(entry);
                     _Core.PublishModified(container, entry, "vrem");
-                    if (!alive) _Core.PublishDeleted(container, entry, "del");
+                    // Redis publishes nothing when VREM removes the last element (the key goes away silently).
+                    if (!alive) _Core.PublishDeleted(container, entry, "vrem");
                 }
                 return result;
             }

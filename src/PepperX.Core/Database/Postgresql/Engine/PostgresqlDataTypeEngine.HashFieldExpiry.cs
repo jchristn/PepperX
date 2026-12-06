@@ -61,7 +61,7 @@ namespace PepperX.Core.Database.Postgresql
                 }
                 else if (deleting)
                 {
-                    await HashDeleteRowsAsync(s, context.Container, extent, live, "hexpired", token).ConfigureAwait(false);
+                    await HashDeleteRowsAsync(s, context.Container, extent, live, "hdel", token).ConfigureAwait(false);
                 }
                 else if (ms.HasValue)
                 {
@@ -112,6 +112,8 @@ namespace PepperX.Core.Database.Postgresql
 
                 if (extent == null) extent = await s.CreateAsync(context.Container, request.Key, ValueTypeEnum.Hash, null, true, token).ConfigureAwait(false);
                 await HashWriteFieldsAsync(s, context.Container, extent, entries, rows, "hset", token).ConfigureAwait(false);
+                // HSETEX with a time notifies "hexpire" after "hset", as Redis does.
+                if (ms.HasValue) s.FollowChange(extent, "hexpire");
                 return new BooleanResult { Value = true };
             }, token);
         }
@@ -171,7 +173,7 @@ namespace PepperX.Core.Database.Postgresql
 
                 if (deleteRows.Count > 0)
                 {
-                    await HashDeleteRowsAsync(s, context.Container, extent, deleteRows, "hexpired", token).ConfigureAwait(false);
+                    await HashDeleteRowsAsync(s, context.Container, extent, deleteRows, "hdel", token).ConfigureAwait(false);
                 }
                 if (setFields.Count > 0)
                 {

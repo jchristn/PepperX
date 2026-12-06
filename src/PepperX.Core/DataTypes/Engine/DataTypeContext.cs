@@ -59,6 +59,19 @@ namespace PepperX.Core.DataTypes.Engine
         public bool NoTouch { get; set; } = false;
 
         /// <summary>
+        /// The caller can park the command in the blocking registry (RESP outside <c>MULTI</c>). Commands whose
+        /// blocking form Redis refuses in a deny-blocking context (<c>TS.READ ... BLOCK</c>) reply that error when
+        /// this is false; list, sorted-set, and stream blocking commands simply run their non-blocking try.
+        /// </summary>
+        public bool CanBlock { get; set; } = false;
+
+        /// <summary>
+        /// The block timed out: a command with a timeout reply of its own (<c>TS.READ</c>) replies with what is
+        /// available instead of reporting that it would block.
+        /// </summary>
+        public bool BlockTimedOut { get; set; } = false;
+
+        /// <summary>
         /// Resolves RESP database indexes for <c>COPY ... DB</c> and <c>MOVE</c>, or null when the caller has no
         /// database mapping. With no resolver, <c>COPY ... DB</c> and <c>MOVE</c> fail with
         /// <see cref="RedisErrors.DatabaseIndexOutOfRange"/>, as for an unmapped index.
@@ -100,6 +113,8 @@ namespace PepperX.Core.DataTypes.Engine
             copy.ReplyProtocol = ReplyProtocol;
             copy._NowUtc = _NowUtc;
             copy.NoTouch = NoTouch;
+            copy.CanBlock = CanBlock;
+            copy.BlockTimedOut = BlockTimedOut;
             copy.ContainerResolver = ContainerResolver;
             return copy;
         }

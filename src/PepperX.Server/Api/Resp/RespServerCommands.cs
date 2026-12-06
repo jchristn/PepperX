@@ -43,9 +43,23 @@ namespace PepperX.Server.Api.Resp
             { "time", Array.Empty<string>() },
             { "lastsave", Array.Empty<string>() },
             { "info", Array.Empty<string>() },
-            { "client", new string[] { "id", "getname", "setname", "info", "list", "no-evict", "no-touch", "setinfo", "help" } },
+            { "client", new string[] { "id", "getname", "setname", "info", "list", "no-evict", "no-touch", "setinfo", "unblock", "help" } },
             { "command", new string[] { "count", "docs", "info", "list", "getkeys", "getkeysandflags", "help" } },
-            { "config", new string[] { "get", "set", "resetstat", "help" } }
+            { "config", new string[] { "get", "set", "resetstat", "help" } },
+            { "multi", Array.Empty<string>() },
+            { "exec", Array.Empty<string>() },
+            { "discard", Array.Empty<string>() },
+            { "watch", Array.Empty<string>() },
+            { "unwatch", Array.Empty<string>() },
+            { "subscribe", Array.Empty<string>() },
+            { "psubscribe", Array.Empty<string>() },
+            { "ssubscribe", Array.Empty<string>() },
+            { "unsubscribe", Array.Empty<string>() },
+            { "punsubscribe", Array.Empty<string>() },
+            { "sunsubscribe", Array.Empty<string>() },
+            { "publish", Array.Empty<string>() },
+            { "spublish", Array.Empty<string>() },
+            { "pubsub", new string[] { "channels", "numsub", "numpat", "shardchannels", "shardnumsub", "help" } }
         };
 
         private readonly RespProtocolHandler _Handler;
