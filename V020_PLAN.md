@@ -58,7 +58,8 @@ Work the phases in order, **M0 through M23** (with M11A to M11E after M11). The 
 ```
 M0 -> M1 -> (M2 -> M3 -> M4 -> M5 -> M6)        Memory mode engine
          -> (M7 -> M8)                            Durable mode engine
-M6 + M8 -> M9 -> M10 -> M10A -> M11 -> M12        RESP surface, both engines
+M8 -> M8A                                         backups and extent references
+M6 + M8A -> M9 -> M10 -> M10A -> M11 -> M12       RESP surface, both engines
 M11 -> M11A -> (M11B, M11C, M11D) -> M11E -> M11F Redis 8 types; Query Engine; DUMP/RESTORE
 M11E + M12 -> M13 to M19                         (parallel) API, protocols, telemetry,
                                                   dashboard, SDKs, Postman, docker
@@ -163,6 +164,7 @@ decision in the table and in the Progress Log; do not drift silently.
 | **D34** | Target framework *(owner: decided)* | **.NET 10 only.** Every C# project (server, tests, C# SDK) targets `net10.0`; .NET 8 is dropped. The server image builds on `sdk:10.0-alpine` and runs on `runtime:10.0-alpine`, and CI runs one framework. |
 | **D35** | Npgsql *(owner: decided)* | **Upgrade to Npgsql 11.x in v0.2.0.** It was held at 10.0.4 only because 11.x drops .NET 8 (D34 removes that constraint). Done after the M8 merge, with the full regression and two-node suites rerun; breaking changes noted in the CHANGELOG. |
 | **D36** | Commands beyond §6 *(owner: decided)* | **Keep the Redis 8.12 core additions** the contract parses (`DELEX`, `DIGEST`, `MSETEX`, `INCREX`, `SET IFEQ` and related, `LMOVEM`, `ZMOVE`, `XNACK`, `SORT`, `SORT_RO`), in both engines. **Add three the contract left out:** `FLUSHALL` (every container that maps to a RESP database, under each container's gate or lock, honoring the admin and safety settings), set-member expiry (the Redis 8.x per-member TTL commands for sets, lazy plus active in both modes like hash fields; a nullable `expires_utc` on `set_members` in migration 7, which is unreleased), and `DUMP`/`RESTORE` (Redis's RDB value serialization with its version and CRC64 footer, for every type including the Redis 8 types, so a value dumped from Redis restores into PepperX and the reverse). Still excluded: `AR*` arrays, `HIMPORT`, `HOTKEYS`, `XCFGSET`, `XIDMPRECORD`, and `MEMORY` other than `USAGE`. |
+| **D37** | Backups and extent references *(owner: decided)* | **Backups are first-class records in the database, and an extent file is destroyed only when nothing references it.** A `backups` table holds each backup (id, name, container scope or whole node, state, created and completed times, object count, bytes, metadata export location, retention). `backup_extents (backup_id, extent_id)` references both, with `ON DELETE CASCADE` from `backups` (deleting a backup releases its references) and `ON DELETE RESTRICT` from `extents` (the database refuses to drop an extent a backup still needs). An extent is referenced when it is the live version of an object or appears in `backup_extents`; the reference count is computed with an indexed `EXISTS`, not stored, so it cannot drift after a crash. Deleting, replacing, expiring, or evicting an object whose extent a backup references moves the extent to a new state, `Retained`: invisible to reads, listing, search, and counters, file kept until its last reference goes, then reclaimed by the janitor as a deleting extent is today. Structured values change in place, so a backup references an immutable snapshot extent written at backup time: snapshots become one extent record per snapshot instead of an overwritten file. Files are never judged garbage by the absence of a row: a file write is preceded by an intent row (state `Pending`), committed to active in the same transaction as the value, and the janitor reclaims only `Pending` rows past a timeout; a file with no row at all is reported (log and metric), never deleted. Restore is a server operation (`rehydrate --from-backup <id>` and the API), not a raw database restore. This replaces the M8-09 orphan deletion. Memory mode refuses backups with `NotSupportedInMode` (D14). Whole product: REST, OpenAPI, WebSockets, MCP, dashboard, telemetry, SDKs, Postman, documentation, and tests. |
 
 ---
 
@@ -970,6 +972,42 @@ same engine contract suite (T-ENG) as the Memory engine; two-node atomicity case
 
 ---
 
+## Phase M8A: Backups and extent references (D37)
+
+- [ ] **M8A-01** Migration 7 (unreleased, so the same migration): `backups`, `backup_extents` with the
+  foreign keys in D37, extent states `Pending` and `Retained`, snapshot extent records (one per
+  snapshot of a structured value), and the indexes the reference check needs.
+- [ ] **M8A-02** Write path: an intent row (`Pending`) before every extent file write (strings,
+  multipart completion, snapshots), promoted in the committing transaction; aborted writes leave a
+  `Pending` row the janitor reclaims after `Storage.PendingExtentTimeoutSeconds` (default 3,600).
+- [ ] **M8A-03** Delete, replace, expiry, container delete, and flush: an extent referenced by a
+  backup becomes `Retained` instead of deleting; the janitor destroys a file only when the extent is
+  neither live nor referenced. Read leases and delete drain apply as today.
+- [ ] **M8A-04** `BackupService`: create a backup of a container or the node (forces a snapshot of
+  every dirty structured value, records every live extent, writes a metadata export file through the
+  storage driver), list, read, delete (releases references), retention (`Backups.RetentionDays`,
+  `Backups.MaxBackups`), and progress for long backups.
+- [ ] **M8A-05** Restore: into the same or a new container, and `rehydrate --from-backup <id>` for a
+  whole node; restored objects get new live references to the same extents (no copying of payloads).
+- [ ] **M8A-06** The janitor's M8-09 orphan deletion is replaced by reporting: a file with no row is
+  logged at Warn and counted (`pepperx.storage.unreferenced_files`, `pepperx.storage.unreferenced_bytes`),
+  and `rehydrate --mode Verify` lists them.
+- [ ] **M8A-07** Events (`BackupCreated`, `BackupDeleted`, `BackupRestored`), telemetry (backup
+  duration, bytes, retained extents and bytes), and the stats endpoint's backup section.
+- [ ] **M8A-08** Memory mode refuses backups with `NotSupportedInMode`; the surfaces report
+  `Applicable: false`.
+- [ ] **M8A-09** Whole product, each in its phase: REST routes and OpenAPI (M13: `POST/GET
+  /v1.0/backups`, `GET/DELETE /v1.0/backups/{id}`, `POST /v1.0/backups/{id}/restore`), WebSocket and
+  MCP operations (M14), Grafana panels (M15), a Backups page in the dashboard (M16), SDK methods in
+  C#, Python, and JavaScript (M17), a Postman folder (M18), docs in `PEPPERX.md`, `REST_API.md`,
+  `DATA_TYPES.md`, and a new `BACKUPS.md` (M22).
+
+**Tests:** T-BKP-01 to T-BKP-50. **Gate:** no extent referenced by a backup is ever destroyed, under
+delete, replace, expiry, container delete, janitor runs, and a restored older database; restore
+returns every object byte for byte.
+
+---
+
 ## Phase M9: RESP restructuring, strings, bits, HyperLogLog, keys, server commands
 
 - [ ] **M9-01** `RespCommandTable` for every command in [§6](#6-resp-command-coverage); `COMMAND`,
@@ -1657,6 +1695,22 @@ value removes its snapshot (1); snapshot corruption detected by checksum (2); sn
 in Memory mode (1); snapshots survive a node restart (1); container delete removes snapshots (1);
 expiry removes snapshots (1); an empty value never gets a snapshot (1).
 
+T-BKP-01 to T-BKP-50: backup of a container and of a node records every live extent (2); a structured
+value is snapshotted at backup time and the backup references that snapshot (5, one per core type);
+delete, replace, expiry, eviction-free Durable delete paths, container delete, and flush of an object
+a backup covers leave the extent `Retained` and its file present (6); the extent is reclaimed once the
+last backup referencing it is deleted (2); `ON DELETE RESTRICT` refuses a direct extent delete (1);
+`Pending` rows from an aborted write are reclaimed after the timeout, and a committed write never is
+(3); a file with no row is reported, never deleted, including after restoring an older database over
+newer storage (3); restore into the same container, a new container, and a whole node via
+`rehydrate --from-backup` returns every object byte for byte with labels, tags, metadata, and expiry
+(4); restore shares extents rather than copying them (1); retention by age and by count (2); events
+and telemetry (4); concurrent backup and writes give a consistent point in time (2, 2N); a backup
+during a long write completes (1); listing, paging, and reading backups (3); REST, WebSockets, and
+MCP backup operations with their errors (6); Memory mode refuses backups on every surface (2);
+backups survive a node restart and are visible from the other node (2, 2N); a version 0.1.4
+database upgrades with no backups and no data loss (1).
+
 ### T-STR, T-BIT, T-HLL, T-KEY, T-SRVC: Strings, bits, HyperLogLog, keys, server (per target)
 
 T-STR-01 to T-STR-70: every existing string case (1, grouped); `APPEND` (4); `GETRANGE` and `SUBSTR`
@@ -2227,3 +2281,8 @@ deviation from this plan (new decisions go into §2 as well).
 - **2026-12-05: Owner decisions.** D35 (upgrade Npgsql to 11.x after the M8 merge) and D36 (keep the
   Redis 8.12 additions; add `FLUSHALL`, set-member expiry, and `DUMP`/`RESTORE`). New phases M10A and
   M11F. The orphan-file policy of the janitor (M8-09) is open for discussion with the owner.
+- **2026-12-05: D37 decided (owner).** Backups become first-class database records, with
+  `backup_extents` referencing `backups` and `extents`, a computed reference check, `Retained` and
+  `Pending` extent states, immutable snapshot extents, and report-only handling of unreferenced files,
+  replacing the M8-09 orphan deletion. New phase M8A after M8. Owner: every change is whole-product
+  (server, API, dashboard, SDKs, Postman, documentation, tests).
