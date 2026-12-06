@@ -91,6 +91,21 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Backup retention settings (D37). Never null.
+        /// </summary>
+        public BackupSettings Backups
+        {
+            get
+            {
+                return _Backups;
+            }
+            set
+            {
+                _Backups = value ?? new BackupSettings();
+            }
+        }
+
+        /// <summary>
         /// Object change notification settings. Never null.
         /// </summary>
         public NotificationSettings Notifications
@@ -219,6 +234,7 @@ namespace PepperX.Core.Settings
         private StorageSettings _Storage = new StorageSettings();
         private ClusterSettings _Cluster = new ClusterSettings();
         private ExpirySettings _Expiry = new ExpirySettings();
+        private BackupSettings _Backups = new BackupSettings();
         private NotificationSettings _Notifications = new NotificationSettings();
         private RestSettings _Rest = new RestSettings();
         private S3Settings _S3 = new S3Settings();
@@ -306,6 +322,7 @@ namespace PepperX.Core.Settings
             if (!ValidateMode(out error)) return false;
             if (!_Storage.Memory.Validate(_Storage.MaxObjectBytes, out error)) return false;
             if (!_Resp.Validate(out error)) return false;
+            if (!_Backups.Validate(out error)) return false;
             error = null;
             return true;
         }

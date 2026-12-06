@@ -502,7 +502,23 @@ namespace PepperX.Core.Services
                 }
 
                 await _Db.Containers.DeleteAsync(container.Id, token).ConfigureAwait(false);
-                await _Storage.DeleteContainerAsync(container.Id, token).ConfigureAwait(false);
+
+                if (_Db.Backups == null)
+                {
+                    await _Storage.DeleteContainerAsync(container.Id, token).ConfigureAwait(false);
+                }
+                else
+                {
+                    // D37: a write that committed between the bulk delete and the container delete (it share-locked
+                    // the container row, so the delete waited for it) is swept now. Extents a backup references
+                    // outlive the container as Retained, so the directory goes only when no row names it; otherwise
+                    // only the manifest goes and the files stay for the backup.
+                    await _DeleteService.BulkDeleteContainerAsync(container.Id, token).ConfigureAwait(false);
+                    long remaining = await _Db.Backups.CountContainerRowsAsync(container.Id, token).ConfigureAwait(false);
+                    bool keepFiles = remaining > 0 || await _Storage.HasExtentFilesAsync(container.Id, token).ConfigureAwait(false);
+                    if (keepFiles) await _Storage.DeleteContainerManifestAsync(container.Id, token).ConfigureAwait(false);
+                    else await _Storage.DeleteContainerAsync(container.Id, token).ConfigureAwait(false);
+                }
                 _Cache.Remove(container.Id);
             }
             catch (Exception __ex)

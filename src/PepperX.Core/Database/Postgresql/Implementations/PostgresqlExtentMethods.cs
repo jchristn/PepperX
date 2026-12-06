@@ -22,7 +22,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     {
         #region Private-Members
 
-        internal const string Columns = "id, container_id, object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint";
+        internal const string Columns = "id, container_id, object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id";
         private const string _Live = "(expires_utc IS NULL OR expires_utc > now())";
         private const string _ExpiredFlag = "(expires_utc IS NOT NULL AND expires_utc <= now()) AS expired";
         private const string _UniqueViolation = "23505";
@@ -542,6 +542,38 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
         }
 
+        /// <inheritdoc />
+        public async Task<bool> RecordPendingAsync(Extent pending, CancellationToken token = default)
+        {
+            if (pending == null) throw new ArgumentNullException(nameof(pending));
+            if (String.IsNullOrEmpty(pending.StorageLocation)) throw new ArgumentException("An intent row needs the file's storage location.", nameof(pending));
+
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(Queries.ExtentReferenceQueries.InsertPending))
+            {
+                cmd.Parameters.AddWithValue("id", pending.Id);
+                cmd.Parameters.AddWithValue("cid", pending.ContainerId);
+                cmd.Parameters.AddWithValue("key", pending.Key);
+                cmd.Parameters.AddWithValue("driver", pending.StorageDriver.ToString());
+                cmd.Parameters.AddWithValue("loc", pending.StorageLocation);
+                cmd.Parameters.AddWithValue("vt", (short)pending.ValueType);
+                cmd.Parameters.AddWithValue("ver", pending.Version);
+                cmd.Parameters.Add(new NpgsqlParameter("src", NpgsqlTypes.NpgsqlDbType.Varchar) { Value = (object?)pending.SourceExtentId ?? DBNull.Value });
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+            return true;
+        }
+
+        /// <inheritdoc />
+        public async Task DiscardPendingAsync(string id, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(Queries.ExtentReferenceQueries.DiscardPending))
+            {
+                cmd.Parameters.AddWithValue("id", id);
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
         /// <summary>
         /// Of the given extent identifiers, return those that have a row in any state, in one query.
         /// </summary>
@@ -631,25 +663,40 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
         private static string PrefixColumns()
         {
-            return "e.id, e.container_id, e.object_key, e.state, e.size_bytes, e.sha256, e.md5, e.etag, e.content_type, e.storage_driver, e.storage_location, e.has_metadata_object, e.created_utc, e.last_update_utc, e.expires_utc, e.value_type, e.version, e.member_count, e.member_bytes, e.snapshot_utc, e.encoding_hint";
+            return "e.id, e.container_id, e.object_key, e.state, e.size_bytes, e.sha256, e.md5, e.etag, e.content_type, e.storage_driver, e.storage_location, e.has_metadata_object, e.created_utc, e.last_update_utc, e.expires_utc, e.value_type, e.version, e.member_count, e.member_bytes, e.snapshot_utc, e.encoding_hint, e.source_extent_id, e.file_extent_id";
         }
 
         internal static async Task InsertExtentAsync(NpgsqlConnection connection, NpgsqlTransaction tx, Extent extent, CancellationToken token)
         {
-            await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, " +
-                "value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint) " +
-                "VALUES (@id, @cid, @key, @state, @size, @sha, @md5, @etag, @ct, @driver, @loc, @hasobj, @cu, @lu, @exp, @vt, @ver, @mc, @mb, @snap, @hint);", connection, tx))
+            // A write that recorded an intent row before its file (D37) consumes it here, in the transaction that
+            // makes the extent live. If the janitor already reclaimed the intent (and the file with it), the
+            // write must fail rather than commit a row with no file.
+            ExtentStateEnum state = extent.State;
+            if (state == ExtentStateEnum.Pending)
+            {
+                await using (NpgsqlCommand consume = new NpgsqlCommand(Queries.ExtentReferenceQueries.ConsumePending, connection, tx))
+                {
+                    consume.Parameters.AddWithValue("id", extent.Id);
+                    int consumed = await consume.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                    if (consumed != 1) throw new ConcurrentModificationException("The intent record of extent " + extent.Id + " was reclaimed before the write committed; retry the operation.");
+                }
+                // The row goes in live. The in-memory extent keeps saying Pending so a retried transaction (the
+                // consume above rolled back with it) consumes the intent again; the caller marks it Active once
+                // the write commits.
+                state = ExtentStateEnum.Active;
+            }
+
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(Queries.ExtentReferenceQueries.InsertExtent, connection, tx))
             {
                 cmd.Parameters.AddWithValue("id", extent.Id);
                 cmd.Parameters.AddWithValue("cid", extent.ContainerId);
                 cmd.Parameters.AddWithValue("key", extent.Key);
-                cmd.Parameters.AddWithValue("state", extent.State.ToString());
+                cmd.Parameters.AddWithValue("state", state.ToString());
                 cmd.Parameters.AddWithValue("size", extent.SizeBytes);
                 cmd.Parameters.AddWithValue("sha", extent.Sha256);
-                cmd.Parameters.AddWithValue("md5", (object?)extent.Md5 ?? DBNull.Value);
-                cmd.Parameters.AddWithValue("etag", (object?)extent.Etag ?? DBNull.Value);
-                cmd.Parameters.AddWithValue("ct", (object?)extent.ContentType ?? DBNull.Value);
+                cmd.Parameters.Add(new NpgsqlParameter("md5", NpgsqlTypes.NpgsqlDbType.Varchar) { Value = (object?)extent.Md5 ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("etag", NpgsqlTypes.NpgsqlDbType.Varchar) { Value = (object?)extent.Etag ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("ct", NpgsqlTypes.NpgsqlDbType.Varchar) { Value = (object?)extent.ContentType ?? DBNull.Value });
                 cmd.Parameters.AddWithValue("driver", extent.StorageDriver.ToString());
                 cmd.Parameters.AddWithValue("loc", extent.StorageLocation);
                 cmd.Parameters.AddWithValue("hasobj", extent.HasMetadataObject);
@@ -662,7 +709,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("mb", extent.MemberBytes);
                 cmd.Parameters.Add(new NpgsqlParameter("snap", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = extent.SnapshotUtc.HasValue ? Converters.AsUtc(extent.SnapshotUtc.Value) : DBNull.Value });
                 cmd.Parameters.Add(new NpgsqlParameter("hint", NpgsqlTypes.NpgsqlDbType.Varchar) { Value = (object?)extent.EncodingHint ?? DBNull.Value });
-                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                cmd.Parameters.Add(new NpgsqlParameter("src", NpgsqlTypes.NpgsqlDbType.Varchar) { Value = (object?)extent.SourceExtentId ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("file", NpgsqlTypes.NpgsqlDbType.Varchar) { Value = (object?)extent.FileExtentId ?? DBNull.Value });
+                int inserted = await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+
+                // The extents table no longer has a foreign key to containers (an extent a backup references can
+                // outlive its container), so the insert itself checks the container before making a row live.
+                if (inserted != 1) throw new ContainerNotFoundException(extent.ContainerId);
             }
 
             foreach (string label in extent.Labels)

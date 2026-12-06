@@ -249,6 +249,19 @@ namespace PepperX.Core.Models
         public DateTime? SnapshotUtc { get; set; } = null;
 
         /// <summary>
+        /// Durable mode: for a snapshot extent (one row per snapshot of a structured value, D37), the extent id of
+        /// the live value it was taken from; null for every other extent.
+        /// </summary>
+        public string? SourceExtentId { get; set; } = null;
+
+        /// <summary>
+        /// Durable mode: for an object restored from a backup, the extent whose file this row shares (no payload is
+        /// copied on restore, D37). The file belongs to that extent, which is kept while any row shares it. Null
+        /// when the row owns its file.
+        /// </summary>
+        public string? FileExtentId { get; set; } = null;
+
+        /// <summary>
         /// UTC creation timestamp.
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;

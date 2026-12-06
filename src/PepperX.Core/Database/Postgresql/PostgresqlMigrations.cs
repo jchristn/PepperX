@@ -187,13 +187,81 @@ namespace PepperX.Core.Database.Postgresql
                     @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS object_no_expiry boolean NOT NULL DEFAULT false;"
                 }),
 
-                new SchemaMigration(7, "Native data types", NativeDataTypes())
+                new SchemaMigration(7, "Native data types", NativeDataTypesWithBackups())
             };
         }
 
         #endregion
 
         #region Private-Methods
+
+        private static List<string> NativeDataTypesWithBackups()
+        {
+            List<string> statements = NativeDataTypes();
+            statements.AddRange(BackupsAndReferences());
+            return statements;
+        }
+
+        private static List<string> BackupsAndReferences()
+        {
+            // D37 (M8A-01). Migration 7 is unreleased, so backups and extent references join it. Every statement is
+            // idempotent, so a database already at an earlier build of migration 7 is not re-run; the version
+            // gate applies them to fresh and v0.1.4 databases alike.
+            return new List<string>
+            {
+                // An extent row can outlive its container: a backup may still reference the extent after the
+                // container is deleted. The application checks the container when it makes a row live instead
+                // (PostgresqlExtentMethods.InsertExtentAsync), so no live row ever points at a missing container.
+                @"ALTER TABLE extents DROP CONSTRAINT IF EXISTS extents_container_id_fkey;",
+
+                // Snapshot extents: one row per snapshot of a structured value (state 'Snapshot' while it is the
+                // value's current snapshot), naming the live value it was taken from.
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS source_extent_id varchar(64);",
+                @"CREATE INDEX IF NOT EXISTS ix_extents_source ON extents (source_extent_id) WHERE source_extent_id IS NOT NULL;",
+
+                // A row restored from a backup shares the file of the extent it was restored from. The owner cannot
+                // be dropped while a sharing row exists, and the reference check finds sharing rows by this index.
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS file_extent_id varchar(64) REFERENCES extents(id) ON DELETE RESTRICT;",
+                @"CREATE INDEX IF NOT EXISTS ix_extents_file_extent ON extents (file_extent_id) WHERE file_extent_id IS NOT NULL;",
+
+                // The janitor's two scans: intent rows past their timeout, and retained extents whose last reference
+                // went away.
+                @"CREATE INDEX IF NOT EXISTS ix_extents_pending ON extents (last_update_utc) WHERE state = 'Pending';",
+                @"CREATE INDEX IF NOT EXISTS ix_extents_retained ON extents (id) WHERE state = 'Retained';",
+
+                @"CREATE TABLE IF NOT EXISTS backups (
+                    id varchar(64) PRIMARY KEY,
+                    name varchar(255) NOT NULL,
+                    container_id varchar(64),
+                    container_name varchar(255),
+                    state varchar(16) NOT NULL,
+                    node_id varchar(64),
+                    created_utc timestamptz NOT NULL DEFAULT now(),
+                    completed_utc timestamptz,
+                    expires_utc timestamptz,
+                    object_count bigint NOT NULL DEFAULT 0,
+                    total_bytes bigint NOT NULL DEFAULT 0,
+                    extent_count bigint NOT NULL DEFAULT 0,
+                    planned_objects bigint NOT NULL DEFAULT 0,
+                    processed_objects bigint NOT NULL DEFAULT 0,
+                    export_location text,
+                    error text,
+                    last_update_utc timestamptz NOT NULL DEFAULT now()
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_backups_created ON backups (created_utc DESC, id DESC);",
+                @"CREATE INDEX IF NOT EXISTS ix_backups_expires ON backups (expires_utc) WHERE expires_utc IS NOT NULL;",
+
+                // Deleting a backup releases its references (CASCADE); the database refuses to drop an extent a
+                // backup still needs (RESTRICT). Whether an extent is referenced is computed with indexed EXISTS
+                // checks, never stored, so it cannot drift after a crash.
+                @"CREATE TABLE IF NOT EXISTS backup_extents (
+                    backup_id varchar(64) NOT NULL REFERENCES backups(id) ON DELETE CASCADE,
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE RESTRICT,
+                    PRIMARY KEY (backup_id, extent_id)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_backup_extents_extent ON backup_extents (extent_id);"
+            };
+        }
 
         private static List<string> NativeDataTypes()
         {

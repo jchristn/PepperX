@@ -146,6 +146,13 @@ namespace PepperX.Core.Storage.Format
         public string? EncodingHint { get; set; } = null;
 
         /// <summary>
+        /// For a structured-value snapshot (one extent per snapshot, D37), the live value's extent identifier; the
+        /// snapshot's own identifier is <see cref="ExtentId"/>. Null for strings and for snapshots written before
+        /// v0.2.0 M8A, whose file was named after the live extent.
+        /// </summary>
+        public string? SourceExtentId { get; set; } = null;
+
+        /// <summary>
         /// Format version of the file: set from the file's prefix when read; written as
         /// <see cref="ExtentFormatConstants.StringFormatVersion"/> for strings and
         /// <see cref="ExtentFormatConstants.FormatVersion"/> for structured values.

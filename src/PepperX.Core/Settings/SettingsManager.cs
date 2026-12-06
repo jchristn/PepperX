@@ -152,6 +152,10 @@ namespace PepperX.Core.Settings
             settings.Expiry.SweepIntervalSeconds = OverrideInt("PEPPERX_EXPIRY_SWEEP_INTERVAL_SECONDS", settings.Expiry.SweepIntervalSeconds);
             settings.Expiry.SweepBatchSize = OverrideInt("PEPPERX_EXPIRY_SWEEP_BATCH_SIZE", settings.Expiry.SweepBatchSize);
 
+            settings.Backups.RetentionDays = OverrideInt("PEPPERX_BACKUP_RETENTION_DAYS", settings.Backups.RetentionDays);
+            settings.Backups.MaxBackups = OverrideInt("PEPPERX_BACKUP_MAX_BACKUPS", settings.Backups.MaxBackups);
+            settings.Storage.PendingExtentTimeoutSeconds = OverrideInt("PEPPERX_PENDING_EXTENT_TIMEOUT_SECONDS", settings.Storage.PendingExtentTimeoutSeconds);
+
             string? notificationsEnabled = Environment.GetEnvironmentVariable("PEPPERX_NOTIFICATIONS_ENABLED");
             if (!String.IsNullOrEmpty(notificationsEnabled)) settings.Notifications.Enabled = IsTruthy(notificationsEnabled);
         }

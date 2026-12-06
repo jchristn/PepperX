@@ -98,6 +98,16 @@ namespace PepperX.Core.Services
             response.Nodes = await GetNodesAsync(token).ConfigureAwait(false);
             response.Mode = _Mode.ToString();
             if (_MemoryStore != null) response.Memory = MemoryStatisticsResponse.FromStore(_MemoryStore);
+            if (_Db.Backups != null)
+            {
+                PepperX.Core.Models.ExtentReferenceSummary summary = await _Db.Backups.ReadSummaryAsync(token).ConfigureAwait(false);
+                PepperX.Core.Telemetry.BackupTelemetry.SetSummary(summary);
+                response.Backups = BackupStatisticsResponse.FromSummary(summary);
+            }
+            else
+            {
+                response.Backups = BackupStatisticsResponse.FromSummary(null);
+            }
             return response;
         }
 

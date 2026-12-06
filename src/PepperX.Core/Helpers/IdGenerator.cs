@@ -50,6 +50,15 @@ namespace PepperX.Core.Helpers
         }
 
         /// <summary>
+        /// Generate a backup identifier (prefix <c>bkp_</c>). K-sortable, so newer backups sort after older ones.
+        /// </summary>
+        /// <returns>Backup identifier.</returns>
+        public static string GenerateBackupId()
+        {
+            return _Generator.GenerateKSortable(Constants.BackupIdPrefix, Constants.IdLength);
+        }
+
+        /// <summary>
         /// Generate a node identifier (prefix <c>nod_</c>).
         /// </summary>
         /// <returns>Node identifier.</returns>

@@ -276,6 +276,26 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// <inheritdoc />
         public async Task<Extent> RestoreAsync(Extent extent, ValueEnvelope value, CancellationToken token = default)
         {
+            await RestoreCoreAsync(extent, value, false, token).ConfigureAwait(false);
+            return extent;
+        }
+
+        /// <summary>
+        /// Restore a structured value from a backup (D37): like <see cref="RestoreAsync"/>, but any live value at the
+        /// key is tombstoned in the same transaction, and the new value has no snapshot yet (the snapshot writer
+        /// writes one).
+        /// </summary>
+        /// <param name="extent">The row to create.</param>
+        /// <param name="value">Every member of the value.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The tombstoned rows (Deleting), for the caller to reclaim.</returns>
+        internal Task<List<Extent>> RestoreReplacingAsync(Extent extent, ValueEnvelope value, CancellationToken token)
+        {
+            return RestoreCoreAsync(extent, value, true, token);
+        }
+
+        private async Task<List<Extent>> RestoreCoreAsync(Extent extent, ValueEnvelope value, bool replace, CancellationToken token)
+        {
             if (extent == null) throw new ArgumentNullException(nameof(extent));
             if (value == null) throw new ArgumentNullException(nameof(value));
             if (extent.ValueType != value.ValueType) throw new ArgumentException("The value is a " + value.ValueType + " but the extent is a " + extent.ValueType + ".", nameof(value));
@@ -324,11 +344,42 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             extent.MemberBytes = bytes;
             extent.SizeBytes = bytes;
             extent.LastUpdateUtc = now;
-            extent.SnapshotUtc = now;
+            extent.SnapshotUtc = replace ? (DateTime?)null : now;
+            if (replace) extent.StorageLocation = String.Empty;
 
+            List<Extent> tombstoned = new List<Extent>();
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
+                long countDelta = 1;
+                long byteDelta = bytes;
+                if (replace)
+                {
+                    await using (NpgsqlCommand lockKey = new NpgsqlCommand(Queries.ExtentReferenceQueries.LockKey, connection, tx))
+                    {
+                        lockKey.Parameters.AddWithValue("cid", extent.ContainerId);
+                        lockKey.Parameters.AddWithValue("key", extent.Key);
+                        await lockKey.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                    }
+                    await using (NpgsqlCommand tomb = new NpgsqlCommand(Queries.ExtentReferenceQueries.TombstoneKeyReturning + PostgresqlExtentMethods.Columns + ";", connection, tx))
+                    {
+                        tomb.Parameters.AddWithValue("cid", extent.ContainerId);
+                        tomb.Parameters.AddWithValue("key", extent.Key);
+                        await using (NpgsqlDataReader reader = await tomb.ExecuteReaderAsync(token).ConfigureAwait(false))
+                        {
+                            while (await reader.ReadAsync(token).ConfigureAwait(false)) tombstoned.Add(Converters.ReadExtent(reader));
+                        }
+                    }
+                    long priorVersion = -1;
+                    foreach (Extent old in tombstoned)
+                    {
+                        countDelta -= 1;
+                        byteDelta -= old.SizeBytes;
+                        priorVersion = Math.Max(priorVersion, old.Version);
+                    }
+                    extent.Version = PostgresqlExtentMethods.NextVersion(extent.Version, priorVersion);
+                }
+
                 await PostgresqlExtentMethods.InsertExtentAsync(connection, tx, extent, token).ConfigureAwait(false);
                 switch (value)
                 {
@@ -348,18 +399,27 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         await _Streams.InsertAllAsync(connection, tx, extent.Id, x, token).ConfigureAwait(false);
                         break;
                 }
-                await PostgresqlExtentMethods.AdjustCountersAsync(connection, tx, extent.ContainerId, 1, bytes, token).ConfigureAwait(false);
+                await PostgresqlExtentMethods.AdjustCountersAsync(connection, tx, extent.ContainerId, countDelta, byteDelta, token).ConfigureAwait(false);
                 await tx.CommitAsync(token).ConfigureAwait(false);
             }
 
-            return extent;
+            return tombstoned;
         }
 
         #endregion
 
         #region Private-Methods
 
-        private async Task<ValueEnvelope?> ReadValueAsync(NpgsqlConnection connection, NpgsqlTransaction tx, Extent extent, CancellationToken token)
+        /// <summary>
+        /// Read a whole structured value inside a caller's transaction (the snapshot writer's, or a backup's
+        /// point-in-time read).
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="tx">Transaction.</param>
+        /// <param name="extent">The value's row.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The value, or null for a type whose snapshots arrive in a later phase.</returns>
+        internal async Task<ValueEnvelope?> ReadValueAsync(NpgsqlConnection connection, NpgsqlTransaction tx, Extent extent, CancellationToken token)
         {
             switch (extent.ValueType)
             {

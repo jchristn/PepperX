@@ -123,6 +123,86 @@ namespace PepperX.Core.Storage
         }
 
         /// <summary>
+        /// The location <see cref="WriteAsync"/> will use for an extent, known before the file is written so an
+        /// intent row can name it (D37). The default returns null (unknown), which skips the intent row. Added in
+        /// v0.2.0 with a default implementation.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <returns>Driver-relative location, or null when the driver cannot say in advance.</returns>
+        string? ResolveLocation(string containerId, string extentId)
+        {
+            return null;
+        }
+
+        /// <summary>
+        /// Write a backup's metadata export (D37), replacing any previous one. The default refuses: only drivers
+        /// that keep files hold backups. Added in v0.2.0 with a default implementation.
+        /// </summary>
+        /// <param name="backupId">Backup identifier.</param>
+        /// <param name="content">Export content, read to end.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Driver-relative location of the export.</returns>
+        Task<string> WriteBackupExportAsync(string backupId, System.IO.Stream content, CancellationToken token = default)
+        {
+            throw new NotSupportedException("The " + Name + " storage driver does not store backups.");
+        }
+
+        /// <summary>
+        /// Open a backup's metadata export for reading, or null when it does not exist. Added in v0.2.0 with a
+        /// default implementation.
+        /// </summary>
+        /// <param name="backupId">Backup identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Readable stream the caller disposes, or null.</returns>
+        Task<System.IO.Stream?> OpenBackupExportAsync(string backupId, CancellationToken token = default)
+        {
+            return Task.FromResult<System.IO.Stream?>(null);
+        }
+
+        /// <summary>
+        /// Delete a backup's metadata export. Added in v0.2.0 with a default implementation.
+        /// </summary>
+        /// <param name="backupId">Backup identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when an export was deleted.</returns>
+        Task<bool> DeleteBackupExportAsync(string backupId, CancellationToken token = default)
+        {
+            return Task.FromResult(false);
+        }
+
+        /// <summary>
+        /// Delete only a container's manifest, leaving its extent files: used when a deleted container still has
+        /// extents a backup references (D37). The default does nothing. Added in v0.2.0 with a default
+        /// implementation.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task DeleteContainerManifestAsync(string containerId, CancellationToken token = default)
+        {
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Whether any extent file is stored under a container. A container's storage is removed only when it
+        /// holds none: a file is never destroyed because no row names it (D37). The default scans every location.
+        /// Added in v0.2.0 with a default implementation.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when at least one extent file is stored under the container.</returns>
+        async Task<bool> HasExtentFilesAsync(string containerId, CancellationToken token = default)
+        {
+            string prefix = containerId + "/";
+            await foreach (string location in EnumerateExtentLocationsAsync(token).ConfigureAwait(false))
+            {
+                if (location.Replace('\\', '/').StartsWith(prefix, StringComparison.Ordinal)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Enumerate the driver-relative locations of all stored extents.
         /// </summary>
         /// <returns>Extent locations.</returns>

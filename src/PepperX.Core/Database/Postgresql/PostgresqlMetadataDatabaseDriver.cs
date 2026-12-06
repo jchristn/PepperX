@@ -101,6 +101,11 @@ namespace PepperX.Core.Database.Postgresql
         /// <inheritdoc />
         IStructuredValueMethods? IMetadataDatabaseDriver.StructuredValues => _Structured;
 
+        /// <summary>
+        /// Backups and extent references (D37).
+        /// </summary>
+        public IBackupMethods? Backups => _Backups;
+
         #endregion
 
         #region Private-Members
@@ -118,6 +123,7 @@ namespace PepperX.Core.Database.Postgresql
         private IMultipartMethods? _MultipartUploads;
         private IEventMethods? _Events;
         private PostgresqlStructuredValueMethods? _Structured;
+        private PostgresqlBackupMethods? _Backups;
         private bool _Disposed;
 
         #endregion
@@ -159,6 +165,7 @@ namespace PepperX.Core.Database.Postgresql
             _MultipartUploads = new PostgresqlMultipartMethods(_DataSource);
             _Events = new PostgresqlEventMethods(_DataSource);
             _Structured = new PostgresqlStructuredValueMethods(_DataSource, Hashes, Lists, Sets, SortedSets, Streams);
+            _Backups = new PostgresqlBackupMethods(_DataSource, _Structured);
 
             _Logging?.Info(_Header + "initialized");
         }

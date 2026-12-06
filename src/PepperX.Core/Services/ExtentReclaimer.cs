@@ -1,0 +1,189 @@
+namespace PepperX.Core.Services
+{
+    using System;
+    using System.Collections.Generic;
+    using System.IO;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.Database;
+    using PepperX.Core.Database.Interfaces;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Models;
+    using PepperX.Core.Storage;
+    using SyslogLogging;
+
+    /// <summary>
+    /// The one place extent files are destroyed (D37). An extent that is no longer live is reclaimed under its row
+    /// lock: when a backup or a restored object references it, it is kept as Retained; otherwise its files and row
+    /// are destroyed together. Nothing is ever destroyed because a row is missing. Extents the reclaim releases (a
+    /// structured value's snapshot, a retained extent whose last sharing row went) are reclaimed in turn. A driver
+    /// without backup methods (Memory mode) keeps no files, so the row is simply purged.
+    /// </summary>
+    public sealed class ExtentReclaimer
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// Extents reclaimed in one call at most, counting the released ones, so a chain can never loop. Default 10000.
+        /// </summary>
+        public int MaxChain
+        {
+            get
+            {
+                return _MaxChain;
+            }
+            set
+            {
+                _MaxChain = Math.Clamp(value, 1, 1000000);
+            }
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        private readonly string _Header = "[ExtentReclaimer] ";
+        private readonly IMetadataDatabaseDriver _Db;
+        private readonly IExtentStorageDriver _Storage;
+        private readonly LoggingModule? _Logging;
+        private int _MaxChain = 10000;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate the reclaimer.
+        /// </summary>
+        /// <param name="db">Metadata database driver.</param>
+        /// <param name="storage">Extent storage driver.</param>
+        /// <param name="logging">Optional logging module.</param>
+        /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        public ExtentReclaimer(IMetadataDatabaseDriver db, IExtentStorageDriver storage, LoggingModule? logging = null)
+        {
+            _Db = db ?? throw new ArgumentNullException(nameof(db));
+            _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
+            _Logging = logging;
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Reclaim an extent that is no longer live (Deleting, Pending, or Retained), then everything it releases.
+        /// </summary>
+        /// <param name="extent">The extent.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>What happened to the extent itself.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="extent"/> is null.</exception>
+        public async Task<ExtentReclaimOutcomeEnum> ReclaimAsync(Extent extent, CancellationToken token = default)
+        {
+            if (extent == null) throw new ArgumentNullException(nameof(extent));
+
+            IBackupMethods? backups = _Db.Backups;
+            if (backups == null)
+            {
+                if (!String.IsNullOrEmpty(extent.StorageLocation)) await _Storage.DeleteAsync(extent.StorageLocation, token).ConfigureAwait(false);
+                await _Db.Extents.PurgeAsync(extent.Id, token).ConfigureAwait(false);
+                return ExtentReclaimOutcomeEnum.Destroyed;
+            }
+
+            ExtentReclaimOutcomeEnum first = ExtentReclaimOutcomeEnum.Skipped;
+            Queue<string> queue = new Queue<string>();
+            queue.Enqueue(extent.Id);
+            int handled = 0;
+            while (queue.Count > 0 && handled < _MaxChain)
+            {
+                token.ThrowIfCancellationRequested();
+                string id = queue.Dequeue();
+                ExtentReclaimResult result = await backups.ReclaimAsync(id, DestroyFilesAsync, token).ConfigureAwait(false);
+                if (handled == 0) first = result.Outcome;
+                handled++;
+
+                if (result.Outcome == ExtentReclaimOutcomeEnum.Retained && result.Extent != null)
+                {
+                    await MarkRetainedFileAsync(result.Extent, token).ConfigureAwait(false);
+                }
+                foreach (Extent released in result.Released) queue.Enqueue(released.Id);
+            }
+
+            if (queue.Count > 0)
+            {
+                _Logging?.Warn(_Header + queue.Count + " released extent(s) left for the janitor after reclaiming " + extent.Id);
+            }
+            return first;
+        }
+
+        /// <summary>
+        /// Reclaim several extents, logging (not throwing) individual failures.
+        /// </summary>
+        /// <param name="extents">Extents.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Extents destroyed.</returns>
+        public async Task<int> ReclaimManyAsync(IEnumerable<Extent> extents, CancellationToken token = default)
+        {
+            if (extents == null) return 0;
+            int destroyed = 0;
+            foreach (Extent extent in extents)
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    if (await ReclaimAsync(extent, token).ConfigureAwait(false) == ExtentReclaimOutcomeEnum.Destroyed) destroyed++;
+                }
+                catch (Exception ex) when (!(ex is OperationCanceledException))
+                {
+                    _Logging?.Warn(_Header + "could not reclaim extent " + extent.Id + ", the janitor will retry: " + ex.Message);
+                }
+            }
+            return destroyed;
+        }
+
+        /// <summary>
+        /// Whether a row owns the file at its storage location (and so may delete it). A row sharing another
+        /// extent's file never does; a live structured value owns only a pre-v0.2.0 snapshot named after itself.
+        /// </summary>
+        /// <param name="extent">Row.</param>
+        /// <returns>True when the row owns its file.</returns>
+        public static bool OwnsFile(Extent extent)
+        {
+            if (extent == null) return false;
+            if (String.IsNullOrEmpty(extent.StorageLocation)) return false;
+            if (!String.IsNullOrEmpty(extent.FileExtentId)) return false;
+            if (extent.ValueType != ValueTypeEnum.String && String.IsNullOrEmpty(extent.SourceExtentId))
+            {
+                string name = Path.GetFileNameWithoutExtension(extent.StorageLocation.Replace('\\', '/'));
+                return String.Equals(name, extent.Id, StringComparison.Ordinal);
+            }
+            return true;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private async Task DestroyFilesAsync(Extent row, CancellationToken token)
+        {
+            if (OwnsFile(row)) await _Storage.DeleteAsync(row.StorageLocation, token).ConfigureAwait(false);
+        }
+
+        private async Task MarkRetainedFileAsync(Extent row, CancellationToken token)
+        {
+            // A retained string's file stays, but the object is gone: mark the file so a rebuild from storage alone
+            // does not bring it back. Snapshots and shared rows are never rebuilt as objects from their own file.
+            if (row.ValueType != ValueTypeEnum.String || !OwnsFile(row)) return;
+            try
+            {
+                ExtentExpiryRecord record = new ExtentExpiryRecord { ExtentId = row.Id, ExpiresUtc = DateTime.UtcNow, UpdatedUtc = DateTime.UtcNow };
+                await _Storage.WriteExpiryRecordAsync(row.StorageLocation, record, token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                _Logging?.Debug(_Header + "could not mark retained extent " + row.Id + ": " + ex.Message);
+            }
+        }
+
+        #endregion
+    }
+}

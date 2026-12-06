@@ -68,6 +68,11 @@ namespace PepperX.Core
         public const string SubscriptionIdPrefix = "sub_";
 
         /// <summary>
+        /// Backup identifier prefix.
+        /// </summary>
+        public const string BackupIdPrefix = "bkp_";
+
+        /// <summary>
         /// Total length, including prefix, of generated identifiers.
         /// </summary>
         public const int IdLength = 24;

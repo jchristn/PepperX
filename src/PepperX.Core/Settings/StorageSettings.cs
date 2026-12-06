@@ -63,6 +63,23 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Durable mode: seconds an extent intent row (written before its file, D37) may stay uncommitted before
+        /// the janitor reclaims it and its file. Longer than any write can take. Clamped to the range 60 to
+        /// 604,800. Default 3,600.
+        /// </summary>
+        public int PendingExtentTimeoutSeconds
+        {
+            get
+            {
+                return _PendingExtentTimeoutSeconds;
+            }
+            set
+            {
+                _PendingExtentTimeoutSeconds = Math.Clamp(value, 60, 604800);
+            }
+        }
+
+        /// <summary>
         /// Largest JSON value envelope accepted on a write over REST, S3, WebSockets, or MCP, in bytes.
         /// Clamped to the range 1 KiB to 1 GiB. Default 64 MiB.
         /// </summary>
@@ -246,6 +263,7 @@ namespace PepperX.Core.Settings
         private DiskStorageSettings _Disk = new DiskStorageSettings();
         private MemoryStorageSettings _Memory = new MemoryStorageSettings();
         private int _StructuredSnapshotDelaySeconds = 5;
+        private int _PendingExtentTimeoutSeconds = 3600;
         private long _MaxStructuredWriteBytes = 67108864L;
         private int _MaxRenderMembers = 100000;
         private long _MaxJsonDocumentBytes = 67108864L;

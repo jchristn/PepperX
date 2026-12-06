@@ -66,6 +66,14 @@ namespace PepperX.Core.Events
         public string? Reason { get; set; } = null;
 
         /// <summary>
+        /// For a backup event (<see cref="ObjectEventTypeEnum.BackupCreated"/>, <see cref="ObjectEventTypeEnum.BackupDeleted"/>,
+        /// <see cref="ObjectEventTypeEnum.BackupRestored"/>), the backup identifier; otherwise null. A backup event's
+        /// <see cref="Key"/> is the backup identifier too, its <see cref="ContainerName"/> the backed-up (or restored-into)
+        /// container or empty for a whole node, and its <see cref="SizeBytes"/> the bytes captured or restored.
+        /// </summary>
+        public string? BackupId { get; set; } = null;
+
+        /// <summary>
         /// The key's version after the change, when known. Null otherwise.
         /// </summary>
         public long? Version { get; set; } = null;

@@ -20,6 +20,21 @@ namespace PepperX.Core.Responses
         public MemoryStatisticsResponse? Memory { get; set; } = null;
 
         /// <summary>
+        /// The backup section (D37). On a Memory-mode node it reports <c>Applicable: false</c>.
+        /// </summary>
+        public BackupStatisticsResponse Backups
+        {
+            get
+            {
+                return _Backups;
+            }
+            set
+            {
+                _Backups = value ?? new BackupStatisticsResponse { Applicable = false };
+            }
+        }
+
+        /// <summary>
         /// Total number of containers.
         /// </summary>
         public long ContainerCount { get; set; } = 0;
@@ -83,6 +98,7 @@ namespace PepperX.Core.Responses
 
         #region Private-Members
 
+        private BackupStatisticsResponse _Backups = new BackupStatisticsResponse { Applicable = false };
         private List<ContainerStatistics> _Containers = new List<ContainerStatistics>();
         private List<NodeResponse> _Nodes = new List<NodeResponse>();
 
