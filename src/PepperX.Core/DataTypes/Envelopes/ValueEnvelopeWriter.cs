@@ -53,6 +53,14 @@ namespace PepperX.Core.DataTypes.Envelopes
                         return ms.ToArray();
                     }
 
+                    if (envelope is PepperX.Core.DataTypes.Probabilistic.SketchEnvelope sketch)
+                    {
+                        PepperX.Core.DataTypes.Probabilistic.SketchEnvelopeCodec.Write(w, sketch);
+                        w.WriteEndObject();
+                        w.Flush();
+                        return ms.ToArray();
+                    }
+
                     bool base64 = NeedsBase64(envelope);
                     w.WriteString("Encoding", base64 ? nameof(ValueEnvelopeEncodingEnum.Base64) : nameof(ValueEnvelopeEncodingEnum.Utf8));
                     w.WriteNumber("Count", Math.Max(envelope.Count, envelope.PresentCount()));

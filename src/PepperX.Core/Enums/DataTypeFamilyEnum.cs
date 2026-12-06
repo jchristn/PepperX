@@ -53,6 +53,31 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// Streams and consumer groups.
         /// </summary>
-        Stream
+        Stream,
+
+        /// <summary>
+        /// Scalable Bloom filters (<c>BF.*</c>).
+        /// </summary>
+        Bloom,
+
+        /// <summary>
+        /// Cuckoo filters (<c>CF.*</c>).
+        /// </summary>
+        Cuckoo,
+
+        /// <summary>
+        /// Count-min sketches (<c>CMS.*</c>).
+        /// </summary>
+        CountMin,
+
+        /// <summary>
+        /// Top-K sketches (<c>TOPK.*</c>).
+        /// </summary>
+        TopK,
+
+        /// <summary>
+        /// T-digests (<c>TDIGEST.*</c>).
+        /// </summary>
+        TDigest
     }
 }
