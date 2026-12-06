@@ -148,6 +148,47 @@ namespace PepperX.Core.Services
             }
         }
 
+        /// <summary>
+        /// Snapshot lag now: how long the oldest value still marked dirty on this node has waited since it was
+        /// first marked. Zero when nothing is pending.
+        /// </summary>
+        public TimeSpan SnapshotLag
+        {
+            get
+            {
+                DateTime oldest = DateTime.MaxValue;
+                foreach (KeyValuePair<string, DateTime> entry in _Dirty)
+                {
+                    if (entry.Value < oldest) oldest = entry.Value;
+                }
+                if (oldest == DateTime.MaxValue) return TimeSpan.Zero;
+                TimeSpan lag = DateTime.UtcNow - oldest;
+                return lag < TimeSpan.Zero ? TimeSpan.Zero : lag;
+            }
+        }
+
+        /// <summary>
+        /// Lag of the most recent snapshot written for a dirty value: from its first mark to its record.
+        /// </summary>
+        public TimeSpan LastSnapshotLag
+        {
+            get
+            {
+                return TimeSpan.FromTicks(Interlocked.Read(ref _LastLagTicks));
+            }
+        }
+
+        /// <summary>
+        /// Largest mark-to-record lag of any snapshot written for a dirty value since start.
+        /// </summary>
+        public TimeSpan MaxSnapshotLag
+        {
+            get
+            {
+                return TimeSpan.FromTicks(Interlocked.Read(ref _MaxLagTicks));
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -170,6 +211,8 @@ namespace PepperX.Core.Services
         private long _Skipped;
         private long _Superseded;
         private long _Failed;
+        private long _LastLagTicks;
+        private long _MaxLagTicks;
         private bool _Disposed;
 
         #endregion
@@ -432,6 +475,19 @@ namespace PepperX.Core.Services
 
         #region Private-Methods
 
+        private void RecordLag(TimeSpan lag)
+        {
+            long ticks = Math.Max(0, lag.Ticks);
+            Interlocked.Exchange(ref _LastLagTicks, ticks);
+            long max = Interlocked.Read(ref _MaxLagTicks);
+            while (ticks > max)
+            {
+                long seen = Interlocked.CompareExchange(ref _MaxLagTicks, ticks, max);
+                if (seen == max) break;
+                max = seen;
+            }
+        }
+
         private void Tick()
         {
             if (Interlocked.CompareExchange(ref _Running, 1, 0) != 0) return;
@@ -470,7 +526,11 @@ namespace PepperX.Core.Services
                 if (!_Dirty.TryRemove(entry)) continue;
                 try
                 {
-                    if (await WriteSnapshotAsync(entry.Key, token).ConfigureAwait(false)) written++;
+                    if (await WriteSnapshotAsync(entry.Key, token).ConfigureAwait(false))
+                    {
+                        written++;
+                        RecordLag(DateTime.UtcNow - entry.Value);
+                    }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
