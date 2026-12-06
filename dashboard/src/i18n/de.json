@@ -652,7 +652,7 @@
       "RespMaxTransactionCommands": "Höchstzahl der Befehle, die in einem MULTI oder Transaktionsaufruf eingereiht werden.",
       "RespMaxSubscriptionsPerConnection": "Höchstzahl der Kanäle und Muster, die eine Verbindung abonnieren darf.",
       "RespPubSubOutputBufferBytes": "Ein Abonnent, der weiter zurückliegt, wird getrennt.",
-      "RespStreamNodeMaxEntries": "Einträge pro Stream-Speicherknoten."
+      "RespStreamNodeMaxEntries": "Einträge pro Stream-Speicherknoten; 0 bedeutet keine Begrenzung der Einträge."
     },
     "storageErrors": {
       "integer": "Geben Sie eine ganze Zahl ein.",
@@ -898,7 +898,7 @@
     "unavailable": "Die Suche ist auf diesem Knoten nicht verfügbar",
     "unavailableHint": "Der Knoten hat geantwortet, dass die Suchbefehle unbekannt sind. Sie kommen mit der Abfrage-Engine; alles andere in der Konsole funktioniert auch ohne sie.",
     "noIndexes": "Keine Suchindizes",
-    "noIndexesHint": "Erstellen Sie einen mit FT.CREATE in der Befehlskonsole und kehren Sie dann hierher zurück.",
+    "noIndexesHint": "Erstellen Sie einen mit Index erstellen oder mit FT.CREATE in der Befehlskonsole.",
     "indexTitle": "Index {{name}}",
     "prefixes": "Präfixe: {{prefixes}}",
     "documents": "Dokumente",
@@ -939,7 +939,22 @@
     "count": "Anzahl",
     "removeStep": "Schritt entfernen",
     "runAggregate": "Aggregation ausführen",
-    "total": "Ergebnisse: {{formatted}}"
+    "total": "Ergebnisse: {{formatted}}",
+    "createIndex": "Index erstellen",
+    "dropIndex": "Index löschen",
+    "dbZeroHint": "Suchindizes lassen sich nur in einem Container anlegen, der der RESP-Datenbank 0 zugeordnet ist (oder keiner RESP-Datenbank). Redis lehnt FT.CREATE in jeder anderen Datenbank ab.",
+    "dbZeroBlocked": "Container {{container}} ist der RESP-Datenbank {{database}} zugeordnet und kann daher keine Suchindizes enthalten. Ordnen Sie ihn der Datenbank 0 zu (Container, RESP-Datenbank) oder wählen Sie einen anderen Container.",
+    "dbZeroError": "Der Server hat den Index abgelehnt: \"Cannot create index on db != 0\". Container {{container}} ist der RESP-Datenbank {{database}} zugeordnet; Indizes lassen sich nur in einem Container der Datenbank 0 anlegen.",
+    "createTitle": "Suchindex in {{container}} erstellen",
+    "createOn": "Schlüsseltyp",
+    "createPrefixes": "Schlüsselpräfixe",
+    "createPrefixesHint": "Durch Kommas getrennt. Leer lassen, um jeden Schlüssel des Typs zu indizieren.",
+    "createSchema": "Schema",
+    "createSchemaHint": "Felder so, wie FT.CREATE sie nach SCHEMA erwartet, zum Beispiel: title TEXT SORTABLE price NUMERIC",
+    "createNameRequired": "Geben Sie einen Namen für den Index ein.",
+    "createSchemaRequired": "Geben Sie mindestens ein Schemafeld ein (mit passenden Anführungszeichen).",
+    "dropTitle": "Index {{name}} löschen?",
+    "dropMessage": "FT.DROPINDEX entfernt den Index {{name}}. Die indizierten Schlüssel bleiben im Container."
   },
   "backups": {
     "title": "Backups",

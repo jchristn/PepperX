@@ -107,6 +107,20 @@ namespace PepperX.Core.Telemetry
         }
 
         /// <summary>
+        /// Search indexes across the registered stores (<c>pepperx.search.indexes</c>).
+        /// </summary>
+        /// <returns>Index count.</returns>
+        internal static long SearchIndexCount()
+        {
+            long total = 0;
+            foreach (MemoryStore store in Snapshot())
+            {
+                foreach (MemoryContainer container in store.GetContainers()) total += container.SearchIndexCount;
+            }
+            return total;
+        }
+
+        /// <summary>
         /// Key counts by lower-case value type across the registered stores.
         /// </summary>
         /// <returns>Type name to key count (types with keys only).</returns>

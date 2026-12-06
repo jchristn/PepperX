@@ -245,7 +245,6 @@ namespace PepperX.Core.DataTypes.Rdb
         private static readonly long[] _OptimizationLevel = new long[] { 4096, 8192, 16384, 32768, 65536 };
         private static readonly long _SizeSafetyLimit = 8192;
         private static readonly long _SizeEstimateOverhead = 8;
-        private static readonly long _StreamListpackMaxSize = 1L << 30;
         private static readonly long _ExpireTimeMax = (1L << 48) - 1;
         private static readonly string _ModuleCharset = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -1541,24 +1540,18 @@ namespace PepperX.Core.DataTypes.Rdb
         private List<StreamNode> BuildStreamNodes(List<StreamEntry> entries)
         {
             List<StreamNode> nodes = new List<StreamNode>();
-            long maxBytes = _StreamNodeMaxBytes;
-            if (maxBytes == 0 || maxBytes > _StreamListpackMaxSize) maxBytes = _StreamListpackMaxSize;
+            StreamNodeSizer sizer = new StreamNodeSizer(_StreamNodeMaxEntries, _StreamNodeMaxBytes);
             StreamNode? node = null;
             foreach (StreamEntry e in entries)
             {
-                long total = 0;
-                for (int i = 0; i < e.Fields.Count; i++) total += e.Fields[i].Length;
-                if (node != null)
-                {
-                    if (node.ByteCount() + total >= maxBytes) node = null;
-                    else if (_StreamNodeMaxEntries > 0 && node.Entries.Count >= _StreamNodeMaxEntries) node = null;
-                }
-                if (node == null)
+                bool same;
+                if (sizer.Append(e.Id, e.Fields, out same) || node == null)
                 {
                     node = new StreamNode(e);
                     nodes.Add(node);
                 }
-                node.Add(e);
+                node.Entries.Add(e);
+                node.SameFields.Add(same);
             }
             return nodes;
         }
@@ -1577,46 +1570,13 @@ namespace PepperX.Core.DataTypes.Rdb
 
             public List<bool> SameFields { get; } = new List<bool>();
 
-            private long _EntryBytes = 0;
-
-            private readonly long _MasterBytes = 0;
-
             public StreamNode(StreamEntry first)
             {
                 Master = first.Id;
                 for (int i = 0; i < first.Fields.Count; i += 2) MasterFields.Add(first.Fields[i]);
-                _MasterBytes = ListpackCodec.IntegerEntrySize(0) + ListpackCodec.IntegerEntrySize(MasterFields.Count);
-                foreach (byte[] f in MasterFields) _MasterBytes += ListpackCodec.EntrySize(f);
-                _MasterBytes += ListpackCodec.IntegerEntrySize(0);
             }
 
-            public long ByteCount()
-            {
-                return 6 + 1 + ListpackCodec.IntegerEntrySize(Entries.Count) + _MasterBytes + _EntryBytes;
-            }
-
-            public void Add(StreamEntry e)
-            {
-                int numFields = e.Fields.Count / 2;
-                bool same = numFields == MasterFields.Count;
-                for (int i = 0; same && i < numFields; i++) same = e.Fields[i * 2].AsSpan().SequenceEqual(MasterFields[i]);
-                long size = ListpackCodec.IntegerEntrySize(same ? 2 : 0);
-                size += ListpackCodec.IntegerEntrySize(unchecked((long)(e.Id.Ms - Master.Ms)));
-                size += ListpackCodec.IntegerEntrySize(unchecked((long)(e.Id.Seq - Master.Seq)));
-                if (!same) size += ListpackCodec.IntegerEntrySize(numFields);
-                for (int i = 0; i < numFields; i++)
-                {
-                    if (!same) size += ListpackCodec.EntrySize(e.Fields[i * 2]);
-                    size += ListpackCodec.EntrySize(e.Fields[i * 2 + 1]);
-                }
-                long lpCount = same ? numFields + 3 : numFields * 2 + 4;
-                size += ListpackCodec.IntegerEntrySize(lpCount);
-                _EntryBytes += size;
-                Entries.Add(e);
-                SameFields.Add(same);
-            }
-
-            public byte[] Build()
+        public byte[] Build()
             {
                 ListpackBuilder b = new ListpackBuilder();
                 b.AppendInteger(Entries.Count);

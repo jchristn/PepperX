@@ -54,6 +54,23 @@ namespace PepperX.Core.Database.Postgresql
             }
         }
 
+        /// <summary>
+        /// How many entries from a stream's head <c>XINFO STREAM</c> reads to lay out its nodes under the live
+        /// <c>stream-node-max-entries</c>: a stream up to this length reports Redis's exact <c>radix-tree-keys</c>,
+        /// a longer one an extrapolation from its head. Default 10,000, minimum 1.
+        /// </summary>
+        public int StreamInfoNodeSampleEntries
+        {
+            get
+            {
+                return _StreamInfoNodeSampleEntries;
+            }
+            set
+            {
+                _StreamInfoNodeSampleEntries = Math.Max(1, value);
+            }
+        }
+
         #endregion
 
         #region Internal-Members
@@ -98,7 +115,9 @@ namespace PepperX.Core.Database.Postgresql
         private readonly ObjectEventBus? _Events;
         private readonly StructuredSnapshotWriter? _Snapshots;
         private readonly LoggingModule? _Logging;
+        private readonly PepperXSettings _Settings;
         private int _ConflictRetries = 3;
+        private int _StreamInfoNodeSampleEntries = 10000;
 
         #endregion
 
@@ -133,6 +152,7 @@ namespace PepperX.Core.Database.Postgresql
             _Events = events;
             _Snapshots = snapshots;
             _Logging = logging;
+            _Settings = settings;
         }
 
         #endregion

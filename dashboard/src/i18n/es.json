@@ -652,7 +652,7 @@
       "RespMaxTransactionCommands": "Máximo de comandos en cola en una llamada MULTI o de transacción.",
       "RespMaxSubscriptionsPerConnection": "Máximo de canales y patrones a los que puede suscribirse una conexión.",
       "RespPubSubOutputBufferBytes": "Un suscriptor más atrasado que esto se desconecta.",
-      "RespStreamNodeMaxEntries": "Entradas por nodo de almacenamiento de stream."
+      "RespStreamNodeMaxEntries": "Entradas por nodo de almacenamiento de stream; 0 significa sin límite de entradas."
     },
     "storageErrors": {
       "integer": "Introduce un número entero.",
@@ -898,7 +898,7 @@
     "unavailable": "La búsqueda no está disponible en este nodo",
     "unavailableHint": "El nodo respondió que los comandos de búsqueda son desconocidos. Llegan con el motor de consultas; todo lo demás de la consola funciona sin ellos.",
     "noIndexes": "No hay índices de búsqueda",
-    "noIndexesHint": "Crea uno con FT.CREATE en la consola de comandos y vuelve aquí.",
+    "noIndexesHint": "Crea uno con Crear índice o con FT.CREATE en la consola de comandos.",
     "indexTitle": "Índice {{name}}",
     "prefixes": "Prefijos: {{prefixes}}",
     "documents": "Documentos",
@@ -939,7 +939,22 @@
     "count": "Cantidad",
     "removeStep": "Quitar paso",
     "runAggregate": "Ejecutar agregación",
-    "total": "Resultados: {{formatted}}"
+    "total": "Resultados: {{formatted}}",
+    "createIndex": "Crear índice",
+    "dropIndex": "Eliminar índice",
+    "dbZeroHint": "Los índices de búsqueda solo se pueden crear en un contenedor asignado a la base de datos RESP 0 (o sin base de datos RESP). Redis rechaza FT.CREATE en cualquier otra base de datos.",
+    "dbZeroBlocked": "El contenedor {{container}} está asignado a la base de datos RESP {{database}}, así que no puede tener índices de búsqueda. Asígnalo a la base de datos 0 (Contenedores, base de datos RESP) o elige otro contenedor.",
+    "dbZeroError": "El servidor rechazó el índice: \"Cannot create index on db != 0\". El contenedor {{container}} está asignado a la base de datos RESP {{database}}; los índices solo se pueden crear en un contenedor asignado a la base de datos 0.",
+    "createTitle": "Crear un índice de búsqueda en {{container}}",
+    "createOn": "Tipo de clave",
+    "createPrefixes": "Prefijos de clave",
+    "createPrefixesHint": "Separados por comas. Déjalo vacío para indexar todas las claves del tipo.",
+    "createSchema": "Esquema",
+    "createSchemaHint": "Campos tal como los recibe FT.CREATE después de SCHEMA, por ejemplo: title TEXT SORTABLE price NUMERIC",
+    "createNameRequired": "Escribe un nombre para el índice.",
+    "createSchemaRequired": "Escribe al menos un campo del esquema (con las comillas emparejadas).",
+    "dropTitle": "¿Eliminar el índice {{name}}?",
+    "dropMessage": "FT.DROPINDEX elimina el índice {{name}}. Las claves indexadas se quedan en el contenedor."
   },
   "backups": {
     "title": "Copias de seguridad",

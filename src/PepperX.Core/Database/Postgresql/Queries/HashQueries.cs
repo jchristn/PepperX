@@ -67,6 +67,14 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "SELECT count(*), COALESCE(sum(bytes), 0) FROM gone;";
 
         /// <summary>
+        /// Remove a value's fields whose expiry is at or before <c>@now</c> (lazy field expiry on the command clock).
+        /// Returns the number of fields and bytes removed.
+        /// </summary>
+        internal const string PurgeExpiredAt =
+            "WITH gone AS (DELETE FROM hash_fields WHERE extent_id = @eid AND expires_utc IS NOT NULL AND expires_utc <= @now RETURNING octet_length(field) + octet_length(value) AS bytes) " +
+            "SELECT count(*), COALESCE(sum(bytes), 0) FROM gone;";
+
+        /// <summary>
         /// Binary COPY target for bulk insert.
         /// </summary>
         internal const string CopyIn = "COPY hash_fields (extent_id, field, value, expires_utc) FROM STDIN (FORMAT BINARY)";

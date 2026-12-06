@@ -14,6 +14,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
     using PepperX.Core.DataTypes.Search.Scoring;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Telemetry;
     using SearchValue = PepperX.Core.DataTypes.Search.SearchValue;
     using SearchValueKindEnum = PepperX.Core.DataTypes.Search.SearchValueKindEnum;
 
@@ -28,6 +29,22 @@ namespace PepperX.Core.DataTypes.Search.Engine
         /// <inheritdoc/>
         public async Task<SearchQueryResult> SearchQueryAsync(DataTypeContext context, SearchQueryRequest request, CancellationToken token = default)
         {
+            long started = SearchTelemetry.QueriesEnabled() ? Stopwatch.GetTimestamp() : 0;
+            bool ok = false;
+            try
+            {
+                SearchQueryResult result = await SearchQueryCoreAsync(context, request, token).ConfigureAwait(false);
+                ok = true;
+                return result;
+            }
+            finally
+            {
+                if (started != 0) SearchTelemetry.RecordQuery(SearchTelemetry.CommandSearch, started, ok);
+            }
+        }
+
+        private async Task<SearchQueryResult> SearchQueryCoreAsync(DataTypeContext context, SearchQueryRequest request, CancellationToken token)
+        {
             if (request == null) throw new ArgumentNullException(nameof(request));
             SearchContainerState state = await StateAsync(context, token).ConfigureAwait(false);
             SearchIndexHandle handle = Require(state, request.IndexName);
@@ -38,6 +55,22 @@ namespace PepperX.Core.DataTypes.Search.Engine
         /// <inheritdoc/>
         public async Task<SearchQueryResult> SearchAggregateAsync(DataTypeContext context, SearchAggregateRequest request, CancellationToken token = default)
         {
+            long started = SearchTelemetry.QueriesEnabled() ? Stopwatch.GetTimestamp() : 0;
+            bool ok = false;
+            try
+            {
+                SearchQueryResult result = await SearchAggregateCoreAsync(context, request, token).ConfigureAwait(false);
+                ok = true;
+                return result;
+            }
+            finally
+            {
+                if (started != 0) SearchTelemetry.RecordQuery(SearchTelemetry.CommandAggregate, started, ok);
+            }
+        }
+
+        private async Task<SearchQueryResult> SearchAggregateCoreAsync(DataTypeContext context, SearchAggregateRequest request, CancellationToken token)
+        {
             if (request == null) throw new ArgumentNullException(nameof(request));
             SearchContainerState state = await StateAsync(context, token).ConfigureAwait(false);
             SearchIndexHandle handle = Require(state, request.IndexName);
@@ -47,6 +80,22 @@ namespace PepperX.Core.DataTypes.Search.Engine
 
         /// <inheritdoc/>
         public async Task<SearchQueryResult> SearchCursorReadAsync(DataTypeContext context, SearchCursorRequest request, CancellationToken token = default)
+        {
+            long started = SearchTelemetry.QueriesEnabled() ? Stopwatch.GetTimestamp() : 0;
+            bool ok = false;
+            try
+            {
+                SearchQueryResult result = await SearchCursorReadCoreAsync(context, request, token).ConfigureAwait(false);
+                ok = true;
+                return result;
+            }
+            finally
+            {
+                if (started != 0) SearchTelemetry.RecordQuery(SearchTelemetry.CommandCursor, started, ok);
+            }
+        }
+
+        private async Task<SearchQueryResult> SearchCursorReadCoreAsync(DataTypeContext context, SearchCursorRequest request, CancellationToken token)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             SearchContainerState state = await StateAsync(context, token).ConfigureAwait(false);
@@ -105,6 +154,22 @@ namespace PepperX.Core.DataTypes.Search.Engine
 
         /// <inheritdoc/>
         public async Task<SearchQueryResult> SearchProfileAsync(DataTypeContext context, SearchProfileRequest request, CancellationToken token = default)
+        {
+            long started = SearchTelemetry.QueriesEnabled() ? Stopwatch.GetTimestamp() : 0;
+            bool ok = false;
+            try
+            {
+                SearchQueryResult result = await SearchProfileCoreAsync(context, request, token).ConfigureAwait(false);
+                ok = true;
+                return result;
+            }
+            finally
+            {
+                if (started != 0) SearchTelemetry.RecordQuery(SearchTelemetry.CommandProfile, started, ok);
+            }
+        }
+
+        private async Task<SearchQueryResult> SearchProfileCoreAsync(DataTypeContext context, SearchProfileRequest request, CancellationToken token)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             SearchContainerState state = await StateAsync(context, token).ConfigureAwait(false);

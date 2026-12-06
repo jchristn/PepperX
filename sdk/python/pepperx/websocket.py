@@ -319,8 +319,7 @@ class AsyncPepperXWebsocketClient(DataTypeCommands):
     async def memory_statistics(self) -> MemoryStatistics:
         """Read memory accounting from a Memory-mode node with the ``Memory`` operation.
 
-        Pending M14-02: the operation follows V020_PLAN.md; verify at merge. A server without it does
-        not answer, so the call times out.
+        A Durable node answers with ``applicable`` False and zero counters; it does not raise.
         """
         return MemoryStatistics.from_wire(self._require(await self._send("Memory")))
 

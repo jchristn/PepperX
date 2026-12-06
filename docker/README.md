@@ -6,7 +6,9 @@ port, is set in [`.env`](.env); see [Deployment shapes](#deployment-shapes).
 
 That stack runs PepperX in **Durable mode**, which keeps everything in PostgreSQL and extent files. A
 second compose file, `compose.memory.yaml`, runs one node in **Memory mode**, which keeps everything in
-process memory and persists nothing; see [Memory mode](#memory-mode).
+process memory and persists nothing; see [Memory mode](#memory-mode) and
+[MEMORY_MODE.md](../MEMORY_MODE.md). Both run every data type ([DATA_TYPES.md](../DATA_TYPES.md)) and the
+Query Engine ([SEARCH.md](../SEARCH.md)).
 
 ```bash
 cd docker
@@ -43,8 +45,8 @@ docker compose up -d
 
 | Service | Image |
 |---|---|
-| node1, node2 | `jchristn77/pepperx-server:v0.1.4` |
-| dashboard | `jchristn77/pepperx-dashboard:v0.1.4` |
+| node1, node2 | `jchristn77/pepperx-server:v0.2.0` |
+| dashboard | `jchristn77/pepperx-dashboard:v0.2.0` |
 
 That means this directory works from a bare checkout of just `docker/`, and that everyone running the
 stack gets the same bits rather than whatever their local build produced.
@@ -54,9 +56,9 @@ stack gets the same bits rather than whatever their local build produced.
 From the **repository root**, not from `docker/`:
 
 ```bat
-build-all.bat v0.1.4          :: both images
-build-server.bat v0.1.4       :: just the server
-build-dashboard.bat v0.1.4    :: just the dashboard
+build-all.bat v0.2.0          :: both images
+build-server.bat v0.2.0       :: just the server
+build-dashboard.bat v0.2.0    :: just the dashboard
 ```
 
 These build for `linux/amd64` and `linux/arm64/v8` on Docker Build Cloud and push both the version tag
@@ -112,7 +114,7 @@ leaving it alone changes nothing. A variable set in the shell overrides the file
 |---|---|---|
 | `COMPOSE_PROFILES` | `cluster,telemetry` | See above |
 | `PEPPERX_PROJECT_NAME` | `pepperx` | Compose project name; prefixes volumes and the network |
-| `PEPPERX_VERSION` | `v0.1.4` | Image tag for `pepperx-server` and `pepperx-dashboard` |
+| `PEPPERX_VERSION` | `v0.2.0` | Image tag for `pepperx-server` and `pepperx-dashboard` |
 | `PEPPERX_SERVER_IMAGE`, `PEPPERX_DASHBOARD_IMAGE` | `jchristn77/pepperx-server`, `jchristn77/pepperx-dashboard` | Image repositories, for running a local build |
 | `PEPPERX_TELEMETRY_ENABLED` | `true` | Whether nodes export OTLP at all |
 | `PEPPERX_OTLP_ENDPOINT` | `http://otel-collector:4317` | Where nodes send metrics, traces, and logs |
@@ -271,6 +273,9 @@ COMPOSE_PROFILES= PEPPERX_MEMORY_OTLP_ENDPOINT=http://host.docker.internal:4317 
 ```
 
 The Durable nodes and the Memory node never share data, even when their telemetry lands in one place.
+Every series carries a `pepperx_mode` label (`Durable` or `Memory`), and Grafana provisions the
+`PepperX - Memory` and `PepperX - Data Types` dashboards in both stacks; see
+[TELEMETRY.md](../TELEMETRY.md#grafana-dashboards).
 
 ---
 
@@ -361,6 +366,8 @@ bring back payloads.
 
 A Memory-mode node has nothing on disk to copy and refuses backups. Export what you need through the
 API before you stop it.
+
+See [BACKUPS.md](../BACKUPS.md) for the full backup and restore reference.
 
 ---
 
@@ -531,7 +538,10 @@ The Memory stack has no data volume. Its only volumes belong to the bundled tele
 
 Losing `postgres-data` is recoverable: the extents are self-describing, so
 `POST /v1.0/admin/rehydrate` with `{"Mode":"Rebuild"}` reconstructs the entire database by reading
-extent headers off disk. Losing `extent-data` is not: that is the actual data.
+extent headers off disk, with structured values as of their last snapshot. Objects that were deleted
+but kept for a backup (`Retained` extents) are not recovered by a storage-only rebuild; restore them
+with `rehydrate --from-backup <id>`. Losing `extent-data` is not recoverable: that is the actual data.
+Extent files that no database row names are reported by the janitor and never deleted.
 
 ---
 

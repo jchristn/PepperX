@@ -3,7 +3,7 @@ namespace PepperX.Sdk.Models
     using System;
 
     /// <summary>
-    /// One of the largest keys on a Memory-mode node. Shape from V020_PLAN.md M13-03; verify at merge.
+    /// One of the largest keys on a Memory-mode node.
     /// </summary>
     public class TopKeyEntry
     {
@@ -23,6 +23,12 @@ namespace PepperX.Sdk.Models
 
         /// <summary>Member count of a structured value; zero for strings.</summary>
         public long MemberCount { get; set; } = 0;
+
+        /// <summary>When the key expires (UTC), or null when it has no expiry.</summary>
+        public DateTime? ExpiresUtc { get; set; } = null;
+
+        /// <summary>Seconds since the key was last read or written.</summary>
+        public long IdleSeconds { get; set; } = 0;
 
         #endregion
 

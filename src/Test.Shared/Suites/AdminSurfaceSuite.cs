@@ -328,7 +328,7 @@ namespace Test.Shared.Suites
                             { "RespMaxTransactionCommands", "0" },
                             { "RespMaxSubscriptionsPerConnection", "0" },
                             { "RespPubSubOutputBufferBytes", "1" },
-                            { "RespStreamNodeMaxEntries", "0" },
+                            { "RespStreamNodeMaxEntries", "-1" },
                             { "RequestHistoryMemoryMaxEntries", "-1" }
                         };
                         foreach (KeyValuePair<string, string> pair in bad)

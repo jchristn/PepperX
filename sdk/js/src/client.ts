@@ -47,6 +47,7 @@ import type {
 } from './types.js';
 import {
   CommandReply,
+  SearchIndexInfo,
   VALUE_ENVELOPE_CONTENT_TYPE,
   commandToWire,
   parseValueEnvelope,
@@ -494,6 +495,18 @@ export class PepperXClient extends PepperXDataTypeClient {
     return toPage(await response.json(), toBackup);
   }
 
+  /**
+   * Read a search index's definition and statistics through the REST index route
+   * (`GET /v1.0/containers/{container}/indexes/{name}`, the `FT.INFO` fields as JSON). Resolves null
+   * when the container or the index does not exist.
+   */
+  async readIndexInfo(container: string, name: string): Promise<SearchIndexInfo | null> {
+    const response = await this.send('GET', `/v1.0/containers/${encodeURIComponent(container)}/indexes/${encodeURIComponent(name)}`);
+    if (response.status === 404) return null;
+    await this.throwIfError(response);
+    return SearchIndexInfo.fromReply(await response.json());
+  }
+
   /** Read a backup, or resolve null when it does not exist. */
   async readBackup(id: string): Promise<Backup | null> {
     const response = await this.send('GET', `/v1.0/backups/${encodeURIComponent(id)}`);
@@ -537,10 +550,8 @@ export class PepperXClient extends PepperXDataTypeClient {
   }
 
   /**
-   * Read the Memory-mode memory section.
-   *
-   * Pending M13-03: `GET /v1.0/admin/memory`, shape from V020_PLAN.md; verify at merge.
-   * @throws {NotSupportedInModeError} On a Durable node.
+   * Read memory accounting (`GET /v1.0/admin/memory`). A Durable node answers with `applicable`
+   * false and zero counters; it does not throw.
    */
   async memoryStatistics(): Promise<MemoryStatistics> {
     const response = await this.send('GET', '/v1.0/admin/memory');
@@ -549,10 +560,8 @@ export class PepperXClient extends PepperXDataTypeClient {
   }
 
   /**
-   * Read the largest keys on a Memory-mode node.
-   *
-   * Pending M13-03: `GET /v1.0/admin/memory/top-keys`, shape from V020_PLAN.md; verify at merge.
-   * @throws {NotSupportedInModeError} On a Durable node.
+   * Read the largest keys on a Memory-mode node (`GET /v1.0/admin/memory/top-keys`). A Durable
+   * node answers with `applicable` false and no keys; it does not throw.
    */
   async topKeys(count?: number, container?: string): Promise<TopKeysResponse> {
     const query: string[] = [];

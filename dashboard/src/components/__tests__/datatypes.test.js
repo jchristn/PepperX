@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ApiClient, {
   ENVELOPE_CONTENT_TYPE,
+  isIndexDbZeroError,
   isMissingRouteError,
   isUnknownCommandError,
   toEnumerationBody,
@@ -39,7 +40,9 @@ import {
 } from '../../utils/valueTypes.js';
 import {
   buildAggregatePipeline,
+  buildCreateIndexArgs,
   buildSearchOptions,
+  canCreateIndexOn,
   fieldList,
   highlightParts,
   indexSummary,
@@ -324,11 +327,53 @@ describe('search builders', () => {
     const summary = indexSummary([
       'index_name', 'idx',
       'index_definition', ['key_type', 'HASH', 'prefixes', ['doc:']],
-      'attributes', [['identifier', 'title', 'attribute', 'title', 'type', 'TEXT', 'SORTABLE', 'SORTABLE']],
+      'attributes', [['identifier', 'title', 'attribute', 'title', 'type', 'TEXT', 'WEIGHT', '1', 'SORTABLE']],
       'num_docs', '3', 'num_terms', '10', 'hash_indexing_failures', '0', 'indexing', '0', 'percent_indexed', '1',
     ]);
     expect(summary).toMatchObject({ name: 'idx', keyType: 'HASH', prefixes: ['doc:'], documents: 3, terms: 10, failures: 0, indexing: false });
-    expect(summary.attributes[0]).toMatchObject({ identifier: 'title', type: 'TEXT', options: ['SORTABLE'] });
+    expect(summary.attributes[0]).toMatchObject({ identifier: 'title', type: 'TEXT', options: ['WEIGHT=1', 'SORTABLE'], flags: ['SORTABLE'] });
+  });
+
+  // Attribute layouts captured from Redis 8.12.1 FT.INFO: RESP2 lists value-less flags inline after the
+  // keyed options; RESP3 (and the REST route's JSON) carries them in a `flags` array.
+  const RESP2_ATTRIBUTES = [
+    ['identifier', 't', 'attribute', 't', 'type', 'TEXT', 'WEIGHT', '2', 'SORTABLE', 'NOSTEM'],
+    ['identifier', 'u', 'attribute', 'u', 'type', 'TEXT', 'WEIGHT', '1', 'SORTABLE', 'UNF', 'NOINDEX'],
+    ['identifier', 'g', 'attribute', 'g', 'type', 'TAG', 'SEPARATOR', ';', 'CASESENSITIVE', 'WITHSUFFIXTRIE'],
+    ['identifier', 'n', 'attribute', 'n', 'type', 'NUMERIC', 'INDEXMISSING'],
+    ['identifier', 'e', 'attribute', 'e', 'type', 'TEXT', 'WEIGHT', '1', 'INDEXEMPTY'],
+    ['identifier', 'v', 'attribute', 'v', 'type', 'VECTOR', 'algorithm', 'FLAT', 'data_type', 'FLOAT32', 'dim', '2', 'distance_metric', 'L2'],
+  ];
+  const EXPECTED_ATTRIBUTES = [
+    { identifier: 't', type: 'TEXT', flags: ['SORTABLE', 'NOSTEM'], options: ['WEIGHT=2', 'SORTABLE', 'NOSTEM'] },
+    { identifier: 'u', type: 'TEXT', flags: ['SORTABLE', 'UNF', 'NOINDEX'], options: ['WEIGHT=1', 'SORTABLE', 'UNF', 'NOINDEX'] },
+    { identifier: 'g', type: 'TAG', flags: ['CASESENSITIVE', 'WITHSUFFIXTRIE'], options: ['SEPARATOR=;', 'CASESENSITIVE', 'WITHSUFFIXTRIE'] },
+    { identifier: 'n', type: 'NUMERIC', flags: ['INDEXMISSING'], options: ['INDEXMISSING'] },
+    { identifier: 'e', type: 'TEXT', flags: ['INDEXEMPTY'], options: ['WEIGHT=1', 'INDEXEMPTY'] },
+    { identifier: 'v', type: 'VECTOR', flags: [], options: ['algorithm=FLAT', 'data_type=FLOAT32', 'dim=2', 'distance_metric=L2'] },
+  ];
+
+  it('keeps every value-less field flag from a RESP2 FT.INFO reply', () => {
+    const summary = indexSummary(['index_name', 'idx', 'attributes', RESP2_ATTRIBUTES]);
+    expect(summary.attributes).toEqual(EXPECTED_ATTRIBUTES.map((entry) => ({ ...entry, attribute: entry.identifier })));
+  });
+
+  it('keeps every field flag from the RESP3 and JSON layouts with a flags list', () => {
+    const objects = [
+      { identifier: 't', attribute: 't', type: 'TEXT', WEIGHT: '2', flags: ['SORTABLE', 'NOSTEM'] },
+      { identifier: 'u', attribute: 'u', type: 'TEXT', WEIGHT: '1', flags: ['SORTABLE', 'UNF', 'NOINDEX'] },
+      { identifier: 'g', attribute: 'g', type: 'TAG', SEPARATOR: ';', flags: ['CASESENSITIVE', 'WITHSUFFIXTRIE'] },
+      { identifier: 'n', attribute: 'n', type: 'NUMERIC', flags: ['INDEXMISSING'] },
+      { identifier: 'e', attribute: 'e', type: 'TEXT', WEIGHT: '1', flags: ['INDEXEMPTY'] },
+      { identifier: 'v', attribute: 'v', type: 'VECTOR', algorithm: 'FLAT', data_type: 'FLOAT32', dim: 2, distance_metric: 'L2', flags: [] },
+    ];
+    const fromJson = indexSummary({ index_name: 'idx', attributes: objects });
+    expect(fromJson.attributes).toEqual(EXPECTED_ATTRIBUTES.map((entry) => ({ ...entry, attribute: entry.identifier })));
+
+    // RESP3 maps that arrive as flat arrays still carry `flags` as a key.
+    const flat = objects.map((entry) => Object.entries(entry).flat());
+    const fromFlat = indexSummary({ index_name: 'idx', attributes: flat });
+    expect(fromFlat.attributes.map((entry) => entry.flags)).toEqual(EXPECTED_ATTRIBUTES.map((entry) => entry.flags));
   });
 
   it('splits highlighted text into marked parts without HTML', () => {
@@ -481,6 +526,22 @@ describe('api helpers for data types', () => {
   it('normalizes index name lists', () => {
     expect(toIndexNames(['b', 'a'])).toEqual(['a', 'b']);
     expect(toIndexNames({ Indexes: [{ Name: 'x' }] })).toEqual(['x']);
+  });
+
+  it('recognizes the database 0 refusal of FT.CREATE', () => {
+    expect(isIndexDbZeroError({ errorType: 'CommandError', message: 'Cannot create index on db != 0' })).toBe(true);
+    expect(isIndexDbZeroError({ errorType: 'CommandError', message: 'SEARCH_INDEX_EXISTS Index already exists' })).toBe(false);
+  });
+
+  it('builds FT.CREATE arguments and knows which containers can hold indexes', () => {
+    expect(buildCreateIndexArgs({ on: 'JSON', prefixes: 'a:, b:', schema: '$.t AS t TAG SEPARATOR ";"' })).toEqual([
+      'ON', 'JSON', 'PREFIX', 2, 'a:', 'b:', 'SCHEMA', '$.t', 'AS', 't', 'TAG', 'SEPARATOR', ';',
+    ]);
+    expect(buildCreateIndexArgs({ schema: 't TEXT' })).toEqual(['ON', 'HASH', 'SCHEMA', 't', 'TEXT']);
+    expect(buildCreateIndexArgs({ schema: 't "TEXT' })).toBeNull();
+    expect(canCreateIndexOn({ RespDatabaseIndex: 0 })).toBe(true);
+    expect(canCreateIndexOn({ Name: 'unmapped' })).toBe(true);
+    expect(canCreateIndexOn({ RespDatabaseIndex: 2 })).toBe(false);
   });
 });
 

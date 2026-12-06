@@ -19,7 +19,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-RDB-70 to T-RDB-75: <c>DUMP</c> and <c>RESTORE</c> through the Memory and Durable engines (D26), checked
+    /// T-RDB-70 to T-RDB-76: <c>DUMP</c> and <c>RESTORE</c> through the Memory and Durable engines (D26), checked
     /// against the reference Redis 8.12.1 when it is reachable: byte-identical payloads where Redis is
     /// deterministic, cross-restores both ways for every type, the RESTORE options over RESP, the access-clock
     /// hints, the object events, and the member-level state (set-member and hash-field expiries, stream groups,
@@ -86,6 +86,73 @@ namespace Test.Shared.Suites
             {
                 await OnEnginesAsync(MemberStateAsync, ct).ConfigureAwait(false);
             }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "T-RDB-76", "T-RDB-76: RESTORE REPLACE of a compaction source or destination unlinks its rules over RESP on both targets, as Redis does (database 0)", async ct =>
+            {
+                List<RawResp> clients = new List<RawResp>();
+                try
+                {
+                    foreach (TestTargetEnum target in TestTarget.All)
+                    {
+                        if (target == TestTargetEnum.Durable && !PostgresTestFixture.IsAvailable()) continue;
+                        RestTestServer server = await SharedServer.GetAsync(target, ct).ConfigureAwait(false);
+                        RawResp client = await RawResp.ConnectAsync("127.0.0.1:" + server.RespPort.ToString(CultureInfo.InvariantCulture), ct).ConfigureAwait(false);
+                        clients.Add(client);
+                        await RestoreUnlinksRulesAsync(client, target.ToString()).ConfigureAwait(false);
+                    }
+                    if (RedisReference.IsAvailable())
+                    {
+                        // RedisTimeSeries 8.12.1 mishandles rules outside database 0 (M11A-04), so the reference runs there.
+                        RawResp redis = await RawResp.ConnectAsync(RedisReference.Endpoint, CancellationToken.None).ConfigureAwait(false);
+                        clients.Add(redis);
+                        await RestoreUnlinksRulesAsync(redis, "Redis").ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    foreach (RawResp c in clients) c.Dispose();
+                }
+            }));
+        }
+
+        private static async Task RestoreUnlinksRulesAsync(RawResp c, string name)
+        {
+            string p = "trdb:m11c:rules:" + Guid.NewGuid().ToString("N").Substring(0, 8) + ":";
+            string src = p + "src";
+            string dst = p + "dst";
+            string plain = p + "plain";
+            try
+            {
+                foreach (string replaced in new string[] { dst, src })
+                {
+                    string label = name + ": RESTORE REPLACE of the " + (replaced == dst ? "destination" : "source");
+                    await c.CommandAsync("DEL", src, dst, plain).ConfigureAwait(false);
+                    Check.Equal("+OK\r\n", await c.CommandAsync("TS.CREATE", src).ConfigureAwait(false), label + ": create src");
+                    Check.Equal("+OK\r\n", await c.CommandAsync("TS.CREATE", dst).ConfigureAwait(false), label + ": create dst");
+                    Check.Equal("+OK\r\n", await c.CommandAsync("TS.CREATERULE", src, dst, "AGGREGATION", "sum", "10").ConfigureAwait(false), label + ": rule");
+                    Check.Equal("+OK\r\n", await c.CommandAsync("TS.CREATE", plain, "LABELS", "k", "v").ConfigureAwait(false), label + ": create plain");
+                    await c.CommandAsync("TS.ADD", plain, "1", "100").ConfigureAwait(false);
+
+                    string dump = await c.CommandAsync("DUMP", plain).ConfigureAwait(false);
+                    int start = dump.IndexOf("\r\n", StringComparison.Ordinal) + 2;
+                    byte[] payload = Encoding.Latin1.GetBytes(dump.Substring(start, dump.Length - start - 2));
+                    Check.Equal("+OK\r\n", await c.CommandAsync(new byte[][] { B("RESTORE"), B(replaced), B("0"), payload, B("REPLACE") }).ConfigureAwait(false), label);
+
+                    string srcInfo = await c.CommandAsync("TS.INFO", src).ConfigureAwait(false);
+                    string dstInfo = await c.CommandAsync("TS.INFO", dst).ConfigureAwait(false);
+                    Check.True(srcInfo.Contains("rules\r\n*0\r\n", StringComparison.Ordinal), label + ": the source lists no rule: " + Show(srcInfo));
+                    Check.True(dstInfo.Contains("sourceKey\r\n$-1\r\n", StringComparison.Ordinal), label + ": the destination has no source: " + Show(dstInfo));
+                    await c.CommandAsync("TS.ADD", src, "2", "5").ConfigureAwait(false);
+                    await c.CommandAsync("TS.ADD", src, "25", "5").ConfigureAwait(false);
+                    string expected = replaced == dst ? "*1\r\n*2\r\n:1\r\n+100\r\n" : "*0\r\n";
+                    Check.Equal(expected, await c.CommandAsync("TS.RANGE", dst, "-", "+").ConfigureAwait(false), label + ": nothing compacts into the destination");
+                    Check.Equal("+OK\r\n", await c.CommandAsync("TS.CREATERULE", src, dst, "AGGREGATION", "sum", "10").ConfigureAwait(false), label + ": a new rule can link them again");
+                }
+            }
+            finally
+            {
+                await c.CommandAsync("DEL", src, dst, plain).ConfigureAwait(false);
+            }
         }
 
         private static async Task OnEnginesAsync(Func<SketchEngineScope, CancellationToken, Task> body, CancellationToken token)

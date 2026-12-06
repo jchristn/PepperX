@@ -6,6 +6,7 @@ namespace Test.Shared.Suites
     using System.IO;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Caching;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
@@ -16,9 +17,9 @@ namespace Test.Shared.Suites
 
     /// <summary>
     /// Verifies the cache under concurrency: parallel reads, replace churn, read+write, read+delete, cache
-    /// stampede, reconfigure under load, enable/disable races, cross-container isolation, and the
-    /// manager-lifecycle race. Assertions are on invariants (completeness, coherence, no exceptions), not on
-    /// timing. Cluster coordination mode.
+    /// stampede, reconfigure under load, enable/disable races, cross-container isolation, disposal racing
+    /// operations on one instance, a reconfigure storm, and the manager-lifecycle race. Assertions are on
+    /// invariants (completeness, coherence, no exceptions), not on timing. Cluster coordination mode.
     /// </summary>
     public static class ContainerCacheConcurrencySuite
     {
@@ -333,6 +334,142 @@ namespace Test.Shared.Suites
                         Check.Equal(0, leaks.Count, "no byte crossed a container boundary");
                     }),
 
+                    Case("DisposeRacesOperations", "Disposing a cache instance while operations run on it never throws", async (stack, ct) =>
+                    {
+                        // Unit-level reproduction of the race seen in ReconfigureUnderLoad: requests keep using an
+                        // instance the manager has just replaced, and the underlying cache nulls its map on dispose.
+                        ContainerCacheSettings shape = ContainerCacheSettings.CreationDefault();
+                        shape.Enabled = true;
+                        shape.MaxObjects = 64;
+                        shape.EvictCount = 4;
+                        ContainerCache[] current = new ContainerCache[] { new ContainerCache(shape) };
+                        ObjectMetadata meta = new ObjectMetadata { Key = "k" };
+                        byte[] payload = Homogeneous(0x11, 32);
+
+                        ConcurrentBag<Exception> errors = new ConcurrentBag<Exception>();
+                        CancellationTokenSource stop = new CancellationTokenSource();
+                        List<Task> workers = new List<Task>();
+                        for (int t = 0; t < _Parallelism; t++)
+                        {
+                            int seed = t;
+                            workers.Add(Task.Run(() =>
+                            {
+                                int i = 0;
+                                while (!stop.IsCancellationRequested)
+                                {
+                                    try
+                                    {
+                                        ContainerCache cache = Volatile.Read(ref current[0]);
+                                        string key = "k" + ((i + seed) % 16);
+                                        switch (i % 5)
+                                        {
+                                            case 0: cache.AddReplace(new CachedObject(key, "e" + i, meta, payload)); break;
+                                            case 1: cache.TryGet(key, out CachedObject? _); break;
+                                            case 2: cache.Remove(key); break;
+                                            case 3: cache.Statistics(); break;
+                                            default: if (i % 50 == 4) cache.Clear(); else cache.TryGet(key, out CachedObject? _); break;
+                                        }
+                                    }
+                                    catch (Exception ex) { errors.Add(ex); }
+                                    i++;
+                                }
+                            }, ct));
+                        }
+
+                        for (int r = 0; r < 2000; r++)
+                        {
+                            ContainerCache old = Interlocked.Exchange(ref current[0], new ContainerCache(shape));
+                            old.Dispose();
+                            if (r % 100 == 0) await Task.Yield();
+                        }
+                        stop.Cancel();
+                        await Task.WhenAll(workers);
+                        Volatile.Read(ref current[0]).Dispose();
+
+                        Check.Equal(0, errors.Count, "no exception from operations racing disposal; " + Detail(errors));
+                    }),
+
+                    Case("ReconfigureStorm", "Many reconfigurations, disables and enables interleaved with reads, writes and deletes", async (stack, ct) =>
+                    {
+                        ContainerResponse c = await CreateAsync(stack, ct);
+                        for (int i = 0; i < 5; i++) await WriteAsync(stack, c.Name, "k" + i, Homogeneous((byte)(i + 1), 64), ct);
+
+                        ConcurrentBag<Exception> errors = new ConcurrentBag<Exception>();
+                        ConcurrentBag<bool> bad = new ConcurrentBag<bool>();
+                        CancellationTokenSource stop = new CancellationTokenSource();
+                        List<Task> tasks = new List<Task>();
+                        for (int t = 0; t < 6; t++)
+                        {
+                            int worker = t;
+                            tasks.Add(Task.Run(async () =>
+                            {
+                                int i = 0;
+                                while (!stop.IsCancellationRequested)
+                                {
+                                    int slot = (i + worker) % 5;
+                                    string key = "k" + slot;
+                                    try
+                                    {
+                                        if (worker < 3)
+                                        {
+                                            byte[]? b = await ReadAsync(stack, c.Name, key, ct);
+                                            if (b != null && (b.Length != 64 || !IsHomogeneous(b) || b[0] != (byte)(slot + 1))) bad.Add(true);
+                                            await stack.Reads.ReadMetadataAsync(c.Name, key, ct);
+                                        }
+                                        else if (worker < 5 || i % 4 != 0)
+                                        {
+                                            await WriteAsync(stack, c.Name, key, Homogeneous((byte)(slot + 1), 64), ct);
+                                        }
+                                        else
+                                        {
+                                            await stack.Deletes.DeleteAsync(c.Name, key, ct);
+                                        }
+                                    }
+                                    catch (ConcurrentModificationException) { }
+                                    catch (Exception ex) { if (!DbTest.IsTransientContention(ex)) errors.Add(ex); }
+                                    i++;
+                                    await Task.Delay(1, ct);
+                                }
+                            }, ct));
+                        }
+
+                        // Local reconfigurations through the manager are cheap, so they rebuild and dispose the live
+                        // instance far more often than API updates can; every few rounds an API update (which
+                        // persists the settings, so requests also carry changing settings) and a disable/enable.
+                        CacheEvictionPolicyEnum[] policies = { CacheEvictionPolicyEnum.LRU, CacheEvictionPolicyEnum.FIFO };
+                        for (int r = 0; r < 1000; r++)
+                        {
+                            try
+                            {
+                                ContainerCacheSettings local = ContainerCacheSettings.CreationDefault();
+                                local.Enabled = r % 7 != 0;
+                                local.Policy = policies[r % 2];
+                                local.MaxObjects = 50 + (r % 20);
+                                local.EvictCount = 1 + (r % 5);
+                                stack.Cache.Configure(c.Id, local);
+                                stack.Cache.Statistics(c.Id);
+                                if (r % 50 == 0)
+                                {
+                                    await stack.Containers.UpdateCacheSettingsAsync(c.Name, (r % 100 == 0) ? Disable() : new UpdateCacheSettingsRequest
+                                    {
+                                        Enabled = true, Policy = policies[(r / 50) % 2], MaxObjects = 200 + r, EvictCount = 5, MaxCacheableObjectBytes = 1048576
+                                    }, ct);
+                                }
+                            }
+                            catch (Exception ex) { if (!DbTest.IsTransientContention(ex)) errors.Add(ex); }
+                            if (r % 5 == 0) await Task.Delay(1, ct);
+                        }
+                        stop.Cancel();
+                        await Task.WhenAll(tasks);
+
+                        await stack.Containers.UpdateCacheSettingsAsync(c.Name, Enable(), ct);
+                        Check.Equal(0, errors.Count, "no exceptions during the reconfigure storm; " + Detail(errors));
+                        Check.Equal(0, bad.Count, "every read returned a complete payload for its key");
+                        await WriteAsync(stack, c.Name, "k0", Homogeneous(1, 64), ct);
+                        byte[]? after = await ReadAsync(stack, c.Name, "k0", ct);
+                        Check.True(after != null && BytesEqual(after, Homogeneous(1, 64)), "reads and writes work after the storm");
+                    }),
+
                     Case("ManagerLifecycleRace", "Cache remove/rebuild churn never throws a disposed-cache error", async (stack, ct) =>
                     {
                         ContainerResponse c = await CreateAsync(stack, ct);
@@ -445,8 +582,18 @@ namespace Test.Shared.Suites
 
         private static string Detail(ConcurrentBag<Exception> errors)
         {
+            // The first few errors with stack traces are enough to diagnose a race; a storm can raise thousands.
             System.Text.StringBuilder sb = new System.Text.StringBuilder();
-            foreach (Exception ex in errors) sb.Append(ex.GetType().Name).Append(": ").Append(ex.Message).Append(" at ").Append(ex.StackTrace).Append(" | ");
+            int shown = 0;
+            foreach (Exception ex in errors)
+            {
+                if (shown++ >= 5)
+                {
+                    sb.Append("(").Append(errors.Count - 5).Append(" more)");
+                    break;
+                }
+                sb.Append(ex.GetType().Name).Append(": ").Append(ex.Message).Append(" at ").Append(ex.StackTrace).Append(" | ");
+            }
             return sb.ToString();
         }
 

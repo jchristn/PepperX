@@ -309,7 +309,7 @@ namespace PepperX.Server
             _Events = new ObjectEventBus(_Settings.Notifications, _NodeId, _Db, _Logging);
             await _Events.StartAsync(null, token).ConfigureAwait(false);
 
-            if (_MemoryStore != null) _DataTypes = new MemoryDataTypeEngine(_MemoryStore, _Events) { MaxJsonDocumentBytes = _Settings.Storage.MaxJsonDocumentBytes };
+            if (_MemoryStore != null) _DataTypes = new MemoryDataTypeEngine(_MemoryStore, _Events) { MaxJsonDocumentBytes = _Settings.Storage.MaxJsonDocumentBytes, RespSettings = _Settings.Resp };
 
             ObjectDeleteService deletes = new ObjectDeleteService(_Db, _Storage, _Settings, _LocalLocks, _Cache, _Logging, _Events);
             ObjectReadService reads = new ObjectReadService(_Db, _Storage, _Settings, _LocalLocks, _Cache, _NodeId, _Logging);
@@ -540,6 +540,7 @@ namespace PepperX.Server
         private void RegisterTelemetry()
         {
             DataTypeTelemetry.ServerStarted(_Mode);
+            SearchTelemetry.Initialize();
             _TelemetryRegistered = true;
             if (_MemoryStore != null) MemoryTelemetry.Register(_MemoryStore);
             if (_Snapshots != null) DataTypeTelemetry.RegisterSnapshotWriter(_Snapshots);

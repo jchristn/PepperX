@@ -4,12 +4,23 @@
 
 # PepperX
 
-> **Alpha — v0.1.4.** Interfaces and on-disk formats may change between releases.
+> **Alpha, v0.2.0.** Interfaces, the database schema, and on-disk formats may change between releases.
 
-A high-performance, horizontally scalable key-value store with rich metadata and immutable,
-self-describing storage — reachable over five protocols at once: **REST**, **S3**, **Redis RESP**,
-**WebSockets**, and **MCP**. Objects can carry an expiry (TTL) on every protocol, and WebSocket
-clients can subscribe to change notifications across the cluster.
+A key-value store with native Redis data types and searchable metadata, reachable over five protocols
+at once: **REST**, **S3**, **Redis RESP**, **WebSockets**, and **MCP**. Values are strings or any Redis
+type: hashes, lists, sets, sorted sets, streams, geospatial indexes, HyperLogLog, JSON documents,
+Bloom and Cuckoo filters, Count-min sketches, Top-K, t-digest, time series, and vector sets, plus the
+Query Engine (`FT.*`). RESP adds transactions, pub/sub, keyspace notifications, and blocking commands;
+REST, WebSockets, and MCP read and write every type as JSON.
+
+The server image runs in one of two modes:
+
+| | Durable mode | Memory mode |
+|---|---|---|
+| Storage | PostgreSQL plus extent files on a volume | Process memory only |
+| Nodes | Any number, interchangeable | One |
+| Persistence | Full | **None: data is lost when the container stops** |
+| Limits | Disk and PostgreSQL | A memory limit with Redis's eviction policies |
 
 ⚠️ **PepperX is unauthenticated by design.** It is backend infrastructure meant to run inside a
 trusted network behind a service that performs its own access control. Do not publish these ports to
@@ -24,20 +35,20 @@ the internet.
 
 | Image | Contents |
 |---|---|
-| `jchristn77/pepperx-server` | Server node |
+| `jchristn77/pepperx-server` | Server node (either mode) |
 | `jchristn77/pepperx-dashboard` | React admin dashboard (static, served by nginx) |
 
-Tags: `v0.1.4` for a pinned version, `latest` for the newest build. Pin the version in anything you
-depend on — this is alpha software and `latest` will move under you.
+Tags: `v0.2.0` for a pinned version, `latest` for the newest build. Pin the version in anything you
+depend on: this is alpha software, and `latest` will move under you.
 
 Both images are multi-architecture: `linux/amd64` and `linux/arm64/v8`, so they run on Intel/AMD
 servers and on ARM (Apple silicon, Graviton, Raspberry Pi) without a platform override.
 
 ---
 
-## Quick start
+## Quick start: Durable mode
 
-PepperX needs PostgreSQL for metadata. The fastest complete path:
+Durable mode needs PostgreSQL for metadata and data-type members, and a volume for extent files.
 
 ```yaml
 # compose.yaml
@@ -58,7 +69,7 @@ services:
       retries: 20
 
   pepperx:
-    image: jchristn77/pepperx-server:v0.1.4
+    image: jchristn77/pepperx-server:v0.2.0
     depends_on:
       postgres: { condition: service_healthy }
     ports:
@@ -73,7 +84,7 @@ services:
       - extent-data:/app/data/extents
 
   dashboard:
-    image: jchristn77/pepperx-dashboard:v0.1.4
+    image: jchristn77/pepperx-dashboard:v0.2.0
     environment:
       # Pre-filled on the connect screen. Resolved by the browser, not the container.
       PEPPERX_SERVER_URL: http://localhost:8000
@@ -93,32 +104,86 @@ docker compose up -d
 
 Then open http://localhost:3000 and connect the dashboard to `http://localhost:8000`.
 
+## Quick start: Memory mode
+
+Memory mode needs no PostgreSQL and no volume. Start from the Memory settings file and give the
+container a memory limit; by default the node keeps its data under 75% of the memory .NET may use,
+which follows the container's limit.
+
+```yaml
+# compose.yaml
+name: pepperx-memory
+
+services:
+  pepperx:
+    image: jchristn77/pepperx-server:v0.2.0
+    mem_limit: 2g
+    environment:
+      PEPPERX_MODE: Memory
+      PEPPERX_MEMORY_EVICTION_POLICY: allkeys-lru   # or noeviction (the default), allkeys-lfu, ...
+    ports:
+      - "8000:8000"
+      - "8001:8001"
+      - "8002:8002"
+      - "8003:8003"
+      - "8004:8004"
+      - "6379:6379"
+    volumes:
+      - ./pepperx.memory.json:/app/pepperx.json:ro
+
+  dashboard:
+    image: jchristn77/pepperx-dashboard:v0.2.0
+    environment:
+      PEPPERX_SERVER_URL: http://localhost:8000
+    ports:
+      - "3000:80"
+```
+
+```bash
+curl -O https://raw.githubusercontent.com/jchristn/PepperX/main/pepperx.memory.json
+docker compose up -d
+```
+
+**A Memory-mode node is a single node.** Two of them behind a load balancer are two unrelated
+datasets. Restarting, recreating, or upgrading the container discards everything in it, and backups and
+rehydration are refused.
+
 ---
 
 ## Configuration
 
-The server reads **`pepperx.json`** from its working directory (`/app`). The image ships no settings
-file of its own — mount yours:
+The server reads **`pepperx.json`** from its working directory (`/app`). Mount yours:
 
 ```yaml
 volumes:
   - /etc/pepperx/production.json:/app/pepperx.json:ro
 ```
 
-Configuration is deliberately file-based rather than environment-variable-based: the settings are
-nested and typed, and flattening them into dozens of variables would make a full configuration harder
-to read, not easier. Start from the
-[default file](https://raw.githubusercontent.com/jchristn/PepperX/main/pepperx.json), which documents
-every setting inline.
+Configuration is file-based: the settings are nested and typed, and flattening them into dozens of
+variables would make a full configuration harder to read. Start from the
+[Durable default file](https://raw.githubusercontent.com/jchristn/PepperX/main/pepperx.json) or the
+[Memory default file](https://raw.githubusercontent.com/jchristn/PepperX/main/pepperx.memory.json).
 
-The two settings you must change for a container deployment:
+The settings you must change for a container deployment:
 
 | Setting | Why |
 |---|---|
-| `Database.Hostname` | Point at your PostgreSQL service name, not `localhost` |
+| `Database.Hostname` | Durable mode: point at your PostgreSQL service name, not `localhost` |
 | `Mcp.Hostname` | Set to `"*"`; the default `localhost` binds loopback and is unreachable from outside the container |
 
-Settings are read once at startup. Restart the container after changing them.
+A few environment variables override the file at startup:
+
+| Variable | Effect |
+|---|---|
+| `PEPPERX_MODE` | `Memory` or `Durable`; sets `Storage.Driver` and `Database.Type` together |
+| `PEPPERX_MEMORY_MAX_BYTES` | `Storage.Memory.MaxMemoryBytes`; `0` means 75% of available memory |
+| `PEPPERX_MEMORY_EVICTION_POLICY` | One of Redis's eight policy names |
+| `PEPPERX_TELEMETRY_ENABLED`, `PEPPERX_TELEMETRY_OTLP_ENDPOINT`, `PEPPERX_TELEMETRY_OTLP_PROTOCOL` | OpenTelemetry export |
+
+The mode is the pair `Storage.Driver` and `Database.Type`: `Memory` with `Memory`, or `Disk` with
+`Postgresql`. Any other pair stops the node at startup with one line naming the fix. Most settings
+are read once at startup; the memory limit, eviction policy, keyspace notification flags, and a few
+others change live through `PUT /v1.0/admin/settings` or RESP `CONFIG SET`.
 
 ### Dashboard
 
@@ -130,9 +195,9 @@ The dashboard image takes one variable:
 
 A static bundle cannot read environment variables, so the container writes this into `config.json`
 in the web root at startup and the app fetches it before rendering. That keeps one image usable
-against any node instead of requiring a rebuild to repoint the console.
+against any node.
 
-The **browser** resolves this address, not the container — so a compose service name like
+The **browser** resolves this address, not the container, so a compose service name like
 `http://node1:8000` will not work, and it must be the node's REST port (8000), not the RESP port
 (6379) that also appears in `docker ps` for the same container.
 
@@ -142,12 +207,13 @@ The **browser** resolves this address, not the container — so a compose servic
 
 | Path | Contents |
 |---|---|
-| `/app/data/extents` | Object payloads. **Mount a volume.** |
+| `/app/data/extents` | Durable mode: object payloads and structured-value snapshots. **Mount a volume.** |
 | `/app/pepperx.json` | Settings file, mounted read-only |
 
-Without a volume on `/app/data/extents`, removing the container destroys every object while the
-metadata database keeps describing them. If you run more than one node, **every node must mount the
-same extent storage** — nodes are interchangeable and any node may be asked to serve any object.
+In Durable mode, without a volume on `/app/data/extents`, removing the container destroys every object
+while the metadata database keeps describing them. If you run more than one node, **every node must
+mount the same extent storage**: nodes are interchangeable, and any node may be asked to serve any
+object. Memory mode writes nothing to disk.
 
 ---
 
@@ -166,10 +232,19 @@ All are configurable in `pepperx.json`; these are the defaults.
 
 ---
 
+## Upgrading from 0.1.x
+
+Stop every Durable node, then start every node on `v0.2.0`; do not run 0.1.x and 0.2.0 nodes against
+the same database. The first 0.2.0 node applies schema migration 7 at startup. Copy the PostgreSQL and
+extent volumes first: there is no downgrade. See
+[Upgrading a Durable stack](https://github.com/jchristn/PepperX/blob/main/docker/README.md#upgrading-a-durable-stack-to-020).
+
+---
+
 ## Single node, or beside another stack
 
-One node is a fully supported deployment: it has no redundancy, but nothing else changes, and adding a
-node later needs no migration. The repository's
+One Durable node is a fully supported deployment: it has no redundancy, but nothing else changes, and
+adding a node later needs no migration. The repository's
 [`docker/compose.yaml`](https://github.com/jchristn/PepperX/blob/main/docker/compose.yaml) reads its
 published ports, image version, and OTLP endpoint from
 [`docker/.env`](https://github.com/jchristn/PepperX/blob/main/docker/.env), and puts the second node
@@ -177,17 +252,23 @@ and the bundled observability stack behind the `cluster` and `telemetry` profile
 `COMPOSE_PROFILES=` for a single node and point `PEPPERX_OTLP_ENDPOINT` at a collector you already run
 (for example `http://host.docker.internal:4317`). See
 [Running beside another stack](https://github.com/jchristn/PepperX/blob/main/docker/README.md#running-beside-another-stack).
+[`docker/compose.memory.yaml`](https://github.com/jchristn/PepperX/blob/main/docker/compose.memory.yaml)
+runs a Memory node on different ports, so both modes can run on one host.
 
 ---
 
 ## Scaling out
 
-Nodes are stateless and coordinate through PostgreSQL and shared extent storage. To add one, start
-another container with the same database and the same extent volume — no additional configuration,
-no leader election. Put a load balancer in front and they are interchangeable.
+Durable nodes are stateless and coordinate through PostgreSQL and shared extent storage. To add one,
+start another container with the same database and the same extent volume: no additional
+configuration, no leader election. Put a load balancer in front and they are interchangeable. Data-type
+commands are atomic across nodes, and transactions, pub/sub, keyspace notifications, and blocking
+commands work cluster-wide.
 
 Deletes coordinate cluster-wide: an extent is tombstoned, in-flight read leases on every node drain,
 and only then is the payload destroyed, so a read that has begun always completes.
+
+Memory mode does not scale out.
 
 ---
 
@@ -197,18 +278,18 @@ and only then is the payload destroyed, so a read that has begun always complete
 GET /v1.0/api/health
 ```
 
-The image declares a `HEALTHCHECK` against this endpoint. It reports process liveness only — it does
-not probe PostgreSQL or storage, so use `GET /v1.0/admin/stats` when you need to know whether the
-node's dependencies are actually reachable.
+The image declares a `HEALTHCHECK` against this endpoint. The reply includes the node's `Mode`
+(`Durable` or `Memory`). It reports process liveness only and does not probe PostgreSQL or storage,
+so use `GET /v1.0/admin/stats` when you need to know whether the node's dependencies are reachable.
 
 ---
 
 ## Security
 
 There is no authentication anywhere in PepperX. Every endpoint is reachable by anyone who can reach
-the port, including container deletion.
+the port, including container deletion, `FLUSHALL`, and restores.
 
-The S3 static credentials are **not** a security control — they exist because most S3 clients refuse
+The S3 static credentials are **not** a security control: they exist because most S3 clients refuse
 to send an unsigned request. Signatures are accepted, not verified.
 
 Bind these ports to a private network and put your own authenticated service in front.
@@ -218,10 +299,16 @@ Bind these ports to a private network and put your own authenticated service in 
 ## Documentation
 
 - [README](https://github.com/jchristn/PepperX#readme)
+- [Data types](https://github.com/jchristn/PepperX/blob/main/DATA_TYPES.md) ·
+  [Search](https://github.com/jchristn/PepperX/blob/main/SEARCH.md) ·
+  [Memory mode](https://github.com/jchristn/PepperX/blob/main/MEMORY_MODE.md) ·
+  [Backups](https://github.com/jchristn/PepperX/blob/main/BACKUPS.md) ·
+  [Telemetry](https://github.com/jchristn/PepperX/blob/main/TELEMETRY.md)
 - [REST API](https://github.com/jchristn/PepperX/blob/main/REST_API.md) ·
   [S3](https://github.com/jchristn/PepperX/blob/main/S3_API.md) ·
   [RESP](https://github.com/jchristn/PepperX/blob/main/RESP_API.md) ·
   [WebSockets](https://github.com/jchristn/PepperX/blob/main/WEBSOCKETS_API.md) ·
   [MCP](https://github.com/jchristn/PepperX/blob/main/MCP_API.md)
+- [Docker](https://github.com/jchristn/PepperX/blob/main/docker/README.md)
 - [SDKs](https://github.com/jchristn/PepperX/blob/main/sdk/README.md) for C#, Python, and JavaScript
 - [Changelog](https://github.com/jchristn/PepperX/blob/main/CHANGELOG.md)

@@ -6,12 +6,21 @@ namespace PepperX.Sdk.Models
     using System.Text.Json;
 
     /// <summary>
-    /// The largest keys on a Memory-mode node, largest first. The route is specified in V020_PLAN.md M13-03 and
-    /// built separately; parsing is lenient about the field names so it can be verified at merge.
+    /// The largest keys on a Memory-mode node, largest first (<c>GET /v1.0/admin/memory/top-keys</c>). A Durable node
+    /// answers with <see cref="Applicable"/> false and no keys.
     /// </summary>
     public class TopKeysResponse
     {
         #region Public-Members
+
+        /// <summary>False on a Durable node, where the report does not apply and <see cref="Keys"/> is empty.</summary>
+        public bool Applicable { get; set; } = true;
+
+        /// <summary>The node's mode as the server reports it, <c>Memory</c> or <c>Durable</c>; null when absent.</summary>
+        public string? Mode { get; set; } = null;
+
+        /// <summary>Keys the server scanned to build the report.</summary>
+        public long KeysScanned { get; set; } = 0;
 
         /// <summary>The keys, largest first.</summary>
         public List<TopKeyEntry> Keys
@@ -45,8 +54,8 @@ namespace PepperX.Sdk.Models
 
         /// <summary>
         /// Parse a top-keys response. Accepts the list under <c>Keys</c> or <c>Objects</c>, or a bare array; the
-        /// container under <c>ContainerName</c> or <c>Container</c>; the size under <c>Bytes</c>,
-        /// <c>SizeBytes</c>, or <c>MemoryBytes</c>.
+        /// container under <c>ContainerName</c> or <c>Container</c>; the size under <c>AccountedBytes</c> (the
+        /// server's name), <c>Bytes</c>, <c>SizeBytes</c>, or <c>MemoryBytes</c>.
         /// </summary>
         /// <param name="json">The response JSON.</param>
         /// <returns>The parsed response.</returns>
@@ -56,6 +65,9 @@ namespace PepperX.Sdk.Models
             JsonElement list = json;
             if (json.ValueKind == JsonValueKind.Object)
             {
+                if (TryGet(json, "Applicable", out JsonElement applicable) && applicable.ValueKind == JsonValueKind.False) result.Applicable = false;
+                result.Mode = Text(json, "Mode");
+                result.KeysScanned = Number(json, "KeysScanned") ?? 0;
                 if (!TryGet(json, "Keys", out list) && !TryGet(json, "Objects", out list)) return result;
             }
             if (list.ValueKind != JsonValueKind.Array) return result;
@@ -68,8 +80,15 @@ namespace PepperX.Sdk.Models
                 entry.Key = Text(item, "Key") ?? String.Empty;
                 string? type = Text(item, "ValueType");
                 if (type != null && Enum.TryParse(type, true, out ValueTypeEnum parsed)) entry.ValueType = parsed;
-                entry.Bytes = Number(item, "Bytes") ?? Number(item, "SizeBytes") ?? Number(item, "MemoryBytes") ?? 0;
+                entry.Bytes = Number(item, "AccountedBytes") ?? Number(item, "Bytes") ?? Number(item, "SizeBytes") ?? Number(item, "MemoryBytes") ?? 0;
                 entry.MemberCount = Number(item, "MemberCount") ?? 0;
+                entry.IdleSeconds = Number(item, "IdleSeconds") ?? 0;
+                string? expires = Text(item, "ExpiresUtc");
+                if (!String.IsNullOrEmpty(expires)
+                    && DateTime.TryParse(expires, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out DateTime expiresUtc))
+                {
+                    entry.ExpiresUtc = expiresUtc;
+                }
                 result.Keys.Add(entry);
             }
             return result;

@@ -40,8 +40,9 @@ class InsufficientStorageError(PepperXError):
 
 
 class NotSupportedInModeError(PepperXError):
-    """The operation is not available in the node's mode, for example backups in Memory mode (409),
-    or a Memory-only endpoint on a Durable node (404)."""
+    """The operation is not available in the node's mode (409): backups or rehydrate in Memory mode,
+    or changing memory settings (``PUT /v1.0/admin/memory``) on a Durable node. Reading memory
+    statistics or top keys on a Durable node does not raise; the reply has ``applicable`` False."""
 
 
 class DataLossConfirmationRequiredError(PepperXError):

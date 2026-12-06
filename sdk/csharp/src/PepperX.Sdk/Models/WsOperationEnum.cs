@@ -92,7 +92,7 @@ namespace PepperX.Sdk.Models
         /// <summary>Restore a backup.</summary>
         BackupRestore,
 
-        /// <summary>Memory statistics on a Memory-mode node. Pending M14-02: specified in V020_PLAN.md, verify at merge.</summary>
+        /// <summary>Memory statistics; a Durable node answers with <c>Applicable</c> false.</summary>
         Memory
     }
 }

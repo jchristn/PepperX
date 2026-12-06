@@ -144,7 +144,7 @@ namespace PepperX.Core.Requests
         public long? RespPubSubOutputBufferBytes { get; set; } = null;
 
         /// <summary>
-        /// <c>Resp.StreamNodeMaxEntries</c>: 1 to 1,000,000. Live.
+        /// <c>Resp.StreamNodeMaxEntries</c>: 0 (no entry limit) to 1,000,000. Live.
         /// </summary>
         public int? RespStreamNodeMaxEntries { get; set; } = null;
 

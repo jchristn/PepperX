@@ -5,7 +5,7 @@ namespace PepperX.Core.Caching
 
     /// <summary>
     /// One entry in a container cache: an object's payload bytes together with its metadata and the id of
-    /// the extent they came from. The extent id is the coherence token — a read serves this entry only
+    /// the extent they came from. The extent id is the coherence token: a read serves this entry only
     /// while it still matches the container's current active extent for the key.
     /// </summary>
     public class CachedObject

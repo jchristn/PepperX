@@ -14,8 +14,10 @@ observability stack, at your own collector, or turn it off entirely.
 - [At a glance](#at-a-glance)
 - [Enabling telemetry](#enabling-telemetry)
 - [The bundled observability stack](#the-bundled-observability-stack)
+- [The `pepperx.mode` attribute](#the-pepperxmode-attribute)
 - [What is emitted](#what-is-emitted)
   - [Metrics](#metrics)
+  - [Data types, Memory mode, snapshots, and backups](#data-types-memory-mode-snapshots-and-backups)
   - [Traces](#traces)
   - [Logs](#logs)
 - [Connecting to your own stack](#connecting-to-your-own-observability-stack)
@@ -43,6 +45,8 @@ and Loki (logs), all visualized in Grafana.
 
 - **Service name** (`service.name`): `PepperX`
 - **Service instance** (`service.instance.id`): the node id (`Cluster.NodeId`, or the machine name)
+- **Mode** (`pepperx.mode`): `Durable` or `Memory`, so one collector can tell the two kinds of node
+  apart (see [The `pepperx.mode` attribute](#the-pepperxmode-attribute))
 - **Meter / ActivitySource name**: `PepperX` (plus `Npgsql` for database instrumentation, and
   `S3Server`, `RedisRespServer`, and `Voltaic` for the protocol libraries)
 
@@ -65,7 +69,7 @@ it on wherever you have a collector to receive it.
     "Metrics": true,                          // export the metrics pillar
     "Traces": true,                           // export the traces pillar
     "Logs": true,                             // export the logs pillar (with trace correlation)
-    "SamplingRatio": 1.0,                     // head-based trace sampling, 0.0–1.0
+    "SamplingRatio": 1.0,                     // head-based trace sampling, 0.0 to 1.0
     "IncludeRuntimeMetrics": true,            // .NET GC/heap/threads/JIT
     "IncludeProcessMetrics": true,            // working set, uptime, thread count
     "ExportIntervalMs": 15000,                // OTLP metric export cadence
@@ -84,7 +88,7 @@ it on wherever you have a collector to receive it.
 | `PEPPERX_TELEMETRY_OTLP_PROTOCOL` | `grpc` or `http` |
 
 Environment variables win over the JSON file. This is how the docker stack enables telemetry without
-editing the committed node config — see `docker/compose.yaml`.
+editing the committed node config; see `docker/compose.yaml`.
 
 ---
 
@@ -116,9 +120,34 @@ Ports were chosen to avoid every port the data plane already uses (`5442` Postgr
 `3000`, because the PepperX dashboard already owns `3000`.** The same links, with their credentials, are
 listed on the dashboard's **Observability** page.
 
+The Memory-mode stack (`docker/compose.memory.yaml`) runs its own copy of these services under the
+`telemetry` profile, provisioned from the same files, on shifted ports: Grafana `3011`, Prometheus
+`9091`, Loki `3101`, Tempo `3201`, and the collector on `4327`/`4328`. To see both modes in one Grafana,
+start the Memory stack without the profile and point `PEPPERX_MEMORY_OTLP_ENDPOINT` at the Durable
+stack's collector; see [docker/README.md](docker/README.md#running-memory-mode-beside-the-durable-stack).
+
 > **Security:** like the rest of the PepperX docker stack, this observability stack has **no real
 > authentication** and is intended for local or trusted-network use. Change the Grafana credentials and
 > put everything behind your own access control before exposing any of it.
+
+---
+
+## The `pepperx.mode` attribute
+
+Every node runs in one of two modes: **Durable** (PostgreSQL and extent files, any number of nodes)
+or **Memory** (one node, everything in process memory; see [MEMORY_MODE.md](MEMORY_MODE.md)). The
+mode is a resource attribute, `pepperx.mode`, on every metric, span, and log record the node exports.
+Radiant has no setting for extra resource attributes, so the telemetry module appends
+`pepperx.mode=<mode>` to `OTEL_RESOURCE_ATTRIBUTES` while the pipeline starts and then restores the
+variable; anything you set there yourself is kept.
+
+The bundled collector's Prometheus exporter has `resource_to_telemetry_conversion` enabled, so every
+series carries a `pepperx_mode` label, and a query can be split or filtered by mode
+(`sum by (pepperx_mode) (...)`). For dashboards that need the mode as a value, each node also reports
+`pepperx_server_mode`, a gauge that is always 1 and is tagged `pepperx_mode`.
+
+The same mode is reported by `GET /v1.0/api/health`, `GET /v1.0/admin/stats`, RESP `INFO server`
+(`pepperx_mode`), and the startup banner.
 
 ---
 
@@ -128,7 +157,7 @@ listed on the dashboard's **Observability** page.
 
 Metrics are recorded on the `PepperX` meter as BCL instruments. Through the collector's Prometheus
 exporter they are exposed with **`add_metric_suffixes: false`**, so the Prometheus name is simply the
-OpenTelemetry instrument name with dots turned into underscores — **counters do *not* get a `_total`
+OpenTelemetry instrument name with dots turned into underscores: **counters do *not* get a `_total`
 suffix**, and histograms expose the usual `_bucket` / `_sum` / `_count` series. Instrument tags become
 Prometheus labels (dots → underscores). The resource attributes `service_name` and
 `service_instance_id` are attached to every series.
@@ -140,7 +169,7 @@ Latency histograms are in **seconds**; size counters/histograms are in **bytes**
 |---|---|---|
 | `pepperx_http_server_request_duration` | histogram (s) | `http_request_method`, `http_route`, `http_response_status_code` |
 | `pepperx_http_server_requests` | counter | same |
-| `pepperx_http_server_active_requests` | up/down gauge | — |
+| `pepperx_http_server_active_requests` | up/down gauge | none |
 | `pepperx_http_server_request_body_size` | histogram (bytes) | same |
 | `pepperx_http_server_response_body_size` | histogram (bytes) | same |
 
@@ -152,40 +181,40 @@ cardinality bounded.
 |---|---|---|
 | `pepperx_s3_operation_duration` / `pepperx_s3_operations` | histogram / counter | `pepperx_operation`, `pepperx_status` |
 | `pepperx_resp_command_duration` / `pepperx_resp_commands` | histogram / counter | `pepperx_operation`, `pepperx_status` |
-| `pepperx_resp_connections` | up/down gauge | — |
+| `pepperx_resp_connections` | up/down gauge | none |
 | `pepperx_ws_operation_duration` / `pepperx_ws_operations` | histogram / counter | `pepperx_operation`, `pepperx_status` |
-| `pepperx_ws_messages` | counter | — |
-| `pepperx_ws_connections` | up/down gauge | — |
+| `pepperx_ws_messages` | counter | none |
+| `pepperx_ws_connections` | up/down gauge | none |
 | `pepperx_mcp_tool_duration` / `pepperx_mcp_tool_calls` | histogram / counter | `pepperx_operation`, `pepperx_transport`, `pepperx_status` |
 
 `pepperx_status` is `ok` or `error`; `pepperx_transport` is `http` or `tcp` (MCP).
 
-#### Application layer — objects, containers, multipart, search
+#### Application layer: objects, containers, multipart, search
 | Metric | Type | Labels |
 |---|---|---|
 | `pepperx_object_operation_duration` / `pepperx_object_operations` | histogram / counter | `pepperx_operation` (`write`,`read`,`read_metadata`,`update_metadata`,`delete`,`exists`,`bulk_delete`), `pepperx_status` |
-| `pepperx_object_bytes_written` / `pepperx_object_bytes_read` | counter (bytes) | — |
-| `pepperx_object_cache_hits` / `pepperx_object_cache_misses` | counter | — |
+| `pepperx_object_bytes_written` / `pepperx_object_bytes_read` | counter (bytes) | none |
+| `pepperx_object_cache_hits` / `pepperx_object_cache_misses` | counter | none |
 | `pepperx_container_operation_duration` / `pepperx_container_operations` | histogram / counter | `pepperx_operation`, `pepperx_status` |
 | `pepperx_multipart_operation_duration` / `pepperx_multipart_operations` | histogram / counter | `pepperx_operation`, `pepperx_status` |
-| `pepperx_multipart_bytes` | counter (bytes) | — |
+| `pepperx_multipart_bytes` | counter (bytes) | none |
 | `pepperx_search_duration` / `pepperx_search_operations` | histogram / counter | `pepperx_scope` (`container`/`all`), `pepperx_status` |
 
 #### Storage (physical extent I/O)
 | Metric | Type | Labels |
 |---|---|---|
 | `pepperx_storage_operation_duration` / `pepperx_storage_operations` | histogram / counter | `pepperx_operation`, `pepperx_status` |
-| `pepperx_storage_bytes_written` / `pepperx_storage_bytes_read` | counter (bytes) | — |
-| `pepperx_storage_capacity_total_bytes` / `pepperx_storage_capacity_free_bytes` / `pepperx_storage_capacity_used_bytes` | gauge (bytes) | — |
+| `pepperx_storage_bytes_written` / `pepperx_storage_bytes_read` | counter (bytes) | none |
+| `pepperx_storage_capacity_total_bytes` / `pepperx_storage_capacity_free_bytes` / `pepperx_storage_capacity_used_bytes` | gauge (bytes) | none |
 
 #### Background workflows
 | Metric | Type | Labels |
 |---|---|---|
 | `pepperx_janitor_run_duration` / `pepperx_janitor_runs` | histogram / counter | `pepperx_status` |
-| `pepperx_janitor_items` | counter | `pepperx_step` (`leases`,`temp_files`,`request_history`, …) |
+| `pepperx_janitor_items` | counter | `pepperx_step` (`leases`, `temp_files`, `request_history`, `pending_extents`, `retained_extents`) |
 | `pepperx_heartbeat_beats` | counter | `pepperx_status` |
 | `pepperx_rehydration_duration` / `pepperx_rehydration_runs` | histogram / counter | `pepperx_operation` (mode), `pepperx_status` |
-| `pepperx_request_history_captured` / `pepperx_request_history_dropped` | counter | — |
+| `pepperx_request_history_captured` / `pepperx_request_history_dropped` | counter | none |
 
 #### Object expiry
 | Metric | Type | Labels |
@@ -201,7 +230,7 @@ behind (`Expiry.SweepIntervalSeconds`, `Expiry.SweepBatchSize`).
 #### Change notifications (WebSockets)
 | Metric | Type | Labels |
 |---|---|---|
-| `pepperx_events_published` | counter | `pepperx_operation` (event type: `Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`) |
+| `pepperx_events_published` | counter | `pepperx_operation` (event type: `Written`, `Modified`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, `BackupCreated`, `BackupDeleted`, `BackupRestored`) |
 | `pepperx_events_delivered` | counter | none; events handed to a subscriber on this node |
 | `pepperx_events_dropped` | counter | `pepperx_reason` (`publish_queue_full`, `publish_failed`, `subscriber_overflow`) |
 | `pepperx_events_subscriptions` | up-down counter | none; active subscriptions on this node |
@@ -218,9 +247,104 @@ Published messages, subscriptions, transactions, and blocked clients are the dat
 `pepperx_resp_blocked_clients`. In Durable mode a publish reaches every node, but each count is the
 node's own.
 
+#### Data types, Memory mode, snapshots, and backups
+
+These instruments arrived with native data types, Memory mode, and backups in 0.2.0.
+
+**Data-type commands** (both modes). Every data-type command is counted, whichever protocol sent it:
+RESP, REST `/command` and `/transaction`, WebSockets `Command` and `Transaction`, and MCP
+`pepperx_command` and `pepperx_transaction`. Query Engine commands (`FT.*`) are in the `search` family
+and also have their own instruments, below.
+
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_datatype_operations` | counter | `pepperx_datatype_family`, `pepperx_command` (lower-case Redis command, for example `hset`), `pepperx_status` (`ok`, `error`) |
+| `pepperx_datatype_operation_duration` | histogram (s) | same |
+| `pepperx_keyspace_keys` | gauge | `pepperx_value_type`; keys by value type. Memory nodes report it live; Durable nodes refresh it from PostgreSQL every 60 seconds |
+| `pepperx_server_mode` | gauge, always 1 | `pepperx_mode` (`Durable`, `Memory`) |
+| `pepperx_resp_transactions` | counter | `pepperx_outcome` (`executed`, `watch_aborted`, `exec_aborted`, `discarded`, `error`); RESP `MULTI`/`EXEC` and the `/transaction` interface |
+| `pepperx_resp_pubsub_messages` | counter | `pepperx_pubsub_kind` (`channel`, `pattern`, `shard`); messages published |
+| `pepperx_resp_pubsub_subscribers` | up-down counter | `pepperx_pubsub_kind`; subscriptions on this node |
+| `pepperx_resp_blocked_clients` | up-down counter | none; clients waiting in `BLPOP`, `BZPOPMIN`, `XREAD BLOCK`, and the other blocking commands |
+
+`pepperx_datatype_family` is one of `string`, `bit`, `hyperloglog`, `key`, `hash`, `list`, `set`,
+`sortedset`, `geo`, `stream`, `bloom`, `cuckoo`, `countmin`, `topk`, `tdigest`, `vectorset`,
+`timeseries`, `json`, and `search`. The command label is bounded by the command table, so the series
+count stays bounded too.
+
+**Memory mode** (`pepperx_memory_*`). Reported only by a Memory-mode node. The gauges and observable
+counters read the store's own counters when the exporter collects, so they cost nothing on the command
+path. The names in parentheses are the matching fields of RESP `INFO`.
+
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_memory_used_bytes` | gauge (bytes) | none; accounted bytes (`used_memory`) |
+| `pepperx_memory_limit_bytes` | gauge (bytes) | none; the memory limit (`maxmemory`) |
+| `pepperx_memory_rss_bytes` | gauge (bytes) | none; the process working set (`used_memory_rss`) |
+| `pepperx_memory_keys` | gauge | `pepperx_container`, `pepperx_value_type` |
+| `pepperx_memory_evictions` | counter | `pepperx_eviction_policy` (Redis's names, for example `allkeys-lru`) |
+| `pepperx_memory_evicted_bytes` | counter (bytes) | `pepperx_eviction_policy` |
+| `pepperx_memory_oom_rejections` | counter | none; writes refused because they did not fit under the limit |
+| `pepperx_memory_keyspace_hits` / `pepperx_memory_keyspace_misses` | counter | none (`keyspace_hits`, `keyspace_misses`) |
+| `pepperx_memory_expired_keys` | counter | none; keys removed because their expiry passed, lazily or actively (`expired_keys`) |
+| `pepperx_memory_expired_fields` | counter | none; hash fields and set members removed because their expiry passed (`expired_subkeys`) |
+
+`pepperx_memory_keys` has one series per container and type. A node with thousands of containers
+produces thousands of series; aggregate it in queries, or drop the label in the collector if that is
+too many.
+
+**Snapshots** (Durable mode). After a structured value changes, the snapshot writer records a typed
+snapshot extent within `Storage.StructuredSnapshotDelaySeconds`, so rehydration can restore it. Lag
+here is how far a rebuild from extent files would be behind the database.
+
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_snapshot_writes` | counter | `pepperx_outcome` (`written`, `skipped`, `superseded`, `failed`) |
+| `pepperx_snapshot_lag_seconds` | gauge (s) | none; age of the oldest structured value still waiting for its snapshot |
+| `pepperx_snapshot_dirty` | gauge | none; structured values changed since their last snapshot |
+
+**Backups and extent references** (Durable mode; see [BACKUPS.md](BACKUPS.md)). The gauges show the
+values last published by the janitor and the backup service.
+
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_backup_duration` | histogram (s) | `pepperx_operation` (`create`, `restore`, `delete`), `pepperx_status` |
+| `pepperx_backup_operations` | counter | same |
+| `pepperx_backup_bytes` | counter (bytes) | `pepperx_operation`; object bytes captured by a backup or restored from one |
+| `pepperx_backup_count` | gauge | none; backups |
+| `pepperx_storage_retained_extents` / `pepperx_storage_retained_bytes` | gauge | none; extents kept only because a backup or a restored object still references them |
+| `pepperx_storage_unreferenced_files` / `pepperx_storage_unreferenced_bytes` | gauge | none; extent files that no database row names. They are reported, never deleted |
+
+#### Query Engine (`pepperx_search_query*`, `pepperx_search_indexing`, `pepperx_search_indexes`)
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_search_queries` | counter (`{query}`) | `pepperx_command` (`ft.search`, `ft.aggregate`, `ft.cursor`, `ft.profile`, `ft.hybrid`), `pepperx_status` |
+| `pepperx_search_query_duration` | histogram (s) | same |
+| `pepperx_search_indexing` | counter (`{document}`) | `pepperx_status` (`ok`, or `error` for a document the index refused, which `FT.INFO` counts in `hash_indexing_failures`) |
+| `pepperx_search_indexes` | gauge (`{index}`) | none |
+
+These cover `FT.*` queries on every protocol (RESP, REST `/command`, WebSockets, MCP) in both modes. Command
+names are lower case, as in `pepperx_datatype_operations`. `FT.PROFILE` counts once, as `ft.profile`; the
+query it profiles is not counted again. A query that fails (an unknown index, a syntax error) counts with
+`pepperx_status="error"`.
+
+`pepperx_search_indexing` counts every document added to or updated in an index: by the write path, by the
+background scan after `FT.CREATE` or `FT.ALTER`, and, in Durable mode, by each node applying the changes other
+nodes committed. Each node counts the indexing work it did, so in a Durable cluster one write is counted on
+every node that holds the index. Removals are not counted.
+
+`pepperx_search_indexes` is the number of indexes in the node's Memory-mode containers, or in Durable mode
+the cluster-wide count from `search_indexes`, refreshed with the keyspace counts (by the telemetry monitor
+and by `GET /v1.0/admin/stats`). Every Durable node reports the same number, so use `max`, not `sum`, across
+nodes.
+
+`pepperx_search_duration` and `pepperx_search_operations` above are object search and enumeration
+(`POST /v1.0/objects/enumerate` and the per-container listing), not the Query Engine. The `PepperX - Data Types` dashboard has a **Search** row with query
+rate by command and status, p95 query latency by command, documents indexed by status, and the index count.
+
 #### Runtime & database (subscribed instrumentation)
 - **.NET runtime** (`OpenTelemetry.Instrumentation.Runtime`): GC collections/heap/allocations, thread
-  pool, lock contention, exceptions — `process_runtime_dotnet_*`.
+  pool, lock contention, exceptions (`process_runtime_dotnet_*`).
 - **Process** (Radiant): `process_memory_usage`, `process_uptime`, `process_thread_count`.
 - **PostgreSQL** (Npgsql's built-in OTel instrumentation, meter `Npgsql`): connection pool and command
   metrics (`db_client_*`), plus per-command **spans** in Tempo.
@@ -236,12 +360,25 @@ A **server span** is opened at the edge of every protocol surface, tagged with `
 `pepperx.operation`, and (MCP) `pepperx.transport`; exceptions set the span status to error and record
 `exception.*`. Nested under it are **internal spans** for each service call (`object.write`,
 `container.create`, `search.container`, `janitor.run`, …), storage operations (`storage.write`,
-`storage.read`, …), and — via Npgsql — the actual SQL commands. The result is an end-to-end trace from
+`storage.read`, …), and, through Npgsql, the actual SQL commands. The result is an end-to-end trace from
 the protocol request through the service layer, storage, and database.
 
 Span names: `rest <METHOD>`, `s3 <Operation>`, `resp <COMMAND>`, `ws <Operation>`, `mcp <tool>`, and
 dot-cased internal names (`object.read`, `multipart.complete`, `rehydration.run`, …). W3C trace context
 is propagated; sampling is head-based via `SamplingRatio`.
+
+Data types add these internal spans:
+
+| Span | When | Attributes |
+|---|---|---|
+| `datatype.transaction` | One Durable data-type command's PostgreSQL transaction | `db.system`, `pepperx.locks` (advisory locks taken) |
+| `datatype.exec` | One Durable `MULTI`/`EXEC` or `/transaction` | same |
+| `snapshot.pass` | A snapshot pass that wrote at least one snapshot (Durable) | `pepperx.snapshots_written`, `pepperx.snapshots_pending` |
+| `memory.eviction` | An eviction pass (Memory) | `pepperx.eviction_policy`, `pepperx.growth_bytes` |
+| `memory.active_expiry` | An active expiry pass that removed something (Memory) | `pepperx.expired_keys`, `pepperx.expired_fields`, `pepperx.expired_members`, `pepperx.sampled`, `pepperx.budget_exhausted` |
+
+A Memory-mode command gets no span of its own: the protocol span (`resp <COMMAND>`, `rest POST`, and so
+on) covers it, so tracing adds no work on that path.
 
 ### Logs
 
@@ -261,6 +398,13 @@ with `{service_name="PepperX"}`.
 - **Attributes.** `pepperx.log.component` holds the `[Component]` prefix of the line (for example
   `TelemetryModule`). Resource attributes match the other pillars: `service.name=PepperX` and
   `service.instance.id=<node id>`.
+- **Rate-limited warnings.** Some conditions can repeat many times a second, so they are logged at
+  most once per interval with totals since the last line: eviction pressure and writes refused for
+  memory (Memory mode, at most once a minute each), and snapshot lag above 60 seconds (Durable mode, at
+  most once a minute). A change of the memory limit or eviction policy is logged at Info with the old
+  and new values. These lines never name keys or values; keys appear only in `Debug` lines, and values
+  never appear in any log line. Extent files with no database row are logged at Warn by the janitor's
+  unreferenced-file pass, which runs hourly.
 - **Delivery.** Records are batched and sent about once a second, and flushed on shutdown. Lines written
   before the telemetry module starts (the startup banner and settings load) are not exported. The
   pipeline's own diagnostics (`[Radiant] ...`) are written locally but not exported, so a failing exporter
@@ -287,7 +431,7 @@ PEPPERX_TELEMETRY_OTLP_ENDPOINT=http://your-collector.internal:4318
 PEPPERX_TELEMETRY_OTLP_PROTOCOL=http
 ```
 
-> **Known issue (0.1.4): use gRPC.** In `http` mode the exporter posts every signal to the endpoint URL
+> **Known issue (0.1.4 and 0.2.0): use gRPC.** In `http` mode the exporter posts every signal to the endpoint URL
 > exactly as given, without appending `/v1/metrics`, `/v1/traces`, or `/v1/logs`. A collector answers
 > `404` on `/`, so nothing arrives. The endpoint is shared by all three signals, so no single URL works
 > for all of them. Use `grpc` (port 4317) until this is fixed in the Radiant telemetry SDK.
@@ -321,10 +465,10 @@ pipelines. The other config files: `docker/prometheus/prometheus.yml`, `docker/t
 ### Additional resource attributes
 
 Radiant stamps `service.name` and `service.instance.id`. To add `deployment.environment`, `service.
-version`, region, etc., set the standard OpenTelemetry env var — the collector and backends honor it:
+version`, region, etc., set the standard OpenTelemetry env var, which the collector and backends honor:
 
 ```bash
-OTEL_RESOURCE_ATTRIBUTES=deployment.environment=prod,service.version=0.1.0,cloud.region=us-east-1
+OTEL_RESOURCE_ATTRIBUTES=deployment.environment=prod,service.version=0.2.0,cloud.region=us-east-1
 ```
 
 ---
@@ -332,7 +476,7 @@ OTEL_RESOURCE_ATTRIBUTES=deployment.environment=prod,service.version=0.1.0,cloud
 ## Grafana dashboards
 
 Dashboards are **provisioned automatically** into a single top-level Grafana folder named **`PepperX`**
-(no subfolders — dashboards are separated by domain via their titles):
+(no subfolders; dashboards are separated by domain through their titles):
 
 | Dashboard | Covers |
 |---|---|
@@ -345,19 +489,33 @@ Dashboards are **provisioned automatically** into a single top-level Grafana fol
 | `PepperX - Storage` | Capacity, extent I/O rate & latency, throughput |
 | `PepperX - Services` | Object/container/multipart/search ops, cache hit ratio |
 | `PepperX - Workflows` | Janitor, heartbeat, rehydration, request-history, expiry sweeper, change notifications |
+| `PepperX - Data Types` | Both modes: operations by family and command, error ratio, latency by command, keys by value type, transactions, pub/sub, blocked clients, snapshot lag and writes, backups |
+| `PepperX - Memory` | Memory mode: used memory against the limit, RSS, keys by type and container, evictions, OOM rejections, keyspace hit ratio, expirations |
 | `PepperX - Database` | Npgsql connection/command metrics + DB spans (Tempo) |
 | `PepperX - Runtime` | GC, heap, threads, allocations, exceptions, uptime |
 | `PepperX - Logs` | Live log stream and volume (Loki) |
 
+Two existing dashboards gained a row in 0.2.0:
+
+- **`PepperX - Overview`, Mode row:** nodes by mode, memory used as a percentage of the limit on
+  Memory nodes, the largest snapshot lag on Durable nodes, and links to the two dashboards above.
+- **`PepperX - Storage`, Backups row:** backup count, retained bytes, unreferenced bytes, and the
+  backup operation rate.
+
+`PepperX - Data Types` has four rows: **Operations**, **Transactions, Pub/Sub, and Blocking**,
+**Snapshots (Durable)**, and **Backups**. Its snapshot and backup panels stay empty on a Memory node,
+and `PepperX - Memory` stays empty on a Durable node; that is expected. Eviction and active-expiry
+passes appear as spans in Tempo rather than as panels.
+
 A dashboard variable `instance` filters by `service_instance_id` (node). To add your own, drop JSON into
-`docker/grafana/dashboards/` — it is picked up within 30s.
+`docker/grafana/dashboards/`; it is picked up within 30s.
 
 ---
 
 ## Notes for a DevOps / SRE team
 
 - **Cardinality.** Labels are deliberately low-cardinality: `pepperx_operation` is a bounded operation
-  name, `http_route` is templated (container names and keys are *not* in labels — they appear on spans
+  name, `http_route` is templated (container names and keys are *not* in labels; they appear on spans
   instead). Safe to keep at full resolution in Prometheus.
 - **Sampling.** Metrics and logs are unsampled. Traces are head-sampled by `SamplingRatio` (default
   `1.0`). For high-traffic production, lower it (e.g. `0.05`) or add tail sampling in the collector.
@@ -365,14 +523,14 @@ A dashboard variable `instance` filters by `service_instance_id` (node). To add 
   overhead and nothing is exported.
 - **Graceful degradation.** If the collector is unreachable, the OTLP exporter retries in the background
   and drops on timeout; the data plane is never blocked. Telemetry is observability, not a hard
-  dependency — a failure to start the pipeline is logged and swallowed.
+  dependency: a failure to start the pipeline is logged and swallowed.
 - **Shutdown.** On stop the node flushes exporters (bounded timeout) so the last window of data is not
   lost.
 - **Scaling.** Every series carries `service_instance_id`, so multi-node clusters aggregate cleanly
   (`sum by (pepperx_operation)`) or split per node (`... by (service_instance_id)`). The bundled stack
   scales to a handful of nodes on one collector; for larger fleets run the collector as an agent per
   host or a gateway tier and push to durable backends.
-- **Retention.** Bundled defaults: Prometheus 15d, Tempo 48h, Loki 168h — all on local docker volumes.
+- **Retention.** Bundled defaults: Prometheus 15d, Tempo 48h, Loki 168h, all on local docker volumes.
   Raise them and move to real object storage for anything beyond evaluation.
 - **Metric naming stability.** `add_metric_suffixes: false` is what keeps the names in this document
   stable (no `_total`/unit suffixes). If you re-enable suffixes in the collector, counters become
@@ -380,6 +538,12 @@ A dashboard variable `instance` filters by `service_instance_id` (node). To add 
 - **Alerting.** Good SLO signals: HTTP 5xx ratio, p99 of `pepperx_http_server_request_duration`,
   `pepperx_storage_capacity_free_bytes`, `pepperx_janitor_runs{pepperx_status="error"}`,
   `pepperx_heartbeat_beats{pepperx_status="error"}`, and `rate(pepperx_request_history_dropped)`.
+  For Memory nodes: `pepperx_memory_used_bytes / pepperx_memory_limit_bytes` above about 0.9, and any
+  rise in `pepperx_memory_oom_rejections`; under an eviction policy, a sustained
+  `rate(pepperx_memory_evictions)` means the working set does not fit. For Durable nodes:
+  `pepperx_snapshot_lag_seconds` well above `Storage.StructuredSnapshotDelaySeconds`,
+  `pepperx_snapshot_writes{pepperx_outcome="failed"}`, and any non-zero
+  `pepperx_storage_unreferenced_files`.
 
 ---
 
@@ -391,7 +555,16 @@ A dashboard variable `instance` filters by `service_instance_id` (node). To add 
 | Metrics but no traces/logs | `Traces` / `Logs` enabled? Collector `traces`/`logs` pipelines wired? For logs, query `{service_name="PepperX"}` in Loki. Before 0.1.4, PepperX exported no log records at all; upgrade. The collector's `otelcol_receiver_accepted_log_records` (on its `:8888/metrics`) shows whether records arrive. |
 | Expected log lines missing | `Logging.MinimumSeverity` filters OTLP export as well as the console and file. Set it to `Debug` to export everything. |
 | Some dashboard panels empty | Runtime/Npgsql metric names vary by library version; those panels populate once the underlying instrumentation emits. The `PepperX - *` panels use the exact names above. |
-| Slow shutdown when telemetry on | Expected if the collector is unreachable — the flush waits a bounded time. Point at a live collector or disable telemetry. |
+| Slow shutdown when telemetry on | Expected if the collector is unreachable: the flush waits a bounded time. Point at a live collector or disable telemetry. |
+| `PepperX - Memory` or the snapshot panels are empty | Each applies to one mode. Check `pepperx_server_mode` (or the `pepperx_mode` label) to see which mode each node runs. |
+| No `pepperx_mode` label on series | The collector's Prometheus exporter needs `resource_to_telemetry_conversion` enabled (the bundled config has it). Without it, the attribute is only on `target_info`; use `pepperx_server_mode` instead. |
+| Memory used reaches the limit, then writes fail with `OOM` | The policy is `noeviction` (the default), so nothing is evicted. Raise `Storage.Memory.MaxMemoryBytes`, delete or expire keys, or choose an eviction policy. `pepperx_memory_oom_rejections` counts the refused writes, and the log carries a rate-limited warning. |
+| Low keyspace hit ratio with steady evictions | The working set is larger than the limit. Raise the limit, or use `allkeys-lfu` if a small set of keys gets most reads. |
+| `pepperx_snapshot_lag_seconds` keeps growing | The snapshot writer cannot keep up, or a node holding dirty values stopped (any node picks them up). Check `pepperx_snapshot_writes{pepperx_outcome="failed"}` and the snapshot lag warnings in the log. Until lag recovers, a rebuild from extent files would restore older structured values. Commands are not affected. |
+| `pepperx_storage_unreferenced_files` above zero | Extent files exist that no database row names, for example after restoring an older database dump over newer storage. They are never deleted. `rehydrate --mode Verify` lists them, and a rehydrate adopts them. |
+| `pepperx_storage_retained_bytes` keeps growing | Backups are keeping the extents of deleted or replaced objects. Delete backups you no longer need, or set `Backups.RetentionDays` or `Backups.MaxBackups`. |
 | Port already in use | The stack avoids the data-plane ports; if you changed node ports, re-check against the [ports table](#services-and-ports). Grafana is `3001`, not `3000`. |
 
-See also: `docker/README.md` for the stack, and `pepperx.json` for the full settings surface.
+See also: `docker/README.md` for both stacks (the Memory stack's Grafana is on `3011`),
+[MEMORY_MODE.md](MEMORY_MODE.md), [BACKUPS.md](BACKUPS.md), and `pepperx.json` for the full settings
+surface.

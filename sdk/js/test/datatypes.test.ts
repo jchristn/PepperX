@@ -131,19 +131,23 @@ describe('server mode', () => {
     await expect(client.restart(false)).rejects.toBeInstanceOf(DataLossConfirmationRequiredError);
   });
 
-  it('reads memory statistics and top keys, or refuses them in Durable mode', async (ctx) => {
+  it('reads memory statistics and top keys, or Applicable false in Durable mode', async (ctx) => {
     need(ctx);
     if (!memoryRoutes) ctx.skip(); // pending M13-03: /v1.0/admin/memory is not on this node
     if (mode === 'Memory') {
       const c = await newContainer();
       await client.hashSet(c, 'big', { a: 'x'.repeat(1000) });
       const memory = await client.memoryStatistics();
+      expect(memory.applicable).toBe(true);
       expect(memory.usedBytes).toBeGreaterThan(0);
-      const top = await client.topKeys(10);
-      expect(Array.isArray(top.keys)).toBe(true);
+      const top = await client.topKeys(10, c);
+      expect(top.applicable).toBe(true);
+      expect(top.keys.some((k) => k.key === 'big' && k.bytes >= 1000)).toBe(true);
     } else {
-      await expect(client.memoryStatistics()).rejects.toBeInstanceOf(NotSupportedInModeError);
-      await expect(client.topKeys(10)).rejects.toBeInstanceOf(NotSupportedInModeError);
+      const memory = await client.memoryStatistics();
+      expect([memory.applicable, memory.mode]).toEqual([false, 'Durable']);
+      const top = await client.topKeys(10);
+      expect([top.applicable, top.keys.length]).toEqual([false, 0]);
     }
   });
 });
@@ -432,10 +436,18 @@ describe('command interface', () => {
     need(ctx);
     if (!searchAvailable) ctx.skip(); // Query Engine (FT.*) is not integrated on this node (M11E)
     const c = await newContainer();
-    await client.executeCommand(c, null, 'FT.CREATE', 'idx', 'ON', 'HASH', 'PREFIX', 1, 'doc:', 'SCHEMA', 'title', 'TEXT');
+    await client.executeCommand(c, null, 'FT.CREATE', 'idx', 'ON', 'HASH', 'PREFIX', 1, 'doc:', 'SCHEMA', 'title', 'TEXT', 'NOSTEM', 'SORTABLE', 'city', 'TAG', 'SEPARATOR', ';');
     await client.hashSet(c, 'doc:1', { title: 'hello world' });
     expect(await client.listIndexes(c)).toContain('idx');
     expect((await client.indexInfo(c, 'idx')).isNull).toBe(false);
+    const info = await client.searchIndexInfo(c, 'idx');
+    expect([info.indexName, info.keyType, info.prefixes, info.attributes.length]).toEqual(['idx', 'HASH', ['doc:'], 2]);
+    expect(info.attribute('title')!.hasFlag('NOSTEM') && info.attribute('title')!.sortable).toBe(true);
+    expect(info.attribute('city')!.option('SEPARATOR')).toBe(';');
+    const rest = await client.readIndexInfo(c, 'idx');
+    expect([rest!.indexName, rest!.attributes.length]).toEqual(['idx', 2]);
+    expect(await client.readIndexInfo(c, 'missing')).toBeNull();
+    await expect(client.searchIndexInfo(c, 'missing')).rejects.toBeInstanceOf(CommandError);
     expect((await client.searchIndex(c, 'idx', 'hello')).isNull).toBe(false);
     expect((await client.aggregateIndex(c, 'idx', '*')).isNull).toBe(false);
   });
@@ -571,10 +583,13 @@ describe('typed values over WebSockets', () => {
         if (error instanceof PepperXError && error.statusCode === 504) {
           ctx.skip(); // pending M14-02: the Memory WebSocket operation is not on this node
         }
-        if (mode === 'Durable' && error instanceof NotSupportedInModeError) return;
         throw error;
       }
-      expect(mode).toBe('Memory');
+      if (mode === 'Durable') {
+        expect(stats!.applicable).toBe(false);
+        return;
+      }
+      expect(stats!.applicable).toBe(true);
       expect(stats!.maxMemoryBytes).toBeGreaterThan(0);
     } finally {
       await ws.close();

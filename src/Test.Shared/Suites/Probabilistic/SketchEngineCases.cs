@@ -460,9 +460,10 @@ namespace Test.Shared.Suites.Probabilistic
             Check.Equal(expected, await ReadsAsync(s, f, "c", true).ConfigureAwait(false), "an envelope copy answers the same on " + s.Target);
             await s.OkAsync(SketchFamily.At(f.Write, "c")).ConfigureAwait(false);
             Check.Equal(expected, await ReadsAsync(s, f, "k", true).ConfigureAwait(false), "writing the envelope copy leaves the source alone");
-            ValueReadResult restore = await s.Engine.ValueReadAsync(s.Context, new ValueReadRequest { Key = "k" }, token).ConfigureAwait(false);
-            await s.Engine.ValueReplaceAsync(s.Context, new ValueReplaceRequest { Key = "c", Envelope = restore.Envelope }, token).ConfigureAwait(false);
-            Check.Equal(expected, await ReadsAsync(s, f, "c", true).ConfigureAwait(false), "a second envelope copy restores the source's sketch on " + s.Target);
+            // The engine keeps no reference to a replaced envelope, so writing "c" left it alone and it restores the
+            // source's sketch again.
+            await s.Engine.ValueReplaceAsync(s.Context, new ValueReplaceRequest { Key = "c", Envelope = again.Envelope }, token).ConfigureAwait(false);
+            Check.Equal(expected, await ReadsAsync(s, f, "c", true).ConfigureAwait(false), "a second replace with the same envelope restores the source's sketch on " + s.Target);
             Check.Equal("+OK\r\n", await s.RunAsync("RENAME", "c", "r").ConfigureAwait(false), "RENAME");
             Check.Equal(":0\r\n", await s.RunAsync("EXISTS", "c").ConfigureAwait(false), "renamed away");
             Check.Equal(expected, await ReadsAsync(s, f, "r", true).ConfigureAwait(false), "the renamed key answers the same on " + s.Target);

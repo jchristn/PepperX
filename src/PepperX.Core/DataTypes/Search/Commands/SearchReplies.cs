@@ -52,6 +52,7 @@ namespace PepperX.Core.DataTypes.Search
         public static CommandReply Value<TRequest>(TRequest request, SearchValueResult result, ReplyProtocolEnum protocol)
         {
             if (result == null) throw new ArgumentNullException(nameof(result));
+            if (protocol == ReplyProtocolEnum.Resp3 && result.Resp3Value != null) return ToReply(result.Resp3Value, false);
             return ToReply(result.Value, false);
         }
 

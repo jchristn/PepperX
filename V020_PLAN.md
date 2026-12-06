@@ -469,11 +469,11 @@ reports cross-field errors so `PUT /v1.0/admin/settings` can return `400`.
 | `Resp.MaxTransactionCommands` | 1 to 1,000,000 | |
 | `Resp.MaxSubscriptionsPerConnection` | 1 to 1,000,000 | |
 | `Resp.PubSubOutputBufferBytes` | 1 MiB to 1 GiB | A subscriber past this is disconnected, like Redis's pubsub output buffer limit |
-| `Resp.StreamNodeMaxEntries` | 1 to 1,000,000 | Exposed as `stream-node-max-entries` for `XADD ... LIMIT` semantics |
+| `Resp.StreamNodeMaxEntries` | 0 to 1,000,000 | Exposed as `stream-node-max-entries` (`CONFIG GET`/`SET`); `0` means no entry limit (nodes close at 4096 bytes only). Both engines read it live for approximate trims (`~`, default `LIMIT` 100 times it), `XINFO STREAM` node counts, and `DUMP` |
 | `RequestHistory.MemoryMaxEntries` | 0 to 1,000,000 | Memory mode only; `0` disables capture |
 
 **Live changes without restart:** eviction policy, memory limit (lowering it evicts immediately or,
-under `noeviction`, refuses growth), sample size, keyspace notification flags, active-expiry knobs,
+under `noeviction`, refuses growth), sample size, keyspace notification flags, `stream-node-max-entries`, active-expiry knobs,
 snapshot delay. They change through `PUT /v1.0/admin/settings` and RESP `CONFIG SET`; `CONFIG GET`
 reflects them. Changes that need a restart say so in the response and the dashboard, and a change
 of mode in either direction carries a data-loss warning.
@@ -1285,7 +1285,7 @@ Swagger UI renders every new route with examples.
   with a membership tester, Count-min and Top-K tables, t-digest quantile chart, time-series chart
   with range and aggregation pickers and rules, vector set elements with attributes and a
   similarity tester), paged, binary-safe with a base64 toggle, and copy-as-envelope.
-- [ ] **M16-05A** **Search** view: indexes in the container with `FT.INFO` details, indexing
+- [x] **M16-05A** **Search** view: indexes in the container with `FT.INFO` details, indexing
   progress, a query box with dialect and options, results with scores and highlighting, and an
   aggregate builder.
 - [x] **M16-06** Object editor: create or replace a structured value from an envelope with validation
@@ -1451,7 +1451,7 @@ write does.**
   Redis, configuration, the accounting formula, eviction policies with guidance, expiry and the node
   clock, single-node constraints, what restart does, operating and sizing it, and moving a workload
   from Redis.
-- [ ] **M22-03** **README.md**: Status "Alpha, v0.2.0" with the alpha badge; the two modes; native
+- [x] **M22-03** **README.md**: Status "Alpha, v0.2.0" with the alpha badge; the two modes; native
   data types; replace "Not a Redis replacement" with an accurate statement of where each mode fits
   and what is not supported (Lua, loading third-party modules, cluster protocol, Memory-mode
   persistence); the Redis 8 types and search listed under Capabilities; Capabilities
@@ -1464,15 +1464,15 @@ write does.**
 - [ ] **M22-05** **REST_API.md**, **S3_API.md**, **WEBSOCKETS_API.md**, **MCP_API.md**: typed reads and
   writes, the command and transaction interfaces, new headers, errors, events, operations, tools,
   and admin endpoints, each linking to `DATA_TYPES.md` rather than restating it.
-- [ ] **M22-06** **TELEMETRY.md** (new instruments, dashboards, troubleshooting), **CACHING.md** (strings
+- [x] **M22-06** **TELEMETRY.md** (new instruments, dashboards, troubleshooting), **CACHING.md** (strings
   only in Durable mode; not applicable in Memory mode), **MULTIPART.md** (multipart always produces
   strings).
-- [ ] **M22-07** **PEPPERX.md** and **PEPPERX_PLAN.md**: decision-log entry pointing to this plan;
+- [x] **M22-07** **PEPPERX.md** and **PEPPERX_PLAN.md**: decision-log entry pointing to this plan;
   immutability now stated as applying to string payloads (D11); rehydration covering structured
   values through snapshots (D7).
-- [ ] **M22-08** **docker/README.md**, **DOCKERHUB_README.md**, **dashboard/README.md**,
+- [x] **M22-08** **docker/README.md**, **DOCKERHUB_README.md**, **dashboard/README.md**,
   **sdk/README.md** and each SDK README.
-- [ ] **M22-09** **CHANGELOG.md** `0.2.0`: Added (data types including JSON, probabilistic types, time
+- [x] **M22-09** **CHANGELOG.md** `0.2.0`: Added (data types including JSON, probabilistic types, time
   series, vector sets, and the Query Engine, commands, transactions, pub/sub,
   notifications, blocking, command interface, envelope reads and writes, Memory mode, eviction,
   endpoints, tools, metrics, dashboards, SDK APIs), Changed (`ValueType` and `Version` in
@@ -2655,3 +2655,20 @@ deviation from this plan (new decisions go into §2 as well).
   notifies `del` per document, and FT.* commands notify nothing themselves (T-KSN-42, database 0); sketch
   commands notify only `new` (T-KSN-22). Open: `Resp.StreamNodeMaxEntries` is not read live (engines and the RDB
   codec use a fixed 100). Merged regression on net10.0: 5384 cases, 5354 passed, 0 failed, 30 skipped.
+- **2026-12-06: Envelope isolation, M22 part 2, and follow-up fixes (merged).** The Memory engine copies
+  every envelope on the way in and out (T-ENG-136/137 on every type); cherry-picked from the
+  inline-command branch, which is held for an owner decision on replacing RedisRespServer. Docs part 2:
+  README, CHANGELOG 0.2.0 (Unreleased), TELEMETRY, CACHING, MULTIPART, PEPPERX.md, PEPPERX_PLAN.md
+  (D18), DOCKERHUB_README, docker, dashboard, and SDK READMEs. Follow-ups: `stream-node-max-entries`
+  read live by both engines and DUMP (0 means no limit; changing it re-lays existing streams, unlike
+  Redis; `stream-node-max-bytes` stays fixed at 4096); `hexpired`/`sexpired` then `del` on three Durable
+  command paths; the time series envelope write unlinks compaction rules like delete then create (and
+  ignores `SourceKey`); a cache disposal race (the NullReferenceException under reconfiguration) fixed
+  by swapping before disposing and waiting for in-flight requests; dashboard `indexSummary` flags and a
+  create/drop form with the database 0 hint; search instruments `pepperx.search.queries`,
+  `.query.duration`, `.indexing`, `.indexes` with a Search row on the data-types dashboard; SDK memory
+  models gain `Applicable`, top-key sizes fixed, `SearchIndexInfo` in all three SDKs; S3 UploadPartCopy
+  wired to S3Server's callback; the locale QA sweep uses the six real locales. M16-05A ticked.
+  `IStructuredValueMethods` gained `CountSearchIndexesAsync`. Found and open: S3 PutObject sends no
+  ETag; S3 CopyObject returns 501. Merged regression on net10.0: 5417 cases, 5387 passed, 0 failed,
+  30 skipped; dashboard lint clean, vitest 143 of 143.
