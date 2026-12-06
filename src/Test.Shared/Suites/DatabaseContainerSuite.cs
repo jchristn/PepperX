@@ -19,12 +19,23 @@ namespace Test.Shared.Suites
         /// <returns>Suite descriptor.</returns>
         public static TestSuiteDescriptor Build()
         {
+            return Build(TestTargetEnum.Durable);
+        }
+
+        /// <summary>
+        /// Build the suite for a target (D26): the Durable suite keeps its identifier, the Memory suite adds a
+        /// <c>Memory</c> suffix, and both have the same case list.
+        /// </summary>
+        /// <param name="target">Target.</param>
+        /// <returns>Suite descriptor.</returns>
+        public static TestSuiteDescriptor Build(TestTargetEnum target)
+        {
             return new TestSuiteDescriptor(
-                suiteId: "DatabaseContainer",
-                displayName: "Database: containers",
+                suiteId: TestTarget.SuiteId("DatabaseContainer", target),
+                displayName: TestTarget.DisplayName("Database: containers", target),
                 cases: new List<TestCaseDescriptor>
                 {
-                    DbTest.Case("DatabaseContainer", "CreateReadExists", "Create, read by id and name, and exists", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseContainer", "CreateReadExists", "Create, read by id and name, and exists", async (driver, ct) =>
                     {
                         Container created = await DbTest.NewContainerAsync(driver, ct);
                         Container? byId = await driver.Containers.ReadByIdAsync(created.Id, ct);
@@ -36,7 +47,7 @@ namespace Test.Shared.Suites
                         Check.False(await driver.Containers.ExistsAsync("does-not-exist-xyz", ct), "exists false");
                     }),
 
-                    DbTest.Case("DatabaseContainer", "UpdateTags", "Update container tags", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseContainer", "UpdateTags", "Update container tags", async (driver, ct) =>
                     {
                         Container created = await DbTest.NewContainerAsync(driver, ct);
                         Container? updated = await driver.Containers.UpdateTagsAsync(created.Id, new Dictionary<string, string> { { "tier", "gold" } }, ct);
@@ -44,7 +55,7 @@ namespace Test.Shared.Suites
                         Check.Equal("gold", updated!.Tags["tier"], "tag persisted");
                     }),
 
-                    DbTest.Case("DatabaseContainer", "Counters", "Adjust counters", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseContainer", "Counters", "Adjust counters", async (driver, ct) =>
                     {
                         Container created = await DbTest.NewContainerAsync(driver, ct);
                         await driver.Containers.AdjustCountersAsync(created.Id, 3, 3000, ct);
@@ -56,7 +67,7 @@ namespace Test.Shared.Suites
                         Check.Equal(2L, after2!.ObjectCount, "object count decremented");
                     }),
 
-                    DbTest.Case("DatabaseContainer", "RespIndexAssignReadClear", "Assign, look up, and clear a RESP database index", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseContainer", "RespIndexAssignReadClear", "Assign, look up, and clear a RESP database index", async (driver, ct) =>
                     {
                         // The RESP index is globally unique, and the test database is shared across suites and
                         // (under the xUnit adapter) each case runs both individually and inside RunAll, so a
@@ -80,7 +91,7 @@ namespace Test.Shared.Suites
                         Check.True(await driver.Containers.ReadByRespDatabaseIndexAsync(idx, ct) == null, "lookup finds nothing after clear");
                     }),
 
-                    DbTest.Case("DatabaseContainer", "RespIndexUnique", "A RESP database index is unique across containers", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseContainer", "RespIndexUnique", "A RESP database index is unique across containers", async (driver, ct) =>
                     {
                         // Per-invocation random indices; see RespIndexAssignReadClear for why.
                         int taken = Random.Shared.Next(1_000_000, int.MaxValue);
@@ -98,7 +109,7 @@ namespace Test.Shared.Suites
                         Check.Equal(free, ok!.RespDatabaseIndex ?? -1, "a free index is accepted");
                     }),
 
-                    DbTest.Case("DatabaseContainer", "MultipartExpirySetReadClear", "Set, persist, and clear a per-container multipart expiry", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseContainer", "MultipartExpirySetReadClear", "Set, persist, and clear a per-container multipart expiry", async (driver, ct) =>
                     {
                         Container created = await DbTest.NewContainerAsync(driver, ct);
                         Check.True(created.MultipartUploadExpiryDays == null, "new container inherits (null) by default");
@@ -115,7 +126,7 @@ namespace Test.Shared.Suites
                         Check.True(afterClear!.MultipartUploadExpiryDays == null, "cleared value persisted");
                     }),
 
-                    DbTest.Case("DatabaseContainer", "Delete", "Delete a container", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseContainer", "Delete", "Delete a container", async (driver, ct) =>
                     {
                         Container created = await DbTest.NewContainerAsync(driver, ct);
                         Check.True(await driver.Containers.DeleteAsync(created.Id, ct), "deleted");
@@ -123,7 +134,7 @@ namespace Test.Shared.Suites
                         Check.False(await driver.Containers.DeleteAsync(created.Id, ct), "second delete false");
                     }),
 
-                    DbTest.Case("DatabaseContainer", "Enumerate", "Enumerate containers with pagination", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseContainer", "Enumerate", "Enumerate containers with pagination", async (driver, ct) =>
                     {
                         for (int i = 0; i < 5; i++) await DbTest.NewContainerAsync(driver, ct);
                         EnumerationQuery query = new EnumerationQuery { MaxResults = 3 };
@@ -132,7 +143,7 @@ namespace Test.Shared.Suites
                         Check.True(page.TotalRecords >= 5, "total at least five");
                     }),
 
-                    DbTest.Case("DatabaseContainer", "Statistics", "Read all statistics", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseContainer", "Statistics", "Read all statistics", async (driver, ct) =>
                     {
                         Container created = await DbTest.NewContainerAsync(driver, ct);
                         await driver.Containers.AdjustCountersAsync(created.Id, 2, 200, ct);

@@ -20,6 +20,12 @@ namespace PepperX.Core.Helpers
         public const string Geo = "geo";
 
         /// <summary>
+        /// A string modified in place (<c>APPEND</c>, <c>SETRANGE</c>, <c>SETBIT</c>, <c>BITFIELD</c>) on an existing
+        /// value, which Redis then holds in its <c>raw</c> encoding (Durable mode reports it in <c>OBJECT ENCODING</c>).
+        /// </summary>
+        public const string RawString = "raw";
+
+        /// <summary>
         /// Whether a hint is one PepperX produces.
         /// </summary>
         /// <param name="hint">Hint, or null.</param>
@@ -28,7 +34,8 @@ namespace PepperX.Core.Helpers
         {
             return hint == null
                 || String.Equals(hint, HyperLogLog, StringComparison.Ordinal)
-                || String.Equals(hint, Geo, StringComparison.Ordinal);
+                || String.Equals(hint, Geo, StringComparison.Ordinal)
+                || String.Equals(hint, RawString, StringComparison.Ordinal);
         }
     }
 }

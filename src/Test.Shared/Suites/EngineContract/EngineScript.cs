@@ -103,7 +103,15 @@ namespace Test.Shared.Suites.EngineContract
             for (int i = 0; i < testCase.Steps.Count; i++)
             {
                 EngineStep step = testCase.Steps[i];
-                string actual = await ExecuteAsync(engine, context, step.Args, token).ConfigureAwait(false);
+                string actual;
+                try
+                {
+                    actual = await ExecuteAsync(engine, context, step.Args, token).ConfigureAwait(false);
+                }
+                catch (Exception e) when (!(e is OperationCanceledException))
+                {
+                    throw new InvalidOperationException(testCase.Id + " step " + (i + 1) + " (" + String.Join(" ", step.Args) + "): " + e.GetType().Name + ": " + e.Message, e);
+                }
                 string? problem = EngineWire.Mismatch(step, actual);
                 Check.True(problem == null, testCase.Id + " step " + (i + 1) + ": " + problem);
             }
