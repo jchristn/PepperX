@@ -176,12 +176,13 @@ RedisValue next = await db.ListLeftPopAsync("jobs");
 
 ## Keys and values
 
-- **Keys are currently UTF-8 text.** A key is decoded as UTF-8 when it arrives. Valid UTF-8 keys,
-  which covers nearly every key in practice, round-trip exactly. Invalid UTF-8 bytes are replaced
-  with U+FFFD, so such a key does not round-trip, and two keys that differ only in invalid bytes name
-  the same value. In Durable mode a key may not contain a NUL byte. The empty key is refused (in
-  Memory mode with `ERR Value cannot be null. (Parameter 'Key')`). Support for binary keys and the
-  empty key is being added; until then, treat keys as text.
+- **Keys.** In Memory mode keys are binary-safe, as in Redis: any bytes, including NUL and invalid
+  UTF-8, round-trip exactly, and keys order by their bytes. In Durable mode keys are still UTF-8
+  text: invalid UTF-8 bytes are replaced with U+FFFD, so two keys that differ only in invalid bytes
+  name the same value, and a key may not contain a NUL byte. Binary keys in Durable mode are being
+  added. The empty key `""` works in both modes. Over REST, WebSockets, and MCP it is reachable only
+  through the command interface (`"Key": ""`); the object operations refuse it with
+  "The empty key is reachable only over RESP and the command interface.", and S3 listings omit it.
 - **Values, fields, and members are binary-safe** in both modes.
 - **Size.** A single string or bulk argument is capped by `Resp.MaxValueBytes` (64 MiB by default,
   `CONFIG GET proto-max-bulk-len`). A longer string fails with

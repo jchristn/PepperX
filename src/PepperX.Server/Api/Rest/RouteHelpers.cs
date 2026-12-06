@@ -8,6 +8,7 @@ namespace PepperX.Server.Api.Rest
     using PepperX.Core;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Responses;
     using PepperX.Core.Serialization;
     using PepperX.Core.Telemetry;
@@ -62,7 +63,7 @@ namespace PepperX.Server.Api.Rest
             {
                 request.Http.Response.StatusCode = 400;
                 activity?.SetTag("http.response.status_code", 400);
-                return new ApiErrorResponse(ApiErrorEnum.BadRequest, ex.Message, 400);
+                return new ApiErrorResponse(ApiErrorEnum.BadRequest, ClientErrorText.Of(ex), 400);
             }
             catch (OperationCanceledException)
             {
@@ -75,7 +76,7 @@ namespace PepperX.Server.Api.Rest
                 request.Http.Response.StatusCode = 500;
                 activity?.SetTag("http.response.status_code", 500);
                 PepperXTelemetry.RecordException(activity, ex);
-                return new ApiErrorResponse(ApiErrorEnum.InternalError, ex.Message, 500);
+                return new ApiErrorResponse(ApiErrorEnum.InternalError, ClientErrorText.Of(ex), 500);
             }
             finally
             {
@@ -101,11 +102,13 @@ namespace PepperX.Server.Api.Rest
         /// </summary>
         /// <param name="request">API request.</param>
         /// <returns>The decoded key.</returns>
-        /// <exception cref="ArgumentException">The key query parameter is missing.</exception>
+        /// <exception cref="ArgumentException">The key query parameter is missing, or names the empty key, which the
+        /// object routes cannot address (D40).</exception>
         public static string Key(ApiRequest request)
         {
             string? value = request.Query["key"];
-            if (String.IsNullOrEmpty(value)) throw new ArgumentException("The 'key' query parameter is required.");
+            if (value == null) throw new ArgumentException("The 'key' query parameter is required.");
+            if (value.Length == 0) throw new ArgumentException(PepperX.Core.Services.ObjectWriteService.EmptyKeyMessage);
             return HttpUtility.UrlDecode(value);
         }
 

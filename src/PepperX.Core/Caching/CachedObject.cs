@@ -59,7 +59,7 @@ namespace PepperX.Core.Caching
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
         public CachedObject(string key, string extentId, ObjectMetadata metadata, byte[] payload)
         {
-            if (String.IsNullOrEmpty(key)) throw new ArgumentNullException(nameof(key));
+            if (key == null) throw new ArgumentNullException(nameof(key));
             if (String.IsNullOrEmpty(extentId)) throw new ArgumentNullException(nameof(extentId));
 
             Key = key;

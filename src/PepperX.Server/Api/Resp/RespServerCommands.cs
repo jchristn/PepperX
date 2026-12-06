@@ -472,7 +472,7 @@ namespace PepperX.Server.Api.Resp
                     fallback = true;
                     break;
                 }
-                foreach (int p in positions) found.Add(Text(command[p]));
+                foreach (int p in positions) found.Add(RedisKeyCodec.Decode(command[p]));
                 located.Add(positions);
             }
 
@@ -481,7 +481,7 @@ namespace PepperX.Server.Api.Resp
             if (fallback)
             {
                 IReadOnlyList<string> flags = spec.KeySpecs.Count > 0 ? spec.KeySpecs[0].Flags : Array.Empty<string>();
-                foreach (string k in parsedKeys ?? new List<string>()) keys.Add(KeyEntry(Encoding.UTF8.GetBytes(k), flags, withFlags));
+                foreach (string k in parsedKeys ?? new List<string>()) keys.Add(KeyEntry(RedisKeyCodec.Encode(k), flags, withFlags));
             }
             else
             {
@@ -497,7 +497,7 @@ namespace PepperX.Server.Api.Resp
                     {
                         if (found.Contains(k)) continue;
                         found.Add(k);
-                        keys.Add(KeyEntry(Encoding.UTF8.GetBytes(k), order[n].Flags, withFlags));
+                        keys.Add(KeyEntry(RedisKeyCodec.Encode(k), order[n].Flags, withFlags));
                     }
                 }
             }

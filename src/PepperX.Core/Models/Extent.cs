@@ -47,7 +47,8 @@ namespace PepperX.Core.Models
         }
 
         /// <summary>
-        /// Caller-chosen object key, unique per container among active extents. Never null or empty.
+        /// Caller-chosen object key, unique per container among active extents. Never null; may be empty (the
+        /// empty key, D40, reachable over RESP and the command interface).
         /// </summary>
         public string Key
         {
@@ -57,7 +58,7 @@ namespace PepperX.Core.Models
             }
             set
             {
-                if (String.IsNullOrEmpty(value)) throw new ArgumentNullException(nameof(Key));
+                if (value == null) throw new ArgumentNullException(nameof(Key));
                 _Key = value;
             }
         }

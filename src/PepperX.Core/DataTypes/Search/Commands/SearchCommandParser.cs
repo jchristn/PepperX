@@ -327,7 +327,7 @@ namespace PepperX.Core.DataTypes.Search
             if (!SearchArgsCursor.AsciiEquals(word, "QUERY")) throw new CommandException(SearchErrors.ProfileNoQueryKeyword);
             List<ReadOnlyMemory<byte>> inner = new List<ReadOnlyMemory<byte>> { args[0], args[1] };
             for (int i = cur; i < args.Count; i++) inner.Add(args[i]);
-            CommandArguments innerArgs = new CommandArguments(inner, args.KeyEncoding);
+            CommandArguments innerArgs = new CommandArguments(inner);
             if (hybrid)
             {
                 request.Hybrid = new SearchHybridRequest { IndexName = request.IndexName, Arguments = innerArgs.BytesList(2, innerArgs.Count - 2) };

@@ -702,7 +702,19 @@ namespace PepperX.Core.Memory.Engine
 
         private static bool MatchesKey(byte[] pattern, string key)
         {
-            return GlobPattern.IsMatch(pattern, Encoding.UTF8.GetBytes(key));
+            // The glob runs over the key's bytes (M24 R4): '?' is one byte, as in Redis.
+            int max = key.Length * 3;
+            byte[]? rented = null;
+            Span<byte> buffer = max <= RedisKeyCodec.StackLimit ? stackalloc byte[max] : (rented = System.Buffers.ArrayPool<byte>.Shared.Rent(max)).AsSpan(0, max);
+            try
+            {
+                int written = RedisKeyCodec.Encode(key, buffer);
+                return GlobPattern.IsMatch(pattern, buffer.Slice(0, written));
+            }
+            finally
+            {
+                if (rented != null) System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+            }
         }
 
         private static string CommandName(ExpirationKindEnum kind)
@@ -931,7 +943,7 @@ namespace PepperX.Core.Memory.Engine
             Array.Copy(pattern, 0, keyBytes, 0, star);
             Array.Copy(element, 0, keyBytes, star, element.Length);
             Array.Copy(pattern, star + 1, keyBytes, star + element.Length, keyEnd - star - 1);
-            string key = Encoding.UTF8.GetString(keyBytes);
+            string key = RedisKeyCodec.Decode(keyBytes);
 
             MemoryEntry? entry = _Core.Lookup(container, key);
             if (entry == null) return null;
@@ -987,7 +999,7 @@ namespace PepperX.Core.Memory.Engine
             if (bytes.Length <= 20 && TryParseInteger(bytes, out ignored)) return "int";
             // Redis 8 embeds the key and an embstr value in one 64-byte allocation: 17 bytes of object header, the
             // key with a 2-byte sds header, and the value with 4 more, so key plus value must fit in 41 bytes.
-            if (Encoding.UTF8.GetByteCount(entry.Key) + length > _EmbeddedKeyAndValue) return "raw";
+            if (RedisKeyCodec.GetByteCount(entry.Key) + length > _EmbeddedKeyAndValue) return "raw";
             return "embstr";
         }
 

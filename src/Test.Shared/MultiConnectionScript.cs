@@ -295,9 +295,11 @@ namespace Test.Shared
                         cursor = items[0];
                         if (items.Count > 1)
                         {
-                            List<string> del = new List<string> { "DEL" };
-                            for (int i = 1; i < items.Count; i++) del.Add(items[i]);
-                            await client.CommandAsync(del.ToArray()).ConfigureAwait(false);
+                            // Replies are read as Latin-1 (one char per byte): send binary keys back as their bytes.
+                            byte[][] del = new byte[items.Count][];
+                            del[0] = Encoding.ASCII.GetBytes("DEL");
+                            for (int i = 1; i < items.Count; i++) del[i] = Encoding.Latin1.GetBytes(items[i]);
+                            await client.CommandAsync(del).ConfigureAwait(false);
                         }
                         if (cursor == "0") break;
                     }

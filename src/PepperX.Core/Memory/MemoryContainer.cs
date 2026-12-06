@@ -4,6 +4,7 @@ namespace PepperX.Core.Memory
     using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Threading;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.TimeSeries;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
@@ -183,7 +184,7 @@ namespace PepperX.Core.Memory
         private readonly MemoryContainerGate _Gate = new MemoryContainerGate();
         private readonly Container _Model;
         private readonly ConcurrentDictionary<string, MemoryEntry> _Entries = new ConcurrentDictionary<string, MemoryEntry>(StringComparer.Ordinal);
-        private readonly SortedSet<string> _KeyIndex = new SortedSet<string>(StringComparer.Ordinal);
+        private readonly SortedSet<string> _KeyIndex = new SortedSet<string>(RedisKeyComparer.Instance);
         private readonly Dictionary<string, HashSet<MemoryEntry>> _LabelIndex = new Dictionary<string, HashSet<MemoryEntry>>(StringComparer.Ordinal);
         private readonly Dictionary<string, HashSet<MemoryEntry>> _TagIndex = new Dictionary<string, HashSet<MemoryEntry>>(StringComparer.Ordinal);
         private long _ObjectCount = 0;
@@ -290,7 +291,7 @@ namespace PepperX.Core.Memory
         /// <summary>
         /// Snapshot every entry in key order.
         /// </summary>
-        /// <returns>Entries, ascending by key (ordinal).</returns>
+        /// <returns>Entries, ascending by key bytes (<see cref="RedisKeyComparer"/>).</returns>
         public List<MemoryEntry> SnapshotByKey()
         {
             lock (_Sync)
@@ -321,7 +322,7 @@ namespace PepperX.Core.Memory
                 if (afterKey != null && _KeyIndex.Count > 0)
                 {
                     string max = _KeyIndex.Max!;
-                    if (StringComparer.Ordinal.Compare(afterKey, max) >= 0) return result;
+                    if (RedisKeyComparer.Instance.Compare(afterKey, max) >= 0) return result;
                     source = _KeyIndex.GetViewBetween(afterKey, max);
                 }
 

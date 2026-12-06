@@ -1012,7 +1012,7 @@ curl -X POST 'http://localhost:8000/v1.0/containers/users/command?key=user:42' \
 | `Command` | string | Command name, case-insensitive. A subcommand may be included (`"XGROUP CREATE"`) or sent as the first argument |
 | `Arguments` | array | The command's remaining arguments after the key, as JSON strings or numbers. A number reaches the command as its JSON text (`1.5` is `"1.5"`) |
 | `ArgumentEncoding` | string | `Utf8` (default) or `Base64`. With `Base64`, every string argument is base64 of the bytes to send, for binary members and values. Numbers are unaffected |
-| `Key` | string | The key, as an alternative to `?key=`. The query parameter wins when both are given |
+| `Key` | string | The key, as an alternative to `?key=`. `""` is the empty key; `null` or absent means no key. When both are given they must name the same key, otherwise the request is a `400` |
 
 **Where the key goes.** The key is never in `Arguments`. The server inserts it where Redis expects
 the command's first key: after the subcommand for `XGROUP`, `XINFO`, `OBJECT`, and `MEMORY`; after the
@@ -1024,6 +1024,12 @@ the same container.
 **Keyless commands.** `FT.*`, `TS.MGET`, `TS.MRANGE`, `TS.MREVRANGE`, `TS.QUERYINDEX`, and the
 container-wide `KEYS`, `SCAN`, `DBSIZE`, `RANDOMKEY`, and `FLUSHDB` take no key: omit `?key=`, and
 `Arguments` is the whole argument list. Sending a key with one of them is a `400`.
+
+**The empty key.** Send it in the body as `"Key": ""`; an empty `?key=` means no key. The empty
+key is reachable only over RESP and the command interface (`/command`, `/transaction`, and their
+WebSocket and MCP equivalents): the object routes refuse `key=` with an empty value with `400`
+`BadRequest` and "The empty key is reachable only over RESP and the command interface."; object
+listings show it as `"Key": ""`.
 
 ```bash
 curl -X POST 'http://localhost:8000/v1.0/containers/users/command' \

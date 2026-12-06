@@ -12,6 +12,7 @@ namespace PepperX.Server.Api.Mcp
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
@@ -225,7 +226,7 @@ namespace PepperX.Server.Api.Mcp
                     ObjectExpiry structuredExpiry = ObjectExpiry.FromRequest(a.TtlSeconds, a.ExpiresUtc, a.NoExpiry);
                     using (MemoryStream es = new MemoryStream(DataTypeService.EnvelopeJson(a.ValueType, a.Value), false))
                     {
-                        return Ok(await dataTypes.WriteValueAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, es, a.Labels, a.Tags, a.Object, a.NoOverwrite, structuredExpiry, CommandSourceEnum.Mcp, ct).ConfigureAwait(false));
+                        return Ok(await dataTypes.WriteValueAsync(a.Container ?? string.Empty, ObjectKey(a), es, a.Labels, a.Tags, a.Object, a.NoOverwrite, structuredExpiry, CommandSourceEnum.Mcp, ct).ConfigureAwait(false));
                     }
                 }
 
@@ -233,7 +234,7 @@ namespace PepperX.Server.Api.Mcp
                 ObjectExpiry expiry = ObjectExpiry.FromRequest(a.TtlSeconds, a.ExpiresUtc, a.NoExpiry);
                 using (MemoryStream ms = new MemoryStream(payload))
                 {
-                    return Ok(await _Writes.WriteAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, ms, a.ContentType, a.Labels, a.Tags, a.Object, a.NoOverwrite, ct, null, expiry).ConfigureAwait(false));
+                    return Ok(await _Writes.WriteAsync(a.Container ?? string.Empty, ObjectKey(a), ms, a.ContentType, a.Labels, a.Tags, a.Object, a.NoOverwrite, ct, null, expiry).ConfigureAwait(false));
                 }
             });
 
@@ -243,13 +244,13 @@ namespace PepperX.Server.Api.Mcp
                 if (!string.IsNullOrEmpty(a.Condition) && !Enum.TryParse(a.Condition, true, out condition))
                     return Err("Unknown condition '" + a.Condition + "'. Use Always, IfNoExpiry, IfHasExpiry, IfGreater, or IfLess.");
                 UpdateExpiryRequest req = new UpdateExpiryRequest { ExpiresUtc = a.ExpiresUtc, TtlSeconds = a.TtlSeconds, Condition = condition };
-                return Ok(await _Expiry.UpdateAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, req, ct).ConfigureAwait(false));
+                return Ok(await _Expiry.UpdateAsync(a.Container ?? string.Empty, ObjectKey(a), req, ct).ConfigureAwait(false));
             });
 
             Reg("pepperx_object_read", "Read an object. A string returns its bytes as dataBase64 (size-capped) with valueType String. A structured value (hash, list, set, sorted set, stream) returns valueType and value, its JSON envelope: {\"Type\",\"Encoding\",\"Count\",\"Value\",...}, members in a stable order, Count the total even when paged. Page a large value with offset and count. Encoding Base64 means every string in Value is base64. Send the same envelope back with pepperx_object_write to replace the value.", SchemaObjectRead(), async (a, ct) =>
             {
                 string container = a.Container ?? string.Empty;
-                string key = a.Key ?? string.Empty;
+                string key = ObjectKey(a);
                 await using (ObjectReadHandle? handle = await _Reads.ReadAsync(container, key, null, null, ct).ConfigureAwait(false))
                 {
                     if (handle == null) return Err("Object not found.");
@@ -286,21 +287,21 @@ namespace PepperX.Server.Api.Mcp
 
             Reg("pepperx_object_read_metadata", "Read an object's metadata.", SchemaObject(), async (a, ct) =>
             {
-                ObjectMetadata? meta = await _Reads.ReadMetadataAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, ct).ConfigureAwait(false);
+                ObjectMetadata? meta = await _Reads.ReadMetadataAsync(a.Container ?? string.Empty, ObjectKey(a), ct).ConfigureAwait(false);
                 return meta == null ? Err("Object not found.") : Ok(meta);
             });
 
             Reg("pepperx_object_update_metadata", "Update an object's metadata.", SchemaObjectMetadata(), async (a, ct) =>
-                Ok(await _Writes.UpdateMetadataAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, new UpdateMetadataRequest { Labels = a.Labels, Tags = a.Tags, Object = a.Object }, ct).ConfigureAwait(false)));
+                Ok(await _Writes.UpdateMetadataAsync(a.Container ?? string.Empty, ObjectKey(a), new UpdateMetadataRequest { Labels = a.Labels, Tags = a.Tags, Object = a.Object }, ct).ConfigureAwait(false)));
 
             Reg("pepperx_object_delete", "Delete an object.", SchemaObject(), async (a, ct) =>
             {
-                bool deleted = await _Deletes.DeleteAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, ct).ConfigureAwait(false);
+                bool deleted = await _Deletes.DeleteAsync(a.Container ?? string.Empty, ObjectKey(a), ct).ConfigureAwait(false);
                 return deleted ? Ok(new { Deleted = true }) : Err("Object not found.");
             });
 
             Reg("pepperx_object_exists", "Check object existence.", SchemaObject(), async (a, ct) =>
-                Ok(new { Exists = await _Reads.ExistsAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, ct).ConfigureAwait(false) }));
+                Ok(new { Exists = await _Reads.ExistsAsync(a.Container ?? string.Empty, ObjectKey(a), ct).ConfigureAwait(false) }));
 
             Reg("pepperx_object_enumerate", "Search objects in a container by labels, tags, and prefix.", SchemaObjectEnumerate(), async (a, ct) =>
                 Ok(await _Search.EnumerateContainerAsync(a.Container ?? string.Empty, BuildQuery(a), ct).ConfigureAwait(false)));
@@ -316,7 +317,7 @@ namespace PepperX.Server.Api.Mcp
 
                 Reg("pepperx_command", "Run one Redis data-type command against one key, atomically, and get its reply as JSON. PepperX stores native Redis types (strings, hashes, lists, sets, sorted sets, streams, geospatial indexes, HyperLogLog, bitmaps) and runs the same commands Redis does, for example HSET, HGETALL, HINCRBY, LPUSH, LRANGE, SADD, SMEMBERS, ZADD, ZRANGE, XADD, XRANGE, INCR, GET, SET, EXPIRE, TTL, TYPE, DEL. Give the key in key and the remaining arguments in arguments, in Redis order (for HSET user:1 name Ada: key \"user:1\", command \"HSET\", arguments [\"name\",\"Ada\"]). Extra keys of multi-key commands (SMOVE, LMOVE, RENAME, ZUNIONSTORE) are arguments in the same container. Keyless commands (KEYS, SCAN, DBSIZE, FT.*, TS.MRANGE) omit key. Replies: strings, numbers, null, arrays, and objects (maps); a Redis error is returned as an error with the Redis text, for example WRONGTYPE. Blocking (BLPOP), pub/sub, connection, and MULTI/EXEC commands are refused; use pepperx_transaction for atomic groups. The container is created if it does not exist. " + mode, SchemaCommand(), async (a, ct) =>
                 {
-                    CommandRequest request = new CommandRequest { Key = string.IsNullOrEmpty(a.Key) ? null : a.Key, Command = a.Command, Arguments = a.Arguments, ArgumentEncoding = a.ArgumentEncoding };
+                    CommandRequest request = new CommandRequest { Key = a.Key, Command = a.Command, Arguments = a.Arguments, ArgumentEncoding = a.ArgumentEncoding };
                     CommandReply reply = await _DataTypes.ExecuteAsync(a.Container ?? string.Empty, request, CommandSourceEnum.Mcp, ct).ConfigureAwait(false);
                     return Ok(DataTypeService.ToElement(CommandReplyJsonMapper.ToResponseJson(reply)));
                 });
@@ -447,6 +448,14 @@ namespace PepperX.Server.Api.Mcp
          * does not support -- is refused with -32602 instead of being dropped silently. Tag maps declare
          * "additionalProperties": { "type": "string" }, so a non-string tag value is refused the same way.
          */
+
+        private static string ObjectKey(McpToolArgs a)
+        {
+            // The object tools cannot address the empty key (D40); pepperx_command and pepperx_transaction can.
+            if (a.Key == null) throw new ArgumentException("key is required.");
+            if (a.Key.Length == 0) throw new ArgumentException(ObjectWriteService.EmptyKeyMessage);
+            return a.Key;
+        }
 
         private static object Prop(string type, string description)
         {
@@ -726,7 +735,7 @@ namespace PepperX.Server.Api.Mcp
                 {
                     ok = false;
                     PepperXTelemetry.RecordException(activity, ex);
-                    return Err(ex is PepperXException typed ? typed.ErrorType + ": " + typed.Message : ex.Message);
+                    return Err(ex is PepperXException typed ? typed.ErrorType + ": " + typed.Message : ClientErrorText.Of(ex));
                 }
                 finally
                 {

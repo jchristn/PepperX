@@ -2040,7 +2040,7 @@ verify against a server built from B. About 9 agent-days in total, about 4 elaps
   for logs and errors), `RedisKeyComparer` (`Core/DataTypes/RedisKeyComparer.cs`, byte order with the
   `CommonPrefixLength` fast path), and `RedisKeyJsonConverter` (`Core/Serialization/RedisKeyJsonConverter.cs`,
   `Key` null for non-text keys). Pure additions; T-BIN-01 to 10.
-- [ ] **M24-02** Every byte/string key conversion through the codec: `CommandArguments.Key`, `Keys`,
+- [x] **M24-02** Every byte/string key conversion through the codec: `CommandArguments.Key`, `Keys`,
   `FromStrings` (the `KeyEncoding` hook and the `keyEncoding` parameters of `DataTypeCommandParser.Parse`,
   `ProbabilisticCommandParser.Parse`, and `SearchCommandParser` are removed); `CommandReply.Bulk(string)`,
   `Simple`, `Verbatim`; `KeyLockOrder.LockId`; `RespProtocolHandler` `WATCH` and `TYPE` probe;
@@ -2051,7 +2051,7 @@ verify against a server built from B. About 9 agent-days in total, about 4 elaps
   listing sort use `RedisKeyComparer`, as do the Memory time series and search outputs ordered by key.
   Memory mode is then binary-correct end to end over RESP; Durable binary cases stay skipped until
   M24-04.
-- [ ] **M24-03** The empty key (D40): `Extent.Key` accepts `""`; the guards in M24.1 become null checks;
+- [x] **M24-03** The empty key (D40): `Extent.Key` accepts `""`; the guards in M24.1 become null checks;
   `ObjectWriteService.ValidateKey(key, allowEmpty)`; the REST, S3, WebSocket, and MCP object handlers
   refuse `""` with the documented message; the command interface treats `"Key": ""` as the empty key
   (`DataTypeService.cs:225`, `McpProtocolHandler.cs:319`, `WebsocketProtocolHandler.cs:353`,
@@ -4506,3 +4506,21 @@ deviation from this plan (new decisions go into §2 as well).
   leaked keys were removed by the `talg:*` pattern (no flush). After the fix: DataTypeAlgorithms 80 of 80
   with database 15 unchanged afterwards, and RespTransaction 53 passed, 0 failed, 2 skipped (T-TXN-54
   and T-TXN-24 pass).
+- **2026-12-06: M24-02 and M24-03 merged (branch `m24-keys`).** Every key byte/string conversion goes
+  through `RedisKeyCodec`; Memory mode is binary-correct over RESP; lock ids hash the codec bytes (golden
+  ids for text keys unchanged); Memory ordering uses `RedisKeyComparer`; glob, `SORT`, and FT `PREFIX`
+  work over bytes. The empty key works in both modes over RESP and the command interface (`"Key": ""`)
+  with no schema change; REST, WebSocket, and MCP object routes refuse it with the documented message;
+  S3 omits it; no .NET parameter text reaches clients (`ClientErrorText`). Tests: T-BIN-11 to 60 (Memory;
+  Durable waits for M24-04), T-EMK-01 to 38 on both targets, T-STR-51 real, against Redis 8.12.1 in
+  RESP2 and RESP3 under a cross-run lock in database 13. Allocation per op unchanged (get-set-small 3315,
+  pipeline-16 6968). Plan gaps the agent fixed: search document ids and FT.INFO replies, the time series
+  multi-aggregation parser's lossy re-encoding, COMMAND GETKEYS, Durable OBJECT ENCODING byte counts, and
+  the blocking registry ignoring empty-key events. Findings: RediSearch 8.12.1 truncates FT.INFO
+  prefixes at NUL; the MCP schema refuses `"key": null` until M24-07. Merge: no conflicts, zero warnings.
+  Merged regression (the last full run; the owner then ruled that only affected suites run): 5763
+  cases, 5678 passed, 3 failed, 82 skipped. T-TXN-24 is the known slow Durable transaction (fixed on the
+  open-items branch). T-EXT-32 and T-EXT-33 (Durable `redis-benchmark`) hit their 5-minute timeout under
+  a load average of 20; the ExternalClient suite then passed 54 of 54, and the pre-merge commit
+  `b2cf68e` took 240 s and 157 s for the same two cases under the same load, against 170 s and 210 s
+  merged: host load, not this change.

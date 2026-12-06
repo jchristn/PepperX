@@ -9,6 +9,7 @@ namespace PepperX.Core.Services
     using System.Threading.Tasks;
     using PepperX.Core.Caching;
     using PepperX.Core.Database;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
@@ -29,6 +30,16 @@ namespace PepperX.Core.Services
     /// </summary>
     public sealed class ObjectWriteService
     {
+        #region Public-Members
+
+        /// <summary>
+        /// The refusal the object operations of REST, S3, WebSockets, and MCP return for the empty key (D40), which
+        /// only RESP and the command interface can address.
+        /// </summary>
+        public static string EmptyKeyMessage => "The empty key is reachable only over RESP and the command interface.";
+
+        #endregion
+
         #region Private-Members
 
         private readonly PepperXSerializer _Serializer = new PepperXSerializer();
@@ -119,7 +130,7 @@ namespace PepperX.Core.Services
                 if (payload == null) throw new ArgumentNullException(nameof(payload));
 
                 Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
-                ValidateKey(key);
+                ValidateKey(key, false);
                 List<string> normalizedLabels = NormalizeLabels(labels);
                 Dictionary<string, string> normalizedTags = tags ?? new Dictionary<string, string>();
                 ValidateMetadata(normalizedLabels, normalizedTags, metadataObject);
@@ -264,7 +275,7 @@ namespace PepperX.Core.Services
                 if (body == null) throw new ArgumentNullException(nameof(body));
 
                 Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
-                ValidateKey(key);
+                ValidateKey(key, false);
                 List<string> normalizedLabels = NormalizeLabels(labels);
                 Dictionary<string, string> normalizedTags = tags ?? new Dictionary<string, string>();
                 ValidateMetadata(normalizedLabels, normalizedTags, metadataObject);
@@ -420,7 +431,7 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Check a key exactly as a write does (non-empty, within <c>Storage.MaxKeyBytes</c>), for a caller that
+        /// Check a key exactly as an object write does (non-empty, within <c>Storage.MaxKeyBytes</c>), for a caller that
         /// writes through another path (the S3 structured-value copy, which runs on the data-type engine).
         /// </summary>
         /// <param name="key">Object key.</param>
@@ -428,13 +439,13 @@ namespace PepperX.Core.Services
         /// <exception cref="ObjectTooLargeException">The key exceeds <c>Storage.MaxKeyBytes</c>.</exception>
         public void ValidateWriteKey(string key)
         {
-            ValidateKey(key);
+            ValidateKey(key, false);
         }
 
         /// <summary>
         /// Write a string's extent file without touching the database, for a caller that inserts the row inside
         /// its own transaction (the Durable engine, which holds the key lock, D8 and D10). The key, metadata, and
-        /// size ceilings are checked exactly as in <see cref="WriteAsync"/>. After the caller commits, call
+        /// size ceilings are checked as in <see cref="WriteAsync"/>, except that the empty key is allowed (D40). After the caller commits, call
         /// <see cref="CompleteStaged"/>; if it rolls back, call <see cref="AbandonStagedAsync"/> (the janitor's
         /// orphan pass is the backstop).
         /// </summary>
@@ -454,7 +465,7 @@ namespace PepperX.Core.Services
         {
             if (container == null) throw new ArgumentNullException(nameof(container));
             if (payload == null) throw new ArgumentNullException(nameof(payload));
-            ValidateKey(key);
+            ValidateKey(key, true);
             if (payload.LongLength > _StorageSettings.MaxObjectBytes)
                 throw new ObjectTooLargeException("Payload exceeds the maximum object size of " + _StorageSettings.MaxObjectBytes + " bytes.");
 
@@ -709,10 +720,13 @@ namespace PepperX.Core.Services
             }
         }
 
-        private void ValidateKey(string key)
+        private void ValidateKey(string key, bool allowEmpty)
         {
-            if (String.IsNullOrEmpty(key)) throw new ArgumentException("Object key must not be empty.", nameof(key));
-            if (Encoding.UTF8.GetByteCount(key) > _StorageSettings.MaxKeyBytes)
+            // The engine path (RESP and the command interface) allows the empty key (D40); the object operations do
+            // not, and their protocol handlers refuse it first with EmptyKeyMessage.
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (key.Length == 0 && !allowEmpty) throw new ArgumentException(EmptyKeyMessage);
+            if (RedisKeyCodec.GetByteCount(key) > _StorageSettings.MaxKeyBytes)
                 throw new ObjectTooLargeException("Object key exceeds the maximum of " + _StorageSettings.MaxKeyBytes + " bytes.");
         }
 

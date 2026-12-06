@@ -329,6 +329,8 @@ namespace PepperX.Server.Api.S3
 
                 foreach (PepperX.Core.Models.ObjectMetadata meta in page.Objects)
                 {
+                    // S3 cannot address the empty key (D40), so listings leave it out.
+                    if (meta.Key.Length == 0) continue;
                     result.Contents.Add(new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + ResolveEtag(meta.Etag, meta.Md5, meta.Sha256) + "\"", meta.ValueType == ValueTypeEnum.String ? meta.SizeBytes : meta.MemberBytes, _Owner));
                 }
 
@@ -566,6 +568,12 @@ namespace PepperX.Server.Api.S3
 
             foreach (S3ServerLibrary.S3Objects.Object obj in request.Objects)
             {
+                if (String.IsNullOrEmpty(obj.Key))
+                {
+                    // The empty key is reachable only over RESP and the command interface (D40).
+                    result.Errors.Add(new Error(ErrorCode.InvalidArgument, obj.Key ?? String.Empty));
+                    continue;
+                }
                 try
                 {
                     await _Deletes.DeleteAsync(ctx.Request.Bucket, obj.Key, ctx.Http.Token).ConfigureAwait(false);
