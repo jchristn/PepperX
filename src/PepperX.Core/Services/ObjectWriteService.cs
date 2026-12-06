@@ -186,7 +186,23 @@ namespace PepperX.Core.Services
                 }
 
                 PopulateCacheOnWrite(container, key, extent, capturedPayload, metadataObject);
-                _Events?.Publish(ObjectEventTypeEnum.Written, container.Id, container.Name, key, extent.Id, extent.SizeBytes, extent.ExpiresUtc);
+                if (_Events != null && _Events.Active)
+                {
+                    // Created and Version as documented for every Written event (a write that replaced nothing created the key).
+                    _Events.Publish(new ObjectEvent
+                    {
+                        EventType = ObjectEventTypeEnum.Written,
+                        ContainerId = container.Id,
+                        ContainerName = container.Name,
+                        Key = key,
+                        ExtentId = extent.Id,
+                        SizeBytes = extent.SizeBytes,
+                        ExpiresUtc = extent.ExpiresUtc,
+                        Version = extent.Version,
+                        Created = !replaced,
+                        TimestampUtc = DateTime.UtcNow
+                    });
+                }
                 ObjectWriteResponse __response = BuildResponse(extent, replaced);
                 PepperXTelemetry.AddObjectBytesWritten(__response.SizeBytes);
                 return __response;
