@@ -1129,7 +1129,7 @@ aggregator and bucket-alignment case.
 
 ## Phase M11D: Vector sets
 
-- [ ] **M11D-01** `HnswGraph` (insert, delete with relinking, search with `EF` and `EPSILON`),
+- [x] **M11D-01** `HnswGraph` (insert, delete with relinking, search with `EF` and `EPSILON`),
   `VectorQuantizer` (`Q8`, `BIN`, `NOQUANT`), `RandomProjection` for `REDUCE`, and
   `VectorFilterExpression` (Redis's filter grammar over JSON attributes).
 - [ ] **M11D-02** Engine operations in both engines (D31), including the Durable per-node graph cache

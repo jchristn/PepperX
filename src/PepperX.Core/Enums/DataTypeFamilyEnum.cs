@@ -78,6 +78,11 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// T-digests (<c>TDIGEST.*</c>).
         /// </summary>
-        TDigest
+        TDigest,
+
+        /// <summary>
+        /// Vector sets (the <c>V*</c> commands).
+        /// </summary>
+        VectorSet
     }
 }

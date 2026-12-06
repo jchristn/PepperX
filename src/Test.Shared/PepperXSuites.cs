@@ -36,6 +36,7 @@ namespace Test.Shared
                     CountMinSuite.Build(),
                     TopKSuite.Build(),
                     TDigestSuite.Build(),
+                    VectorSetSuite.Build(),
                     ExtentFormatSuite.Build(),
                     DiskStorageDriverSuite.Build(),
                     DiskStorageDriverSuite.Build(TestTargetEnum.Memory),

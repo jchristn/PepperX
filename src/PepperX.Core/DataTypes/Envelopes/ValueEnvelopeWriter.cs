@@ -97,6 +97,9 @@ namespace PepperX.Core.DataTypes.Envelopes
                         case StreamEnvelope x:
                             WriteStream(w, x, base64);
                             break;
+                        case PepperX.Core.DataTypes.Vectors.VectorSetEnvelope v:
+                            PepperX.Core.DataTypes.Vectors.VectorSetEnvelopeCodec.WriteBody(w, v, base64);
+                            break;
                         default:
                             throw new NotSupportedException("No envelope writer for " + envelope.ValueType + ".");
                     }
@@ -251,6 +254,9 @@ namespace PepperX.Core.DataTypes.Envelopes
                         yield return g.Name;
                         foreach (byte[] c in g.Consumers) yield return c;
                     }
+                    break;
+                case PepperX.Core.DataTypes.Vectors.VectorSetEnvelope v:
+                    foreach (byte[] b in PepperX.Core.DataTypes.Vectors.VectorSetEnvelopeCodec.Strings(v)) yield return b;
                     break;
             }
         }
