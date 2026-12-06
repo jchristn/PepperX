@@ -582,10 +582,25 @@ namespace PepperX.Server.Api.Resp
                     {
                         retry = CommandReply.Error(RedisErrors.OutOfMemory);
                     }
-                    if (command.IsBlockingMiss(retry)) return null;
-                    // A key that turned into another type keeps the client waiting, as Redis does; only a move's
-                    // destination of the wrong type is reported.
-                    if (retry.IsError && !move && (retry.AsString() ?? String.Empty).StartsWith("WRONGTYPE", StringComparison.Ordinal)) return null;
+                    if (command.IsBlockingMiss(retry))
+                    {
+                        // Redis flushes a TS.READ waiter whose series is deleted with the (empty) reply.
+                        if (command.Name == "TS.READ" && await KeyTypeAsync(context, command.Keys[0], ct).ConfigureAwait(false) == "none") return CommandReply.EmptyArray;
+                        return null;
+                    }
+                    // Redis re-runs a waiter only when one of its keys holds the type it waits for; the re-run can
+                    // then fail on an earlier key of another type (WRONGTYPE). A key that merely turned into another
+                    // type keeps the client waiting; a move's destination of the wrong type is always reported.
+                    if (retry.IsError && !move && (retry.AsString() ?? String.Empty).StartsWith("WRONGTYPE", StringComparison.Ordinal))
+                    {
+                        string? wanted = WaitedType(command);
+                        if (wanted == null) return null;
+                        foreach (string key in command.Keys)
+                        {
+                            if (await KeyTypeAsync(context, key, ct).ConfigureAwait(false) == wanted) return retry;
+                        }
+                        return null;
+                    }
                     return retry;
                 }
             };
@@ -624,6 +639,30 @@ namespace PepperX.Server.Api.Resp
                     // BLMOVE and BRPOPLPUSH, whose immediate miss is a null bulk string.
                     return CommandReply.NilArray;
             }
+        }
+
+        private static string? WaitedType(DataTypeCommand command)
+        {
+            switch (command.Spec.Family)
+            {
+                case DataTypeFamilyEnum.List:
+                    return "list";
+                case DataTypeFamilyEnum.SortedSet:
+                    return "zset";
+                case DataTypeFamilyEnum.Stream:
+                    return "stream";
+                default:
+                    return null;
+            }
+        }
+
+        private async Task<string> KeyTypeAsync(DataTypeContext context, string key, CancellationToken token)
+        {
+            List<byte[]> args = new List<byte[]> { Encoding.UTF8.GetBytes("TYPE"), Encoding.UTF8.GetBytes(key) };
+            DataTypeContext probe = context.Clone();
+            probe.NoTouch = true;
+            CommandReply reply = await DataTypeCommandParser.Parse(ToMemory(args)).ExecuteAsync(_Engine, probe, token).ConfigureAwait(false);
+            return reply.AsString() ?? "none";
         }
 
         private CommandReply ClientUnblock(IReadOnlyList<byte[]> args)
