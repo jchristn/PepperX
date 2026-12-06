@@ -115,6 +115,7 @@ namespace PepperX.Core.Services
             else
             {
                 response.KeysByType = await GetDurableKeysByTypeAsync(token).ConfigureAwait(false);
+                await GetDurableSearchIndexCountAsync(token).ConfigureAwait(false);
                 response.Snapshots = await GetSnapshotsAsync(token).ConfigureAwait(false);
             }
             if (_Db.Backups != null)
@@ -149,6 +150,20 @@ namespace PepperX.Core.Services
             }
             DataTypeTelemetry.SetDurableKeysByType(telemetry);
             return result;
+        }
+
+        /// <summary>
+        /// Search indexes in every container, cluster-wide, in Durable mode; also publishes the count to
+        /// <c>pepperx.search.indexes</c>. Zero when the driver keeps no structured values.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Index count.</returns>
+        public async Task<long> GetDurableSearchIndexCountAsync(CancellationToken token = default)
+        {
+            if (_Db.StructuredValues == null) return 0;
+            long count = await _Db.StructuredValues.CountSearchIndexesAsync(token).ConfigureAwait(false);
+            SearchTelemetry.SetDurableIndexCount(count);
+            return count;
         }
 
         /// <summary>

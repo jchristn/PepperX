@@ -10,6 +10,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Search.Index;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// <c>FT.HYBRID</c> (best effort): a full-text <c>SEARCH</c> and a <c>VSIM</c> vector similarity (KNN or RANGE)
@@ -23,6 +24,22 @@ namespace PepperX.Core.DataTypes.Search.Engine
 
         /// <inheritdoc/>
         public async Task<SearchValueResult> SearchHybridAsync(DataTypeContext context, SearchHybridRequest request, CancellationToken token = default)
+        {
+            long started = SearchTelemetry.QueriesEnabled() ? Stopwatch.GetTimestamp() : 0;
+            bool ok = false;
+            try
+            {
+                SearchValueResult result = await SearchHybridCoreAsync(context, request, token).ConfigureAwait(false);
+                ok = true;
+                return result;
+            }
+            finally
+            {
+                if (started != 0) SearchTelemetry.RecordQuery(SearchTelemetry.CommandHybrid, started, ok);
+            }
+        }
+
+        private async Task<SearchValueResult> SearchHybridCoreAsync(DataTypeContext context, SearchHybridRequest request, CancellationToken token)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             SearchContainerState state = await StateAsync(context, token).ConfigureAwait(false);

@@ -540,6 +540,7 @@ namespace PepperX.Server
         private void RegisterTelemetry()
         {
             DataTypeTelemetry.ServerStarted(_Mode);
+            SearchTelemetry.Initialize();
             _TelemetryRegistered = true;
             if (_MemoryStore != null) MemoryTelemetry.Register(_MemoryStore);
             if (_Snapshots != null) DataTypeTelemetry.RegisterSnapshotWriter(_Snapshots);
