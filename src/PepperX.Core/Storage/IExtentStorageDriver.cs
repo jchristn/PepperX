@@ -111,6 +111,18 @@ namespace PepperX.Core.Storage
         Task<bool> ExistsAsync(string location, CancellationToken token = default);
 
         /// <summary>
+        /// When a stored extent was last written, used by the janitor to leave young files alone. The default
+        /// returns null (unknown), which makes the janitor skip the file.
+        /// </summary>
+        /// <param name="location">Driver-relative location.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The last write time in UTC, or null when unknown or absent.</returns>
+        Task<DateTime?> GetLastWriteUtcAsync(string location, CancellationToken token = default)
+        {
+            return Task.FromResult<DateTime?>(null);
+        }
+
+        /// <summary>
         /// Enumerate the driver-relative locations of all stored extents.
         /// </summary>
         /// <returns>Extent locations.</returns>

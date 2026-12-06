@@ -51,6 +51,7 @@ namespace PepperX.Server
         private ContainerCacheManager? _Cache;
         private NodeHeartbeatService? _Heartbeat;
         private JanitorService? _Janitor;
+        private StructuredSnapshotWriter? _Snapshots;
         private ExpirySweeperService? _Sweeper;
         private ObjectEventBus? _Events;
         private RequestHistoryCaptureService? _Capture;
@@ -112,6 +113,14 @@ namespace PepperX.Server
 
             _Janitor = new JanitorService(_Db, _Storage, deletes, _Settings, _Logging);
             _Janitor.Start();
+
+            // Durable mode only: snapshots of structured values (M8-06). A driver without member tables has no
+            // StructuredValues and needs no writer.
+            if (_Db.StructuredValues != null)
+            {
+                _Snapshots = new StructuredSnapshotWriter(_Db, _Storage, _Settings.Storage, _Logging);
+                _Snapshots.Start();
+            }
 
             _Sweeper = new ExpirySweeperService(_Db, deletes, _Settings, _Events, _Logging);
             _Sweeper.Start();
@@ -190,6 +199,19 @@ namespace PepperX.Server
 
             _Sweeper?.Dispose();
             _Janitor?.Dispose();
+
+            if (_Snapshots != null)
+            {
+                try
+                {
+                    await _Snapshots.StopAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _Logging.Warn(_Header + "snapshot flush on shutdown failed: " + ex.Message);
+                }
+                _Snapshots.Dispose();
+            }
             _Heartbeat?.Dispose();
             _Events?.Dispose();
             _Cache?.Dispose();

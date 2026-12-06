@@ -33,6 +33,8 @@ namespace Test.Shared
                     DatabaseMigrationSuite.Build(),
                     DurableSchemaSuite.Build(),
                     DurableMemberQuerySuite.Build(),
+                    DurableEngineSuite.Build(),
+                    DurableSnapshotSuite.Build(),
                     DatabaseContainerSuite.Build(),
                     DatabaseContainerCacheSuite.Build(),
                     DatabaseExtentSuite.Build(),

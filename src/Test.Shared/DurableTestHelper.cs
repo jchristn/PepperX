@@ -12,6 +12,10 @@ namespace Test.Shared
     using PepperX.Core.DataTypes.Envelopes;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
+    using PepperX.Core.Requests;
+    using PepperX.Core.Responses;
+    using PepperX.Core.Services;
+    using PepperX.Core.Settings;
 
     /// <summary>
     /// Seeds structured values in Durable mode the way the engine will write them (one transaction, the key
@@ -254,6 +258,98 @@ namespace Test.Shared
                 for (int i = 0; i < args.Length; i++) cmd.Parameters.AddWithValue("p" + i, args[i]);
                 return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Run a body over a fresh database, a fresh storage root, and a service stack on both, then drop them.
+        /// Used where a case scans the whole database or storage (rehydration, stale pickup, orphans).
+        /// </summary>
+        /// <param name="body">Body receiving the stack and the storage root.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public static async Task WithFreshStackAsync(Func<ServiceStack, string, Task> body, CancellationToken token)
+        {
+            string dbName = await PostgresTestFixture.CreateDatabaseAsync(token).ConfigureAwait(false);
+            string root = StorageTestHelper.NewRoot();
+            try
+            {
+                await using (IMetadataDatabaseDriver driver = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(dbName), null, token).ConfigureAwait(false))
+                {
+                    using (ServiceStack stack = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, null, token).ConfigureAwait(false))
+                    {
+                        await body(stack, root).ConfigureAwait(false);
+                    }
+                }
+            }
+            finally
+            {
+                StorageTestHelper.Cleanup(root);
+                await PostgresTestFixture.DropDatabaseAsync(dbName, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Run a body over a second fresh database (for rebuilding into), then drop it.
+        /// </summary>
+        /// <param name="body">Body receiving the driver.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public static async Task WithFreshDriverAsync(Func<IMetadataDatabaseDriver, Task> body, CancellationToken token)
+        {
+            string dbName = await PostgresTestFixture.CreateDatabaseAsync(token).ConfigureAwait(false);
+            try
+            {
+                await using (IMetadataDatabaseDriver driver = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(dbName), null, token).ConfigureAwait(false))
+                {
+                    await body(driver).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                await PostgresTestFixture.DropDatabaseAsync(dbName, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// A snapshot writer over a stack's database and storage.
+        /// </summary>
+        /// <param name="stack">Service stack.</param>
+        /// <param name="delaySeconds">Snapshot delay.</param>
+        /// <returns>Writer (not started).</returns>
+        public static StructuredSnapshotWriter Writer(ServiceStack stack, int delaySeconds)
+        {
+            StorageSettings settings = new StorageSettings { StructuredSnapshotDelaySeconds = delaySeconds };
+            return new StructuredSnapshotWriter(stack.Db, stack.Storage, settings);
+        }
+
+        /// <summary>
+        /// Create a container through the container service (so its manifest is in storage).
+        /// </summary>
+        /// <param name="stack">Service stack.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <param name="cache">Enable the container cache.</param>
+        /// <returns>The container's id and name.</returns>
+        public static async Task<ContainerResponse> NewContainerAsync(ServiceStack stack, CancellationToken token, bool cache = false)
+        {
+            ContainerCreateRequest request = new ContainerCreateRequest { Name = DbTest.NewContainerName() };
+            if (cache)
+            {
+                request.Cache = new UpdateCacheSettingsRequest { Enabled = true, Policy = CacheEvictionPolicyEnum.LRU, MaxObjects = 1000, EvictCount = 10, MaxCacheableObjectBytes = 1048576 };
+            }
+            return await stack.Containers.CreateAsync(request, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The encoded value as the database holds it now, for comparing two databases.
+        /// </summary>
+        /// <param name="driver">Driver.</param>
+        /// <param name="extentId">Extent id.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Encoded value, or null when absent.</returns>
+        public static async Task<byte[]?> EncodedAsync(IMetadataDatabaseDriver driver, string extentId, CancellationToken token)
+        {
+            StructuredValueSnapshot? snapshot = await driver.StructuredValues!.ReadSnapshotAsync(extentId, token).ConfigureAwait(false);
+            return snapshot == null ? null : ValueSnapshotCodec.Encode(snapshot.Value);
         }
 
         /// <summary>

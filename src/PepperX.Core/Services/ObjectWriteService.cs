@@ -304,7 +304,9 @@ namespace PepperX.Core.Services
             // No usable capture (over-ceiling, or capture skipped for a 0 ceiling): drop any prior entry so a
             // stale extent id never lingers. The D1 coherence check would catch it on read regardless, but
             // dropping keeps the cache tidy.
-            if (capturedPayload == null)
+            // Structured values (M8-10) are never cached: they change in place under the same extent id, so the
+            // id-based coherence check cannot catch a stale copy.
+            if (capturedPayload == null || extent.ValueType != ValueTypeEnum.String)
             {
                 cache.Remove(key);
                 return;

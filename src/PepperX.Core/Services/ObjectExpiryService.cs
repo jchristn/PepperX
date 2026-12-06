@@ -78,6 +78,9 @@ namespace PepperX.Core.Services
 
                 ExpiryUpdateResult result = await _Db.Extents.UpdateExpiryAsync(container.Id, key, normalized, condition, async (extent, value, ct) =>
                 {
+                    // A structured value with no snapshot yet has no file to put a sidecar beside; its first
+                    // snapshot carries the expiry in the header.
+                    if (String.IsNullOrEmpty(extent.StorageLocation)) return;
                     ExtentExpiryRecord record = new ExtentExpiryRecord { ExtentId = extent.Id, ExpiresUtc = value, UpdatedUtc = DateTime.UtcNow };
                     await _Storage.WriteExpiryRecordAsync(extent.StorageLocation, record, ct).ConfigureAwait(false);
                 }, token).ConfigureAwait(false);

@@ -138,7 +138,7 @@ namespace PepperX.Core.Services
                         cache?.Remove(key);
                         return null;
                     }
-                    if (cache != null && cache.TryGet(key, out CachedObject? entry) && entry != null
+                    if (extent.ValueType == ValueTypeEnum.String && cache != null && cache.TryGet(key, out CachedObject? entry) && entry != null
                         && String.Equals(entry.ExtentId, extent.Id, StringComparison.Ordinal))
                     {
                         // The expiry can change in place (EXPIRE/PERSIST) without a new extent, so the database row,
@@ -256,6 +256,14 @@ namespace PepperX.Core.Services
                 return null;
             }
 
+            // Structured values (M8-10) bypass the cache: they change in place under the same extent id, so the
+            // id-based coherence check below cannot tell a stale copy from a current one.
+            if (active.ValueType != ValueTypeEnum.String)
+            {
+                cache.Remove(key);
+                return await ReadUncachedAsync(container.Id, key, offset, count, token).ConfigureAwait(false);
+            }
+
             // HIT: cached entry still refers to the active extent (D1). Serve from memory, no lease (D2).
             if (cache.TryGet(key, out CachedObject? entry) && entry != null
                 && String.Equals(entry.ExtentId, active.Id, StringComparison.Ordinal))
@@ -279,7 +287,7 @@ namespace PepperX.Core.Services
             // over-ceiling objects stream straight through.
             Extent served = handle.Extent;
             long ceiling = container.Cache.MaxCacheableObjectBytes;
-            bool cacheable = !offset.HasValue && (ceiling <= 0 || served.SizeBytes <= ceiling);
+            bool cacheable = !offset.HasValue && served.ValueType == ValueTypeEnum.String && (ceiling <= 0 || served.SizeBytes <= ceiling);
             if (!cacheable) return handle;
 
             ObjectMetadata metadata = ToMetadata(served, container.Name);

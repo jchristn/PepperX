@@ -49,6 +49,17 @@ namespace PepperX.Core.Responses
         public long ExpiredRemoved { get; set; } = 0;
 
         /// <summary>
+        /// Structured values (Durable mode) restored from version 2 snapshots, included in <see cref="RowsAdded"/>.
+        /// </summary>
+        public long StructuredRestored { get; set; } = 0;
+
+        /// <summary>
+        /// Structured values (Durable mode) whose snapshot is older than their last change, or missing. The
+        /// database rows are current; a rebuild from storage alone would restore these as of their snapshot.
+        /// </summary>
+        public long StaleSnapshots { get; set; } = 0;
+
+        /// <summary>
         /// Human-readable descriptions of drift found (for verify mode) or reconciled. Never null.
         /// </summary>
         public List<string> Drift

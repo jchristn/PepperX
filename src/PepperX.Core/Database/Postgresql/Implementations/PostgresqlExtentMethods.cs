@@ -534,6 +534,33 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
         }
 
+        /// <summary>
+        /// Of the given extent identifiers, return those that have a row in any state, in one query.
+        /// </summary>
+        /// <param name="ids">Extent identifiers.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The identifiers that exist.</returns>
+        public async Task<HashSet<string>> ReadExistingIdsAsync(IReadOnlyCollection<string> ids, CancellationToken token = default)
+        {
+            if (ids == null) throw new ArgumentNullException(nameof(ids));
+            HashSet<string> found = new HashSet<string>(StringComparer.Ordinal);
+            if (ids.Count == 0) return found;
+
+            string[] values = new string[ids.Count];
+            int i = 0;
+            foreach (string id in ids) values[i++] = id ?? String.Empty;
+
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(Queries.StructuredValueQueries.ExistingIds))
+            {
+                cmd.Parameters.Add(new NpgsqlParameter("ids", NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Varchar) { Value = values });
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) found.Add(reader.GetString(0));
+                }
+            }
+            return found;
+        }
+
         #endregion
 
         #region Private-Methods

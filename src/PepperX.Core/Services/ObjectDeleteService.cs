@@ -288,7 +288,13 @@ namespace PepperX.Core.Services
 
         private async Task DestroyAndPurgeAsync(Extent extent, CancellationToken token)
         {
-            await _Storage.DeleteAsync(extent.StorageLocation, token).ConfigureAwait(false);
+            // A structured value (M8-08) may have no snapshot file yet; its member rows go with the extents row
+            // (ON DELETE CASCADE). A snapshot written after this point is removed by the snapshot writer when
+            // it finds the row gone, and the janitor's orphan pass is the backstop.
+            if (!String.IsNullOrEmpty(extent.StorageLocation))
+            {
+                await _Storage.DeleteAsync(extent.StorageLocation, token).ConfigureAwait(false);
+            }
             await _Db.Extents.PurgeAsync(extent.Id, token).ConfigureAwait(false);
         }
 

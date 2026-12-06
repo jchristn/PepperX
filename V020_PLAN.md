@@ -940,7 +940,7 @@ v0.1.4 database (fixture dump committed under `src/Test.Shared/Fixtures/`).
 
 ## Phase M8: Durable engine
 
-- [ ] **M8-01** `PostgresqlKeyLockMethods`: 64-bit lock ids from container id and key, ascending
+- [x] **M8-01** `PostgresqlKeyLockMethods`: 64-bit lock ids from container id and key, ascending
   acquisition, transaction scope.
 - [ ] **M8-02** `PostgresqlDataTypeEngine` for every operation in `IDataTypeEngine`, one transaction
   per command (D8), using the member tables. String commands run the existing services inside the
@@ -952,15 +952,15 @@ v0.1.4 database (fixture dump committed under `src/Test.Shared/Fixtures/`).
 - [ ] **M8-05** Hash field expiry: lazy checks in every hash query (`expires_utc > now()`), and the
   sweeper extended to delete expired fields (and the key when the last field expires), with
   `hexpired` notifications.
-- [ ] **M8-06** `StructuredSnapshotWriter` (D7): dirty tracking, debounced writes, synchronous mode at
+- [x] **M8-06** `StructuredSnapshotWriter` (D7): dirty tracking, debounced writes, synchronous mode at
   `0`, pickup of dirty values left by a dead node, and the `snapshot_utc` column.
-- [ ] **M8-07** `RehydrationService`: version 2 snapshots rebuild member rows; `Verify` reports stale
+- [x] **M8-07** `RehydrationService`: version 2 snapshots rebuild member rows; `Verify` reports stale
   snapshots; `Rebuild` restores values as of their snapshot.
 - [ ] **M8-08** Replacement between string and structured values through the existing replace path;
   janitor purges member rows (cascade) and snapshot files.
-- [ ] **M8-09** Janitor removes extent files with no `extents` row older than one hour (orphans from
+- [x] **M8-09** Janitor removes extent files with no `extents` row older than one hour (orphans from
   aborted Durable transactions, D10), logged at Info.
-- [ ] **M8-10** Cache manager bypass for structured values (D21).
+- [x] **M8-10** Cache manager bypass for structured values (D21).
 
 **Tests:** T-DEN-01 to T-DEN-60, T-DSN-01 to T-DSN-25. **Gate:** every engine operation passes the
 same engine contract suite (T-ENG) as the Memory engine; two-node atomicity cases green.
