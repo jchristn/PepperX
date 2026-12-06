@@ -35,7 +35,7 @@ namespace PepperX.Core.DataTypes.Search
         /// <summary>
         /// The most words a list keeps (<c>MAX_STOPWORDLIST_SIZE</c>); extra words are ignored.
         /// </summary>
-        public static int MaxWords { get; } = 1024;
+        public static int MaxWords => 1024;
 
         /// <summary>
         /// The words as given (after the size cap), in order.
