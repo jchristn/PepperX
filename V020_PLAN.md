@@ -58,8 +58,8 @@ Work the phases in order, **M0 through M23** (with M11A to M11E after M11). The 
 ```
 M0 -> M1 -> (M2 -> M3 -> M4 -> M5 -> M6)        Memory mode engine
          -> (M7 -> M8)                            Durable mode engine
-M6 + M8 -> M9 -> M10 -> M11 -> M12                RESP surface, both engines
-M11 -> M11A -> (M11B, M11C, M11D) -> M11E         Redis 8 types; Query Engine last
+M6 + M8 -> M9 -> M10 -> M10A -> M11 -> M12        RESP surface, both engines
+M11 -> M11A -> (M11B, M11C, M11D) -> M11E -> M11F Redis 8 types; Query Engine; DUMP/RESTORE
 M11E + M12 -> M13 to M19                         (parallel) API, protocols, telemetry,
                                                   dashboard, SDKs, Postman, docker
 M20 runs alongside from M2 onward                 test infrastructure and cross-cutting suites
@@ -161,6 +161,8 @@ decision in the table and in the Progress Log; do not drift silently.
 | **D32** | Query Engine | **`FT.*` over hashes and JSON documents in the same container (RESP database): `FT.CREATE` with `ON HASH|JSON`, `PREFIX`, `FILTER`, `LANGUAGE`, `SCORE`, `STOPWORDS`, and `TEXT`, `TAG`, `NUMERIC`, `GEO`, `GEOSHAPE`, and `VECTOR` (`FLAT`, `HNSW`) fields; `FT.SEARCH` and `FT.AGGREGATE` (with `FT.CURSOR`) in every query dialect the pinned Redis supports; `FT.EXPLAIN`, `FT.PROFILE`, `FT.INFO`, `FT._LIST`, `FT.ALTER`, `FT.DROPINDEX [DD]`, aliases, dictionaries, synonyms, `FT.TAGVALS`, `FT.SPELLCHECK`, and `FT.CONFIG`.** The index is updated inside the same atomic step as the write that changes an indexed key, on every protocol: Memory under the key's stripe, Durable in the same PostgreSQL transaction (`search_indexes`, `search_terms`, `search_numeric`, `search_tags`, `search_geo`, `search_vectors`). So a search on any node sees every committed write. Tokenizing, stop words, and Snowball stemming follow Redis; scoring uses the pinned Redis's default scorer, and parity tests compare order exactly and scores to six significant digits. `FT.CREATE` on existing data indexes in the background and reports `indexing` and `percent_indexed` in `FT.INFO`, as Redis does. |
 | **D33** | Keyless commands on the command interface | `FT.*`, `TS.MGET`, `TS.MRANGE`, `TS.MREVRANGE`, `TS.QUERYINDEX`, and `JSON.MGET`/`JSON.MSET` address several keys or none. On `/command` they are sent with no `key`; every key they name must be in the URL's container. |
 | **D34** | Target framework *(owner: decided)* | **.NET 10 only.** Every C# project (server, tests, C# SDK) targets `net10.0`; .NET 8 is dropped. The server image builds on `sdk:10.0-alpine` and runs on `runtime:10.0-alpine`, and CI runs one framework. |
+| **D35** | Npgsql *(owner: decided)* | **Upgrade to Npgsql 11.x in v0.2.0.** It was held at 10.0.4 only because 11.x drops .NET 8 (D34 removes that constraint). Done after the M8 merge, with the full regression and two-node suites rerun; breaking changes noted in the CHANGELOG. |
+| **D36** | Commands beyond §6 *(owner: decided)* | **Keep the Redis 8.12 core additions** the contract parses (`DELEX`, `DIGEST`, `MSETEX`, `INCREX`, `SET IFEQ` and related, `LMOVEM`, `ZMOVE`, `XNACK`, `SORT`, `SORT_RO`), in both engines. **Add three the contract left out:** `FLUSHALL` (every container that maps to a RESP database, under each container's gate or lock, honoring the admin and safety settings), set-member expiry (the Redis 8.x per-member TTL commands for sets, lazy plus active in both modes like hash fields; a nullable `expires_utc` on `set_members` in migration 7, which is unreleased), and `DUMP`/`RESTORE` (Redis's RDB value serialization with its version and CRC64 footer, for every type including the Redis 8 types, so a value dumped from Redis restores into PepperX and the reverse). Still excluded: `AR*` arrays, `HIMPORT`, `HOTKEYS`, `XCFGSET`, `XIDMPRECORD`, and `MEMORY` other than `USAGE`. |
 
 ---
 
@@ -1006,6 +1008,22 @@ target. **Gate:** parity scripts match Redis; two-node atomicity green.
 
 ---
 
+## Phase M10A: FLUSHALL and set-member expiry (D36)
+
+- [ ] **M10A-01** Contract: `FLUSHALL [ASYNC|SYNC]` on `IKeyEngine`, and the set-member expiry commands
+  of the pinned Redis on `ISetEngine`, with parsers, reply mappers, and T-ENG cases captured from
+  Redis 8.12.1.
+- [ ] **M10A-02** Memory engine: set-member expiry in `MemorySetValue`, the expiry index, and
+  `MemoryActiveExpiry`; accounting adds 32 bytes per member with an expiry. `FLUSHALL` takes every
+  container gate's write side in ascending order.
+- [ ] **M10A-03** Durable engine: nullable `expires_utc` on `set_members` (in migration 7) with lazy
+  checks in every set query and the sweeper extended; `FLUSHALL` locks and purges each container.
+- [ ] **M10A-04** RESP wiring and parity scripts against Redis for both modes.
+
+**Tests:** T-SME-01 to T-SME-30, T-FLA-01 to T-FLA-10. **Gate:** parity with Redis in both modes.
+
+---
+
 ## Phase M11: Geospatial and streams
 
 - [ ] **M11-01** Geo family over sorted sets, with Redis's geohash, distance, unit, and ordering
@@ -1116,6 +1134,23 @@ results reach recall of at least 0.95 at the default `EF` on a 100,000-element s
 **Tests:** T-FTS, its T-RPS scripts, T-ATM search cases, per target and 2N. **Gate:** parity scripts
 match Redis (result order exactly, scores to six significant digits); search consistent across
 nodes; 1,000,000-document index built and searched within the Appendix B targets.
+
+---
+
+## Phase M11F: DUMP and RESTORE (D36)
+
+- [ ] **M11F-01** `RdbValueCodec` in Core: Redis's RDB value encoding for every type (strings with
+  integer and LZF forms, listpack and quicklist lists, intset and listpack sets, listpack and skiplist
+  sorted sets, listpack and hashtable hashes with field expiry, stream listpacks with groups, and the
+  module types JSON, Bloom, Cuckoo, CMS, Top-K, t-digest, time series, and vector sets in the module
+  value format the pinned Redis writes), the RDB version trailer, and CRC64 (Jones).
+- [ ] **M11F-02** `DUMP` and `RESTORE` (`REPLACE`, `ABSTTL`, `IDLETIME`, `FREQ`) on the contract and
+  both engines, with the payload-version and checksum errors Redis gives.
+- [ ] **M11F-03** Round trips in both directions against Redis 8.12.1: a value dumped from Redis
+  restores into PepperX and reads back identically, and the reverse, for every type and encoding.
+
+**Tests:** T-RDB-01 to T-RDB-60. **Gate:** byte-for-byte `DUMP` equality with Redis where Redis's
+encoding is deterministic, and successful cross-restores for every type.
 
 ---
 
@@ -2189,3 +2224,6 @@ deviation from this plan (new decisions go into §2 as well).
   store; (8) when the last hash field expires, the key's removal is reported through `HashFieldsExpired`
   with `KeyRemoved` (M6 maps it to `hexpired` then `del`). Merged regression on net10.0: 979 cases, 771
   passed, 0 failed, 208 skipped.
+- **2026-12-05: Owner decisions.** D35 (upgrade Npgsql to 11.x after the M8 merge) and D36 (keep the
+  Redis 8.12 additions; add `FLUSHALL`, set-member expiry, and `DUMP`/`RESTORE`). New phases M10A and
+  M11F. The orphan-file policy of the janitor (M8-09) is open for discussion with the owner.
