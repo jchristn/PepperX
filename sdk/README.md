@@ -42,8 +42,10 @@ conventions:
   verbatim), and command not allowed.
 - Each SDK ships a data types walkthrough that runs against a node in either mode.
 
-The memory statistics and top-keys calls are written to the v0.2.0 plan and need a node that serves
-`/v1.0/admin/memory`.
+The memory statistics and top-keys calls (`GET /v1.0/admin/memory` and
+`/v1.0/admin/memory/top-keys`) answer on either mode: a Durable node returns 200 with `Applicable`
+false and no data, because Durable mode has no memory limit. Only changing memory settings
+(`PUT /v1.0/admin/memory`) is refused on a Durable node, with 409 `NotSupportedInMode`.
 
 ## Which client to use
 

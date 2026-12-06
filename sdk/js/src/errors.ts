@@ -57,7 +57,11 @@ export class InsufficientStorageError extends PepperXError {
   }
 }
 
-/** The operation is not available in the node's mode, for example backups in Memory mode. */
+/**
+ * The operation is not available in the node's mode (409): backups or rehydrate in Memory mode, or
+ * changing memory settings (`PUT /v1.0/admin/memory`) on a Durable node. Reading memory statistics
+ * or top keys on a Durable node does not throw; the reply has `applicable` false.
+ */
 export class NotSupportedInModeError extends PepperXError {
   constructor(statusCode: number, message: string, body: string | null = null) {
     super('NotSupportedInMode', statusCode, message, body);

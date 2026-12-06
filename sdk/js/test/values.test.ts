@@ -19,6 +19,7 @@ import {
   JsonValue,
   ListValue,
   NotSupportedInModeError,
+  PepperXClient,
   PepperXError,
   SetValue,
   SortedSetValue,
@@ -35,7 +36,7 @@ import {
   transactionFromWire,
   transactionToWire,
 } from '../src/index.js';
-import { toBackup, toObjectEvent, toObjectMetadata, toStatistics, toTopKeys, toWriteResult } from '../src/mappers.js';
+import { toBackup, toMemoryStatistics, toObjectEvent, toObjectMetadata, toStatistics, toTopKeys, toWriteResult } from '../src/mappers.js';
 
 const fixtures = {
   hash: '{"Type":"Hash","Encoding":"Utf8","Count":2,"Value":{"name":"Ada","visits":"42"},"FieldExpiresUtc":{"visits":"2026-12-06T00:00:00.000Z"}}',
@@ -325,8 +326,44 @@ describe('wire models', () => {
       valueType: 'Hash',
       bytes: 10,
       memberCount: 2,
+      expiresUtc: null,
+      idleSeconds: 0,
     });
     expect(toTopKeys([{ Container: 'c', Key: 'k', SizeBytes: 5 }]).keys[0].bytes).toBe(5);
     expect(toTopKeys({ Objects: [{ Key: 'k', MemoryBytes: 7 }] }).keys[0].bytes).toBe(7);
+  });
+
+  it('maps Applicable on the memory reports (false on a Durable node)', () => {
+    const durable = toMemoryStatistics({ Applicable: false, Mode: 'Durable', MaxMemoryBytes: 0 });
+    expect([durable.applicable, durable.mode, durable.maxMemoryBytes]).toEqual([false, 'Durable', 0]);
+    const memory = toMemoryStatistics({ Applicable: true, Mode: 'Memory', MaxMemoryBytes: 1048576, UsedBytes: 4200 });
+    expect([memory.applicable, memory.maxMemoryBytes, memory.usedBytes]).toEqual([true, 1048576, 4200]);
+    expect(toMemoryStatistics({ UsedBytes: 1 }).applicable).toBe(true);
+
+    const none = toTopKeys({ Applicable: false, Mode: 'Durable', KeysScanned: 0, Keys: [] });
+    expect([none.applicable, none.mode, none.keys.length]).toEqual([false, 'Durable', 0]);
+    const top = toTopKeys({
+      Applicable: true,
+      Mode: 'Memory',
+      KeysScanned: 7,
+      Keys: [{ Container: 'c', Key: 'big', ValueType: 'Hash', AccountedBytes: 4300, MemberCount: 1, ExpiresUtc: '2026-12-06T10:00:00Z', IdleSeconds: 3 }],
+    });
+    expect([top.applicable, top.keysScanned, top.keys[0].bytes, top.keys[0].idleSeconds]).toEqual([true, 7, 4300, 3]);
+    expect(top.keys[0].expiresUtc?.toISOString()).toBe('2026-12-06T10:00:00.000Z');
+    expect(toTopKeys([]).applicable).toBe(true);
+  });
+
+  it('reads Applicable false from a Durable node without throwing', async () => {
+    const durableFetch = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const body = url.includes('/top-keys')
+        ? { Applicable: false, Mode: 'Durable', KeysScanned: 0, Keys: [] }
+        : { Applicable: false, Mode: 'Durable', MaxMemoryBytes: 0 };
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    const client = new PepperXClient('http://test', { fetch: durableFetch });
+    expect((await client.memoryStatistics()).applicable).toBe(false);
+    const top = await client.topKeys(10);
+    expect([top.applicable, top.keys.length]).toEqual([false, 0]);
   });
 });

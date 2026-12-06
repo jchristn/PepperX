@@ -537,10 +537,8 @@ export class PepperXClient extends PepperXDataTypeClient {
   }
 
   /**
-   * Read the Memory-mode memory section.
-   *
-   * Pending M13-03: `GET /v1.0/admin/memory`, shape from V020_PLAN.md; verify at merge.
-   * @throws {NotSupportedInModeError} On a Durable node.
+   * Read memory accounting (`GET /v1.0/admin/memory`). A Durable node answers with `applicable`
+   * false and zero counters; it does not throw.
    */
   async memoryStatistics(): Promise<MemoryStatistics> {
     const response = await this.send('GET', '/v1.0/admin/memory');
@@ -549,10 +547,8 @@ export class PepperXClient extends PepperXDataTypeClient {
   }
 
   /**
-   * Read the largest keys on a Memory-mode node.
-   *
-   * Pending M13-03: `GET /v1.0/admin/memory/top-keys`, shape from V020_PLAN.md; verify at merge.
-   * @throws {NotSupportedInModeError} On a Durable node.
+   * Read the largest keys on a Memory-mode node (`GET /v1.0/admin/memory/top-keys`). A Durable
+   * node answers with `applicable` false and no keys; it does not throw.
    */
   async topKeys(count?: number, container?: string): Promise<TopKeysResponse> {
     const query: string[] = [];

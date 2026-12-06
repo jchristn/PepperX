@@ -551,8 +551,8 @@ class PepperXClient(DataTypeCommands):
     def memory_statistics(self) -> MemoryStatistics:
         """Read memory accounting from a Memory-mode node.
 
-        Pending M13-03: ``GET /v1.0/admin/memory`` follows V020_PLAN.md; verify at merge. A Durable
-        node raises :class:`~pepperx.NotSupportedInModeError`.
+        ``GET /v1.0/admin/memory``. A Durable node answers with ``applicable`` False and zero
+        counters; it does not raise.
         """
         response = self._http.get("/v1.0/admin/memory")
         _raise_for_status(response)
@@ -561,7 +561,7 @@ class PepperXClient(DataTypeCommands):
     def top_keys(self, count: Optional[int] = None, container: Optional[str] = None) -> TopKeysResponse:
         """List the largest keys on a Memory-mode node.
 
-        Pending M13-03: ``GET /v1.0/admin/memory/top-keys`` follows V020_PLAN.md; verify at merge.
+        ``GET /v1.0/admin/memory/top-keys``. A Durable node answers with ``applicable`` False and no keys.
         """
         response = self._http.get("/v1.0/admin/memory/top-keys", params=_top_keys_params(count, container))
         _raise_for_status(response)
@@ -888,8 +888,8 @@ class AsyncPepperXClient(DataTypeCommands):
     async def memory_statistics(self) -> MemoryStatistics:
         """Read memory accounting from a Memory-mode node.
 
-        Pending M13-03: ``GET /v1.0/admin/memory`` follows V020_PLAN.md; verify at merge. A Durable
-        node raises :class:`~pepperx.NotSupportedInModeError`.
+        ``GET /v1.0/admin/memory``. A Durable node answers with ``applicable`` False and zero
+        counters; it does not raise.
         """
         response = await self._http.get("/v1.0/admin/memory")
         _raise_for_status(response)
@@ -898,7 +898,7 @@ class AsyncPepperXClient(DataTypeCommands):
     async def top_keys(self, count: Optional[int] = None, container: Optional[str] = None) -> TopKeysResponse:
         """List the largest keys on a Memory-mode node.
 
-        Pending M13-03: ``GET /v1.0/admin/memory/top-keys`` follows V020_PLAN.md; verify at merge.
+        ``GET /v1.0/admin/memory/top-keys``. A Durable node answers with ``applicable`` False and no keys.
         """
         response = await self._http.get("/v1.0/admin/memory/top-keys", params=_top_keys_params(count, container))
         _raise_for_status(response)

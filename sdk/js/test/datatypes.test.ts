@@ -131,19 +131,23 @@ describe('server mode', () => {
     await expect(client.restart(false)).rejects.toBeInstanceOf(DataLossConfirmationRequiredError);
   });
 
-  it('reads memory statistics and top keys, or refuses them in Durable mode', async (ctx) => {
+  it('reads memory statistics and top keys, or Applicable false in Durable mode', async (ctx) => {
     need(ctx);
     if (!memoryRoutes) ctx.skip(); // pending M13-03: /v1.0/admin/memory is not on this node
     if (mode === 'Memory') {
       const c = await newContainer();
       await client.hashSet(c, 'big', { a: 'x'.repeat(1000) });
       const memory = await client.memoryStatistics();
+      expect(memory.applicable).toBe(true);
       expect(memory.usedBytes).toBeGreaterThan(0);
-      const top = await client.topKeys(10);
-      expect(Array.isArray(top.keys)).toBe(true);
+      const top = await client.topKeys(10, c);
+      expect(top.applicable).toBe(true);
+      expect(top.keys.some((k) => k.key === 'big' && k.bytes >= 1000)).toBe(true);
     } else {
-      await expect(client.memoryStatistics()).rejects.toBeInstanceOf(NotSupportedInModeError);
-      await expect(client.topKeys(10)).rejects.toBeInstanceOf(NotSupportedInModeError);
+      const memory = await client.memoryStatistics();
+      expect([memory.applicable, memory.mode]).toEqual([false, 'Durable']);
+      const top = await client.topKeys(10);
+      expect([top.applicable, top.keys.length]).toEqual([false, 0]);
     }
   });
 });
@@ -571,10 +575,13 @@ describe('typed values over WebSockets', () => {
         if (error instanceof PepperXError && error.statusCode === 504) {
           ctx.skip(); // pending M14-02: the Memory WebSocket operation is not on this node
         }
-        if (mode === 'Durable' && error instanceof NotSupportedInModeError) return;
         throw error;
       }
-      expect(mode).toBe('Memory');
+      if (mode === 'Durable') {
+        expect(stats!.applicable).toBe(false);
+        return;
+      }
+      expect(stats!.applicable).toBe(true);
       expect(stats!.maxMemoryBytes).toBeGreaterThan(0);
     } finally {
       await ws.close();

@@ -643,8 +643,14 @@ class HealthInfo:
 
 @dataclass
 class MemoryStatistics:
-    """Memory accounting for a Memory-mode node."""
+    """Memory accounting for a Memory-mode node.
 
+    A Durable node answers ``GET /v1.0/admin/memory`` with ``applicable`` False and zero counters:
+    Durable mode has no memory limit.
+    """
+
+    applicable: bool = True
+    mode: Optional[str] = None
     max_memory_bytes: int = 0
     used_bytes: int = 0
     entry_bytes: int = 0
@@ -666,6 +672,8 @@ class MemoryStatistics:
     def from_wire(data: Dict[str, Any]) -> "MemoryStatistics":
         """Build from the server's JSON representation."""
         return MemoryStatistics(
+            applicable=bool(data.get("Applicable", True)),
+            mode=data.get("Mode"),
             max_memory_bytes=data.get("MaxMemoryBytes", 0),
             used_bytes=data.get("UsedBytes", 0),
             entry_bytes=data.get("EntryBytes", 0),
@@ -728,11 +736,15 @@ class TopKeyEntry:
     value_type: ValueType = ValueType.STRING
     bytes: int = 0
     member_count: int = 0
+    expires_utc: Optional[datetime] = None
+    idle_seconds: int = 0
 
     @staticmethod
     def from_wire(data: Dict[str, Any]) -> "TopKeyEntry":
         """Build from the server's JSON representation (field names accepted leniently)."""
-        size = data.get("Bytes")
+        size = data.get("AccountedBytes")
+        if size is None:
+            size = data.get("Bytes")
         if size is None:
             size = data.get("SizeBytes")
         if size is None:
@@ -743,6 +755,8 @@ class TopKeyEntry:
             value_type=ValueType.parse(data.get("ValueType")),
             bytes=int(size or 0),
             member_count=data.get("MemberCount", 0),
+            expires_utc=_parse_optional_datetime(data.get("ExpiresUtc")),
+            idle_seconds=data.get("IdleSeconds", 0),
         )
 
 
@@ -750,21 +764,29 @@ class TopKeyEntry:
 class TopKeysResponse:
     """The largest keys on a Memory-mode node, largest first.
 
-    Pending M13-03: the server route is being built from the shape in V020_PLAN.md; verify at merge.
+    A Durable node answers ``GET /v1.0/admin/memory/top-keys`` with ``applicable`` False and no keys.
     """
 
     keys: List[TopKeyEntry] = field(default_factory=list)
+    applicable: bool = True
+    mode: Optional[str] = None
+    keys_scanned: int = 0
 
     @staticmethod
     def from_wire(data: Any) -> "TopKeysResponse":
         """Build from the server's JSON: an object with ``Keys`` or ``Objects``, or a bare array."""
+        result = TopKeysResponse()
         if isinstance(data, list):
             items = data
         elif isinstance(data, dict):
             items = data.get("Keys") or data.get("Objects") or []
+            result.applicable = bool(data.get("Applicable", True))
+            result.mode = data.get("Mode")
+            result.keys_scanned = data.get("KeysScanned", 0)
         else:
             items = []
-        return TopKeysResponse(keys=[TopKeyEntry.from_wire(i) for i in items if isinstance(i, dict)])
+        result.keys = [TopKeyEntry.from_wire(i) for i in items if isinstance(i, dict)]
+        return result
 
 
 @dataclass

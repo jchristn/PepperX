@@ -379,18 +379,19 @@ def test_restart_requires_confirmation_in_memory_mode(client: PepperXClient) -> 
 @requires_node
 @pytest.mark.skipif(not _memory_routes_present(), reason="Pending M13-03: /v1.0/admin/memory is not on this node")
 def test_memory_statistics_and_top_keys(client: PepperXClient, container: str) -> None:
-    """Memory mode returns memory statistics and top keys; Durable mode raises NotSupportedInMode."""
+    """Memory mode returns memory statistics and top keys; Durable mode answers with applicable False."""
     if MODE == ServerMode.DURABLE:
-        with pytest.raises(NotSupportedInModeError):
-            client.memory_statistics()
-        with pytest.raises(NotSupportedInModeError):
-            client.top_keys()
+        none = client.memory_statistics()
+        assert not none.applicable and none.mode == "Durable"
+        no_keys = client.top_keys()
+        assert not no_keys.applicable and no_keys.keys == []
         return
     client.list_push(container, "big", ["x" * 100] * 50)
     stats = client.memory_statistics()
-    assert stats.used_bytes > 0 and stats.keys >= 1
+    assert stats.applicable and stats.used_bytes > 0 and stats.keys >= 1
     top = client.top_keys(count=100)
-    assert any(k.key == "big" for k in top.keys)
+    assert top.applicable
+    assert any(k.key == "big" and k.bytes >= 5000 for k in top.keys)
 
 
 @requires_node
@@ -486,7 +487,8 @@ async def test_websocket_memory_operation() -> None:
         except PepperXError as exc:
             if exc.status_code == 504:
                 pytest.skip("Pending M14-02: the WebSocket Memory operation is not on this node")
-            if MODE == ServerMode.DURABLE and isinstance(exc, NotSupportedInModeError):
-                return
             raise
-        assert MODE == ServerMode.MEMORY and stats.max_memory_bytes > 0
+        if MODE == ServerMode.DURABLE:
+            assert not stats.applicable
+            return
+        assert stats.applicable and stats.max_memory_bytes > 0

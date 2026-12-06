@@ -209,6 +209,30 @@ namespace PepperX.Sdk.Test.Automated
                     SdkSuites.AssertEqual(ValueTypeEnum.Hash, top.Keys[0].ValueType, "top key type");
                     SdkSuites.AssertEqual(1, TopKeysResponse.Parse(Parse("[{\"Key\":\"k\",\"Bytes\":1}]")).Keys.Count, "bare array");
                     return Task.CompletedTask;
+                }),
+
+                Unit("MemoryApplicable", "Memory statistics and top keys carry Applicable; a Durable reply parses with Applicable false", () =>
+                {
+                    JsonSerializerOptions options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                    MemoryStatistics durable = JsonSerializer.Deserialize<MemoryStatistics>("{\"Applicable\":false,\"Mode\":\"Durable\",\"MaxMemoryBytes\":0,\"UsedBytes\":0,\"BytesByType\":{}}", options)!;
+                    SdkSuites.Assert(!durable.Applicable, "durable memory not applicable");
+                    SdkSuites.AssertEqual("Durable", durable.Mode, "durable memory mode");
+                    MemoryStatistics memory = JsonSerializer.Deserialize<MemoryStatistics>("{\"Applicable\":true,\"Mode\":\"Memory\",\"MaxMemoryBytes\":1048576,\"UsedBytes\":4200}", options)!;
+                    SdkSuites.Assert(memory.Applicable, "memory applicable");
+                    SdkSuites.AssertEqual(1048576L, memory.MaxMemoryBytes, "max memory");
+                    SdkSuites.Assert(JsonSerializer.Deserialize<MemoryStatistics>("{\"UsedBytes\":1}", options)!.Applicable, "applicable defaults to true");
+
+                    TopKeysResponse none = TopKeysResponse.Parse(Parse("{\"Applicable\":false,\"Mode\":\"Durable\",\"KeysScanned\":0,\"Keys\":[]}"));
+                    SdkSuites.Assert(!none.Applicable && none.Keys.Count == 0, "durable top keys not applicable");
+                    SdkSuites.AssertEqual("Durable", none.Mode, "durable top keys mode");
+
+                    TopKeysResponse top = TopKeysResponse.Parse(Parse("{\"Applicable\":true,\"Mode\":\"Memory\",\"KeysScanned\":7,\"Keys\":[{\"Container\":\"c\",\"Key\":\"big\",\"ValueType\":\"Hash\",\"AccountedBytes\":4300,\"MemberCount\":1,\"ExpiresUtc\":\"2026-12-06T10:00:00Z\",\"IdleSeconds\":3}]}"));
+                    SdkSuites.Assert(top.Applicable, "memory top keys applicable");
+                    SdkSuites.AssertEqual(7L, top.KeysScanned, "keys scanned");
+                    SdkSuites.AssertEqual(4300L, top.Keys[0].Bytes, "accounted bytes");
+                    SdkSuites.AssertEqual(3L, top.Keys[0].IdleSeconds, "idle seconds");
+                    SdkSuites.AssertEqual(new DateTime(2026, 12, 6, 10, 0, 0, DateTimeKind.Utc), top.Keys[0].ExpiresUtc!.Value.ToUniversalTime(), "expires");
+                    return Task.CompletedTask;
                 })
             });
         }
@@ -540,14 +564,17 @@ namespace PepperX.Sdk.Test.Automated
                     }
                 }),
 
-                MemoryRouteCase(S, "MemoryStatistics", "Memory statistics and top keys in Memory mode; NotSupportedInMode in Durable mode", async ct =>
+                MemoryRouteCase(S, "MemoryStatistics", "Memory statistics and top keys in Memory mode; Applicable false in Durable mode", async ct =>
                 {
                     using (PepperXRestClient client = Rest())
                     {
                         if (Mode() == ServerModeEnum.Durable)
                         {
-                            await ExpectAsync<NotSupportedInModeException>(() => client.MemoryStatisticsAsync(ct), "memory stats");
-                            await ExpectAsync<NotSupportedInModeException>(() => client.TopKeysAsync(10, null, ct), "top keys");
+                            MemoryStatistics none = await client.MemoryStatisticsAsync(ct);
+                            SdkSuites.Assert(!none.Applicable, "memory stats not applicable");
+                            SdkSuites.AssertEqual("Durable", none.Mode, "memory stats mode");
+                            TopKeysResponse noKeys = await client.TopKeysAsync(10, null, ct);
+                            SdkSuites.Assert(!noKeys.Applicable && noKeys.Keys.Count == 0, "top keys not applicable");
                             return;
                         }
 
@@ -556,9 +583,11 @@ namespace PepperX.Sdk.Test.Automated
                         {
                             await client.HashSetAsync(c, "big", new Dictionary<string, string> { { "a", new string('x', 4096) } }, ct);
                             MemoryStatistics memory = await client.MemoryStatisticsAsync(ct);
+                            SdkSuites.Assert(memory.Applicable, "memory stats applicable");
                             SdkSuites.Assert(memory.MaxMemoryBytes > 0 && memory.UsedBytes > 0, "memory reported");
                             TopKeysResponse top = await client.TopKeysAsync(5, c, ct);
-                            SdkSuites.Assert(top.Keys.Exists(k => k.Key == "big"), "largest key listed");
+                            SdkSuites.Assert(top.Applicable, "top keys applicable");
+                            SdkSuites.Assert(top.Keys.Exists(k => k.Key == "big" && k.Bytes >= 4096), "largest key listed with its bytes");
                         }
                         finally
                         {
@@ -685,17 +714,18 @@ namespace PepperX.Sdk.Test.Automated
                     }, ct);
                 }),
 
-                WsMemoryCase(S, "MemoryOperation", "The Memory operation in Memory mode; NotSupportedInMode in Durable mode", async ct =>
+                WsMemoryCase(S, "MemoryOperation", "The Memory operation in Memory mode; Applicable false in Durable mode", async ct =>
                 {
                     await using (PepperXWebsocketClient ws = new PepperXWebsocketClient(SdkSuites.WebsocketUrl))
                     {
                         await ws.ConnectAsync(ct);
+                        MemoryStatistics memory = await ws.MemoryStatisticsAsync(ct);
                         if (Mode() == ServerModeEnum.Durable)
                         {
-                            await ExpectAsync<NotSupportedInModeException>(() => ws.MemoryStatisticsAsync(ct), "memory");
+                            SdkSuites.Assert(!memory.Applicable, "memory not applicable");
                             return;
                         }
-                        MemoryStatistics memory = await ws.MemoryStatisticsAsync(ct);
+                        SdkSuites.Assert(memory.Applicable, "memory applicable");
                         SdkSuites.Assert(memory.MaxMemoryBytes > 0, "memory reported");
                     }
                 })

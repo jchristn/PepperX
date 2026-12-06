@@ -521,12 +521,11 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
-        /// Read memory accounting on a Memory-mode node (<c>GET /v1.0/admin/memory</c>).
-        /// Pending M13-03: the route is specified in V020_PLAN.md and built separately; verify the shape at merge.
+        /// Read memory accounting (<c>GET /v1.0/admin/memory</c>). A Durable node answers 200 with
+        /// <see cref="MemoryStatistics.Applicable"/> false and zero counters; it does not raise.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>Memory statistics.</returns>
-        /// <exception cref="NotSupportedInModeException">The node runs in Durable mode.</exception>
+        /// <returns>Memory statistics; check <see cref="MemoryStatistics.Applicable"/>.</returns>
         public async Task<MemoryStatistics> MemoryStatisticsAsync(CancellationToken token = default)
         {
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, Path("/v1.0/admin/memory")))
@@ -536,14 +535,13 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
-        /// Read the largest keys on a Memory-mode node (<c>GET /v1.0/admin/memory/top-keys</c>).
-        /// Pending M13-03: the route is specified in V020_PLAN.md and built separately; verify the shape at merge.
+        /// Read the largest keys on a Memory-mode node (<c>GET /v1.0/admin/memory/top-keys</c>). A Durable node answers
+        /// 200 with <see cref="TopKeysResponse.Applicable"/> false and no keys; it does not raise.
         /// </summary>
         /// <param name="count">Maximum keys, or null for the server default.</param>
         /// <param name="container">Only keys in this container, or null for every container.</param>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>The largest keys, largest first.</returns>
-        /// <exception cref="NotSupportedInModeException">The node runs in Durable mode.</exception>
+        /// <returns>The largest keys, largest first; check <see cref="TopKeysResponse.Applicable"/>.</returns>
         public async Task<TopKeysResponse> TopKeysAsync(int? count = null, string? container = null, CancellationToken token = default)
         {
             List<string> query = new List<string>();

@@ -312,17 +312,18 @@ if ((await client.mode()) === 'Memory') {
 ```
 
 `memoryStatistics` and `topKeys` call `GET /v1.0/admin/memory` and `/v1.0/admin/memory/top-keys`,
-and the WebSocket client's `memoryStatistics` uses the `Memory` operation. They need a server that
-includes those routes (v0.2.0 phases M13-03 and M14-02); a Durable node answers them with
-`NotSupportedInModeError`. Restarting a Memory-mode node discards its data, so `restart()` there
-throws `DataLossConfirmationRequiredError` unless you pass `restart(true)`.
+and the WebSocket client's `memoryStatistics` uses the `Memory` operation. A Durable node answers
+them without an error: the result has `applicable: false`, zero counters, and no keys, because
+Durable mode has no memory limit. Check `applicable` before reading the numbers. Restarting a
+Memory-mode node discards its data, so `restart()` there throws `DataLossConfirmationRequiredError`
+unless you pass `restart(true)`.
 
 ### Errors for data types
 
 | Error class | `errorType` | Status | When |
 |---|---|---|---|
 | `InsufficientStorageError` | `InsufficientStorage` | 507 | Memory mode is full and nothing can be evicted |
-| `NotSupportedInModeError` | `NotSupportedInMode` | 409 or 404 | Backups or rehydrate in Memory mode, memory routes in Durable mode |
+| `NotSupportedInModeError` | `NotSupportedInMode` | 409 | Backups or rehydrate in Memory mode; changing memory settings (`PUT /v1.0/admin/memory`) in Durable mode |
 | `DataLossConfirmationRequiredError` | `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode node without confirmation |
 | `InvalidValueEnvelopeError` | `InvalidValueEnvelope` | 400 | A malformed envelope; `jsonPath` names the element, for example `$.Value[0].Score` |
 | `CommandError` | `CommandError` | 400 | Redis returned an error; `redisMessage` is its text verbatim |

@@ -382,10 +382,11 @@ if (await client.ServerModeAsync() == ServerModeEnum.Memory)
 `RestartAsync(confirmDataLoss)` asks the node to restart onto its current settings file. A Memory
 node refuses with `DataLossConfirmationRequiredException` unless `confirmDataLoss` is true.
 
-`MemoryStatisticsAsync` and `TopKeysAsync` (REST) and the WebSocket `MemoryStatisticsAsync` follow the
-v0.2.0 plan for `GET /v1.0/admin/memory`, `GET /v1.0/admin/memory/top-keys`, and the WebSocket
-`Memory` operation. A node that predates those routes answers 404 on REST, and on WebSockets the call
-waits until `Timeout`.
+`MemoryStatisticsAsync` and `TopKeysAsync` (REST, `GET /v1.0/admin/memory` and
+`GET /v1.0/admin/memory/top-keys`) and the WebSocket `MemoryStatisticsAsync` (the `Memory` operation)
+work on either mode. A Durable node answers without an error: the result has `Applicable` false, zero
+counters, and no keys, because Durable mode has no memory limit. Check `Applicable` before reading the
+numbers.
 
 ## Errors for data types
 
@@ -397,7 +398,7 @@ Each of these derives from `PepperXException`, so existing `catch` blocks still 
 | `CommandNotAllowedException` | The command runs only over RESP: blocking, pub/sub, connection, server, scripting, and transaction-control commands. |
 | `InvalidValueEnvelopeException` | A written envelope is malformed. `JsonPath` points at the offending member, such as `$.Value[0].Score`. |
 | `InsufficientStorageException` | A Memory node reached its memory limit (507). |
-| `NotSupportedInModeException` | The operation does not apply in this node's mode, such as backups on a Memory node. |
+| `NotSupportedInModeException` | The operation does not apply in this node's mode (409): backups or rehydrate on a Memory node, or changing memory settings (`PUT /v1.0/admin/memory`) on a Durable node. |
 | `DataLossConfirmationRequiredException` | Restarting a Memory node without confirming data loss. |
 
 Change notifications also report in-place changes: a command that modifies a value raises an event

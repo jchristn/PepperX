@@ -367,3 +367,50 @@ def test_base64_helper() -> None:
     """Base64 envelopes decode their strings to bytes."""
     envelope = ListValue(encoding="Base64", items=[base64.b64encode(b"\x00\x01").decode()])
     assert envelope.to_bytes(envelope.items[0]) == b"\x00\x01"
+
+
+def test_memory_routes_report_applicable() -> None:
+    """A Durable node answers the memory routes with 200 and Applicable false; a Memory node with data."""
+    state = {"durable": True}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        durable = state["durable"]
+        if request.url.path == "/v1.0/admin/memory":
+            if durable:
+                return httpx.Response(200, json={"Applicable": False, "Mode": "Durable", "MaxMemoryBytes": 0})
+            body = {"Applicable": True, "Mode": "Memory", "MaxMemoryBytes": 1048576, "UsedBytes": 4200}
+            return httpx.Response(200, json=body)
+        if request.url.path == "/v1.0/admin/memory/top-keys":
+            if durable:
+                return httpx.Response(200, json={"Applicable": False, "Mode": "Durable", "KeysScanned": 0, "Keys": []})
+            key = {
+                "Container": "c",
+                "Key": "big",
+                "ValueType": "Hash",
+                "AccountedBytes": 4300,
+                "MemberCount": 1,
+                "ExpiresUtc": "2026-12-06T10:00:00Z",
+                "IdleSeconds": 3,
+            }
+            return httpx.Response(200, json={"Applicable": True, "Mode": "Memory", "KeysScanned": 7, "Keys": [key]})
+        return httpx.Response(404, json={"Error": "NotFound", "Message": "no route", "StatusCode": 404})
+
+    client = PepperXClient("http://test")
+    client._http = httpx.Client(base_url="http://test", transport=httpx.MockTransport(handler))
+    stats = client.memory_statistics()
+    assert not stats.applicable and stats.mode == "Durable" and stats.max_memory_bytes == 0
+    top = client.top_keys(count=10)
+    assert not top.applicable and top.keys == [] and top.mode == "Durable"
+
+    state["durable"] = False
+    stats = client.memory_statistics()
+    assert stats.applicable and stats.max_memory_bytes == 1048576
+    top = client.top_keys(count=10)
+    assert top.applicable and top.keys_scanned == 7
+    entry = top.keys[0]
+    assert entry.bytes == 4300 and entry.idle_seconds == 3 and entry.value_type == ValueType.HASH
+    assert entry.expires_utc is not None and entry.expires_utc.hour == 10
+    client.close()
+
+    assert MemoryStatistics.from_wire({"UsedBytes": 1}).applicable
+    assert TopKeysResponse.from_wire([]).applicable
