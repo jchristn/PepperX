@@ -2606,25 +2606,48 @@ string, so one deep link pins a tab, a range, and filters: `/analytics/latency?r
 **Layout and the shared range control.**
 
 ```
-PageHeader: Analytics                              [mode badge] [Grafana link]
-AnalyticsTabs (role=tablist, scrolls horizontally on narrow screens)
-AnalyticsToolbar  [Hour|Day|Week|Month] [custom window chip x]  Protocol  Operation  Container  Node
-                  [TTFB|Total] (latency tab only)   AutoRefresh  Refresh
-Tab panel (role=tabpanel): KPI tiles, charts, tables; every chart reads the toolbar's state
+PageHeader: Analytics: <current view>                [mode badge] [Grafana link]
+AnalyticsToolbar  View [Latency v]  [Hour|Day|Week|Month] [custom window chip x]
+                  Protocol  Operation  Container  Node  [filter chips x]
+                  [TTFB|Total] (latency view only)   AutoRefresh  Refresh
+View content: KPI tiles, charts, tables; every chart reads the toolbar's state
 ```
 
 - `components/TimeRangeControl.jsx` is extracted from `ActivityChart.jsx` (lines 178 to 190): the
   same `TIME_RANGES`, now an `aria-pressed` button group inside `role="group"` with an `aria-label`
   (not a tablist; Pneuma's `ChartRangeControls.jsx` misuses that role). `ActivityChart` keeps an
   optional built-in control (`showRangeControl`, default true) so Home is unchanged; inside Analytics
-  it is always off. The toolbar sits between the tab list and the panel, outside every chart, and
-  every chart in a tab takes `from`, `to`, and bucket from it. A bar click or a table row sets the
+  it is always off. The toolbar sits above the view content, outside every chart, and
+  every chart in a view takes `from`, `to`, and bucket from it. A bar click or a table row sets the
   custom window or a filter in the URL, shown as a removable chip.
-- `components/analytics/AnalyticsTabs.jsx` implements the WAI-ARIA tabs pattern as Armada's
-  `src/Armada.Dashboard/src/components/shared/Tabs.tsx` does (lines 57 to 120): `role="tablist"` with
-  `aria-label`, `role="tab"`, `aria-selected`, `aria-controls`, roving `tabIndex`, Left/Right/Home/End,
-  and a `role="tabpanel"` with `aria-labelledby`; styled with the existing `.tabs`, `.tab`,
-  `.tab.is-active`, `.tab-panel` CSS. Only the active panel mounts; each panel is `React.lazy`.
+- **View selector (owner decision, replacing a tab row that scrolled sideways).** The eleven views are
+  chosen with one labelled native `<select>` ("View") at the start of the toolbar row, on the same row
+  as the range control and outside every chart, with the views grouped by `<optgroup>`: Traffic
+  (Request history, Requests by protocol, Throughput and payloads), Performance (Latency, Error rates),
+  Resources (Active connections, Multipart uploads, Capacity, Containers and objects), and Insights
+  (Keyspace, Hot spots). The view stays in the route (`/analytics/:tab`); changing it navigates and
+  keeps the query string, and back and forward work. The page heading names the current view and the
+  content region is labelled by it. No width scrolls horizontally. Only the active view mounts; each
+  is `React.lazy`.
+- **Filters apply to every chart.** Each chart's request carries every toolbar filter that applies to
+  it (`protocol`, `operation`, `container`, `node`, `excludeStatus`), and selected filters show as
+  clearable chips and live in the URL. Gauge charts accept only `container` and `node`; where the
+  toolbar has a protocol or operation set, those charts say that it does not apply instead of ignoring
+  it silently. The development mock applies filters exactly as the server will.
+- **Per-node charts take a node selector** (owner decision). A chart that has one series per node,
+  such as "Disk used and free", has a labelled node `<select>` whose first option, **All**, shows the
+  combined totals across every node (the sum per bucket), followed by one option per node (marked when
+  not live); it writes the same `node` URL parameter as the toolbar's Node filter, so the two always
+  agree. The title names the selected node or "All nodes". In Memory mode there is one node and no
+  selector.
+- **Every chart has a share menu** (owner decision): an icon button in `ChartFrame`'s header
+  (`aria-haspopup="menu"`, arrow keys, Escape returns focus) offering **Download CSV** (the rows of
+  the chart's data table as displayed, RFC 4180, UTF-8 with a BOM, ISO 8601 UTC timestamps, raw
+  numbers with units in the headers) and **Download PNG** (the SVG with the current theme's computed
+  styles inlined, drawn at least at 2x with a caption naming the chart, range, and filters), each where
+  it applies. Downloads use a `Blob`, an object URL, and a temporary `<a download>`, never the Web
+  Share API or the clipboard, so they work over http and https on any host, localhost or not. Files
+  are named `pepperx-<view>-<chart>-<range>-<yyyyMMdd-HHmmss>.csv|png`.
 - `AnalyticsToolbar.jsx`: the range control, filters filled from `/catalog` (Node only in Durable
   mode), `AutoRefresh` with key `analytics` (existing component, default 30 s), and a refresh button.
   Refresh skips a tick while the previous load is still running, as Pneuma's
@@ -2858,12 +2881,12 @@ from B. About 17 agent-days in total, about 6 elapsed with five agents.
 - [ ] **M25-09** Telemetry per M25.9: REST response sizes recorded, the six recorder instruments,
   the overview dashboard row. T-TEL-31 to 37.
 - [ ] **M25-10** Dashboard foundation: `TimeRangeControl` extracted (Home unchanged),
-  `AnalyticsView`, `AnalyticsTabs` (WAI-ARIA, keyboard), `AnalyticsToolbar`, `useAnalyticsParams`,
+  `AnalyticsView`, the grouped view selector, `AnalyticsToolbar`, `useAnalyticsParams`,
   routes and the `/requests` redirect, sidebar entry, `ChartFrame`, `StackedBarChart`,
   `MultiLineChart`, `HistogramChart`, `StackedAreaChart`, chart colors 5 to 8 in both themes, `api.js`
   functions for every route.
-- [ ] **M25-11** Dashboard tabs per M25.10 (eleven panels, request history embedded with the shared
-  range), formatters, empty, loading, error, and gap states, and an Analytics section in Settings.
+- [ ] **M25-11** Dashboard views per M25.10 (eleven panels, request history embedded with the shared
+  range; filters on every chart; node selectors with All; the CSV and PNG share menu), formatters, empty, loading, error, and gap states, and an Analytics section in Settings.
 - [ ] **M25-12** i18n for every new string in all six locales with key parity and plural forms; vitest
   cases T-DSH-101 to 130; `qa/visual.mjs`, `qa/locales.mjs`, and `qa/modals.mjs` cover every tab; sweeps
   in both modes, both themes, six locales, screenshots reviewed.
