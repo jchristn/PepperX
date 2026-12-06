@@ -85,6 +85,16 @@ namespace Test.Shared
 
             return new TestCaseDescriptor(suiteId, caseId, displayName, async ct =>
             {
+                if (TestTarget.Current == TestTargetEnum.Memory)
+                {
+                    // A suite retargeted with TestTarget.Retarget: the same body over a Memory stack.
+                    using (ServiceStack memory = await ServiceStack.CreateMemoryAsync(null, null, ct).ConfigureAwait(false))
+                    {
+                        await body(memory, ct).ConfigureAwait(false);
+                    }
+                    return;
+                }
+
                 IMetadataDatabaseDriver driver = await PostgresTestFixture.GetSharedAsync(ct).ConfigureAwait(false);
                 string root = StorageTestHelper.NewRoot();
                 try

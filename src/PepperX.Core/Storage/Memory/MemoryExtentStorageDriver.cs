@@ -13,6 +13,7 @@ namespace PepperX.Core.Storage.Memory
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Memory;
+    using PepperX.Core.Models;
     using PepperX.Core.Serialization;
     using PepperX.Core.Storage.Format;
     using PepperX.Core.Telemetry;
@@ -316,7 +317,7 @@ namespace PepperX.Core.Storage.Memory
         public Task<bool> ExistsAsync(string location, CancellationToken token = default)
         {
             MemoryPayloadRecord stored;
-            return Task.FromResult(_Store.TryGetPayloadRecord(location, out stored));
+            return Task.FromResult(_Store.TryGetPayloadRecord(location, out stored) || (!String.IsNullOrEmpty(location) && EngineRecord(location) != null));
         }
 
         /// <summary>
@@ -603,9 +604,49 @@ namespace PepperX.Core.Storage.Memory
         {
             if (String.IsNullOrEmpty(location)) throw new ArgumentNullException(nameof(location));
             MemoryPayloadRecord record;
-            if (!_Store.TryGetPayloadRecord(location, out record) || record.Header == null)
-                throw new FileNotFoundException("No extent is stored at '" + location + "'.", location);
-            return record;
+            if (_Store.TryGetPayloadRecord(location, out record) && record.Header != null) return record;
+            MemoryPayloadRecord? engine = EngineRecord(location);
+            if (engine == null) throw new FileNotFoundException("No extent is stored at '" + location + "'.", location);
+            return engine;
+        }
+
+        /// <summary>
+        /// A transient record for a string the data-type engine wrote: such a value lives in its entry with no
+        /// stored record, so a read by location finds it through the extent identifier in the location.
+        /// </summary>
+        /// <param name="location">Location (<c>{containerId}/{extentId}</c>).</param>
+        /// <returns>The record, or null.</returns>
+        private MemoryPayloadRecord? EngineRecord(string location)
+        {
+            int slash = location.LastIndexOf('/');
+            if (slash <= 0 || slash >= location.Length - 1) return null;
+            MemoryEntry? entry = _Store.GetEntryById(location.Substring(slash + 1));
+            if (entry == null || entry.Removed || !String.Equals(entry.Metadata.StorageLocation, location, StringComparison.Ordinal)) return null;
+            MemoryStringValue? text = entry.Value as MemoryStringValue;
+            if (text == null || text.Payload == null) return null;
+            if (text.Record != null) return text.Record.Header != null ? text.Record : null;
+
+            Extent metadata = entry.Metadata;
+            MemoryContainer? container = _Store.GetContainer(entry.ContainerId);
+            ExtentHeader header = new ExtentHeader
+            {
+                ExtentId = metadata.Id,
+                ContainerId = metadata.ContainerId,
+                ContainerName = container != null ? container.GetName() : String.Empty,
+                Key = metadata.Key,
+                ContentType = metadata.ContentType,
+                SizeBytes = text.Length,
+                Sha256 = text.Sha256,
+                Md5 = text.Md5,
+                Labels = new List<string>(metadata.Labels),
+                Tags = new Dictionary<string, string>(metadata.Tags),
+                ExpiresUtc = metadata.ExpiresUtc,
+                CreatedUtc = metadata.CreatedUtc,
+                ValueType = ValueTypeEnum.String,
+                Version = entry.Version,
+                FormatVersion = ExtentFormatConstants.StringFormatVersion
+            };
+            return new MemoryPayloadRecord(location, entry.ContainerId, null, header, text.Payload, 0, text.Md5, text.Sha256, metadata.LastUpdateUtc);
         }
 
         private static void VerifyChecksum(MemoryPayloadRecord record)

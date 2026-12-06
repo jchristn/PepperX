@@ -717,6 +717,8 @@ namespace PepperX.Core.DataTypes.SortedSets
                     throw new CommandException(RedisErrors.Syntax);
                 }
             }
+            // BYSCORE without COUNT moves every member in the range (Redis 8.12.1); MIN and MAX move one.
+            if (!countGiven && request.Selection == SortedSetMoveSelectionEnum.Score) request.Count = Int64.MaxValue;
             DataTypeCommand command = new DataTypeCommand<SortedSetMoveRequest, SortedSetEntriesResult>(spec, request,
                 (e, c, r, t) => e.SortedSetMoveAsync(c, r, t), SortedSetReplies.Move);
             if (blocking) command.BlockTimeoutSeconds = timeout;

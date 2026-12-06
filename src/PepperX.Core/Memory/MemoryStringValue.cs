@@ -1,6 +1,7 @@
 namespace PepperX.Core.Memory
 {
     using System;
+    using System.Security.Cryptography;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -66,9 +67,42 @@ namespace PepperX.Core.Memory
             }
         }
 
+        /// <summary>
+        /// Lowercase hex SHA-256 of the payload: the record's when the value came through the storage driver,
+        /// otherwise computed on first use and cached (engine-written strings defer hashing until a protocol that
+        /// reports it reads the value). Empty when the value has no payload.
+        /// </summary>
+        public string Sha256
+        {
+            get
+            {
+                if (_Record != null) return _Record.Sha256;
+                if (_Payload == null) return String.Empty;
+                if (_Sha256 == null) ComputeHashes();
+                return _Sha256!;
+            }
+        }
+
+        /// <summary>
+        /// Lowercase hex MD5 of the payload, like <see cref="Sha256"/>.
+        /// </summary>
+        public string Md5
+        {
+            get
+            {
+                if (_Record != null) return _Record.Md5;
+                if (_Payload == null) return String.Empty;
+                if (_Md5 == null) ComputeHashes();
+                return _Md5!;
+            }
+        }
+
         #endregion
 
         #region Private-Members
+
+        private string? _Sha256 = null;
+        private string? _Md5 = null;
 
         private readonly MemoryPayload? _Payload;
         private readonly MemoryPayloadRecord? _Record;
@@ -110,6 +144,30 @@ namespace PepperX.Core.Memory
         {
             _Length = length < 0 ? 0 : length;
             _ValueBytes = MemoryAccountant.StringValueBytes(_Length);
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private void ComputeHashes()
+        {
+            using (IncrementalHash sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+            using (IncrementalHash md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5))
+            {
+                MemoryPayload payload = _Payload!;
+                for (int i = 0; i < payload.SegmentCount; i++)
+                {
+                    ReadOnlySpan<byte> segment = payload.GetSegment(i).Span;
+                    sha.AppendData(segment);
+                    md5.AppendData(segment);
+                }
+
+                string shaText = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
+                string md5Text = Convert.ToHexString(md5.GetHashAndReset()).ToLowerInvariant();
+                _Md5 = md5Text;
+                _Sha256 = shaText;
+            }
         }
 
         #endregion

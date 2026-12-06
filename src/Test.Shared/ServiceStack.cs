@@ -4,12 +4,15 @@ namespace Test.Shared
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Caching;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.Database;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Memory;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
+    using PepperX.Core.Storage;
     using PepperX.Core.Storage.Disk;
 
     /// <summary>
@@ -27,7 +30,7 @@ namespace Test.Shared
         public IMetadataDatabaseDriver Db { get; }
 
         /// <summary>Storage driver.</summary>
-        public DiskExtentStorageDriver Storage { get; }
+        public IExtentStorageDriver Storage { get; }
 
         /// <summary>Container service.</summary>
         public ContainerService Containers { get; }
@@ -77,11 +80,26 @@ namespace Test.Shared
         /// <summary>Expiry sweeper (not started; tests call <see cref="ExpirySweeperService.RunOnceAsync"/>).</summary>
         public ExpirySweeperService Sweeper { get; }
 
+        /// <summary>
+        /// The target this stack runs on.
+        /// </summary>
+        public TestTargetEnum Target { get; private set; } = TestTargetEnum.Durable;
+
+        /// <summary>
+        /// The shared store on the Memory target; null on Durable.
+        /// </summary>
+        public MemoryStore? MemoryStore { get; private set; } = null;
+
+        /// <summary>
+        /// The Memory data-type engine over <see cref="MemoryStore"/> on the Memory target; null on Durable.
+        /// </summary>
+        public IDataTypeEngine? DataTypes { get; private set; } = null;
+
         #endregion
 
         #region Private-Members
 
-        private ServiceStack(string nodeId, IMetadataDatabaseDriver db, DiskExtentStorageDriver storage, LocalLockRegistry locks, ContainerCacheManager cache,
+        private ServiceStack(string nodeId, IMetadataDatabaseDriver db, IExtentStorageDriver storage, LocalLockRegistry locks, ContainerCacheManager cache,
             ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes,
             SearchService search, StatisticsService statistics, RehydrationService rehydration, JanitorService janitor, MultipartUploadService multipart, S3Settings s3,
             PepperXSettings settings, ObjectEventBus events, ObjectExpiryService expiry, ExpirySweeperService sweeper)
@@ -163,10 +181,81 @@ namespace Test.Shared
         /// <summary>
         /// Stop the sweeper and the event bus.
         /// </summary>
+        /// <summary>
+        /// Build a stack on the target the current test case runs on (<see cref="TestTarget.Current"/>): the given
+        /// Durable database and disk root, or a fresh Memory store behind both drivers.
+        /// </summary>
+        /// <param name="db">Durable database (ignored on the Memory target).</param>
+        /// <param name="storageRoot">Disk root (ignored on the Memory target).</param>
+        /// <param name="mode">Delete coordination mode (forced to Local on the Memory target, D2).</param>
+        /// <param name="nodeId">Node identifier, or null to generate one.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Stack.</returns>
+        public static async Task<ServiceStack> CreateForCurrentAsync(IMetadataDatabaseDriver db, string storageRoot, DeleteCoordinationModeEnum mode, string? nodeId = null, CancellationToken token = default)
+        {
+            if (TestTarget.Current == TestTargetEnum.Memory) return await CreateMemoryAsync(null, nodeId, token).ConfigureAwait(false);
+            return await CreateAsync(db, storageRoot, mode, nodeId, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Build a Memory-target stack: one store behind the metadata and storage drivers and the data-type engine,
+        /// with an inert container cache (D21) and Local delete coordination (D2).
+        /// </summary>
+        /// <param name="store">Store, or null for a fresh 256 MiB noeviction store.</param>
+        /// <param name="nodeId">Node identifier, or null to generate one.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Stack.</returns>
+        public static async Task<ServiceStack> CreateMemoryAsync(MemoryStore? store = null, string? nodeId = null, CancellationToken token = default)
+        {
+            string resolvedNode = nodeId ?? IdGenerator.GenerateNodeId();
+            MemoryStore resolvedStore = store ?? TestTarget.NewStore();
+
+            PepperXSettings settings = new PepperXSettings();
+            settings.SetMode(ServerModeEnum.Memory);
+            settings.Cluster.NodeId = resolvedNode;
+            settings.Cluster.DeleteCoordinationMode = DeleteCoordinationModeEnum.Local;
+            settings.Cluster.DeleteDrainPollMs = 20;
+            settings.Expiry.SweeperEnabled = false;
+            settings.Notifications.ClusterFanout = false;
+
+            IMetadataDatabaseDriver db = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(settings.Database, resolvedStore, null, token).ConfigureAwait(false);
+            IExtentStorageDriver storage = ExtentStorageDriverFactory.Create(settings.Storage, resolvedStore);
+            await storage.InitializeAsync(token).ConfigureAwait(false);
+
+            LocalLockRegistry locks = new LocalLockRegistry();
+            ContainerCacheManager cache = new ContainerCacheManager(null, true);
+            ObjectEventBus events = new ObjectEventBus(settings.Notifications, resolvedNode, db);
+            ObjectDeleteService deletes = new ObjectDeleteService(db, storage, settings, locks, cache, null, events);
+            ObjectReadService reads = new ObjectReadService(db, storage, settings, locks, cache, resolvedNode);
+            ObjectWriteService writes = new ObjectWriteService(db, storage, settings, reads, deletes, cache, null, events);
+            ObjectExpiryService expiry = new ObjectExpiryService(db, storage, events);
+            ExpirySweeperService sweeper = new ExpirySweeperService(db, deletes, settings, events);
+            ContainerService containers = new ContainerService(db, storage, deletes, cache);
+            SearchService search = new SearchService(db);
+            StatisticsService statistics = new StatisticsService(db, storage, settings, resolvedStore);
+            RehydrationService rehydration = new RehydrationService(db, storage);
+            JanitorService janitor = new JanitorService(db, storage, deletes, settings);
+            MultipartUploadService multipart = new MultipartUploadService(db, storage, writes, reads, settings.S3);
+
+            ServiceStack stack = new ServiceStack(resolvedNode, db, storage, locks, cache, containers, writes, reads, deletes, search, statistics, rehydration, janitor, multipart, settings.S3,
+                settings, events, expiry, sweeper);
+            stack.Target = TestTargetEnum.Memory;
+            stack.MemoryStore = resolvedStore;
+            stack.DataTypes = new MemoryDataTypeEngine(resolvedStore, events);
+            return stack;
+        }
+
         public void Dispose()
         {
             Sweeper.Dispose();
             Events.Dispose();
+            if (Target == TestTargetEnum.Memory)
+            {
+                DataTypes?.Dispose();
+                Cache.Dispose();
+                Db.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                MemoryStore?.Dispose();
+            }
         }
 
         #endregion

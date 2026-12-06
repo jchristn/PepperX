@@ -264,7 +264,8 @@ namespace PepperX.Core.Memory
         public Extent ToExtent()
         {
             Extent source = _Metadata;
-            return new Extent
+            MemoryValue value = _Value;
+            Extent copy = new Extent
             {
                 Id = source.Id,
                 ContainerId = source.ContainerId,
@@ -281,14 +282,27 @@ namespace PepperX.Core.Memory
                 Labels = new List<string>(source.Labels),
                 Tags = new Dictionary<string, string>(source.Tags),
                 ExpiresUtc = source.ExpiresUtc,
-                ValueType = _Value.ValueType,
+                ValueType = value.ValueType,
                 Version = _Version,
-                MemberCount = _Value.MemberCount,
+                MemberCount = value.MemberCount,
                 MemberBytes = source.MemberBytes,
                 EncodingHint = source.EncodingHint,
                 CreatedUtc = source.CreatedUtc,
                 LastUpdateUtc = source.LastUpdateUtc
             };
+
+            // A string written by the data-type engine carries no stored checksums; its value computes them once,
+            // on the first read that reports them (P9).
+            MemoryStringValue? text = value as MemoryStringValue;
+            if (text != null && text.Record == null && text.Payload != null)
+            {
+                copy.SizeBytes = text.Length;
+                copy.Sha256 = text.Sha256;
+                copy.Md5 = text.Md5;
+                copy.Etag = null;
+            }
+
+            return copy;
         }
 
         /// <summary>

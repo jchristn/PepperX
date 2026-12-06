@@ -57,6 +57,37 @@ namespace PepperX.Core.Requests
         /// </summary>
         public int? RequestHistoryMaxResponseBodyBytes { get; set; } = null;
 
+        /// <summary>
+        /// Deployment mode to select at the next start (sets <c>Storage.Driver</c> and <c>Database.Type</c>
+        /// together, D1). Switching in either direction carries a data-loss warning in the response.
+        /// </summary>
+        public ServerModeEnum? Mode { get; set; } = null;
+
+        /// <summary>
+        /// Memory mode: the memory limit in bytes (<c>0</c> derives it from available memory). Applied live.
+        /// </summary>
+        public long? MemoryMaxMemoryBytes { get; set; } = null;
+
+        /// <summary>
+        /// Memory mode: the eviction policy by its Redis name (PascalCase accepted). Applied live.
+        /// </summary>
+        public string? MemoryEvictionPolicy { get; set; } = null;
+
+        /// <summary>
+        /// Memory mode: keys sampled per eviction. Applied live.
+        /// </summary>
+        public int? MemoryEvictionSampleSize { get; set; } = null;
+
+        /// <summary>
+        /// Memory mode: the active expiry interval in milliseconds. Applied live.
+        /// </summary>
+        public int? MemoryActiveExpiryIntervalMs { get; set; } = null;
+
+        /// <summary>
+        /// Memory mode: keys sampled per active expiry round. Applied live.
+        /// </summary>
+        public int? MemoryActiveExpirySampleSize { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories
@@ -89,6 +120,26 @@ namespace PepperX.Core.Requests
             if (RequestHistoryRetentionDays.HasValue) settings.RequestHistory.RetentionDays = RequestHistoryRetentionDays.Value;
             if (RequestHistoryMaxRequestBodyBytes.HasValue) settings.RequestHistory.MaxRequestBodyBytes = RequestHistoryMaxRequestBodyBytes.Value;
             if (RequestHistoryMaxResponseBodyBytes.HasValue) settings.RequestHistory.MaxResponseBodyBytes = RequestHistoryMaxResponseBodyBytes.Value;
+
+            if (Mode.HasValue) settings.SetMode(Mode.Value);
+            if (MemoryMaxMemoryBytes.HasValue) settings.Storage.Memory.MaxMemoryBytes = MemoryMaxMemoryBytes.Value;
+            if (MemoryEvictionPolicy != null) settings.Storage.Memory.EvictionPolicy = MemoryEvictionPolicy;
+            if (MemoryEvictionSampleSize.HasValue) settings.Storage.Memory.EvictionSampleSize = MemoryEvictionSampleSize.Value;
+            if (MemoryActiveExpiryIntervalMs.HasValue) settings.Storage.Memory.ActiveExpiryIntervalMs = MemoryActiveExpiryIntervalMs.Value;
+            if (MemoryActiveExpirySampleSize.HasValue) settings.Storage.Memory.ActiveExpirySampleSize = MemoryActiveExpirySampleSize.Value;
+        }
+
+        /// <summary>
+        /// Whether the request changes any Memory-mode setting that applies live.
+        /// </summary>
+        /// <returns>True when a Memory setting is supplied.</returns>
+        public bool TouchesMemorySettings()
+        {
+            return MemoryMaxMemoryBytes.HasValue
+                || MemoryEvictionPolicy != null
+                || MemoryEvictionSampleSize.HasValue
+                || MemoryActiveExpiryIntervalMs.HasValue
+                || MemoryActiveExpirySampleSize.HasValue;
         }
 
         #endregion

@@ -26,9 +26,47 @@ namespace Test.Shared.Suites
         private const string ExpiresHeader = "x-pepperx-expires-utc";
 
         private static readonly SemaphoreSlim _Gate = new SemaphoreSlim(1, 1);
-        private static ConnectionMultiplexer? _Redis;
-        private static HttpClient? _Mcp;
-        private static string? _McpSession;
+        private static readonly ConnectionMultiplexer?[] _RedisByTarget = new ConnectionMultiplexer?[2];
+
+        private static ConnectionMultiplexer? CachedRedis
+        {
+            get
+            {
+                return _RedisByTarget[(int)TestTarget.Current];
+            }
+            set
+            {
+                _RedisByTarget[(int)TestTarget.Current] = value;
+            }
+        }
+
+        private static readonly HttpClient?[] _McpByTarget = new HttpClient?[2];
+
+        private static HttpClient? CachedMcp
+        {
+            get
+            {
+                return _McpByTarget[(int)TestTarget.Current];
+            }
+            set
+            {
+                _McpByTarget[(int)TestTarget.Current] = value;
+            }
+        }
+
+        private static readonly string?[] _McpSessionByTarget = new string?[2];
+
+        private static string? CachedMcpSession
+        {
+            get
+            {
+                return _McpSessionByTarget[(int)TestTarget.Current];
+            }
+            set
+            {
+                _McpSessionByTarget[(int)TestTarget.Current] = value;
+            }
+        }
 
         /// <summary>
         /// Build the suite.
@@ -383,25 +421,25 @@ namespace Test.Shared.Suites
 
         private static async Task<ConnectionMultiplexer> RedisAsync(CancellationToken ct)
         {
-            if (_Redis != null) return _Redis;
+            if (CachedRedis != null) return CachedRedis;
             await _Gate.WaitAsync(ct);
             try
             {
-                if (_Redis == null)
+                if (CachedRedis == null)
                 {
                     RestTestServer server = await SharedServer.GetAsync(ct);
                     ConfigurationOptions options = ConfigurationOptions.Parse("127.0.0.1:" + server.RespPort);
                     options.AbortOnConnectFail = false;
                     options.ConnectTimeout = 15000;
                     options.AllowAdmin = true;
-                    _Redis = await ConnectionMultiplexer.ConnectAsync(options);
+                    CachedRedis = await ConnectionMultiplexer.ConnectAsync(options);
                 }
             }
             finally
             {
                 _Gate.Release();
             }
-            return _Redis;
+            return CachedRedis;
         }
 
         private static async Task<string> McpToolAsync(string tool, string argumentsJson, CancellationToken ct)
@@ -417,20 +455,20 @@ namespace Test.Shared.Suites
 
         private static async Task<HttpClient> McpAsync(CancellationToken ct)
         {
-            if (_Mcp != null) return _Mcp;
+            if (CachedMcp != null) return CachedMcp;
             await _Gate.WaitAsync(ct);
             try
             {
-                if (_Mcp == null)
+                if (CachedMcp == null)
                 {
                     RestTestServer server = await SharedServer.GetAsync(ct);
                     HttpClient client = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + server.McpHttpPort), Timeout = TimeSpan.FromSeconds(30) };
-                    _Mcp = client;
+                    CachedMcp = client;
                     string init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"touchstone\",\"version\":\"1\"}}}";
                     using (HttpRequestMessage request = McpRequest(init))
                     using (HttpResponseMessage response = await client.SendAsync(request, ct))
                     {
-                        if (response.Headers.TryGetValues("MCP-Session-Id", out IEnumerable<string>? values)) _McpSession = values.FirstOrDefault();
+                        if (response.Headers.TryGetValues("MCP-Session-Id", out IEnumerable<string>? values)) CachedMcpSession = values.FirstOrDefault();
                     }
                     using (HttpRequestMessage request = McpRequest("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"))
                     using (await client.SendAsync(request, ct)) { }
@@ -440,7 +478,7 @@ namespace Test.Shared.Suites
             {
                 _Gate.Release();
             }
-            return _Mcp;
+            return CachedMcp;
         }
 
         private static HttpRequestMessage McpRequest(string json)
@@ -448,9 +486,9 @@ namespace Test.Shared.Suites
             HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, "/mcp");
             request.Content = new StringContent(json, Encoding.UTF8, "application/json");
             request.Headers.TryAddWithoutValidation("Accept", "application/json, text/event-stream");
-            if (!String.IsNullOrEmpty(_McpSession))
+            if (!String.IsNullOrEmpty(CachedMcpSession))
             {
-                request.Headers.TryAddWithoutValidation("MCP-Session-Id", _McpSession);
+                request.Headers.TryAddWithoutValidation("MCP-Session-Id", CachedMcpSession);
                 request.Headers.TryAddWithoutValidation("MCP-Protocol-Version", "2025-11-25");
             }
             return request;

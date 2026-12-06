@@ -27,6 +27,7 @@ namespace PepperX.Core.Caching
         private readonly ConcurrentDictionary<string, object> _Locks = new ConcurrentDictionary<string, object>(StringComparer.Ordinal);
         private readonly LoggingModule? _Logging;
         private readonly string _Header = "[ContainerCacheManager] ";
+        private readonly bool _Inert = false;
         private bool _Disposed = false;
 
         #endregion
@@ -40,6 +41,33 @@ namespace PepperX.Core.Caching
         public ContainerCacheManager(LoggingModule? logging = null)
         {
             _Logging = logging;
+        }
+
+        /// <summary>
+        /// Instantiate a manager that never builds a cache (Memory mode, D21: the values already live in process
+        /// memory, so container cache settings are accepted, stored, and ignored).
+        /// </summary>
+        /// <param name="logging">Optional logging module. May be null.</param>
+        /// <param name="inert">True for a manager that never builds a cache.</param>
+        public ContainerCacheManager(LoggingModule? logging, bool inert)
+        {
+            _Logging = logging;
+            _Inert = inert;
+        }
+
+        #endregion
+
+        #region Public-Members
+
+        /// <summary>
+        /// Whether container caches apply on this node; false for the inert manager of Memory mode.
+        /// </summary>
+        public bool Applicable
+        {
+            get
+            {
+                return !_Inert;
+            }
         }
 
         #endregion
@@ -60,7 +88,7 @@ namespace PepperX.Core.Caching
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (settings == null) throw new ArgumentNullException(nameof(settings));
-            if (_Disposed) return null;
+            if (_Disposed || _Inert) return null;
 
             if (!settings.Enabled)
             {

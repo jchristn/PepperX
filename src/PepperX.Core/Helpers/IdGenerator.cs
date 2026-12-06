@@ -10,6 +10,8 @@ namespace PepperX.Core.Helpers
         #region Private-Members
 
         private static readonly PrettyId.IdGenerator _Generator = new PrettyId.IdGenerator();
+        private static readonly object _ExtentSync = new object();
+        private static string _LastExtentId = System.String.Empty;
 
         #endregion
 
@@ -30,7 +32,21 @@ namespace PepperX.Core.Helpers
         /// <returns>Extent identifier.</returns>
         public static string GenerateExtentId()
         {
-            return _Generator.GenerateKSortable(Constants.ExtentIdPrefix, Constants.IdLength);
+            // K-sortable ids order by millisecond, then by a random tail, so two ids from the same millisecond can
+            // sort backwards. Extent ids order enumeration ("newest first" and keyset paging), and a Memory-mode
+            // node creates many per millisecond, so ids from this process are kept strictly increasing: a draw
+            // that does not sort after the last one is redrawn (bounded; the clock moves on within a millisecond).
+            lock (_ExtentSync)
+            {
+                string id = _Generator.GenerateKSortable(Constants.ExtentIdPrefix, Constants.IdLength);
+                for (int i = 0; i < 4096 && System.String.CompareOrdinal(id, _LastExtentId) <= 0; i++)
+                {
+                    id = _Generator.GenerateKSortable(Constants.ExtentIdPrefix, Constants.IdLength);
+                }
+
+                _LastExtentId = id;
+                return id;
+            }
         }
 
         /// <summary>

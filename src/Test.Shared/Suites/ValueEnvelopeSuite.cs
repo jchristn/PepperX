@@ -26,8 +26,6 @@ namespace Test.Shared.Suites
     {
         private const string Suite = "ValueEnvelope";
         private const long Cap = 64L * 1024 * 1024;
-        private const string PendingIntegration = "Needs the data-type engine and object routes (M6 and M14)";
-
         /// <summary>
         /// Build the suite.
         /// </summary>
@@ -205,13 +203,49 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            // T-ENV-45 to 50: need the engine and the object routes.
-            cases.Add(Later("T-ENV-45", "An empty Hash envelope deletes the key"));
-            cases.Add(Later("T-ENV-46", "An empty List envelope deletes the key"));
-            cases.Add(Later("T-ENV-47", "An empty Set envelope deletes the key"));
-            cases.Add(Later("T-ENV-48", "An empty SortedSet envelope deletes the key"));
-            cases.Add(Later("T-ENV-49", "A stream with groups and no entries is kept"));
-            cases.Add(Later("T-ENV-50", "Plain application/json stores a string"));
+            // T-ENV-45 to 49 run through the Memory engine's envelope replace (the call the typed object routes make
+            // in M13); T-ENV-50 runs through today's object route on a Memory server.
+            cases.Add(EmptyEnvelopeCase("T-ENV-45", "An empty Hash envelope deletes the key", new string[] { "HSET", "k", "f", "v" }, "{\"Type\":\"Hash\",\"Value\":{}}"));
+            cases.Add(EmptyEnvelopeCase("T-ENV-46", "An empty List envelope deletes the key", new string[] { "RPUSH", "k", "a" }, "{\"Type\":\"List\",\"Value\":[]}"));
+            cases.Add(EmptyEnvelopeCase("T-ENV-47", "An empty Set envelope deletes the key", new string[] { "SADD", "k", "a" }, "{\"Type\":\"Set\",\"Value\":[]}"));
+            cases.Add(EmptyEnvelopeCase("T-ENV-48", "An empty SortedSet envelope deletes the key", new string[] { "ZADD", "k", "1", "a" }, "{\"Type\":\"SortedSet\",\"Value\":[]}"));
+            cases.Add(Case("T-ENV-49", "A stream with groups and no entries is kept", async () =>
+            {
+                using (PepperX.Core.Memory.MemoryStore store = TestTarget.NewStore())
+                using (EngineHarness h = new EngineHarness(store))
+                {
+                    byte[] json = B("{\"Type\":\"Stream\",\"Value\":[],\"Groups\":[{\"Name\":\"g\",\"LastDeliveredId\":\"0-0\"}]}");
+                    StreamEnvelope envelope = (StreamEnvelope)ValueEnvelopeReader.Read(json, Cap);
+                    envelope.LastId = StreamId.Parse("5-0");
+                    await h.Engine.ValueReplaceAsync(h.Context, new PepperX.Core.DataTypes.Engine.ValueReplaceRequest { Key = "s", Envelope = envelope });
+                    Check.Equal("stream", EngineHarness.Text(await h.OkAsync("TYPE", "s")), "kept as a stream");
+                    Check.Equal(0L, (await h.OkAsync("XLEN", "s")).Integer, "no entries");
+                    Check.Equal(1, (await h.OkAsync("XINFO", "GROUPS", "s")).Items!.Count, "the group survives");
+                    Check.True((await h.RunAsync("XADD", "s", "5-0", "f", "v")).IsError, "an id at the restored last id is refused");
+                    Check.Equal("5-1", EngineHarness.Text(await h.OkAsync("XADD", "s", "5-*", "f", "v")), "new ids follow the restored last id");
+
+                    StreamEnvelope bare = (StreamEnvelope)ValueEnvelopeReader.Read(B("{\"Type\":\"Stream\",\"Value\":[]}"), Cap);
+                    await h.Engine.ValueReplaceAsync(h.Context, new PepperX.Core.DataTypes.Engine.ValueReplaceRequest { Key = "s", Envelope = bare });
+                    Check.Equal(0L, (await h.OkAsync("EXISTS", "s")).Integer, "an empty stream without groups deletes the key");
+                }
+            }));
+            cases.Add(Case("T-ENV-50", "Plain application/json stores a string", async () =>
+            {
+                RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Memory, CancellationToken.None);
+                string container = DbTest.NewContainerName();
+                await server.Client.PutAsync("/v1.0/containers", new System.Net.Http.StringContent("{\"Name\":\"" + container + "\"}", Encoding.UTF8, "application/json"));
+                string document = "{\"Type\":\"note\",\"Value\":[1,2,3]}";
+                System.Net.Http.HttpResponseMessage put = await server.Client.PutAsync("/v1.0/containers/" + container + "/object?key=doc", new System.Net.Http.StringContent(document, Encoding.UTF8, "application/json"));
+                Check.True(put.IsSuccessStatusCode, "written: " + (int)put.StatusCode);
+                PepperX.Core.Memory.MemoryContainer memory = server.Server.MemoryStore!.GetContainerByName(container)!;
+                PepperX.Core.DataTypes.Engine.DataTypeContext context = new PepperX.Core.DataTypes.Engine.DataTypeContext(new PepperX.Core.DataTypes.Engine.DataTypeContainer(memory.Id, container, null));
+                CommandReply type = await PepperX.Core.DataTypes.Parsing.DataTypeCommandParser.Parse("TYPE", "doc").ExecuteAsync(server.Server.DataTypes!, context);
+                Check.Equal("string", EngineHarness.Text(type), "a plain JSON body is a string");
+                CommandReply get = await PepperX.Core.DataTypes.Parsing.DataTypeCommandParser.Parse("GET", "doc").ExecuteAsync(server.Server.DataTypes!, context);
+                Check.Equal(document, EngineHarness.Text(get), "bytes kept as written");
+                System.Net.Http.HttpResponseMessage read = await server.Client.GetAsync("/v1.0/containers/" + container + "/object?key=doc");
+                Check.Equal(document, await read.Content.ReadAsStringAsync(), "read back over REST");
+            }));
 
             cases.Add(Case("T-ENV-51", "Count, Truncated, and LastId are ignored on write", () =>
             {
@@ -347,6 +381,11 @@ namespace Test.Shared.Suites
 
         #region Helpers
 
+        private static TestCaseDescriptor Case(string id, string name, Func<Task> body)
+        {
+            return new TestCaseDescriptor(Suite, id, id + ": " + name, _ => body());
+        }
+
         private static TestCaseDescriptor Case(string id, string name, Action body)
         {
             return new TestCaseDescriptor(Suite, id, id + ": " + name, _ =>
@@ -356,9 +395,21 @@ namespace Test.Shared.Suites
             });
         }
 
-        private static TestCaseDescriptor Later(string id, string name)
+        private static TestCaseDescriptor EmptyEnvelopeCase(string id, string name, string[] create, string envelopeJson)
         {
-            return new TestCaseDescriptor(Suite, id, id + ": " + name, _ => Task.CompletedTask, skipReason: PendingIntegration);
+            return Case(id, name, async () =>
+            {
+                using (PepperX.Core.Memory.MemoryStore store = TestTarget.NewStore())
+                using (EngineHarness h = new EngineHarness(store))
+                {
+                    await h.OkAsync(create);
+                    Check.Equal(1L, (await h.OkAsync("EXISTS", "k")).Integer, "created");
+                    ValueEnvelope envelope = ValueEnvelopeReader.Read(B(envelopeJson), Cap);
+                    await h.Engine.ValueReplaceAsync(h.Context, new PepperX.Core.DataTypes.Engine.ValueReplaceRequest { Key = "k", Envelope = envelope });
+                    Check.Equal(0L, (await h.OkAsync("EXISTS", "k")).Integer, "an empty envelope deletes the key, as Redis deletes an emptied collection");
+                    Check.Equal(0L, store.Accountant.UsedBytes, "nothing left accounted");
+                }
+            });
         }
 
         private static byte[] B(string s) => Encoding.UTF8.GetBytes(s);

@@ -5,7 +5,8 @@ namespace PepperX.Core.Services
 
     /// <summary>
     /// A fixed pool of reader/writer locks addressed by a string key, used by the Local delete-coordination
-    /// mode to make deletes wait for in-flight reads within a single process. Distinct keys may share a lock
+    /// mode to make deletes wait for in-flight reads within a single process. A lock taken before an await may be
+    /// released on another thread (see <see cref="LocalLockSlot"/>). Distinct keys may share a lock
     /// (which only adds serialization, never incorrectness); the same key always maps to the same lock.
     /// This type is thread-safe.
     /// </summary>
@@ -13,7 +14,7 @@ namespace PepperX.Core.Services
     {
         #region Private-Members
 
-        private readonly ReaderWriterLockSlim[] _Locks;
+        private readonly LocalLockSlot[] _Locks;
         private readonly int _Count;
         private bool _Disposed;
 
@@ -28,8 +29,8 @@ namespace PepperX.Core.Services
         public LocalLockRegistry(int poolSize = 1024)
         {
             _Count = Math.Clamp(poolSize, 16, 65536);
-            _Locks = new ReaderWriterLockSlim[_Count];
-            for (int i = 0; i < _Count; i++) _Locks[i] = new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion);
+            _Locks = new LocalLockSlot[_Count];
+            for (int i = 0; i < _Count; i++) _Locks[i] = new LocalLockSlot();
         }
 
         #endregion
@@ -42,7 +43,7 @@ namespace PepperX.Core.Services
         /// <param name="key">Lock key.</param>
         public void EnterRead(string key)
         {
-            LockFor(key).EnterReadLock();
+            LockFor(key).EnterRead();
         }
 
         /// <summary>
@@ -51,7 +52,7 @@ namespace PepperX.Core.Services
         /// <param name="key">Lock key.</param>
         public void ExitRead(string key)
         {
-            LockFor(key).ExitReadLock();
+            LockFor(key).ExitRead();
         }
 
         /// <summary>
@@ -60,7 +61,7 @@ namespace PepperX.Core.Services
         /// <param name="key">Lock key.</param>
         public void EnterWrite(string key)
         {
-            LockFor(key).EnterWriteLock();
+            LockFor(key).EnterWrite();
         }
 
         /// <summary>
@@ -71,7 +72,7 @@ namespace PepperX.Core.Services
         /// <returns>True if the lock was taken; false if a reader or writer holds it.</returns>
         public bool TryEnterWrite(string key)
         {
-            return LockFor(key).TryEnterWriteLock(0);
+            return LockFor(key).TryEnterWrite();
         }
 
         /// <summary>
@@ -80,16 +81,15 @@ namespace PepperX.Core.Services
         /// <param name="key">Lock key.</param>
         public void ExitWrite(string key)
         {
-            LockFor(key).ExitWriteLock();
+            LockFor(key).ExitWrite();
         }
 
         /// <summary>
-        /// Dispose all underlying locks.
+        /// Mark the registry disposed (the slots hold no unmanaged resources).
         /// </summary>
         public void Dispose()
         {
             if (_Disposed) return;
-            for (int i = 0; i < _Count; i++) _Locks[i].Dispose();
             _Disposed = true;
         }
 
@@ -97,7 +97,7 @@ namespace PepperX.Core.Services
 
         #region Private-Methods
 
-        private ReaderWriterLockSlim LockFor(string key)
+        private LocalLockSlot LockFor(string key)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
             uint hash = 2166136261;

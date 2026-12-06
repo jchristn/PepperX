@@ -177,6 +177,13 @@ namespace PepperX.Server.Api.Resp
                     {
                         response = await DispatchAsync(args, state).ConfigureAwait(false);
                     }
+                    catch (InsufficientStorageException ex)
+                    {
+                        // Redis replies to a write refused at maxmemory with the OOM error class, not ERR.
+                        ok = false;
+                        PepperXTelemetry.RecordException(activity, ex);
+                        response = RespWire.Error(ex.Message.StartsWith("OOM ", StringComparison.Ordinal) ? ex.Message : "OOM command not allowed when used memory > 'maxmemory'.");
+                    }
                     catch (PepperXException ex)
                     {
                         ok = false;

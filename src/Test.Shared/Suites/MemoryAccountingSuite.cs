@@ -422,8 +422,33 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(Skip("T-ACC-27", "MEMORY USAGE equals the entry's accounted bytes"));
-            cases.Add(Skip("T-ACC-28", "INFO memory reports the accountant"));
+            cases.Add(Case("T-ACC-27", "MEMORY USAGE equals the entry's accounted bytes", async ct =>
+            {
+                using (MemoryStore store = TestTarget.NewStore())
+                using (EngineHarness h = new EngineHarness(store))
+                {
+                    await h.OkAsync("SET", "s", "a string value");
+                    await h.OkAsync("SET", "i", "12345");
+                    await h.OkAsync("HSET", "h", "f1", "v1", "f2", "v2");
+                    await h.OkAsync("HEXPIRE", "h", "100", "FIELDS", "1", "f1");
+                    await h.OkAsync("RPUSH", "l", "a", "bb", "ccc");
+                    await h.OkAsync("SADD", "t", "x", "y", "z");
+                    await h.OkAsync("ZADD", "z", "1", "one", "2", "two");
+                    await h.OkAsync("XADD", "x", "*", "field", "value");
+                    await h.OkAsync("XGROUP", "CREATE", "x", "g", "0");
+                    await h.OkAsync("PFADD", "p", "a", "b", "c");
+                    foreach (string key in new string[] { "s", "i", "h", "l", "t", "z", "x", "p" })
+                    {
+                        MemoryEntry entry = h.Entry(key)!;
+                        CommandReply usage = await h.OkAsync("MEMORY", "USAGE", key);
+                        Check.Equal(entry.AccountedBytes, usage.Integer, "MEMORY USAGE " + key);
+                    }
+
+                    Check.True((await h.RunAsync("MEMORY", "USAGE", "missing")).IsNull, "nil for a missing key");
+                    Check.Equal(MemoryTestHelper.RecountEntryBytes(store), store.Accountant.UsedBytes, "accounting exact after engine writes");
+                }
+            }));
+            cases.Add(Skip("T-ACC-28", "INFO memory reports the accountant", "Needs RESP INFO (M9); the same figures are in GET /v1.0/admin/stats, covered by T-SRV-06"));
 
             cases.Add(Case("T-ACC-29", "Request history is not counted against the limit", async ct =>
             {
@@ -457,9 +482,9 @@ namespace Test.Shared.Suites
             return new TestCaseDescriptor(Suite, id, id + ": " + name, body);
         }
 
-        private static TestCaseDescriptor Skip(string id, string name)
+        private static TestCaseDescriptor Skip(string id, string name, string reason)
         {
-            return new TestCaseDescriptor(Suite, id, id + ": " + name, _ => Task.CompletedTask, skipReason: MemoryTestHelper.NeedsEngine);
+            return new TestCaseDescriptor(Suite, id, id + ": " + name, _ => Task.CompletedTask, skipReason: reason);
         }
 
         private static TestCaseDescriptor StoreCase(string id, string name, Func<MemoryStore, MemoryContainer, CancellationToken, Task> body)

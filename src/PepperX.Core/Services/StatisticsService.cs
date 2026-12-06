@@ -5,6 +5,8 @@ namespace PepperX.Core.Services
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Database;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Memory;
     using PepperX.Core.Models;
     using PepperX.Core.Responses;
     using PepperX.Core.Settings;
@@ -20,6 +22,8 @@ namespace PepperX.Core.Services
         private readonly IMetadataDatabaseDriver _Db;
         private readonly IExtentStorageDriver _Storage;
         private readonly ClusterSettings _Cluster;
+        private readonly ServerModeEnum _Mode;
+        private readonly MemoryStore? _MemoryStore;
 
         #endregion
 
@@ -38,6 +42,22 @@ namespace PepperX.Core.Services
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
             _Cluster = settings.Cluster;
+            _Mode = settings.GetMode();
+        }
+
+        /// <summary>
+        /// Instantiate for a Memory-mode node, reporting the store's memory section (M6-04).
+        /// </summary>
+        /// <param name="db">Metadata database driver.</param>
+        /// <param name="storage">Extent storage driver.</param>
+        /// <param name="settings">Application settings.</param>
+        /// <param name="memoryStore">The Memory store, or null in Durable mode.</param>
+        /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        public StatisticsService(IMetadataDatabaseDriver db, IExtentStorageDriver storage, PepperXSettings settings, MemoryStore? memoryStore)
+            : this(db, storage, settings)
+        {
+            _MemoryStore = memoryStore;
+            if (memoryStore != null) _Mode = ServerModeEnum.Memory;
         }
 
         #endregion
@@ -76,6 +96,8 @@ namespace PepperX.Core.Services
             response.DatabaseSizeBytes = await _Db.GetDatabaseSizeBytesAsync(token).ConfigureAwait(false);
 
             response.Nodes = await GetNodesAsync(token).ConfigureAwait(false);
+            response.Mode = _Mode.ToString();
+            if (_MemoryStore != null) response.Memory = MemoryStatisticsResponse.FromStore(_MemoryStore);
             return response;
         }
 

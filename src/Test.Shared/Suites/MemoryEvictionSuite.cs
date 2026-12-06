@@ -15,6 +15,8 @@ namespace Test.Shared.Suites
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
     using PepperX.Core.Storage.Memory;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
     using Touchstone.Core;
 
     /// <summary>
@@ -35,11 +37,69 @@ namespace Test.Shared.Suites
         {
             List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
 
-            cases.Add(Skip("T-EVI-01", "noeviction refuses growth over RESP with the Redis OOM error"));
-            cases.Add(Skip("T-EVI-02", "noeviction refuses growth over REST with 507"));
-            cases.Add(Skip("T-EVI-03", "noeviction refuses growth over S3 with 503 SlowDown"));
-            cases.Add(Skip("T-EVI-04", "noeviction refuses growth over WebSockets"));
-            cases.Add(Skip("T-EVI-05", "noeviction refuses growth over MCP"));
+            cases.Add(Case("T-EVI-01", "noeviction refuses growth over RESP with the Redis OOM error", async ct =>
+            {
+                await using (FullServer full = await MemoryProtocolCases.FullServerAsync(ct))
+                using (StackExchange.Redis.ConnectionMultiplexer redis = await MemoryProtocolCases.RedisAsync(full.Server))
+                {
+                    string? error = null;
+                    try
+                    {
+                        await redis.GetDatabase(0).StringSetAsync("oom", new string('y', 1024 * 1024));
+                    }
+                    catch (StackExchange.Redis.RedisServerException ex)
+                    {
+                        error = ex.Message;
+                    }
+
+                    Check.Equal("OOM command not allowed when used memory > 'maxmemory'.", error, "the Redis OOM error");
+                }
+            }));
+            cases.Add(Case("T-EVI-02", "noeviction refuses growth over REST with 507", async ct =>
+            {
+                await using (FullServer full = await MemoryProtocolCases.FullServerAsync(ct))
+                {
+                    System.Net.Http.HttpResponseMessage response = await full.Server.Client.PutAsync("/v1.0/containers/" + full.Container + "/object?key=more", new System.Net.Http.StringContent(new string('z', 1024 * 1024)), ct);
+                    string body = await response.Content.ReadAsStringAsync(ct);
+                    Check.Equal(507, (int)response.StatusCode, "507");
+                    Check.True(body.Contains("InsufficientStorage", StringComparison.Ordinal), "error code: " + body);
+                    System.Net.Http.HttpResponseMessage read = await full.Server.Client.GetAsync("/v1.0/containers/" + full.Container + "/object?key=fill0", ct);
+                    Check.Equal(200, (int)read.StatusCode, "reads still work at the limit");
+                }
+            }));
+            cases.Add(Case("T-EVI-03", "noeviction refuses growth over S3 with 503 SlowDown", async ct =>
+            {
+                await using (FullServer full = await MemoryProtocolCases.FullServerAsync(ct))
+                using (Amazon.S3.AmazonS3Client s3 = MemoryProtocolCases.S3(full.Server))
+                {
+                    KeyValuePair<System.Net.HttpStatusCode, string> status = await MemoryProtocolCases.S3StatusAsync(() => s3.PutObjectAsync(new Amazon.S3.Model.PutObjectRequest { BucketName = full.Container, Key = "more", ContentBody = new string('z', 1024 * 1024) }, ct));
+                    Check.Equal(System.Net.HttpStatusCode.ServiceUnavailable, status.Key, "503");
+                    Check.Equal("SlowDown", status.Value, "SlowDown");
+                }
+            }));
+            cases.Add(Case("T-EVI-04", "noeviction refuses growth over WebSockets", async ct =>
+            {
+                await using (FullServer full = await MemoryProtocolCases.FullServerAsync(ct))
+                {
+                    string data = Convert.ToBase64String(new byte[1024 * 1024]);
+                    string request = "{\"RequestId\":\"w\",\"Operation\":\"ObjectWrite\",\"Container\":\"" + full.Container + "\",\"Key\":\"more\",\"Body\":{\"ContentType\":\"application/octet-stream\",\"DataBase64\":\"" + data + "\"}}";
+                    using (System.Text.Json.JsonDocument doc = await MemoryProtocolCases.WebsocketAsync(full.Server, request, ct))
+                    {
+                        Check.False(doc.RootElement.GetProperty("Success").GetBoolean(), "refused");
+                        Check.Equal(507, doc.RootElement.GetProperty("StatusCode").GetInt32(), "507");
+                        Check.Equal("InsufficientStorage", doc.RootElement.GetProperty("Error").GetProperty("Error").GetString(), "error code");
+                    }
+                }
+            }));
+            cases.Add(Case("T-EVI-05", "noeviction refuses growth over MCP", async ct =>
+            {
+                await using (FullServer full = await MemoryProtocolCases.FullServerAsync(ct))
+                {
+                    string data = Convert.ToBase64String(new byte[1024 * 1024]);
+                    string body = await MemoryProtocolCases.McpAsync(full.Server, "pepperx_object_write", "{\"container\":\"" + full.Container + "\",\"key\":\"more\",\"dataBase64\":\"" + data + "\"}", ct);
+                    Check.True(body.Contains("InsufficientStorage: OOM command not allowed", StringComparison.Ordinal) && body.Contains("\"isError\":true", StringComparison.Ordinal), "InsufficientStorage: " + (body.Length > 400 ? body.Substring(0, 400) : body));
+                }
+            }));
 
             cases.Add(Case("T-EVI-06", "Reads are allowed at the limit", async ct =>
             {
@@ -96,7 +156,7 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(Skip("T-EVI-09", "denyoom commands are refused at the limit, others run"));
+            cases.Add(Skip("T-EVI-09", "denyoom commands are refused at the limit, others run", "Needs the RESP command table and dispatch (M9)"));
 
             cases.Add(Case("T-EVI-10", "allkeys-lru evicts the least recently used keys", async ct =>
             {
@@ -271,7 +331,7 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(Skip("T-EVI-25", "Eviction publishes Deleted with reason Evicted and the evicted keyspace notification"));
+            cases.Add(Skip("T-EVI-25", "Eviction publishes Deleted with reason Evicted and the evicted keyspace notification", "Needs keyspace notifications (M12)"));
 
             cases.Add(Case("T-EVI-26", "Statistics count evictions, passes, and refusals, and reset", async ct =>
             {
@@ -290,7 +350,7 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(Skip("T-EVI-27", "Eviction telemetry (pepperx.memory.evictions by policy)"));
+            cases.Add(Skip("T-EVI-27", "Eviction telemetry (pepperx.memory.evictions by policy)", "Needs the Memory instruments (M15-01)"));
 
             cases.Add(Case("T-EVI-28", "Lowering the limit evicts in the background (allkeys family)", async ct =>
             {
@@ -326,8 +386,8 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(Skip("T-EVI-30", "CONFIG SET maxmemory-policy changes the policy live"));
-            cases.Add(Skip("T-EVI-31", "CONFIG SET maxmemory accepts units (kb, mb, gb)"));
+            cases.Add(Skip("T-EVI-30", "CONFIG SET maxmemory-policy changes the policy live", "Needs CONFIG over RESP (M9); the settings route is covered by T-SRV-21"));
+            cases.Add(Skip("T-EVI-31", "CONFIG SET maxmemory accepts units (kb, mb, gb)", "Needs CONFIG over RESP (M9)"));
 
             cases.Add(Case("T-EVI-32", "A value larger than the limit is refused without evicting anything", async ct =>
             {
@@ -509,10 +569,81 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(Skip("T-EVI-37", "OBJECT FREQ per policy"));
-            cases.Add(Skip("T-EVI-38", "OBJECT IDLETIME per policy"));
-            cases.Add(Skip("T-EVI-39", "TOUCH updates the access clock"));
-            cases.Add(Skip("T-EVI-40", "CLIENT NO-TOUCH leaves the access clock alone"));
+            cases.Add(Case("T-EVI-37", "OBJECT FREQ per policy", async ct =>
+            {
+                using (MemoryStore store = TestTarget.NewStore(policy: "allkeys-lfu"))
+                using (EngineHarness h = new EngineHarness(store))
+                {
+                    await h.OkAsync("SET", "k", "v");
+                    long before = (await h.OkAsync("OBJECT", "FREQ", "k")).Integer;
+                    for (int i = 0; i < 200; i++) await h.OkAsync("GET", "k");
+                    long after = (await h.OkAsync("OBJECT", "FREQ", "k")).Integer;
+                    Check.True(after > before, "the LFU counter grows with access: " + before + " to " + after);
+                }
+
+                foreach (string policy in new string[] { "noeviction", "allkeys-lru", "volatile-ttl" })
+                {
+                    using (MemoryStore store = TestTarget.NewStore(policy: policy))
+                    using (EngineHarness h = new EngineHarness(store))
+                    {
+                        await h.OkAsync("SET", "k", "v");
+                        CommandReply reply = await h.RunAsync("OBJECT", "FREQ", "k");
+                        Check.True(reply.IsError && EngineHarness.Text(reply).Contains("An LFU maxmemory policy is not selected", StringComparison.Ordinal), policy + ": " + EngineHarness.Text(reply));
+                    }
+                }
+            }));
+            cases.Add(Case("T-EVI-38", "OBJECT IDLETIME per policy", async ct =>
+            {
+                ManualMemoryClock clock = new ManualMemoryClock();
+                using (MemoryStore store = TestTarget.NewStore(policy: "allkeys-lru", clock: clock))
+                using (EngineHarness h = new EngineHarness(store))
+                {
+                    await h.OkAsync("SET", "k", "v");
+                    clock.Advance(TimeSpan.FromSeconds(10));
+                    long idle = (await h.OkAsync("OBJECT", "IDLETIME", "k")).Integer;
+                    Check.True(idle >= 9 && idle <= 11, "about 10 seconds idle: " + idle);
+                    Check.Equal(idle, (await h.OkAsync("OBJECT", "IDLETIME", "k")).Integer, "OBJECT itself does not touch");
+                }
+
+                using (MemoryStore store = TestTarget.NewStore(policy: "volatile-lfu"))
+                using (EngineHarness h = new EngineHarness(store))
+                {
+                    await h.OkAsync("SET", "k", "v");
+                    CommandReply reply = await h.RunAsync("OBJECT", "IDLETIME", "k");
+                    Check.True(reply.IsError && EngineHarness.Text(reply).Contains("An LFU maxmemory policy is selected", StringComparison.Ordinal), "LFU: " + EngineHarness.Text(reply));
+                }
+            }));
+            cases.Add(Case("T-EVI-39", "TOUCH updates the access clock", async ct =>
+            {
+                ManualMemoryClock clock = new ManualMemoryClock();
+                using (MemoryStore store = TestTarget.NewStore(policy: "allkeys-lru", clock: clock))
+                using (EngineHarness h = new EngineHarness(store))
+                {
+                    await h.OkAsync("SET", "k", "v");
+                    clock.Advance(TimeSpan.FromSeconds(20));
+                    Check.True((await h.OkAsync("OBJECT", "IDLETIME", "k")).Integer >= 19, "idle before TOUCH");
+                    Check.Equal(1L, (await h.OkAsync("TOUCH", "k", "missing")).Integer, "TOUCH counts existing keys");
+                    Check.True((await h.OkAsync("OBJECT", "IDLETIME", "k")).Integer <= 1, "TOUCH resets the idle time");
+                }
+            }));
+            cases.Add(Case("T-EVI-40", "CLIENT NO-TOUCH leaves the access clock alone", async ct =>
+            {
+                ManualMemoryClock clock = new ManualMemoryClock();
+                using (MemoryStore store = TestTarget.NewStore(policy: "allkeys-lru", clock: clock))
+                using (EngineHarness h = new EngineHarness(store))
+                {
+                    await h.OkAsync("SET", "k", "v");
+                    clock.Advance(TimeSpan.FromSeconds(20));
+                    DataTypeContext noTouch = h.Context.Clone();
+                    noTouch.NoTouch = true;
+                    CommandReply get = await h.RunAsync(noTouch, ct, "GET", "k");
+                    Check.Equal("v", EngineHarness.Text(get), "GET under NO-TOUCH");
+                    Check.True((await h.OkAsync("OBJECT", "IDLETIME", "k")).Integer >= 19, "NO-TOUCH GET left the clock");
+                    await h.RunAsync(noTouch, ct, "TOUCH", "k");
+                    Check.True((await h.OkAsync("OBJECT", "IDLETIME", "k")).Integer <= 1, "TOUCH still touches under NO-TOUCH, as in Redis");
+                    await h.OkAsync("GET", "k");
+                }
+            }));
 
             cases.Add(Case("T-EVI-41", "Multipart parts are refused at the limit under noeviction", async ct =>
             {
@@ -544,8 +675,8 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(Skip("T-EVI-43", "A client blocked on an evicted key keeps waiting"));
-            cases.Add(Skip("T-EVI-44", "An eviction storm does not stall PING beyond 50 ms"));
+            cases.Add(Skip("T-EVI-43", "A client blocked on an evicted key keeps waiting", "Needs blocking commands over RESP (M12)"));
+            cases.Add(Skip("T-EVI-44", "An eviction storm does not stall PING beyond 50 ms", "Needs RESP dispatch over the engine (M9)"));
 
             cases.Add(Case("T-EVI-45", "The hot set stays resident under allkeys-lru with default sampling", async ct =>
             {
@@ -576,9 +707,9 @@ namespace Test.Shared.Suites
             return new TestCaseDescriptor(Suite, id, id + ": " + name, body);
         }
 
-        private static TestCaseDescriptor Skip(string id, string name)
+        private static TestCaseDescriptor Skip(string id, string name, string reason)
         {
-            return new TestCaseDescriptor(Suite, id, id + ": " + name, _ => Task.CompletedTask, skipReason: MemoryTestHelper.NeedsEngine);
+            return new TestCaseDescriptor(Suite, id, id + ": " + name, _ => Task.CompletedTask, skipReason: reason);
         }
 
         private static Task<MemoryEntry> PutMbAsync(MemoryStore store, MemoryContainer c, string key, DateTime? expiresUtc, CancellationToken ct)

@@ -913,14 +913,14 @@ each policy picks the right victims.
 
 ## Phase M6: Memory engine and server wiring
 
-- [ ] **M6-01** `MemoryDataTypeEngine` for every operation in `IDataTypeEngine` (strings, bits, HLL,
+- [x] **M6-01** `MemoryDataTypeEngine` for every operation in `IDataTypeEngine` (strings, bits, HLL,
   keys, hashes with field expiry, lists, sets, sorted sets, geo, streams), atomic under stripes
   (D9), honoring the parity checklist.
-- [ ] **M6-02** `PepperXServer` in Memory mode: drivers from the factories; skip the cache manager,
+- [x] **M6-02** `PepperXServer` in Memory mode: drivers from the factories; skip the cache manager,
   rehydration service, snapshot writer, and Durable sweeper; start active expiry; force the D2
   settings with warnings; startup banner; shutdown log of discarded keys and bytes.
-- [ ] **M6-03** `Bootstrapper` rehydrate refuses in Memory mode (exit code 2, one line).
-- [ ] **M6-04** `StatisticsService` mode and memory section.
+- [x] **M6-03** `Bootstrapper` rehydrate refuses in Memory mode (exit code 2, one line).
+- [x] **M6-04** `StatisticsService` mode and memory section.
 
 **Tests:** T-SRV-01 to T-SRV-35; every existing suite that is not inherently Durable runs on the
 Memory target. **Gate:** the whole existing product works in Memory mode before new RESP features.
@@ -2286,3 +2286,23 @@ deviation from this plan (new decisions go into §2 as well).
   `Pending` extent states, immutable snapshot extents, and report-only handling of unreferenced files,
   replacing the M8-09 orphan deletion. New phase M8A after M8. Owner: every change is whole-product
   (server, API, dashboard, SDKs, Postman, documentation, tests).
+- **2026-12-06: M6 closed (agent track, merged).** `MemoryDataTypeEngine` implements every core
+  operation (per-family commits from six sub-agents), with the container gate, exact accounting, and
+  events on `ObjectEventBus` (Redis notification name in `Command`; eviction is `Deleted` with reason
+  `Evicted`). Memory-mode server wiring (M6-02), rehydrate refusal (M6-03), and the stats memory section
+  (M6-04). Test helpers gained the Memory target (`TestTarget.Current`), and every existing suite that is
+  not inherently Durable runs on it. Tests: T-ENG 140 of 140 on Memory; T-SRV 33 of 35 (T-SRV-23 waits
+  for `pepperx.mode` in M15, T-SRV-31 is the docker smoke test in M19); T-ACC, T-EXP, T-EVI, and
+  T-ENV-45..50 un-skipped except cases that need RESP (M9), notifications, `WATCH`, or blocking (M12),
+  or telemetry (M15). Bugs found by running the existing suites in Memory mode and fixed: Local delete
+  coordination released its lock on another thread after an await (replaced with an async-safe lock);
+  Local delete now tombstones before draining reads; extent ids minted in the same millisecond could
+  sort backwards and break paging (now strictly increasing per process); RESP `OOM` text; MCP error
+  prefixes; `TOUCH` under `CLIENT NO-TOUCH`; `OBJECT ENCODING raw` after in-place string edits.
+  Deviations: (1) `DBSIZE` counts an expired key until reclaimed, as Redis does; (2) `HINCRBYFLOAT` and
+  `INCRBYFLOAT` use 64-bit doubles where Redis uses long double; (3) `GEOADD` publishes `geoadd` where
+  Redis publishes `zadd`; (4) approximate stream trim uses a fixed node size of 100; (5) `COPY` of
+  Redis 8 types errors until their phases; (6) `SPOP` and `SRANDMEMBER` with a count are O(set size);
+  (7) envelope replace ignores `MetadataObject`. Merged regression on net10.0 with the reference Redis up: 1132 cases, 1098 passed, 0 failed, 34 skipped. Incident: the reference Redis hung after a RediSearch
+  assertion (`object.c:1168 'o->type == OBJ_STRING'`) triggered by the M11E agent; restarted by the
+  coordinator, and the trigger is being isolated.
