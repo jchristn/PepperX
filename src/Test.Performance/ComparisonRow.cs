@@ -5,7 +5,7 @@ namespace Test.Performance
     using System.Globalization;
 
     /// <summary>
-    /// One workload's reported figures: the median PepperX run, the median Redis run, the ratio, and the verdict
+    /// One workload's reported figures: the reported PepperX run, the reported Redis run, the ratio, and the verdict
     /// against Appendix B.
     /// </summary>
     public sealed class ComparisonRow
@@ -21,10 +21,10 @@ namespace Test.Performance
         /// <summary>PepperX mode.</summary>
         public string Mode { get; set; } = "memory";
 
-        /// <summary>Median PepperX run, or null in redis mode.</summary>
+        /// <summary>Reported PepperX run (median, or best with --pick best), or null in redis mode.</summary>
         public TargetRunResult? PepperX { get; set; } = null;
 
-        /// <summary>Median Redis run, or null when not compared.</summary>
+        /// <summary>Reported Redis run (median, or best with --pick best), or null when not compared.</summary>
         public TargetRunResult? Redis { get; set; } = null;
 
         /// <summary>Every run, both targets.</summary>

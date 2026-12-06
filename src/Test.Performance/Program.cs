@@ -139,8 +139,8 @@ namespace Test.Performance
                             totalErrors += r.Errors;
                         }
                     }
-                    row.PepperX = Median(row.Runs.Where(r => r.Target == "PepperX").ToList());
-                    row.Redis = Median(row.Runs.Where(r => r.Target == "Redis").ToList());
+                    row.PepperX = Pick(row.Runs.Where(r => r.Target == "PepperX").ToList(), options.PickBest);
+                    row.Redis = Pick(row.Runs.Where(r => r.Target == "Redis").ToList(), options.PickBest);
                     if (options.Mode == "redis")
                     {
                         row.PepperX = null;
@@ -165,6 +165,7 @@ namespace Test.Performance
                         { "WarmupSeconds", options.WarmupSeconds },
                         { "DurationSeconds", options.DurationSeconds },
                         { "Runs", options.Runs },
+                        { "Pick", options.PickBest ? "best" : "median" },
                         { "Scale", options.Scale },
                         { "Runtime", ".NET " + Environment.Version + ", server GC " + GCSettings.IsServerGC + ", " + Environment.ProcessorCount + " logical CPUs, " + System.Runtime.InteropServices.RuntimeInformation.OSDescription },
                         { "Rows", rows }
@@ -194,11 +195,11 @@ namespace Test.Performance
             }
         }
 
-        private static TargetRunResult? Median(List<TargetRunResult> runs)
+        private static TargetRunResult? Pick(List<TargetRunResult> runs, bool best)
         {
             if (runs.Count == 0) return null;
             List<TargetRunResult> sorted = runs.OrderBy(r => r.OpsPerSecond).ToList();
-            return sorted[(sorted.Count - 1) / 2];
+            return best ? sorted[sorted.Count - 1] : sorted[(sorted.Count - 1) / 2];
         }
 
         private static void Usage()
@@ -212,6 +213,7 @@ namespace Test.Performance
             Console.WriteLine("  --connections N                       worker connections (default 50; incr-hot-key uses 200)");
             Console.WriteLine("  --warmup S --duration S               seconds (default 10 and 30, as Appendix B)");
             Console.WriteLine("  --runs N                              runs per target; the median by throughput is reported");
+            Console.WriteLine("  --pick best|median                    which run to report with --runs N (default median; best for a busy host)");
             Console.WriteLine("  --scale F                             dataset scale (1 = Appendix B sizes, such as 1,000,000 search documents)");
             Console.WriteLine("  --results path.json                   archive the results");
             Console.WriteLine("  --flush-reference                     allow FLUSHALL on the reference Redis (a dedicated instance only)");
