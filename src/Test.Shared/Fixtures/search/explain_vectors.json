@@ -1,0 +1,4856 @@
+{
+ "schema": [
+  "FT.CREATE",
+  "m11e_qx",
+  "ON",
+  "HASH",
+  "PREFIX",
+  "1",
+  "m11e:qx:",
+  "SCHEMA",
+  "t",
+  "TEXT",
+  "body",
+  "TEXT",
+  "NOSTEM",
+  "ph",
+  "TEXT",
+  "PHONETIC",
+  "dm:en",
+  "n",
+  "NUMERIC",
+  "g",
+  "TAG",
+  "tc",
+  "TAG",
+  "CASESENSITIVE",
+  "loc",
+  "GEO",
+  "shp",
+  "GEOSHAPE",
+  "v",
+  "VECTOR",
+  "FLAT",
+  "6",
+  "TYPE",
+  "FLOAT32",
+  "DIM",
+  "2",
+  "DISTANCE_METRIC",
+  "L2",
+  "miss",
+  "TEXT",
+  "INDEXMISSING",
+  "e",
+  "TAG",
+  "INDEXEMPTY",
+  "w",
+  "TEXT",
+  "WEIGHT",
+  "2"
+ ],
+ "synonyms": {
+  "fast": [
+   "grp1"
+  ],
+  "quick": [
+   "grp1"
+  ]
+ },
+ "vectors": [
+  {
+   "query": "hello",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "hello",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "hello world",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello world",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "running dogs",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    running\n    <RNNK(expanded)\n    +run(expanded)\n    run(expanded)\n  }\n  UNION {\n    dogs\n    <TKS(expanded)\n    +dog(expanded)\n    dog(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "running dogs",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    running\n    <RNNK(expanded)\n    +run(expanded)\n    run(expanded)\n  }\n  UNION {\n    dogs\n    <TKS(expanded)\n    +dog(expanded)\n    dog(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "informer",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  informer\n  <ANFR(expanded)\n  +inform(expanded)\n  inform(expanded)\n}\n"
+  },
+  {
+   "query": "informer",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  informer\n  <ANFR(expanded)\n  +inform(expanded)\n  inform(expanded)\n}\n"
+  },
+  {
+   "query": "the",
+   "dialect": 1,
+   "args": [],
+   "expect": "<empty>\n"
+  },
+  {
+   "query": "the",
+   "dialect": 2,
+   "args": [],
+   "expect": "<empty>\n"
+  },
+  {
+   "query": "the quick fox",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    quick\n    ~grp1(expanded)\n    <KK(expanded)\n    +quick(expanded)\n  }\n  UNION {\n    fox\n    <FKS(expanded)\n    +fox(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "the quick fox",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    quick\n    ~grp1(expanded)\n    <KK(expanded)\n    +quick(expanded)\n  }\n  UNION {\n    fox\n    <FKS(expanded)\n    +fox(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "a an the",
+   "dialect": 1,
+   "args": [],
+   "expect": "<empty>\n"
+  },
+  {
+   "query": "a an the",
+   "dialect": 2,
+   "args": [],
+   "expect": "<empty>\n"
+  },
+  {
+   "query": "TheBest",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  thebest\n  <0PST(expanded)\n  +thebest(expanded)\n}\n"
+  },
+  {
+   "query": "TheBest",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  thebest\n  <0PST(expanded)\n  +thebest(expanded)\n}\n"
+  },
+  {
+   "query": "HELLO",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "HELLO",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "hello world foo bar baz",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n  UNION {\n    foo\n    <F(expanded)\n    +foo(expanded)\n  }\n  UNION {\n    bar\n    <PR(expanded)\n    +bar(expanded)\n  }\n  UNION {\n    baz\n    <PS(expanded)\n    +baz(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello world foo bar baz",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n  UNION {\n    foo\n    <F(expanded)\n    +foo(expanded)\n  }\n  UNION {\n    bar\n    <PR(expanded)\n    +bar(expanded)\n  }\n  UNION {\n    baz\n    <PS(expanded)\n    +baz(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "café",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  café\n  <KF(expanded)\n  +café(expanded)\n}\n"
+  },
+  {
+   "query": "café",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  café\n  <KF(expanded)\n  +café(expanded)\n}\n"
+  },
+  {
+   "query": "Straße",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  straße\n  <STR(expanded)\n  +straße(expanded)\n}\n"
+  },
+  {
+   "query": "Straße",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  straße\n  <STR(expanded)\n  +straße(expanded)\n}\n"
+  },
+  {
+   "query": "naïve résumé",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    naïve\n    <NF(expanded)\n    +naïv(expanded)\n    naïv(expanded)\n  }\n  UNION {\n    résumé\n    <RSM(expanded)\n    +résumé(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "naïve résumé",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    naïve\n    <NF(expanded)\n    +naïv(expanded)\n    naïv(expanded)\n  }\n  UNION {\n    résumé\n    <RSM(expanded)\n    +résumé(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "123",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  123\n  +123(expanded)\n}\n"
+  },
+  {
+   "query": "123",
+   "dialect": 2,
+   "args": [],
+   "expect": "123\n"
+  },
+  {
+   "query": "12.5",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  12.5\n  +12.5(expanded)\n}\n"
+  },
+  {
+   "query": "12.5",
+   "dialect": 2,
+   "args": [],
+   "expect": "12.5\n"
+  },
+  {
+   "query": "-5",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  -5\n  +-5(expanded)\n}\n"
+  },
+  {
+   "query": "-5",
+   "dialect": 2,
+   "args": [],
+   "expect": "-5\n"
+  },
+  {
+   "query": "hello 5",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    5\n    +5(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello 5",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  5\n}\n"
+  },
+  {
+   "query": "hello-world",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  NOT{\n    UNION {\n      world\n      <ARLT(expanded)\n      +world(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "hello-world",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  NOT{\n    UNION {\n      world\n      <ARLT(expanded)\n      +world(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "hello_world",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  hello_world\n  <HLRL(expanded)\n  +hello_world(expanded)\n}\n"
+  },
+  {
+   "query": "hello_world",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  hello_world\n  <HLRL(expanded)\n  +hello_world(expanded)\n}\n"
+  },
+  {
+   "query": "hello\\-world",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  hello-world\n  <HLRL(expanded)\n  +hello-world(expanded)\n}\n"
+  },
+  {
+   "query": "hello\\-world",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  hello-world\n  <HLRL(expanded)\n  +hello-world(expanded)\n}\n"
+  },
+  {
+   "query": "he\\ llo",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  he llo\n  <HL(expanded)\n  +he llo(expanded)\n}\n"
+  },
+  {
+   "query": "he\\ llo",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  he llo\n  <HL(expanded)\n  +he llo(expanded)\n}\n"
+  },
+  {
+   "query": "foo.bar",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    foo\n    <F(expanded)\n    +foo(expanded)\n  }\n  UNION {\n    bar\n    <PR(expanded)\n    +bar(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "foo.bar",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    foo\n    <F(expanded)\n    +foo(expanded)\n  }\n  UNION {\n    bar\n    <PR(expanded)\n    +bar(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "foo@bar",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 3 near bar"
+  },
+  {
+   "query": "foo@bar",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Unknown field at offset 3 near bar"
+  },
+  {
+   "query": "x y",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    x\n    <S(expanded)\n    +x(expanded)\n  }\n  UNION {\n    y\n    <A(expanded)\n    +y(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "x y",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    x\n    <S(expanded)\n    +x(expanded)\n  }\n  UNION {\n    y\n    <A(expanded)\n    +y(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello|world",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello|world",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello | world",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello | world",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "a|b|c",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  UNION {\n    b\n    <P(expanded)\n    +b(expanded)\n  }\n  UNION {\n    c\n    <K(expanded)\n    +c(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "a|b|c",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  UNION {\n    b\n    <P(expanded)\n    +b(expanded)\n  }\n  UNION {\n    c\n    <K(expanded)\n    +c(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "foo|bar baz",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  UNION {\n    foo\n    <F(expanded)\n    +foo(expanded)\n  }\n  INTERSECT {\n    UNION {\n      bar\n      <PR(expanded)\n      +bar(expanded)\n    }\n    UNION {\n      baz\n      <PS(expanded)\n      +baz(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "foo|bar baz",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  UNION {\n    foo\n    <F(expanded)\n    +foo(expanded)\n  }\n  INTERSECT {\n    UNION {\n      bar\n      <PR(expanded)\n      +bar(expanded)\n    }\n    UNION {\n      baz\n      <PS(expanded)\n      +baz(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "(foo|bar) baz",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    UNION {\n      foo\n      <F(expanded)\n      +foo(expanded)\n    }\n    UNION {\n      bar\n      <PR(expanded)\n      +bar(expanded)\n    }\n  }\n  UNION {\n    baz\n    <PS(expanded)\n    +baz(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "(foo|bar) baz",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    UNION {\n      foo\n      <F(expanded)\n      +foo(expanded)\n    }\n    UNION {\n      bar\n      <PR(expanded)\n      +bar(expanded)\n    }\n  }\n  UNION {\n    baz\n    <PS(expanded)\n    +baz(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "foo (bar|baz)",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    foo\n    <F(expanded)\n    +foo(expanded)\n  }\n  UNION {\n    UNION {\n      bar\n      <PR(expanded)\n      +bar(expanded)\n    }\n    UNION {\n      baz\n      <PS(expanded)\n      +baz(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "foo (bar|baz)",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    foo\n    <F(expanded)\n    +foo(expanded)\n  }\n  UNION {\n    UNION {\n      bar\n      <PR(expanded)\n      +bar(expanded)\n    }\n    UNION {\n      baz\n      <PS(expanded)\n      +baz(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "(foo bar)|(baz qux)",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  INTERSECT {\n    UNION {\n      foo\n      <F(expanded)\n      +foo(expanded)\n    }\n    UNION {\n      bar\n      <PR(expanded)\n      +bar(expanded)\n    }\n  }\n  INTERSECT {\n    UNION {\n      baz\n      <PS(expanded)\n      +baz(expanded)\n    }\n    UNION {\n      qux\n      <KKS(expanded)\n      +qux(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "(foo bar)|(baz qux)",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  INTERSECT {\n    UNION {\n      foo\n      <F(expanded)\n      +foo(expanded)\n    }\n    UNION {\n      bar\n      <PR(expanded)\n      +bar(expanded)\n    }\n  }\n  INTERSECT {\n    UNION {\n      baz\n      <PS(expanded)\n      +baz(expanded)\n    }\n    UNION {\n      qux\n      <KKS(expanded)\n      +qux(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "hello world|foo",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  INTERSECT {\n    UNION {\n      hello\n      <HL(expanded)\n      +hello(expanded)\n    }\n    UNION {\n      world\n      <ARLT(expanded)\n      +world(expanded)\n    }\n  }\n  UNION {\n    foo\n    <F(expanded)\n    +foo(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello world|foo",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  INTERSECT {\n    UNION {\n      hello\n      <HL(expanded)\n      +hello(expanded)\n    }\n    UNION {\n      world\n      <ARLT(expanded)\n      +world(expanded)\n    }\n  }\n  UNION {\n    foo\n    <F(expanded)\n    +foo(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "((hello))",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "((hello))",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "(hello world)",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "(hello world)",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello (world)",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello (world)",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "-hello",
+   "dialect": 1,
+   "args": [],
+   "expect": "NOT{\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "-hello",
+   "dialect": 2,
+   "args": [],
+   "expect": "NOT{\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello -world",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  NOT{\n    UNION {\n      world\n      <ARLT(expanded)\n      +world(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "hello -world",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  NOT{\n    UNION {\n      world\n      <ARLT(expanded)\n      +world(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "--hello",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "--hello",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "-(-hello)",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "-(-hello)",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "~hello",
+   "dialect": 1,
+   "args": [],
+   "expect": "OPTIONAL{\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "~hello",
+   "dialect": 2,
+   "args": [],
+   "expect": "OPTIONAL{\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello ~world",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  OPTIONAL{\n    UNION {\n      world\n      <ARLT(expanded)\n      +world(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "hello ~world",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  OPTIONAL{\n    UNION {\n      world\n      <ARLT(expanded)\n      +world(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "-hello -world",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  NOT{\n    UNION {\n      hello\n      <HL(expanded)\n      +hello(expanded)\n    }\n  }\n  NOT{\n    UNION {\n      world\n      <ARLT(expanded)\n      +world(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "-hello -world",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  NOT{\n    UNION {\n      hello\n      <HL(expanded)\n      +hello(expanded)\n    }\n  }\n  NOT{\n    UNION {\n      world\n      <ARLT(expanded)\n      +world(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "~-foo",
+   "dialect": 1,
+   "args": [],
+   "expect": "OPTIONAL{\n  NOT{\n    UNION {\n      foo\n      <F(expanded)\n      +foo(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "~-foo",
+   "dialect": 2,
+   "args": [],
+   "expect": "OPTIONAL{\n  NOT{\n    UNION {\n      foo\n      <F(expanded)\n      +foo(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "-~foo",
+   "dialect": 1,
+   "args": [],
+   "expect": "NOT{\n  OPTIONAL{\n    UNION {\n      foo\n      <F(expanded)\n      +foo(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "-~foo",
+   "dialect": 2,
+   "args": [],
+   "expect": "NOT{\n  OPTIONAL{\n    UNION {\n      foo\n      <F(expanded)\n      +foo(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "\"hello world\"",
+   "dialect": 1,
+   "args": [],
+   "expect": "EXACT {\n  hello\n  world\n}\n"
+  },
+  {
+   "query": "\"hello world\"",
+   "dialect": 2,
+   "args": [],
+   "expect": "EXACT {\n  hello\n  world\n}\n"
+  },
+  {
+   "query": "\"hello\"",
+   "dialect": 1,
+   "args": [],
+   "expect": "hello\n"
+  },
+  {
+   "query": "\"hello\"",
+   "dialect": 2,
+   "args": [],
+   "expect": "EXACT {\n  hello\n}\n"
+  },
+  {
+   "query": "\"the quick fox\"",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near the"
+  },
+  {
+   "query": "\"the quick fox\"",
+   "dialect": 2,
+   "args": [],
+   "expect": "EXACT {\n  the\n  quick\n  fox\n}\n"
+  },
+  {
+   "query": "foo \"bar baz\" qux",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    foo\n    <F(expanded)\n    +foo(expanded)\n  }\n  EXACT {\n    bar\n    baz\n  }\n  UNION {\n    qux\n    <KKS(expanded)\n    +qux(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "foo \"bar baz\" qux",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    foo\n    <F(expanded)\n    +foo(expanded)\n  }\n  EXACT {\n    bar\n    baz\n  }\n  UNION {\n    qux\n    <KKS(expanded)\n    +qux(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "\"hello, world!\"",
+   "dialect": 1,
+   "args": [],
+   "expect": "EXACT {\n  hello\n  world\n}\n"
+  },
+  {
+   "query": "\"hello, world!\"",
+   "dialect": 2,
+   "args": [],
+   "expect": "EXACT {\n  hello\n  world\n}\n"
+  },
+  {
+   "query": "'hello world'",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "'hello world'",
+   "dialect": 2,
+   "args": [],
+   "expect": "EXACT {\n  hello\n  world\n}\n"
+  },
+  {
+   "query": "\"a\\\"b\"",
+   "dialect": 1,
+   "args": [],
+   "expect": "a\"b\n"
+  },
+  {
+   "query": "\"a\\\"b\"",
+   "dialect": 2,
+   "args": [],
+   "expect": "EXACT {\n  a\"b\n}\n"
+  },
+  {
+   "query": "\"\"",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near "
+  },
+  {
+   "query": "\"\"",
+   "dialect": 2,
+   "args": [],
+   "expect": "\"\"\n"
+  },
+  {
+   "query": "''",
+   "dialect": 1,
+   "args": [],
+   "expect": "<empty>\n"
+  },
+  {
+   "query": "''",
+   "dialect": 2,
+   "args": [],
+   "expect": "\"\"\n"
+  },
+  {
+   "query": "\"running dogs\"",
+   "dialect": 1,
+   "args": [],
+   "expect": "EXACT {\n  running\n  dogs\n}\n"
+  },
+  {
+   "query": "\"running dogs\"",
+   "dialect": 2,
+   "args": [],
+   "expect": "EXACT {\n  running\n  dogs\n}\n"
+  },
+  {
+   "query": "@t:hello",
+   "dialect": 1,
+   "args": [],
+   "expect": "@t:UNION {\n  @t:hello\n  @t:+hello(expanded)\n}\n"
+  },
+  {
+   "query": "@t:hello",
+   "dialect": 2,
+   "args": [],
+   "expect": "@t:UNION {\n  @t:hello\n  @t:+hello(expanded)\n}\n"
+  },
+  {
+   "query": "@t:(hello world)",
+   "dialect": 1,
+   "args": [],
+   "expect": "@t:INTERSECT {\n  @t:UNION {\n    @t:hello\n    @t:+hello(expanded)\n  }\n  @t:UNION {\n    @t:world\n    @t:+world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "@t:(hello world)",
+   "dialect": 2,
+   "args": [],
+   "expect": "@t:INTERSECT {\n  @t:UNION {\n    @t:hello\n    @t:+hello(expanded)\n  }\n  @t:UNION {\n    @t:world\n    @t:+world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "@t:hello world",
+   "dialect": 1,
+   "args": [],
+   "expect": "@t:INTERSECT {\n  @t:UNION {\n    @t:hello\n    @t:+hello(expanded)\n  }\n  @t:UNION {\n    @t:world\n    @t:+world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "@t:hello world",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  @t:UNION {\n    @t:hello\n    @t:+hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "@t|body:hello",
+   "dialect": 1,
+   "args": [],
+   "expect": "@t|body:UNION {\n  @t|body:hello\n  @t:+hello(expanded)\n}\n"
+  },
+  {
+   "query": "@t|body:hello",
+   "dialect": 2,
+   "args": [],
+   "expect": "@t|body:UNION {\n  @t|body:hello\n  @t:+hello(expanded)\n}\n"
+  },
+  {
+   "query": "@t|body|ph:hello",
+   "dialect": 1,
+   "args": [],
+   "expect": "@t|body|ph:UNION {\n  @t|body|ph:hello\n  @t|body|ph:<HL(expanded)\n  @t|ph:+hello(expanded)\n}\n"
+  },
+  {
+   "query": "@t|body|ph:hello",
+   "dialect": 2,
+   "args": [],
+   "expect": "@t|body|ph:UNION {\n  @t|body|ph:hello\n  @t|body|ph:<HL(expanded)\n  @t|ph:+hello(expanded)\n}\n"
+  },
+  {
+   "query": "@body:running",
+   "dialect": 1,
+   "args": [],
+   "expect": "@body:running\n"
+  },
+  {
+   "query": "@body:running",
+   "dialect": 2,
+   "args": [],
+   "expect": "@body:running\n"
+  },
+  {
+   "query": "@body:(running dogs)",
+   "dialect": 1,
+   "args": [],
+   "expect": "@body:INTERSECT {\n  @body:running\n  @body:dogs\n}\n"
+  },
+  {
+   "query": "@body:(running dogs)",
+   "dialect": 2,
+   "args": [],
+   "expect": "@body:INTERSECT {\n  @body:running\n  @body:dogs\n}\n"
+  },
+  {
+   "query": "@t:hello|@body:world",
+   "dialect": 1,
+   "args": [],
+   "expect": "@t:UNION {\n  @t:UNION {\n    @t:hello\n    @t:+hello(expanded)\n  }\n  @NULL:world\n}\n"
+  },
+  {
+   "query": "@t:hello|@body:world",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  @t:UNION {\n    @t:hello\n    @t:+hello(expanded)\n  }\n  @body:world\n}\n"
+  },
+  {
+   "query": "@nope:foo",
+   "dialect": 1,
+   "args": [],
+   "expect": "@NULL:foo\n"
+  },
+  {
+   "query": "@nope:foo",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Unknown field at offset 0 near nope"
+  },
+  {
+   "query": "@n:foo",
+   "dialect": 1,
+   "args": [],
+   "expect": "@NULL:foo\n"
+  },
+  {
+   "query": "@n:foo",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Expected a TEXT field at offset 0 near n"
+  },
+  {
+   "query": "@g:foo",
+   "dialect": 1,
+   "args": [],
+   "expect": "@NULL:foo\n"
+  },
+  {
+   "query": "@g:foo",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Expected a TEXT field at offset 0 near g"
+  },
+  {
+   "query": "@t:{foo}",
+   "dialect": 1,
+   "args": [],
+   "expect": "TAG:@t {\n  foo\n}\n"
+  },
+  {
+   "query": "@t:{foo}",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Expected a TAG field at offset 0 near t"
+  },
+  {
+   "query": "@t\\:x:foo",
+   "dialect": 1,
+   "args": [],
+   "expect": "@NULL:foo\n"
+  },
+  {
+   "query": "@t\\:x:foo",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Unknown field at offset 0 near t:x"
+  },
+  {
+   "query": "@ph:smith",
+   "dialect": 1,
+   "args": [],
+   "expect": "@ph:UNION {\n  @ph:smith\n  @ph:<SM0(expanded)\n  @ph:+smith(expanded)\n}\n"
+  },
+  {
+   "query": "@ph:smith",
+   "dialect": 2,
+   "args": [],
+   "expect": "@ph:UNION {\n  @ph:smith\n  @ph:<SM0(expanded)\n  @ph:+smith(expanded)\n}\n"
+  },
+  {
+   "query": "@t:(-foo)",
+   "dialect": 1,
+   "args": [],
+   "expect": "@t:NOT{\n  @t:UNION {\n    @t:foo\n    @t:+foo(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "@t:(-foo)",
+   "dialect": 2,
+   "args": [],
+   "expect": "@t:NOT{\n  @t:UNION {\n    @t:foo\n    @t:+foo(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "@t:-foo",
+   "dialect": 1,
+   "args": [],
+   "expect": "@t:NOT{\n  @t:UNION {\n    @t:foo\n    @t:+foo(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "@t:-foo",
+   "dialect": 2,
+   "args": [],
+   "expect": "@t:NOT{\n  @t:UNION {\n    @t:foo\n    @t:+foo(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "@t:\"exact phrase\"",
+   "dialect": 1,
+   "args": [],
+   "expect": "@t:EXACT {\n  @t:exact\n  @t:phrase\n}\n"
+  },
+  {
+   "query": "@t:\"exact phrase\"",
+   "dialect": 2,
+   "args": [],
+   "expect": "@t:EXACT {\n  @t:exact\n  @t:phrase\n}\n"
+  },
+  {
+   "query": "@miss:foo",
+   "dialect": 1,
+   "args": [],
+   "expect": "@miss:UNION {\n  @miss:foo\n  @miss:+foo(expanded)\n}\n"
+  },
+  {
+   "query": "@miss:foo",
+   "dialect": 2,
+   "args": [],
+   "expect": "@miss:UNION {\n  @miss:foo\n  @miss:+foo(expanded)\n}\n"
+  },
+  {
+   "query": "@w:running",
+   "dialect": 1,
+   "args": [],
+   "expect": "@w:UNION {\n  @w:running\n  @w:+run(expanded)\n  @w:run(expanded)\n}\n"
+  },
+  {
+   "query": "@w:running",
+   "dialect": 2,
+   "args": [],
+   "expect": "@w:UNION {\n  @w:running\n  @w:+run(expanded)\n  @w:run(expanded)\n}\n"
+  },
+  {
+   "query": "@t|nope:x",
+   "dialect": 1,
+   "args": [],
+   "expect": "@t:UNION {\n  @t:x\n  @t:+x(expanded)\n}\n"
+  },
+  {
+   "query": "@t|nope:x",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Unknown field at offset 3 near nope"
+  },
+  {
+   "query": "@n|t:x",
+   "dialect": 1,
+   "args": [],
+   "expect": "@t:UNION {\n  @t:x\n  @t:+x(expanded)\n}\n"
+  },
+  {
+   "query": "@n|t:x",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Expected a TEXT field at offset 0 near n"
+  },
+  {
+   "query": "@t|n:x",
+   "dialect": 1,
+   "args": [],
+   "expect": "@t:UNION {\n  @t:x\n  @t:+x(expanded)\n}\n"
+  },
+  {
+   "query": "@t|n:x",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Expected a TEXT field at offset 3 near n"
+  },
+  {
+   "query": "@n:[1 5]",
+   "dialect": 1,
+   "args": [],
+   "expect": "NUMERIC {1.000000 <= @n <= 5.000000}\n"
+  },
+  {
+   "query": "@n:[1 5]",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {1.000000 <= @n <= 5.000000}\n"
+  },
+  {
+   "query": "@n:[(1 5]",
+   "dialect": 1,
+   "args": [],
+   "expect": "NUMERIC {1.000000 < @n <= 5.000000}\n"
+  },
+  {
+   "query": "@n:[(1 5]",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {1.000000 < @n <= 5.000000}\n"
+  },
+  {
+   "query": "@n:[1 (5]",
+   "dialect": 1,
+   "args": [],
+   "expect": "NUMERIC {1.000000 <= @n < 5.000000}\n"
+  },
+  {
+   "query": "@n:[1 (5]",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {1.000000 <= @n < 5.000000}\n"
+  },
+  {
+   "query": "@n:[(1 (5]",
+   "dialect": 1,
+   "args": [],
+   "expect": "NUMERIC {1.000000 < @n < 5.000000}\n"
+  },
+  {
+   "query": "@n:[(1 (5]",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {1.000000 < @n < 5.000000}\n"
+  },
+  {
+   "query": "@n:[-inf +inf]",
+   "dialect": 1,
+   "args": [],
+   "expect": "NUMERIC {-inf <= @n <= inf}\n"
+  },
+  {
+   "query": "@n:[-inf +inf]",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {-inf <= @n <= inf}\n"
+  },
+  {
+   "query": "@n:[-inf inf]",
+   "dialect": 1,
+   "args": [],
+   "expect": "NUMERIC {-inf <= @n <= inf}\n"
+  },
+  {
+   "query": "@n:[-inf inf]",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {-inf <= @n <= inf}\n"
+  },
+  {
+   "query": "@n:[5]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 5 near 5"
+  },
+  {
+   "query": "@n:[5]",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {5.000000 <= @n <= 5.000000}\n"
+  },
+  {
+   "query": "@n:[1.5e3 2e3]",
+   "dialect": 1,
+   "args": [],
+   "expect": "NUMERIC {1500.000000 <= @n <= 2000.000000}\n"
+  },
+  {
+   "query": "@n:[1.5e3 2e3]",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {1500.000000 <= @n <= 2000.000000}\n"
+  },
+  {
+   "query": "@n:[-5 -1]",
+   "dialect": 1,
+   "args": [],
+   "expect": "NUMERIC {-5.000000 <= @n <= -1.000000}\n"
+  },
+  {
+   "query": "@n:[-5 -1]",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {-5.000000 <= @n <= -1.000000}\n"
+  },
+  {
+   "query": "@n:[5 1]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Invalid numeric range (min > max): @n:[5.000000 1.000000]"
+  },
+  {
+   "query": "@n:[5 1]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Invalid numeric range (min > max): @n:[5.000000 1.000000]"
+  },
+  {
+   "query": "@n:[ 1 5 ]",
+   "dialect": 1,
+   "args": [],
+   "expect": "NUMERIC {1.000000 <= @n <= 5.000000}\n"
+  },
+  {
+   "query": "@n:[ 1 5 ]",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {1.000000 <= @n <= 5.000000}\n"
+  },
+  {
+   "query": "@n:[1 5] hello",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  NUMERIC {1.000000 <= @n <= 5.000000}\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "@n:[1 5] hello",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  NUMERIC {1.000000 <= @n <= 5.000000}\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "@n>=5",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near 5"
+  },
+  {
+   "query": "@n>=5",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {5.000000 <= @n <= inf}\n"
+  },
+  {
+   "query": "@n>5",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 3 near 5"
+  },
+  {
+   "query": "@n>5",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {5.000000 < @n <= inf}\n"
+  },
+  {
+   "query": "@n<5",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 3 near 5"
+  },
+  {
+   "query": "@n<5",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {-inf <= @n < 5.000000}\n"
+  },
+  {
+   "query": "@n<=5",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near 5"
+  },
+  {
+   "query": "@n<=5",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {-inf <= @n <= 5.000000}\n"
+  },
+  {
+   "query": "@n==5",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near 5"
+  },
+  {
+   "query": "@n==5",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {5.000000 <= @n <= 5.000000}\n"
+  },
+  {
+   "query": "@n!=5",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near 5"
+  },
+  {
+   "query": "@n!=5",
+   "dialect": 2,
+   "args": [],
+   "expect": "NOT{\n  NUMERIC {5.000000 <= @n <= 5.000000}\n}\n"
+  },
+  {
+   "query": "@n == 5",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near 5"
+  },
+  {
+   "query": "@n == 5",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {5.000000 <= @n <= 5.000000}\n"
+  },
+  {
+   "query": "@n>-5",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 3 near -5"
+  },
+  {
+   "query": "@n>-5",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {-5.000000 < @n <= inf}\n"
+  },
+  {
+   "query": "@n>=inf",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near inf"
+  },
+  {
+   "query": "@n>=inf",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {inf <= @n <= inf}\n"
+  },
+  {
+   "query": "@n<-inf",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 3 near -inf"
+  },
+  {
+   "query": "@n<-inf",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {-inf <= @n < -inf}\n"
+  },
+  {
+   "query": "-@n==5",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 5 near 5"
+  },
+  {
+   "query": "-@n==5",
+   "dialect": 2,
+   "args": [],
+   "expect": "NOT{\n  NUMERIC {5.000000 <= @n <= 5.000000}\n}\n"
+  },
+  {
+   "query": "@t:[1 5]",
+   "dialect": 1,
+   "args": [],
+   "expect": "NUMERIC {1.000000 <= @t <= 5.000000}\n"
+  },
+  {
+   "query": "@t:[1 5]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Expected a NUMERIC field at offset 0 near t"
+  },
+  {
+   "query": "@n:[a b]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near a"
+  },
+  {
+   "query": "@n:[a b]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near b"
+  },
+  {
+   "query": "@n:[1 2 3]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 9 near 3"
+  },
+  {
+   "query": "@n:[1 2 3]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 9 near 3"
+  },
+  {
+   "query": "@n:[1",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near 1"
+  },
+  {
+   "query": "@n:[1",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near 1"
+  },
+  {
+   "query": "@n>=1.5e2",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near 1.5e2"
+  },
+  {
+   "query": "@n>=1.5e2",
+   "dialect": 2,
+   "args": [],
+   "expect": "NUMERIC {150.000000 <= @n <= inf}\n"
+  },
+  {
+   "query": "@g:{a}",
+   "dialect": 1,
+   "args": [],
+   "expect": "TAG:@g {\n  a\n}\n"
+  },
+  {
+   "query": "@g:{a}",
+   "dialect": 2,
+   "args": [],
+   "expect": "TAG:@g {\n  a\n}\n"
+  },
+  {
+   "query": "@g:{a|b}",
+   "dialect": 1,
+   "args": [],
+   "expect": "TAG:@g {\n  a\n  b\n}\n"
+  },
+  {
+   "query": "@g:{a|b}",
+   "dialect": 2,
+   "args": [],
+   "expect": "TAG:@g {\n  a\n  b\n}\n"
+  },
+  {
+   "query": "@g:{a | b}",
+   "dialect": 1,
+   "args": [],
+   "expect": "TAG:@g {\n  a\n  b\n}\n"
+  },
+  {
+   "query": "@g:{a | b}",
+   "dialect": 2,
+   "args": [],
+   "expect": "TAG:@g {\n  a\n  b\n}\n"
+  },
+  {
+   "query": "@g:{a b}",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 7 near b"
+  },
+  {
+   "query": "@g:{a b}",
+   "dialect": 2,
+   "args": [],
+   "expect": "TAG:@g {\n  a b\n}\n"
+  },
+  {
+   "query": "@g:{a b|c}",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 9 near c"
+  },
+  {
+   "query": "@g:{a b|c}",
+   "dialect": 2,
+   "args": [],
+   "expect": "TAG:@g {\n  a b\n  c\n}\n"
+  },
+  {
+   "query": "@g:{Hello World}",
+   "dialect": 1,
+   "args": [],
+   "expect": "TAG:@g {\n  Hello World\n}\n"
+  },
+  {
+   "query": "@g:{Hello World}",
+   "dialect": 2,
+   "args": [],
+   "expect": "TAG:@g {\n  Hello World\n}\n"
+  },
+  {
+   "query": "@tc:{Hello}",
+   "dialect": 1,
+   "args": [],
+   "expect": "TAG:@tc {\n  Hello\n}\n"
+  },
+  {
+   "query": "@tc:{Hello}",
+   "dialect": 2,
+   "args": [],
+   "expect": "TAG:@tc {\n  Hello\n}\n"
+  },
+  {
+   "query": "@g:{a*}",
+   "dialect": 1,
+   "args": [],
+   "expect": "TAG:@g {\n  PREFIX{a*}\n}\n"
+  },
+  {
+   "query": "@g:{a*}",
+   "dialect": 2,
+   "args": [],
+   "expect": "TAG:@g {\n  PREFIX{a*}\n}\n"
+  },
+  {
+   "query": "@g:{*a}",
+   "dialect": 1,
+   "args": [],
+   "expect": "TAG:@g {\n  SUFFIX{*a}\n}\n"
+  },
+  {
+   "query": "@g:{*a}",
+   "dialect": 2,
+   "args": [],
+   "expect": "TAG:@g {\n  SUFFIX{*a}\n}\n"
+  },
+  {
+   "query": "@g:{*a*}",
+   "dialect": 1,
+   "args": [],
+   "expect": "TAG:@g {\n  INFIX{*a*}\n}\n"
+  },
+  {
+   "query": "@g:{*a*}",
+   "dialect": 2,
+   "args": [],
+   "expect": "TAG:@g {\n  INFIX{*a*}\n}\n"
+  },
+  {
+   "query": "@g:{w'a?'}",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 9 near a"
+  },
+  {
+   "query": "@g:{w'a?'}",
+   "dialect": 2,
+   "args": [],
+   "expect": "TAG:@g {\n  WILDCARD{a?}\n}\n"
+  },
+  {
+   "query": "@g:{\"quoted value\"}",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near g"
+  },
+  {
+   "query": "@g:{\"quoted value\"}",
+   "dialect": 2,
+   "args": [],
+   "expect": "TAG:@g {\n  quoted value\n}\n"
+  },
+  {
+   "query": "@g:{a\\ b}",
+   "dialect": 1,
+   "args": [],
+   "expect": "TAG:@g {\n  a\\ b\n}\n"
+  },
+  {
+   "query": "@g:{a\\ b}",
+   "dialect": 2,
+   "args": [],
+   "expect": "TAG:@g {\n  a\\ b\n}\n"
+  },
+  {
+   "query": "@g:{$p}",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near p"
+  },
+  {
+   "query": "@g:{$p}",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `p`"
+  },
+  {
+   "query": "@g:{12}",
+   "dialect": 1,
+   "args": [],
+   "expect": "TAG:@g {\n  12\n}\n"
+  },
+  {
+   "query": "@g:{12}",
+   "dialect": 2,
+   "args": [],
+   "expect": "TAG:@g {\n  12\n}\n"
+  },
+  {
+   "query": "@g:{a|b} hello",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  TAG:@g {\n    a\n    b\n  }\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "@g:{a|b} hello",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  TAG:@g {\n    a\n    b\n  }\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "@nope:{a}",
+   "dialect": 1,
+   "args": [],
+   "expect": "<empty>\n"
+  },
+  {
+   "query": "@nope:{a}",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Unknown field at offset 0 near nope"
+  },
+  {
+   "query": "@t:{a}",
+   "dialect": 1,
+   "args": [],
+   "expect": "TAG:@t {\n  a\n}\n"
+  },
+  {
+   "query": "@t:{a}",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Expected a TAG field at offset 0 near t"
+  },
+  {
+   "query": "@e:{\"\"}",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near e"
+  },
+  {
+   "query": "@e:{\"\"}",
+   "dialect": 2,
+   "args": [],
+   "expect": "TAG:@e {\n  \"\"\n}\n"
+  },
+  {
+   "query": "@g:{the}",
+   "dialect": 1,
+   "args": [],
+   "expect": "TAG:@g {\n  the\n}\n"
+  },
+  {
+   "query": "@g:{the}",
+   "dialect": 2,
+   "args": [],
+   "expect": "TAG:@g {\n  the\n}\n"
+  },
+  {
+   "query": "@g:{a} @g:{b}",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  TAG:@g {\n    a\n  }\n  TAG:@g {\n    b\n  }\n}\n"
+  },
+  {
+   "query": "@g:{a} @g:{b}",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  TAG:@g {\n    a\n  }\n  TAG:@g {\n    b\n  }\n}\n"
+  },
+  {
+   "query": "@g:{}",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near g"
+  },
+  {
+   "query": "@g:{}",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near g"
+  },
+  {
+   "query": "@g:{a|}",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near a"
+  },
+  {
+   "query": "@g:{a|}",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near a"
+  },
+  {
+   "query": "@loc:[1.5 2.5 10 km]",
+   "dialect": 1,
+   "args": [],
+   "expect": "GEO loc:{1.500000,2.500000 --> 10.000000 km}\n"
+  },
+  {
+   "query": "@loc:[1.5 2.5 10 km]",
+   "dialect": 2,
+   "args": [],
+   "expect": "GEO loc:{1.500000,2.500000 --> 10.000000 km}\n"
+  },
+  {
+   "query": "@loc:[1.5 2.5 10 mi]",
+   "dialect": 1,
+   "args": [],
+   "expect": "GEO loc:{1.500000,2.500000 --> 10.000000 mi}\n"
+  },
+  {
+   "query": "@loc:[1.5 2.5 10 mi]",
+   "dialect": 2,
+   "args": [],
+   "expect": "GEO loc:{1.500000,2.500000 --> 10.000000 mi}\n"
+  },
+  {
+   "query": "@loc:[1.5 2.5 10 m]",
+   "dialect": 1,
+   "args": [],
+   "expect": "GEO loc:{1.500000,2.500000 --> 10.000000 m}\n"
+  },
+  {
+   "query": "@loc:[1.5 2.5 10 m]",
+   "dialect": 2,
+   "args": [],
+   "expect": "GEO loc:{1.500000,2.500000 --> 10.000000 m}\n"
+  },
+  {
+   "query": "@loc:[1.5 2.5 10 ft]",
+   "dialect": 1,
+   "args": [],
+   "expect": "GEO loc:{1.500000,2.500000 --> 10.000000 ft}\n"
+  },
+  {
+   "query": "@loc:[1.5 2.5 10 ft]",
+   "dialect": 2,
+   "args": [],
+   "expect": "GEO loc:{1.500000,2.500000 --> 10.000000 ft}\n"
+  },
+  {
+   "query": "@loc:[1.5 2.5 10 KM]",
+   "dialect": 1,
+   "args": [],
+   "expect": "GEO loc:{1.500000,2.500000 --> 10.000000 km}\n"
+  },
+  {
+   "query": "@loc:[1.5 2.5 10 KM]",
+   "dialect": 2,
+   "args": [],
+   "expect": "GEO loc:{1.500000,2.500000 --> 10.000000 km}\n"
+  },
+  {
+   "query": "@loc:[1.5 2.5 10 parsec]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Invalid GeoFilter unit"
+  },
+  {
+   "query": "@loc:[1.5 2.5 10 parsec]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Invalid GeoFilter unit"
+  },
+  {
+   "query": "@loc:[200 2.5 10 km]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Invalid GeoFilter lat/lon"
+  },
+  {
+   "query": "@loc:[200 2.5 10 km]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Invalid GeoFilter lat/lon"
+  },
+  {
+   "query": "@loc:[1.5 2.5 -10 km]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Invalid GeoFilter radius"
+  },
+  {
+   "query": "@loc:[1.5 2.5 -10 km]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Invalid GeoFilter radius"
+  },
+  {
+   "query": "@loc:[-1.5 -2.5 10 km]",
+   "dialect": 1,
+   "args": [],
+   "expect": "GEO loc:{-1.500000,-2.500000 --> 10.000000 km}\n"
+  },
+  {
+   "query": "@loc:[-1.5 -2.5 10 km]",
+   "dialect": 2,
+   "args": [],
+   "expect": "GEO loc:{-1.500000,-2.500000 --> 10.000000 km}\n"
+  },
+  {
+   "query": "@t:[1.5 2.5 10 km]",
+   "dialect": 1,
+   "args": [],
+   "expect": "GEO t:{1.500000,2.500000 --> 10.000000 km}\n"
+  },
+  {
+   "query": "@t:[1.5 2.5 10 km]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Expected a GEO field at offset 0 near t"
+  },
+  {
+   "query": "@loc:[1.5 2.5 10 5]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 17 near 5"
+  },
+  {
+   "query": "@loc:[1.5 2.5 10 5]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Invalid GeoFilter unit"
+  },
+  {
+   "query": "@shp:[WITHIN $poly]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near WITHIN"
+  },
+  {
+   "query": "@shp:[WITHIN $poly]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `poly`"
+  },
+  {
+   "query": "@shp:[CONTAINS $poly]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near CONTAINS"
+  },
+  {
+   "query": "@shp:[CONTAINS $poly]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `poly`"
+  },
+  {
+   "query": "@shp:[INTERSECTS $poly]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near INTERSECTS"
+  },
+  {
+   "query": "@shp:[INTERSECTS $poly]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `poly`"
+  },
+  {
+   "query": "@shp:[DISJOINT $poly]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near DISJOINT"
+  },
+  {
+   "query": "@shp:[DISJOINT $poly]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `poly`"
+  },
+  {
+   "query": "@shp:[NEAR $poly]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near NEAR"
+  },
+  {
+   "query": "@shp:[NEAR $poly]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error: Expecting a geoshape predicate at offset 11"
+  },
+  {
+   "query": "pre*",
+   "dialect": 1,
+   "args": [],
+   "expect": "PREFIX{pre*}\n"
+  },
+  {
+   "query": "pre*",
+   "dialect": 2,
+   "args": [],
+   "expect": "PREFIX{pre*}\n"
+  },
+  {
+   "query": "*suf",
+   "dialect": 1,
+   "args": [],
+   "expect": "SUFFIX{*suf}\n"
+  },
+  {
+   "query": "*suf",
+   "dialect": 2,
+   "args": [],
+   "expect": "SUFFIX{*suf}\n"
+  },
+  {
+   "query": "*inf*",
+   "dialect": 1,
+   "args": [],
+   "expect": "INFIX{*inf*}\n"
+  },
+  {
+   "query": "*inf*",
+   "dialect": 2,
+   "args": [],
+   "expect": "INFIX{*inf*}\n"
+  },
+  {
+   "query": "pre* hello",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  PREFIX{pre*}\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "pre* hello",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  PREFIX{pre*}\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hel*o",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  PREFIX{hel*}\n  UNION {\n    o\n    <A(expanded)\n    +o(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hel*o",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  PREFIX{hel*}\n  UNION {\n    o\n    <A(expanded)\n    +o(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "a*",
+   "dialect": 1,
+   "args": [],
+   "expect": "PREFIX{a*}\n"
+  },
+  {
+   "query": "a*",
+   "dialect": 2,
+   "args": [],
+   "expect": "PREFIX{a*}\n"
+  },
+  {
+   "query": "\"pre\"*",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 5 near pre"
+  },
+  {
+   "query": "\"pre\"*",
+   "dialect": 2,
+   "args": [],
+   "expect": "PREFIX{pre*}\n"
+  },
+  {
+   "query": "*\"suf\"",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near "
+  },
+  {
+   "query": "*\"suf\"",
+   "dialect": 2,
+   "args": [],
+   "expect": "SUFFIX{*suf}\n"
+  },
+  {
+   "query": "*\"inf\"*",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near "
+  },
+  {
+   "query": "*\"inf\"*",
+   "dialect": 2,
+   "args": [],
+   "expect": "INFIX{*inf*}\n"
+  },
+  {
+   "query": "%fuzy%",
+   "dialect": 1,
+   "args": [],
+   "expect": "FUZZY{fuzy}\n"
+  },
+  {
+   "query": "%fuzy%",
+   "dialect": 2,
+   "args": [],
+   "expect": "FUZZY{fuzy}\n"
+  },
+  {
+   "query": "%%fuzzy%%",
+   "dialect": 1,
+   "args": [],
+   "expect": "FUZZY{fuzzy}\n"
+  },
+  {
+   "query": "%%fuzzy%%",
+   "dialect": 2,
+   "args": [],
+   "expect": "FUZZY{fuzzy}\n"
+  },
+  {
+   "query": "%%%fuzzy%%%",
+   "dialect": 1,
+   "args": [],
+   "expect": "FUZZY{fuzzy}\n"
+  },
+  {
+   "query": "%%%fuzzy%%%",
+   "dialect": 2,
+   "args": [],
+   "expect": "FUZZY{fuzzy}\n"
+  },
+  {
+   "query": "%%%%x%%%%",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 3 near "
+  },
+  {
+   "query": "%%%%x%%%%",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 3 near "
+  },
+  {
+   "query": "w'foo*'",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    w\n    +w(expanded)\n  }\n  PREFIX{foo*}\n}\n"
+  },
+  {
+   "query": "w'foo*'",
+   "dialect": 2,
+   "args": [],
+   "expect": "WILDCARD{foo*}\n"
+  },
+  {
+   "query": "w'f?o'",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    w\n    +w(expanded)\n  }\n  UNION {\n    f\n    <F(expanded)\n    +f(expanded)\n  }\n  UNION {\n    o\n    <A(expanded)\n    +o(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "w'f?o'",
+   "dialect": 2,
+   "args": [],
+   "expect": "WILDCARD{f?o}\n"
+  },
+  {
+   "query": "w\"foo*\"",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 2 near foo"
+  },
+  {
+   "query": "w\"foo*\"",
+   "dialect": 2,
+   "args": [],
+   "expect": "WILDCARD{foo*}\n"
+  },
+  {
+   "query": "w'*'",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 2 near w"
+  },
+  {
+   "query": "w'*'",
+   "dialect": 2,
+   "args": [],
+   "expect": "WILDCARD{*}\n"
+  },
+  {
+   "query": "@t:w'foo*'",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  @t:UNION {\n    @t:w\n    @t:+w(expanded)\n  }\n  PREFIX{foo*}\n}\n"
+  },
+  {
+   "query": "@t:w'foo*'",
+   "dialect": 2,
+   "args": [],
+   "expect": "@t:WILDCARD{foo*}\n"
+  },
+  {
+   "query": "12*",
+   "dialect": 1,
+   "args": [],
+   "expect": "PREFIX{12*}\n"
+  },
+  {
+   "query": "12*",
+   "dialect": 2,
+   "args": [],
+   "expect": "PREFIX{12*}\n"
+  },
+  {
+   "query": "*12",
+   "dialect": 1,
+   "args": [],
+   "expect": "SUFFIX{*12}\n"
+  },
+  {
+   "query": "*12",
+   "dialect": 2,
+   "args": [],
+   "expect": "SUFFIX{*12}\n"
+  },
+  {
+   "query": "$p*",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near p"
+  },
+  {
+   "query": "$p*",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `p`"
+  },
+  {
+   "query": "*",
+   "dialect": 1,
+   "args": [],
+   "expect": "<WILDCARD>\n"
+  },
+  {
+   "query": "*",
+   "dialect": 2,
+   "args": [],
+   "expect": "<WILDCARD>\n"
+  },
+  {
+   "query": "(*)",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near "
+  },
+  {
+   "query": "(*)",
+   "dialect": 2,
+   "args": [],
+   "expect": "<WILDCARD>\n"
+  },
+  {
+   "query": "((*))",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 2 near "
+  },
+  {
+   "query": "((*))",
+   "dialect": 2,
+   "args": [],
+   "expect": "<WILDCARD>\n"
+  },
+  {
+   "query": "* hello",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 2 near hello"
+  },
+  {
+   "query": "* hello",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 2 near hello"
+  },
+  {
+   "query": "hello *",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near hello"
+  },
+  {
+   "query": "hello *",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near hello"
+  },
+  {
+   "query": "hello => {$weight: 2}",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  hello => {$weight: 2;}\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "hello => {$weight: 2}",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  hello => {$weight: 2;}\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "hello => {$weight: 0.5;}",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  hello => {$weight: 0.5;}\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "hello => {$weight: 0.5;}",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  hello => {$weight: 0.5;}\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "(hello world) => {$slop: 2; $inorder: true}",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n} => { $slop: 2; $inorder: true; }\n"
+  },
+  {
+   "query": "(hello world) => {$slop: 2; $inorder: true}",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n} => { $slop: 2; $inorder: true; }\n"
+  },
+  {
+   "query": "(hello world) => {$inorder: false}",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "(hello world) => {$inorder: false}",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello => {$phonetic: true}",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "hello => {$phonetic: true}",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "@ph:smith => {$phonetic: false}",
+   "dialect": 1,
+   "args": [],
+   "expect": "@ph:UNION {\n  @ph:smith\n  @ph:+smith(expanded)\n}\n"
+  },
+  {
+   "query": "@ph:smith => {$phonetic: false}",
+   "dialect": 2,
+   "args": [],
+   "expect": "@ph:UNION {\n  @ph:smith\n  @ph:+smith(expanded)\n}\n"
+  },
+  {
+   "query": "hello => {$weight: -1}",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Invalid value (-1) for `weight`"
+  },
+  {
+   "query": "hello => {$weight: -1}",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Invalid value (-1) for `weight`"
+  },
+  {
+   "query": "hello => {$slop: x}",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Invalid value (x) for `slop`"
+  },
+  {
+   "query": "hello => {$slop: x}",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Invalid value (x) for `slop`"
+  },
+  {
+   "query": "hello => {$foo: 1}",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_OPTION_INVALID Invalid attribute foo"
+  },
+  {
+   "query": "hello => {$foo: 1}",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_OPTION_INVALID Invalid attribute foo"
+  },
+  {
+   "query": "hello => {}",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "hello => {}",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "(a b) => {$slop: 1;}",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  b\n  <P(expanded)\n  +b(expanded)\n}\n"
+  },
+  {
+   "query": "(a b) => {$slop: 1;}",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  b\n  <P(expanded)\n  +b(expanded)\n}\n"
+  },
+  {
+   "query": "@t:hello => {$weight: 3}",
+   "dialect": 1,
+   "args": [],
+   "expect": "@t:UNION {\n  @t:hello => {$weight: 3;}\n  @t:+hello(expanded)\n}\n"
+  },
+  {
+   "query": "@t:hello => {$weight: 3}",
+   "dialect": 2,
+   "args": [],
+   "expect": "@t:UNION {\n  @t:hello => {$weight: 3;}\n  @t:+hello(expanded)\n}\n"
+  },
+  {
+   "query": "hello => {$weight: $wt}",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 19 near wt"
+  },
+  {
+   "query": "hello => {$weight: $wt}",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `wt`"
+  },
+  {
+   "query": "hello => { $weight: 2 ; $slop: 1 }",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  hello => {$weight: 2;}\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "hello => { $weight: 2 ; $slop: 1 }",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  hello => {$weight: 2;}\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "ismissing(@miss)",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 15 near miss"
+  },
+  {
+   "query": "ismissing(@miss)",
+   "dialect": 2,
+   "args": [],
+   "expect": "ISMISSING{miss}\n"
+  },
+  {
+   "query": "ismissing(@t)",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 12 near t"
+  },
+  {
+   "query": "ismissing(@t)",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX 'ismissing' requires defining the field with 'INDEXMISSING' at offset 10 near t"
+  },
+  {
+   "query": "ismissing(@nope)",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 15 near nope"
+  },
+  {
+   "query": "ismissing(@nope)",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Unknown field at offset 10 near nope"
+  },
+  {
+   "query": "ISMISSING(@miss)",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 15 near miss"
+  },
+  {
+   "query": "ISMISSING(@miss)",
+   "dialect": 2,
+   "args": [],
+   "expect": "ISMISSING{miss}\n"
+  },
+  {
+   "query": "-ismissing(@miss)",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 16 near miss"
+  },
+  {
+   "query": "-ismissing(@miss)",
+   "dialect": 2,
+   "args": [],
+   "expect": "NOT{\n  ISMISSING{miss}\n}\n"
+  },
+  {
+   "query": "ismissing",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  ismissing\n  <ASMS(expanded)\n  +ismiss(expanded)\n  ismiss(expanded)\n}\n"
+  },
+  {
+   "query": "ismissing",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near ismissing"
+  },
+  {
+   "query": "$p",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near p"
+  },
+  {
+   "query": "$p",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `p`"
+  },
+  {
+   "query": "@n:[$a $b]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near a"
+  },
+  {
+   "query": "@n:[$a $b]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `a`"
+  },
+  {
+   "query": "@n:[($a $b]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 5 near a"
+  },
+  {
+   "query": "@n:[($a $b]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `a`"
+  },
+  {
+   "query": "@n>$a",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 3 near a"
+  },
+  {
+   "query": "@n>$a",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `a`"
+  },
+  {
+   "query": "@n>=-$a",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near n"
+  },
+  {
+   "query": "@n>=-$a",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `a`"
+  },
+  {
+   "query": "@g:{$p|b}",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near p"
+  },
+  {
+   "query": "@g:{$p|b}",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `p`"
+  },
+  {
+   "query": "hello $p",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near p"
+  },
+  {
+   "query": "hello $p",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `p`"
+  },
+  {
+   "query": "%$p%",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near p"
+  },
+  {
+   "query": "%$p%",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `p`"
+  },
+  {
+   "query": "*$p*",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near p"
+  },
+  {
+   "query": "*$p*",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `p`"
+  },
+  {
+   "query": "@loc:[$lon $lat $r $u]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near lon"
+  },
+  {
+   "query": "@loc:[$lon $lat $r $u]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `lon`"
+  },
+  {
+   "query": "*=>[KNN 10 @v $vec]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near >["
+  },
+  {
+   "query": "*=>[KNN 10 @v $vec]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `vec`"
+  },
+  {
+   "query": "*=>[KNN $k @v $vec]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near >["
+  },
+  {
+   "query": "*=>[KNN $k @v $vec]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `vec`"
+  },
+  {
+   "query": "*=>[KNN 10 @v $vec AS dist]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near >["
+  },
+  {
+   "query": "*=>[KNN 10 @v $vec AS dist]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `vec`"
+  },
+  {
+   "query": "*=>[KNN 10 @v $vec EF_RUNTIME 5]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near >["
+  },
+  {
+   "query": "*=>[KNN 10 @v $vec EF_RUNTIME 5]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `vec`"
+  },
+  {
+   "query": "hello=>[KNN 10 @v $vec]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 7 near >["
+  },
+  {
+   "query": "hello=>[KNN 10 @v $vec]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `vec`"
+  },
+  {
+   "query": "@t:hello=>[KNN 5 @v $vec]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 10 near >["
+  },
+  {
+   "query": "@t:hello=>[KNN 5 @v $vec]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `vec`"
+  },
+  {
+   "query": "*=>[KNN 10 @t $vec]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near >["
+  },
+  {
+   "query": "*=>[KNN 10 @t $vec]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Expected a VECTOR field at offset 11 near t"
+  },
+  {
+   "query": "*=>[KNN 10 @v $vec]=>{$yield_distance_as: d}",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near >["
+  },
+  {
+   "query": "*=>[KNN 10 @v $vec]=>{$yield_distance_as: d}",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `vec`"
+  },
+  {
+   "query": "@v:[VECTOR_RANGE 0.5 $vec]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near VECTOR_RANGE"
+  },
+  {
+   "query": "@v:[VECTOR_RANGE 0.5 $vec]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `vec`"
+  },
+  {
+   "query": "@v:[VECTOR_RANGE $r $vec]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near VECTOR_RANGE"
+  },
+  {
+   "query": "@v:[VECTOR_RANGE $r $vec]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `vec`"
+  },
+  {
+   "query": "@v:[VECTOR_RANGE 0.5 $vec]=>{$yield_distance_as: d}",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near VECTOR_RANGE"
+  },
+  {
+   "query": "@v:[VECTOR_RANGE 0.5 $vec]=>{$yield_distance_as: d}",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `vec`"
+  },
+  {
+   "query": "*=>[KNN 10 @v $vec] hello",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near >["
+  },
+  {
+   "query": "*=>[KNN 10 @v $vec] hello",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 20 near hello"
+  },
+  {
+   "query": "*=>[FOO 10 @v $vec]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near >["
+  },
+  {
+   "query": "*=>[FOO 10 @v $vec]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error: Expecting Vector Similarity command at offset 4 near FOO"
+  },
+  {
+   "query": "@v:[FOO 0.5 $vec]",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near FOO"
+  },
+  {
+   "query": "@v:[FOO 0.5 $vec]",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error: expecting vector similarity range command at offset 4 near FOO"
+  },
+  {
+   "query": "*=>[KNN 10 @v $vec]=>{$shard_k_ratio: 0.5}",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near >["
+  },
+  {
+   "query": "*=>[KNN 10 @v $vec]=>{$shard_k_ratio: 0.5}",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `vec`"
+  },
+  {
+   "query": "(",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "(",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": ")",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": ")",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "hello)",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 5 near hello"
+  },
+  {
+   "query": "hello)",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 5 near hello"
+  },
+  {
+   "query": "(hello",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near hello"
+  },
+  {
+   "query": "(hello",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near hello"
+  },
+  {
+   "query": "@",
+   "dialect": 1,
+   "args": [],
+   "expect": "<empty>\n"
+  },
+  {
+   "query": "@",
+   "dialect": 2,
+   "args": [],
+   "expect": "<empty>\n"
+  },
+  {
+   "query": "@t",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near t"
+  },
+  {
+   "query": "@t",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near t"
+  },
+  {
+   "query": "@t:",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 2 near t"
+  },
+  {
+   "query": "@t:",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 2 near t"
+  },
+  {
+   "query": "[",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "[",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "hello [",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near hello"
+  },
+  {
+   "query": "hello [",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near hello"
+  },
+  {
+   "query": "{",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "{",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "|",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "|",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "hello |",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near hello"
+  },
+  {
+   "query": "hello |",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near hello"
+  },
+  {
+   "query": "| hello",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "| hello",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "=>",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near >"
+  },
+  {
+   "query": "=>",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near >"
+  },
+  {
+   "query": "\"unterminated",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near unterminated"
+  },
+  {
+   "query": "\"unterminated",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near \""
+  },
+  {
+   "query": "-",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "-",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "~",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "~",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "%",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "%",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "hello%",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 5 near hello"
+  },
+  {
+   "query": "hello%",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 5 near hello"
+  },
+  {
+   "query": "@n:[",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 3 near n"
+  },
+  {
+   "query": "@n:[",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 3 near n"
+  },
+  {
+   "query": "@n:[1 5",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near 5"
+  },
+  {
+   "query": "@n:[1 5",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near 5"
+  },
+  {
+   "query": "@g:{a",
+   "dialect": 1,
+   "args": [],
+   "expect": "TAG:@g {\n  a\n}\n"
+  },
+  {
+   "query": "@g:{a",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near a"
+  },
+  {
+   "query": "hello=>{$weight:2",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 16 near 2"
+  },
+  {
+   "query": "hello=>{$weight:2",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 16 near 2"
+  },
+  {
+   "query": "a => b",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 5 near b"
+  },
+  {
+   "query": "a => b",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 5 near b"
+  },
+  {
+   "query": ":",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": ":",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "hello:",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 5 near hello"
+  },
+  {
+   "query": "hello:",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 5 near hello"
+  },
+  {
+   "query": ";",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": ";",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "$",
+   "dialect": 1,
+   "args": [],
+   "expect": "<empty>\n"
+  },
+  {
+   "query": "$",
+   "dialect": 2,
+   "args": [],
+   "expect": "<empty>\n"
+  },
+  {
+   "query": "@n>",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near n"
+  },
+  {
+   "query": "@n>",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near n"
+  },
+  {
+   "query": "@n>=x",
+   "dialect": 1,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near x"
+  },
+  {
+   "query": "@n>=x",
+   "dialect": 2,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near x"
+  },
+  {
+   "query": "hello\\ world",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  hello world\n  <HLRL(expanded)\n  +hello world(expanded)\n}\n"
+  },
+  {
+   "query": "hello\\ world",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  hello world\n  <HLRL(expanded)\n  +hello world(expanded)\n}\n"
+  },
+  {
+   "query": "hello\\\\world",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  hello\\world\n  <HLRL(expanded)\n  +hello\\world(expanded)\n}\n"
+  },
+  {
+   "query": "hello\\\\world",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  hello\\world\n  <HLRL(expanded)\n  +hello\\world(expanded)\n}\n"
+  },
+  {
+   "query": "a\\|b",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  a|b\n  <AP(expanded)\n  +a|b(expanded)\n}\n"
+  },
+  {
+   "query": "a\\|b",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  a|b\n  <AP(expanded)\n  +a|b(expanded)\n}\n"
+  },
+  {
+   "query": "\\-foo",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  -foo\n  <F(expanded)\n  +-foo(expanded)\n}\n"
+  },
+  {
+   "query": "\\-foo",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  -foo\n  <F(expanded)\n  +-foo(expanded)\n}\n"
+  },
+  {
+   "query": "\\@foo",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  @foo\n  <F(expanded)\n  +@foo(expanded)\n}\n"
+  },
+  {
+   "query": "\\@foo",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  @foo\n  <F(expanded)\n  +@foo(expanded)\n}\n"
+  },
+  {
+   "query": "C\\+\\+",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  c++\n  <K(expanded)\n  +c++(expanded)\n}\n"
+  },
+  {
+   "query": "C\\+\\+",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  c++\n  <K(expanded)\n  +c++(expanded)\n}\n"
+  },
+  {
+   "query": "hello!",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "hello!",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "what?",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  what\n  <AT(expanded)\n  +what(expanded)\n}\n"
+  },
+  {
+   "query": "what?",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  what\n  <AT(expanded)\n  +what(expanded)\n}\n"
+  },
+  {
+   "query": "a.b.c",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    b\n    <P(expanded)\n    +b(expanded)\n  }\n  UNION {\n    c\n    <K(expanded)\n    +c(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "a.b.c",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    b\n    <P(expanded)\n    +b(expanded)\n  }\n  UNION {\n    c\n    <K(expanded)\n    +c(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "1.2.3",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    1.2\n    +1.2(expanded)\n  }\n  UNION {\n    3\n    +3(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "1.2.3",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  1.2\n  .3\n}\n"
+  },
+  {
+   "query": "+hello",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "+hello",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "hello+world",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello+world",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "#tag",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  tag\n  <TK(expanded)\n  +tag(expanded)\n}\n"
+  },
+  {
+   "query": "#tag",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  tag\n  <TK(expanded)\n  +tag(expanded)\n}\n"
+  },
+  {
+   "query": "\t hello \t",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "\t hello \t",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "   ",
+   "dialect": 1,
+   "args": [],
+   "expect": "<empty>\n"
+  },
+  {
+   "query": "   ",
+   "dialect": 2,
+   "args": [],
+   "expect": "<empty>\n"
+  },
+  {
+   "query": "hello\nworld",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello\nworld",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "((((((((((hello))))))))))",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "((((((((((hello))))))))))",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    x0\n    <S(expanded)\n    +x0(expanded)\n  }\n  UNION {\n    x1\n    <S(expanded)\n    +x1(expanded)\n  }\n  UNION {\n    x2\n    <S(expanded)\n    +x2(expanded)\n  }\n  UNION {\n    x3\n    <S(expanded)\n    +x3(expanded)\n  }\n  UNION {\n    x4\n    <S(expanded)\n    +x4(expanded)\n  }\n  UNION {\n    x5\n    <S(expanded)\n    +x5(expanded)\n  }\n  UNION {\n    x6\n    <S(expanded)\n    +x6(expanded)\n  }\n  UNION {\n    x7\n    <S(expanded)\n    +x7(expanded)\n  }\n  UNION {\n    x8\n    <S(expanded)\n    +x8(expanded)\n  }\n  UNION {\n    x9\n    <S(expanded)\n    +x9(expanded)\n  }\n  UNION {\n    x10\n    <S(expanded)\n    +x10(expanded)\n  }\n  UNION {\n    x11\n    <S(expanded)\n    +x11(expanded)\n  }\n  UNION {\n    x12\n    <S(expanded)\n    +x12(expanded)\n  }\n  UNION {\n    x13\n    <S(expanded)\n    +x13(expanded)\n  }\n  UNION {\n    x14\n    <S(expanded)\n    +x14(expanded)\n  }\n  UNION {\n    x15\n    <S(expanded)\n    +x15(expanded)\n  }\n  UNION {\n    x16\n    <S(expanded)\n    +x16(expanded)\n  }\n  UNION {\n    x17\n    <S(expanded)\n    +x17(expanded)\n  }\n  UNION {\n    x18\n    <S(expanded)\n    +x18(expanded)\n  }\n  UNION {\n    x19\n    <S(expanded)\n    +x19(expanded)\n  }\n  UNION {\n    x20\n    <S(expanded)\n    +x20(expanded)\n  }\n  UNION {\n    x21\n    <S(expanded)\n    +x21(expanded)\n  }\n  UNION {\n    x22\n    <S(expanded)\n    +x22(expanded)\n  }\n  UNION {\n    x23\n    <S(expanded)\n    +x23(expanded)\n  }\n  UNION {\n    x24\n    <S(expanded)\n    +x24(expanded)\n  }\n  UNION {\n    x25\n    <S(expanded)\n    +x25(expanded)\n  }\n  UNION {\n    x26\n    <S(expanded)\n    +x26(expanded)\n  }\n  UNION {\n    x27\n    <S(expanded)\n    +x27(expanded)\n  }\n  UNION {\n    x28\n    <S(expanded)\n    +x28(expanded)\n  }\n  UNION {\n    x29\n    <S(expanded)\n    +x29(expanded)\n  }\n  UNION {\n    x30\n    <S(expanded)\n    +x30(expanded)\n  }\n  UNION {\n    x31\n    <S(expanded)\n    +x31(expanded)\n  }\n  UNION {\n    x32\n    <S(expanded)\n    +x32(expanded)\n  }\n  UNION {\n    x33\n    <S(expanded)\n    +x33(expanded)\n  }\n  UNION {\n    x34\n    <S(expanded)\n    +x34(expanded)\n  }\n  UNION {\n    x35\n    <S(expanded)\n    +x35(expanded)\n  }\n  UNION {\n    x36\n    <S(expanded)\n    +x36(expanded)\n  }\n  UNION {\n    x37\n    <S(expanded)\n    +x37(expanded)\n  }\n  UNION {\n    x38\n    <S(expanded)\n    +x38(expanded)\n  }\n  UNION {\n    x39\n    <S(expanded)\n    +x39(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    x0\n    <S(expanded)\n    +x0(expanded)\n  }\n  UNION {\n    x1\n    <S(expanded)\n    +x1(expanded)\n  }\n  UNION {\n    x2\n    <S(expanded)\n    +x2(expanded)\n  }\n  UNION {\n    x3\n    <S(expanded)\n    +x3(expanded)\n  }\n  UNION {\n    x4\n    <S(expanded)\n    +x4(expanded)\n  }\n  UNION {\n    x5\n    <S(expanded)\n    +x5(expanded)\n  }\n  UNION {\n    x6\n    <S(expanded)\n    +x6(expanded)\n  }\n  UNION {\n    x7\n    <S(expanded)\n    +x7(expanded)\n  }\n  UNION {\n    x8\n    <S(expanded)\n    +x8(expanded)\n  }\n  UNION {\n    x9\n    <S(expanded)\n    +x9(expanded)\n  }\n  UNION {\n    x10\n    <S(expanded)\n    +x10(expanded)\n  }\n  UNION {\n    x11\n    <S(expanded)\n    +x11(expanded)\n  }\n  UNION {\n    x12\n    <S(expanded)\n    +x12(expanded)\n  }\n  UNION {\n    x13\n    <S(expanded)\n    +x13(expanded)\n  }\n  UNION {\n    x14\n    <S(expanded)\n    +x14(expanded)\n  }\n  UNION {\n    x15\n    <S(expanded)\n    +x15(expanded)\n  }\n  UNION {\n    x16\n    <S(expanded)\n    +x16(expanded)\n  }\n  UNION {\n    x17\n    <S(expanded)\n    +x17(expanded)\n  }\n  UNION {\n    x18\n    <S(expanded)\n    +x18(expanded)\n  }\n  UNION {\n    x19\n    <S(expanded)\n    +x19(expanded)\n  }\n  UNION {\n    x20\n    <S(expanded)\n    +x20(expanded)\n  }\n  UNION {\n    x21\n    <S(expanded)\n    +x21(expanded)\n  }\n  UNION {\n    x22\n    <S(expanded)\n    +x22(expanded)\n  }\n  UNION {\n    x23\n    <S(expanded)\n    +x23(expanded)\n  }\n  UNION {\n    x24\n    <S(expanded)\n    +x24(expanded)\n  }\n  UNION {\n    x25\n    <S(expanded)\n    +x25(expanded)\n  }\n  UNION {\n    x26\n    <S(expanded)\n    +x26(expanded)\n  }\n  UNION {\n    x27\n    <S(expanded)\n    +x27(expanded)\n  }\n  UNION {\n    x28\n    <S(expanded)\n    +x28(expanded)\n  }\n  UNION {\n    x29\n    <S(expanded)\n    +x29(expanded)\n  }\n  UNION {\n    x30\n    <S(expanded)\n    +x30(expanded)\n  }\n  UNION {\n    x31\n    <S(expanded)\n    +x31(expanded)\n  }\n  UNION {\n    x32\n    <S(expanded)\n    +x32(expanded)\n  }\n  UNION {\n    x33\n    <S(expanded)\n    +x33(expanded)\n  }\n  UNION {\n    x34\n    <S(expanded)\n    +x34(expanded)\n  }\n  UNION {\n    x35\n    <S(expanded)\n    +x35(expanded)\n  }\n  UNION {\n    x36\n    <S(expanded)\n    +x36(expanded)\n  }\n  UNION {\n    x37\n    <S(expanded)\n    +x37(expanded)\n  }\n  UNION {\n    x38\n    <S(expanded)\n    +x38(expanded)\n  }\n  UNION {\n    x39\n    <S(expanded)\n    +x39(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "y0|y1|y2|y3|y4|y5|y6|y7|y8|y9|y10|y11|y12|y13|y14|y15|y16|y17|y18|y19|y20|y21|y22|y23|y24|y25|y26|y27|y28|y29",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  UNION {\n    y0\n    <A(expanded)\n    +y0(expanded)\n  }\n  UNION {\n    y1\n    <A(expanded)\n    +y1(expanded)\n  }\n  UNION {\n    y2\n    <A(expanded)\n    +y2(expanded)\n  }\n  UNION {\n    y3\n    <A(expanded)\n    +y3(expanded)\n  }\n  UNION {\n    y4\n    <A(expanded)\n    +y4(expanded)\n  }\n  UNION {\n    y5\n    <A(expanded)\n    +y5(expanded)\n  }\n  UNION {\n    y6\n    <A(expanded)\n    +y6(expanded)\n  }\n  UNION {\n    y7\n    <A(expanded)\n    +y7(expanded)\n  }\n  UNION {\n    y8\n    <A(expanded)\n    +y8(expanded)\n  }\n  UNION {\n    y9\n    <A(expanded)\n    +y9(expanded)\n  }\n  UNION {\n    y10\n    <A(expanded)\n    +y10(expanded)\n  }\n  UNION {\n    y11\n    <A(expanded)\n    +y11(expanded)\n  }\n  UNION {\n    y12\n    <A(expanded)\n    +y12(expanded)\n  }\n  UNION {\n    y13\n    <A(expanded)\n    +y13(expanded)\n  }\n  UNION {\n    y14\n    <A(expanded)\n    +y14(expanded)\n  }\n  UNION {\n    y15\n    <A(expanded)\n    +y15(expanded)\n  }\n  UNION {\n    y16\n    <A(expanded)\n    +y16(expanded)\n  }\n  UNION {\n    y17\n    <A(expanded)\n    +y17(expanded)\n  }\n  UNION {\n    y18\n    <A(expanded)\n    +y18(expanded)\n  }\n  UNION {\n    y19\n    <A(expanded)\n    +y19(expanded)\n  }\n  UNION {\n    y20\n    <A(expanded)\n    +y20(expanded)\n  }\n  UNION {\n    y21\n    <A(expanded)\n    +y21(expanded)\n  }\n  UNION {\n    y22\n    <A(expanded)\n    +y22(expanded)\n  }\n  UNION {\n    y23\n    <A(expanded)\n    +y23(expanded)\n  }\n  UNION {\n    y24\n    <A(expanded)\n    +y24(expanded)\n  }\n  UNION {\n    y25\n    <A(expanded)\n    +y25(expanded)\n  }\n  UNION {\n    y26\n    <A(expanded)\n    +y26(expanded)\n  }\n  UNION {\n    y27\n    <A(expanded)\n    +y27(expanded)\n  }\n  UNION {\n    y28\n    <A(expanded)\n    +y28(expanded)\n  }\n  UNION {\n    y29\n    <A(expanded)\n    +y29(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "y0|y1|y2|y3|y4|y5|y6|y7|y8|y9|y10|y11|y12|y13|y14|y15|y16|y17|y18|y19|y20|y21|y22|y23|y24|y25|y26|y27|y28|y29",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  UNION {\n    y0\n    <A(expanded)\n    +y0(expanded)\n  }\n  UNION {\n    y1\n    <A(expanded)\n    +y1(expanded)\n  }\n  UNION {\n    y2\n    <A(expanded)\n    +y2(expanded)\n  }\n  UNION {\n    y3\n    <A(expanded)\n    +y3(expanded)\n  }\n  UNION {\n    y4\n    <A(expanded)\n    +y4(expanded)\n  }\n  UNION {\n    y5\n    <A(expanded)\n    +y5(expanded)\n  }\n  UNION {\n    y6\n    <A(expanded)\n    +y6(expanded)\n  }\n  UNION {\n    y7\n    <A(expanded)\n    +y7(expanded)\n  }\n  UNION {\n    y8\n    <A(expanded)\n    +y8(expanded)\n  }\n  UNION {\n    y9\n    <A(expanded)\n    +y9(expanded)\n  }\n  UNION {\n    y10\n    <A(expanded)\n    +y10(expanded)\n  }\n  UNION {\n    y11\n    <A(expanded)\n    +y11(expanded)\n  }\n  UNION {\n    y12\n    <A(expanded)\n    +y12(expanded)\n  }\n  UNION {\n    y13\n    <A(expanded)\n    +y13(expanded)\n  }\n  UNION {\n    y14\n    <A(expanded)\n    +y14(expanded)\n  }\n  UNION {\n    y15\n    <A(expanded)\n    +y15(expanded)\n  }\n  UNION {\n    y16\n    <A(expanded)\n    +y16(expanded)\n  }\n  UNION {\n    y17\n    <A(expanded)\n    +y17(expanded)\n  }\n  UNION {\n    y18\n    <A(expanded)\n    +y18(expanded)\n  }\n  UNION {\n    y19\n    <A(expanded)\n    +y19(expanded)\n  }\n  UNION {\n    y20\n    <A(expanded)\n    +y20(expanded)\n  }\n  UNION {\n    y21\n    <A(expanded)\n    +y21(expanded)\n  }\n  UNION {\n    y22\n    <A(expanded)\n    +y22(expanded)\n  }\n  UNION {\n    y23\n    <A(expanded)\n    +y23(expanded)\n  }\n  UNION {\n    y24\n    <A(expanded)\n    +y24(expanded)\n  }\n  UNION {\n    y25\n    <A(expanded)\n    +y25(expanded)\n  }\n  UNION {\n    y26\n    <A(expanded)\n    +y26(expanded)\n  }\n  UNION {\n    y27\n    <A(expanded)\n    +y27(expanded)\n  }\n  UNION {\n    y28\n    <A(expanded)\n    +y28(expanded)\n  }\n  UNION {\n    y29\n    <A(expanded)\n    +y29(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "as",
+   "dialect": 1,
+   "args": [],
+   "expect": "<empty>\n"
+  },
+  {
+   "query": "as",
+   "dialect": 2,
+   "args": [],
+   "expect": "<empty>\n"
+  },
+  {
+   "query": "hello as world",
+   "dialect": 1,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello as world",
+   "dialect": 2,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "AS",
+   "dialect": 1,
+   "args": [],
+   "expect": "<empty>\n"
+  },
+  {
+   "query": "AS",
+   "dialect": 2,
+   "args": [],
+   "expect": "<empty>\n"
+  },
+  {
+   "query": "1e5",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  1e5\n  +1e5(expanded)\n}\n"
+  },
+  {
+   "query": "1e5",
+   "dialect": 2,
+   "args": [],
+   "expect": "1e5\n"
+  },
+  {
+   "query": "0x10",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  0x10\n  <KS(expanded)\n  +0x10(expanded)\n}\n"
+  },
+  {
+   "query": "0x10",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  0x10\n  <KS(expanded)\n  +0x10(expanded)\n}\n"
+  },
+  {
+   "query": "1.",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  1\n  +1(expanded)\n}\n"
+  },
+  {
+   "query": "1.",
+   "dialect": 2,
+   "args": [],
+   "expect": "1.\n"
+  },
+  {
+   "query": ".5",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  5\n  +5(expanded)\n}\n"
+  },
+  {
+   "query": ".5",
+   "dialect": 2,
+   "args": [],
+   "expect": ".5\n"
+  },
+  {
+   "query": "-1.5e-3",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  -1.5e-3\n  +-1.5e-3(expanded)\n}\n"
+  },
+  {
+   "query": "-1.5e-3",
+   "dialect": 2,
+   "args": [],
+   "expect": "-1.5e-3\n"
+  },
+  {
+   "query": "inf",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  inf\n  <ANF(expanded)\n  +inf(expanded)\n}\n"
+  },
+  {
+   "query": "inf",
+   "dialect": 2,
+   "args": [],
+   "expect": "inf\n"
+  },
+  {
+   "query": "-inf",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  -inf\n  <NF(expanded)\n  +-inf(expanded)\n}\n"
+  },
+  {
+   "query": "-inf",
+   "dialect": 2,
+   "args": [],
+   "expect": "-inf\n"
+  },
+  {
+   "query": "+inf",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  +inf\n  <NF(expanded)\n  ++inf(expanded)\n}\n"
+  },
+  {
+   "query": "+inf",
+   "dialect": 2,
+   "args": [],
+   "expect": "+inf\n"
+  },
+  {
+   "query": "infinity",
+   "dialect": 1,
+   "args": [],
+   "expect": "UNION {\n  infinity\n  <ANFN(expanded)\n  +infin(expanded)\n  infin(expanded)\n}\n"
+  },
+  {
+   "query": "infinity",
+   "dialect": 2,
+   "args": [],
+   "expect": "UNION {\n  infinity\n  <ANFN(expanded)\n  +infin(expanded)\n  infin(expanded)\n}\n"
+  },
+  {
+   "query": "hello",
+   "dialect": 3,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "hello",
+   "dialect": 4,
+   "args": [],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "TheBest",
+   "dialect": 3,
+   "args": [],
+   "expect": "UNION {\n  thebest\n  <0PST(expanded)\n  +thebest(expanded)\n}\n"
+  },
+  {
+   "query": "TheBest",
+   "dialect": 4,
+   "args": [],
+   "expect": "UNION {\n  thebest\n  <0PST(expanded)\n  +thebest(expanded)\n}\n"
+  },
+  {
+   "query": "12.5",
+   "dialect": 3,
+   "args": [],
+   "expect": "12.5\n"
+  },
+  {
+   "query": "12.5",
+   "dialect": 4,
+   "args": [],
+   "expect": "12.5\n"
+  },
+  {
+   "query": "foo.bar",
+   "dialect": 3,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    foo\n    <F(expanded)\n    +foo(expanded)\n  }\n  UNION {\n    bar\n    <PR(expanded)\n    +bar(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "foo.bar",
+   "dialect": 4,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    foo\n    <F(expanded)\n    +foo(expanded)\n  }\n  UNION {\n    bar\n    <PR(expanded)\n    +bar(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "(foo|bar) baz",
+   "dialect": 3,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    UNION {\n      foo\n      <F(expanded)\n      +foo(expanded)\n    }\n    UNION {\n      bar\n      <PR(expanded)\n      +bar(expanded)\n    }\n  }\n  UNION {\n    baz\n    <PS(expanded)\n    +baz(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "(foo|bar) baz",
+   "dialect": 4,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    UNION {\n      foo\n      <F(expanded)\n      +foo(expanded)\n    }\n    UNION {\n      bar\n      <PR(expanded)\n      +bar(expanded)\n    }\n  }\n  UNION {\n    baz\n    <PS(expanded)\n    +baz(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "-hello",
+   "dialect": 3,
+   "args": [],
+   "expect": "NOT{\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "-hello",
+   "dialect": 4,
+   "args": [],
+   "expect": "NOT{\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "~-foo",
+   "dialect": 3,
+   "args": [],
+   "expect": "OPTIONAL{\n  NOT{\n    UNION {\n      foo\n      <F(expanded)\n      +foo(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "~-foo",
+   "dialect": 4,
+   "args": [],
+   "expect": "OPTIONAL{\n  NOT{\n    UNION {\n      foo\n      <F(expanded)\n      +foo(expanded)\n    }\n  }\n}\n"
+  },
+  {
+   "query": "'hello world'",
+   "dialect": 3,
+   "args": [],
+   "expect": "EXACT {\n  hello\n  world\n}\n"
+  },
+  {
+   "query": "'hello world'",
+   "dialect": 4,
+   "args": [],
+   "expect": "EXACT {\n  hello\n  world\n}\n"
+  },
+  {
+   "query": "@t:hello world",
+   "dialect": 3,
+   "args": [],
+   "expect": "INTERSECT {\n  @t:UNION {\n    @t:hello\n    @t:+hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "@t:hello world",
+   "dialect": 4,
+   "args": [],
+   "expect": "INTERSECT {\n  @t:UNION {\n    @t:hello\n    @t:+hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "@n:foo",
+   "dialect": 3,
+   "args": [],
+   "error": "SEARCH_SYNTAX Expected a TEXT field at offset 0 near n"
+  },
+  {
+   "query": "@n:foo",
+   "dialect": 4,
+   "args": [],
+   "error": "SEARCH_SYNTAX Expected a TEXT field at offset 0 near n"
+  },
+  {
+   "query": "@t:\"exact phrase\"",
+   "dialect": 3,
+   "args": [],
+   "expect": "@t:EXACT {\n  @t:exact\n  @t:phrase\n}\n"
+  },
+  {
+   "query": "@t:\"exact phrase\"",
+   "dialect": 4,
+   "args": [],
+   "expect": "@t:EXACT {\n  @t:exact\n  @t:phrase\n}\n"
+  },
+  {
+   "query": "@n:[(1 5]",
+   "dialect": 3,
+   "args": [],
+   "expect": "NUMERIC {1.000000 < @n <= 5.000000}\n"
+  },
+  {
+   "query": "@n:[(1 5]",
+   "dialect": 4,
+   "args": [],
+   "expect": "NUMERIC {1.000000 < @n <= 5.000000}\n"
+  },
+  {
+   "query": "@n:[-5 -1]",
+   "dialect": 3,
+   "args": [],
+   "expect": "NUMERIC {-5.000000 <= @n <= -1.000000}\n"
+  },
+  {
+   "query": "@n:[-5 -1]",
+   "dialect": 4,
+   "args": [],
+   "expect": "NUMERIC {-5.000000 <= @n <= -1.000000}\n"
+  },
+  {
+   "query": "@n<=5",
+   "dialect": 3,
+   "args": [],
+   "expect": "NUMERIC {-inf <= @n <= 5.000000}\n"
+  },
+  {
+   "query": "@n<=5",
+   "dialect": 4,
+   "args": [],
+   "expect": "NUMERIC {-inf <= @n <= 5.000000}\n"
+  },
+  {
+   "query": "-@n==5",
+   "dialect": 3,
+   "args": [],
+   "expect": "NOT{\n  NUMERIC {5.000000 <= @n <= 5.000000}\n}\n"
+  },
+  {
+   "query": "-@n==5",
+   "dialect": 4,
+   "args": [],
+   "expect": "NOT{\n  NUMERIC {5.000000 <= @n <= 5.000000}\n}\n"
+  },
+  {
+   "query": "@g:{a|b}",
+   "dialect": 3,
+   "args": [],
+   "expect": "TAG:@g {\n  a\n  b\n}\n"
+  },
+  {
+   "query": "@g:{a|b}",
+   "dialect": 4,
+   "args": [],
+   "expect": "TAG:@g {\n  a\n  b\n}\n"
+  },
+  {
+   "query": "@g:{*a}",
+   "dialect": 3,
+   "args": [],
+   "expect": "TAG:@g {\n  SUFFIX{*a}\n}\n"
+  },
+  {
+   "query": "@g:{*a}",
+   "dialect": 4,
+   "args": [],
+   "expect": "TAG:@g {\n  SUFFIX{*a}\n}\n"
+  },
+  {
+   "query": "@g:{a|b} hello",
+   "dialect": 3,
+   "args": [],
+   "expect": "INTERSECT {\n  TAG:@g {\n    a\n    b\n  }\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "@g:{a|b} hello",
+   "dialect": 4,
+   "args": [],
+   "expect": "INTERSECT {\n  TAG:@g {\n    a\n    b\n  }\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "@g:{a|}",
+   "dialect": 3,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near a"
+  },
+  {
+   "query": "@g:{a|}",
+   "dialect": 4,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near a"
+  },
+  {
+   "query": "@loc:[200 2.5 10 km]",
+   "dialect": 3,
+   "args": [],
+   "error": "SEARCH_SYNTAX Invalid GeoFilter lat/lon"
+  },
+  {
+   "query": "@loc:[200 2.5 10 km]",
+   "dialect": 4,
+   "args": [],
+   "error": "SEARCH_SYNTAX Invalid GeoFilter lat/lon"
+  },
+  {
+   "query": "@shp:[INTERSECTS $poly]",
+   "dialect": 3,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `poly`"
+  },
+  {
+   "query": "@shp:[INTERSECTS $poly]",
+   "dialect": 4,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `poly`"
+  },
+  {
+   "query": "hel*o",
+   "dialect": 3,
+   "args": [],
+   "expect": "INTERSECT {\n  PREFIX{hel*}\n  UNION {\n    o\n    <A(expanded)\n    +o(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hel*o",
+   "dialect": 4,
+   "args": [],
+   "expect": "INTERSECT {\n  PREFIX{hel*}\n  UNION {\n    o\n    <A(expanded)\n    +o(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "%%%fuzzy%%%",
+   "dialect": 3,
+   "args": [],
+   "expect": "FUZZY{fuzzy}\n"
+  },
+  {
+   "query": "%%%fuzzy%%%",
+   "dialect": 4,
+   "args": [],
+   "expect": "FUZZY{fuzzy}\n"
+  },
+  {
+   "query": "12*",
+   "dialect": 3,
+   "args": [],
+   "expect": "PREFIX{12*}\n"
+  },
+  {
+   "query": "12*",
+   "dialect": 4,
+   "args": [],
+   "expect": "PREFIX{12*}\n"
+  },
+  {
+   "query": "hello *",
+   "dialect": 3,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near hello"
+  },
+  {
+   "query": "hello *",
+   "dialect": 4,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near hello"
+  },
+  {
+   "query": "hello => {$weight: -1}",
+   "dialect": 3,
+   "args": [],
+   "error": "SEARCH_SYNTAX Invalid value (-1) for `weight`"
+  },
+  {
+   "query": "hello => {$weight: -1}",
+   "dialect": 4,
+   "args": [],
+   "error": "SEARCH_SYNTAX Invalid value (-1) for `weight`"
+  },
+  {
+   "query": "hello => { $weight: 2 ; $slop: 1 }",
+   "dialect": 3,
+   "args": [],
+   "expect": "UNION {\n  hello => {$weight: 2;}\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "hello => { $weight: 2 ; $slop: 1 }",
+   "dialect": 4,
+   "args": [],
+   "expect": "UNION {\n  hello => {$weight: 2;}\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "$p",
+   "dialect": 3,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `p`"
+  },
+  {
+   "query": "$p",
+   "dialect": 4,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `p`"
+  },
+  {
+   "query": "%$p%",
+   "dialect": 3,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `p`"
+  },
+  {
+   "query": "%$p%",
+   "dialect": 4,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `p`"
+  },
+  {
+   "query": "hello=>[KNN 10 @v $vec]",
+   "dialect": 3,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `vec`"
+  },
+  {
+   "query": "hello=>[KNN 10 @v $vec]",
+   "dialect": 4,
+   "args": [],
+   "error": "SEARCH_PARAM_NOT_FOUND Parameter not found `vec`"
+  },
+  {
+   "query": "*=>[KNN 10 @v $vec] hello",
+   "dialect": 3,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 20 near hello"
+  },
+  {
+   "query": "*=>[KNN 10 @v $vec] hello",
+   "dialect": 4,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 20 near hello"
+  },
+  {
+   "query": "(hello",
+   "dialect": 3,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near hello"
+  },
+  {
+   "query": "(hello",
+   "dialect": 4,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near hello"
+  },
+  {
+   "query": "|",
+   "dialect": 3,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "|",
+   "dialect": 4,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "%",
+   "dialect": 3,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "%",
+   "dialect": 4,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": ":",
+   "dialect": 3,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": ":",
+   "dialect": 4,
+   "args": [],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near "
+  },
+  {
+   "query": "hello\\\\world",
+   "dialect": 3,
+   "args": [],
+   "expect": "UNION {\n  hello\\world\n  <HLRL(expanded)\n  +hello\\world(expanded)\n}\n"
+  },
+  {
+   "query": "hello\\\\world",
+   "dialect": 4,
+   "args": [],
+   "expect": "UNION {\n  hello\\world\n  <HLRL(expanded)\n  +hello\\world(expanded)\n}\n"
+  },
+  {
+   "query": "a.b.c",
+   "dialect": 3,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    b\n    <P(expanded)\n    +b(expanded)\n  }\n  UNION {\n    c\n    <K(expanded)\n    +c(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "a.b.c",
+   "dialect": 4,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    b\n    <P(expanded)\n    +b(expanded)\n  }\n  UNION {\n    c\n    <K(expanded)\n    +c(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello\nworld",
+   "dialect": 3,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello\nworld",
+   "dialect": 4,
+   "args": [],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "1e5",
+   "dialect": 3,
+   "args": [],
+   "expect": "1e5\n"
+  },
+  {
+   "query": "1e5",
+   "dialect": 4,
+   "args": [],
+   "expect": "1e5\n"
+  },
+  {
+   "query": "+inf",
+   "dialect": 3,
+   "args": [],
+   "expect": "+inf\n"
+  },
+  {
+   "query": "+inf",
+   "dialect": 4,
+   "args": [],
+   "expect": "+inf\n"
+  },
+  {
+   "query": "running",
+   "dialect": 1,
+   "args": [
+    "LANGUAGE",
+    "french"
+   ],
+   "expect": "UNION {\n  running\n  <RNNK(expanded)\n  +running(expanded)\n}\n"
+  },
+  {
+   "query": "running",
+   "dialect": 2,
+   "args": [
+    "LANGUAGE",
+    "french"
+   ],
+   "expect": "UNION {\n  running\n  <RNNK(expanded)\n  +running(expanded)\n}\n"
+  },
+  {
+   "query": "informer",
+   "dialect": 1,
+   "args": [
+    "LANGUAGE",
+    "french"
+   ],
+   "expect": "UNION {\n  informer\n  <ANFR(expanded)\n  +inform(expanded)\n  inform(expanded)\n}\n"
+  },
+  {
+   "query": "informer",
+   "dialect": 2,
+   "args": [
+    "LANGUAGE",
+    "french"
+   ],
+   "expect": "UNION {\n  informer\n  <ANFR(expanded)\n  +inform(expanded)\n  inform(expanded)\n}\n"
+  },
+  {
+   "query": "chevaux",
+   "dialect": 1,
+   "args": [
+    "LANGUAGE",
+    "french"
+   ],
+   "expect": "UNION {\n  chevaux\n  <XF(expanded)\n  +cheval(expanded)\n  cheval(expanded)\n}\n"
+  },
+  {
+   "query": "chevaux",
+   "dialect": 2,
+   "args": [
+    "LANGUAGE",
+    "french"
+   ],
+   "expect": "UNION {\n  chevaux\n  <XF(expanded)\n  +cheval(expanded)\n  cheval(expanded)\n}\n"
+  },
+  {
+   "query": "hello world",
+   "dialect": 1,
+   "args": [
+    "LANGUAGE",
+    "french"
+   ],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello world",
+   "dialect": 2,
+   "args": [
+    "LANGUAGE",
+    "french"
+   ],
+   "expect": "INTERSECT {\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "häuser",
+   "dialect": 1,
+   "args": [
+    "LANGUAGE",
+    "german"
+   ],
+   "expect": "UNION {\n  häuser\n  <SR(expanded)\n  +haus(expanded)\n  haus(expanded)\n}\n"
+  },
+  {
+   "query": "häuser",
+   "dialect": 2,
+   "args": [
+    "LANGUAGE",
+    "german"
+   ],
+   "expect": "UNION {\n  häuser\n  <SR(expanded)\n  +haus(expanded)\n  haus(expanded)\n}\n"
+  },
+  {
+   "query": "running",
+   "dialect": 1,
+   "args": [
+    "LANGUAGE",
+    "german"
+   ],
+   "expect": "UNION {\n  running\n  <RNNK(expanded)\n  +running(expanded)\n}\n"
+  },
+  {
+   "query": "running",
+   "dialect": 2,
+   "args": [
+    "LANGUAGE",
+    "german"
+   ],
+   "expect": "UNION {\n  running\n  <RNNK(expanded)\n  +running(expanded)\n}\n"
+  },
+  {
+   "query": "hello",
+   "dialect": 1,
+   "args": [
+    "LANGUAGE",
+    "chinese"
+   ],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  INTERSECT {\n    hello(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello",
+   "dialect": 2,
+   "args": [
+    "LANGUAGE",
+    "chinese"
+   ],
+   "expect": "UNION {\n  hello\n  <HL(expanded)\n  INTERSECT {\n    hello(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "бегущий",
+   "dialect": 1,
+   "args": [
+    "LANGUAGE",
+    "russian"
+   ],
+   "expect": "UNION {\n  бегущий\n  +бегущ(expanded)\n  бегущ(expanded)\n}\n"
+  },
+  {
+   "query": "бегущий",
+   "dialect": 2,
+   "args": [
+    "LANGUAGE",
+    "russian"
+   ],
+   "expect": "UNION {\n  бегущий\n  +бегущ(expanded)\n  бегущ(expanded)\n}\n"
+  },
+  {
+   "query": "running dogs",
+   "dialect": 1,
+   "args": [
+    "VERBATIM"
+   ],
+   "expect": "INTERSECT {\n  running\n  dogs\n}\n"
+  },
+  {
+   "query": "running dogs",
+   "dialect": 2,
+   "args": [
+    "VERBATIM"
+   ],
+   "expect": "INTERSECT {\n  running\n  dogs\n}\n"
+  },
+  {
+   "query": "@t:hello",
+   "dialect": 1,
+   "args": [
+    "VERBATIM"
+   ],
+   "expect": "@t:hello\n"
+  },
+  {
+   "query": "@t:hello",
+   "dialect": 2,
+   "args": [
+    "VERBATIM"
+   ],
+   "expect": "@t:hello\n"
+  },
+  {
+   "query": "hello|world",
+   "dialect": 1,
+   "args": [
+    "VERBATIM"
+   ],
+   "expect": "UNION {\n  hello\n  world\n}\n"
+  },
+  {
+   "query": "hello|world",
+   "dialect": 2,
+   "args": [
+    "VERBATIM"
+   ],
+   "expect": "UNION {\n  hello\n  world\n}\n"
+  },
+  {
+   "query": "the quick fox",
+   "dialect": 1,
+   "args": [
+    "NOSTOPWORDS"
+   ],
+   "expect": "INTERSECT {\n  UNION {\n    the\n    <0(expanded)\n    +the(expanded)\n  }\n  UNION {\n    quick\n    ~grp1(expanded)\n    <KK(expanded)\n    +quick(expanded)\n  }\n  UNION {\n    fox\n    <FKS(expanded)\n    +fox(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "the quick fox",
+   "dialect": 2,
+   "args": [
+    "NOSTOPWORDS"
+   ],
+   "expect": "INTERSECT {\n  UNION {\n    the\n    <0(expanded)\n    +the(expanded)\n  }\n  UNION {\n    quick\n    ~grp1(expanded)\n    <KK(expanded)\n    +quick(expanded)\n  }\n  UNION {\n    fox\n    <FKS(expanded)\n    +fox(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "the",
+   "dialect": 1,
+   "args": [
+    "NOSTOPWORDS"
+   ],
+   "expect": "UNION {\n  the\n  <0(expanded)\n  +the(expanded)\n}\n"
+  },
+  {
+   "query": "the",
+   "dialect": 2,
+   "args": [
+    "NOSTOPWORDS"
+   ],
+   "expect": "UNION {\n  the\n  <0(expanded)\n  +the(expanded)\n}\n"
+  },
+  {
+   "query": "running",
+   "dialect": 1,
+   "args": [
+    "EXPANDER",
+    "SBSTEM"
+   ],
+   "expect": "UNION {\n  running\n  +run(expanded)\n  run(expanded)\n}\n"
+  },
+  {
+   "query": "running",
+   "dialect": 2,
+   "args": [
+    "EXPANDER",
+    "SBSTEM"
+   ],
+   "expect": "UNION {\n  running\n  +run(expanded)\n  run(expanded)\n}\n"
+  },
+  {
+   "query": "smith",
+   "dialect": 1,
+   "args": [
+    "EXPANDER",
+    "PHONETIC"
+   ],
+   "expect": "UNION {\n  smith\n  <SM0(expanded)\n}\n"
+  },
+  {
+   "query": "smith",
+   "dialect": 2,
+   "args": [
+    "EXPANDER",
+    "PHONETIC"
+   ],
+   "expect": "UNION {\n  smith\n  <SM0(expanded)\n}\n"
+  },
+  {
+   "query": "fast",
+   "dialect": 1,
+   "args": [
+    "EXPANDER",
+    "SYNONYM"
+   ],
+   "expect": "UNION {\n  fast\n  ~grp1(expanded)\n}\n"
+  },
+  {
+   "query": "fast",
+   "dialect": 2,
+   "args": [
+    "EXPANDER",
+    "SYNONYM"
+   ],
+   "expect": "UNION {\n  fast\n  ~grp1(expanded)\n}\n"
+  },
+  {
+   "query": "running",
+   "dialect": 1,
+   "args": [
+    "EXPANDER",
+    "nope"
+   ],
+   "expect": "running\n"
+  },
+  {
+   "query": "running",
+   "dialect": 2,
+   "args": [
+    "EXPANDER",
+    "nope"
+   ],
+   "expect": "running\n"
+  },
+  {
+   "query": "hello",
+   "dialect": 1,
+   "args": [
+    "INKEYS",
+    "1",
+    "m11e:qx:none"
+   ],
+   "expect": "INTERSECT {\n  IDS {}\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello",
+   "dialect": 2,
+   "args": [
+    "INKEYS",
+    "1",
+    "m11e:qx:none"
+   ],
+   "expect": "INTERSECT {\n  IDS {}\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello world",
+   "dialect": 1,
+   "args": [
+    "INKEYS",
+    "1",
+    "m11e:qx:none"
+   ],
+   "expect": "INTERSECT {\n  IDS {}\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "hello world",
+   "dialect": 2,
+   "args": [
+    "INKEYS",
+    "1",
+    "m11e:qx:none"
+   ],
+   "expect": "INTERSECT {\n  IDS {}\n  UNION {\n    hello\n    <HL(expanded)\n    +hello(expanded)\n  }\n  UNION {\n    world\n    <ARLT(expanded)\n    +world(expanded)\n  }\n}\n"
+  },
+  {
+   "query": "*",
+   "dialect": 1,
+   "args": [
+    "INKEYS",
+    "1",
+    "m11e:qx:none"
+   ],
+   "expect": "INTERSECT {\n  IDS {}\n  <WILDCARD>\n}\n"
+  },
+  {
+   "query": "*",
+   "dialect": 2,
+   "args": [
+    "INKEYS",
+    "1",
+    "m11e:qx:none"
+   ],
+   "expect": "INTERSECT {\n  IDS {}\n  <WILDCARD>\n}\n"
+  },
+  {
+   "query": "$p",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    "abc"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near p"
+  },
+  {
+   "query": "$p",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    "abc"
+   ],
+   "expect": "UNION {\n  abc\n  <APK(expanded)\n  +abc(expanded)\n}\n"
+  },
+  {
+   "query": "@g:{$p}",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    "abc"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near p"
+  },
+  {
+   "query": "@g:{$p}",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    "abc"
+   ],
+   "expect": "TAG:@g {\n  abc\n}\n"
+  },
+  {
+   "query": "%$p%",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    "abc"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near p"
+  },
+  {
+   "query": "%$p%",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    "abc"
+   ],
+   "expect": "FUZZY{abc}\n"
+  },
+  {
+   "query": "*$p*",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    "abc"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near p"
+  },
+  {
+   "query": "*$p*",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    "abc"
+   ],
+   "expect": "INFIX{*abc*}\n"
+  },
+  {
+   "query": "$p*",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    "abc"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near p"
+  },
+  {
+   "query": "$p*",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    "abc"
+   ],
+   "expect": "PREFIX{abc*}\n"
+  },
+  {
+   "query": "hello => {$weight: $p}",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    "abc"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 19 near p"
+  },
+  {
+   "query": "hello => {$weight: $p}",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    "abc"
+   ],
+   "error": "SEARCH_SYNTAX Invalid value (abc) for `weight`"
+  },
+  {
+   "query": "$p",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    "12"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near p"
+  },
+  {
+   "query": "$p",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    "12"
+   ],
+   "expect": "12\n"
+  },
+  {
+   "query": "@g:{$p}",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    "12"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near p"
+  },
+  {
+   "query": "@g:{$p}",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    "12"
+   ],
+   "expect": "TAG:@g {\n  12\n}\n"
+  },
+  {
+   "query": "@n:[$a $b]",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "4",
+    "a",
+    "1",
+    "b",
+    "(5"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near a"
+  },
+  {
+   "query": "@n:[$a $b]",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "4",
+    "a",
+    "1",
+    "b",
+    "(5"
+   ],
+   "expect": "NUMERIC {1.000000 <= @n <= 5.000000}\n"
+  },
+  {
+   "query": "@n:[($a $b]",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "4",
+    "a",
+    "1",
+    "b",
+    "(5"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 5 near a"
+  },
+  {
+   "query": "@n:[($a $b]",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "4",
+    "a",
+    "1",
+    "b",
+    "(5"
+   ],
+   "expect": "NUMERIC {1.000000 < @n <= 5.000000}\n"
+  },
+  {
+   "query": "@n>$a",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "4",
+    "a",
+    "1",
+    "b",
+    "(5"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 3 near a"
+  },
+  {
+   "query": "@n>$a",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "4",
+    "a",
+    "1",
+    "b",
+    "(5"
+   ],
+   "expect": "NUMERIC {1.000000 < @n <= inf}\n"
+  },
+  {
+   "query": "@n>=-$a",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "4",
+    "a",
+    "1",
+    "b",
+    "(5"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near n"
+  },
+  {
+   "query": "@n>=-$a",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "4",
+    "a",
+    "1",
+    "b",
+    "(5"
+   ],
+   "expect": "NUMERIC {-1.000000 <= @n <= inf}\n"
+  },
+  {
+   "query": "@n==$a",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "4",
+    "a",
+    "1",
+    "b",
+    "(5"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near a"
+  },
+  {
+   "query": "@n==$a",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "4",
+    "a",
+    "1",
+    "b",
+    "(5"
+   ],
+   "expect": "NUMERIC {1.000000 <= @n <= 1.000000}\n"
+  },
+  {
+   "query": "@n:[$a $b]",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "4",
+    "a",
+    "-inf",
+    "b",
+    "inf"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near a"
+  },
+  {
+   "query": "@n:[$a $b]",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "4",
+    "a",
+    "-inf",
+    "b",
+    "inf"
+   ],
+   "expect": "NUMERIC {-inf <= @n <= inf}\n"
+  },
+  {
+   "query": "@n:[$a $b]",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "4",
+    "a",
+    "x",
+    "b",
+    "5"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near a"
+  },
+  {
+   "query": "@n:[$a $b]",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "4",
+    "a",
+    "x",
+    "b",
+    "5"
+   ],
+   "error": "SEARCH_PARSE_ARGS Bad lower range: x"
+  },
+  {
+   "query": "@n>$a",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "4",
+    "a",
+    "x",
+    "b",
+    "5"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 3 near a"
+  },
+  {
+   "query": "@n>$a",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "4",
+    "a",
+    "x",
+    "b",
+    "5"
+   ],
+   "error": "SEARCH_NUMERIC_VALUE_INVALID Invalid numeric value (x) for parameter `a`"
+  },
+  {
+   "query": "hello => {$weight: $wt}",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "2",
+    "wt",
+    "3"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 19 near wt"
+  },
+  {
+   "query": "hello => {$weight: $wt}",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "2",
+    "wt",
+    "3"
+   ],
+   "expect": "UNION {\n  hello => {$weight: 3;}\n  <HL(expanded)\n  +hello(expanded)\n}\n"
+  },
+  {
+   "query": "@loc:[$lon $lat $r $u]",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "8",
+    "lon",
+    "1.5",
+    "lat",
+    "2.5",
+    "r",
+    "10",
+    "u",
+    "mi"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near lon"
+  },
+  {
+   "query": "@loc:[$lon $lat $r $u]",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "8",
+    "lon",
+    "1.5",
+    "lat",
+    "2.5",
+    "r",
+    "10",
+    "u",
+    "mi"
+   ],
+   "expect": "GEO loc:{1.500000,2.500000 --> 10.000000 mi}\n"
+  },
+  {
+   "query": "*=>[KNN $k @v $vec]",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "4",
+    "vec",
+    "aaaaaaaa",
+    "k",
+    "7"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near >["
+  },
+  {
+   "query": "*=>[KNN $k @v $vec]",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "4",
+    "vec",
+    "aaaaaaaa",
+    "k",
+    "7"
+   ],
+   "expect": "VECTOR {K=7 nearest vectors to `$vec` in vector index associated with field @v, yields distance as `__v_score`}\n"
+  },
+  {
+   "query": "*=>[KNN 10 @v $vec]",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "4",
+    "vec",
+    "aaaaaaaa",
+    "k",
+    "7"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near >["
+  },
+  {
+   "query": "*=>[KNN 10 @v $vec]",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "4",
+    "vec",
+    "aaaaaaaa",
+    "k",
+    "7"
+   ],
+   "expect": "VECTOR {K=10 nearest vectors to `$vec` in vector index associated with field @v, yields distance as `__v_score`}\n"
+  },
+  {
+   "query": "@v:[VECTOR_RANGE 0.5 $vec]",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "4",
+    "vec",
+    "aaaaaaaa",
+    "k",
+    "7"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near VECTOR_RANGE"
+  },
+  {
+   "query": "@v:[VECTOR_RANGE 0.5 $vec]",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "4",
+    "vec",
+    "aaaaaaaa",
+    "k",
+    "7"
+   ],
+   "expect": "VECTOR {Vectors that are within 0.5 distance radius from `$vec` in vector index associated with field @v}\n"
+  },
+  {
+   "query": "@v:[VECTOR_RANGE $r $vec]",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "4",
+    "vec",
+    "aaaaaaaa",
+    "r",
+    "2.5"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 4 near VECTOR_RANGE"
+  },
+  {
+   "query": "@v:[VECTOR_RANGE $r $vec]",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "4",
+    "vec",
+    "aaaaaaaa",
+    "r",
+    "2.5"
+   ],
+   "expect": "VECTOR {Vectors that are within 2.5 distance radius from `$vec` in vector index associated with field @v}\n"
+  },
+  {
+   "query": "*=>[KNN $k @v $vec]",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "4",
+    "vec",
+    "aaaaaaaa",
+    "k",
+    "-1"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 1 near >["
+  },
+  {
+   "query": "*=>[KNN $k @v $vec]",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "4",
+    "vec",
+    "aaaaaaaa",
+    "k",
+    "-1"
+   ],
+   "error": "SEARCH_NUMERIC_VALUE_INVALID Invalid numeric value (-1) for parameter `k`"
+  },
+  {
+   "query": "@shp:[WITHIN $poly]",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "2",
+    "poly",
+    "POLYGON((0 0, 1 1, 1 0, 0 0))"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near WITHIN"
+  },
+  {
+   "query": "@shp:[WITHIN $poly]",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "2",
+    "poly",
+    "POLYGON((0 0, 1 1, 1 0, 0 0))"
+   ],
+   "expect": "GEOSHAPE{2 POLYGON((0 0, 1 1, 1 0, 0 0))}\n"
+  },
+  {
+   "query": "@shp:[CONTAINS $poly]",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "2",
+    "poly",
+    "POLYGON((0 0, 1 1, 1 0, 0 0))"
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 6 near CONTAINS"
+  },
+  {
+   "query": "@shp:[CONTAINS $poly]",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "2",
+    "poly",
+    "POLYGON((0 0, 1 1, 1 0, 0 0))"
+   ],
+   "expect": "GEOSHAPE{1 POLYGON((0 0, 1 1, 1 0, 0 0))}\n"
+  },
+  {
+   "query": "@n>$p",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    ""
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 3 near p"
+  },
+  {
+   "query": "@n>$p",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    ""
+   ],
+   "error": "SEARCH_NUMERIC_VALUE_INVALID Invalid numeric value () for parameter `p`"
+  },
+  {
+   "query": "$p",
+   "dialect": 1,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    ""
+   ],
+   "error": "SEARCH_SYNTAX Syntax error at offset 0 near p"
+  },
+  {
+   "query": "$p",
+   "dialect": 2,
+   "args": [
+    "PARAMS",
+    "2",
+    "p",
+    ""
+   ],
+   "expect": "\"\"\n"
+  }
+ ]
+}

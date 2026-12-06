@@ -185,7 +185,7 @@ namespace Test.Shared.Suites
         {
             SearchIndexDefinition ix = QueryIndex();
             QueryParseContext ctx = new QueryParseContext();
-            ctx.Synonyms = term => term == "fast" || term == "quick" ? new List<string> { "~0" } : null;
+            ctx.Synonyms = term => term == "fast" || term == "quick" ? new List<string> { "~grp1" } : null;
             List<string> failures = new List<string>();
             foreach (ExplainVector v in list)
             {

@@ -93,6 +93,10 @@ namespace PepperX.Core.DataTypes.Search
                 q.Status.ThrowIfError();
             }
 
+            // Evaluation (iterator building, which FT.EXPLAIN also runs) validates geo filters.
+            ValidateGeo(root, q.Status);
+            q.Status.ThrowIfError();
+
             QueryPlan plan = new QueryPlan();
             plan.Root = root;
             plan.Query = Encoding.UTF8.GetString(query);
@@ -163,6 +167,20 @@ namespace PepperX.Core.DataTypes.Search
                     if (!status.Ok) break;
                 }
             }
+        }
+
+        private static void ValidateGeo(QueryNode n, QueryStatus status)
+        {
+            if (!status.Ok) return;
+            if (n.Type == QueryNodeTypeEnum.Geo && n.Geo != null)
+            {
+                QueryGeoFilter gf = n.Geo;
+                if (gf.Unit == "<badunit>") status.Set(QueryNodes.SyntaxPrefix, "Invalid GeoFilter unit");
+                else if (gf.Latitude > 90 || gf.Latitude < -90 || gf.Longitude > 180 || gf.Longitude < -180) status.Set(QueryNodes.SyntaxPrefix, "Invalid GeoFilter lat/lon");
+                else if (gf.Radius <= 0) status.Set(QueryNodes.SyntaxPrefix, "Invalid GeoFilter radius");
+                return;
+            }
+            foreach (QueryNode child in n.Children) ValidateGeo(child, status);
         }
 
         private static QueryNode SetFilterNode(QueryParseState q, QueryNode root, QueryNode filter)

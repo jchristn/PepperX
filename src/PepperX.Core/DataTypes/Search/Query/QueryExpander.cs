@@ -157,7 +157,11 @@ namespace PepperX.Core.DataTypes.Search.Query
 
         private void Stem(Cursor cur, QueryNode token)
         {
-            if (_Language == SearchLanguageEnum.Chinese) return;
+            if (_Language == SearchLanguageEnum.Chinese)
+            {
+                ExpandChinese(cur, token);
+                return;
+            }
             if (!SnowballStemmer.HasStemmer(_Language)) return;
             string? stemmed = SnowballStemmer.StemRaw(_Language, token.Term);
             if (stemmed == null) return;
@@ -191,6 +195,28 @@ namespace PepperX.Core.DataTypes.Search.Query
             ExpandToken(cur, SnowballStemmer.StemPrefix + stemmed);
             if (!String.Equals(stemmed, token.Term, StringComparison.Ordinal)) ExpandToken(cur, stemmed);
             qn.FieldMask = origFm;
+        }
+
+        /// <summary>
+        /// <c>expandCn</c>: the term re-tokenized by the Chinese tokenizer, added as a (non-exact) phrase. The
+        /// friso dictionary segmenter is not ported: a term is kept whole (exact for ASCII words).
+        /// </summary>
+        private void ExpandChinese(Cursor cur, QueryNode token)
+        {
+            QueryNode ph = QueryNodes.Phrase(false);
+            QueryNode t = QueryNodes.New(QueryNodeTypeEnum.Token);
+            _State.NumTokens++;
+            t.Term = token.Term;
+            t.Expanded = true;
+            ph.Children.Add(t);
+            QueryNode qn = cur.Node;
+            if (qn.Type != QueryNodeTypeEnum.Union)
+            {
+                QueryNode un = QueryNodes.Union();
+                un.Children.Add(qn);
+                cur.Node = un;
+            }
+            cur.Node.Children.Add(ph);
         }
 
         private void ExpandToken(Cursor cur, string str)
