@@ -44,7 +44,8 @@ namespace PepperX.Core.DataTypes.Vectors
                     Quants = node.Vector,
                     L2 = node.L2,
                     Range = node.QuantsRange,
-                    NodeId = node.Id
+                    NodeId = node.Id,
+                    Level = node.Level
                 });
             }
             envelope.Count = envelope.Entries.Count;
@@ -73,7 +74,7 @@ namespace PepperX.Core.DataTypes.Vectors
             foreach (VectorSetEntry e in stored)
             {
                 if (set.Contains(e.Element)) continue;
-                set.AddStored(e.Element, e.Quants!, e.L2, e.Range, e.NodeId, e.Attributes, HnswGraph.DefaultEfConstruction);
+                set.AddStored(e.Element, e.Quants!, e.L2, e.Range, e.NodeId, e.Level ?? -1, e.Attributes, HnswGraph.DefaultEfConstruction);
             }
             return set;
         }

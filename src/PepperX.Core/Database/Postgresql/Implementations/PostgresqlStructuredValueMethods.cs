@@ -341,6 +341,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
             DateTime now = DateTime.UtcNow;
             List<HashFieldEntry>? liveFields = null;
+            Dictionary<byte[], DateTime?>? liveMembers = null;
             byte[]? jsonDocument = null;
             long count;
             long bytes = 0;
@@ -361,8 +362,26 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     count = l.Elements.Count;
                     break;
                 case SetEnvelope s:
-                    foreach (byte[] m in s.Members) bytes += PostgresqlMemberBytes.SetMember(m);
-                    count = s.Members.Count;
+                    if (s.MemberExpiries.Count == 0)
+                    {
+                        foreach (byte[] m in s.Members) bytes += PostgresqlMemberBytes.SetMember(m);
+                        count = s.Members.Count;
+                        break;
+                    }
+                    {
+                        // Members with an expiry keep it (D36); one already past is left out, as hash fields are.
+                        Dictionary<byte[], DateTime> expiries = s.ExpiryIndex();
+                        liveMembers = new Dictionary<byte[], DateTime?>(s.Members.Count, ByteOrder.Instance);
+                        foreach (byte[] m in s.Members)
+                        {
+                            DateTime at;
+                            bool has = expiries.TryGetValue(m, out at);
+                            if (has && at <= now) continue;
+                            liveMembers[m] = has ? at : (DateTime?)null;
+                            bytes += PostgresqlMemberBytes.SetMember(m);
+                        }
+                        count = liveMembers.Count;
+                    }
                     break;
                 case SortedSetEnvelope z:
                     foreach (SortedSetEntry e in z.Entries) bytes += PostgresqlMemberBytes.SortedSetMember(e.Member);
@@ -451,7 +470,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         await _Lists.InsertManyAsync(connection, extent.Id, l.Elements, token).ConfigureAwait(false);
                         break;
                     case SetEnvelope s:
-                        await _Sets.InsertManyAsync(connection, extent.Id, s.Members, token).ConfigureAwait(false);
+                        if (liveMembers != null) await _Sets.AddManyEachExpiryAsync(connection, tx, extent.Id, liveMembers, token).ConfigureAwait(false);
+                        else await _Sets.InsertManyAsync(connection, extent.Id, s.Members, token).ConfigureAwait(false);
                         break;
                     case SortedSetEnvelope z:
                         await _SortedSets.InsertManyAsync(connection, extent.Id, z.Entries, token).ConfigureAwait(false);
@@ -501,7 +521,15 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 case ValueTypeEnum.List:
                     return new ListEnvelope { Elements = await _Lists.ReadAllAsync(connection, tx, extent.Id, token).ConfigureAwait(false) };
                 case ValueTypeEnum.Set:
-                    return new SetEnvelope { Members = await _Sets.ReadAllAsync(connection, tx, extent.Id, token).ConfigureAwait(false) };
+                    {
+                        SetEnvelope set = new SetEnvelope();
+                        foreach (KeyValuePair<byte[], DateTime?> row in await _Sets.ReadAllWithExpiryAsync(connection, tx, extent.Id, token).ConfigureAwait(false))
+                        {
+                            set.Members.Add(row.Key);
+                            if (row.Value.HasValue) set.MemberExpiries.Add(new SetMemberExpiry(row.Key, row.Value.Value));
+                        }
+                        return set;
+                    }
                 case ValueTypeEnum.SortedSet:
                     return new SortedSetEnvelope { Entries = await _SortedSets.ReadAllAsync(connection, tx, extent.Id, token).ConfigureAwait(false) };
                 case ValueTypeEnum.Stream:

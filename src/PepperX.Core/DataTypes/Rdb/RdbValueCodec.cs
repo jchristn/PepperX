@@ -18,7 +18,8 @@ namespace PepperX.Core.DataTypes.Rdb
     /// text or binary scores, as ziplists and listpacks; hashes as hashtables, zipmaps, ziplists, listpacks, field
     /// templates, and every field-expiry form; streams versions 1 to 5 with consumer groups, pending entries,
     /// <c>XNACK</c> state, and idempotent producers. Module values are decoded to their annotated items
-    /// (<see cref="RdbModuleValue"/>).
+    /// (<see cref="RdbModuleValue"/>) and, with <see cref="MapModules"/>, to their type's envelope
+    /// (<see cref="RdbModuleCodec"/>).
     /// </para>
     /// <para>
     /// Encoding writes what Redis writes for the same value built from scratch, so payloads are byte-identical
@@ -68,6 +69,13 @@ namespace PepperX.Core.DataTypes.Rdb
         /// LZF-compress strings longer than 20 bytes when it saves space (<c>rdbcompression</c>, default true).
         /// </summary>
         public bool Compression { get; set; } = true;
+
+        /// <summary>
+        /// Map module values to their type's envelope when decoding (<see cref="RdbModuleCodec.Decode"/>), so a module
+        /// value that does not load is <c>ERR Bad data format</c> (default true). When false, module values keep only
+        /// their annotated items.
+        /// </summary>
+        public bool MapModules { get; set; } = true;
 
         /// <summary>
         /// <c>list-max-listpack-size</c> (default -2: 8 KiB nodes). Negative values -1 to -5 are byte limits of 4 to
@@ -356,7 +364,11 @@ namespace PepperX.Core.DataTypes.Rdb
                 case RdbObjectTypeEnum.StreamListpacks5:
                     return DecodeStream(r, t, compact);
                 case RdbObjectTypeEnum.Module2:
-                    return DecodeModule(r);
+                    {
+                        RdbValue module = DecodeModule(r);
+                        if (MapModules) module.Envelope = RdbModuleCodec.Decode(module.Module!);
+                        return module;
+                    }
                 default:
                     throw new RdbFormatException("RDB type " + type.ToString(CultureInfo.InvariantCulture) + " cannot be restored.");
             }
@@ -375,6 +387,10 @@ namespace PepperX.Core.DataTypes.Rdb
             {
                 EncodeModule(w, value.Module);
             }
+            else if (value.Envelope != null && RdbModuleCodec.IsModuleType(value.Envelope.ValueType))
+            {
+                EncodeModule(w, RdbModuleCodec.Encode(value.Envelope, value.KeyName));
+            }
             else if (value.ValueType == ValueTypeEnum.String)
             {
                 if (value.StringValue == null) throw new ArgumentException("A string value needs its bytes.", nameof(value));
@@ -389,7 +405,7 @@ namespace PepperX.Core.DataTypes.Rdb
                         EncodeList(w, l);
                         break;
                     case SetEnvelope s:
-                        EncodeSet(w, s, value.SetMemberExpiries);
+                        EncodeSet(w, s, value.SetMemberExpiries.Count > 0 ? value.SetMemberExpiries : EnvelopeExpiries(s));
                         break;
                     case SortedSetEnvelope z:
                         EncodeSortedSet(w, z);
@@ -597,6 +613,7 @@ namespace PepperX.Core.DataTypes.Rdb
                     }
             }
             if (env.Members.Count == 0) throw new RdbFormatException("Empty key.");
+            foreach (RdbSetMemberExpiry e in v.SetMemberExpiries) env.MemberExpiries.Add(new SetMemberExpiry(e.Member, DateTimeOffset.FromUnixTimeMilliseconds(e.ExpiresUnixMs).UtcDateTime));
             env.Count = env.Members.Count;
             return v;
         }
@@ -1147,6 +1164,13 @@ namespace PepperX.Core.DataTypes.Rdb
             if (fill < 0) return newSize > sizeLimit;
             if (newSize > _SizeSafetyLimit) return true;
             return newCount > countLimit;
+        }
+
+        private static List<RdbSetMemberExpiry> EnvelopeExpiries(SetEnvelope s)
+        {
+            List<RdbSetMemberExpiry> list = new List<RdbSetMemberExpiry>(s.MemberExpiries.Count);
+            foreach (SetMemberExpiry e in s.MemberExpiries) list.Add(new RdbSetMemberExpiry(e.Member, e.ToUnixMs()));
+            return list;
         }
 
         private void EncodeSet(RdbWriter w, SetEnvelope s, List<RdbSetMemberExpiry> expiries)

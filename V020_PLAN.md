@@ -119,7 +119,7 @@ decision in the table and in the Progress Log; do not drift silently.
 - **Multi-node Memory mode**, replication, and the Redis Cluster protocol. Durable mode is the
   multi-node option.
 - **Lua scripting and functions** (`EVAL`, `EVALSHA`, `SCRIPT`, `FUNCTION`, `FCALL`), **ACLs**,
-  **loading third-party modules** (`MODULE LOAD`), `MONITOR`, `CLIENT KILL`/`PAUSE`, `DEBUG`, `DUMP`/`RESTORE`, `MIGRATE`, `SWAPDB`,
+  **loading third-party modules** (`MODULE LOAD`), `MONITOR`, `CLIENT KILL`/`PAUSE`, `DEBUG`, `MIGRATE`, `SWAPDB`,
   `MOVE`, and sharded pub/sub (`SSUBSCRIBE`). These are server or cluster features, not data types.
 
 ---
@@ -653,7 +653,7 @@ which the handler also uses for dispatch, arity errors, and key extraction.
 | Strings | `GET`, `SET` (all options), `SETNX`, `SETEX`, `PSETEX`, `GETEX`, `GETSET`, `GETDEL`, `MGET`, `MSET`, `MSETNX`, `STRLEN`, `APPEND`, `GETRANGE`, `SUBSTR`, `SETRANGE`, `INCR`, `DECR`, `INCRBY`, `DECRBY`, `INCRBYFLOAT`, `LCS` | Both |
 | Bitmaps and bitfields | `SETBIT`, `GETBIT`, `BITCOUNT`, `BITPOS`, `BITOP` (every operation the pinned Redis supports), `BITFIELD`, `BITFIELD_RO` | Both |
 | HyperLogLog | `PFADD`, `PFCOUNT`, `PFMERGE` | Both |
-| Keys | `DEL`, `UNLINK`, `EXISTS`, `TYPE`, `KEYS`, `SCAN` (with `TYPE`), `RENAME`, `RENAMENX`, `COPY` (same db), `TOUCH`, `RANDOMKEY`, `OBJECT ENCODING/FREQ/IDLETIME/REFCOUNT/HELP`, `MEMORY USAGE/STATS` | Both (`OBJECT FREQ/IDLETIME` and `MEMORY` report real values in Memory mode and documented approximations in Durable mode) |
+| Keys | `DEL`, `UNLINK`, `EXISTS`, `TYPE`, `KEYS`, `SCAN` (with `TYPE`), `RENAME`, `RENAMENX`, `COPY` (same db), `TOUCH`, `RANDOMKEY`, `OBJECT ENCODING/FREQ/IDLETIME/REFCOUNT/HELP`, `MEMORY USAGE/STATS`, `DUMP`, `RESTORE` (REPLACE/ABSTTL/IDLETIME/FREQ, D36) | Both (`OBJECT FREQ/IDLETIME` and `MEMORY` report real values in Memory mode and documented approximations in Durable mode) |
 | Flush | `FLUSHDB [ASYNC\|SYNC]`, `FLUSHALL [ASYNC\|SYNC]` | Both (`FLUSHALL` clears every RESP-mapped container) |
 | Expiry | `EXPIRE`, `PEXPIRE`, `EXPIREAT`, `PEXPIREAT`, `PERSIST`, `TTL`, `PTTL`, `EXPIRETIME`, `PEXPIRETIME` | Both |
 | Hashes | `HSET`, `HSETNX`, `HGET`, `HMGET`, `HMSET`, `HGETALL`, `HDEL`, `HEXISTS`, `HLEN`, `HSTRLEN`, `HKEYS`, `HVALS`, `HINCRBY`, `HINCRBYFLOAT`, `HRANDFIELD`, `HSCAN`, `HGETDEL`, `HGETEX`, `HSETEX` | Both |
@@ -673,7 +673,7 @@ which the handler also uses for dispatch, arity errors, and key extraction.
 | Transactions | `MULTI`, `EXEC`, `DISCARD`, `WATCH`, `UNWATCH` | Both (D10) |
 | Pub/sub | `SUBSCRIBE`, `UNSUBSCRIBE`, `PSUBSCRIBE`, `PUNSUBSCRIBE`, `PUBLISH`, `PUBSUB CHANNELS/NUMSUB/NUMPAT` | Both (D18) |
 | Keyspace notifications | `__keyspace@<db>__:<key>`, `__keyevent@<db>__:<event>`, all Redis flag classes including hash-field-expiry events | Both (D19) |
-| Not supported | `EVAL*`, `SCRIPT`, `FUNCTION`, `FCALL*`, `ACL`, `MODULE`, `MONITOR`, `CLIENT KILL/PAUSE/UNPAUSE/UNBLOCK/TRACKING`, `DEBUG`, `SAVE`, `BGSAVE`, `BGREWRITEAOF`, `REPLICAOF`, `SLAVEOF`, `CLUSTER`, `SWAPDB`, `MOVE`, `MIGRATE`, `DUMP`, `RESTORE`, `SSUBSCRIBE`, `SPUBLISH`, `SUNSUBSCRIBE`, `WAIT`, `WAITAOF`, `FAILOVER`, `SHUTDOWN`, `PFDEBUG`, `PFSELFTEST`, `FT.ADD`/`FT.GET` and other commands the pinned Redis itself no longer ships | Reply `-ERR unknown command '<cmd>', with args beginning with: ...` exactly as Redis words it |
+| Not supported | `EVAL*`, `SCRIPT`, `FUNCTION`, `FCALL*`, `ACL`, `MODULE`, `MONITOR`, `CLIENT KILL/PAUSE/UNPAUSE/UNBLOCK/TRACKING`, `DEBUG`, `SAVE`, `BGSAVE`, `BGREWRITEAOF`, `REPLICAOF`, `SLAVEOF`, `CLUSTER`, `SWAPDB`, `MOVE`, `MIGRATE`, `SSUBSCRIBE`, `SPUBLISH`, `SUNSUBSCRIBE`, `WAIT`, `WAITAOF`, `FAILOVER`, `SHUTDOWN`, `PFDEBUG`, `PFSELFTEST`, `FT.ADD`/`FT.GET` and other commands the pinned Redis itself no longer ships | Reply `-ERR unknown command '<cmd>', with args beginning with: ...` exactly as Redis words it |
 
 **HyperLogLog** uses Redis's exact representation (the `HYLL` header, sparse and dense encodings,
 MurmurHash64A, the same register estimator), so `PFCOUNT` returns the same number Redis does for the
@@ -1177,14 +1177,14 @@ nodes; 1,000,000-document index built and searched within the Appendix B targets
 
 ## Phase M11F: DUMP and RESTORE (D36)
 
-- [ ] **M11F-01** `RdbValueCodec` in Core: Redis's RDB value encoding for every type (strings with
+- [x] **M11F-01** `RdbValueCodec` in Core: Redis's RDB value encoding for every type (strings with
   integer and LZF forms, listpack and quicklist lists, intset and listpack sets, listpack and skiplist
   sorted sets, listpack and hashtable hashes with field expiry, stream listpacks with groups, and the
   module types JSON, Bloom, Cuckoo, CMS, Top-K, t-digest, time series, and vector sets in the module
   value format the pinned Redis writes), the RDB version trailer, and CRC64 (Jones).
-- [ ] **M11F-02** `DUMP` and `RESTORE` (`REPLACE`, `ABSTTL`, `IDLETIME`, `FREQ`) on the contract and
+- [x] **M11F-02** `DUMP` and `RESTORE` (`REPLACE`, `ABSTTL`, `IDLETIME`, `FREQ`) on the contract and
   both engines, with the payload-version and checksum errors Redis gives.
-- [ ] **M11F-03** Round trips in both directions against Redis 8.12.1: a value dumped from Redis
+- [x] **M11F-03** Round trips in both directions against Redis 8.12.1: a value dumped from Redis
   restores into PepperX and reads back identically, and the reverse, for every type and encoding.
 
 **Tests:** T-RDB-01 to T-RDB-60. **Gate:** byte-for-byte `DUMP` equality with Redis where Redis's
@@ -2589,3 +2589,20 @@ deviation from this plan (new decisions go into §2 as well).
   branch's single check in each engine's copy path (`RedisErrors.ModuleCopyNotSupported`), and the sketch
   keyspace case keeps both sides' checks (COPY onto an existing key, refused REPLACE, envelope copies).
   Merged regression on net10.0: 4595 cases, 4531 passed, 0 failed, 64 skipped.
+- **2026-12-06: M11F (agent track, merged).** Module payloads for all eight module types in Redis 8.12.1's
+  format (JSON, Bloom, Cuckoo, Count-min, Top-K, t-digest, time series, vector sets), byte-identical where
+  Redis is deterministic, older encoding versions read; fixtures in `src/Test.Shared/Fixtures/rdb/modules-*.json`.
+  `IDumpEngine` is composed and `DumpCommandParser` registered, so RESP, `/command`, WebSocket, and MCP dispatch
+  DUMP and RESTORE. RESTORE options and error order (TTL, BUSYKEY, payload); a past TTL deletes with a `del`
+  event; `restore` events carry `overwritten` or `type_changed`; Memory checks limits before replacing and
+  applies IDLETIME and FREQ; Durable restores in one transaction. Set-member TTLs travel in envelopes, snapshot
+  codec version 2, and Durable rebuilds. Deviations: XADD IDMP state is dropped on restore; Durable accepts and
+  ignores IDLETIME and FREQ; a Top-K decay outside (0,1] is refused; a restored series drops its rules and source
+  key (as Redis). Redis findings: RESTORE IDLETIME has no effect in 8.12.1; DUMP never contains series rules;
+  Top-K items lose bytes after a NUL; HNSW levels are random, so vector DUMP is not deterministic; t-digest DUMP
+  compresses the live value; an uncompressed series chunk tail is uninitialized. Open: RESTORE REPLACE of a fed
+  time series doesn't unlink feeding rules; M12-03 must map `restore` and its reasons to keyspace events.
+  Merge: no textual conflicts. Merge defect fixed: restored sets, sorted sets, and lists did not record their
+  M10-06 encoding state, so a restored 200-member set shrunk to one member reported `listpack` (Redis keeps
+  `hashtable`, and `btree` for sorted sets); both engines now record it on restore (T-ENC-08, both targets).
+  Merged regression on net10.0: 4845 cases, 4799 passed, 0 failed, 46 skipped.

@@ -4,6 +4,8 @@ namespace Test.Shared.Suites
     using System.Collections.Generic;
     using System.Globalization;
     using System.Text;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.Rdb;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using Test.Shared.Suites.EngineContract;
@@ -62,6 +64,47 @@ namespace Test.Shared.Suites
                     }
                     Check.Equal(":0\r\n", await EngineScript.ExecuteAsync(engine, context, new string[] { "EXISTS", "r" }, ct), "emptied set deleted");
                 }
+            }));
+            cases.Add(RespCollectionCases.Engine(Suite, "T-ENC-08", "T-ENC-08: A restored set or sorted set past the listpack limits keeps hashtable and btree after shrinking (Redis 8.12.1 does)", async (engine, context, stack, ct) =>
+            {
+                string[] sadd = new string[202];
+                string[] zadd = new string[402];
+                sadd[0] = "SADD";
+                sadd[1] = "s";
+                zadd[0] = "ZADD";
+                zadd[1] = "z";
+                for (int i = 0; i < 200; i++)
+                {
+                    sadd[i + 2] = "m" + i.ToString(CultureInfo.InvariantCulture);
+                    zadd[(i * 2) + 2] = i.ToString(CultureInfo.InvariantCulture);
+                    zadd[(i * 2) + 3] = "m" + i.ToString(CultureInfo.InvariantCulture);
+                }
+                RespCollectionCases.Ok(await EngineScript.ExecuteAsync(engine, context, sadd, ct));
+                RespCollectionCases.Ok(await EngineScript.ExecuteAsync(engine, context, zadd, ct));
+                string[] keys = new string[] { "s", "z" };
+                foreach (string key in keys)
+                {
+                    DumpResult dumped = await engine.DumpAsync(context, new KeyRequest { Key = key }, ct);
+                    Check.NotNull(dumped.Payload, "DUMP " + key);
+                    await engine.RestoreAsync(context, new RestoreRequest { Key = key + "2", Payload = dumped.Payload! }, ct);
+                }
+                string[] srem = new string[201];
+                string[] zrem = new string[201];
+                srem[0] = "SREM";
+                srem[1] = "s2";
+                zrem[0] = "ZREM";
+                zrem[1] = "z2";
+                for (int i = 1; i < 200; i++)
+                {
+                    srem[i + 1] = "m" + i.ToString(CultureInfo.InvariantCulture);
+                    zrem[i + 1] = srem[i + 1];
+                }
+                Check.Equal(":199\r\n", await EngineScript.ExecuteAsync(engine, context, srem, ct), "SREM");
+                Check.Equal(":199\r\n", await EngineScript.ExecuteAsync(engine, context, zrem, ct), "ZREM");
+                string set = await EngineScript.ExecuteAsync(engine, context, new string[] { "OBJECT", "ENCODING", "s2" }, ct);
+                string zset = await EngineScript.ExecuteAsync(engine, context, new string[] { "OBJECT", "ENCODING", "z2" }, ct);
+                Check.True(set.EndsWith("\r\nhashtable\r\n", StringComparison.Ordinal) || set == "+hashtable\r\n", "restored set after shrinking: " + set.TrimEnd());
+                Check.True(zset.EndsWith("\r\nbtree\r\n", StringComparison.Ordinal) || zset == "+btree\r\n", "restored sorted set after shrinking: " + zset.TrimEnd());
             }));
             return new TestSuiteDescriptor(Suite, "T-ENC: encodings, empty values, and WRONGTYPE (M10-06)", cases);
         }

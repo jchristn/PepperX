@@ -46,6 +46,12 @@ namespace PepperX.Core.DataTypes.Vectors
         /// </summary>
         public ulong NodeId { get; set; } = 0;
 
+        /// <summary>
+        /// The node's HNSW level when known (a live graph or a <c>DUMP</c> payload), or null to draw one when the set is
+        /// built. Not part of the JSON envelope.
+        /// </summary>
+        public int? Level { get; set; } = null;
+
         #endregion
     }
 }

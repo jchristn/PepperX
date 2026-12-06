@@ -79,6 +79,7 @@ namespace PepperX.Core.DataTypes
         IValueEngine,
         IDataTypeTransactionEngine,
         IJsonEngine,
+        PepperX.Core.DataTypes.Rdb.IDumpEngine,
         IDisposable
     {
         /// <summary>

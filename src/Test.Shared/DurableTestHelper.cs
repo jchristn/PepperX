@@ -112,6 +112,18 @@ namespace Test.Shared
                             bytes += PostgresqlMemberBytes.ListElement(e);
                         }
                         break;
+                    case SetEnvelope s when s.MemberExpiries.Count > 0:
+                        Dictionary<byte[], DateTime> expiries = s.ExpiryIndex();
+                        Dictionary<byte[], DateTime?> timed = new Dictionary<byte[], DateTime?>(ByteOrder.Instance);
+                        foreach (byte[] m in s.Members)
+                        {
+                            DateTime at;
+                            timed[m] = expiries.TryGetValue(m, out at) ? at : (DateTime?)null;
+                        }
+                        MemberCountResult added = await pg.Sets.AddManyEachExpiryAsync(conn, tx, extent.Id, timed, token).ConfigureAwait(false);
+                        count += added.Count;
+                        bytes += added.Bytes;
+                        break;
                     case SetEnvelope s:
                         foreach (byte[] m in s.Members)
                         {

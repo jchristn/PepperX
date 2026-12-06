@@ -691,7 +691,8 @@ namespace PepperX.Core.Database.Postgresql
         /// <param name="container">Container.</param>
         /// <param name="extent">Row the event is about.</param>
         /// <param name="command">Redis event name for <c>Modified</c>, or null.</param>
-        internal void QueueEvent(ObjectEventTypeEnum type, DataTypeContainer container, Extent extent, string? command)
+        /// <param name="reason">Event reason, or null.</param>
+        internal void QueueEvent(ObjectEventTypeEnum type, DataTypeContainer container, Extent extent, string? command, string? reason = null)
         {
             _CommandEvents.Add(new ObjectEvent
             {
@@ -705,8 +706,23 @@ namespace PepperX.Core.Database.Postgresql
                 Command = command,
                 Version = extent.Version,
                 ExpiresUtc = extent.ExpiresUtc,
+                Reason = reason,
                 TimestampUtc = DateTime.UtcNow
             });
+        }
+
+        /// <summary>
+        /// Name the <c>Written</c> event a string written in this command publishes after commit.
+        /// </summary>
+        /// <param name="extentId">Row the string was written to (from <see cref="WriteStringAsync"/>).</param>
+        /// <param name="command">Redis event name.</param>
+        /// <param name="reason">Event reason, or null.</param>
+        internal void NameStringEvent(string extentId, string command, string? reason)
+        {
+            StagedObjectWrite? staged;
+            if (!_StagedById.TryGetValue(extentId, out staged)) return;
+            staged.EventCommand = command;
+            staged.EventReason = reason;
         }
 
         /// <summary>

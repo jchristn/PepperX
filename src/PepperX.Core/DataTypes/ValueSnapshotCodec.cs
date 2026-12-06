@@ -19,12 +19,18 @@ namespace PepperX.Core.DataTypes
     /// Layout: <c>"PXV" 0x01</c> (codec version 1), the <see cref="ValueTypeEnum"/> as one byte, the member count as
     /// a varint, then the members; a stream follows its entries with its counters and groups.
     /// </para>
+    /// <para>
+    /// Codec version 2 (<c>"PXV" 0x02</c>) is written only for a set with member expiries (D36): each member is
+    /// followed by a flag byte and, when the flag is 1, its expiry as Unix milliseconds, as hash fields are. Every
+    /// other value is still written as version 1, and both versions decode.
+    /// </para>
     /// </summary>
     public static class ValueSnapshotCodec
     {
         #region Private-Members
 
         private static readonly byte[] _Magic = new byte[] { (byte)'P', (byte)'X', (byte)'V', 0x01 };
+        private static readonly byte _SetExpiryVersion = 0x02;
 
         #endregion
 
@@ -42,7 +48,10 @@ namespace PepperX.Core.DataTypes
 
             using (BinaryWriter w = new BinaryWriter(destination, Encoding.UTF8, leaveOpen: true))
             {
-                w.Write(_Magic);
+                SetEnvelope? expiringSet = envelope as SetEnvelope;
+                bool setExpiries = expiringSet != null && expiringSet.MemberExpiries.Count > 0;
+                w.Write(_Magic, 0, 3);
+                w.Write(setExpiries ? _SetExpiryVersion : _Magic[3]);
                 w.Write((byte)envelope.ValueType);
                 switch (envelope)
                 {
@@ -69,7 +78,26 @@ namespace PepperX.Core.DataTypes
                         break;
                     case SetEnvelope s:
                         w.Write7BitEncodedInt64(s.Members.Count);
-                        foreach (byte[] m in s.Members) WriteBytes(w, m);
+                        if (!setExpiries)
+                        {
+                            foreach (byte[] m in s.Members) WriteBytes(w, m);
+                            break;
+                        }
+                        Dictionary<byte[], DateTime> expiries = s.ExpiryIndex();
+                        foreach (byte[] m in s.Members)
+                        {
+                            WriteBytes(w, m);
+                            DateTime at;
+                            if (expiries.TryGetValue(m, out at))
+                            {
+                                w.Write((byte)1);
+                                w.Write(new DateTimeOffset(at).ToUnixTimeMilliseconds());
+                            }
+                            else
+                            {
+                                w.Write((byte)0);
+                            }
+                        }
                         break;
                     case SortedSetEnvelope z:
                         w.Write7BitEncodedInt64(z.Entries.Count);
@@ -134,9 +162,11 @@ namespace PepperX.Core.DataTypes
                     {
                         throw new ExtentCorruptException("Not a PepperX value snapshot.");
                     }
-                    if (magic[3] != _Magic[3]) throw new ExtentCorruptException("Unsupported value snapshot codec version " + magic[3] + ".");
+                    if (magic[3] != _Magic[3] && magic[3] != _SetExpiryVersion) throw new ExtentCorruptException("Unsupported value snapshot codec version " + magic[3] + ".");
+                    bool memberExpiries = magic[3] == _SetExpiryVersion;
 
                     ValueTypeEnum type = (ValueTypeEnum)r.ReadByte();
+                    if (memberExpiries && type != ValueTypeEnum.Set) throw new ExtentCorruptException("Value snapshot codec version 2 holds only sets.");
                     long count = r.Read7BitEncodedInt64();
                     if (count < 0) throw new ExtentCorruptException("Negative member count in value snapshot.");
                     ValueEnvelope result;
@@ -163,7 +193,15 @@ namespace PepperX.Core.DataTypes
                             break;
                         case ValueTypeEnum.Set:
                             SetEnvelope s = new SetEnvelope { Members = new List<byte[]>(Capacity(count)) };
-                            for (long i = 0; i < count; i++) s.Members.Add(ReadBytes(r));
+                            for (long i = 0; i < count; i++)
+                            {
+                                byte[] member = ReadBytes(r);
+                                s.Members.Add(member);
+                                if (!memberExpiries) continue;
+                                byte flag = r.ReadByte();
+                                if (flag == 1) s.MemberExpiries.Add(new SetMemberExpiry(member, DateTimeOffset.FromUnixTimeMilliseconds(r.ReadInt64()).UtcDateTime));
+                                else if (flag != 0) throw new ExtentCorruptException("Invalid member expiry flag in value snapshot.");
+                            }
                             result = s;
                             break;
                         case ValueTypeEnum.SortedSet:

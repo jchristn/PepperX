@@ -132,7 +132,16 @@ namespace PepperX.Core.Database.Postgresql
                 case ValueTypeEnum.List:
                     return new ListEnvelope { Elements = await Pg.Lists.ReadAllAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false) };
                 case ValueTypeEnum.Set:
-                    return new SetEnvelope { Members = await Pg.Sets.ReadAllAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false) };
+                    {
+                        SetEnvelope set = new SetEnvelope();
+                        Dictionary<byte[], DateTime?> rows = await Pg.Sets.ReadAllWithExpiryAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false);
+                        foreach (KeyValuePair<byte[], DateTime?> row in rows)
+                        {
+                            set.Members.Add(row.Key);
+                            if (row.Value.HasValue) set.MemberExpiries.Add(new SetMemberExpiry(row.Key, row.Value.Value));
+                        }
+                        return set;
+                    }
                 case ValueTypeEnum.SortedSet:
                     return new SortedSetEnvelope { Entries = await Pg.SortedSets.ReadAllAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false) };
                 case ValueTypeEnum.Stream:
@@ -177,7 +186,27 @@ namespace PepperX.Core.Database.Postgresql
                 case ListEnvelope l:
                     return await Pg.Lists.InsertManyAsync(s.Connection, e.Id, l.Elements, token).ConfigureAwait(false);
                 case SetEnvelope st:
-                    return await Pg.Sets.InsertManyAsync(s.Connection, e.Id, st.Members, token).ConfigureAwait(false);
+                    {
+                        if (st.MemberExpiries.Count == 0) return await Pg.Sets.InsertManyAsync(s.Connection, e.Id, st.Members, token).ConfigureAwait(false);
+                        Dictionary<byte[], DateTime> index = st.ExpiryIndex();
+                        Dictionary<byte[], DateTime?> members = new Dictionary<byte[], DateTime?>(st.Members.Count, ByteOrder.Instance);
+                        foreach (byte[] m in st.Members)
+                        {
+                            DateTime at;
+                            if (index.TryGetValue(m, out at))
+                            {
+                                // A member whose expiry has passed at the command clock is left out, as for hash fields.
+                                if (at <= s.Now) continue;
+                                members[m] = at;
+                            }
+                            else
+                            {
+                                members[m] = null;
+                            }
+                        }
+                        if (members.Count == 0) return new MemberCountResult(0, 0);
+                        return await Pg.Sets.AddManyEachExpiryAsync(s.Connection, s.Transaction, e.Id, members, token).ConfigureAwait(false);
+                    }
                 case SortedSetEnvelope z:
                     return await Pg.SortedSets.InsertManyAsync(s.Connection, e.Id, z.Entries, token).ConfigureAwait(false);
                 case StreamEnvelope x:

@@ -476,7 +476,28 @@ namespace PepperX.Core.Services
             {
                 foreach (Extent old in replaced) FinishOldExtent(old);
             }
-            _Events?.Publish(ObjectEventTypeEnum.Written, staged.Container.Id, staged.Container.Name, staged.Extent.Key, staged.Extent.Id, staged.Extent.SizeBytes, staged.Extent.ExpiresUtc);
+            if (staged.EventCommand == null && staged.EventReason == null)
+            {
+                _Events?.Publish(ObjectEventTypeEnum.Written, staged.Container.Id, staged.Container.Name, staged.Extent.Key, staged.Extent.Id, staged.Extent.SizeBytes, staged.Extent.ExpiresUtc);
+                return;
+            }
+
+            if (_Events == null || !_Events.Enabled) return;
+            _Events.Publish(new ObjectEvent
+            {
+                EventType = ObjectEventTypeEnum.Written,
+                ContainerId = staged.Container.Id,
+                ContainerName = staged.Container.Name,
+                Key = staged.Extent.Key,
+                ExtentId = staged.Extent.Id,
+                SizeBytes = staged.Extent.SizeBytes,
+                ValueType = ValueTypeEnum.String,
+                Command = staged.EventCommand,
+                Reason = staged.EventReason,
+                Version = staged.Extent.Version,
+                ExpiresUtc = staged.Extent.ExpiresUtc,
+                TimestampUtc = DateTime.UtcNow
+            });
         }
 
         /// <summary>

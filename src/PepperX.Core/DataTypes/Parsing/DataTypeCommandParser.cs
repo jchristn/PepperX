@@ -195,6 +195,7 @@ namespace PepperX.Core.DataTypes.Parsing
             all.AddRange(TimeSeriesCommandParser.Specs);
             all.AddRange(ProbabilisticCommandParser.Specs);
             all.AddRange(VectorSetCommandParser.Specs);
+            all.AddRange(PepperX.Core.DataTypes.Rdb.DumpCommandParser.Specs);
             return all;
         }
 

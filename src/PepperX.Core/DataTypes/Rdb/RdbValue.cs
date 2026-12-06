@@ -52,6 +52,12 @@ namespace PepperX.Core.DataTypes.Rdb
         /// </summary>
         public RdbModuleValue? Module { get; set; } = null;
 
+        /// <summary>
+        /// The key the value is dumped from. Only the time series module value records it (RedisTimeSeries writes the
+        /// series key name first); it is ignored on load, where the value takes the key <c>RESTORE</c> names.
+        /// </summary>
+        public string KeyName { get; set; } = String.Empty;
+
         #endregion
 
         #region Constructors-and-Factories

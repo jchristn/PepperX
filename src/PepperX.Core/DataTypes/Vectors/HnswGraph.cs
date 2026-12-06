@@ -200,12 +200,31 @@ namespace PepperX.Core.DataTypes.Vectors
         /// <returns>The new node.</returns>
         public HnswNode InsertQuantized(byte[] quants, float l2, float range, ulong id, byte[] element, byte[]? attributes, int ef)
         {
+            return InsertQuantized(quants, l2, range, id, -1, element, attributes, ef);
+        }
+
+        /// <summary>
+        /// Insert an already normalized and quantized vector at a given level (a node restored from a <c>DUMP</c>
+        /// payload or a live graph keeps its level, so the rebuilt graph links as the original did).
+        /// </summary>
+        /// <param name="quants">Stored vector bytes (<see cref="QuantBytes"/> long).</param>
+        /// <param name="l2">L2 norm to report the vector with.</param>
+        /// <param name="range">Q8 range.</param>
+        /// <param name="id">Node id to keep, or 0 to assign the next one.</param>
+        /// <param name="level">Level (0 to <see cref="MaxLevels"/> - 1), or -1 to draw one.</param>
+        /// <param name="element">Element.</param>
+        /// <param name="attributes">Attributes or null.</param>
+        /// <param name="ef">Build exploration factor.</param>
+        /// <returns>The new node.</returns>
+        public HnswNode InsertQuantized(byte[] quants, float l2, float range, ulong id, int level, byte[] element, byte[]? attributes, int ef)
+        {
+            if (level >= MaxLevels) throw new ArgumentOutOfRangeException(nameof(level));
             if (quants == null) throw new ArgumentNullException(nameof(quants));
             if (quants.Length != QuantBytes) throw new ArgumentException("The stored vector has the wrong length for the graph.", nameof(quants));
             if (element == null) throw new ArgumentNullException(nameof(element));
             if (id == 0) id = ++LastId;
             else if (id > LastId) LastId = id;
-            HnswNode node = new HnswNode(id, RandomLevel(), (byte[])quants.Clone(), l2, range, element, attributes, M);
+            HnswNode node = new HnswNode(id, level < 0 ? RandomLevel() : level, (byte[])quants.Clone(), l2, range, element, attributes, M);
             Link(node, ef);
             return node;
         }

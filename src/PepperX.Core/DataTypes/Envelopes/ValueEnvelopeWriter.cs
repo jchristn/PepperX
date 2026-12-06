@@ -89,6 +89,7 @@ namespace PepperX.Core.DataTypes.Envelopes
                             w.WriteStartArray("Value");
                             foreach (byte[] m in s.Members) WriteBytes(w, m, base64);
                             w.WriteEndArray();
+                            WriteMemberExpiries(w, s, base64);
                             break;
                         case SortedSetEnvelope z:
                             w.WriteStartArray("Value");
@@ -170,6 +171,16 @@ namespace PepperX.Core.DataTypes.Envelopes
                 w.WriteString(Text(f.Field, base64), TimeText(f.ExpiresUtc.Value));
             }
             if (any) w.WriteEndObject();
+        }
+
+        private static void WriteMemberExpiries(Utf8JsonWriter w, SetEnvelope s, bool base64)
+        {
+            if (s.MemberExpiries.Count == 0) return;
+            List<SetMemberExpiry> ordered = new List<SetMemberExpiry>(s.MemberExpiries);
+            ordered.Sort((a, b) => ByteOrder.Instance.Compare(a.Member, b.Member));
+            w.WriteStartObject("MemberExpiresUtc");
+            foreach (SetMemberExpiry e in ordered) w.WriteString(Text(e.Member, base64), TimeText(e.ExpiresUtc));
+            w.WriteEndObject();
         }
 
         private static void WriteStream(Utf8JsonWriter w, StreamEnvelope x, bool base64)

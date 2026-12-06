@@ -162,6 +162,7 @@ namespace Test.Shared.Suites
                     RebuildCase("T-DSN-10", "Rebuild restores a set as of its snapshot", DurableTestHelper.Set("x", "y", "z")),
                     RebuildCase("T-DSN-11", "Rebuild restores a sorted set as of its snapshot", DurableTestHelper.SortedSet(new string[] { "a", "b", "c" }, new double[] { 1.5, Double.NegativeInfinity, 1.5 })),
                     RebuildCase("T-DSN-12", "Rebuild restores a stream with groups and pending entries", StreamWithGroups()),
+                    RebuildCase("T-DSN-25", "Rebuild restores a set with member expiries (snapshot codec version 2)", SetWithTtl()),
 
                     Case("T-DSN-13", "Rebuild with a mix of strings and structured values", async (stack, root, ct) =>
                     {
@@ -555,6 +556,13 @@ namespace Test.Shared.Suites
                     Check.True(restored.ExpiresUtc.HasValue && Math.Abs((restored.ExpiresUtc.Value - source.ExpiresUtc!.Value).TotalSeconds) < 1, "key expiry restored");
                     byte[] actual = (await DurableTestHelper.EncodedAsync(fresh, seeded.Id, ct))!;
                     Check.True(DurableTestHelper.Same(expected, actual), "members identical to the snapshot");
+                    SetEnvelope? timedSet = value as SetEnvelope;
+                    if (timedSet != null && timedSet.MemberExpiries.Count > 0)
+                    {
+                        SetEnvelope back = (SetEnvelope)ValueSnapshotCodec.Decode(actual);
+                        Check.Equal(timedSet.MemberExpiries.Count, back.MemberExpiries.Count, "member expiries restored");
+                        foreach (SetMemberExpiry e in timedSet.MemberExpiries) Check.Equal(e.ExpiresUtc, back.GetExpiry(e.Member) ?? DateTime.MinValue, "member expiry");
+                    }
                     Container container = (await fresh.Containers.ReadByIdAsync(c.Id, ct))!;
                     Check.Equal(1L, container.ObjectCount, "object count");
                     Check.Equal(source.MemberBytes, container.TotalBytes, "container bytes");
@@ -583,6 +591,13 @@ namespace Test.Shared.Suites
             h.Fields.Add(new HashFieldEntry(DurableTestHelper.B("keep"), DurableTestHelper.B("1")));
             h.Fields.Add(new HashFieldEntry(DurableTestHelper.B("ttl"), DurableTestHelper.B("2"), new DateTime(2099, 1, 1, 0, 0, 0, DateTimeKind.Utc)));
             return h;
+        }
+
+        private static SetEnvelope SetWithTtl()
+        {
+            SetEnvelope s = DurableTestHelper.Set("keep", "ttl", "other");
+            s.MemberExpiries.Add(new SetMemberExpiry(DurableTestHelper.B("ttl"), new DateTime(2099, 1, 1, 0, 0, 0, 250, DateTimeKind.Utc)));
+            return s;
         }
 
         private static StreamEnvelope StreamWithGroups()

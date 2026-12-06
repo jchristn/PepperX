@@ -376,6 +376,43 @@ namespace Test.Shared.Suites
             cases.Add(Case("T-ENV-59", "A 1.5 MiB List envelope reads in under twice its size in allocations", () => CheckAllocations(MakeLargeList())));
             cases.Add(Case("T-ENV-60", "A 1.5 MiB Hash envelope reads in under twice its size in allocations", () => CheckAllocations(MakeLargeHash())));
 
+            cases.Add(Case("T-ENV-61", "Set member expiries: JSON MemberExpiresUtc round trip, paging, and validation", () =>
+            {
+                DateTime far = new DateTime(2100, 1, 1, 0, 0, 0, 500, DateTimeKind.Utc);
+                SetEnvelope set = new SetEnvelope { Members = Bs("a", "b", "c") };
+                set.MemberExpiries.Add(new SetMemberExpiry(B("c"), far));
+                set.MemberExpiries.Add(new SetMemberExpiry(B("a"), far.AddDays(1)));
+                string json = Render(set);
+                Check.True(json.Contains("\"MemberExpiresUtc\":{\"a\":\"2100-01-02T00:00:00.500Z\",\"c\":\"2100-01-01T00:00:00.500Z\"}", StringComparison.Ordinal), "member expiries in member order: " + json);
+                SetEnvelope back = (SetEnvelope)RoundTrip(set);
+                Check.Equal(2, back.MemberExpiries.Count, "expiries kept");
+                Check.Equal(far, back.GetExpiry(B("c")) ?? DateTime.MinValue, "expiry of c");
+                Check.True(back.GetExpiry(B("b")) == null, "b has no expiry");
+
+                SetEnvelope page = (SetEnvelope)ValueEnvelopePager.Page(set, 0, 1, 100000);
+                Check.Equal(1, page.Members.Count, "one member on the page");
+                Check.Equal(page.GetExpiry(page.Members[0]) == null ? 0 : 1, page.MemberExpiries.Count, "a page keeps only its members' expiries");
+
+                Check.False(Render(new SetEnvelope { Members = Bs("a") }).Contains("MemberExpiresUtc", StringComparison.Ordinal), "no expiries, no property");
+                Bad("{\"Type\":\"Set\",\"Value\":[\"a\"],\"MemberExpiresUtc\":{\"b\":\"2100-01-01T00:00:00Z\"}}", "$.MemberExpiresUtc['b']", "not in Value");
+            }));
+
+            cases.Add(Case("T-ENV-62", "Snapshot codec: a set with member expiries writes version 2 and round trips; other values stay version 1", () =>
+            {
+                DateTime far = new DateTime(2100, 1, 1, 0, 0, 0, 123, DateTimeKind.Utc);
+                SetEnvelope set = new SetEnvelope { Members = Bs("x", "y") };
+                set.MemberExpiries.Add(new SetMemberExpiry(B("y"), far));
+                byte[] v2 = ValueSnapshotCodec.Encode(set);
+                byte[] v1 = ValueSnapshotCodec.Encode(new SetEnvelope { Members = Bs("x", "y") });
+                Check.False(v1.AsSpan().SequenceEqual(v2), "the encodings differ");
+                SetEnvelope back = (SetEnvelope)ValueSnapshotCodec.Decode(v2);
+                Check.Equal(2, back.Members.Count, "members");
+                Check.Equal(1, back.MemberExpiries.Count, "member expiries");
+                Check.Equal(far, back.GetExpiry(B("y")) ?? DateTime.MinValue, "expiry of y to the millisecond");
+                Check.Equal(0, ((SetEnvelope)ValueSnapshotCodec.Decode(v1)).MemberExpiries.Count, "version 1 set has none");
+                Check.Equal(Convert.ToHexString(v1), Convert.ToHexString(ValueSnapshotCodec.Encode(ValueSnapshotCodec.Decode(v1))), "version 1 sets re-encode unchanged");
+            }));
+
             return new TestSuiteDescriptor(Suite, "Value envelope and snapshot codec (T-ENV)", cases);
         }
 

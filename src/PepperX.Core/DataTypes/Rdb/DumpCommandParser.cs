@@ -8,9 +8,10 @@ namespace PepperX.Core.DataTypes.Rdb
     using PepperX.Core.Exceptions;
 
     /// <summary>
-    /// Parses <c>DUMP</c> and <c>RESTORE</c> into requests with Redis's errors. Not yet listed in
-    /// <see cref="DataTypeCommandParser"/> (M11F-02 registers <see cref="Specs"/>); until then use <see cref="TryParse(CommandArguments, out DataTypeCommand?)"/>.
-    /// The commands run against an engine implementing <see cref="IDumpEngine"/>.
+    /// Parses <c>DUMP</c> and <c>RESTORE</c> into requests with Redis's errors. <see cref="Specs"/> are registered in
+    /// <see cref="DataTypeCommandParser"/>, so every protocol that dispatches commands runs them;
+    /// <see cref="TryParse(CommandArguments, out DataTypeCommand?)"/> parses only these two. The commands run on the
+    /// engine's <see cref="IDumpEngine"/>.
     /// </summary>
     public static class DumpCommandParser
     {
@@ -67,18 +68,11 @@ namespace PepperX.Core.DataTypes.Rdb
 
         #region Private-Methods
 
-        private static IDumpEngine AsDumpEngine(IDataTypeEngine engine)
-        {
-            IDumpEngine? dump = engine as IDumpEngine;
-            if (dump == null) throw new NotSupportedException("The engine does not implement DUMP and RESTORE.");
-            return dump;
-        }
-
         private static DataTypeCommand ParseDump(CommandArguments args, DataTypeCommandSpec spec)
         {
             KeyRequest request = new KeyRequest { Key = args.Key(1) };
             return new DataTypeCommand<KeyRequest, DumpResult>(spec, request,
-                (e, c, r, t) => AsDumpEngine(e).DumpAsync(c, r, t), DumpReplies.Dump);
+                (e, c, r, t) => e.DumpAsync(c, r, t), DumpReplies.Dump);
         }
 
         private static DataTypeCommand ParseRestore(CommandArguments args, DataTypeCommandSpec spec)
@@ -125,7 +119,7 @@ namespace PepperX.Core.DataTypes.Rdb
             else request.Ttl = ttl;
 
             return new DataTypeCommand<RestoreRequest, OkResult>(spec, request,
-                (e, c, r, t) => AsDumpEngine(e).RestoreAsync(c, r, t), DumpReplies.Restore);
+                (e, c, r, t) => e.RestoreAsync(c, r, t), DumpReplies.Restore);
         }
 
         #endregion
