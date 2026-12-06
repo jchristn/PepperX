@@ -225,10 +225,27 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// Analytics settings (D41, M25.8): the request recorder, rollup tiers and retention, bounds, and capture
+        /// options. Never null.
+        /// </summary>
+        public AnalyticsSettings Analytics
+        {
+            get
+            {
+                return _Analytics;
+            }
+            set
+            {
+                _Analytics = value ?? new AnalyticsSettings();
+            }
+        }
+
         #endregion
 
         #region Private-Members
 
+        private AnalyticsSettings _Analytics = new AnalyticsSettings();
         private LoggingSettings _Logging = new LoggingSettings();
         private DatabaseSettings _Database = new DatabaseSettings();
         private StorageSettings _Storage = new StorageSettings();
@@ -323,6 +340,7 @@ namespace PepperX.Core.Settings
             if (!_Storage.Memory.Validate(_Storage.MaxObjectBytes, out error)) return false;
             if (!_Resp.Validate(out error)) return false;
             if (!_Backups.Validate(out error)) return false;
+            if (!_Analytics.Validate(out error)) return false;
             error = null;
             return true;
         }

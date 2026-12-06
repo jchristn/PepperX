@@ -166,6 +166,21 @@ namespace PepperX.Core.Responses
         public int RequestHistoryMemoryMaxEntries { get; set; } = 0;
 
         /// <summary>
+        /// The <c>Analytics</c> block (M25.8): recorder, tiers, retention, bounds, and capture options.
+        /// </summary>
+        public AnalyticsSettingsView Analytics
+        {
+            get
+            {
+                return _Analytics;
+            }
+            set
+            {
+                _Analytics = value ?? new AnalyticsSettingsView();
+            }
+        }
+
+        /// <summary>
         /// After an update: the settings that changed and took effect at once, by their settings-file path (for example <c>Storage.Memory.EvictionPolicy</c>).
         /// </summary>
         public List<string> AppliedLive
@@ -221,6 +236,7 @@ namespace PepperX.Core.Responses
         private MemoryStorageSettings _Memory = new MemoryStorageSettings();
         private StructuredValueSettingsView _StructuredValues = new StructuredValueSettingsView();
         private RespDataTypeSettingsView _RespDataTypes = new RespDataTypeSettingsView();
+        private AnalyticsSettingsView _Analytics = new AnalyticsSettingsView();
 
         #endregion
 
@@ -266,7 +282,8 @@ namespace PepperX.Core.Responses
                 Memory = settings.Storage.Memory.Clone(),
                 StructuredValues = StructuredValueSettingsView.FromSettings(settings.Storage),
                 RespDataTypes = RespDataTypeSettingsView.FromSettings(settings.Resp),
-                RequestHistoryMemoryMaxEntries = settings.RequestHistory.MemoryMaxEntries
+                RequestHistoryMemoryMaxEntries = settings.RequestHistory.MemoryMaxEntries,
+                Analytics = AnalyticsSettingsView.FromSettings(settings.Analytics)
             };
 
             ret.Protocols.Add(new ProtocolEndpoint("REST", settings.Rest.Enabled, settings.Rest.Hostname, settings.Rest.Port, settings.Rest.Ssl ? "https" : "http"));

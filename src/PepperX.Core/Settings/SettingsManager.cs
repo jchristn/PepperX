@@ -136,6 +136,15 @@ namespace PepperX.Core.Settings
                 settings.Storage.VectorExactScanThreshold = parsedThreshold;
             }
 
+            string? analyticsEnabled = Environment.GetEnvironmentVariable("PEPPERX_ANALYTICS_ENABLED");
+            if (!String.IsNullOrWhiteSpace(analyticsEnabled))
+            {
+                string value = analyticsEnabled.Trim();
+                if (value == "1" || String.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) settings.Analytics.Enabled = true;
+                else if (value == "0" || String.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) settings.Analytics.Enabled = false;
+                else throw new ArgumentException("PEPPERX_ANALYTICS_ENABLED '" + analyticsEnabled + "' is not valid: use true or false.");
+            }
+
             string? dbHost = Environment.GetEnvironmentVariable("PEPPERX_DB_HOSTNAME");
             if (!String.IsNullOrEmpty(dbHost)) settings.Database.Hostname = dbHost;
 
