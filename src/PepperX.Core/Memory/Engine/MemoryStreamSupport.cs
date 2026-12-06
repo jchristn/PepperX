@@ -219,6 +219,9 @@ namespace PepperX.Core.Memory.Engine
             if (length == 0 || spec.Strategy == StreamTrimStrategyEnum.None) return 0;
 
             bool byMinId = spec.Strategy == StreamTrimStrategyEnum.MinId;
+            long max = spec.MaxLength < 0 ? 0 : spec.MaxLength;
+            if (spec.Approximate) return TrimNodes(stream, spec, policy, byMinId, max);
+
             long target;
             if (byMinId)
             {
@@ -229,16 +232,8 @@ namespace PepperX.Core.Memory.Engine
             }
             else
             {
-                long max = spec.MaxLength < 0 ? 0 : spec.MaxLength;
                 if (length <= max) return 0;
                 target = length - max;
-            }
-
-            if (spec.Approximate)
-            {
-                target -= target % _NodeSize;
-                long limit = spec.Limit.HasValue ? spec.Limit.Value : _NodeSize * _NodeSize;
-                if (limit > 0 && target > limit) target = limit - (limit % _NodeSize);
             }
 
             if (target <= 0) return 0;
@@ -258,6 +253,39 @@ namespace PepperX.Core.Memory.Engine
                 if (policy == StreamReferencePolicyEnum.DelRef) RemoveReferences(stream, id);
             }
 
+            return remove.Count;
+        }
+
+        /// <summary>
+        /// Redis's approximate trim (<c>streamTrim</c> with <c>~</c>) over nodes of <see cref="NodeSize"/> entries
+        /// counted from the head: whole nodes go while the stream stays at or above <c>MAXLEN</c> (or the node ends
+        /// below <c>MINID</c>) and the work stays within <c>LIMIT</c> (0 for none); the first node that cannot go
+        /// whole stops it. Only <c>KEEPREF</c> removes whole nodes, so the other policies trim nothing this way.
+        /// </summary>
+        private static long TrimNodes(MemoryStreamValue stream, StreamTrimSpec spec, StreamReferencePolicyEnum policy, bool byMinId, long max)
+        {
+            long limit = spec.Limit.HasValue ? spec.Limit.Value : _NodeSize * _NodeSize;
+            long remaining = stream.Entries.Count;
+            List<StreamId> remove = new List<StreamId>();
+            List<StreamId> node = new List<StreamId>();
+            using (IEnumerator<MemoryStreamEntry> walk = stream.Entries.Range(StreamId.Min, StreamId.Max, false).GetEnumerator())
+            {
+                bool more = true;
+                while (more)
+                {
+                    node.Clear();
+                    while (node.Count < _NodeSize && (more = walk.MoveNext())) node.Add(walk.Current.Id);
+                    if (node.Count == 0) break;
+                    if (!byMinId && remaining <= max) break;
+                    if (limit > 0 && remove.Count + node.Count > limit) break;
+                    bool eligible = byMinId ? node[node.Count - 1] < spec.MinId : remaining - node.Count >= max;
+                    if (!eligible || policy != StreamReferencePolicyEnum.KeepRef) break;
+                    remove.AddRange(node);
+                    remaining -= node.Count;
+                }
+            }
+
+            foreach (StreamId id in remove) stream.RemoveEntry(id);
             return remove.Count;
         }
 
@@ -295,10 +323,12 @@ namespace PepperX.Core.Memory.Engine
         /// <returns>Lag.</returns>
         internal static long? Lag(MemoryStreamValue stream, MemoryStreamGroup group)
         {
+            // Redis streamReplyWithCGLag.
             if (stream.EntriesAdded == 0) return 0;
             MemoryStreamEntry? first = stream.Entries.First;
-            StreamId firstId = first != null ? first.Id : StreamId.Min;
-            if (group.EntriesRead != _InvalidEntriesRead && !HasTombstones(stream, group.LastDeliveredId) && group.LastDeliveredId >= firstId)
+            if (first == null) return 0;
+            if (group.LastDeliveredId < first.Id && stream.MaxDeletedId < first.Id) return stream.Entries.Count;
+            if (group.EntriesRead != _InvalidEntriesRead && !HasTombstones(stream, group.LastDeliveredId))
                 return stream.EntriesAdded - group.EntriesRead;
             long read = EstimateDistance(stream, group.LastDeliveredId);
             if (read == _InvalidEntriesRead) return null;
@@ -314,6 +344,7 @@ namespace PepperX.Core.Memory.Engine
             if (stream.EntriesAdded == 0) return 0;
             long length = stream.Entries.Count;
             if (length == 0 && id <= stream.LastId) return stream.EntriesAdded;
+            if (id != StreamId.Min && id < stream.MaxDeletedId) return _InvalidEntriesRead;
             int cmpLast = id.CompareTo(stream.LastId);
             if (cmpLast == 0) return stream.EntriesAdded;
             if (cmpLast > 0) return _InvalidEntriesRead;

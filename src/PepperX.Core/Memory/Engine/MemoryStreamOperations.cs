@@ -26,6 +26,7 @@ namespace PepperX.Core.Memory.Engine
         private static readonly string _SetIdTooSmall = "ERR The ID specified in XSETID is smaller than the target stream top item";
         private static readonly string _SetIdEntriesAdded = "ERR The entries_added specified in XSETID is smaller than the target stream length";
         private static readonly string _SetIdMaxDeleted = "ERR The ID specified in XSETID is smaller than the provided max_deleted_entry_id";
+        private static readonly string _SetIdBelowCurrentMaxDeleted = "ERR The ID specified in XSETID is smaller than current max_deleted_entry_id";
 
         private readonly MemoryEngineCore _Core;
 
@@ -260,13 +261,14 @@ namespace PepperX.Core.Memory.Engine
                 MemoryEntry? entry;
                 MemoryStreamValue? stream = _Core.Lookup<MemoryStreamValue>(container, request.Key, out entry);
                 if (stream == null || entry == null || container == null) throw new CommandException(RedisErrors.NoSuchKey);
+                if (request.LastId < stream.MaxDeletedId) throw new CommandException(_SetIdBelowCurrentMaxDeleted);
                 MemoryStreamEntry? top = stream.Entries.Last;
                 if (top != null && request.LastId < top.Id) throw new CommandException(_SetIdTooSmall);
                 if (request.EntriesAdded.HasValue && request.EntriesAdded.Value < stream.Entries.Count) throw new CommandException(_SetIdEntriesAdded);
 
                 stream.LastId = request.LastId;
                 if (request.EntriesAdded.HasValue) stream.EntriesAdded = request.EntriesAdded.Value;
-                if (request.MaxDeletedId.HasValue) stream.MaxDeletedId = request.MaxDeletedId.Value;
+                if (request.MaxDeletedId.HasValue && request.MaxDeletedId.Value != StreamId.Min) stream.MaxDeletedId = request.MaxDeletedId.Value;
                 _Core.Settle(container, entry, 0, true);
                 _Core.Touched(entry);
                 _Core.PublishModified(container, entry, "xsetid");
@@ -393,7 +395,7 @@ namespace PepperX.Core.Memory.Engine
                 if (stream == null || entry == null || container == null) throw new CommandException(RedisErrors.GroupKeyMissing);
                 MemoryStreamGroup group = GroupForKey(stream, request.Key, request.Group);
                 group.LastDeliveredId = request.StartKind == StreamReadStartKindEnum.NewEntries ? stream.LastId : request.StartId;
-                group.EntriesRead = request.EntriesRead.HasValue ? request.EntriesRead.Value : MemoryStreamSupport.InvalidEntriesRead;
+                group.EntriesRead = request.EntriesRead.HasValue ? Math.Min(request.EntriesRead.Value, stream.EntriesAdded) : MemoryStreamSupport.InvalidEntriesRead;
                 _Core.Settle(container, entry, 0, true);
                 _Core.Touched(entry);
                 _Core.PublishModified(container, entry, "xgroup-setid");
@@ -993,7 +995,7 @@ namespace PepperX.Core.Memory.Engine
                 MemoryStreamEntry? last = stream.Entries.Last;
                 result.Length = length;
                 result.RadixTreeKeys = nodes;
-                result.RadixTreeNodes = nodes + 1;
+                result.RadixTreeNodes = Math.Max(1, nodes);
                 result.LastGeneratedId = stream.LastId;
                 result.MaxDeletedEntryId = stream.MaxDeletedId;
                 result.EntriesAdded = stream.EntriesAdded;
@@ -1224,7 +1226,7 @@ namespace PepperX.Core.Memory.Engine
             StreamId start = request.StartKind == StreamReadStartKindEnum.NewEntries ? stream.LastId : request.StartId;
             MemoryStreamGroup? group = stream.CreateGroup(new ByteKey(request.Group), start);
             if (group == null) throw new CommandException(RedisErrors.BusyGroup);
-            group.EntriesRead = request.EntriesRead.HasValue ? request.EntriesRead.Value : MemoryStreamSupport.InvalidEntriesRead;
+            group.EntriesRead = request.EntriesRead.HasValue ? Math.Min(request.EntriesRead.Value, stream.EntriesAdded) : MemoryStreamSupport.InvalidEntriesRead;
         }
 
         private static MemoryStreamGroup GroupForKey(MemoryStreamValue stream, string key, byte[] name)
