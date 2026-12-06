@@ -197,6 +197,10 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
 - S3 `GetBucketTagging` on a bucket without tags returned an empty `TagSet`; it now fails with
   `404 NoSuchTagSet`, as Amazon S3 does.
 - The S3 error for a copy onto itself without `REPLACE` now carries Amazon S3's message.
+- Typed Memory engine calls stored the caller's byte arrays and returned the stored ones, so code calling
+  the engine in process (and REST, WebSockets, and MCP) could change a stored value by changing an array
+  it passed in or got back. Every typed call now copies both ways, as envelopes already did; the RESP
+  handler sets the new `DataTypeContext.SharesBuffers` and skips the copies.
 - Lazily expired set members notified `sexpired` (and `del`) on every command that read the set, in both
   modes, where Redis notifies only commands that name the member (`SISMEMBER`, `SMISMEMBER`, `SMOVE`) or
   work on the whole set (`SADD`, `SPOP`, `SRANDMEMBER`, the `STORE` forms of set algebra). Reads such as
