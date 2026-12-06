@@ -131,13 +131,18 @@ namespace PepperX.Core.Storage.Disk
                 Directory.CreateDirectory(Path.GetDirectoryName(finalPath)!);
                 Directory.CreateDirectory(_TempDir);
 
-                string payloadTemp = Path.Combine(_TempDir, header.ExtentId + ".payload.tmp");
-                string extentTemp = Path.Combine(_TempDir, header.ExtentId + _ExtentExtension + ".tmp");
+                // Each write gets its own temp names, and both files are opened shared rather than exclusive: on Unix
+                // FileShare is emulated with flock, and an asynchronous FileStream can release its handle (and the
+                // lock) a moment after the last write completes, so exclusive locks failed under load as "used by
+                // another process" (M21). The files are private to this call, so the lock protects nothing.
+                string unique = "." + Guid.NewGuid().ToString("N");
+                string payloadTemp = Path.Combine(_TempDir, header.ExtentId + unique + ".payload.tmp");
+                string extentTemp = Path.Combine(_TempDir, header.ExtentId + unique + _ExtentExtension + ".tmp");
 
                 try
                 {
                     HashResult hash;
-                    using (FileStream payloadOut = new FileStream(payloadTemp, FileMode.Create, FileAccess.Write, FileShare.None, _CopyBufferBytes, FileOptions.Asynchronous))
+                    using (FileStream payloadOut = new FileStream(payloadTemp, FileMode.Create, FileAccess.Write, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous))
                     {
                         hash = await HashHelper.CopyAndHashAsync(payload, payloadOut, token).ConfigureAwait(false);
                     }
@@ -147,7 +152,7 @@ namespace PepperX.Core.Storage.Disk
                     header.Md5 = hash.Md5;
 
                     using (FileStream payloadIn = new FileStream(payloadTemp, FileMode.Open, FileAccess.Read, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous))
-                    using (FileStream extentOut = new FileStream(extentTemp, FileMode.Create, FileAccess.Write, FileShare.None, _CopyBufferBytes, FileOptions.Asynchronous))
+                    using (FileStream extentOut = new FileStream(extentTemp, FileMode.Create, FileAccess.Write, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous))
                     {
                         await ExtentFormatWriter.WriteAsync(extentOut, header, payloadIn, token).ConfigureAwait(false);
                         await extentOut.FlushAsync(token).ConfigureAwait(false);
