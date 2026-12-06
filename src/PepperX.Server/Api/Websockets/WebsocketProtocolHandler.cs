@@ -49,6 +49,11 @@ namespace PepperX.Server.Api.Websockets
         /// </summary>
         public MemoryAdminService? Memory { get; set; } = null;
 
+        /// <summary>
+        /// The node's storage mode, reported by the <c>Health</c> operation; set by the host before <c>Start</c>.
+        /// </summary>
+        public PepperX.Core.Enums.ServerModeEnum Mode { get; set; } = PepperX.Core.Enums.ServerModeEnum.Durable;
+
         #endregion
 
         #region Private-Members
@@ -217,8 +222,17 @@ namespace PepperX.Server.Api.Websockets
             }
             catch (Exception ex)
             {
+                // Answer with the request's own RequestId whenever the JSON is readable, so a client waiting on
+                // that id (for example after sending an operation this node does not know) gets its error at once.
                 PepperXTelemetry.RecordWs("malformed", 0.0, false);
-                return Malformed("Unparseable request: " + ex.Message);
+                string? requestId;
+                string? unknownOperation;
+                ReadEnvelopeIds(data, out requestId, out unknownOperation);
+                WsResponseEnvelope malformed = unknownOperation != null
+                    ? Malformed("Unsupported operation '" + unknownOperation + "'.")
+                    : Malformed("Unparseable request: " + ex.Message);
+                malformed.RequestId = requestId;
+                return malformed;
             }
 
             string operation = request.Operation.ToString();
@@ -263,7 +277,7 @@ namespace PepperX.Server.Api.Websockets
             switch (request.Operation)
             {
                 case WsOperationEnum.Health:
-                    return Ok(request, new { Name = Constants.ProductName, Version = Constants.ProductVersion });
+                    return Ok(request, new { Name = Constants.ProductName, Version = Constants.ProductVersion, Mode = Mode.ToString() });
 
                 case WsOperationEnum.ContainerCreate:
                     return Ok(request, await _Containers.CreateAsync(Bind<ContainerCreateRequest>(request.Body) ?? new ContainerCreateRequest(), ct).ConfigureAwait(false), 201);
@@ -642,6 +656,34 @@ namespace PepperX.Server.Api.Websockets
                 StatusCode = statusCode,
                 Error = new ApiErrorResponse(error, message, statusCode)
             };
+        }
+
+        private static void ReadEnvelopeIds(byte[] data, out string? requestId, out string? unknownOperation)
+        {
+            requestId = null;
+            unknownOperation = null;
+            try
+            {
+                using (System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(data))
+                {
+                    if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) return;
+                    foreach (System.Text.Json.JsonProperty p in doc.RootElement.EnumerateObject())
+                    {
+                        if (String.Equals(p.Name, "RequestId", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == System.Text.Json.JsonValueKind.String)
+                            requestId = p.Value.GetString();
+                        if (String.Equals(p.Name, "Operation", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == System.Text.Json.JsonValueKind.String)
+                        {
+                            string name = p.Value.GetString() ?? String.Empty;
+                            WsOperationEnum known;
+                            if (!Enum.TryParse(name, true, out known) || !Enum.IsDefined(known)) unknownOperation = name;
+                        }
+                    }
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // Not JSON at all: there is no id to echo.
+            }
         }
 
         private static WsResponseEnvelope Malformed(string message)

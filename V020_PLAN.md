@@ -1219,14 +1219,14 @@ to Redis in the parity scripts.
   search.
 - [x] **M13-02** `CommandRoutes`: `POST /command` and `POST /transaction` per
   [§5.4](#54-the-command-interface).
-- [ ] **M13-03** Health and stats `Mode`; `GET /v1.0/admin/memory` and
+- [x] **M13-03** Health and stats `Mode`; `GET /v1.0/admin/memory` and
   `/v1.0/admin/memory/top-keys` (Memory); Durable stats gain per-type key counts and snapshot lag.
-- [ ] **M13-04** Settings GET and PUT with the new blocks, live-versus-restart reporting, and
+- [x] **M13-04** Settings GET and PUT with the new blocks, live-versus-restart reporting, and
   data-loss warnings on mode changes; restart confirmation and rehydrate refusal in Memory mode
   (D14); cache `Applicable` (D21).
-- [ ] **M13-05** Fluent OpenAPI annotations for every new and changed route, with schemas for each
+- [x] **M13-05** Fluent OpenAPI annotations for every new and changed route, with schemas for each
   envelope type, request and response examples, the new error codes, and a `Data Types` tag.
-- [ ] **M13-06** Request history captures the new routes.
+- [x] **M13-06** Request history captures the new routes.
 
 **Tests:** T-API-01 to T-API-70, T-CMD-01 to T-CMD-50. **Gate:** `/openapi.json` validates and
 Swagger UI renders every new route with examples.
@@ -1235,11 +1235,11 @@ Swagger UI renders every new route with examples.
 
 ## Phase M14: S3, WebSockets, and MCP
 
-- [ ] **M14-01** S3: envelope reads and writes keyed on `Content-Type`,
+- [x] **M14-01** S3: envelope reads and writes keyed on `Content-Type`,
   `x-amz-meta-pepperx-value-type`, `ListObjectsV2` sizes, `503 SlowDown` on Memory-mode OOM.
-- [ ] **M14-02** WebSockets: `ValueType` and `Value` on read and write, `Command` and `Transaction`
+- [x] **M14-02** WebSockets: `ValueType` and `Value` on read and write, `Command` and `Transaction`
   operations, `Modified` events, `ValueTypes` subscription filter, a `Memory` stats operation.
-- [ ] **M14-03** MCP: `valueType`/`value` on object tools, `pepperx_command`, `pepperx_transaction`,
+- [x] **M14-03** MCP: `valueType`/`value` on object tools, `pepperx_command`, `pepperx_transaction`,
   `pepperx_memory_stats`, `pepperx_memory_top_keys`, `mode` in `pepperx_stats`, and tool
   descriptions that explain data types and the mode, so an agent can use them without reading the
   docs.
@@ -1250,18 +1250,18 @@ Swagger UI renders every new route with examples.
 
 ## Phase M15: Telemetry and Grafana
 
-- [ ] **M15-01** Instruments: `pepperx.memory.used_bytes`, `.limit_bytes`, `.rss_bytes`, `.keys` (by
+- [x] **M15-01** Instruments: `pepperx.memory.used_bytes`, `.limit_bytes`, `.rss_bytes`, `.keys` (by
   container and type), `.evictions` (by policy), `.oom_rejections`, `.keyspace.hits`, `.misses`;
   `pepperx.datatype.operations` and `.operation.duration` (by type and command);
   `pepperx.resp.pubsub.messages`, `.subscribers`; `pepperx.resp.transactions` (by outcome);
   `pepperx.resp.blocked_clients`; `pepperx.snapshot.writes`, `.lag_seconds`, `.dirty`.
-- [ ] **M15-02** Resource attribute `pepperx.mode`.
-- [ ] **M15-03** No span per Memory-mode command beyond the RESP command span; spans for eviction
+- [x] **M15-02** Resource attribute `pepperx.mode`.
+- [x] **M15-03** No span per Memory-mode command beyond the RESP command span; spans for eviction
   passes, active expiry passes, snapshot passes, and Durable data-type transactions.
 - [ ] **M15-04** Grafana: `pepperx-memory.json` (Memory) and `pepperx-data-types.json` (both modes:
   operations by type, latency by command, transactions, pub/sub, blocked clients, snapshot lag), and
   a mode row on the overview dashboard.
-- [ ] **M15-05** Rate-limited log lines for eviction pressure, OOM refusals, snapshot lag, and
+- [x] **M15-05** Rate-limited log lines for eviction pressure, OOM refusals, snapshot lag, and
   policy or limit changes. Keys only at Debug; values never.
 
 **Tests:** T-TEL-01 to T-TEL-25. **Gate:** both dashboards show live data in the compose repro.

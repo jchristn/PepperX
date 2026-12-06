@@ -372,6 +372,7 @@ namespace PepperX.Server
                 _WsHandler = new WebsocketProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Events, _Settings.Websocket, _Settings.Notifications, _Logging, dataTypeService);
                 _WsHandler.Backups = Backups;
                 _WsHandler.Memory = MemoryAdmin;
+                _WsHandler.Mode = _Mode;
                 _WsHandler.Start();
                 _Logging.Info(_Header + "WebSocket listener started on port " + _Settings.Websocket.Port);
             }

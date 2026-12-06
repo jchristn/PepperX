@@ -469,6 +469,22 @@ namespace Test.Shared.Suites
                 }
             }));
 
+            cases.Add(SharedCase("T-WST-31", "An unknown operation is answered with 400 and its RequestId; Health reports the mode (beyond the catalog)", skip, async (c, ct) =>
+            {
+                using (ClientWebSocket ws = await WebsocketProtocolSuite.ConnectAsync(ct))
+                {
+                    await SendTextAsync(ws, "{\"RequestId\":\"x1\",\"Operation\":\"NoSuchOperation\"}", ct);
+                    using (JsonDocument doc = JsonDocument.Parse(await ReceiveTextAsync(ws, ct)))
+                    {
+                        Check.Equal("x1", doc.RootElement.GetProperty("RequestId").GetString(), "correlated");
+                        Check.Equal(400, doc.RootElement.GetProperty("StatusCode").GetInt32(), "400");
+                        Check.True(doc.RootElement.GetRawText().Contains("NoSuchOperation", StringComparison.Ordinal), "names the operation");
+                    }
+                    WsResponseEnvelope h = await WebsocketProtocolSuite.SendReceiveAsync(ws, new { RequestId = "h", Operation = "Health" }, ct);
+                    Check.Equal(IsMemory() ? "Memory" : "Durable", DataTypeApi.Parse(CommandInterfaceSuite.Json(h.Result)).GetProperty("Mode").GetString(), "Mode");
+                }
+            }));
+
             // T-MCT-11 to 30: MCP memory tools, mode, and cross-checks.
             cases.Add(SharedCase("T-MCT-11", "pepperx_memory_stats reports the memory section (Durable: applicable false)", skip, async (c, ct) =>
             {

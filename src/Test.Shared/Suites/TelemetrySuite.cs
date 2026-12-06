@@ -414,7 +414,32 @@ namespace Test.Shared.Suites
                         }
                     }
                 })
-            };
+,
+                Case("T-TEL-26", "Eviction pressure and OOM refusals log at most once per interval (M15-05, beyond the catalog)", null, async ct =>
+                {
+                    await WithStoreAsync(MemoryTestHelper.SixteenMiB, "allkeys-lru", async (store, engine, ctx, capture) =>
+                    {
+                        using (LoggingModule logging = new LoggingModule())
+                        using (PepperX.Core.Services.TelemetryMonitorService monitor = new PepperX.Core.Services.TelemetryMonitorService(store, null, logging))
+                        {
+                            logging.Settings.EnableConsole = false;
+                            monitor.LogInterval = TimeSpan.FromHours(1);
+                            string mb = new string('p', 1024 * 1024);
+                            for (int i = 0; i < 20; i++) await RunAsync(engine, ctx, ct, "SET", "a" + i, mb);
+                            await monitor.CheckAsync(ct);
+                            for (int i = 0; i < 20; i++) await RunAsync(engine, ctx, ct, "SET", "b" + i, mb);
+                            await monitor.CheckAsync(ct);
+                            Check.Equal(1L, monitor.EvictionWarnings, "one eviction warning within the interval");
+
+                            store.ApplySettings(new MemoryStorageSettings { MaxMemoryBytes = MemoryTestHelper.SixteenMiB, EvictionPolicy = "noeviction" });
+                            for (int i = 0; i < 3; i++) await FailsAsync(engine, ctx, ct, "SET", "huge" + i, new string('q', 20 * 1024 * 1024));
+                            await monitor.CheckAsync(ct);
+                            await FailsAsync(engine, ctx, ct, "SET", "huge9", new string('q', 20 * 1024 * 1024));
+                            await monitor.CheckAsync(ct);
+                            Check.Equal(1L, monitor.OomWarnings, "one OOM warning within the interval");
+                        }
+                    });
+                })            };
 
             return new TestSuiteDescriptor(Suite, "Telemetry instruments, resource, and spans (M15)", cases);
         }

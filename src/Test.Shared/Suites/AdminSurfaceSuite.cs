@@ -506,6 +506,8 @@ namespace Test.Shared.Suites
                     }
                     JsonElement memoryPut = paths.GetProperty("/v1.0/admin/memory").GetProperty("put").GetProperty("responses");
                     Check.True(memoryPut.TryGetProperty("409", out _) && memoryPut.TryGetProperty("400", out _), "error codes on PUT /admin/memory");
+                    string backupRef = paths.GetProperty("/v1.0/backups").GetProperty("post").GetProperty("responses").GetProperty("201").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString()!;
+                    Check.True(backupRef.EndsWith("/Backup", StringComparison.Ordinal), "backup create references the Backup schema");
                     JsonElement schemas = doc.GetProperty("components").GetProperty("schemas");
                     foreach (string name in new string[] { "MemoryStatisticsResponse", "MemoryTopKeysResponse", "MemoryUpdateRequest", "ServerSettingsResponse", "UpdateSettingsRequest", "StatisticsResponse", "SnapshotStatisticsResponse", "Backup", "BackupCreateRequest" })
                     {
