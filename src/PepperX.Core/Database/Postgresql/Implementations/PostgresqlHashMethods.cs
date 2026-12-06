@@ -474,6 +474,24 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <summary>
+        /// Whether an extent is still an active hash whose key has not expired on the database clock.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when live.</returns>
+        public async Task<bool> IsLiveHashAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string extentId, CancellationToken token = default)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(HashQueries.IsLiveHash, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                object? result = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                return result != null && result != DBNull.Value;
+            }
+        }
+
+        /// <summary>
         /// Tombstone a hash left with no members; the caller releases container counters and destroys it.
         /// </summary>
         /// <param name="connection">Open connection.</param>

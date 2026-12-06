@@ -142,6 +142,13 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string TryKeyLock = "SELECT pg_try_advisory_xact_lock(@id);";
 
         /// <summary>
+        /// Whether an extent is still an active, live hash on the database clock (the sweeper re-checks under the
+        /// key lock).
+        /// </summary>
+        internal const string IsLiveHash =
+            "SELECT 1 FROM extents WHERE id = @eid AND state = 'Active' AND value_type = 1 AND (expires_utc IS NULL OR expires_utc > clock_timestamp());";
+
+        /// <summary>
         /// Tombstone an active hash by id when it has no members left; the column list is appended after
         /// <c>RETURNING</c>.
         /// </summary>

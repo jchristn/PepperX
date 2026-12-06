@@ -1,0 +1,201 @@
+namespace Test.Shared.Suites
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Globalization;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using Npgsql;
+    using PepperX.Core.Database.Postgresql;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Events;
+    using PepperX.Core.Models;
+    using PepperX.Core.Responses;
+    using Test.Shared.Suites.EngineContract;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// T-DHF cases: hash field expiry on the Durable engine (M8-05). Lazy expiry and its member accounting, and
+    /// the expiry sweeper's removal of expired fields under the key lock, with its events.
+    /// </summary>
+    public static class DurableHashFieldExpirySuite
+    {
+        private const string SuiteId = "DurableHashFieldExpiry";
+
+        /// <summary>
+        /// Build the suite.
+        /// </summary>
+        /// <returns>Suite descriptor.</returns>
+        public static TestSuiteDescriptor Build()
+        {
+            return new TestSuiteDescriptor(
+                suiteId: SuiteId,
+                displayName: "Durable hash field expiry (lazy expiry, sweeper)",
+                cases: new List<TestCaseDescriptor>
+                {
+                    DbTest.StackCase(SuiteId, "T-DHF-01", "An expired field is absent to reads and counted by HLEN until a write or the sweeper removes it", async (stack, ct) =>
+                    {
+                        DataTypeContext context = await ContextAsync(stack, ct);
+                        using (PostgresqlDataTypeEngine engine = stack.CreateEngine())
+                        {
+                            await ExpectAsync(engine, context, ":3\r\n", ct, "HSET", "h", "a", "1", "b", "2", "c", "3");
+                            await ExpectAsync(engine, context, "*2\r\n:1\r\n:1\r\n", ct, "HPEXPIREAT", "h", SoonMs(300), "FIELDS", "2", "a", "b");
+                            await Task.Delay(600, ct);
+                            await ExpectAsync(engine, context, "_\r\n", ct, "HGET", "h", "a");
+                            await ExpectAsync(engine, context, ":0\r\n", ct, "HEXISTS", "h", "b");
+                            await ExpectAsync(engine, context, "%1\r\n$1\r\nc\r\n$1\r\n3\r\n", ct, "HGETALL", "h");
+                            await ExpectAsync(engine, context, ":3\r\n", ct, "HLEN", "h");
+
+                            // Overwriting an expired field replies as new and reuses the row; deleting one is not counted.
+                            await ExpectAsync(engine, context, ":1\r\n", ct, "HSET", "h", "a", "9");
+                            await ExpectAsync(engine, context, ":3\r\n", ct, "HLEN", "h");
+                            await ExpectAsync(engine, context, "*1\r\n:-1\r\n", ct, "HTTL", "h", "FIELDS", "1", "a");
+                            await ExpectAsync(engine, context, ":0\r\n", ct, "HDEL", "h", "b");
+                            await ExpectAsync(engine, context, ":2\r\n", ct, "HLEN", "h");
+                            await ExpectAsync(engine, context, ":1\r\n", ct, "HINCRBY", "h", "n", "1");
+                            await ExpectAsync(engine, context, ":3\r\n", ct, "HLEN", "h");
+                        }
+                    }),
+
+                    DbTest.StackCase(SuiteId, "T-DHF-02", "The sweeper removes expired fields, records the change once, and publishes Modified hexpired", async (stack, ct) =>
+                    {
+                        DataTypeContext context = await ContextAsync(stack, ct);
+                        using (PostgresqlDataTypeEngine engine = stack.CreateEngine())
+                        using (ObjectEventSubscription sub = stack.Events.Subscribe(new ObjectEventFilter { Containers = new List<string> { context.Container.Name } }))
+                        {
+                            await ExpectAsync(engine, context, ":3\r\n", ct, "HSET", "h", "a", "1", "b", "22", "c", "3");
+                            await ExpectAsync(engine, context, "*2\r\n:1\r\n:1\r\n", ct, "HPEXPIREAT", "h", SoonMs(300), "FIELDS", "2", "a", "b");
+                            Extent before = (await stack.Db.Extents.ReadActiveAsync(context.Container.Id, "h", ct))!;
+                            await Task.Delay(600, ct);
+
+                            long removed = await stack.Sweeper.SweepHashFieldsAsync(ct);
+                            Check.True(removed >= 2, "at least the two expired fields were removed");
+                            await ExpectAsync(engine, context, ":1\r\n", ct, "HLEN", "h");
+                            Extent after = (await stack.Db.Extents.ReadActiveAsync(context.Container.Id, "h", ct))!;
+                            Check.Equal(before.Version + 1, after.Version, "one version step for the sweep");
+                            Check.Equal(2L, after.MemberBytes, "member bytes of c=3");
+                            Check.Equal(2L, after.SizeBytes, "size follows member bytes");
+
+                            ObjectEvent? evt = await NextMatchingAsync(sub, ObjectEventTypeEnum.Modified, "hexpired");
+                            Check.NotNull(evt, "Modified hexpired event");
+                            Check.Equal("h", evt!.Key, "event key");
+                            Check.Equal(after.Version, evt.Version ?? -1, "event version");
+
+                            await stack.Sweeper.SweepHashFieldsAsync(ct);
+                            await ExpectAsync(engine, context, ":1\r\n", ct, "HLEN", "h");
+                        }
+                    }),
+
+                    DbTest.StackCase(SuiteId, "T-DHF-03", "The sweeper deletes a hash whose last field expired and publishes Deleted", async (stack, ct) =>
+                    {
+                        DataTypeContext context = await ContextAsync(stack, ct);
+                        using (PostgresqlDataTypeEngine engine = stack.CreateEngine())
+                        using (ObjectEventSubscription sub = stack.Events.Subscribe(new ObjectEventFilter { Containers = new List<string> { context.Container.Name } }))
+                        {
+                            await ExpectAsync(engine, context, ":1\r\n", ct, "HSET", "gone", "a", "1");
+                            await ExpectAsync(engine, context, "*1\r\n:1\r\n", ct, "HPEXPIREAT", "gone", SoonMs(300), "FIELDS", "1", "a");
+                            await Task.Delay(600, ct);
+                            await stack.Sweeper.SweepHashFieldsAsync(ct);
+
+                            Check.True(await stack.Db.Extents.ReadActiveAsync(context.Container.Id, "gone", ct) == null, "the key is gone");
+                            ObjectEvent? deleted = await NextMatchingAsync(sub, ObjectEventTypeEnum.Deleted, null);
+                            Check.NotNull(deleted, "Deleted event");
+                            await ExpectAsync(engine, context, ":0\r\n", ct, "HLEN", "gone");
+                        }
+                    }),
+
+                    DbTest.StackCase(SuiteId, "T-DHF-04", "The sweeper skips a hash whose key lock is held and removes its fields on a later pass", async (stack, ct) =>
+                    {
+                        DataTypeContext context = await ContextAsync(stack, ct);
+                        PostgresqlMetadataDatabaseDriver pg = DurableTestHelper.Pg(stack.Db);
+                        using (PostgresqlDataTypeEngine engine = stack.CreateEngine())
+                        {
+                            await ExpectAsync(engine, context, ":2\r\n", ct, "HSET", "busy", "a", "1", "b", "2");
+                            await ExpectAsync(engine, context, "*1\r\n:1\r\n", ct, "HPEXPIREAT", "busy", SoonMs(300), "FIELDS", "1", "a");
+                            await Task.Delay(600, ct);
+
+                            await using (NpgsqlConnection conn = await pg.DataSource.OpenConnectionAsync(ct))
+                            await using (NpgsqlTransaction tx = await conn.BeginTransactionAsync(ct))
+                            {
+                                await pg.KeyLocks.AcquireAsync(conn, tx, context.Container.Id, "busy", ct);
+                                await stack.Sweeper.SweepHashFieldsAsync(ct);
+                                Extent held = (await stack.Db.Extents.ReadActiveAsync(context.Container.Id, "busy", ct))!;
+                                Check.Equal(2L, held.MemberCount, "nothing removed while the key is locked");
+                                await tx.RollbackAsync(ct);
+                            }
+
+                            await stack.Sweeper.SweepHashFieldsAsync(ct);
+                            await ExpectAsync(engine, context, ":1\r\n", ct, "HLEN", "busy");
+                        }
+                    }),
+
+                    DbTest.StackCase(SuiteId, "T-DHF-05", "HSCAN pages a large hash by cursor, returning every live field exactly once", async (stack, ct) =>
+                    {
+                        DataTypeContext context = await ContextAsync(stack, ct);
+                        using (PostgresqlDataTypeEngine engine = stack.CreateEngine())
+                        {
+                            List<string> args = new List<string> { "HSET", "big" };
+                            for (int i = 0; i < 300; i++)
+                            {
+                                args.Add("f" + i.ToString(CultureInfo.InvariantCulture));
+                                args.Add("v");
+                            }
+                            await ExpectAsync(engine, context, ":300\r\n", ct, args.ToArray());
+
+                            HashSet<string> seen = new HashSet<string>();
+                            int duplicates = 0;
+                            int pages = 0;
+                            ulong cursor = 0;
+                            do
+                            {
+                                PepperX.Core.DataTypes.Hashes.HashScanResult page = await engine.HashScanAsync(context, new MemberScanRequest { Key = "big", Cursor = cursor, Count = 25 }, ct);
+                                foreach (PepperX.Core.DataTypes.Envelopes.HashFieldEntry e in page.Entries)
+                                {
+                                    if (!seen.Add(System.Text.Encoding.ASCII.GetString(e.Field))) duplicates++;
+                                }
+                                cursor = page.NextCursor;
+                                pages++;
+                            }
+                            while (cursor != 0 && pages < 1000);
+
+                            Check.Equal(300, seen.Count, "every field returned");
+                            Check.Equal(0, duplicates, "no field returned twice");
+                            Check.True(pages > 5, "the scan took several pages");
+                        }
+                    })
+                });
+        }
+
+        private static async Task<DataTypeContext> ContextAsync(ServiceStack stack, CancellationToken token)
+        {
+            ContainerResponse c = await DurableTestHelper.NewContainerAsync(stack, token).ConfigureAwait(false);
+            DataTypeContext context = new DataTypeContext(new DataTypeContainer(c.Id, c.Name, 0));
+            context.ReplyProtocol = ReplyProtocolEnum.Resp3;
+            return context;
+        }
+
+        private static async Task<ObjectEvent?> NextMatchingAsync(ObjectEventSubscription sub, ObjectEventTypeEnum type, string? command)
+        {
+            for (int i = 0; i < 50; i++)
+            {
+                ObjectEvent? evt = await ExpiryTestHelper.NextAsync(sub).ConfigureAwait(false);
+                if (evt == null) return null;
+                if (evt.EventType == type && (command == null || evt.Command == command)) return evt;
+            }
+            return null;
+        }
+
+        private static string SoonMs(long ms)
+        {
+            return (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + ms).ToString(CultureInfo.InvariantCulture);
+        }
+
+        private static async Task ExpectAsync(PostgresqlDataTypeEngine engine, DataTypeContext context, string expected, CancellationToken token, params string[] args)
+        {
+            string actual = await EngineScript.ExecuteAsync(engine, context, args, token).ConfigureAwait(false);
+            Check.Equal(expected, actual, String.Join(" ", args));
+        }
+    }
+}
