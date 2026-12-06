@@ -290,9 +290,99 @@ namespace PepperX.Core.Services
             }
         }
 
+        /// <summary>
+        /// Write a string's extent file without touching the database, for a caller that inserts the row inside
+        /// its own transaction (the Durable engine, which holds the key lock, D8 and D10). The key, metadata, and
+        /// size ceilings are checked exactly as in <see cref="WriteAsync"/>. After the caller commits, call
+        /// <see cref="CompleteStaged"/>; if it rolls back, call <see cref="AbandonStagedAsync"/> (the janitor's
+        /// orphan pass is the backstop).
+        /// </summary>
+        /// <param name="container">Container (already resolved by the caller).</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="payload">Payload.</param>
+        /// <param name="contentType">Content type, or null.</param>
+        /// <param name="labels">Labels, or null.</param>
+        /// <param name="tags">Tags, or null.</param>
+        /// <param name="metadataObject">Freeform metadata object, or null.</param>
+        /// <param name="expiresUtc">Absolute expiry, or null for none (the caller resolves defaults and
+        /// <c>KEEPTTL</c>).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The staged write.</returns>
+        /// <exception cref="ObjectTooLargeException">The payload, key, or metadata exceeds a limit.</exception>
+        public async Task<StagedObjectWrite> StageAsync(Container container, string key, byte[] payload, string? contentType, List<string>? labels, Dictionary<string, string>? tags, object? metadataObject, DateTime? expiresUtc, CancellationToken token = default)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (payload == null) throw new ArgumentNullException(nameof(payload));
+            ValidateKey(key);
+            if (payload.LongLength > _StorageSettings.MaxObjectBytes)
+                throw new ObjectTooLargeException("Payload exceeds the maximum object size of " + _StorageSettings.MaxObjectBytes + " bytes.");
+
+            List<string> normalizedLabels = NormalizeLabels(labels);
+            Dictionary<string, string> normalizedTags = tags != null ? new Dictionary<string, string>(tags) : new Dictionary<string, string>();
+            ValidateMetadata(normalizedLabels, normalizedTags, metadataObject);
+
+            ExtentHeader header = BuildHeader(container, key, contentType, normalizedLabels, normalizedTags, metadataObject, null, expiresUtc);
+            ExtentWriteResult result;
+            using (MemoryStream ms = new MemoryStream(payload, false))
+            {
+                result = await _Storage.WriteAsync(header, ms, token).ConfigureAwait(false);
+            }
+
+            Extent extent = BuildExtent(container, key, contentType, result, metadataObject != null, normalizedLabels, normalizedTags, header);
+            extent.ExpiresUtc = expiresUtc;
+            PepperXTelemetry.AddObjectBytesWritten(extent.SizeBytes);
+            return new StagedObjectWrite(container, extent, payload, metadataObject);
+        }
+
+        /// <summary>
+        /// Finish a staged write after its row committed: populate the container cache, publish <c>Written</c>,
+        /// and destroy the extents the write replaced (in the background, as <see cref="WriteAsync"/> does).
+        /// </summary>
+        /// <param name="staged">Staged write.</param>
+        /// <param name="replaced">Rows the write tombstoned in the caller's transaction, or null.</param>
+        public void CompleteStaged(StagedObjectWrite staged, IReadOnlyList<Extent>? replaced)
+        {
+            if (staged == null) throw new ArgumentNullException(nameof(staged));
+            long ceiling = staged.Container.Cache.MaxCacheableObjectBytes;
+            byte[]? captured = staged.Container.Cache.Enabled && ceiling > 0 && staged.Payload.LongLength <= ceiling ? staged.Payload : null;
+            PopulateCacheOnWrite(staged.Container, staged.Extent.Key, staged.Extent, captured, staged.MetadataObject);
+            if (replaced != null)
+            {
+                foreach (Extent old in replaced) FinishOldExtent(old);
+            }
+            _Events?.Publish(ObjectEventTypeEnum.Written, staged.Container.Id, staged.Container.Name, staged.Extent.Key, staged.Extent.Id, staged.Extent.SizeBytes, staged.Extent.ExpiresUtc);
+        }
+
+        /// <summary>
+        /// Remove the extent file of a staged write whose transaction rolled back.
+        /// </summary>
+        /// <param name="staged">Staged write.</param>
+        /// <returns>Task.</returns>
+        public Task AbandonStagedAsync(StagedObjectWrite staged)
+        {
+            if (staged == null) throw new ArgumentNullException(nameof(staged));
+            return SafeDeleteAsync(staged.Extent.StorageLocation);
+        }
+
         #endregion
 
         #region Private-Methods
+
+        private void FinishOldExtent(Extent old)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await _DeleteService.FinishTombstonedAsync(old, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    // The janitor finishes tombstones it finds later.
+                    _Logging?.Debug(_Header + "finishing replaced extent " + old.Id + " failed: " + ex.Message);
+                }
+            });
+        }
 
         private void PopulateCacheOnWrite(Container container, string key, Extent extent, byte[]? capturedPayload, object? metadataObject)
         {

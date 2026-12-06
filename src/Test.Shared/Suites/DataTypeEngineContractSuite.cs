@@ -47,8 +47,12 @@ namespace Test.Shared.Suites
         /// <param name="contextFactory">Creates each case's context, or null for database 0 of a 16-database map in RESP3.
         /// The reply protocol is forced to RESP3.</param>
         /// <param name="target">Engine name for the suite id and title (Memory, Durable).</param>
+        /// <param name="before">Suite setup (the Durable target's database), or null.</param>
+        /// <param name="after">Suite teardown, or null.</param>
+        /// <param name="skipReason">When set, every engine case is skipped with this reason (target unavailable).</param>
         /// <returns>Suite descriptor.</returns>
-        public static TestSuiteDescriptor Build(Func<IDataTypeEngine>? engineFactory = null, Func<DataTypeContext>? contextFactory = null, string target = "Memory")
+        public static TestSuiteDescriptor Build(Func<IDataTypeEngine>? engineFactory = null, Func<DataTypeContext>? contextFactory = null, string target = "Memory",
+            Func<CancellationToken, ValueTask>? before = null, Func<CancellationToken, ValueTask>? after = null, string? skipReason = null)
         {
             string suite = target == "Memory" ? "DataTypeEngineContract" : "DataTypeEngineContract" + target;
             List<EngineCase> engineCases = AllCases();
@@ -72,9 +76,9 @@ namespace Test.Shared.Suites
             foreach (EngineCase engineCase in engineCases)
             {
                 EngineCase c = engineCase;
-                if (engineFactory == null)
+                if (engineFactory == null || skipReason != null)
                 {
-                    cases.Add(new TestCaseDescriptor(suite, c.Id, c.Name, _ => Task.CompletedTask, skipReason: NeedsEngine));
+                    cases.Add(new TestCaseDescriptor(suite, c.Id, c.Name, _ => Task.CompletedTask, skipReason: skipReason ?? NeedsEngine));
                     continue;
                 }
                 cases.Add(new TestCaseDescriptor(suite, c.Id, c.Name, async _ =>
@@ -87,7 +91,8 @@ namespace Test.Shared.Suites
                 }));
             }
 
-            return new TestSuiteDescriptor(suite, "Data type engine contract (T-ENG, " + target + ")", cases);
+            if (skipReason != null) return new TestSuiteDescriptor(suite, "Data type engine contract (T-ENG, " + target + ")", cases);
+            return new TestSuiteDescriptor(suite, "Data type engine contract (T-ENG, " + target + ")", cases, before, after);
         }
 
         #endregion

@@ -1,0 +1,179 @@
+namespace PepperX.Core.Database.Postgresql.Queries
+{
+    /// <summary>
+    /// SQL for <see cref="PostgresqlDataTypeEngine"/>'s key-level work inside a command's transaction: locks and the
+    /// command clock, key lookup, creation, deletion, expiry, rename, copy, and key-space enumeration. Every
+    /// expiry test compares with <c>@now</c> (the command's clock, so a frozen transaction time is honoured) rather
+    /// than <c>now()</c>. Common parameters: <c>@cid</c> container id, <c>@key</c> key, <c>@id</c> extent id,
+    /// <c>@now</c> timestamptz.
+    /// </summary>
+    internal static class EngineQueries
+    {
+        /// <summary>
+        /// The live predicate on an <c>extents</c> row at the command's clock.
+        /// </summary>
+        internal const string Live = "(expires_utc IS NULL OR expires_utc > @now)";
+
+        /// <summary>
+        /// Take transaction-scoped advisory locks in the order given (the caller sorts them ascending) and then read
+        /// the wall clock, so the command's time is taken after any lock wait. Parameter <c>@ids</c> bigint[].
+        /// </summary>
+        internal const string LockAndClock =
+            "SELECT max(l.t) FROM (SELECT pg_advisory_xact_lock(u.id), clock_timestamp() AS t FROM unnest(@ids::bigint[]) WITH ORDINALITY AS u(id, n) ORDER BY u.n) l;";
+
+        /// <summary>
+        /// The wall clock.
+        /// </summary>
+        internal const string Clock = "SELECT clock_timestamp();";
+
+        /// <summary>
+        /// Where clause (appended to a column list) for the live active row of a key.
+        /// </summary>
+        internal const string ReadLiveWhere = " FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND " + Live + " LIMIT 1;";
+
+        /// <summary>
+        /// Where clause for the live active rows of several keys. Parameter <c>@keys</c> text[].
+        /// </summary>
+        internal const string ReadLiveManyWhere = " FROM extents WHERE container_id = @cid AND object_key = ANY(@keys) AND state = 'Active' AND " + Live + ";";
+
+        /// <summary>
+        /// Tombstone every active row of a key (live or expired) and bump its version; the column list is appended
+        /// by the caller after <c>RETURNING</c>.
+        /// </summary>
+        internal const string TombstoneKeyReturning =
+            "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key AND state = 'Active' RETURNING ";
+
+        /// <summary>
+        /// Tombstone one active row by id; the column list is appended after <c>RETURNING</c>.
+        /// </summary>
+        internal const string TombstoneByIdReturning =
+            "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE id = @id AND state = 'Active' RETURNING ";
+
+        /// <summary>
+        /// Change a row's expiry and bump its version. Parameter <c>@exp</c> timestamptz or null. Returns the new
+        /// version.
+        /// </summary>
+        internal const string SetExpiry = "UPDATE extents SET expires_utc = @exp, version = version + 1, last_update_utc = now() WHERE id = @id RETURNING version;";
+
+        /// <summary>
+        /// Move a row to another key (and container), continuing a version at least <c>@ver</c>. Parameters
+        /// <c>@dcid</c>, <c>@dkey</c>, <c>@ver</c>. Returns the new version.
+        /// </summary>
+        internal const string MoveRow =
+            "UPDATE extents SET container_id = @dcid, object_key = @dkey, version = GREATEST(version + 1, @ver), last_update_utc = now() WHERE id = @id RETURNING version;";
+
+        /// <summary>
+        /// Move a row's labels and tags with it to another container. Parameter <c>@dcid</c>.
+        /// </summary>
+        internal const string MoveLabels = "UPDATE extent_labels SET container_id = @dcid WHERE extent_id = @id;";
+
+        /// <summary>
+        /// Move a row's tags with it to another container. Parameter <c>@dcid</c>.
+        /// </summary>
+        internal const string MoveTags = "UPDATE extent_tags SET container_id = @dcid WHERE extent_id = @id;";
+
+        /// <summary>
+        /// Read a container's default time-to-live. Returns no row when the container does not exist.
+        /// </summary>
+        internal const string ContainerDefaultTtl = "SELECT default_ttl_seconds FROM containers WHERE id = @cid;";
+
+        /// <summary>
+        /// Live keys of a container with their value types, ordered by key, with an optional cursor (keys after
+        /// <c>@after</c>) and limit. Parameters <c>@after</c> text or null, <c>@limit</c> int.
+        /// </summary>
+        internal const string ListKeys =
+            "SELECT object_key, value_type FROM extents WHERE container_id = @cid AND state = 'Active' AND " + Live + " AND (@after::text IS NULL OR object_key > @after) " +
+            "ORDER BY object_key LIMIT @limit;";
+
+        /// <summary>
+        /// One page of a key scan in hash order: keys whose 32-bit scan hash is at least <c>@from</c>, ordered by
+        /// hash then key. Parameters <c>@from</c> bigint, <c>@limit</c> int. Returns key, value type, and hash.
+        /// </summary>
+        internal const string ScanKeys =
+            "SELECT object_key, value_type, (hashtext(object_key)::bigint & 4294967295) AS h FROM extents " +
+            "WHERE container_id = @cid AND state = 'Active' AND " + Live + " AND (hashtext(object_key)::bigint & 4294967295) >= @from " +
+            "ORDER BY h, object_key LIMIT @limit;";
+
+        /// <summary>
+        /// Every key of a container sharing one scan hash. Parameter <c>@h</c> bigint.
+        /// </summary>
+        internal const string ScanKeysAtHash =
+            "SELECT object_key, value_type FROM extents WHERE container_id = @cid AND state = 'Active' AND " + Live + " AND (hashtext(object_key)::bigint & 4294967295) = @h ORDER BY object_key;";
+
+        /// <summary>
+        /// Count the live keys of a container.
+        /// </summary>
+        internal const string CountKeys = "SELECT count(*) FROM extents WHERE container_id = @cid AND state = 'Active' AND " + Live + ";";
+
+        /// <summary>
+        /// A random live key: the first key at or after a random point in key order, wrapping. Parameter
+        /// <c>@at</c> text.
+        /// </summary>
+        internal const string RandomKey =
+            "(SELECT object_key FROM extents WHERE container_id = @cid AND state = 'Active' AND " + Live + " AND object_key >= @at ORDER BY object_key LIMIT 1) " +
+            "UNION ALL (SELECT object_key FROM extents WHERE container_id = @cid AND state = 'Active' AND " + Live + " ORDER BY object_key LIMIT 1) LIMIT 1;";
+
+        /// <summary>
+        /// Tombstone every active row of a container; the column list is appended after <c>RETURNING</c>.
+        /// </summary>
+        internal const string TombstoneContainerReturning =
+            "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND state = 'Active' RETURNING ";
+
+        /// <summary>
+        /// Copy a hash's fields to another extent. Parameters <c>@src</c>, <c>@dst</c>.
+        /// </summary>
+        internal const string CopyHash =
+            "INSERT INTO hash_fields (extent_id, field, value, expires_utc) SELECT @dst, field, value, expires_utc FROM hash_fields WHERE extent_id = @src AND (expires_utc IS NULL OR expires_utc > @now);";
+
+        /// <summary>
+        /// Copy a list's items to another extent.
+        /// </summary>
+        internal const string CopyList = "INSERT INTO list_items (extent_id, position, value) SELECT @dst, position, value FROM list_items WHERE extent_id = @src;";
+
+        /// <summary>
+        /// Copy a set's members to another extent.
+        /// </summary>
+        internal const string CopySet = "INSERT INTO set_members (extent_id, member) SELECT @dst, member FROM set_members WHERE extent_id = @src;";
+
+        /// <summary>
+        /// Copy a sorted set's members to another extent.
+        /// </summary>
+        internal const string CopySortedSet = "INSERT INTO zset_members (extent_id, member, score) SELECT @dst, member, score FROM zset_members WHERE extent_id = @src;";
+
+        /// <summary>
+        /// Copy a stream's entries, metadata, groups, consumers, and pending entries to another extent.
+        /// </summary>
+        internal const string CopyStream =
+            "INSERT INTO stream_entries (extent_id, id_ms, id_seq, fields) SELECT @dst, id_ms, id_seq, fields FROM stream_entries WHERE extent_id = @src; " +
+            "INSERT INTO stream_meta (extent_id, last_id_ms, last_id_seq, max_deleted_ms, max_deleted_seq, entries_added) " +
+            "SELECT @dst, last_id_ms, last_id_seq, max_deleted_ms, max_deleted_seq, entries_added FROM stream_meta WHERE extent_id = @src; " +
+            "INSERT INTO stream_groups (extent_id, name, last_delivered_ms, last_delivered_seq, entries_read) " +
+            "SELECT @dst, name, last_delivered_ms, last_delivered_seq, entries_read FROM stream_groups WHERE extent_id = @src; " +
+            "INSERT INTO stream_consumers (extent_id, group_name, name, seen_utc, active_utc) SELECT @dst, group_name, name, seen_utc, active_utc FROM stream_consumers WHERE extent_id = @src; " +
+            "INSERT INTO stream_pending (extent_id, group_name, id_ms, id_seq, consumer, delivered_unix_ms, delivery_count) " +
+            "SELECT @dst, group_name, id_ms, id_seq, consumer, delivered_unix_ms, delivery_count FROM stream_pending WHERE extent_id = @src;";
+
+        /// <summary>
+        /// Copy a row's labels and tags to another extent in another (or the same) container. Parameters
+        /// <c>@src</c>, <c>@dst</c>, <c>@dcid</c>.
+        /// </summary>
+        internal const string CopyLabelsAndTags =
+            "INSERT INTO extent_labels (extent_id, container_id, label) SELECT @dst, @dcid, label FROM extent_labels WHERE extent_id = @src; " +
+            "INSERT INTO extent_tags (extent_id, container_id, tag_key, tag_value) SELECT @dst, @dcid, tag_key, tag_value FROM extent_tags WHERE extent_id = @src;";
+
+        /// <summary>
+        /// Savepoint for one command of a transaction.
+        /// </summary>
+        internal const string Savepoint = "SAVEPOINT pepperx_cmd;";
+
+        /// <summary>
+        /// Undo one command of a transaction.
+        /// </summary>
+        internal const string RollbackSavepoint = "ROLLBACK TO SAVEPOINT pepperx_cmd;";
+
+        /// <summary>
+        /// Keep one command of a transaction.
+        /// </summary>
+        internal const string ReleaseSavepoint = "RELEASE SAVEPOINT pepperx_cmd;";
+    }
+}
