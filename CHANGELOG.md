@@ -13,6 +13,13 @@ All notable changes to PepperX are documented here. The format follows
   and runs on `mcr.microsoft.com/dotnet/runtime:10.0-alpine`.
 - **Npgsql 11.0.0** (from 10.0.4), now possible because .NET 8 is no longer targeted.
 
+### Fixed
+
+- **S3 `UploadPartCopy`.** Since the S3Server 8 upgrade it answered 501 `NotImplemented`, because the
+  library routes copies to its own `UploadPartCopy` callback, which PepperX had not set. It is wired
+  again and now also honors the `x-amz-copy-source-if-*` conditions (412 `PreconditionFailed`), rejects
+  a range outside the source with 416 `InvalidRange`, and accepts only the `null` source version id.
+
 ## [0.1.4] - 2026-12-05
 
 ### Fixed
