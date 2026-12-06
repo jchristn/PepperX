@@ -911,14 +911,14 @@ each policy picks the right victims.
 
 ## Phase M6: Memory engine and server wiring
 
-- [ ] **M6-01** `MemoryDataTypeEngine` for every operation in `IDataTypeEngine` (strings, bits, HLL,
+- [x] **M6-01** `MemoryDataTypeEngine` for every operation in `IDataTypeEngine` (strings, bits, HLL,
   keys, hashes with field expiry, lists, sets, sorted sets, geo, streams), atomic under stripes
   (D9), honoring the parity checklist.
-- [ ] **M6-02** `PepperXServer` in Memory mode: drivers from the factories; skip the cache manager,
+- [x] **M6-02** `PepperXServer` in Memory mode: drivers from the factories; skip the cache manager,
   rehydration service, snapshot writer, and Durable sweeper; start active expiry; force the D2
   settings with warnings; startup banner; shutdown log of discarded keys and bytes.
-- [ ] **M6-03** `Bootstrapper` rehydrate refuses in Memory mode (exit code 2, one line).
-- [ ] **M6-04** `StatisticsService` mode and memory section.
+- [x] **M6-03** `Bootstrapper` rehydrate refuses in Memory mode (exit code 2, one line).
+- [x] **M6-04** `StatisticsService` mode and memory section.
 
 **Tests:** T-SRV-01 to T-SRV-35; every existing suite that is not inherently Durable runs on the
 Memory target. **Gate:** the whole existing product works in Memory mode before new RESP features.
