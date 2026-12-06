@@ -83,7 +83,9 @@ namespace Test.Shared
                     LibraryTelemetrySuite.Build(),
                     OtlpLogExportSuite.Build(),
                     RobustnessSuite.Build(),
-                    SearchScoringSuite.Build()
+                    SearchScoringSuite.Build(),
+                    SearchAggregateSuite.Build(),
+                    SearchTokenizerSuite.Build()
                 };
             }
         }

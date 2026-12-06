@@ -53,7 +53,11 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
             switch (name.ToUpperInvariant())
             {
                 case "COUNT":
-                    if (!EnsureConsumed(name, args, pos, out error)) return null;
+                    if (args.Count != 0)
+                    {
+                        error = "SEARCH_ATTR_BAD Count accepts 0 values only";
+                        return null;
+                    }
                     return new CountReducer();
                 case "SUM":
                 case "AVG":
@@ -66,8 +70,8 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
                 case "HLL":
                 case "HLL_SUM":
                     {
+                        // Redis does not reject extra arguments here (they only change the generated alias).
                         if (!GetKey(name, args, ref pos, out key, out error)) return null;
-                        if (!EnsureConsumed(name, args, pos, out error)) return null;
                         switch (name.ToUpperInvariant())
                         {
                             case "SUM": return new SumReducer(key!);
@@ -156,7 +160,7 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
                 case "COLLECT":
                     return CollectReducer.Parse(args, out error);
                 default:
-                    error = "SEARCH_NO_REDUCER No such reducer: " + name;
+                    error = "SEARCH_REDUCER_NOT_FOUND No such reducer: " + name;
                     return null;
             }
         }

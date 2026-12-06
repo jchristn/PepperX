@@ -132,7 +132,7 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
             }
             if (body == "nan")
             {
-                value = Double.NaN;
+                value = ApplyExpression.PositiveNaN;
                 return true;
             }
             return Double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);

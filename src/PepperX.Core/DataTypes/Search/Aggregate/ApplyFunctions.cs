@@ -135,7 +135,7 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
                 case "startswith": return StartsWith(argv, out error);
                 case "contains": return Contains(argv, out error);
                 case "strlen": return Strlen(argv, out error);
-                case "geodistance": return GeoDistance(argv);
+                case "geodistance": return GeoDistance(argv, out error);
                 default:
                     error = "SEARCH_EXPR Unknown function name '" + name + "'";
                     return SearchValue.NullValue;
@@ -149,8 +149,10 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
         private static SearchValue Math1(IReadOnlyList<SearchValue> argv, Func<double, double> f)
         {
             double d;
-            if (!argv[0].TryToNumber(out d)) return SearchValue.FromNumber(Double.NaN);
-            return SearchValue.FromNumber(f(d));
+            if (!argv[0].TryToNumber(out d)) return SearchValue.FromNumber(ApplyExpression.PositiveNaN);
+            double r = f(d);
+            if (Double.IsNaN(r) && !Double.IsNaN(d)) r = ApplyExpression.NegativeNaN;
+            return SearchValue.FromNumber(r);
         }
 
         private static string TypeError(string fname, int idx, SearchValue v, string verifier, string varg)
@@ -394,8 +396,9 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
             return SearchValue.FromNumber(Encoding.UTF8.GetByteCount(argv[0].Text!));
         }
 
-        private static SearchValue GeoDistance(IReadOnlyList<SearchValue> argv)
+        private static SearchValue GeoDistance(IReadOnlyList<SearchValue> argv, out string? error)
         {
+            error = null;
             double[] a = new double[2];
             double[] b = new double[2];
             bool ok;
@@ -403,35 +406,51 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
             switch (argv.Count)
             {
                 case 2:
-                    ok = ParseGeoField(argv[0], a) && ParseGeoField(argv[1], b);
+                    ok = ParseGeoField(argv[0], a, ref error) && ParseGeoField(argv[1], b, ref error);
                     break;
                 case 4:
                     ok = argv[0].TryToNumber(out a[0]) && argv[1].TryToNumber(out a[1]) && argv[2].TryToNumber(out b[0]) && argv[3].TryToNumber(out b[1]);
                     break;
                 default:
-                    if (argv[0].TryToNumber(out dummy)) ok = argv[0].TryToNumber(out a[0]) && argv[1].TryToNumber(out a[1]) && ParseGeoField(argv[2], b);
-                    else ok = ParseGeoField(argv[0], a) && argv[1].TryToNumber(out b[0]) && argv[2].TryToNumber(out b[1]);
+                    if (argv[0].TryToNumber(out dummy)) ok = argv[0].TryToNumber(out a[0]) && argv[1].TryToNumber(out a[1]) && ParseGeoField(argv[2], b, ref error);
+                    else ok = ParseGeoField(argv[0], a, ref error) && argv[1].TryToNumber(out b[0]) && argv[2].TryToNumber(out b[1]);
                     break;
             }
-            if (!ok) return SearchValue.FromNumber(Double.NaN);
+            if (!ok) return SearchValue.FromNumber(ApplyExpression.PositiveNaN);
             double distance = GeoMath.Distance(a[0], a[1], b[0], b[1]);
             distance = Math.Round(distance * 100, MidpointRounding.AwayFromZero) / 100;
             return SearchValue.FromNumber(distance);
         }
 
-        private static bool ParseGeoField(SearchValue v, double[] geo)
+        private static bool ParseGeoField(SearchValue v, double[] geo, ref string? error)
         {
             if (v.Kind == SearchValueKindEnum.String)
             {
                 string s = v.Text!;
                 int i = s.IndexOfAny(new char[] { ',', ' ' });
-                if (i < 0) return false;
-                double lon;
-                double lat;
-                if (!SearchValue.TryParseNumber(s.Substring(0, i).Trim(), out lon) || !SearchValue.TryParseNumber(s.Substring(i + 1).Trim(), out lat)) return false;
-                if (Double.IsInfinity(lon) || Double.IsNaN(lon) || Double.IsInfinity(lat) || Double.IsNaN(lat)) return false;
-                geo[0] = lon;
-                geo[1] = lat;
+                if (i < 0)
+                {
+                    error = "SEARCH_PARSE_ARGS Invalid geo string: missing separator";
+                    return false;
+                }
+                double[] parsed = new double[2];
+                string[] parts = new string[] { s.Substring(0, i).Trim(), s.Substring(i + 1).Trim() };
+                for (int k = 0; k < 2; k++)
+                {
+                    if (!SearchValue.TryParseNumber(parts[k], out parsed[k]))
+                    {
+                        error = "SEARCH_PARSE_ARGS Invalid geo string \"" + parts[k] + "\": "
+                            + (parts[k].Length == 0 ? "cannot parse float from empty string" : "invalid float literal");
+                        return false;
+                    }
+                    if (Double.IsInfinity(parsed[k]) || Double.IsNaN(parsed[k]))
+                    {
+                        error = "SEARCH_PARSE_ARGS Geo coordinates must be finite";
+                        return false;
+                    }
+                }
+                geo[0] = parsed[0];
+                geo[1] = parsed[1];
                 return true;
             }
             if (v.Kind == SearchValueKindEnum.Number)

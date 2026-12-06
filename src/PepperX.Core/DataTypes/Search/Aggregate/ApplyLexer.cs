@@ -36,7 +36,7 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
                 }
                 ApplyToken t = new ApplyToken();
                 t.Position = p;
-                if (infLen == best && infLen >= symLen && infLen > numLen)
+                if (infLen == best && infLen > symLen && infLen > numLen)
                 {
                     t.Type = ApplyToken.Number;
                     lastText = Slice(s, p, best);

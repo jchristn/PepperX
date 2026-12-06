@@ -69,7 +69,7 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
             double t = Math.Ceiling(q * _N);
             t += Math.Floor(MaxVal(t) / 2.0);
             LinkedListNode<QuantileSample>? prev = _Samples.First;
-            if (prev == null) return Double.NaN;
+            if (prev == null) return ApplyExpression.PositiveNaN;
             double r = 0;
             for (LinkedListNode<QuantileSample>? cur = prev.Next; cur != null; cur = cur.Next)
             {

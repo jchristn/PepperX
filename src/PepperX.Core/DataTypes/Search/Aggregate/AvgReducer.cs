@@ -52,7 +52,7 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
         public override SearchValue Finalize(object state)
         {
             double[] s = (double[])state;
-            return SearchValue.FromNumber(s[1] == 0 ? Double.NaN : s[0] / s[1]);
+            return SearchValue.FromNumber(s[1] == 0 ? ApplyExpression.PositiveNaN : s[0] / s[1]);
         }
 
         #endregion

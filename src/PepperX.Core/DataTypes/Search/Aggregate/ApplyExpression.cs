@@ -146,18 +146,25 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
                 if (rc != _Ok) return rc;
                 return Eval(ctx, f.Args[cond.BoolTest() ? 1 : 2], out result);
             }
-            bool isExists = String.Equals(f.Name, "exists", StringComparison.OrdinalIgnoreCase);
+            if (String.Equals(f.Name, "exists", StringComparison.OrdinalIgnoreCase))
+            {
+                SearchValue ev;
+                int erc = Eval(ctx, f.Args[0], out ev);
+                if (erc == _Err) return _Err;
+                if (erc == _Missing) ctx.Error = null;
+                result = SearchValue.FromNumber(erc == _Missing ? 0 : 1);
+                return _Ok;
+            }
             List<SearchValue> args = new List<SearchValue>();
             foreach (ApplyNode a in f.Args)
             {
                 SearchValue v;
                 int rc = Eval(ctx, a, out v);
-                if (rc == _Err || (rc == _Missing && !isExists)) return _Err;
+                if (rc != _Ok) return _Err;
                 args.Add(v);
             }
             string? error;
             SearchValue? r = ApplyFunctions.Invoke(f.Name, args, ctx.Row, out error);
-            if (isExists) ctx.Error = null;
             if (error != null)
             {
                 ctx.SetError(error);
@@ -191,9 +198,20 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
                 case (char)37: res = CFmod(n1, n2); break;
                 default: res = Math.Pow(n1, n2); break;
             }
+            if (Double.IsNaN(res) && !Double.IsNaN(n1) && !Double.IsNaN(n2)) res = NegativeNaN;
             result = SearchValue.FromNumber(res);
             return _Ok;
         }
+
+        /// <summary>
+        /// The NaN x86-64 produces for invalid operations (sign bit set, printed <c>-nan</c> by glibc).
+        /// </summary>
+        internal static readonly double NegativeNaN = BitConverter.Int64BitsToDouble(unchecked((long)0xFFF8000000000000UL));
+
+        /// <summary>
+        /// The C <c>NAN</c> macro (printed <c>nan</c>).
+        /// </summary>
+        internal static readonly double PositiveNaN = BitConverter.Int64BitsToDouble(0x7FF8000000000000L);
 
         /// <summary>
         /// C <c>fmod</c>.
