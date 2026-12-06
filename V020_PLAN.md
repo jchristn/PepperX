@@ -167,7 +167,7 @@ decision in the table and in the Progress Log; do not drift silently.
 | **D37** | Backups and extent references *(owner: decided)* | **Backups are first-class records in the database, and an extent file is destroyed only when nothing references it.** A `backups` table holds each backup (id, name, container scope or whole node, state, created and completed times, object count, bytes, metadata export location, retention). `backup_extents (backup_id, extent_id)` references both, with `ON DELETE CASCADE` from `backups` (deleting a backup releases its references) and `ON DELETE RESTRICT` from `extents` (the database refuses to drop an extent a backup still needs). An extent is referenced when it is the live version of an object or appears in `backup_extents`; the reference count is computed with an indexed `EXISTS`, not stored, so it cannot drift after a crash. Deleting, replacing, expiring, or evicting an object whose extent a backup references moves the extent to a new state, `Retained`: invisible to reads, listing, search, and counters, file kept until its last reference goes, then reclaimed by the janitor as a deleting extent is today. Structured values change in place, so a backup references an immutable snapshot extent written at backup time: snapshots become one extent record per snapshot instead of an overwritten file. Files are never judged garbage by the absence of a row: a file write is preceded by an intent row (state `Pending`), committed to active in the same transaction as the value, and the janitor reclaims only `Pending` rows past a timeout; a file with no row at all is reported (log and metric), never deleted. Restore is a server operation (`rehydrate --from-backup <id>` and the API), not a raw database restore. This replaces the M8-09 orphan deletion. Memory mode refuses backups with `NotSupportedInMode` (D14). Whole product: REST, OpenAPI, WebSockets, MCP, dashboard, telemetry, SDKs, Postman, documentation, and tests. |
 | **D38** | RESP request framing *(owner: decided)* | **Fix the RedisRespServer library rather than replace it.** The library only recognises RESP type prefixes, so an inline command stalls the connection. The fix (inline commands per Redis's `processInlineBuffer`/`sdssplitargs`, Redis's protocol errors ordered behind earlier pipelined replies, the `POST`/`Host:` guard, `proto-max-bulk-len`, byte-based parsing) is planned in `~/Code/RedisRespServer/BUG_FROM_PEPPERX.md` and done by the owner in the library (0.2.3). PepperX's own parser (held branch, commit `7349fee`) is the reference; PepperX adopts the library release, restores `PING_INLINE` in the benchmark scripts, and ports tests T-INL-01..15. |
 | **D39** | Binary keys *(owner: decided)* | **Full binary key support, end to end.** A key is an arbitrary byte string, as in Redis: RESP passes raw bytes, both engines store and compare keys as bytes, and `SCAN`/`KEYS` patterns match bytes. Protocols that carry keys as text (REST, S3, WebSockets, MCP, the command interface, events) use a defined encoding for keys that are not valid UTF-8. Designed in Phase M24. |
-| **D40** | The empty key *(owner: decided)* | **`""` is a valid key over RESP and the command interface in both modes**, as in Redis. REST and S3 address keys in the URL path and cannot address it; the docs say so. Designed in Phase M24. |
+| **D40** | The empty key *(owner: decided)* | **`""` is a valid key over RESP and the command interface in both modes**, as in Redis. The REST, S3, WebSocket, and MCP object operations cannot address it and refuse it with a documented message pointing to the command interface. Designed in Phase M24, which runs before M23. |
 
 ---
 
@@ -1531,6 +1531,486 @@ as shipped; and `main` carries the merged work with v0.2.0 images published.
 
 ---
 
+## Phase M24: Binary keys and the empty key (D39, D40)
+
+A key becomes what it is in Redis: an arbitrary byte string, `""` included. RESP already delivers
+raw bytes; the work is to stop losing them where a key turns into text (the parser, replies,
+locks, PostgreSQL, JSON, events) and to give the text protocols a defined encoding for keys that are
+not valid UTF-8. The phase is designed so each step builds and passes on its own, and so the shared
+plumbing lands first and the rest runs in parallel.
+
+### M24.1 Current behavior (evidence)
+
+- **RESP arguments are already raw bytes.** The listener decodes each argument as Latin-1 and
+  `RespProtocolHandler.ExtractArgs` re-encodes it as Latin-1, which is lossless
+  (`src/PepperX.Server/Api/Resp/RespProtocolHandler.cs:1057-1071`).
+- **Keys become text in the parser.** `CommandArguments.Key(int)` decodes with `KeyEncoding`, which
+  defaults to `new UTF8Encoding(false)` (`src/PepperX.Core/DataTypes/Parsing/CommandArguments.cs:59`,
+  `:127-130`). That encoder replaces every invalid sequence with U+FFFD, so `"\xff"`, `"\x80"`, and
+  `"\xef\xbf\xbd"` all decode to `"�"` and **name the same value**: `SET "\xff" a`,
+  `SET "\x80" b`, `GET "\xff"` returns `b` today. This is silent data corruption, not only a
+  round-trip problem.
+- **The engine is string-keyed throughout.** `DataTypeRequest.GetKeys()` returns
+  `IReadOnlyList<string>` (`src/PepperX.Core/DataTypes/Engine/DataTypeRequest.cs`); about 200 request
+  types implement it, 188 public `string` key properties (`Key`, `Destination`, `Source`,
+  `DestinationKey`, ...), and about 247 parser call sites use `Key`/`Keys`.
+- **Memory store.** `MemoryContainer` holds `ConcurrentDictionary<string, MemoryEntry>` and a
+  `SortedSet<string>(StringComparer.Ordinal)` key index
+  (`src/PepperX.Core/Memory/MemoryContainer.cs:185-186`). `ByteKey`
+  (`src/PepperX.Core/Memory/ByteKey.cs`) is used for members, fields, and elements only. The Memory
+  REST listing sorts with `String.CompareOrdinal` (`Database/Memory/Implementations/MemoryExtentMethods.cs:596-602`).
+- **Replies.** `CommandReply.Bulk(string)` encodes with `Encoding.UTF8`
+  (`src/PepperX.Core/DataTypes/CommandReply.cs:103-105`); `KeyReplies` builds `KEYS`, `SCAN`, and
+  `RANDOMKEY` replies through it (`DataTypes/KeySpace/KeyReplies.cs:49,61,121,270`).
+- **Other UTF-8 conversions of keys:** `KeyLockOrder.LockId` (`DataTypes/KeyLockOrder.cs:55-58`);
+  `MemoryKeyOperations.MatchesKey` (glob, `Memory/Engine/MemoryKeyOperations.cs:705`) and the `SORT
+  BY`/`GET` substitution (`:934`); `PostgresqlEngineHelpers.KeyBytes`/`KeyFromBytes`
+  (`Database/Postgresql/Engine/PostgresqlEngineHelpers.cs:79-92`); `WATCH`
+  (`RespProtocolHandler.cs:704-705`) and the `TYPE` probe (`:661`); `DataTypeService.Prepare`
+  (`Services/DataTypeService.cs:227`); the blocking wake-up payload
+  (`Services/BlockingRegistry.cs:450`, `:529`); keyspace channels
+  (`src/PepperX.Server/Api/Resp/RespKeyspaceNotifier.cs:346`); the time series DUMP payload, which
+  embeds the key name (`DataTypes/Rdb/RdbTimeSeriesModuleCodec.cs:76`).
+- **JSON is lossy for anything but valid text.** Measured on .NET 10: `System.Text.Json` writes a
+  lone surrogate as `�` without error, and refuses to read `"\udc80"`
+  ("Cannot read invalid UTF-16 JSON text as string"). Events cross nodes as JSON
+  (`Events/ObjectEventBus.cs:340`), extent headers are JSON (`Storage/Format/ExtentFormatWriter.cs:58`),
+  and backup exports are JSON (`Models/BackupObjectRecord.cs`).
+- **Durable schema.** `extents.object_key varchar(1024)` (migration 1), with
+  `ix_extents_container_state_key ... (object_key text_pattern_ops)` and the unique
+  `ux_extents_active_key`; migration 7 adds `ix_extents_scan` over `hashtext(object_key)`,
+  `search_changes.object_key varchar(1024)`, and `ts_rules.destination_key varchar(1024)`
+  (`Database/Postgresql/PostgresqlMigrations.cs`). A NUL byte fails with PostgreSQL error 22021. The
+  test database's collation is `en_US.utf8` (checked on `pepperx-test-postgres`), so `ORDER BY
+  object_key` is locale order while Memory sorts UTF-16 ordinal: REST listing order already differs
+  between modes for mixed-case keys.
+- **Key length.** `Storage.MaxKeyBytes` (default 1024, clamped 1..4096,
+  `Settings/StorageSettings.cs:170-178`) is checked only in `ObjectWriteService.ValidateKey`
+  (`Services/ObjectWriteService.cs:684-689`). The Durable string path reaches it through `StageAsync`
+  (`:429`) and maps the failure to the misleading `StringTooLong`
+  (`Database/Postgresql/Engine/PostgresqlEngineSession.cs`, around `:920`); structured values are not
+  checked and fail in PostgreSQL past 1024 characters. `varchar(1024)` counts characters, so a
+  1024-character CJK key is 3072 bytes, over the B-tree tuple limit (about 2704 bytes).
+- **The empty key.** `Extent.Key` throws `ArgumentNullException` on `""`
+  (`Models/Extent.cs:60`); the Memory engine builds an `Extent` (`Memory/Engine/MemoryEngineCore.cs:473`),
+  which is the leaked "Value cannot be null. (Parameter 'Key')". Durable refuses in
+  `ObjectWriteService.ValidateKey` ("Object key must not be empty."). Further guards:
+  `PostgresqlExtentMethods.cs:89,143,171,431`, `MemoryExtentMethods.cs:84,117,149,305`,
+  `PostgresqlReadLeaseMethods.cs:44`, `MemoryReadLeaseMethods.cs:52`, `Caching/ContainerCache.cs:107,159`,
+  `Caching/CachedObject.cs:62`, `DataTypeService.cs:225` (command interface) and `:255`, MCP collapses
+  `""` to null (`Api/Mcp/McpProtocolHandler.cs:319`), WebSocket `Command` ignores an empty envelope key
+  (`Api/Websockets/WebsocketProtocolHandler.cs:353`). `RESP_API.md:179-184` documents all of this.
+- **REST and S3 addressing.** REST object routes take the key from the `key` query parameter, not
+  the path (`Api/Rest/RouteHelpers.cs:105-110`, `HttpUtility.UrlDecode`, so `%80` becomes U+FFFD).
+  S3 takes it from the path; ListObjects writes `meta.Key` into XML (`Api/S3/S3ProtocolHandler.cs:328`).
+- **Search.** Index definitions are persisted as base64 `FT.CREATE`/`FT.ALTER` arguments
+  (`Database/Postgresql/Engine/PostgresqlSearchOperations.cs:423-445`), so they are binary-safe, but
+  `PREFIX` values are parsed as text and matched as strings (`DataTypes/Search/Index/MemorySearchIndex.cs:161-162`,
+  `SearchQueries.ScanKeys` uses `LIKE`).
+- **File paths do not involve keys.** Extent files are named from container id and extent id
+  (`Storage/Disk/DiskExtentStorageDriver.cs:129`), so nothing on disk is named after a key.
+- **Tests.** T-STR-51 is a placeholder skipped with "PepperX refuses the empty key"
+  (`src/Test.Shared/Suites/RespStringSuite.cs:567-568`). `RedisScript` already carries raw bytes
+  (`\xHH` escapes, `src/Test.Shared/RedisScript.cs:14`) and T-STR-49 uses a valid UTF-8 key. But
+  `RawResp.CommandAsync(string[])` encodes UTF-8 (`src/Test.Shared/RawResp.cs:51`) while replies are
+  read as Latin-1 (`:126`), so `RedisParityRunner.CleanAsync` (`RedisParityRunner.cs:272-300`) and the
+  fuzz suite's cleanup (`Suites/RespDifferentialFuzzSuite.cs:263-285`) cannot delete a key holding a
+  byte at or above 0x80, and a key without the `{p}` prefix (such as `""`) is never cleaned.
+
+### M24.2 The canonical in-process key
+
+Three representations were weighed:
+
+| Option | Correct | Churn | Hot path | Failure mode when a boundary is missed |
+|---|---|---|---|---|
+| A. A byte key struct (`RedisKey`) in every request, result, model, and driver interface | Yes | About 200 request types, both engines, every metadata interface (`IExtentMethods`, `IMetadataDatabaseDriver`), events, services; breaks §9 "existing interfaces keep their shape" | Best | Compile error |
+| B. `string` holding Latin-1 (one char per byte) | Yes | Every text boundary (REST, S3, JSON, PostgreSQL data, dashboard, logs) must convert, or `café` shows as `cafÃ©` | Good | Silent mojibake for every non-ASCII UTF-8 key, the common case |
+| C. `string` holding UTF-8 text, with each byte that is not part of a well-formed sequence escaped as U+DC80..U+DCFF (Python's `surrogateescape`, PEP 383) | Yes | Only the byte/string conversions and the text boundaries listed in M24.1 | Same allocations as today | Silent U+FFFD for invalid-UTF-8 keys only (today's behavior), caught by the guards below |
+
+**Decision: C.** Every valid UTF-8 key (every key in existing data and in practice) has exactly the
+string it has today, so REST, S3, PostgreSQL text, the dashboard, logs, and every existing test are
+unaffected. Interfaces keep their shape (`string key` everywhere). The mapping is a bijection between
+byte strings and "key strings":
+
+- **Decode** (`RedisKeyCodec.Decode(ReadOnlySpan<byte>)`): at each position, if `Rune.DecodeFromUtf8`
+  reads a well-formed scalar (Unicode Table 3-7: no overlongs, no encoded surrogates, nothing above
+  U+10FFFF), emit it; otherwise emit `(char)(0xDC00 + b)` for that one byte and advance one byte. Only
+  bytes 0x80..0xFF can be ill-formed, so escapes are always U+DC80..U+DCFF.
+- **Encode** (`RedisKeyCodec.Encode(string)` and `Encode(string, Span<byte>)`): a surrogate pair
+  becomes its four UTF-8 bytes; a lone U+DC80..U+DCFF becomes the single byte; any other lone
+  surrogate is an invariant violation (`ArgumentException`).
+- **Why it is a bijection:** decoded well-formed text never contains a lone surrogate, so escapes are
+  distinguishable; `Encode(Decode(b)) == b` by construction; and a text key `t` (no lone surrogates)
+  encodes to its UTF-8 and decodes back to `t`. Text arriving over JSON cannot contain a lone
+  surrogate (System.Text.Json refuses it), and query strings decode to U+FFFD, never to a surrogate;
+  `RedisKeyCodec.ValidateText` still rejects one defensively on every text input path.
+
+Rules every M24 step follows (checked by T-BIN-91):
+
+- **R1.** Bytes and key strings convert only through `RedisKeyCodec`. A key is built from parts in
+  bytes and decoded once (concatenating key strings can create a non-canonical string, for example a
+  trailing escape followed by a continuation byte).
+- **R2.** A key string reaches JSON, XML, or a PostgreSQL text column only when
+  `RedisKeyCodec.IsText(key)` is true; otherwise its base64 travels instead (M24.6).
+- **R3.** Any output ordered by key uses `RedisKeyComparer` (unsigned byte order, as Redis and
+  PostgreSQL `bytea` order). It compares chars up to `CommonPrefixLength` (vectorized) and only falls
+  back to encoding the two suffixes when the first differing char is a surrogate; for BMP text, UTF-16
+  order already equals UTF-8 byte order.
+- **R4.** Matching a key against a byte prefix or pattern uses bytes (`RedisKeyCodec.StartsWith`,
+  `GlobPattern.IsMatch` over `Encode(key, stackalloc span)`), because a byte prefix that ends inside
+  a multi-byte character (`caf\xc3`) is a prefix of `café` in bytes but not in decoded strings.
+
+**Hot path (§9).** Today a `GET` allocates the key string in `CommandArguments.Key` and hashes UTF-8
+bytes into a stack buffer in `KeyLockOrder.LockId`. After M24: `Decode` runs
+`System.Text.Unicode.Utf8.ToUtf16(..., replaceInvalidSequences: false)` into a stack buffer and
+allocates the same one string when it returns `Done` (one vectorized pass, no extra allocation); only an
+`InvalidData` status takes the escaping slow path. `KeyLockOrder` checks
+`key.AsSpan().IndexOfAnyInRange('\uDC80', '\uDCFF') < 0` (vectorized) and then encodes into the same
+stack buffer as today. No new allocations, so §9 holds; M24-14 measures it.
+
+**Staging.** M24 delivers C completely and correctly. A typed key (option A) stays a v0.3.0
+candidate, worth doing only if profiling or a missed boundary justifies the churn; C's codec and
+comparer would become its implementation.
+
+### M24.3 Durable storage
+
+**Migration 7 changes** (migration 7 is unreleased; no new migration). Exactly these columns change
+type; everything else that looks key-like stays as it is:
+
+| Table.column | Before | After | Notes |
+|---|---|---|---|
+| `extents.object_key` | `varchar(1024)` (migration 1) | `bytea` | Converted in migration 7 with `USING convert_to(object_key, 'UTF8')`, so v0.1.4 keys keep their exact bytes |
+| `search_changes.object_key` | `varchar(1024)` | `bytea` | In its `CREATE TABLE`; the trigger copies `NEW.object_key`, so the types must match |
+| `ts_rules.destination_key` | `varchar(1024)` | `bytea` | In its `CREATE TABLE`; primary key and `ix_ts_rules_destination` unchanged |
+
+Unchanged on purpose: `multipart_uploads.object_key` (S3 only; S3 keys are valid UTF-8 and S3 refuses
+NUL, M24.6), `ts_labels.name/value` (labels are not keys), `search_indexes.name`, aliases,
+dictionaries, synonyms, `backups.container_name`, `extent_labels`, `extent_tags`.
+
+Statement order inside `NativeDataTypes()`, before anything else that references the column (all
+verified on PostgreSQL 17 in a rolled-back transaction):
+
+```sql
+DROP INDEX IF EXISTS ix_extents_container_state_key;   -- text_pattern_ops refuses bytea
+DROP INDEX IF EXISTS ix_extents_scan;                  -- hashtext(text) does not take bytea
+DO $$ BEGIN
+  IF (SELECT data_type FROM information_schema.columns
+      WHERE table_name = 'extents' AND column_name = 'object_key') <> 'bytea' THEN
+    ALTER TABLE extents ALTER COLUMN object_key TYPE bytea USING convert_to(object_key, 'UTF8');
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS ix_extents_container_state_key ON extents (container_id, state, object_key);
+CREATE INDEX IF NOT EXISTS ix_extents_scan ON extents
+  (container_id, ((hashtext(encode(object_key, 'hex'))::bigint & 4294967295)), object_key) WHERE state = 'Active';
+```
+
+`ux_extents_active_key` is rebuilt by the `ALTER` itself. The `ALTER` must run before
+`QueryEngineChangeLog()` creates `trg_extents_search_update ... UPDATE OF ... object_key`: PostgreSQL
+refuses to change the type of a column named in a trigger's column list ("cannot alter type of a
+column used in a trigger definition", verified). Databases already at an earlier build of migration 7
+(developer and agent containers such as `pepperx-merge-postgres`, `pg-m21`) are not re-run by the
+version gate and must be recreated with the reset scripts; fresh and v0.1.4 databases get the change.
+The `ALTER` rewrites `extents` under an exclusive lock on upgrade; the CHANGELOG says so.
+
+**Queries.** A new `PostgresqlKeys` helper (`Database/Postgresql/PostgresqlKeys.cs`, no SQL) binds a
+key as `bytea` (`Param(name, key)`), a key list as `bytea[]` (`NpgsqlDbType.Array | NpgsqlDbType.Bytea`,
+explicitly, not inferred), and reads one back (`Read(reader, ordinal)`). Every key bind and read moves
+to it: `Queries/EngineQueries.cs` (`ReadLiveWhere`, `ReadLiveManyWhere`, rename `@dkey`, `KEYS`
+keyset `@after::text` becomes `@after::bytea`, `SCAN` and `RANDOMKEY` hash expressions),
+`ExtentReferenceQueries.cs`, `StructuredValueQueries.cs`, `HashQueries.cs:149`, `SetQueries.cs:143`,
+`SearchQueries.cs:107,120-129`, `TimeSeriesQueries.cs` (rules, `ANY(@keys)`, label joins),
+`Implementations/PostgresqlExtentMethods.cs`, `PostgresqlReadLeaseMethods.cs`,
+`PostgresqlHashMethods.cs:474`, `PostgresqlSetMethods.cs:481`, `PostgresqlTimeSeriesMethods.cs:453,490`,
+`Engine/PostgresqlDataTypeEngine.Keys.cs:222,244,283,466`, `PostgresqlSearchOperations.cs:655,754,838`,
+and `Converters.cs:173,330`. A missed site cannot fail silently: binding text against a `bytea`
+column is a PostgreSQL type error, so the Durable regression finds every one.
+
+- **Prefix listing.** `object_key LIKE @prefix` becomes `object_key >= @lo AND (@hi IS NULL OR
+  object_key < @hi)`, with `@hi` the prefix's byte successor (null when the prefix is all 0xFF), which
+  the plain B-tree serves (a `bytea LIKE` prefix is also index-assisted, verified, but the range is
+  explicit). The suffix filter stays `LIKE` with a `bytea` pattern and escape (verified);
+  `Converters.EscapeLike` gains a byte form. `SearchQueries.ScanKeys` gets the same range.
+- **Ordering.** `ORDER BY object_key` is now unsigned byte order: REST listing, `KEYS`,
+  `TS.MRANGE`/`TS.MGET`/`TS.QUERYINDEX`, and rule lists. Memory adopts `RedisKeyComparer` for the
+  key index and its listing sort, so both modes order identically for the first time (Durable listings
+  change from locale order to byte order: uppercase before lowercase; CHANGELOG).
+- **Advisory locks.** `KeyLockOrder.LockId` hashes the codec bytes. Lock ids of text keys do not
+  change (golden test), so no cross-node inconsistency for existing keys; binary keys stop sharing the
+  U+FFFD lock id.
+- **LISTEN/NOTIFY.** Event payloads carry `KeyBase64` for non-text keys (M24.5); the blocking wake-up
+  already base64-encodes, it only switches to the codec bytes. A base64 key of `Storage.MaxKeyBytes`
+  (at most 2048, below) costs 2,732 characters, well inside the existing 7,900-byte cap, which still
+  drops (with the `payload_too_large` metric) rather than truncates.
+- **Extent files and snapshots.** The PXE1 header is JSON with `Key`; it gains `KeyBase64`, written
+  only for non-text keys (`Key` then null). Readers prefer `KeyBase64`. The structured snapshot
+  payload is binary and keyed by extent id; the only keys inside it are time series `SourceKey` and
+  rule `DestinationKey`, written by `TimeSeriesEnvelopeCodec` (`:251-252`) as length-prefixed UTF-8,
+  which switches to codec bytes (same layout, so no snapshot version bump). Rehydration
+  (`RehydrationService`) reads the header key through the codec.
+- **Backups.** `BackupObjectRecord` gains `KeyBase64` (export JSON), restore and `rehydrate
+  --from-backup` read it; warnings that quote keys use a display form.
+- **Key length (coordinator default; the owner may override).** `bytea` has no length, but the unique B-tree tuple
+  limit is about 2704 bytes including `container_id`. Proposal: clamp `Storage.MaxKeyBytes` to
+  1..2048 (default 1024, unchanged), measure it in codec bytes, and enforce it in Durable mode on every
+  path that creates or renames a key (both engines' write paths, not only `StageAsync`), with
+  `ERR key exceeds Storage.MaxKeyBytes (1024 bytes) in Durable mode`, in the style of D18. Memory mode
+  keeps Redis's behavior (no key limit beyond `Resp.MaxValueBytes`); REST, S3, WebSocket, and MCP
+  object writes keep `MaxKeyBytes` in both modes as today.
+
+### M24.4 Patterns and keys inside values
+
+- **`SCAN`/`KEYS` `MATCH`, `SCAN TYPE`:** glob over codec bytes in both engines (`GlobPattern` is
+  already byte-based); `?` matches one byte, as in Redis.
+- **`RANDOMKEY`:** unchanged logic; replies through the codec.
+- **`SORT ... BY`/`GET` patterns:** substitution already happens in bytes; the result decodes through
+  the codec (`MemoryKeyOperations.cs:934`, `PostgresqlEngineHelpers.KeyFromBytes`).
+- **`RENAME`/`RENAMENX`/`COPY`/`MOVE`/`OBJECT`/`TYPE`/`EXISTS`/`TOUCH`/`UNLINK`:** no logic change;
+  Durable rename binds `@dkey` as `bytea`.
+- **`DUMP`/`RESTORE`:** the RDB payload has no key except the time series module value, which embeds
+  the key name: `RdbTimeSeriesModuleCodec.Encode` uses codec bytes, so a binary-keyed series dumps
+  byte-identical to Redis.
+- **Time series:** `TS.CREATERULE` source and destination, `TS.INFO` rule and `sourceKey` replies,
+  `RENAME` re-pointing, and `ts_rules.destination_key` all carry codec bytes.
+- **Query Engine:** `FT.CREATE ... PREFIX` arguments decode with `Key()` (not `Text()`); prefix tests use
+  `RedisKeyCodec.StartsWith` with the prefix's bytes (cached on the definition); `FT.INFO` replies
+  prefixes as bytes; document ids (`FT.SEARCH`, `FT.AGGREGATE LOAD @__key`, cursors) reply through the
+  codec; Durable change-log keys are `bytea`. Index names, field names, tags, and dictionary terms are
+  not keys and stay out of scope.
+- **`JSON.MGET`/`JSON.MSET`, multi-key sketch merges, `TS.MADD`, `XREAD` stream lists, `LMPOP`,
+  `ZUNIONSTORE`, and every other multi-key command:** covered by the parser change, since all parse keys
+  through `CommandArguments.Key`/`Keys`; the generic key-position test (T-BIN-93) and the fuzz run
+  (T-BIN-94) catch a parser that used `Text()` for a key.
+- **`COMMAND GETKEYS`:** returns argument bytes; tested with binary keys.
+
+### M24.5 Events and notifications
+
+- **`ObjectEvent`** keeps `string Key`; its JSON form follows M24.6 (`Key` null plus `KeyBase64` for a
+  non-text key) through `RedisKeyJsonConverter` on the property and an `IJsonOnDeserialized` hook that
+  applies `KeyBase64` after the object is read. This one change covers the cluster fan-out payload, the
+  WebSocket subscription stream, and any SDK event model.
+- **Keyspace notifications:** `RespKeyspaceNotifier` builds `__keyspace@<db>__:<key>` and the
+  `__keyevent@<db>__:<event>` message from codec bytes, so channels carry the raw key, including `""`
+  (channel `__keyspace@0__:`). Pub/sub channels and payloads are already `byte[]` end to end
+  (`PostgresqlPubSubBroker`, `LocalPubSubBroker`).
+- **Blocking wake-ups:** `BlockingRegistry` base64-encodes codec bytes instead of UTF-8.
+- **`ObjectEventFilter.KeyPrefix`** stays text: a text prefix matches decoded keys correctly with
+  `StartsWith` (UTF-8 is self-synchronizing). A byte-prefix filter is not added.
+- **Telemetry** records no key attributes (checked: `DataTypeTelemetry` and spans tag operations, not
+  keys), so nothing changes. **Request history** stores HTTP bodies and URLs, which carry base64 or
+  percent-encoding already.
+
+### M24.6 Encoding on the text protocols
+
+**One convention everywhere a key is JSON:** an object that carries a key has `Key` (string) and
+`KeyBase64` (string, standard base64). For a text key, `Key` is the key (including `""`) and
+`KeyBase64` is absent. For a non-text key, `Key` is **null** and `KeyBase64` holds the bytes, so a
+client that ignores `KeyBase64` fails visibly instead of acting on a lossy look-alike that may be a
+different, real key. Lists of plain strings follow the same rule with a parallel field (FT
+`Prefixes`/`PrefixesBase64`); time series envelopes use `SourceKey`/`SourceKeyBase64` and
+`DestinationKey`/`DestinationKeyBase64`. Requests accept either field, never both (400), and refuse
+invalid base64 (400).
+
+Models that gain `KeyBase64`: `Models/ObjectMetadata`, `Models/Extent` (where serialized),
+`Models/BackupObjectRecord`, `Storage/Format/ExtentHeader`, `Events/ObjectEvent`,
+`Responses/ObjectWriteResponse`, `Responses/ObjectExpiryResponse`, `Responses/MemoryKeyUsage`
+(top keys), `Requests/CommandRequest`, `Requests/TransactionWatch`,
+`Api/Websockets/WsRequestEnvelope`, `Api/Mcp/McpToolArgs`, plus the time series envelope and the
+search index info (`PrefixesBase64`).
+
+| Protocol | Binary keys | The empty key |
+|---|---|---|
+| RESP | Raw bytes, as Redis | Yes, as Redis |
+| Command interface: REST `/command` and `/transaction`, WebSocket `Command`/`Transaction`, MCP `pepperx_command`/`pepperx_transaction` | `KeyBase64` in the body (and `?keyBase64=` on REST `/command`); `Watch[i].KeyBase64`; keys inside `Arguments` with `ArgumentEncoding: "Base64"` as today; replies use the existing `"ReplyEncoding": "Base64"` (`CommandReplyJsonMapper`), which already covers `SCAN`, `KEYS`, `FT.SEARCH` ids, and `TS.QUERYINDEX` | **Yes:** `"Key": ""` is the empty key; an absent or null `Key` means a keyless command. `DataTypeService.cs:225` stops refusing `""`; MCP (`:319`) and WebSocket (`:353`) stop collapsing `""` to null. `Watch[i].Key` may be `""` |
+| REST object routes (`?key=`) | `?keyBase64=` (standard or URL-safe alphabet, padding optional); and `?key=` is now percent-decoded to **octets** from the raw query string and then through the codec, so `?key=%FF` addresses byte 0xFF (today it addresses U+FFFD). The implementer reads the undecoded query from Watson 8 (`RouteHelpers.Key`) rather than the decoded `Query` collection; both parameters at once is 400 | **No** (D40): `key=` or `keyBase64=` empty returns 400 "The empty key is reachable only over RESP and the command interface." Listings still return it (`"Key": ""`) |
+| REST listings and searches (`/objects`, `/objects/enumerate`, label/tag search, `/admin/memory/top-keys`, `/indexes/{name}`, backups) | `Key` null plus `KeyBase64`; `Prefix`/`Suffix` filters stay text | Listed as `"Key": ""` |
+| S3 | **Not addressable** (S3Server decodes the path as text). ListObjects omits keys that are not valid UTF-8 or contain a character XML 1.0 cannot carry (U+0000..U+0008, U+000B, U+000C, U+000E..U+001F, U+FFFE, U+FFFF), counted in a debug log line, instead of emitting broken XML as today. PUT refuses a key containing NUL (400 `InvalidArgument`), which also keeps `multipart_uploads.object_key` text-safe | Not addressable; omitted from listings |
+| WebSocket object operations | Envelope `KeyBase64` | Refused (`RequireKey`), pointing to `Command` |
+| MCP object tools | `keyBase64` argument | Refused, pointing to `pepperx_command` |
+| Events (WebSocket subscriptions, SDK event models) | `Key` null plus `KeyBase64` | `"Key": ""` |
+
+The empty-key refusal moves out of the shared services: `ObjectWriteService.ValidateKey` keeps the
+length check and takes an `allowEmpty` flag (the engine path passes true), and the REST, S3,
+WebSocket, and MCP object handlers refuse `""` themselves. `Extent.Key` accepts `""` and still refuses
+null; the `IsNullOrEmpty` guards listed in M24.1 become null checks.
+
+### M24.7 Dashboard, SDKs, Postman, documentation
+
+- **Dashboard** (`dashboard/src/utils/api.js`, `components/DataTable.jsx`, `ObjectModals.jsx`,
+  `values/ObjectValueModal.jsx`, `values/CommandConsole.jsx`, `values/ReplyView.jsx`,
+  `values/TimeSeriesViewer.jsx`, `views/HomeView.jsx`, `views/SearchView.jsx`, `views/CapacityView.jsx`
+  for top keys, the event views): a `formatKey(key, keyBase64)` helper renders a binary key in redis-cli
+  quoted form (`"\xff\x00abc"`) with a "binary" badge and `""` with an "empty key" badge; every API call
+  for a binary key sends `keyBase64`; actions on the empty key that need object routes are disabled
+  with a tooltip pointing to the command console, which can send `"Key": ""`. i18n strings in all six
+  locales.
+- **SDKs.** C# (`sdk/csharp/src/PepperX.Sdk`): `byte[]` key overloads on `PepperXRestClient`,
+  `PepperXWebsocketClient`, and the data-type extensions (interfaces gain members only with default
+  implementations, per §9), `KeyBytes` on `ObjectMetadata`, `ObjectEvent`, `TopKeyEntry`,
+  `ObjectWriteResponse`, `ObjectExpiryResponse`, `TransactionWatch`, `CommandRequest`, `TimeSeriesValue`,
+  `SearchIndexInfo`. Python (`sdk/python/pepperx/rest.py`, `websocket.py`, `values.py`, `models.py`,
+  `datatypes.py`): keys accept `str | bytes`; models expose `key` and `key_bytes`. JavaScript
+  (`sdk/js/src/client.ts`, `websocket.ts`, `values.ts`, `types.ts`, `mappers.ts`, `datatypes.ts`): keys
+  accept `string | Uint8Array`; models expose `key` and `keyBytes`. All three treat `""` as a key and
+  `undefined`/`None`/null as keyless on the command interface.
+- **Postman** (`postman/PepperX.postman_collection.json`): a "Binary and empty keys" folder:
+  `/command` with `KeyBase64`, with `"Key": ""`, a transaction watching a binary key, object write and
+  read with `keyBase64`, the empty-key 400, a listing showing `KeyBase64`.
+- **Docs:** `RESP_API.md` (replace `:179-184` with binary-safe and empty-key behavior and the Durable
+  key length), `REST_API.md` (`keyBase64`, octet `key`, the `Key`/`KeyBase64` convention, empty key not
+  addressable, byte-order listings), `S3_API.md` (not addressable, listing omissions, NUL refused),
+  `WEBSOCKETS_API.md`, `MCP_API.md`, `DATA_TYPES.md` (being written in M22), `CHANGELOG.md` (keys are
+  bytes; the `extents` rewrite on upgrade; Durable listing order; `?key=%XX` now means octets),
+  `README.md` feature line.
+
+### M24.8 Conflicts with the M21 performance branch
+
+The M21 branch (`worktree-agent-a965d6bafa75a7a2c`, head `840f712`) changes
+`RespProtocolHandler.cs` (+109 lines, reply batching), `RespOutbound.cs`, `ObjectEventBus.cs`
+(copy-on-write subscription snapshot), `MemoryStore.cs`, `MemoryEvictor.cs`, `IdGenerator.cs` (extent
+ids), `PostgresqlEngineSession.cs`, `PostgresqlSearchOperations.cs`, `SearchQueries.cs`,
+`MemorySearchIndex.cs`, and the search engine files. Design points likely to conflict:
+
+- **M24-02 in `RespProtocolHandler.cs`** (`WatchAsync`, the `TYPE` probe): small edits, but in a file
+  M21 rewrote in part. `ExtractArgs` is also where D38's byte-based library (0.2.3) lands; M24 does not
+  touch it.
+- **`CommandArguments.Key` and `CommandReply.Bulk(string)`**: if M21 optimizes argument parsing or reply
+  building, the codec call must sit inside its fast path; M24-14 re-runs the M21 workloads.
+- **Search** (`MemorySearchIndex` prefix matching, `PostgresqlSearchOperations` key reads,
+  `SearchQueries.ScanKeys`): direct overlap with M21's search fixes.
+- **`PostgresqlEngineSession`**: key binding and the `MaxKeyBytes` check against M21's counter fixes.
+- **Event bus**: M24 changes only the `ObjectEvent` model and its JSON form, not `ObjectEventBus`, to
+  stay clear of the dispatch rewrite.
+- **Memory eviction and extent ids**: no M24 change, except the top-keys response model.
+
+Recommendation: merge M21 into `feature/v0.2.0` before M24 starts; if that is not possible, M24-01
+(pure additions) can start, and M24-02 rebases onto M21.
+
+### M24.9 Risks
+
+1. **A missed text boundary corrupts silently** (option C's weakness). Mitigations: R1 to R4; a source
+   guard test (T-BIN-91) that fails on `Encoding.UTF8`/`Encoding.ASCII`/`Encoding.Latin1`
+   `GetBytes`/`GetString` applied to an identifier containing `key` outside `RedisKeyCodec`, and on
+   `GetString` of `object_key`/`destination_key` columns; one shared "nasty key set" run through
+   every protocol and persistence path (T-BIN-11 to 20, 61 to 90); the collision cases.
+2. **Non-canonical strings** from concatenating key strings (R1); guarded by `Encode` throwing on a
+   stray surrogate, which turns the bug into a loud error.
+3. **Migration rewrite of `extents`** on a large v0.1.4 database: exclusive lock for the rewrite;
+   documented; T-BIN-62 upgrades the v0.1.4 fixture with non-ASCII keys.
+4. **Ordering change** in Durable listings (locale to byte order) and the `TS.MRANGE` family. Byte
+   order is what PostgreSQL `bytea` and Redis's radix-tree indexes give; the parity scripts confirm it
+   against the reference for `TS.MRANGE`/`TS.QUERYINDEX`, and use `@unordered` wherever Redis's order is
+   not defined.
+5. **Key length** cap in Durable (coordinator default, M24.3; the owner may override).
+6. **Npgsql `bytea[]` binding** must be explicit; a wrong inference fails loudly in the Durable suites.
+7. **`Key` null in JSON** for non-text keys is a contract choice third-party consumers must learn; it is
+   documented with examples and every PepperX client handles it.
+8. **REST `?key=%XX` octets** changes the meaning of invalid percent-encodings (today U+FFFD). Valid
+   UTF-8 percent-encoding is unchanged.
+9. **Reference Redis hygiene.** The reference at `localhost:6391` must never see `FLUSHALL` or `CONFIG
+   SET`. Binary-key scripts keep `{p}` as the first bytes of every key so cleanup by `MATCH {p}*` finds
+   them, and cleanup sends raw bytes. Empty-key scripts run in a dedicated database (13), delete `""`
+   at the start and end, and take a lock so two runs never share it. Notifications are off on the
+   reference, so notification tests assert exact bytes directly rather than by parity.
+10. **Mixed versions.** An older node would mis-read `KeyBase64` events and headers; v0.2.0 already
+    requires all nodes to be upgraded together (D7), and the CHANGELOG repeats it.
+
+### M24.10 Order, size, and parallel tracks
+
+Each step builds and passes on its own. Sizes are agent-days for one agent, including tests.
+
+| Step | Depends on | Size | Track |
+|---|---|---|---|
+| M24-01 codec, comparer, JSON converter, unit tests | none | 0.5 | Serial |
+| M24-02 Core and RESP boundaries (Memory fully binary-correct) | 01 | 1.0 | Serial |
+| M24-03 empty key in both engines, T-STR-51 | 02 | 0.5 | Serial |
+| M24-04 Durable schema and SQL | 03 | 1.0 | A |
+| M24-05 Durable key length | 04 | 0.25 | A |
+| M24-06 persisted formats (header, snapshots, backups, events) | 03 | 0.5 | B |
+| M24-07 JSON models, REST, WebSocket, MCP, OpenAPI | 03 | 1.0 | B |
+| M24-08 S3 | 07 | 0.25 | B |
+| M24-09 dashboard | contract in M24.6 | 0.75 | D |
+| M24-10 SDKs (one agent per language possible) | contract in M24.6 | 1.0 | E |
+| M24-11 Postman | 07 | 0.25 | F |
+| M24-12 docs | 07 | 0.5 | F |
+| M24-13 parity scripts and runner fixes | 02 (Memory), 04 (Durable) | 1.0 | C |
+| M24-14 guards, fuzz, performance check, full regression | all | 0.5 | Serial |
+
+M24-01 to M24-03 touch the shared plumbing (`CommandArguments`, `CommandReply`,
+`RespProtocolHandler`, engines) and run serially on one agent. Then tracks A (Durable:
+`PostgresqlMigrations`, `Database/Postgresql/**`), B (formats and protocols: `Storage/Format`,
+`Models`, `Responses`, `Requests`, `Events/ObjectEvent`, `TimeSeriesEnvelopeCodec`, `BackupService`,
+`Api/Rest|Websockets|Mcp|S3`), and C (tests, mostly new files in `Test.Shared`) run in parallel with
+low overlap (B and A meet only where `RehydrationService` and `BackupService` read keys; agree that B
+owns those two files). D, E, and F work from the contract in M24.6 and can start with A to C; they
+verify against a server built from B. About 9 agent-days in total, about 4 elapsed with five agents.
+
+---
+
+- [ ] **M24-01** `RedisKeyCodec` (`Core/DataTypes/RedisKeyCodec.cs`: `Decode`, `Encode` to array and
+  span, `GetByteCount`, `IsText`, `ValidateText`, `StartsWith`, `ToBase64`, `FromBase64`, `Display`
+  for logs and errors), `RedisKeyComparer` (`Core/DataTypes/RedisKeyComparer.cs`, byte order with the
+  `CommonPrefixLength` fast path), and `RedisKeyJsonConverter` (`Core/Serialization/RedisKeyJsonConverter.cs`,
+  `Key` null for non-text keys). Pure additions; T-BIN-01 to 10.
+- [ ] **M24-02** Every byte/string key conversion through the codec: `CommandArguments.Key`, `Keys`,
+  `FromStrings` (the `KeyEncoding` hook and the `keyEncoding` parameters of `DataTypeCommandParser.Parse`,
+  `ProbabilisticCommandParser.Parse`, and `SearchCommandParser` are removed); `CommandReply.Bulk(string)`,
+  `Simple`, `Verbatim`; `KeyLockOrder.LockId`; `RespProtocolHandler` `WATCH` and `TYPE` probe;
+  `DataTypeService.Prepare`; `MemoryKeyOperations` glob and `SORT` substitution;
+  `PostgresqlEngineHelpers.KeyBytes`/`KeyFromBytes`; `BlockingRegistry`; `RespKeyspaceNotifier`;
+  `RdbTimeSeriesModuleCodec`; FT `PREFIX` parsing (`Key()`), byte-prefix matching
+  (`MemorySearchIndex`, `SearchIndexHandle`), and `FT.INFO`. `MemoryContainer` key index and the Memory
+  listing sort use `RedisKeyComparer`, as do the Memory time series and search outputs ordered by key.
+  Memory mode is then binary-correct end to end over RESP; Durable binary cases stay skipped until
+  M24-04.
+- [ ] **M24-03** The empty key (D40): `Extent.Key` accepts `""`; the guards in M24.1 become null checks;
+  `ObjectWriteService.ValidateKey(key, allowEmpty)`; the REST, S3, WebSocket, and MCP object handlers
+  refuse `""` with the documented message; the command interface treats `"Key": ""` as the empty key
+  (`DataTypeService.cs:225`, `McpProtocolHandler.cs:319`, `WebsocketProtocolHandler.cs:353`,
+  `TransactionWatch`). No error text containing "Value cannot be null" or "(Parameter '" can reach a
+  client. T-STR-51 becomes a real parity script; T-EMK on both targets.
+- [ ] **M24-04** Durable storage: the migration 7 changes in M24.3 (three columns, two indexes recreated,
+  statement order before the search triggers); `PostgresqlKeys`; every key bind and read in
+  `Queries/`, `Implementations/`, `Engine/`, and `Converters`; prefix ranges and byte-form `LIKE`
+  escaping; the `SCAN`/`RANDOMKEY` hash expression; `ORDER BY` byte order. Durable NUL and binary keys
+  work; Durable T-BIN cases un-skipped.
+- [ ] **M24-05** Key length (coordinator default; the owner may override): `Storage.MaxKeyBytes` clamped 1..2048,
+  counted in codec bytes, enforced on every Durable key-creating and renaming path with the M24.3
+  error; `StageAsync` no longer maps it to `StringTooLong`; settings docs and OpenAPI updated.
+- [ ] **M24-06** Persisted text formats: PXE1 header `KeyBase64` (writer and reader, rehydration),
+  time series snapshot keys as codec bytes, `BackupObjectRecord.KeyBase64` (export, restore,
+  `rehydrate --from-backup`), `ObjectEvent` JSON (cluster fan-out), blocking wake-up payloads. Two-node
+  cases for notifications and wake-ups with binary keys.
+- [ ] **M24-07** JSON models and protocols per M24.6: `KeyBase64` on every listed model with the
+  converter; REST `keyBase64` and octet `key` on every object route and `/command`; WebSocket envelope and
+  MCP arguments; `Watch[i].KeyBase64`; time series envelope `SourceKeyBase64`/`DestinationKeyBase64`;
+  index info `PrefixesBase64`; OpenAPI (`DataTypeOpenApi`, `AdminOpenApi`, object routes) documents
+  both fields and the empty-key refusal.
+- [ ] **M24-08** S3: ListObjects (v1 and v2) omits keys that are not valid UTF-8 or not XML 1.0
+  representable, with a debug log line; PUT, multipart initiate, and copy refuse keys containing NUL
+  (400 `InvalidArgument`).
+- [ ] **M24-09** Dashboard: `formatKey`, badges, `keyBase64` on every object call, empty-key action
+  gating, command console `KeyBase64` and `""`, i18n in six locales, vitest and Playwright cases.
+- [ ] **M24-10** SDKs: binary keys and the empty key in C#, Python, and JavaScript per M24.7, models
+  with `KeyBytes`/`key_bytes`/`keyBytes`, READMEs and walkthroughs, tests against both modes.
+- [ ] **M24-11** Postman "Binary and empty keys" folder with saved examples and `pm.test` assertions;
+  Newman green.
+- [ ] **M24-12** Documentation per M24.7, humanizer pass, no em-dashes.
+- [ ] **M24-13** Tests: T-BIN and T-EMK parity scripts for every family in RESP2 and RESP3 against
+  Redis 8.12.1 on both targets; `RedisParityRunner.CleanAsync` and the fuzz cleanup send raw bytes
+  (`RawResp.CommandAsync(byte[][])`); `RedisScript.Database` 13 plus a cross-run lock for empty-key
+  scripts; the fuzz generator gains a binary key alphabet (`PEPPERX_FUZZ_KEYS=binary`).
+- [ ] **M24-14** Guards and performance: T-BIN-91 source guard; the generic key-position test
+  (T-BIN-93); 10,000-command binary-key fuzz per seed clean; M21 workloads `get-set-small`,
+  `pipeline-16`, and `hash-session` show no change in allocated bytes per op and no latency regression
+  beyond noise; full regression on net10.0.
+
+**Tests:** T-BIN-01 to 95 and T-EMK-01 to 38, per target, with 2N cases; additions to T-DSH,
+T-SDK, and T-PST. **Gate:** every family's binary-key and empty-key parity scripts match Redis byte
+for byte on both targets; no key collisions; Durable stores NUL; notifications, events, backups, and
+rehydration keep key bytes exactly; T-STR-51 runs; M21 workloads unchanged; full regression green.
+
+---
+
 ## Appendix A: Test catalog
 
 Each ID is one Touchstone case unless marked **per target** (one case for Durable and one for
@@ -2073,6 +2553,102 @@ Durable-only requests skipped by a variable; T-PST-03 the Data types folder alon
 mode folder alone; T-PST-05 every saved example's status matches the live response; T-PST-06 every
 request has a `pm.test`.
 
+### T-BIN and T-EMK: Binary keys and the empty key (per target, with 2N cases) (`BinaryKeySuite`, `EmptyKeySuite`, `KeyCodecSuite`)
+
+The "nasty key set" used throughout: a NUL at the start, middle, and end; a lone `\x80` and `\xff`;
+`\xef\xbf\xbd` (the U+FFFD encoding); an overlong `\xc0\x80`; an encoded surrogate `\xed\xa0\x80`; a
+truncated sequence `\xe2\x82`; a valid two-, three-, and four-byte character (`\xc3\xa9`, `\xe2\x82\xac`,
+`\xf0\x9f\x98\x80`); `\r\n\t` and a space; a key of all `\xff`. Every key starts with the run's `{p}`.
+
+T-BIN-01 to T-BIN-10 (codec, once): every 1- and 2-byte string and 1,000,000 random strings round-trip
+through `Decode`/`Encode` (1); valid UTF-8 decodes exactly as `Encoding.UTF8` (1); escapes only in
+U+DC80..U+DCFF (1); `Encode` throws on a stray surrogate (1); `RedisKeyComparer` equals unsigned
+`memcmp` on random pairs and on surrogate edges (1); `StartsWith` with a prefix ending inside a
+character (1); `IsText`, base64 helpers, and `ValidateText` (1); `KeyLockOrder` ids of text keys equal
+golden values from before M24, and binary keys get distinct ids (1); `RedisKeyJsonConverter` writes `Key`
+null plus `KeyBase64` and reads `KeyBase64` in preference whatever the property order (1); `Decode`
+of a valid key allocates only the string (1).
+
+T-BIN-11 to T-BIN-20 (identity, per target): `\xff`, `\x80`, and `\xef\xbf\xbd` are three keys (1);
+each key of the nasty set round-trips through `SET`/`GET`/`KEYS`/`SCAN` (1); NUL keys in Durable,
+including the extents row bytes (1, Durable); two keys differing in one invalid byte (1); `MSET`/`MGET`
+over the whole set (1); `DEL` of the whole set in one call (1); `EXISTS` counts (1); `TYPE` per type on
+a binary key (1); `OBJECT ENCODING` (1); `MEMORY USAGE` and Memory accounting for a binary key are
+exact (1, Memory).
+
+T-BIN-21 to T-BIN-60 (parity scripts, RESP2 and RESP3, Redis 8.12.1): strings including `APPEND`,
+`SETRANGE`, `LCS` across two binary keys, `MSETNX`, `GETDEL`, `SET ... GET` (2); bits, `BITOP` into a
+binary destination (1); HyperLogLog, `PFMERGE` (1); keys: `RENAME`, `RENAMENX`, `COPY`, `MOVE`,
+`EXPIRE`/`TTL`/`PERSIST`, `TOUCH`, `UNLINK`, `RANDOMKEY` on a one-key database (4); `KEYS` and `SCAN
+MATCH` with `*`, `?` (one byte, so `caf?` misses `café` and `caf??` matches), `[\x80-\xff]`, escaped
+metacharacters, and `SCAN TYPE` (3); `SORT` with `BY` and `GET` patterns holding binary bytes (1);
+`DUMP`/`RESTORE` of every type at a binary key, and a time series `DUMP` byte-equal to Redis (2);
+hashes with field expiry (2); lists including `LMOVE`, `LMPOP`, and `BLMOVE` between binary keys (2);
+sets including `SMOVE` and `SINTERSTORE` (2); sorted sets including `ZUNIONSTORE` and `ZRANGESTORE` (2);
+geo `GEOSEARCHSTORE` (1); streams including `XREAD` and `XREADGROUP` over several binary keys (2);
+JSON including `JSON.MGET` and `JSON.MSET` (1); Bloom, Cuckoo, Count-min (`CMS.MERGE`), Top-K,
+t-digest (`TDIGEST.MERGE`) (5); time series `TS.CREATERULE` from and to binary keys, `TS.INFO` rule
+and source bytes, `TS.MRANGE`/`TS.MGET`/`TS.QUERYINDEX` order across keys differing in case and high
+bytes (3); vector sets (1); Query Engine: `PREFIX` with high bytes, a prefix ending inside a character,
+document ids in `FT.SEARCH` and `FT.AGGREGATE LOAD @__key`, `FT.INFO` prefixes (3); `MULTI`/`EXEC` and
+`WATCH` on binary keys (1); `COMMAND GETKEYS` (1).
+
+T-BIN-61 to T-BIN-75 (Durable storage and server features): column types of `extents.object_key`,
+`search_changes.object_key`, and `ts_rules.destination_key` are `bytea`, the two indexes exist, and no
+`text_pattern_ops` index remains (1, Durable); a v0.1.4 fixture with ASCII, accented, CJK, and emoji keys
+upgrades with every key's bytes unchanged and readable over REST and RESP (1, Durable); `SCAN` coverage
+and completion with the new hash expression (1, Durable); REST prefix listing, including a prefix of
+all `\xff` and an empty result (1); listing order is byte order and identical in both modes (1);
+Durable key length: at the limit, one byte over on `SET`, `HSET`, `RENAME`, and `COPY` with the
+documented error (1, Durable); keyspace notification channels and messages for a binary key carry the
+exact bytes, asserted directly (2); 2N: a notification for a binary key written on node A reaches a
+subscriber on node B with exact bytes (1); 2N: `BLPOP` on a binary key on node B is served by `RPUSH`
+on node A (1); `rehydrate --mode Rebuild` restores a binary-keyed string and a binary-keyed hash from
+extent files (1, Durable); a structured snapshot with binary time series rule keys restores (1,
+Durable); backup and restore of binary keys byte-exact, into the same and a new container (1, Durable);
+the backup export holds `KeyBase64` (1, Durable); `Memory`-mode eviction and top keys report binary keys
+(1, Memory).
+
+T-BIN-76 to T-BIN-90 (protocols): `/command` with `KeyBase64` writes and reads back the bytes (1);
+`Key` plus `KeyBase64` together, and invalid base64, are 400 (1); a `SCAN` reply holding binary keys
+comes back with `ReplyEncoding: Base64` (1); a transaction watching a `KeyBase64` key aborts after a
+RESP write (1); REST object routes (write, read, head, metadata, expiry, delete) with `keyBase64` (1);
+REST `?key=%FF` addresses byte 0xFF (1); an envelope read of a binary-keyed hash (1); `/objects` and
+`/objects/enumerate` return `Key` null plus `KeyBase64`, and label search does too (1); WebSocket
+`Command` and object operations with `KeyBase64`, and a subscription event for a binary key (2); MCP
+`pepperx_command` and an object tool with `keyBase64` (1); S3 ListObjects omits non-text keys and keys
+with control characters and stays valid XML, S3 PUT with NUL is 400 (2); parity rows P4, P9, P11, and
+P13 with a binary key written over REST and read over RESP and the reverse (1); `/indexes/{name}`
+reports `PrefixesBase64` (1).
+
+T-BIN-91 to T-BIN-95 (guards): the source guard test over `src/PepperX.Core` and `src/PepperX.Server`
+(1); no error reply anywhere in the suite contains "(Parameter '" (1); the generic key-position test,
+which takes every captured command in the parity fixtures, replaces the arguments at its `COMMAND INFO`
+key-spec positions with nasty-set keys, parses it, and checks `GetKeys()` re-encodes to those bytes (1);
+differential fuzz with the binary key alphabet, 25 commands per seed by default (1); allocation per
+`GET`/`SET` unchanged from the M21 baseline (1, Memory).
+
+T-EMK-01 to T-EMK-38: T-STR-51, the empty key as a string (`SET`, `GET`, `APPEND`, `STRLEN`, `INCR`,
+`GETRANGE`, `SETRANGE`, `GETDEL`, `MSET`/`MGET` with `""`) (1); the empty key as each type: hash, list,
+set, sorted set, geo, stream with a consumer group, JSON, each sketch, time series with a rule from and
+to `""`, vector set, and a hash indexed by `FT.CREATE ... PREFIX 1 ""` (15); `TYPE`, `EXISTS`, `DEL`,
+`EXPIRE`/`TTL`, `OBJECT ENCODING`, `TOUCH` on `""` (1); `KEYS *` and `SCAN` return `""` and `SCAN MATCH ""`
+matches only it (1); `RENAME "" x`, `RENAME x ""`, `COPY "" y`, `MOVE ""` (1); `DUMP ""` and `RESTORE ""` (1);
+`SORT ... BY` where the substituted key is `""` (1); `WATCH ""` with `MULTI`/`EXEC` (1); a keyspace
+notification on channel `__keyspace@0__:` and message `""` for `__keyevent@0__:set`, asserted directly
+(1); 2N `BLPOP ""` served from the other node (1); the command interface: `"Key": ""` is the empty key,
+an absent or null `Key` is keyless, on REST, WebSocket, and MCP (3); `Watch[i].Key` of `""` (1); REST
+object routes with `key=` and `keyBase64=` empty return the documented 400, on every route (1); WebSocket
+and MCP object operations refuse `""` with the pointer to the command interface (1); listings and the
+dashboard data show `"Key": ""` (1); S3 listings omit it (1); Durable stores it as an empty `bytea` and a
+second empty key in another container is independent (1, Durable); backup, restore, and
+`rehydrate --mode Rebuild` keep `""` (1, Durable); Memory eviction can evict `""` and accounts it (1,
+Memory); `INFO keyspace` and `DBSIZE` count it (1); events for `""` over WebSocket carry `"Key": ""` (1);
+the scripts run in database 13 under the cross-run lock and leave it empty (1).
+
+Additions elsewhere: T-DSH binary and empty key display, `keyBase64` calls, and action gating (4);
+T-SDK binary and empty keys in each SDK against both modes (3 per SDK); T-PST the new folder (1).
+
 ### Totals
 
 | Group | Minimum new cases |
@@ -2089,6 +2665,7 @@ request has a `pm.test`.
 | Parity, fuzzing, interop | about 180 |
 | REST, command interface, S3, WebSockets, MCP, telemetry | about 380 |
 | Existing suites re-run on the Memory target | about 200 |
+| Binary keys and the empty key (M24) | about 135 (per target) |
 | **Server-side Touchstone total** | **about 4,700, up from 257** |
 | Dashboard, SDKs, Postman | about 290 |
 
