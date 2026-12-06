@@ -64,5 +64,19 @@ namespace PepperX.Core.DataTypes.Search
         public bool OrderByScore { get; set; } = false;
 
         #endregion
+
+        #region Internal-Members
+
+        /// <summary>
+        /// Per entry of <see cref="Attributes"/>, whether the value names a parameter still to resolve.
+        /// </summary>
+        internal List<bool> AttributeNeedsResolve = new List<bool>();
+
+        /// <summary>
+        /// Byte offset of K in the query.
+        /// </summary>
+        internal int KTokenPosition = 0;
+
+        #endregion
     }
 }

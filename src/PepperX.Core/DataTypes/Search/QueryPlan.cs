@@ -40,5 +40,14 @@ namespace PepperX.Core.DataTypes.Search
         public int TokenCount { get; set; } = 0;
 
         #endregion
+
+        #region Internal-Members
+
+        /// <summary>
+        /// Document id lookup for <c>IDS</c> nodes.
+        /// </summary>
+        internal Func<string, ulong>? DocumentIdLookup = null;
+
+        #endregion
     }
 }

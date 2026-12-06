@@ -33,6 +33,12 @@ namespace PepperX.Core.DataTypes.Search
         /// </summary>
         public Func<string, IReadOnlyList<string>?>? Synonyms { get; set; } = null;
 
+        /// <summary>
+        /// Document id lookup for <c>INKEYS</c> (key to the index's document id, 0 when the key is not indexed); used
+        /// by <c>FT.EXPLAIN</c> to print <c>IDS {...}</c>. Null prints no ids.
+        /// </summary>
+        public Func<string, ulong>? DocumentIdLookup { get; set; } = null;
+
         #endregion
 
         #region Private-Members

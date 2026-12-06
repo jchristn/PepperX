@@ -135,6 +135,25 @@ namespace PepperX.Core.DataTypes.Search
 
         #endregion
 
+        #region Internal-Members
+
+        /// <summary>
+        /// Unresolved <c>$param</c> references (resolved by the parser after parsing).
+        /// </summary>
+        internal List<PepperX.Core.DataTypes.Search.Query.QueryParam>? Params = null;
+
+        /// <summary>
+        /// The node yields a distance (vector nodes; <c>QueryNode_YieldsDistance</c>).
+        /// </summary>
+        internal bool YieldsDistance = false;
+
+        /// <summary>
+        /// The <c>$yield_distance_as</c> attribute.
+        /// </summary>
+        internal string? DistanceField = null;
+
+        #endregion
+
         #region Constructors-and-Factories
 
         /// <summary>
