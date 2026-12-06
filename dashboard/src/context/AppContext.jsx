@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 import ApiClient from '@utils/api.js';
 import { currentLocale, setLocale as applyLocale } from '../i18n/index.js';
 import { LOCALES } from '../i18n/localeRegistry.js';
+import { nodeMode } from '@utils/valueTypes.js';
 
 const ENDPOINT_KEY = 'pepperx.endpoint';
 const RECENT_KEY = 'pepperx.recentEndpoints';
@@ -187,6 +188,8 @@ export function AppProvider({ children }) {
       disconnect,
       recentEndpoints,
       serverInfo,
+      // Memory or Durable (D1), from the node's identity response; a node that reports none is Durable.
+      mode: nodeMode(serverInfo),
       health,
       checkHealth,
       theme,

@@ -74,7 +74,59 @@ export function toEnumerationBody(filters = {}) {
   if (filters.containers?.length) body.Containers = filters.containers;
   if (filters.createdAfterUtc) body.CreatedAfterUtc = filters.createdAfterUtc;
   if (filters.createdBeforeUtc) body.CreatedBeforeUtc = filters.createdBeforeUtc;
+  if (filters.valueTypes?.length) body.ValueTypes = filters.valueTypes;
   return body;
+}
+
+/** Content type of a structured-value envelope (D12): the JSON a read of a hash, list, stream, ... returns. */
+export const ENVELOPE_CONTENT_TYPE = 'application/vnd.pepperx.value+json';
+
+/** How many bytes of a string value the object viewer reads; the rest is offered as a download. */
+export const STRING_PREVIEW_BYTES = 65536;
+
+/**
+ * Whether an error is the server saying it does not know a command (for example `FT.SEARCH` on a node
+ * built before the Query Engine was integrated). Views use this to explain rather than show raw text.
+ */
+export function isUnknownCommandError(error) {
+  return Boolean(
+    error && error.errorType === 'CommandError' && /unknown command/i.test(String(error.message || '')),
+  );
+}
+
+/** Whether an error means the route itself does not exist on this node (an older build). */
+export function isMissingRouteError(error) {
+  if (!error) return false;
+  if (error.status === 405) return true;
+  return error.status === 404 && /no matching route/i.test(String(error.message || ''));
+}
+
+/**
+ * Normalize the backup listing envelope (same shape as the object enumeration) into the paging shape
+ * every table uses, keeping the continuation token for the next page.
+ */
+function toBackupPage(payload) {
+  return {
+    items: payload?.Objects ?? [],
+    totalCount: payload?.TotalRecords ?? 0,
+    remaining: payload?.RecordsRemaining ?? 0,
+    continuationToken: payload?.ContinuationToken ?? null,
+    endOfResults: payload?.EndOfResults ?? true,
+  };
+}
+
+/**
+ * Turn whatever `GET /containers/{c}/indexes` answers (an array of names, an array of index objects, or
+ * an envelope holding either) into a sorted list of index names.
+ */
+export function toIndexNames(payload) {
+  const list = Array.isArray(payload) ? payload : payload?.Indexes ?? payload?.Objects ?? payload?.Reply ?? [];
+  return list
+    .map((entry) =>
+      typeof entry === 'string' ? entry : entry?.Name ?? entry?.IndexName ?? entry?.index_name ?? null,
+    )
+    .filter((name) => typeof name === 'string' && name.length > 0)
+    .sort((a, b) => a.localeCompare(b));
 }
 
 /** Client for a single PepperX node. */
@@ -88,7 +140,9 @@ export default class ApiClient {
   async _request(method, path, { body, headers = {}, raw = false, signal } = {}) {
     const init = { method, headers: { ...headers }, signal };
 
-    if (body !== undefined && body !== null && !(body instanceof Blob) && !(body instanceof Uint8Array)) {
+    // ArrayBuffer.isView, not instanceof Uint8Array: a byte array from another realm (a worker, a test
+    // environment) must still go out as bytes rather than be serialized as JSON.
+    if (body !== undefined && body !== null && !(body instanceof Blob) && !ArrayBuffer.isView(body)) {
       init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(body);
     } else if (body !== undefined && body !== null) {
@@ -370,6 +424,185 @@ export default class ApiClient {
     return toPage(payload);
   }
 
+  /**
+   * Read an object as the viewer needs it. A structured value resolves to
+   * `{ kind: 'envelope', envelope, valueType, version, memberCount }`, paged by `offset` and `count`
+   * members. A string resolves to `{ kind: 'string', bytes, contentType, totalBytes, truncated, ... }`; only
+   * the first `previewBytes` are read when the caller already knows it is a string.
+   */
+  async readValue(container, key, { offset, count, valueType, previewBytes = STRING_PREVIEW_BYTES, signal } = {}) {
+    const path = `/v1.0/containers/${encodeURIComponent(container)}/object${buildQuery({ key, offset, count })}`;
+    const headers = {};
+    if (valueType === 'String' && previewBytes > 0) headers.Range = `bytes=0-${previewBytes - 1}`;
+
+    let response;
+    try {
+      response = await this._request('GET', path, { headers, raw: true, signal });
+    } catch (caught) {
+      // An empty string cannot satisfy a range; read it again without one.
+      if (caught.status === 416 && headers.Range) return this.readValue(container, key, { offset, count, signal });
+      throw caught;
+    }
+
+    const contentType = response.headers.get('Content-Type') || '';
+    const type = response.headers.get('x-pepperx-value-type') || null;
+    const versionHeader = response.headers.get('x-pepperx-version');
+    const version = versionHeader === null ? null : Number(versionHeader);
+    const memberHeader = response.headers.get('x-pepperx-member-count');
+
+    if (contentType.toLowerCase().startsWith(ENVELOPE_CONTENT_TYPE)) {
+      const envelope = JSON.parse(await response.text());
+      return {
+        kind: 'envelope',
+        envelope,
+        valueType: envelope?.Type ?? type,
+        version,
+        memberCount: memberHeader !== null ? Number(memberHeader) : envelope?.Count ?? null,
+      };
+    }
+
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const range = response.headers.get('Content-Range');
+    const total = range && range.includes('/') ? Number(range.split('/')[1]) : bytes.length;
+    return {
+      kind: 'string',
+      bytes,
+      contentType,
+      valueType: type ?? 'String',
+      version,
+      totalBytes: Number.isFinite(total) ? total : bytes.length,
+      truncated: Number.isFinite(total) && total > bytes.length,
+    };
+  }
+
+  /**
+   * Create or replace a structured value from its envelope (an object, or the JSON text of one). The
+   * server validates it and answers 400 InvalidValueEnvelope naming the JSON path of the first problem.
+   */
+  writeEnvelope(container, key, envelope, { ttlSeconds, expiresUtc, noExpiry } = {}) {
+    const text = typeof envelope === 'string' ? envelope : JSON.stringify(envelope);
+    return this._request(
+      'PUT',
+      `/v1.0/containers/${encodeURIComponent(container)}/object?key=${encodeURIComponent(key)}`,
+      {
+        body: new TextEncoder().encode(text),
+        headers: { 'Content-Type': ENVELOPE_CONTENT_TYPE, ...expiryHeaders({ ttlSeconds, expiresUtc, noExpiry }) },
+      },
+    );
+  }
+
+  // -------------------------------------------------------------- commands
+
+  /**
+   * Run one data-type command (D13). `key` may be null for a keyless command such as `FT.SEARCH`.
+   * Resolves to `{ Reply, ReplyEncoding? }`; a Redis error rejects with errorType `CommandError` and the
+   * Redis text as the message.
+   */
+  command(container, key, command, args = [], { argumentEncoding } = {}) {
+    const body = { Command: command, Arguments: args };
+    if (argumentEncoding) body.ArgumentEncoding = argumentEncoding;
+    return this._request(
+      'POST',
+      `/v1.0/containers/${encodeURIComponent(container)}/command${buildQuery({ key: key ?? undefined })}`,
+      { body },
+    );
+  }
+
+  /**
+   * Run commands as one MULTI/EXEC. `commands` are `{ Key, Command, Arguments }`; `watch` is an optional
+   * list of `{ Key, Version }`. Resolves to `{ Executed, Replies }`.
+   */
+  transaction(container, commands, watch = null) {
+    const body = { Commands: commands };
+    if (watch?.length) body.Watch = watch;
+    return this._request('POST', `/v1.0/containers/${encodeURIComponent(container)}/transaction`, { body });
+  }
+
+  // ---------------------------------------------------------------- search
+
+  /**
+   * The search index names of a container. Uses `GET /containers/{c}/indexes` and falls back to
+   * `FT._LIST` through the command endpoint on a node that has no such route.
+   */
+  async listIndexes(container) {
+    try {
+      return toIndexNames(await this._request('GET', `/v1.0/containers/${encodeURIComponent(container)}/indexes`));
+    } catch (caught) {
+      if (!isMissingRouteError(caught)) throw caught;
+      const result = await this.command(container, null, 'FT._LIST');
+      return toIndexNames(result?.Reply ?? []);
+    }
+  }
+
+  /** One index's `FT.INFO` fields as JSON, with the same fallback as {@link listIndexes}. */
+  async indexInfo(container, name) {
+    try {
+      return await this._request(
+        'GET',
+        `/v1.0/containers/${encodeURIComponent(container)}/indexes/${encodeURIComponent(name)}`,
+      );
+    } catch (caught) {
+      if (!isMissingRouteError(caught)) throw caught;
+      const result = await this.command(container, null, 'FT.INFO', [name]);
+      return result?.Reply ?? null;
+    }
+  }
+
+  /** `FT.SEARCH index query ...options` through the command endpoint. */
+  searchIndex(container, index, query, options = []) {
+    return this.command(container, null, 'FT.SEARCH', [index, query, ...options]);
+  }
+
+  /** `FT.AGGREGATE index query ...pipeline` through the command endpoint. */
+  aggregateIndex(container, index, query, pipeline = []) {
+    return this.command(container, null, 'FT.AGGREGATE', [index, query, ...pipeline]);
+  }
+
+  // --------------------------------------------------------------- backups
+
+  /** One page of backups, newest first. Memory mode rejects with 409 NotSupportedInMode. */
+  async listBackups({ maxResults = 100, continuationToken, container } = {}) {
+    const payload = await this._request(
+      'GET',
+      `/v1.0/backups${buildQuery({ maxResults, continuationToken, container })}`,
+    );
+    return toBackupPage(payload);
+  }
+
+  /**
+   * Create a backup of one container (`container`) or the whole node (no container). With `async` the
+   * server answers 202 at once with the backup in state Creating; poll {@link readBackup} for progress.
+   */
+  createBackup({ name, container, retentionDays } = {}, { async: runAsync = false } = {}) {
+    const body = {};
+    if (name) body.Name = name;
+    if (container) body.Container = container;
+    if (retentionDays !== undefined && retentionDays !== null && retentionDays !== '') {
+      body.RetentionDays = Number(retentionDays);
+    }
+    return this._request('POST', `/v1.0/backups${runAsync ? '?async=true' : ''}`, { body });
+  }
+
+  readBackup(id) {
+    return this._request('GET', `/v1.0/backups/${encodeURIComponent(id)}`);
+  }
+
+  deleteBackup(id) {
+    return this._request('DELETE', `/v1.0/backups/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Restore a backup. No `targetContainer` restores each object into the container it came from;
+   * `sourceContainer` picks one container of a whole-node backup; `clearTarget` empties each target first.
+   * Resolves to the restore summary (ObjectsRestored, StructuredRestored, ExpiredSkipped, Failed, ...).
+   */
+  restoreBackup(id, { targetContainer, sourceContainer, clearTarget = false } = {}) {
+    const body = { ClearTarget: Boolean(clearTarget) };
+    if (targetContainer) body.TargetContainer = targetContainer;
+    if (sourceContainer) body.SourceContainer = sourceContainer;
+    return this._request('POST', `/v1.0/backups/${encodeURIComponent(id)}/restore`, { body });
+  }
+
   // ----------------------------------------------------------------- admin
 
   statistics() {
@@ -399,9 +632,33 @@ export default class ApiClient {
     return this._request('PUT', '/v1.0/admin/settings/raw', { body: settings });
   }
 
-  /** Ask the node to exit so a container restart policy brings it back up on the new settings. */
-  restartServer() {
-    return this._request('POST', '/v1.0/admin/restart', { body: {} });
+  /**
+   * Ask the node to exit so a container restart policy brings it back up on the new settings. A
+   * Memory-mode node discards every key, so it refuses (409 DataLossConfirmationRequired, with the keys
+   * and bytes it would discard) unless `confirmDataLoss` is true.
+   */
+  restartServer({ confirmDataLoss = false } = {}) {
+    return this._request('POST', `/v1.0/admin/restart${confirmDataLoss ? '?confirmDataLoss=true' : ''}`, {
+      body: {},
+    });
+  }
+
+  /**
+   * The memory report. A Memory-mode node reports its limit, usage, policy, per-type and per-container
+   * usage, and counters; a Durable node answers with `Applicable: false`.
+   */
+  memoryStats() {
+    return this._request('GET', '/v1.0/admin/memory');
+  }
+
+  /** Change the memory limit, eviction policy, or sampling at once (Memory mode only; 409 in Durable). */
+  updateMemory(update) {
+    return this._request('PUT', '/v1.0/admin/memory', { body: update });
+  }
+
+  /** The largest keys by accounted bytes, largest first (Memory mode; `Applicable: false` in Durable). */
+  memoryTopKeys({ count = 20, container, valueType } = {}) {
+    return this._request('GET', `/v1.0/admin/memory/top-keys${buildQuery({ count, container, valueType })}`);
   }
 
   rehydrate(mode) {
