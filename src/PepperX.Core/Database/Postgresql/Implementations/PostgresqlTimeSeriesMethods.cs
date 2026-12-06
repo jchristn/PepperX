@@ -254,8 +254,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// <summary>
         /// Write a series from an envelope into a new extent: samples, metadata, labels, and rules. Unless
         /// <paramref name="keepFeeds"/>, rules elsewhere in the container that name the key as their destination
-        /// are dropped first (they fed a destination that is gone); a snapshot restore, and an envelope naming a
-        /// source key, keep them.
+        /// are dropped first and the envelope's source key is ignored: the write replaces the key as a delete and a
+        /// create would, so nothing feeds the new series (as Redis unlinks a replaced series). A snapshot restore keeps
+        /// them.
         /// </summary>
         /// <param name="connection">Connection.</param>
         /// <param name="transaction">Transaction.</param>
@@ -263,14 +264,18 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// <param name="containerId">Container id.</param>
         /// <param name="key">Key.</param>
         /// <param name="envelope">Envelope.</param>
-        /// <param name="keepFeeds">Keep rules of other series that feed the key.</param>
+        /// <param name="keepFeeds">Keep rules of other series that feed the key, and the envelope's source key.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Sample count and accounted bytes.</returns>
         public static async Task<MemberCountResult> InsertEnvelopeAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, string containerId, string key, TimeSeriesEnvelope envelope, bool keepFeeds, CancellationToken token = default)
         {
             if (envelope == null) throw new ArgumentNullException(nameof(envelope));
             TimeSeriesMeta meta = TimeSeriesEnvelopeCodec.RestoreMeta(envelope);
-            if (!keepFeeds && meta.SourceKey == null) await DropRulesToAsync(connection, transaction, containerId, key, token).ConfigureAwait(false);
+            if (!keepFeeds)
+            {
+                meta.SourceKey = null;
+                await DropRulesToAsync(connection, transaction, containerId, key, token).ConfigureAwait(false);
+            }
             await InsertSamplesAsync(connection, transaction, extentId, envelope.Samples, token).ConfigureAwait(false);
             await WriteMetaAsync(connection, transaction, extentId, containerId, meta, true, token).ConfigureAwait(false);
             return new MemberCountResult(meta.TotalSamples, AccountedBytes(meta));

@@ -652,7 +652,7 @@
       "RespMaxTransactionCommands": "Nombre maximal de commandes en file dans un appel MULTI ou une transaction.",
       "RespMaxSubscriptionsPerConnection": "Nombre maximal de canaux et de motifs auxquels une connexion peut s'abonner.",
       "RespPubSubOutputBufferBytes": "Un abonné plus en retard que cette valeur est déconnecté.",
-      "RespStreamNodeMaxEntries": "Entrées par nœud de stockage de flux."
+      "RespStreamNodeMaxEntries": "Entrées par nœud de stockage de flux ; 0 signifie aucune limite d'entrées."
     },
     "storageErrors": {
       "integer": "Saisissez un nombre entier.",
@@ -898,7 +898,7 @@
     "unavailable": "La recherche n'est pas disponible sur ce nœud",
     "unavailableHint": "Le nœud a répondu que les commandes de recherche sont inconnues. Elles arrivent avec le moteur de requêtes ; tout le reste de la console fonctionne sans elles.",
     "noIndexes": "Aucun index de recherche",
-    "noIndexesHint": "Créez-en un avec FT.CREATE dans la console de commandes, puis revenez ici.",
+    "noIndexesHint": "Créez-en un avec Créer un index, ou avec FT.CREATE dans la console de commandes.",
     "indexTitle": "Index {{name}}",
     "prefixes": "Préfixes : {{prefixes}}",
     "documents": "Documents",
@@ -939,7 +939,22 @@
     "count": "Nombre",
     "removeStep": "Supprimer l'étape",
     "runAggregate": "Exécuter l'agrégation",
-    "total": "Résultats : {{formatted}}"
+    "total": "Résultats : {{formatted}}",
+    "createIndex": "Créer un index",
+    "dropIndex": "Supprimer l'index",
+    "dbZeroHint": "Les index de recherche ne peuvent être créés que dans un conteneur associé à la base RESP 0 (ou à aucune base RESP). Redis refuse FT.CREATE sur toute autre base.",
+    "dbZeroBlocked": "Le conteneur {{container}} est associé à la base RESP {{database}} et ne peut donc pas contenir d'index de recherche. Associez-le à la base 0 (Conteneurs, base RESP) ou choisissez un autre conteneur.",
+    "dbZeroError": "Le serveur a refusé l'index : \"Cannot create index on db != 0\". Le conteneur {{container}} est associé à la base RESP {{database}} ; les index ne peuvent être créés que dans un conteneur associé à la base 0.",
+    "createTitle": "Créer un index de recherche dans {{container}}",
+    "createOn": "Type de clé",
+    "createPrefixes": "Préfixes de clé",
+    "createPrefixesHint": "Séparés par des virgules. Laissez vide pour indexer toutes les clés du type.",
+    "createSchema": "Schéma",
+    "createSchemaHint": "Les champs tels que FT.CREATE les attend après SCHEMA, par exemple : title TEXT SORTABLE price NUMERIC",
+    "createNameRequired": "Saisissez un nom pour l'index.",
+    "createSchemaRequired": "Saisissez au moins un champ de schéma (avec des guillemets appariés).",
+    "dropTitle": "Supprimer l'index {{name}} ?",
+    "dropMessage": "FT.DROPINDEX supprime l'index {{name}}. Les clés indexées restent dans le conteneur."
   },
   "backups": {
     "title": "Sauvegardes",

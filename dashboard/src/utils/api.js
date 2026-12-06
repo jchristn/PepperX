@@ -94,6 +94,14 @@ export function isUnknownCommandError(error) {
   );
 }
 
+/**
+ * Whether an error is the server refusing FT.CREATE because the container maps to a RESP database other
+ * than 0 (Redis's "Cannot create index on db != 0").
+ */
+export function isIndexDbZeroError(error) {
+  return Boolean(error && /cannot create index on db != 0/i.test(String(error.message || '')));
+}
+
 /** Whether an error means the route itself does not exist on this node (an older build). */
 export function isMissingRouteError(error) {
   if (!error) return false;
@@ -546,6 +554,20 @@ export default class ApiClient {
       const result = await this.command(container, null, 'FT.INFO', [name]);
       return result?.Reply ?? null;
     }
+  }
+
+  /**
+   * `FT.CREATE name ...definition` through the command endpoint, where `definition` is everything after
+   * the name (`ON HASH PREFIX 1 doc: SCHEMA title TEXT`). The server refuses a container mapped to a RESP
+   * database other than 0 with Redis's "Cannot create index on db != 0" (see {@link isIndexDbZeroError}).
+   */
+  createIndex(container, name, definition = []) {
+    return this.command(container, null, 'FT.CREATE', [name, ...definition]);
+  }
+
+  /** `FT.DROPINDEX name [DD]`; `deleteDocuments` also deletes the indexed keys. */
+  dropIndex(container, name, { deleteDocuments = false } = {}) {
+    return this.command(container, null, 'FT.DROPINDEX', deleteDocuments ? [name, 'DD'] : [name]);
   }
 
   /** `FT.SEARCH index query ...options` through the command endpoint. */

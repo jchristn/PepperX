@@ -354,6 +354,77 @@ describe('QueryView', () => {
     expect(body.Command).toBe('FT.SEARCH');
     expect(body.Arguments.slice(0, 2)).toEqual(['idx', 'red']);
   });
+
+  it('shows every field flag of the selected index', async () => {
+    renderWithApp(<QueryView />, {
+      path: '/query?container=demo',
+      routes: [
+        [
+          'GET /v1.0/containers/demo/indexes/idx',
+          () =>
+            response({
+              json: {
+                index_name: 'idx',
+                attributes: [{ identifier: 'title', attribute: 'title', type: 'TEXT', WEIGHT: '1', flags: ['SORTABLE', 'NOSTEM'] }],
+              },
+            }),
+        ],
+        ['GET /v1.0/containers/demo/indexes', () => response({ json: ['idx'] })],
+      ],
+    });
+    expect(await screen.findByText('WEIGHT=1 SORTABLE NOSTEM')).toBeInTheDocument();
+  });
+
+  it('says near the container picker that indexes need database 0', async () => {
+    renderWithApp(<QueryView />, {
+      path: '/query?container=demo',
+      routes: [['GET /v1.0/containers/demo/indexes', () => response({ json: [] })]],
+    });
+    expect(await screen.findByText(/can only be created on a container mapped to RESP database 0/)).toBeInTheDocument();
+  });
+
+  it('warns when the selected container is mapped to another database', async () => {
+    renderWithApp(<QueryView />, {
+      path: '/query?container=db3',
+      routes: [
+        ['POST /v1.0/containers/enumerate', () => response({ json: { Objects: [{ Id: 'c3', Name: 'db3', RespDatabaseIndex: 3 }], TotalRecords: 1 } })],
+        ['GET /v1.0/containers/db3/indexes', () => response({ json: [] })],
+      ],
+    });
+    expect(await screen.findByText(/Container db3 is mapped to RESP database 3/)).toBeInTheDocument();
+  });
+
+  it('creates an index with FT.CREATE and explains the db != 0 refusal', async () => {
+    let refuse = true;
+    const { fetchMock } = renderWithApp(<QueryView />, {
+      path: '/query?container=demo',
+      routes: [
+        ['GET /v1.0/containers/demo/indexes', () => response({ json: refuse ? [] : ['books'] })],
+        [
+          'POST /v1.0/containers/demo/command',
+          () =>
+            refuse
+              ? response({ status: 400, json: { Error: 'CommandError', Message: 'Cannot create index on db != 0' } })
+              : response({ json: { Reply: 'OK' } }),
+        ],
+      ],
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Create index' }));
+    fireEvent.change(document.getElementById('create-index-name'), { target: { value: 'books' } });
+    fireEvent.change(document.getElementById('create-index-prefixes'), { target: { value: 'book:' } });
+    fireEvent.change(document.getElementById('create-index-schema'), { target: { value: 'title TEXT SORTABLE' } });
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create index' }));
+    expect(await within(dialog).findByText(/The server refused the index: "Cannot create index on db != 0"/)).toBeInTheDocument();
+    const body = JSON.parse(calls(fetchMock, 'POST', '/command').at(-1)[1].body);
+    expect(body).toMatchObject({
+      Command: 'FT.CREATE',
+      Arguments: ['books', 'ON', 'HASH', 'PREFIX', 1, 'book:', 'SCHEMA', 'title', 'TEXT', 'SORTABLE'],
+    });
+    refuse = false;
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create index' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
 });
 
 describe('BackupsView', () => {

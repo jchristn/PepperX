@@ -199,6 +199,10 @@ namespace PepperX.Core.Database.Postgresql
                         }
                     }
 
+                    if (change.LeadCommands != null)
+                    {
+                        foreach (string lead in change.LeadCommands) QueueEvent(ObjectEventTypeEnum.Modified, change.Container, change.Extent, lead);
+                    }
                     QueueEvent(ObjectEventTypeEnum.Modified, change.Container, change.Extent, change.Command);
                     if (change.FollowCommands != null)
                     {
@@ -377,9 +381,45 @@ namespace PepperX.Core.Database.Postgresql
         {
             if (extent.ValueType != ValueTypeEnum.Set) return extent;
             MemberCountResult purged = await Pg.Sets.PurgeExpiredAsync(Connection, Transaction, extent.Id, Now, token).ConfigureAwait(false);
+            return await ExpiredMembersRemovedAsync(container, extent, purged, "sexpired", token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Lazy field expiry for the commands that expire fields themselves in Redis (<c>HGETDEL</c>, <c>HGETEX</c>,
+        /// <c>HRANDFIELD</c>): remove a hash's fields whose expiry is at or before the command clock and record the
+        /// change (<c>hexpired</c>). A hash left with no field is deleted now (<c>hexpired</c> then <c>del</c>, as
+        /// Redis notifies) and reported missing.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="extent">Row (a hash).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The row, or null when the hash has no live field left.</returns>
+        internal async Task<Extent?> ExpireHashFieldsAsync(DataTypeContainer container, Extent extent, CancellationToken token)
+        {
+            if (extent.ValueType != ValueTypeEnum.Hash) return extent;
+            MemberCountResult purged = await Pg.Hashes.PurgeExpiredAsync(Connection, Transaction, extent.Id, Now, token).ConfigureAwait(false);
+            return await ExpiredMembersRemovedAsync(container, extent, purged, "hexpired", token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Record members removed by lazy expiry. A value they emptied is deleted at once, publishing <c>Modified</c>
+        /// with the expiry name and then <c>Deleted</c> named <c>del</c> (the order Redis notifies, and the names the
+        /// sweeper and the Memory engine use), so a write in the same command creates a fresh value after them.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="extent">Row.</param>
+        /// <param name="purged">Members removed.</param>
+        /// <param name="expiredName">Event name (<c>hexpired</c> or <c>sexpired</c>).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The row, or null when the value was emptied and deleted.</returns>
+        private async Task<Extent?> ExpiredMembersRemovedAsync(DataTypeContainer container, Extent extent, MemberCountResult purged, string expiredName, CancellationToken token)
+        {
             if (purged.Count == 0) return extent;
-            Changed(container, extent, -purged.Count, -purged.Bytes, "sexpired");
-            return PendingCount(extent) <= 0 ? null : extent;
+            Changed(container, extent, -purged.Count, -purged.Bytes, expiredName);
+            if (PendingCount(extent) > 0) return extent;
+            QueueEvent(ObjectEventTypeEnum.Modified, container, extent, expiredName);
+            await DeleteAsync(container, extent, true, "del", token).ConfigureAwait(false);
+            return null;
         }
 
         /// <summary>
@@ -499,9 +539,20 @@ namespace PepperX.Core.Database.Postgresql
             record.BytesDelta += bytesDelta;
             if (command != null)
             {
+                if (record.Command != null && record.Command != command && IsMemberExpiryName(record.Command))
+                {
+                    // Lazy expiry ran before the command's own change: both are published, expiry first, as Redis does.
+                    if (record.LeadCommands == null) record.LeadCommands = new List<string>();
+                    record.LeadCommands.Add(record.Command);
+                }
                 record.Command = command;
                 record.Geo = command.StartsWith("geo", StringComparison.Ordinal);
             }
+        }
+
+        private static bool IsMemberExpiryName(string command)
+        {
+            return command == "hexpired" || command == "sexpired";
         }
 
         /// <summary>
@@ -1005,6 +1056,8 @@ namespace PepperX.Core.Database.Postgresql
             internal string? Command { get; set; }
 
             internal List<string>? FollowCommands { get; set; }
+
+            internal List<string>? LeadCommands { get; set; }
 
             internal bool Deleted { get; set; }
 

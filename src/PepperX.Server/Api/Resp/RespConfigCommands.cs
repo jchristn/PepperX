@@ -242,7 +242,7 @@ namespace PepperX.Server.Api.Resp
                 (string v) => _Handler.Settings.Resp.NotifyKeyspaceEvents = v);
 
             Add("stream-node-max-entries", () => _Handler.Settings.Resp.StreamNodeMaxEntries.ToString(CultureInfo.InvariantCulture),
-                (string v) => IntegerInRange(v, 0, 999999999),
+                (string v) => IntegerInRange(v, 0, 1000000),
                 (string v) => _Handler.Settings.Resp.StreamNodeMaxEntries = Int32.Parse(v, CultureInfo.InvariantCulture));
 
             Add("proto-max-bulk-len", () => _Handler.Settings.Resp.MaxValueBytes.ToString(CultureInfo.InvariantCulture),

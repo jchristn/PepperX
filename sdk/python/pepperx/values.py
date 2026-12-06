@@ -773,6 +773,197 @@ class CommandReply:
         return [item.as_string() or "" for item in self.as_array()]
 
 
+_SEARCH_FLAGS = frozenset(
+    ["SORTABLE", "UNF", "NOSTEM", "NOINDEX", "CASESENSITIVE", "WITHSUFFIXTRIE", "INDEXEMPTY", "INDEXMISSING"]
+)
+
+
+def _reply_text(reply: CommandReply) -> str:
+    if isinstance(reply.raw, (list, dict)):
+        return json.dumps(reply.raw)
+    return reply.as_string() or ""
+
+
+def _reply_float(reply: Optional[CommandReply]) -> Optional[float]:
+    if reply is None or reply.is_null or isinstance(reply.raw, (list, dict)):
+        return None
+    if isinstance(reply.raw, bool):
+        return 1.0 if reply.raw else 0.0
+    try:
+        return reply.as_double()
+    except (TypeError, ValueError):
+        return None
+
+
+def _reply_int(reply: Optional[CommandReply]) -> Optional[int]:
+    value = _reply_float(reply)
+    if value is None or math.isnan(value) or math.isinf(value):
+        return None
+    return int(value)
+
+
+def _reply_strings(reply: Optional[CommandReply]) -> List[str]:
+    if reply is None or reply.is_null:
+        return []
+    if isinstance(reply.raw, list):
+        return reply.as_string_list()
+    return [_reply_text(reply)]
+
+
+@dataclass
+class SearchIndexAttribute:
+    """One schema attribute of a search index, as ``FT.INFO`` reports it.
+
+    ``flags`` holds the value-less flags (``SORTABLE``, ``UNF``, ``NOSTEM``, ``NOINDEX``,
+    ``CASESENSITIVE``, ``WITHSUFFIXTRIE``, ``INDEXEMPTY``, ``INDEXMISSING``) in upper case, and
+    ``options`` the keyed options as text under the reply's names (``WEIGHT``, ``SEPARATOR``,
+    ``PHONETIC``, ``algorithm``, ``data_type``, ``dim``, ``distance_metric``).
+    """
+
+    identifier: str = ""
+    attribute: str = ""
+    type: str = ""
+    flags: List[str] = field(default_factory=list)
+    options: Dict[str, str] = field(default_factory=dict)
+
+    @property
+    def sortable(self) -> bool:
+        """Whether the attribute is ``SORTABLE``."""
+        return self.has_flag("SORTABLE")
+
+    def has_flag(self, flag: str) -> bool:
+        """Whether the attribute carries ``flag``, ignoring case."""
+        return flag.upper() in self.flags
+
+    def option(self, name: str) -> Optional[str]:
+        """A keyed option, ignoring case, or None."""
+        for key, value in self.options.items():
+            if key.lower() == name.lower():
+                return value
+        return None
+
+    def _set(self, name: str, value: str) -> None:
+        lowered = name.lower()
+        if lowered == "identifier":
+            self.identifier = value
+        elif lowered == "attribute":
+            self.attribute = value
+        elif lowered == "type":
+            self.type = value
+        else:
+            self.options[name] = value
+
+    @staticmethod
+    def from_reply(reply: CommandReply) -> "SearchIndexAttribute":
+        """Parse one attribute: a flat array (PepperX, and Redis over RESP2) with value-less flags
+        between the keyed options, or a map (Redis over RESP3) with the flags under ``flags``."""
+        attribute = SearchIndexAttribute()
+        if isinstance(reply.raw, dict):
+            for name, value in reply.as_map().items():
+                if name.lower() == "flags" and isinstance(value.raw, list):
+                    attribute.flags.extend(f.upper() for f in value.as_string_list() if f)
+                elif value.is_null:
+                    attribute.flags.append(name.upper())
+                else:
+                    attribute._set(name, _reply_text(value))
+            return attribute
+        if not isinstance(reply.raw, list):
+            return attribute
+        items = reply.as_array()
+        i = 0
+        while i < len(items):
+            name = _reply_text(items[i])
+            if name.upper() in _SEARCH_FLAGS or i + 1 >= len(items):
+                if name:
+                    attribute.flags.append(name.upper())
+                i += 1
+                continue
+            attribute._set(name, _reply_text(items[i + 1]))
+            i += 2
+        return attribute
+
+
+@dataclass
+class SearchIndexInfo:
+    """A search index's definition and statistics, parsed from ``FT.INFO``.
+
+    Built from the command interface reply or from the body of
+    ``GET /v1.0/containers/{container}/indexes/{name}``. Every field of the reply stays available in
+    ``fields`` under Redis's names.
+    """
+
+    index_name: str = ""
+    index_options: List[str] = field(default_factory=list)
+    key_type: str = ""
+    prefixes: List[str] = field(default_factory=list)
+    filter: Optional[str] = None
+    default_language: Optional[str] = None
+    default_score: float = 1.0
+    attributes: List[SearchIndexAttribute] = field(default_factory=list)
+    num_docs: int = 0
+    max_doc_id: int = 0
+    num_terms: int = 0
+    num_records: int = 0
+    indexing: bool = False
+    percent_indexed: float = 1.0
+    hash_indexing_failures: int = 0
+    total_indexing_time_ms: float = 0.0
+    total_index_memory_mb: float = 0.0
+    number_of_uses: int = 0
+    fields: Dict[str, CommandReply] = field(default_factory=dict)
+
+    def attribute(self, name: str) -> Optional[SearchIndexAttribute]:
+        """An attribute by attribute name or identifier, ignoring case, or None."""
+        for attribute in self.attributes:
+            if name.lower() in (attribute.attribute.lower(), attribute.identifier.lower()):
+                return attribute
+        return None
+
+    @staticmethod
+    def from_reply(reply: Union[CommandReply, Any]) -> "SearchIndexInfo":
+        """Parse an ``FT.INFO`` reply: a map (a JSON object, as PepperX sends and Redis sends over
+        RESP3) or a flat array of alternating names and values (Redis's RESP2 shape). A plain JSON
+        value (for example the REST route's body) is accepted too. Numbers may be JSON numbers or text.
+        """
+        if not isinstance(reply, CommandReply):
+            reply = CommandReply(reply)
+        fields = reply.as_map()
+        info = SearchIndexInfo(fields=fields)
+        name = fields.get("index_name")
+        info.index_name = _reply_text(name) if name is not None and not name.is_null else ""
+        info.index_options = _reply_strings(fields.get("index_options"))
+
+        definition = fields.get("index_definition")
+        if definition is not None and not definition.is_null:
+            d = definition.as_map()
+            key_type = d.get("key_type")
+            info.key_type = _reply_text(key_type) if key_type is not None and not key_type.is_null else ""
+            info.prefixes = _reply_strings(d.get("prefixes"))
+            filt = d.get("filter")
+            info.filter = _reply_text(filt) if filt is not None and not filt.is_null else None
+            language = d.get("default_language")
+            info.default_language = _reply_text(language) if language is not None and not language.is_null else None
+            score = _reply_float(d.get("default_score"))
+            info.default_score = 1.0 if score is None else score
+
+        attributes = fields.get("attributes")
+        if attributes is not None and isinstance(attributes.raw, list):
+            info.attributes = [SearchIndexAttribute.from_reply(a) for a in attributes.as_array()]
+
+        info.num_docs = _reply_int(fields.get("num_docs")) or 0
+        info.max_doc_id = _reply_int(fields.get("max_doc_id")) or 0
+        info.num_terms = _reply_int(fields.get("num_terms")) or 0
+        info.num_records = _reply_int(fields.get("num_records")) or 0
+        info.indexing = bool(_reply_float(fields.get("indexing")) or 0)
+        percent = _reply_float(fields.get("percent_indexed"))
+        info.percent_indexed = 1.0 if percent is None else percent
+        info.hash_indexing_failures = _reply_int(fields.get("hash_indexing_failures")) or 0
+        info.total_indexing_time_ms = _reply_float(fields.get("total_indexing_time")) or 0.0
+        info.total_index_memory_mb = _reply_float(fields.get("total_index_memory_sz_mb")) or 0.0
+        info.number_of_uses = _reply_int(fields.get("number_of_uses")) or 0
+        return info
+
+
 @dataclass
 class TransactionWatch:
     """A key a transaction watches, with the version it must still have (0: the key did not exist)."""

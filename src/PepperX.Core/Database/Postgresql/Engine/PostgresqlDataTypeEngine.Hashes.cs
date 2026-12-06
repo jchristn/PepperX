@@ -208,6 +208,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 HashEntriesResult result = new HashEntriesResult();
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
+                if (extent != null) extent = await s.ExpireHashFieldsAsync(context.Container, extent, token).ConfigureAwait(false);
                 if (extent == null) return result;
                 long count = request.Count ?? 1;
                 if (count == 0) return result;
@@ -276,6 +277,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 HashValuesResult result = new HashValuesResult();
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
+                if (extent != null) extent = await s.ExpireHashFieldsAsync(context.Container, extent, token).ConfigureAwait(false);
                 if (extent == null)
                 {
                     foreach (byte[] f in request.Fields) result.Values.Add(null);

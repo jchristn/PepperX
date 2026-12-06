@@ -5,6 +5,7 @@ namespace PepperX.Core.Memory.Engine
     using System.Text;
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.DataTypes.Rdb;
     using PepperX.Core.DataTypes.Streams;
     using PepperX.Core.Enums;
 
@@ -15,17 +16,6 @@ namespace PepperX.Core.Memory.Engine
     internal static class MemoryStreamSupport
     {
         #region Public-Members
-
-        /// <summary>
-        /// Entries per stream node for approximate trimming (Redis <c>stream-node-max-entries</c> default).
-        /// </summary>
-        internal static long NodeSize
-        {
-            get
-            {
-                return _NodeSize;
-            }
-        }
 
         /// <summary>
         /// The value of an unknown consumer-group read counter.
@@ -42,7 +32,6 @@ namespace PepperX.Core.Memory.Engine
 
         #region Private-Members
 
-        private static readonly long _NodeSize = 100;
         private static readonly long _InvalidEntriesRead = -1;
         private static readonly ByteKey _NoConsumer = new ByteKey(Array.Empty<byte>());
 
@@ -205,22 +194,24 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
-        /// Trim a stream (<c>XTRIM</c>, or the trim of <c>XADD</c>). Approximate trimming removes whole nodes of
-        /// <see cref="NodeSize"/> entries only, up to <c>LIMIT</c> (default 100 nodes, 0 for no limit), as Redis
-        /// does; nodes are counted from the current head. Trimming does not move the max deleted id.
+        /// Trim a stream (<c>XTRIM</c>, or the trim of <c>XADD</c>). Approximate trimming removes whole nodes only,
+        /// up to <c>LIMIT</c> (default 100 times <c>stream-node-max-entries</c>, 0 for no limit), as Redis does;
+        /// nodes are laid out from the current head as Redis lays out appended entries
+        /// (<see cref="StreamNodeSizer"/>). Trimming does not move the max deleted id.
         /// </summary>
         /// <param name="stream">Stream.</param>
         /// <param name="spec">Trim specification.</param>
         /// <param name="policy">Reference policy for the trimmed entries.</param>
+        /// <param name="nodeMaxEntries">The live <c>stream-node-max-entries</c> (0 for no entry limit).</param>
         /// <returns>Entries removed.</returns>
-        internal static long Trim(MemoryStreamValue stream, StreamTrimSpec spec, StreamReferencePolicyEnum policy)
+        internal static long Trim(MemoryStreamValue stream, StreamTrimSpec spec, StreamReferencePolicyEnum policy, long nodeMaxEntries)
         {
             long length = stream.Entries.Count;
             if (length == 0 || spec.Strategy == StreamTrimStrategyEnum.None) return 0;
 
             bool byMinId = spec.Strategy == StreamTrimStrategyEnum.MinId;
             long max = spec.MaxLength < 0 ? 0 : spec.MaxLength;
-            if (spec.Approximate) return TrimNodes(stream, spec, policy, byMinId, max);
+            if (spec.Approximate) return TrimNodes(stream, spec, policy, byMinId, max, nodeMaxEntries);
 
             long target;
             if (byMinId)
@@ -257,36 +248,49 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
-        /// Redis's approximate trim (<c>streamTrim</c> with <c>~</c>) over nodes of <see cref="NodeSize"/> entries
-        /// counted from the head: whole nodes go while the stream stays at or above <c>MAXLEN</c> (or the node ends
+        /// Redis's approximate trim (<c>streamTrim</c> with <c>~</c>) over nodes laid out from the head: whole
+        /// nodes go while the stream stays at or above <c>MAXLEN</c> (or the node ends
         /// below <c>MINID</c>) and the work stays within <c>LIMIT</c> (0 for none); the first node that cannot go
         /// whole stops it. Only <c>KEEPREF</c> removes whole nodes, so the other policies trim nothing this way.
         /// </summary>
-        private static long TrimNodes(MemoryStreamValue stream, StreamTrimSpec spec, StreamReferencePolicyEnum policy, bool byMinId, long max)
+        private static long TrimNodes(MemoryStreamValue stream, StreamTrimSpec spec, StreamReferencePolicyEnum policy, bool byMinId, long max, long nodeMaxEntries)
         {
-            long limit = spec.Limit.HasValue ? spec.Limit.Value : _NodeSize * _NodeSize;
+            if (policy != StreamReferencePolicyEnum.KeepRef) return 0;
+            if (!byMinId && stream.Entries.Count <= max) return 0;
+            long limit = spec.Limit.HasValue ? spec.Limit.Value : StreamNodeSizer.DefaultTrimLimit(nodeMaxEntries);
             long remaining = stream.Entries.Count;
             List<StreamId> remove = new List<StreamId>();
             List<StreamId> node = new List<StreamId>();
-            using (IEnumerator<MemoryStreamEntry> walk = stream.Entries.Range(StreamId.Min, StreamId.Max, false).GetEnumerator())
+            StreamNodeSizer sizer = new StreamNodeSizer(nodeMaxEntries);
+            bool stopped = false;
+            foreach (MemoryStreamEntry e in stream.Entries.Range(StreamId.Min, StreamId.Max, false))
             {
-                bool more = true;
-                while (more)
+                if (sizer.Append(e.Id, e.FieldsAndValues) && node.Count > 0)
                 {
+                    if (!TakeNode(node, remove, ref remaining, spec, byMinId, max, limit))
+                    {
+                        stopped = true;
+                        break;
+                    }
                     node.Clear();
-                    while (node.Count < _NodeSize && (more = walk.MoveNext())) node.Add(walk.Current.Id);
-                    if (node.Count == 0) break;
-                    if (!byMinId && remaining <= max) break;
-                    if (limit > 0 && remove.Count + node.Count > limit) break;
-                    bool eligible = byMinId ? node[node.Count - 1] < spec.MinId : remaining - node.Count >= max;
-                    if (!eligible || policy != StreamReferencePolicyEnum.KeepRef) break;
-                    remove.AddRange(node);
-                    remaining -= node.Count;
                 }
+                node.Add(e.Id);
             }
+            if (!stopped && node.Count > 0) TakeNode(node, remove, ref remaining, spec, byMinId, max, limit);
 
             foreach (StreamId id in remove) stream.RemoveEntry(id);
             return remove.Count;
+        }
+
+        private static bool TakeNode(List<StreamId> node, List<StreamId> remove, ref long remaining, StreamTrimSpec spec, bool byMinId, long max, long limit)
+        {
+            if (!byMinId && remaining <= max) return false;
+            if (limit > 0 && remove.Count + node.Count > limit) return false;
+            bool eligible = byMinId ? node[node.Count - 1] < spec.MinId : remaining - node.Count >= max;
+            if (!eligible) return false;
+            remove.AddRange(node);
+            remaining -= node.Count;
+            return true;
         }
 
         /// <summary>

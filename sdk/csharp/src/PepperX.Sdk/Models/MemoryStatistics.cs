@@ -4,11 +4,19 @@ namespace PepperX.Sdk.Models
     using System.Collections.Generic;
 
     /// <summary>
-    /// Memory accounting on a Memory-mode node, as reported in statistics and by <c>MemoryStatisticsAsync</c>.
+    /// Memory accounting on a Memory-mode node, as reported in statistics and by <c>MemoryStatisticsAsync</c>. A Durable
+    /// node answers the memory route with <see cref="Applicable"/> false and zero counters: Durable mode has no memory
+    /// limit.
     /// </summary>
     public class MemoryStatistics
     {
         #region Public-Members
+
+        /// <summary>False on a Durable node, where the report does not apply and every counter is zero.</summary>
+        public bool Applicable { get; set; } = true;
+
+        /// <summary>The node's mode as the server reports it, <c>Memory</c> or <c>Durable</c>; null when absent.</summary>
+        public string? Mode { get; set; } = null;
 
         /// <summary>The configured memory limit in bytes.</summary>
         public long MaxMemoryBytes { get; set; } = 0;

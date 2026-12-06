@@ -149,6 +149,18 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// The container's search index count (0 before its catalog is first used).
+        /// </summary>
+        internal int SearchIndexCount
+        {
+            get
+            {
+                PepperX.Core.DataTypes.Search.Engine.SearchContainerState? state = Volatile.Read(ref _SearchState);
+                return state == null ? 0 : state.Count;
+            }
+        }
+
+        /// <summary>
         /// Whether the container has at least one search index.
         /// </summary>
         internal bool HasSearchIndexes

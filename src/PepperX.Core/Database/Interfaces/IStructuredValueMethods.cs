@@ -77,6 +77,17 @@ namespace PepperX.Core.Database.Interfaces
         }
 
         /// <summary>
+        /// Count search indexes in every container, cluster-wide (<c>pepperx.search.indexes</c>). The default
+        /// implementation reports none.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Index count.</returns>
+        Task<long> CountSearchIndexesAsync(CancellationToken token = default)
+        {
+            return Task.FromResult(0L);
+        }
+
+        /// <summary>
         /// Try to become the only writer of a value's snapshot, cluster-wide. The returned handle holds the
         /// claim until disposed.
         /// </summary>

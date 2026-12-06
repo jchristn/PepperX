@@ -18,6 +18,11 @@ namespace PepperX.Core.Memory.Engine
     /// snapshots the value under its stripe, then orders and pages it with <see cref="ValueEnvelopePager"/>. A
     /// replace builds the new value from the envelope before taking the lock, then swaps it in as a new extent,
     /// admitting its exact bytes first so a refused write changes nothing.
+    /// <para>
+    /// The engine never shares objects with the caller: a replace copies every byte array, sketch, and vector out
+    /// of the envelope, and a read returns copies, so changing an envelope after the call (or writing the key
+    /// again) never reaches the other side, as with the Durable engine, which serializes both ways.
+    /// </para>
     /// </summary>
     internal sealed class MemoryValueOperations
     {
@@ -173,6 +178,46 @@ namespace PepperX.Core.Memory.Engine
 
         #region Private-Methods
 
+        private static byte[] Copy(byte[] bytes)
+        {
+            return bytes.Length == 0 ? Array.Empty<byte>() : (byte[])bytes.Clone();
+        }
+
+        private static byte[][] CopyAll(IReadOnlyList<byte[]> items)
+        {
+            byte[][] copy = new byte[items.Count][];
+            for (int i = 0; i < copy.Length; i++) copy[i] = Copy(items[i]);
+            return copy;
+        }
+
+        private static VectorSetEnvelope CopyVectorSet(VectorSetEnvelope source)
+        {
+            // Elements, vectors, attributes, and quantized vectors are arrays the graph keeps or the caller holds.
+            VectorSetEnvelope copy = new VectorSetEnvelope
+            {
+                Dimensions = source.Dimensions,
+                Quantization = source.Quantization,
+                M = source.M,
+                ProjectionInputDimension = source.ProjectionInputDimension,
+                Count = source.Count,
+                Truncated = source.Truncated
+            };
+            foreach (VectorSetEntry e in source.Entries)
+            {
+                copy.Entries.Add(new VectorSetEntry
+                {
+                    Element = Copy(e.Element),
+                    Vector = (float[])e.Vector.Clone(),
+                    Attributes = e.Attributes != null ? Copy(e.Attributes) : null,
+                    Quants = e.Quants != null ? Copy(e.Quants) : null,
+                    L2 = e.L2,
+                    Range = e.Range,
+                    NodeId = e.NodeId
+                });
+            }
+            return copy;
+        }
+
         private static bool IsHyperLogLog(MemoryStringValue text)
         {
             MemoryPayload? payload = text.Payload;
@@ -192,24 +237,24 @@ namespace PepperX.Core.Memory.Engine
                     {
                         long ms;
                         DateTime? expires = hash.TryGetFieldExpiry(pair.Key, out ms) ? MemoryEngineCore.FromUnixMs(ms) : (DateTime?)null;
-                        h.Fields.Add(new HashFieldEntry(pair.Key.Bytes, pair.Value, expires));
+                        h.Fields.Add(new HashFieldEntry(Copy(pair.Key.Bytes), Copy(pair.Value), expires));
                     }
                     return h;
 
                 case MemoryListValue list:
                     ListEnvelope l = new ListEnvelope();
-                    for (int i = 0; i < list.Count; i++) l.Elements.Add(list.Get(i));
+                    for (int i = 0; i < list.Count; i++) l.Elements.Add(Copy(list.Get(i)));
                     return l;
 
                 case MemorySetValue set:
                     SetEnvelope s = new SetEnvelope();
-                    foreach (ByteKey member in set.Members) s.Members.Add(member.Bytes);
-                    foreach (KeyValuePair<ByteKey, long> expiry in set.MemberExpiries) s.MemberExpiries.Add(new SetMemberExpiry(expiry.Key.Bytes, MemoryEngineCore.FromUnixMs(expiry.Value)));
+                    foreach (ByteKey member in set.Members) s.Members.Add(Copy(member.Bytes));
+                    foreach (KeyValuePair<ByteKey, long> expiry in set.MemberExpiries) s.MemberExpiries.Add(new SetMemberExpiry(Copy(expiry.Key.Bytes), MemoryEngineCore.FromUnixMs(expiry.Value)));
                     return s;
 
                 case MemorySortedSetValue zset:
                     SortedSetEnvelope z = new SortedSetEnvelope();
-                    foreach (KeyValuePair<ByteKey, double> pair in zset.Scores) z.Entries.Add(new SortedSetEntry(pair.Key.Bytes, pair.Value));
+                    foreach (KeyValuePair<ByteKey, double> pair in zset.Scores) z.Entries.Add(new SortedSetEntry(Copy(pair.Key.Bytes), pair.Value));
                     return z;
 
                 case MemoryStreamValue stream:
@@ -223,7 +268,7 @@ namespace PepperX.Core.Memory.Engine
                     return new PepperX.Core.DataTypes.Probabilistic.SketchEnvelope(MemorySketchOperations.CopySketch(live));
                 case MemoryVectorSetValue vectors:
                     // Under the key lock, which every writer of the set holds.
-                    return vectors.Graph != null ? VectorSetEnvelopeCodec.ToEnvelope(vectors.Graph) : null;
+                    return vectors.Graph != null ? CopyVectorSet(VectorSetEnvelopeCodec.ToEnvelope(vectors.Graph)) : null;
 
                 default:
                     return null;
@@ -240,26 +285,26 @@ namespace PepperX.Core.Memory.Engine
             };
 
             foreach (MemoryStreamEntry entry in stream.Entries.Range(StreamId.Min, StreamId.Max, false))
-                x.Entries.Add(new StreamEntry(entry.Id, entry.FieldsAndValues));
+                x.Entries.Add(new StreamEntry(entry.Id, CopyAll(entry.FieldsAndValues)));
 
             foreach (KeyValuePair<ByteKey, MemoryStreamGroup> pair in stream.Groups)
             {
                 MemoryStreamGroup group = pair.Value;
                 StreamGroupSnapshot snapshot = new StreamGroupSnapshot
                 {
-                    Name = group.Name.Bytes,
+                    Name = Copy(group.Name.Bytes),
                     LastDeliveredId = group.LastDeliveredId,
                     EntriesRead = group.EntriesRead < 0 ? null : group.EntriesRead,
                     Pending = group.Pending.Count
                 };
-                foreach (KeyValuePair<ByteKey, MemoryStreamConsumer> consumer in group.Consumers) snapshot.Consumers.Add(consumer.Key.Bytes);
+                foreach (KeyValuePair<ByteKey, MemoryStreamConsumer> consumer in group.Consumers) snapshot.Consumers.Add(Copy(consumer.Key.Bytes));
                 snapshot.Consumers.Sort(ByteOrder.Instance.Compare);
                 foreach (KeyValuePair<StreamId, MemoryStreamPendingEntry> pending in group.Pending)
                 {
                     snapshot.PendingEntries.Add(new StreamPendingEntry
                     {
                         Id = pending.Key,
-                        Consumer = pending.Value.Consumer.Bytes,
+                        Consumer = Copy(pending.Value.Consumer.Bytes),
                         DeliveredUnixMs = pending.Value.DeliveryTimeMs,
                         DeliveryCount = pending.Value.DeliveryCount
                     });
@@ -282,8 +327,8 @@ namespace PepperX.Core.Memory.Engine
                     {
                         long ms = field.ExpiresUtc.HasValue ? MemoryEntry.ToUnixMs(field.ExpiresUtc) : 0;
                         if (ms != 0 && ms <= nowMs) continue;
-                        ByteKey name = new ByteKey(field.Field);
-                        hash.Set(name, field.Value);
+                        ByteKey name = new ByteKey(Copy(field.Field));
+                        hash.Set(name, Copy(field.Value));
                         if (ms != 0) hash.SetFieldExpiry(name, ms);
                     }
                     return hash.MemberCount == 0 ? null : hash;
@@ -291,7 +336,7 @@ namespace PepperX.Core.Memory.Engine
                 case ListEnvelope l:
                     if (l.Elements.Count == 0) return null;
                     MemoryListValue list = new MemoryListValue();
-                    foreach (byte[] element in l.Elements) list.PushTail(element);
+                    foreach (byte[] element in l.Elements) list.PushTail(Copy(element));
                     return list;
 
                 case SetEnvelope s:
@@ -303,7 +348,7 @@ namespace PepperX.Core.Memory.Engine
                         DateTime at;
                         long ms = memberExpiries != null && memberExpiries.TryGetValue(member, out at) ? MemoryEntry.ToUnixMs(at) : 0;
                         if (ms != 0 && ms <= nowMs) continue;
-                        ByteKey name = new ByteKey(member);
+                        ByteKey name = new ByteKey(Copy(member));
                         set.Add(name);
                         if (ms != 0) set.SetMemberExpiry(name, ms);
                     }
@@ -312,7 +357,7 @@ namespace PepperX.Core.Memory.Engine
                 case SortedSetEnvelope z:
                     if (z.Entries.Count == 0) return null;
                     MemorySortedSetValue zset = new MemorySortedSetValue();
-                    foreach (SortedSetEntry entry in z.Entries) zset.Set(new ByteKey(entry.Member), entry.Score);
+                    foreach (SortedSetEntry entry in z.Entries) zset.Set(new ByteKey(Copy(entry.Member)), entry.Score);
                     return zset;
 
                 case StreamEnvelope x:
@@ -326,9 +371,9 @@ namespace PepperX.Core.Memory.Engine
                     document.SetSize(JsonDocumentCodec.Encode(root).LongLength, root.NodeCount());
                     return document;
                 case PepperX.Core.DataTypes.Probabilistic.SketchEnvelope k:
-                    return MemorySketchOperations.NewValue(k.Sketch);
+                    return MemorySketchOperations.NewValue(MemorySketchOperations.CopySketch(k.Sketch));
                 case VectorSetEnvelope v:
-                    VectorSet? vectorSet = VectorSetEnvelopeCodec.FromEnvelope(v);
+                    VectorSet? vectorSet = VectorSetEnvelopeCodec.FromEnvelope(CopyVectorSet(v));
                     return vectorSet == null ? null : new MemoryVectorSetValue { Graph = vectorSet };
 
                 default:
@@ -343,7 +388,7 @@ namespace PepperX.Core.Memory.Engine
             foreach (StreamEntry entry in x.Entries)
             {
                 byte[][] fields = new byte[entry.Fields.Count][];
-                for (int i = 0; i < fields.Length; i++) fields[i] = entry.Fields[i];
+                for (int i = 0; i < fields.Length; i++) fields[i] = Copy(entry.Fields[i]);
                 stream.AddEntry(new MemoryStreamEntry(entry.Id, fields));
                 if (entry.Id.CompareTo(last) > 0) last = entry.Id;
             }
@@ -354,13 +399,13 @@ namespace PepperX.Core.Memory.Engine
 
             foreach (StreamGroupSnapshot snapshot in x.Groups)
             {
-                MemoryStreamGroup? group = stream.CreateGroup(new ByteKey(snapshot.Name), snapshot.LastDeliveredId);
+                MemoryStreamGroup? group = stream.CreateGroup(new ByteKey(Copy(snapshot.Name)), snapshot.LastDeliveredId);
                 if (group == null) continue;
                 group.EntriesRead = snapshot.EntriesRead ?? -1;
                 foreach (byte[] consumer in snapshot.Consumers)
                 {
                     bool created;
-                    stream.GetOrCreateConsumer(group, new ByteKey(consumer), nowMs, out created);
+                    stream.GetOrCreateConsumer(group, new ByteKey(Copy(consumer)), nowMs, out created);
                 }
 
                 foreach (StreamPendingEntry pending in snapshot.PendingEntries)
@@ -368,7 +413,7 @@ namespace PepperX.Core.Memory.Engine
                     // A pending entry keeps its owner, delivery time, and count (an owner the snapshot did not list
                     // is created, as the Durable engine does).
                     bool created;
-                    MemoryStreamConsumer owner = stream.GetOrCreateConsumer(group, new ByteKey(pending.Consumer), nowMs, out created);
+                    MemoryStreamConsumer owner = stream.GetOrCreateConsumer(group, new ByteKey(Copy(pending.Consumer)), nowMs, out created);
                     MemoryStreamPendingEntry entry = stream.Deliver(group, owner, pending.Id, pending.DeliveredUnixMs);
                     entry.DeliveryCount = pending.DeliveryCount;
                 }

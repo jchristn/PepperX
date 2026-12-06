@@ -30,7 +30,7 @@ export const STORAGE_FIELDS = [
   { name: 'RespMaxTransactionCommands', read: (s) => s?.RespDataTypes?.MaxTransactionCommands, kind: 'integer', min: 1, mode: null, live: 'always' },
   { name: 'RespMaxSubscriptionsPerConnection', read: (s) => s?.RespDataTypes?.MaxSubscriptionsPerConnection, kind: 'integer', min: 1, mode: null, live: 'never' },
   { name: 'RespPubSubOutputBufferBytes', read: (s) => s?.RespDataTypes?.PubSubOutputBufferBytes, kind: 'integer', min: 1, mode: null, live: 'never' },
-  { name: 'RespStreamNodeMaxEntries', read: (s) => s?.RespDataTypes?.StreamNodeMaxEntries, kind: 'integer', min: 1, mode: null, live: 'always' },
+  { name: 'RespStreamNodeMaxEntries', read: (s) => s?.RespDataTypes?.StreamNodeMaxEntries, kind: 'integer', min: 0, max: 1000000, mode: null, live: 'always' },
 ];
 
 /** Whether a change to `field` takes effect at once on a node running in `mode`. */

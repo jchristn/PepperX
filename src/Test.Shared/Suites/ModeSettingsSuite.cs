@@ -179,8 +179,8 @@ namespace Test.Shared.Suites
                 Case("T-SET-14", "Resp.StreamNodeMaxEntries and RequestHistory.MemoryMaxEntries clamp", () =>
                 {
                     RespSettings r = new RespSettings();
-                    r.StreamNodeMaxEntries = 0;
-                    Check.Equal(1, r.StreamNodeMaxEntries, "stream low");
+                    r.StreamNodeMaxEntries = -1;
+                    Check.Equal(0, r.StreamNodeMaxEntries, "stream low (0 means no entry limit)");
                     r.StreamNodeMaxEntries = Int32.MaxValue;
                     Check.Equal(1000000, r.StreamNodeMaxEntries, "stream high");
                     RequestHistorySettings h = new RequestHistorySettings();

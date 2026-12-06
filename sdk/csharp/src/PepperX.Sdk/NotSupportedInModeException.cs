@@ -3,8 +3,9 @@ namespace PepperX.Sdk
     using PepperX.Sdk.Models;
 
     /// <summary>
-    /// Thrown when an operation is not available in the node's mode: backups and rehydrate on a Memory-mode node
-    /// (409), or a Memory-only route such as memory statistics on a Durable node (404).
+    /// Thrown when an operation is not available in the node's mode (409): backups and rehydrate on a Memory-mode
+    /// node, or changing memory settings (<c>PUT /v1.0/admin/memory</c>) on a Durable node. Reading memory statistics
+    /// or top keys on a Durable node does not raise; the reply carries <c>Applicable</c> false.
     /// </summary>
     public class NotSupportedInModeException : PepperXException
     {

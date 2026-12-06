@@ -182,6 +182,29 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <summary>
+        /// Remove a value's fields whose expiry is at or before a time (lazy field expiry on the command clock).
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="nowUtc">The caller's clock.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Fields and member bytes removed.</returns>
+        public async Task<MemberCountResult> PurgeExpiredAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, DateTime nowUtc, CancellationToken token = default)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(HashQueries.PurgeExpiredAt, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(Converters.TimestampParam("now", nowUtc));
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    await reader.ReadAsync(token).ConfigureAwait(false);
+                    return new MemberCountResult(reader.GetInt64(0), Convert.ToInt64(reader.GetValue(1)));
+                }
+            }
+        }
+
+        /// <summary>
         /// Bulk-insert fields into an empty value with binary COPY (restore). Fields must be distinct.
         /// </summary>
         /// <param name="connection">Open connection.</param>

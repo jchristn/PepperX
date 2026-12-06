@@ -252,7 +252,7 @@ namespace Test.Shared
                 settings, events, expiry, sweeper);
             stack.Target = TestTargetEnum.Memory;
             stack.MemoryStore = resolvedStore;
-            stack.DataTypes = new MemoryDataTypeEngine(resolvedStore, events) { MaxJsonDocumentBytes = settings.Storage.MaxJsonDocumentBytes };
+            stack.DataTypes = new MemoryDataTypeEngine(resolvedStore, events) { MaxJsonDocumentBytes = settings.Storage.MaxJsonDocumentBytes, RespSettings = settings.Resp };
             return stack;
         }
 

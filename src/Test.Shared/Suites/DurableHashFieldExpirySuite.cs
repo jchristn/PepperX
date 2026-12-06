@@ -88,7 +88,7 @@ namespace Test.Shared.Suites
                         }
                     }),
 
-                    DbTest.StackCase(SuiteId, "T-DHF-03", "The sweeper deletes a hash whose last field expired and publishes Deleted", async (stack, ct) =>
+                    DbTest.StackCase(SuiteId, "T-DHF-03", "The sweeper deletes a hash whose last field expired and publishes Deleted named del", async (stack, ct) =>
                     {
                         DataTypeContext context = await ContextAsync(stack, ct);
                         using (PostgresqlDataTypeEngine engine = stack.CreateEngine())
@@ -100,8 +100,8 @@ namespace Test.Shared.Suites
                             await stack.Sweeper.SweepHashFieldsAsync(ct);
 
                             Check.True(await stack.Db.Extents.ReadActiveAsync(context.Container.Id, "gone", ct) == null, "the key is gone");
-                            ObjectEvent? deleted = await NextMatchingAsync(sub, ObjectEventTypeEnum.Deleted, null);
-                            Check.NotNull(deleted, "Deleted event");
+                            ObjectEvent? deleted = await NextMatchingAsync(sub, ObjectEventTypeEnum.Deleted, "del");
+                            Check.NotNull(deleted, "Deleted event named del");
                             await ExpectAsync(engine, context, ":0\r\n", ct, "HLEN", "gone");
                         }
                     }),

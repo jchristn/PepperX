@@ -23,6 +23,11 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "INSERT INTO search_catalog (container_id, version) VALUES (@c, 1) ON CONFLICT (container_id) DO UPDATE SET version = search_catalog.version + 1 RETURNING version;";
 
         /// <summary>
+        /// Indexes in every container, cluster-wide (<c>pepperx.search.indexes</c>). No parameters.
+        /// </summary>
+        internal const string CountIndexes = "SELECT count(*) FROM search_indexes;";
+
+        /// <summary>
         /// A container's indexes. Parameter <c>@c</c>. Returns id, name, definition text, aliases.
         /// </summary>
         internal const string ListIndexes = "SELECT id, name, definition::text, aliases FROM search_indexes WHERE container_id = @c ORDER BY created_utc, name;";
