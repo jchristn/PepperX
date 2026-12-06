@@ -5,18 +5,8 @@ namespace PepperX.Core.Memory.Engine
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes;
-    using PepperX.Core.DataTypes.Bits;
     using PepperX.Core.DataTypes.Engine;
-    using PepperX.Core.DataTypes.Geo;
-    using PepperX.Core.DataTypes.Hashes;
     using PepperX.Core.DataTypes.HyperLogLogs;
-    using PepperX.Core.DataTypes.KeySpace;
-    using PepperX.Core.DataTypes.Lists;
-    using PepperX.Core.DataTypes.Sets;
-    using PepperX.Core.DataTypes.SortedSets;
-    using PepperX.Core.DataTypes.Streams;
-    using PepperX.Core.DataTypes.Strings;
-    using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
 
     /// <summary>
@@ -52,9 +42,45 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="request">Request.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Result.</returns>
-        internal Task<BooleanResult> HyperLogLogAddAsync(DataTypeContext context, HyperLogLogAddRequest request, CancellationToken token)
+        internal async Task<BooleanResult> HyperLogLogAddAsync(DataTypeContext context, HyperLogLogAddRequest request, CancellationToken token)
         {
-            throw new NotImplementedException("HyperLogLogAddAsync is not implemented in Memory mode yet.");
+            BooleanResult result = new BooleanResult();
+            using (MemoryKeyLock l = await _Core.LockKeyAsync(context, request.Key, true, token).ConfigureAwait(false))
+            {
+                MemoryContainer container = l.Container!;
+                MemoryEntry? existing;
+                MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(container, request.Key, out existing);
+                byte[] hll;
+                int updated = 0;
+                if (value == null)
+                {
+                    hll = HyperLogLog.Create();
+                    updated++;
+                }
+                else
+                {
+                    hll = ValidCopy(value);
+                }
+
+                for (int i = 0; i < request.Elements.Count; i++)
+                {
+                    int changed = HyperLogLog.Add(ref hll, request.Elements[i]);
+                    if (changed < 0) throw new CommandException(RedisErrors.CorruptHyperLogLog);
+                    updated += changed;
+                }
+
+                if (updated > 0)
+                {
+                    HyperLogLog.InvalidateCache(hll);
+                    MemoryStringHelpers.CheckLength(_Core, hll.Length);
+                    DateTime? expires = existing != null ? existing.ExpiresUtc : _Core.DefaultExpiry(container);
+                    MemoryEntry entry = MemoryStringHelpers.Store(_Core, container, existing, request.Key, hll, expires);
+                    _Core.PublishWritten(container, entry, "pfadd");
+                    result.Value = true;
+                }
+            }
+
+            return result;
         }
 
         /// <summary>
@@ -64,9 +90,58 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="request">Request.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Result.</returns>
-        internal Task<CountResult> HyperLogLogCountAsync(DataTypeContext context, KeysRequest request, CancellationToken token)
+        internal async Task<CountResult> HyperLogLogCountAsync(DataTypeContext context, KeysRequest request, CancellationToken token)
         {
-            throw new NotImplementedException("HyperLogLogCountAsync is not implemented in Memory mode yet.");
+            CountResult result = new CountResult();
+            if (request.Keys.Count == 1)
+            {
+                string key = request.Keys[0];
+                using (MemoryKeyLock l = await _Core.LockKeyAsync(context, key, false, token).ConfigureAwait(false))
+                {
+                    MemoryEntry? entry;
+                    MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(l.Container, key, out entry);
+                    _Core.Accessed(context, entry);
+                    if (value == null || entry == null) return result;
+                    byte[] stored = MemoryEngineCore.StringBytes(value);
+                    if (!HyperLogLog.IsValid(stored)) throw new CommandException(RedisErrors.NotHyperLogLog);
+                    if (HyperLogLog.IsCacheValid(stored))
+                    {
+                        result.Count = (long)HyperLogLog.ReadCache(stored);
+                        return result;
+                    }
+
+                    bool invalid;
+                    ulong card = HyperLogLog.Count(stored, out invalid);
+                    if (invalid) throw new CommandException(RedisErrors.CorruptHyperLogLog);
+
+                    // Redis writes the estimate back into the header cache (the key changes, no event).
+                    byte[] updated = (byte[])stored.Clone();
+                    HyperLogLog.WriteCache(updated, card);
+                    MemoryStringHelpers.Store(_Core, l.Container!, entry, key, updated, entry.ExpiresUtc);
+                    result.Count = (long)card;
+                }
+
+                return result;
+            }
+
+            MemoryContainer? container = _Core.FindContainer(context.Container);
+            byte[] max = new byte[HyperLogLog.Registers];
+            using (MemoryMultiLock held = await _Core.LockKeysAsync(container, request.Keys, token).ConfigureAwait(false))
+            {
+                for (int i = 0; i < request.Keys.Count; i++)
+                {
+                    MemoryEntry? entry;
+                    MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(container, request.Keys[i], out entry);
+                    _Core.Accessed(context, entry);
+                    if (value == null) continue;
+                    byte[] stored = MemoryEngineCore.StringBytes(value);
+                    if (!HyperLogLog.IsValid(stored)) throw new CommandException(RedisErrors.NotHyperLogLog);
+                    if (!HyperLogLog.Merge(max, stored)) throw new CommandException(RedisErrors.CorruptHyperLogLog);
+                }
+            }
+
+            result.Count = (long)HyperLogLog.CountRaw(max);
+            return result;
         }
 
         /// <summary>
@@ -76,9 +151,50 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="request">Request.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Result.</returns>
-        internal Task<OkResult> HyperLogLogMergeAsync(DataTypeContext context, HyperLogLogMergeRequest request, CancellationToken token)
+        internal async Task<OkResult> HyperLogLogMergeAsync(DataTypeContext context, HyperLogLogMergeRequest request, CancellationToken token)
         {
-            throw new NotImplementedException("HyperLogLogMergeAsync is not implemented in Memory mode yet.");
+            MemoryContainer container = _Core.EnsureContainer(context.Container);
+            List<string> keys = new List<string>(request.Sources.Count + 1);
+            keys.Add(request.Destination);
+            keys.AddRange(request.Sources);
+            byte[] max = new byte[HyperLogLog.Registers];
+            bool useDense = false;
+            using (MemoryMultiLock held = await _Core.LockKeysAsync(container, keys, token).ConfigureAwait(false))
+            {
+                // Redis merges the destination first, then every source.
+                for (int i = 0; i < keys.Count; i++)
+                {
+                    MemoryEntry? entry;
+                    MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(container, keys[i], out entry);
+                    if (value == null) continue;
+                    byte[] stored = MemoryEngineCore.StringBytes(value);
+                    if (!HyperLogLog.IsValid(stored)) throw new CommandException(RedisErrors.NotHyperLogLog);
+                    if (stored[4] == 0) useDense = true;
+                    if (!HyperLogLog.Merge(max, stored)) throw new CommandException(RedisErrors.CorruptHyperLogLog);
+                }
+
+                MemoryEntry? existing;
+                MemoryStringValue? current = _Core.Lookup<MemoryStringValue>(container, request.Destination, out existing);
+                byte[] hll = current != null ? (byte[])MemoryEngineCore.StringBytes(current).Clone() : HyperLogLog.Create();
+                if (!HyperLogLog.StoreMerged(ref hll, max, useDense)) throw new CommandException(RedisErrors.CorruptHyperLogLog);
+                MemoryStringHelpers.CheckLength(_Core, hll.Length);
+                DateTime? expires = existing != null ? existing.ExpiresUtc : _Core.DefaultExpiry(container);
+                MemoryEntry written = MemoryStringHelpers.Store(_Core, container, existing, request.Destination, hll, expires);
+                _Core.PublishWritten(container, written, "pfadd");
+            }
+
+            return new OkResult();
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static byte[] ValidCopy(MemoryStringValue value)
+        {
+            byte[] stored = MemoryEngineCore.StringBytes(value);
+            if (!HyperLogLog.IsValid(stored)) throw new CommandException(RedisErrors.NotHyperLogLog);
+            return (byte[])stored.Clone();
         }
 
         #endregion

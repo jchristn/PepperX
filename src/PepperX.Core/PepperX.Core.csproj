@@ -11,6 +11,7 @@
     <PackageReference Include="PrettyId" Version="2.0.3" />
     <PackageReference Include="SerializationHelper" Version="2.1.0" />
     <PackageReference Include="SyslogLogging" Version="2.4.2" />
+    <PackageReference Include="System.IO.Hashing" Version="10.0.5" />
   </ItemGroup>
 
 </Project>
