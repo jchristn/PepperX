@@ -137,7 +137,7 @@ EXISTS {p}a {p}b
 COPY {p}b {p}c
 OBJECT ENCODING {p}c
 PERSIST {p}b
-KEYS {p}*
+@unordered KEYS {p}*
 SETBIT {p}bits 7 1
 GETBIT {p}bits 7
 BITCOUNT {p}bits
