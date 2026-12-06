@@ -897,10 +897,10 @@ each policy picks the right victims.
 
 ## Phase M5: Memory expiry
 
-- [ ] **M5-01** `MemoryExpiryIndex`, lazy expiry on every access path, `Expired` emitted once.
-- [ ] **M5-02** `MemoryActiveExpiry` for keys and hash fields (D17), with the `pepperx.expiry.*`
+- [x] **M5-01** `MemoryExpiryIndex`, lazy expiry on every access path, `Expired` emitted once.
+- [x] **M5-02** `MemoryActiveExpiry` for keys and hash fields (D17), with the `pepperx.expiry.*`
   metrics, a 25 ms budget per pass, and an injectable clock for tests.
-- [ ] **M5-03** All existing expiry semantics hold in Memory mode.
+- [x] **M5-03** All existing expiry semantics hold in Memory mode.
 
 **Tests:** T-EXP-01 to T-EXP-40. **Gate:** expiry parity with Durable mode and Redis.
 

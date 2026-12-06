@@ -34,6 +34,7 @@ namespace Test.Shared
                     MemoryMetadataDriverSuite.Build(),
                     MemoryAccountingSuite.Build(),
                     MemoryEvictionSuite.Build(),
+                    MemoryExpirySuite.Build(),
                     ContainerCacheSettingsValidationSuite.Build(),
                     DatabaseMigrationSuite.Build(),
                     DatabaseContainerSuite.Build(),

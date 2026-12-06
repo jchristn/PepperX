@@ -41,6 +41,17 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Fields that carry an expiry.
+        /// </summary>
+        public int FieldExpiryCount
+        {
+            get
+            {
+                return _Expiries.Count;
+            }
+        }
+
+        /// <summary>
         /// The fields (read-only use; mutate through the methods so accounting stays exact).
         /// </summary>
         public IReadOnlyDictionary<ByteKey, byte[]> Fields

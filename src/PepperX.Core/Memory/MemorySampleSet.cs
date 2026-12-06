@@ -34,7 +34,7 @@ namespace PepperX.Core.Memory
 
         private readonly object _Sync = new object();
         private readonly List<MemoryEntry> _Items = new List<MemoryEntry>();
-        private readonly bool _ExpirySlot;
+        private readonly int _Slot;
 
         #endregion
 
@@ -45,9 +45,18 @@ namespace PepperX.Core.Memory
         /// </summary>
         /// <param name="expirySlot">True for the expiry set (uses the entry's expiry slot), false for the key
         /// set.</param>
-        public MemorySampleSet(bool expirySlot)
+        public MemorySampleSet(bool expirySlot) : this(expirySlot ? 1 : 0)
         {
-            _ExpirySlot = expirySlot;
+        }
+
+        /// <summary>
+        /// Instantiate an empty set over one of the entry's slots: 0 for keys, 1 for key expiry, 2 for hash
+        /// field expiry.
+        /// </summary>
+        /// <param name="slot">Slot index.</param>
+        internal MemorySampleSet(int slot)
+        {
+            _Slot = slot;
         }
 
         #endregion
@@ -155,12 +164,15 @@ namespace PepperX.Core.Memory
 
         private int GetSlot(MemoryEntry entry)
         {
-            return _ExpirySlot ? entry.ExpirySlot : entry.KeySlot;
+            if (_Slot == 1) return entry.ExpirySlot;
+            if (_Slot == 2) return entry.FieldExpirySlot;
+            return entry.KeySlot;
         }
 
         private void SetSlot(MemoryEntry entry, int slot)
         {
-            if (_ExpirySlot) entry.ExpirySlot = slot;
+            if (_Slot == 1) entry.ExpirySlot = slot;
+            else if (_Slot == 2) entry.FieldExpirySlot = slot;
             else entry.KeySlot = slot;
         }
 

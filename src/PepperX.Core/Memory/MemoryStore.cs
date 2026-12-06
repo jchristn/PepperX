@@ -37,6 +37,12 @@ namespace PepperX.Core.Memory
         public event EventHandler<MemoryEntryRemovedEventArgs>? EntryRemoved;
 
         /// <summary>
+        /// Raised when hash fields are removed by field expiry, lazily or actively, after the change is complete;
+        /// the key's stripe may still be held, so handlers must not wait on key stripes.
+        /// </summary>
+        public event EventHandler<MemoryFieldsExpiredEventArgs>? HashFieldsExpired;
+
+        /// <summary>
         /// The clock used for expiry, the LRU clock, and the LFU decay.
         /// </summary>
         public IMemoryClock Clock
@@ -88,7 +94,7 @@ namespace PepperX.Core.Memory
         {
             get
             {
-                return _Expiring;
+                return _ExpiryIndex.Keys;
             }
         }
 
@@ -111,6 +117,17 @@ namespace PepperX.Core.Memory
             get
             {
                 return _Evictor;
+            }
+        }
+
+        /// <summary>
+        /// Entries with a key expiry and hash entries with field expiries, for active expiry.
+        /// </summary>
+        public MemoryExpiryIndex ExpiryIndex
+        {
+            get
+            {
+                return _ExpiryIndex;
             }
         }
 
@@ -250,7 +267,7 @@ namespace PepperX.Core.Memory
         private readonly MemoryEvictor _Evictor;
         private readonly MemoryLockTable _Locks;
         private readonly MemorySampleSet _Keys = new MemorySampleSet(false);
-        private readonly MemorySampleSet _Expiring = new MemorySampleSet(true);
+        private readonly MemoryExpiryIndex _ExpiryIndex = new MemoryExpiryIndex();
         private readonly object _ContainerSync = new object();
         private readonly ConcurrentDictionary<string, MemoryContainer> _Containers = new ConcurrentDictionary<string, MemoryContainer>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, MemoryContainer> _ContainersByName = new ConcurrentDictionary<string, MemoryContainer>(StringComparer.Ordinal);
@@ -715,7 +732,8 @@ namespace PepperX.Core.Memory
             container.AdjustCounters(1, entry.Metadata.SizeBytes);
             _ActiveById[entry.ExtentId] = entry;
             _Keys.Add(entry);
-            if (entry.ExpiresAtMs != 0) _Expiring.Add(entry);
+            _ExpiryIndex.TrackKey(entry);
+            _ExpiryIndex.TrackFields(entry);
         }
 
         /// <summary>
@@ -753,7 +771,7 @@ namespace PepperX.Core.Memory
             }
 
             _Keys.Remove(entry);
-            _Expiring.Remove(entry);
+            _ExpiryIndex.Forget(entry);
             _ActiveById.TryRemove(new KeyValuePair<string, MemoryEntry>(entry.ExtentId, entry));
             if (adjustCounters) container.AdjustCounters(-1, -entry.Metadata.SizeBytes);
 
@@ -822,6 +840,81 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Remove an entry whose expiry has passed, found by active expiry rather than by an access. Caller holds
+        /// the key's stripe.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <returns>True when the entry was expired and has been removed by this call.</returns>
+        public bool ExpireActive(MemoryContainer container, MemoryEntry entry)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            if (!entry.IsExpiredAt(_Clock.UnixTimeMilliseconds)) return false;
+            return RemoveEntry(container, entry, MemoryRemovalReasonEnum.Expired, true, true);
+        }
+
+        /// <summary>
+        /// Remove a hash entry's expired fields (D17), settle the bytes, and remove the key when no field remains.
+        /// Raises <see cref="HashFieldsExpired"/> when anything was removed. Used by lazy field expiry (the engine,
+        /// before reading or writing a hash) and by active expiry. Caller holds the key's stripe.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry (any type; only hashes have field expiries).</param>
+        /// <param name="limit">Most fields to remove.</param>
+        /// <param name="keyRemoved">Whether the key was removed because its last field expired.</param>
+        /// <returns>Fields removed.</returns>
+        public int ExpireHashFields(MemoryContainer container, MemoryEntry entry, int limit, out bool keyRemoved)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            keyRemoved = false;
+            MemoryHashValue? hash = entry.Value as MemoryHashValue;
+            if (entry.Removed || hash == null || hash.FieldExpiryCount == 0) return 0;
+
+            List<ByteKey> fields = new List<ByteKey>();
+            int removed = hash.RemoveExpiredFields(_Clock.UnixTimeMilliseconds, limit, fields);
+            if (removed == 0) return 0;
+
+            ApplyEntryDelta(entry, 0);
+            _Statistics.RecordExpiredFields(removed);
+            if (hash.MemberCount == 0)
+            {
+                keyRemoved = RemoveEntry(container, entry, MemoryRemovalReasonEnum.Deleted, true, true);
+            }
+            else
+            {
+                _ExpiryIndex.TrackFields(entry);
+            }
+
+            EventHandler<MemoryFieldsExpiredEventArgs>? handler = HashFieldsExpired;
+            if (handler != null)
+            {
+                try
+                {
+                    handler(this, new MemoryFieldsExpiredEventArgs(entry.ContainerId, entry.Key, entry.ExtentId, fields, keyRemoved));
+                }
+                catch (Exception)
+                {
+                    // A failing subscriber must not break the store; the removal is complete.
+                }
+            }
+
+            return removed;
+        }
+
+        /// <summary>
+        /// Bring the field-expiry index in line with a hash entry's field expiries. The engine calls this after
+        /// any command that sets or clears field expiries (<c>HEXPIRE</c>, <c>HPERSIST</c>, <c>HSETEX</c>, ...).
+        /// Caller holds the key's stripe.
+        /// </summary>
+        /// <param name="entry">Entry.</param>
+        public void TrackFieldExpiry(MemoryEntry entry)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            _ExpiryIndex.TrackFields(entry);
+        }
+
+        /// <summary>
         /// Settle an entry after its value changed: charge or release the difference between the value's
         /// accounted bytes and what the entry was charged, settle the caller's reservation, bump the version, and
         /// stamp the update time. Caller holds the key's stripe.
@@ -864,8 +957,7 @@ namespace PepperX.Core.Memory
             entry.SetVersion(NextVersion());
             entry.Metadata.LastUpdateUtc = _Clock.UtcNow;
             if (entry.Removed) return;
-            if (expiresUtc.HasValue) _Expiring.Add(entry);
-            else _Expiring.Remove(entry);
+            _ExpiryIndex.TrackKey(entry);
         }
 
         /// <summary>

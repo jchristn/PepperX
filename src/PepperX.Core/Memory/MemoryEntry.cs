@@ -352,6 +352,8 @@ namespace PepperX.Core.Memory
 
         internal int ExpirySlot { get; set; } = -1;
 
+        internal int FieldExpirySlot { get; set; } = -1;
+
         #endregion
     }
 }
