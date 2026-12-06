@@ -1042,8 +1042,11 @@ namespace PepperX.Core.Memory
 
             if (!idleSeconds.HasValue) return false;
             long idleUnits = idleSeconds.Value > Int64.MaxValue / 1000 ? Int64.MaxValue / MemoryAccessClock.LruClockResolutionMs : idleSeconds.Value * 1000 / MemoryAccessClock.LruClockResolutionMs;
-            long absolute = (long)MemoryAccessClock.LruClock(nowMs) - idleUnits;
-            if (absolute < 0) absolute += MemoryAccessClock.LruClockMax;
+            long clock = MemoryAccessClock.LruClock(nowMs);
+            long absolute = clock - idleUnits;
+
+            // Redis does not wrap an idle time longer than the clock: it puts the access half the clock range back.
+            if (absolute < 0) absolute = (clock + (MemoryAccessClock.LruClockMax / 2)) % MemoryAccessClock.LruClockMax;
             entry.SetLruClock((uint)(absolute & MemoryAccessClock.LruClockMax));
             return true;
         }

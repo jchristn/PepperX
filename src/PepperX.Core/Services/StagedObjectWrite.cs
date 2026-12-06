@@ -33,6 +33,17 @@ namespace PepperX.Core.Services
         /// </summary>
         public object? MetadataObject { get; }
 
+        /// <summary>
+        /// Redis event name for the <c>Written</c> event published when the write completes (for example
+        /// <c>restore</c>), or null for none.
+        /// </summary>
+        public string? EventCommand { get; set; } = null;
+
+        /// <summary>
+        /// Reason on the <c>Written</c> event (for example <c>overwritten</c>), or null for none.
+        /// </summary>
+        public string? EventReason { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

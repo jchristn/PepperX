@@ -45,7 +45,7 @@ namespace Test.Shared.Suites
             AddSketchModuleCases(cases);
             AddTimeSeriesModuleCases(cases);
             AddVectorSetModuleCases(cases);
-            AddSkippedCases(cases);
+            AddEngineCases(cases);
             return new TestSuiteDescriptor(Suite, "RDB value codec, DUMP and RESTORE (T-RDB)", cases);
         }
 
@@ -471,20 +471,6 @@ namespace Test.Shared.Suites
             List<string> r = new List<string>();
             foreach (byte[] a in args) r.Add(a.Length > 20 ? "<payload>" : Encoding.Latin1.GetString(a));
             return r;
-        }
-
-        #endregion
-
-        #region Skipped
-
-        private static void AddSkippedCases(List<TestCaseDescriptor> cases)
-        {
-            string engine = "Needs engine integration (M11F-02)";
-            cases.Add(Skipped("T-RDB-70", "DUMP through the Memory and Durable engines equals Redis's DUMP of the same value", engine));
-            cases.Add(Skipped("T-RDB-71", "RESTORE into both engines (REPLACE, ABSTTL, BUSYKEY, expired TTL deletes) reads back identically", engine));
-            cases.Add(Skipped("T-RDB-72", "RESTORE IDLETIME and FREQ set OBJECT IDLETIME and OBJECT FREQ", engine));
-            cases.Add(Skipped("T-RDB-73", "RESTORE keyspace events (restore, del on expired REPLACE)", engine));
-            cases.Add(Skipped("T-RDB-74", "Set-member and hash-field expiries and stream consumer state survive RESTORE in both engines", engine));
         }
 
         #endregion

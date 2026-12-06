@@ -710,6 +710,20 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
+        /// Name the <c>Written</c> event a string written in this command publishes after commit.
+        /// </summary>
+        /// <param name="extentId">Row the string was written to (from <see cref="WriteStringAsync"/>).</param>
+        /// <param name="command">Redis event name.</param>
+        /// <param name="reason">Event reason, or null.</param>
+        internal void NameStringEvent(string extentId, string command, string? reason)
+        {
+            StagedObjectWrite? staged;
+            if (!_StagedById.TryGetValue(extentId, out staged)) return;
+            staged.EventCommand = command;
+            staged.EventReason = reason;
+        }
+
+        /// <summary>
         /// Run work after the transaction commits.
         /// </summary>
         /// <param name="action">Work.</param>

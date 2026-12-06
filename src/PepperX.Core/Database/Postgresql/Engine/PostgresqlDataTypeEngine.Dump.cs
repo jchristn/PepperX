@@ -77,7 +77,8 @@ namespace PepperX.Core.Database.Postgresql
                 {
                     byte[] bytes = plan.Value.StringValue ?? Array.Empty<byte>();
                     string? hint = IsHyperLogLog(bytes) ? ValueEncodingHints.HyperLogLog : null;
-                    await s.WriteStringAsync(context.Container, request.Key, bytes, expires, null, hint, token).ConfigureAwait(false);
+                    Extent written = await s.WriteStringAsync(context.Container, request.Key, bytes, expires, null, hint, token).ConfigureAwait(false);
+                    s.NameStringEvent(written.Id, DumpEvents.Restore, reason);
                     return new OkResult();
                 }
 

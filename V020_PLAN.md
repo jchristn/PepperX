@@ -119,7 +119,7 @@ decision in the table and in the Progress Log; do not drift silently.
 - **Multi-node Memory mode**, replication, and the Redis Cluster protocol. Durable mode is the
   multi-node option.
 - **Lua scripting and functions** (`EVAL`, `EVALSHA`, `SCRIPT`, `FUNCTION`, `FCALL`), **ACLs**,
-  **loading third-party modules** (`MODULE LOAD`), `MONITOR`, `CLIENT KILL`/`PAUSE`, `DEBUG`, `DUMP`/`RESTORE`, `MIGRATE`, `SWAPDB`,
+  **loading third-party modules** (`MODULE LOAD`), `MONITOR`, `CLIENT KILL`/`PAUSE`, `DEBUG`, `MIGRATE`, `SWAPDB`,
   `MOVE`, and sharded pub/sub (`SSUBSCRIBE`). These are server or cluster features, not data types.
 
 ---
@@ -653,7 +653,7 @@ which the handler also uses for dispatch, arity errors, and key extraction.
 | Strings | `GET`, `SET` (all options), `SETNX`, `SETEX`, `PSETEX`, `GETEX`, `GETSET`, `GETDEL`, `MGET`, `MSET`, `MSETNX`, `STRLEN`, `APPEND`, `GETRANGE`, `SUBSTR`, `SETRANGE`, `INCR`, `DECR`, `INCRBY`, `DECRBY`, `INCRBYFLOAT`, `LCS` | Both |
 | Bitmaps and bitfields | `SETBIT`, `GETBIT`, `BITCOUNT`, `BITPOS`, `BITOP` (every operation the pinned Redis supports), `BITFIELD`, `BITFIELD_RO` | Both |
 | HyperLogLog | `PFADD`, `PFCOUNT`, `PFMERGE` | Both |
-| Keys | `DEL`, `UNLINK`, `EXISTS`, `TYPE`, `KEYS`, `SCAN` (with `TYPE`), `RENAME`, `RENAMENX`, `COPY` (same db), `TOUCH`, `RANDOMKEY`, `OBJECT ENCODING/FREQ/IDLETIME/REFCOUNT/HELP`, `MEMORY USAGE/STATS` | Both (`OBJECT FREQ/IDLETIME` and `MEMORY` report real values in Memory mode and documented approximations in Durable mode) |
+| Keys | `DEL`, `UNLINK`, `EXISTS`, `TYPE`, `KEYS`, `SCAN` (with `TYPE`), `RENAME`, `RENAMENX`, `COPY` (same db), `TOUCH`, `RANDOMKEY`, `OBJECT ENCODING/FREQ/IDLETIME/REFCOUNT/HELP`, `MEMORY USAGE/STATS`, `DUMP`, `RESTORE` (REPLACE/ABSTTL/IDLETIME/FREQ, D36) | Both (`OBJECT FREQ/IDLETIME` and `MEMORY` report real values in Memory mode and documented approximations in Durable mode) |
 | Flush | `FLUSHDB [ASYNC\|SYNC]`, `FLUSHALL [ASYNC\|SYNC]` | Both (`FLUSHALL` clears every RESP-mapped container) |
 | Expiry | `EXPIRE`, `PEXPIRE`, `EXPIREAT`, `PEXPIREAT`, `PERSIST`, `TTL`, `PTTL`, `EXPIRETIME`, `PEXPIRETIME` | Both |
 | Hashes | `HSET`, `HSETNX`, `HGET`, `HMGET`, `HMSET`, `HGETALL`, `HDEL`, `HEXISTS`, `HLEN`, `HSTRLEN`, `HKEYS`, `HVALS`, `HINCRBY`, `HINCRBYFLOAT`, `HRANDFIELD`, `HSCAN`, `HGETDEL`, `HGETEX`, `HSETEX` | Both |
@@ -673,7 +673,7 @@ which the handler also uses for dispatch, arity errors, and key extraction.
 | Transactions | `MULTI`, `EXEC`, `DISCARD`, `WATCH`, `UNWATCH` | Both (D10) |
 | Pub/sub | `SUBSCRIBE`, `UNSUBSCRIBE`, `PSUBSCRIBE`, `PUNSUBSCRIBE`, `PUBLISH`, `PUBSUB CHANNELS/NUMSUB/NUMPAT` | Both (D18) |
 | Keyspace notifications | `__keyspace@<db>__:<key>`, `__keyevent@<db>__:<event>`, all Redis flag classes including hash-field-expiry events | Both (D19) |
-| Not supported | `EVAL*`, `SCRIPT`, `FUNCTION`, `FCALL*`, `ACL`, `MODULE`, `MONITOR`, `CLIENT KILL/PAUSE/UNPAUSE/UNBLOCK/TRACKING`, `DEBUG`, `SAVE`, `BGSAVE`, `BGREWRITEAOF`, `REPLICAOF`, `SLAVEOF`, `CLUSTER`, `SWAPDB`, `MOVE`, `MIGRATE`, `DUMP`, `RESTORE`, `SSUBSCRIBE`, `SPUBLISH`, `SUNSUBSCRIBE`, `WAIT`, `WAITAOF`, `FAILOVER`, `SHUTDOWN`, `PFDEBUG`, `PFSELFTEST`, `FT.ADD`/`FT.GET` and other commands the pinned Redis itself no longer ships | Reply `-ERR unknown command '<cmd>', with args beginning with: ...` exactly as Redis words it |
+| Not supported | `EVAL*`, `SCRIPT`, `FUNCTION`, `FCALL*`, `ACL`, `MODULE`, `MONITOR`, `CLIENT KILL/PAUSE/UNPAUSE/UNBLOCK/TRACKING`, `DEBUG`, `SAVE`, `BGSAVE`, `BGREWRITEAOF`, `REPLICAOF`, `SLAVEOF`, `CLUSTER`, `SWAPDB`, `MOVE`, `MIGRATE`, `SSUBSCRIBE`, `SPUBLISH`, `SUNSUBSCRIBE`, `WAIT`, `WAITAOF`, `FAILOVER`, `SHUTDOWN`, `PFDEBUG`, `PFSELFTEST`, `FT.ADD`/`FT.GET` and other commands the pinned Redis itself no longer ships | Reply `-ERR unknown command '<cmd>', with args beginning with: ...` exactly as Redis words it |
 
 **HyperLogLog** uses Redis's exact representation (the `HYLL` header, sparse and dense encodings,
 MurmurHash64A, the same register estimator), so `PFCOUNT` returns the same number Redis does for the
