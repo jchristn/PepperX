@@ -200,6 +200,7 @@ namespace PepperX.Core.Database.Postgresql
             List<string> statements = NativeDataTypes();
             statements.AddRange(BackupsAndReferences());
             statements.AddRange(QueryEngineChangeLog());
+            statements.AddRange(AnalyticsTables());
             return statements;
         }
 
@@ -580,6 +581,104 @@ namespace PepperX.Core.Database.Postgresql
                     group_id varchar(512) NOT NULL,
                     term text NOT NULL,
                     PRIMARY KEY (index_id, group_id, term)
+                );"
+            };
+        }
+
+        private static List<string> AnalyticsTables()
+        {
+            // M25-04. Analytics rollups of every tier (1, 15, 60, 360 minutes), one row set per node and bucket,
+            // written only by the owning node. Each flush also writes cube rows: per protocol with operation '' and
+            // all protocols with protocol 0 (always present for a flushed minute, so it marks the node's last
+            // flush). No foreign keys: a container id can be "(other)" and rows outlive deleted containers until
+            // retention removes them. Histograms use AnalyticsHistogramCodec. Every statement is idempotent.
+            return new List<string>
+            {
+                @"CREATE TABLE IF NOT EXISTS analytics_rollups (
+                    tier smallint NOT NULL,
+                    bucket_utc timestamptz NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    protocol smallint NOT NULL,
+                    operation varchar(160) NOT NULL,
+                    status_class smallint NOT NULL,
+                    request_count bigint NOT NULL,
+                    bytes_in bigint NOT NULL,
+                    bytes_out bigint NOT NULL,
+                    ttfb_sum_us bigint NOT NULL,
+                    total_sum_us bigint NOT NULL,
+                    total_max_us bigint NOT NULL,
+                    ttfb_histogram bytea NOT NULL,
+                    total_histogram bytea NOT NULL,
+                    request_size_histogram bytea NOT NULL,
+                    response_size_histogram bytea NOT NULL,
+                    PRIMARY KEY (tier, bucket_utc, node_id, protocol, operation, status_class)
+                );",
+                @"CREATE TABLE IF NOT EXISTS analytics_container_rollups (
+                    tier smallint NOT NULL,
+                    bucket_utc timestamptz NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    container_id varchar(64) NOT NULL,
+                    protocol smallint NOT NULL,
+                    request_count bigint NOT NULL,
+                    error_count bigint NOT NULL,
+                    server_error_count bigint NOT NULL DEFAULT 0,
+                    bytes_in bigint NOT NULL,
+                    bytes_out bigint NOT NULL,
+                    total_sum_us bigint NOT NULL,
+                    total_histogram bytea NOT NULL,
+                    PRIMARY KEY (tier, bucket_utc, node_id, container_id, protocol)
+                );",
+                @"CREATE TABLE IF NOT EXISTS analytics_samples (
+                    tier smallint NOT NULL,
+                    bucket_utc timestamptz NOT NULL,
+                    scope_node_id varchar(64) NOT NULL,
+                    metric smallint NOT NULL,
+                    dimension varchar(160) NOT NULL DEFAULT '',
+                    value_last bigint NOT NULL,
+                    value_min bigint NOT NULL,
+                    value_max bigint NOT NULL,
+                    value_sum bigint NOT NULL,
+                    sample_count int NOT NULL,
+                    PRIMARY KEY (tier, bucket_utc, scope_node_id, metric, dimension)
+                );",
+                @"CREATE TABLE IF NOT EXISTS analytics_dimension_counts (
+                    tier smallint NOT NULL,
+                    bucket_utc timestamptz NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    kind smallint NOT NULL,
+                    protocol smallint NOT NULL,
+                    value varchar(160) NOT NULL,
+                    count bigint NOT NULL,
+                    PRIMARY KEY (tier, bucket_utc, node_id, kind, protocol, value)
+                );",
+                @"CREATE TABLE IF NOT EXISTS analytics_slow_requests (
+                    id varchar(64) PRIMARY KEY,
+                    node_id varchar(64) NOT NULL,
+                    created_utc timestamptz NOT NULL,
+                    protocol smallint NOT NULL,
+                    operation varchar(160) NOT NULL,
+                    container_id varchar(64),
+                    container_name varchar(160),
+                    object_key bytea,
+                    status_class smallint NOT NULL,
+                    status_code int NOT NULL,
+                    ttfb_us bigint NOT NULL,
+                    total_us bigint NOT NULL,
+                    bytes_in bigint NOT NULL,
+                    bytes_out bigint NOT NULL,
+                    client varchar(160)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_analytics_slow_created ON analytics_slow_requests (created_utc DESC);",
+                @"CREATE TABLE IF NOT EXISTS analytics_top_keys (
+                    tier smallint NOT NULL,
+                    bucket_utc timestamptz NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    container_id varchar(64) NOT NULL,
+                    object_key bytea NOT NULL,
+                    count bigint NOT NULL,
+                    error_bound bigint NOT NULL,
+                    complete boolean NOT NULL DEFAULT false,
+                    PRIMARY KEY (tier, bucket_utc, node_id, container_id, object_key)
                 );"
             };
         }

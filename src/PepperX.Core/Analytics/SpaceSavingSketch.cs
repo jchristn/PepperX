@@ -104,6 +104,34 @@ namespace PepperX.Core.Analytics
         }
 
         /// <summary>
+        /// Put back a counter read from storage with its estimate and error bound (the durable store's read
+        /// path). A key already tracked has the values added; a full sketch ignores further keys.
+        /// </summary>
+        /// <param name="key">Key bytes.</param>
+        /// <param name="count">Estimated count, positive.</param>
+        /// <param name="error">Most the estimate can overcount, zero or more.</param>
+        public void Restore(ReadOnlySpan<byte> key, long count, long error)
+        {
+            if (count <= 0) throw new ArgumentOutOfRangeException(nameof(count));
+            if (error < 0) throw new ArgumentOutOfRangeException(nameof(error));
+            byte[] copy = key.ToArray();
+            lock (_Lock)
+            {
+                Counter? existing;
+                if (_Entries.TryGetValue(copy, out existing))
+                {
+                    existing.Count += count;
+                    existing.Error += error;
+                    _TotalCount += count;
+                    return;
+                }
+                if (_Entries.Count >= Capacity) return;
+                _Entries.Add(copy, new Counter(copy, count, error));
+                _TotalCount += count;
+            }
+        }
+
+        /// <summary>
         /// Merge another sketch into this one. Keys missing from one side are charged that side's smallest
         /// count (when that side is full) as both estimate and error, so every estimate stays an upper bound and
         /// every error bound stays valid; the <see cref="Capacity"/> largest estimates are kept.
