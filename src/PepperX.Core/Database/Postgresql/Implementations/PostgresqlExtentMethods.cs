@@ -323,6 +323,16 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 where.Append(" AND e.object_key LIKE @suffix ESCAPE '\\'");
                 parameters.Add(new NpgsqlParameter("suffix", "%" + Converters.EscapeLike(query.Suffix)));
             }
+            if (query.KeyAfter != null)
+            {
+                where.Append(" AND e.object_key COLLATE \"C\" > @kafter");
+                parameters.Add(new NpgsqlParameter("kafter", query.KeyAfter));
+            }
+            if (query.KeyAtOrAfter != null)
+            {
+                where.Append(" AND e.object_key COLLATE \"C\" >= @kfrom");
+                parameters.Add(new NpgsqlParameter("kfrom", query.KeyAtOrAfter));
+            }
             if (query.CreatedAfterUtc.HasValue)
             {
                 where.Append(" AND e.created_utc > @after");
@@ -861,9 +871,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 case EnumerationOrderEnum.CreatedAscending:
                     return " ORDER BY e.id ASC";
                 case EnumerationOrderEnum.KeyAscending:
-                    return " ORDER BY e.object_key ASC, e.id ASC";
+                    return " ORDER BY e.object_key COLLATE \"C\" ASC, e.id ASC";
                 case EnumerationOrderEnum.KeyDescending:
-                    return " ORDER BY e.object_key DESC, e.id DESC";
+                    return " ORDER BY e.object_key COLLATE \"C\" DESC, e.id DESC";
                 default:
                     return " ORDER BY e.id DESC";
             }

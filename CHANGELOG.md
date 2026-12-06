@@ -188,6 +188,17 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
 
 ### Fixed
 
+- S3 `ListObjects` and `ListObjectsV2` ignored `delimiter` (no `CommonPrefixes`), sent `IsTruncated`
+  without `NextContinuationToken`, ignored an incoming `continuation-token`, `start-after`, and
+  `marker`, and reported `KeyCount` 0, so `aws s3 ls` of a prefix listed nested keys and clients could
+  not page past `max-keys`. Listing now follows Amazon S3: common prefixes, v2 tokens and v1
+  `NextMarker`, a correct `KeyCount`, and UTF-8 byte order in both modes (Durable listed keys in the
+  database collation's order). REST enumeration with key ordering also uses byte order in Durable now.
+- S3 `GetBucketTagging` on a bucket without tags returned an empty `TagSet`; it now fails with
+  `404 NoSuchTagSet`, as Amazon S3 does.
+- The S3 error for a copy onto itself without `REPLACE` now carries Amazon S3's message.
+- REST `HEAD` on a structured value sent no `Content-Length`; it now sends the length of the JSON
+  envelope a `GET` returns, and its `ETag`.
 - S3 `GetObject` with a suffix range (`Range: bytes=-N`, which `aws s3api get-object --range` and the SDKs
   send) failed with `InternalError`; it now returns the last N bytes with `206` and `Content-Range`.
 - REST `HEAD` on a string object sent `Content-Length: 0`; it now sends the object's size, as a `GET`

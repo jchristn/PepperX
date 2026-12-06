@@ -147,10 +147,10 @@ await client.PutBucketAsync("telemetry");
 |---|---|
 | `CreateBucket` | Subject to container naming rules |
 | `HeadBucket` | Existence check |
-| `ListObjects` / `ListObjectsV2` | Supports `prefix`, `delimiter`, `max-keys`, continuation. Lists keys of every type |
+| `ListObjects` / `ListObjectsV2` | `prefix`, `delimiter` with `CommonPrefixes`, `max-keys` (at most 1000), `encoding-type=url`; v2 `continuation-token` and `start-after`, v1 `marker` and `NextMarker`. Lists keys of every type. See [Listing](#listing) |
 | `GetBucketLocation` | Returns the configured `S3.Region` |
 | `DeleteBucket` | Fails if the bucket is not empty, matching S3 |
-| `GetBucketTagging` / `PutBucketTagging` / `DeleteBucketTagging` | Container tags |
+| `GetBucketTagging` / `PutBucketTagging` / `DeleteBucketTagging` | Container tags. `GetBucketTagging` on a bucket without tags fails with `404 NoSuchTagSet`, as in Amazon S3 |
 
 ### Objects
 
@@ -199,7 +199,9 @@ reports).
   `x-amz-tagging`. A structured value's copy cannot be given new tags (`501 NotImplemented`). Any other
   value of either directive fails with `InvalidArgument`.
 - **Copying onto itself** (same bucket and key) requires `x-amz-metadata-directive: REPLACE`, as in
-  Amazon S3; without it the request fails with `400 InvalidRequest`. With it, the bytes (or the
+  Amazon S3; without it the request fails with `400 InvalidRequest` and Amazon S3's message ("This copy
+  request is illegal because it is trying to copy an object to itself without changing the object's
+  metadata, storage class, website redirect location or encryption attributes."). With it, the bytes (or the
   structured value) stay and the new metadata and expiry apply.
 - **Conditions.** `x-amz-copy-source-if-match`, `-if-none-match`, `-if-modified-since`, and
   `-if-unmodified-since` follow the same Amazon S3 rules as [UploadPartCopy](#multipart-upload)
@@ -337,6 +339,27 @@ is its member byte total (`MemberBytes` over REST), not the length of the JSON e
 taken from the stored record. `HeadObject` reports the JSON body's length and ETag, matching
 `GetObject`.
 
+### Listing
+
+`ListObjects` (v1) and `ListObjectsV2` (`list-type=2`) follow Amazon S3:
+
+- **Order.** Keys are returned in the byte order of their UTF-8 form (`B` before `a`, `~` before `é`), in
+  both modes.
+- **Delimiter.** With `delimiter`, a key that contains the delimiter after the prefix is rolled up into
+  one `CommonPrefixes` entry (the key up to and including the first delimiter after the prefix), so
+  `aws s3 ls s3://bucket/dir/` shows `PRE sub/` for nested keys and lists only the keys directly under
+  `dir/`. Each common prefix counts once against `max-keys`, and `KeyCount` (v2) is the number of keys
+  plus common prefixes in the page.
+- **Paging, v2.** A truncated page carries `NextContinuationToken`, an opaque token to pass back as
+  `continuation-token`; the request's token and `start-after` are echoed as `ContinuationToken` and
+  `StartAfter`. `start-after` is exclusive and is ignored when a token is given.
+- **Paging, v1.** `marker` is exclusive and always echoed. A truncated page carries `NextMarker` when a
+  delimiter was given (the last key or common prefix); without a delimiter, resume from the last key,
+  as Amazon S3 documents.
+- **Encoding.** With `encoding-type=url`, keys, prefixes, and markers in the reply are URL-encoded and
+  `EncodingType` is `url`, as the AWS CLI requests.
+- `max-keys` above 1000 is treated as 1000; `max-keys=0` returns no keys.
+
 ---
 
 ## Object expiry
@@ -432,6 +455,8 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | `CopyObject` source missing | `NoSuchKey` | 404 |
 | `CopyObject` copy-source condition failed | `PreconditionFailed` | 412 |
 | `CopyObject` onto itself without `x-amz-metadata-directive: REPLACE` | `InvalidRequest` | 400 |
+| `GetBucketTagging` on a bucket without tags | `NoSuchTagSet` | 404 |
+| `ListObjectsV2` with a malformed `continuation-token` | `InvalidArgument` | 400 |
 | `CopyObject` source `versionId` other than `null` | `InvalidArgument` | 400 |
 | `CopyObject` of a type RESP `COPY` refuses, or new tags for a structured copy | `NotImplemented` | 501 |
 | Unsupported operation | `NotImplemented` | 501 |

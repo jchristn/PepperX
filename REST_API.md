@@ -693,7 +693,9 @@ Existence and metadata headers without the body. The cheapest way to check wheth
 type it holds, and how large it is. Every response carries `x-pepperx-extent-id`,
 `x-pepperx-value-type`, `x-pepperx-version`, and `x-pepperx-expires-utc` when the value has an expiry.
 A string adds `x-pepperx-sha256`, `x-pepperx-md5`, and its `Content-Type`. A structured value adds
-`x-pepperx-member-count` and `Content-Type: application/vnd.pepperx.value+json`.
+`x-pepperx-member-count` and `Content-Type: application/vnd.pepperx.value+json`. `Content-Length` is
+what a `GET` would send: the size of a string, or the length of a structured value's JSON envelope (a
+structured value also gets the envelope's `ETag`, so a `HEAD` renders the envelope).
 
 ### `DELETE /v1.0/containers/{container}/object?key={key}`
 

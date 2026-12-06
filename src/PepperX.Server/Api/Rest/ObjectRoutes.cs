@@ -346,7 +346,14 @@ namespace PepperX.Server.Api.Rest
                     response.Headers.Add(Constants.MemberCountHeader, metadata.MemberCount.ToString(CultureInfo.InvariantCulture));
                     response.ContentType = Constants.ValueEnvelopeContentType;
                     if (metadata.ExpiresUtc.HasValue) response.Headers.Add(Constants.ExpiresUtcHeader, RouteHelpers.FormatExpiry(metadata.ExpiresUtc.Value));
+
+                    // The Content-Length and ETag a GET would send are those of the rendered JSON envelope, as S3
+                    // HeadObject reports them.
+                    StructuredValueRead? value = await RequireDataTypes().ReadValueAsync(container, key, 0, null, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
+                    long length = value?.Body != null ? value.Body.LongLength : 0;
+                    if (value?.Body != null) response.Headers.Add("ETag", "\"" + value.Md5 + "\"");
                     response.StatusCode = 200;
+                    await response.Send(length, request.CancellationToken).ConfigureAwait(false);
                     return null!;
                 }
                 response.Headers.Add(Constants.Sha256Header, metadata.Sha256);

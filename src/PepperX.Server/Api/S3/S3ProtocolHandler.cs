@@ -46,6 +46,8 @@ namespace PepperX.Server.Api.S3
         private readonly DataTypeService? _DataTypes;
         private readonly Owner _Owner = new Owner("pepperx", "pepperx");
 
+        private const string SelfCopyMessage = "This copy request is illegal because it is trying to copy an object to itself without changing the object's metadata, storage class, website redirect location or encryption attributes.";
+
         private S3Server? _Server;
 
         #endregion
@@ -91,6 +93,8 @@ namespace PepperX.Server.Api.S3
         {
             S3ServerSettings settings = new S3ServerSettings();
             settings.Webserver = new WebserverSettings(_Settings.Hostname, _Settings.Port, _Settings.Ssl);
+
+            settings.AuthenticatedRequestHandler = AuthenticatedRequestAsync;
 
             _Server = new S3Server(settings);
 
@@ -310,26 +314,139 @@ namespace PepperX.Server.Api.S3
         {
             try
             {
-                EnumerationQuery query = new EnumerationQuery
-                {
-                    MaxResults = ctx.Request.MaxKeys > 0 ? Math.Min(ctx.Request.MaxKeys, 1000) : 1000,
-                    Prefix = String.IsNullOrEmpty(ctx.Request.Prefix) ? null : ctx.Request.Prefix,
-                    Ordering = EnumerationOrderEnum.KeyAscending
-                };
+                // ListObjects (v1) and ListObjectsV2, as S3 defines them: keys in UTF-8 byte order, keys that
+                // contain the delimiter after the prefix rolled up into CommonPrefixes (each counted once
+                // against max-keys), and paging by marker (v1) or an opaque continuation token (v2).
+                bool v2 = String.Equals(ctx.Request.RetrieveQueryValue("list-type"), "2", StringComparison.Ordinal);
+                int maxKeys = Math.Min(ctx.Request.MaxKeys, 1000);
+                string prefix = ctx.Request.Prefix ?? String.Empty;
+                string? delimiter = String.IsNullOrEmpty(ctx.Request.Delimiter) ? null : ctx.Request.Delimiter;
 
-                EnumerationResult<PepperX.Core.Models.ObjectMetadata> page = await _Search.EnumerateContainerAsync(ctx.Request.Bucket, query, ctx.Http.Token).ConfigureAwait(false);
+                string? resume;
+                if (v2)
+                {
+                    resume = !String.IsNullOrEmpty(ctx.Request.ContinuationToken)
+                        ? DecodeContinuationToken(ctx.Request.ContinuationToken)
+                        : (String.IsNullOrEmpty(ctx.Request.StartAfter) ? null : ctx.Request.StartAfter);
+                }
+                else
+                {
+                    resume = String.IsNullOrEmpty(ctx.Request.Marker) ? null : ctx.Request.Marker;
+                }
 
                 ListBucketResult result = new ListBucketResult
                 {
                     Name = ctx.Request.Bucket,
-                    Prefix = ctx.Request.Prefix,
-                    MaxKeys = query.MaxResults,
-                    IsTruncated = !page.EndOfResults
+                    Prefix = prefix,
+                    MaxKeys = maxKeys,
+                    Delimiter = delimiter
                 };
-
-                foreach (PepperX.Core.Models.ObjectMetadata meta in page.Objects)
+                if (v2)
                 {
-                    result.Contents.Add(new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + ResolveEtag(meta.Etag, meta.Md5, meta.Sha256) + "\"", meta.ValueType == ValueTypeEnum.String ? meta.SizeBytes : meta.MemberBytes, _Owner));
+                    result.ContinuationToken = String.IsNullOrEmpty(ctx.Request.ContinuationToken) ? null : ctx.Request.ContinuationToken;
+                    result.StartAfter = String.IsNullOrEmpty(ctx.Request.StartAfter) ? null : ctx.Request.StartAfter;
+                }
+                else
+                {
+                    result.Marker = ctx.Request.Marker;
+                }
+
+                // Fail on a missing bucket even when max-keys is 0.
+                if (maxKeys == 0)
+                {
+                    ContainerResponse? container = await _Containers.ReadAsync(ctx.Request.Bucket, ctx.Http.Token).ConfigureAwait(false);
+                    if (container == null) throw new PepperX.Core.Exceptions.ContainerNotFoundException(ctx.Request.Bucket);
+                }
+
+                int count = 0;
+                string? lastEntry = null;
+                string? skipGroup = null;
+                string? lowerExclusive = resume;
+                string? lowerInclusive = null;
+                bool done = maxKeys == 0;
+                int fetch = delimiter != null ? 1000 : Math.Min(maxKeys + 1, 1000);
+
+                while (!done)
+                {
+                    EnumerationQuery query = new EnumerationQuery
+                    {
+                        MaxResults = fetch,
+                        Prefix = prefix.Length == 0 ? null : prefix,
+                        Ordering = EnumerationOrderEnum.KeyAscending,
+                        KeyAfter = lowerExclusive,
+                        KeyAtOrAfter = lowerInclusive
+                    };
+
+                    EnumerationResult<PepperX.Core.Models.ObjectMetadata> page = await _Search.EnumerateContainerAsync(ctx.Request.Bucket, query, ctx.Http.Token).ConfigureAwait(false);
+                    string? lastSeen = null;
+
+                    foreach (PepperX.Core.Models.ObjectMetadata meta in page.Objects)
+                    {
+                        string key = meta.Key;
+                        lastSeen = key;
+                        if (skipGroup != null && key.StartsWith(skipGroup, StringComparison.Ordinal)) continue;
+                        skipGroup = null;
+
+                        if (delimiter != null)
+                        {
+                            int at = key.IndexOf(delimiter, prefix.Length, StringComparison.Ordinal);
+                            if (at >= 0)
+                            {
+                                string common = key.Substring(0, at + delimiter.Length);
+                                skipGroup = common;
+
+                                // A group the resume point falls in was returned by an earlier page.
+                                if (resume != null && resume.StartsWith(common, StringComparison.Ordinal)) continue;
+
+                                if (count == maxKeys)
+                                {
+                                    result.IsTruncated = true;
+                                    done = true;
+                                    break;
+                                }
+
+                                result.CommonPrefixes.Add(new CommonPrefixes(common));
+                                count++;
+                                lastEntry = common;
+                                continue;
+                            }
+                        }
+
+                        if (count == maxKeys)
+                        {
+                            result.IsTruncated = true;
+                            done = true;
+                            break;
+                        }
+
+                        result.Contents.Add(new S3ServerLibrary.S3Objects.ObjectMetadata(key, meta.CreatedUtc, "\"" + ResolveEtag(meta.Etag, meta.Md5, meta.Sha256) + "\"", meta.ValueType == ValueTypeEnum.String ? meta.SizeBytes : meta.MemberBytes, _Owner));
+                        count++;
+                        lastEntry = key;
+                    }
+
+                    if (done || page.EndOfResults || lastSeen == null) break;
+
+                    // Next page: jump past the whole group being skipped when its upper bound can be formed,
+                    // otherwise continue after the last key seen and keep skipping by prefix.
+                    string? upper = skipGroup != null ? PrefixUpperBound(skipGroup) : null;
+                    if (upper != null)
+                    {
+                        lowerInclusive = upper;
+                        lowerExclusive = null;
+                        skipGroup = null;
+                    }
+                    else
+                    {
+                        lowerExclusive = lastSeen;
+                        lowerInclusive = null;
+                    }
+                }
+
+                result.KeyCount = count;
+                if (result.IsTruncated && lastEntry != null)
+                {
+                    if (v2) result.NextContinuationToken = EncodeContinuationToken(lastEntry);
+                    else if (delimiter != null) result.NextMarker = lastEntry;
                 }
 
                 return result;
@@ -340,12 +457,84 @@ namespace PepperX.Server.Api.S3
             }
         }
 
+        /// <summary>
+        /// The smallest string greater than every string that starts with <paramref name="prefix"/>, or null
+        /// when the last character cannot be incremented within the Basic Multilingual Plane.
+        /// </summary>
+        private static string? PrefixUpperBound(string prefix)
+        {
+            if (prefix.Length == 0) return null;
+            char last = prefix[prefix.Length - 1];
+            if (Char.IsSurrogate(last) || last == '\uFFFF') return null;
+            char next = (char)(last + 1);
+            if (Char.IsSurrogate(next)) return null;
+            return prefix.Substring(0, prefix.Length - 1) + next;
+        }
+
+        private static string EncodeContinuationToken(string resume)
+        {
+            return Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(resume)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        }
+
+        private static string DecodeContinuationToken(string token)
+        {
+            try
+            {
+                string b64 = token.Replace('-', '+').Replace('_', '/');
+                switch (b64.Length % 4)
+                {
+                    case 2: b64 += "=="; break;
+                    case 3: b64 += "="; break;
+                }
+
+                System.Text.UTF8Encoding strict = new System.Text.UTF8Encoding(false, true);
+                return strict.GetString(Convert.FromBase64String(b64));
+            }
+            catch (Exception ex) when (ex is FormatException || ex is ArgumentException)
+            {
+                throw new S3Exception(new Error(ErrorCode.InvalidArgument));
+            }
+        }
+
+        /// <summary>
+        /// Answers GetBucketTagging on a bucket without tags with Amazon S3's 404 <c>NoSuchTagSet</c>. S3Server
+        /// 8.1.2 only offers the code as <c>NoSuchTagSetError</c>, which SDKs do not recognize, so the reply is
+        /// written here; every other request continues to its callback.
+        /// </summary>
+        private async Task<bool> AuthenticatedRequestAsync(S3Context ctx)
+        {
+            if (ctx.Request.RequestType != S3RequestType.BucketReadTags) return false;
+
+            ContainerResponse? container;
+            try
+            {
+                container = await _Containers.ReadAsync(ctx.Request.Bucket, ctx.Http.Token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+
+            if (container == null || (container.Tags != null && container.Tags.Count > 0)) return false;
+
+            string bucket = System.Security.SecurityElement.Escape(ctx.Request.Bucket) ?? String.Empty;
+            string requestId = System.Security.SecurityElement.Escape(ctx.Request.RequestId ?? String.Empty) ?? String.Empty;
+            string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                + "<Error><Code>NoSuchTagSet</Code><Message>The TagSet does not exist</Message>"
+                + "<BucketName>" + bucket + "</BucketName><RequestId>" + requestId + "</RequestId></Error>";
+            ctx.Response.StatusCode = 404;
+            ctx.Response.ContentType = "application/xml";
+            await ctx.Response.Send(xml).ConfigureAwait(false);
+            return true;
+        }
+
         private async Task<Tagging> BucketReadTaggingAsync(S3Context ctx)
         {
             try
             {
                 ContainerResponse? container = await _Containers.ReadAsync(ctx.Request.Bucket, ctx.Http.Token).ConfigureAwait(false);
                 if (container == null) throw new PepperX.Core.Exceptions.ContainerNotFoundException(ctx.Request.Bucket);
+                if (container.Tags == null || container.Tags.Count == 0) throw new S3Exception(new Error(ErrorCode.NoSuchTagSetError));
                 return ToTagging(container.Tags);
             }
             catch (Exception ex)
@@ -639,7 +828,12 @@ namespace PepperX.Server.Api.S3
 
                 // Amazon S3 refuses a copy onto itself that changes nothing (400 InvalidRequest).
                 bool self = String.Equals(sourceBucket, bucket, StringComparison.Ordinal) && String.Equals(sourceKey, key, StringComparison.Ordinal);
-                if (self && !replaceMetadata) throw new S3Exception(new Error(ErrorCode.InvalidRequest, key));
+                if (self && !replaceMetadata)
+                {
+                    Error selfCopy = new Error(ErrorCode.InvalidRequest);
+                    selfCopy.Message = SelfCopyMessage;
+                    throw new S3Exception(selfCopy);
+                }
 
                 // The request's own expiry metadata applies only with REPLACE; it is parsed (and refused when
                 // malformed) before anything is written.

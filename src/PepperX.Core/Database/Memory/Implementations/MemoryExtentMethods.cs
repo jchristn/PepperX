@@ -682,6 +682,8 @@ namespace PepperX.Core.Database.Memory.Implementations
                 Extent m = entry.Metadata;
                 if (!String.IsNullOrEmpty(_Query.Prefix) && !entry.Key.StartsWith(_Query.Prefix, StringComparison.Ordinal)) return false;
                 if (!String.IsNullOrEmpty(_Query.Suffix) && !entry.Key.EndsWith(_Query.Suffix, StringComparison.Ordinal)) return false;
+                if (_Query.KeyAfter != null && String.CompareOrdinal(entry.Key, _Query.KeyAfter) <= 0) return false;
+                if (_Query.KeyAtOrAfter != null && String.CompareOrdinal(entry.Key, _Query.KeyAtOrAfter) < 0) return false;
                 if (_Query.CreatedAfterUtc.HasValue && !(m.CreatedUtc > _Query.CreatedAfterUtc.Value)) return false;
                 if (_Query.CreatedBeforeUtc.HasValue && !(m.CreatedUtc < _Query.CreatedBeforeUtc.Value)) return false;
                 if (_Types != null && !_Types.Contains(entry.ValueType)) return false;
