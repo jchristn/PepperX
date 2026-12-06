@@ -7,7 +7,7 @@ container, and console errors that only appear against a live server.
 Both need a PepperX node and the dev server running:
 
 ```bash
-# terminal 1 — a node with some data in it
+# terminal 1, a node with some data in it
 PepperX.Server
 
 # terminal 2
@@ -34,16 +34,16 @@ Edit `ENDPOINT` at the top if the node is not on `http://localhost:8100`.
 
 ## locales.mjs
 
-German, Japanese, and the two pseudo-locales across the main routes. Checks that
+Every supported locale (en, es, fr, de, zh, ja, read from `src/i18n/localeRegistry.js`) across the
+main routes. Checks that
 `document.documentElement` carries the right `lang` and `dir`, and that nothing overflows.
 
 ```bash
 node qa/locales.mjs ./qa-output-locales
 ```
 
-`en-XA` accents every letter and pads strings by ~40%, which is roughly how much longer real German
-and Finnish run — if a layout survives it, translation will not break it. `ar-XB` wraps strings in
-bidi controls to force a right-to-left layout without needing a real RTL translation.
+German and Spanish run longest and Chinese and Japanese exercise CJK line breaking, so overflow
+problems show up there first.
 
 Both scripts write screenshots plus a `report.txt` into the output directory. Review the screenshots
 even when the report is clean: they catch what assertions cannot, like a chart with colliding axis
