@@ -10,6 +10,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.Caching;
     using PepperX.Core.Database.Postgresql.Implementations;
     using PepperX.Core.Database.Postgresql.Queries;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
@@ -318,7 +319,7 @@ namespace PepperX.Core.Database.Postgresql
             await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.Columns + EngineQueries.ReadLiveWhere))
             {
                 cmd.Parameters.AddWithValue("cid", container.Id);
-                cmd.Parameters.AddWithValue("key", key);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
                 AddNow(cmd);
                 Extent? found = null;
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
@@ -342,13 +343,13 @@ namespace PepperX.Core.Database.Postgresql
         {
             Dictionary<string, Extent> rows = new Dictionary<string, Extent>(StringComparer.Ordinal);
             if (keys.Count == 0) return rows;
-            string[] array = new string[keys.Count];
+            byte[][] array = new byte[keys.Count][];
             int i = 0;
-            foreach (string k in keys) array[i++] = k;
+            foreach (string k in keys) array[i++] = RedisKeyCodec.Encode(k);
             await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.Columns + EngineQueries.ReadLiveManyWhere))
             {
                 cmd.Parameters.AddWithValue("cid", container.Id);
-                cmd.Parameters.Add(new NpgsqlParameter("keys", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = array });
+                cmd.Parameters.Add(new NpgsqlParameter("keys", NpgsqlDbType.Array | NpgsqlDbType.Bytea) { Value = array });
                 AddNow(cmd);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
@@ -1040,7 +1041,7 @@ namespace PepperX.Core.Database.Postgresql
             await using (NpgsqlCommand cmd = Command(EngineQueries.TombstoneKeyReturning + PostgresqlExtentMethods.Columns + ";"))
             {
                 cmd.Parameters.AddWithValue("cid", container.Id);
-                cmd.Parameters.AddWithValue("key", key);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     while (await reader.ReadAsync(token).ConfigureAwait(false)) prior.Add(Converters.ReadExtent(reader));

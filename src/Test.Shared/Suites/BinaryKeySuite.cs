@@ -14,8 +14,7 @@ namespace Test.Shared.Suites
     /// Redis 8.12.1 in RESP2 and RESP3 for every family. Every key starts with the run's <c>{p}</c> and then holds
     /// bytes from the "nasty key set" (NUL, lone continuation bytes, <c>\xff</c>, the U+FFFD encoding, an overlong
     /// and a surrogate encoding, a truncated sequence, valid two- to four-byte characters, and whitespace).
-    /// Memory mode is binary-correct after M24-02; the Durable target stays skipped until M24-04 stores keys as
-    /// <c>bytea</c>.
+    /// Memory mode is binary-correct after M24-02; Durable mode after M24-04, which stores keys as <c>bytea</c>.
     /// </summary>
     public static class BinaryKeySuite
     {
@@ -31,7 +30,6 @@ namespace Test.Shared.Suites
         #region Private-Members
 
         private static readonly string _BaseId = "BinaryKeys";
-        private static readonly string _DurableSkip = "Durable binary keys need bytea key columns (M24-04)";
 
         // The nasty key set, in script notation, every key after the run's prefix.
         private static readonly string[] _Nasty = new string[]
@@ -62,12 +60,6 @@ namespace Test.Shared.Suites
         public static TestSuiteDescriptor Build(TestTargetEnum target)
         {
             List<TestCaseDescriptor> cases = Cases(target);
-            if (target == TestTargetEnum.Durable)
-            {
-                List<TestCaseDescriptor> skipped = new List<TestCaseDescriptor>();
-                foreach (TestCaseDescriptor c in cases) skipped.Add(new TestCaseDescriptor(_BaseId, c.CaseId, c.DisplayName, _ => Task.CompletedTask, skipReason: c.SkipReason ?? _DurableSkip));
-                return new TestSuiteDescriptor(_BaseId, "Binary keys (T-BIN-11 to T-BIN-60)", skipped);
-            }
             return TestTarget.Retarget(new TestSuiteDescriptor(_BaseId, "Binary keys (T-BIN-11 to T-BIN-60)", cases), target);
         }
 
@@ -91,7 +83,9 @@ EXISTS ""{p}\xff"" ""{p}\x80"" ""{p}\xef\xbf\xbd"" ""{p}\xfe""
 @unordered KEYS {p}*
 "));
             cases.Add(Combined("T-BIN-12", "Each key of the nasty set round-trips through SET, GET, KEYS, and SCAN", NastyRoundTrip(), ScanNastyAsync));
-            cases.Add(Skip("T-BIN-13", "NUL keys in Durable, including the extents row bytes", target == TestTargetEnum.Durable ? _DurableSkip : "Durable only"));
+            cases.Add(target == TestTargetEnum.Durable
+                ? new TestCaseDescriptor(_BaseId, "T-BIN-13", "T-BIN-13: NUL keys in Durable, including the extents row bytes", NulKeysDurableAsync)
+                : Skip("T-BIN-13", "NUL keys in Durable, including the extents row bytes", "Durable only"));
             cases.Add(P("T-BIN-14", "Keys differing in one invalid byte", @"
 SET ""{p}a\x80b"" one
 SET ""{p}a\x81b"" two
@@ -935,6 +929,59 @@ COMMAND GETKEYSANDFLAGS LMOVE ""{p}\xc3"" ""{p}\xc3\xa9"" LEFT RIGHT
             Buffer.BlockCopy(a, 0, all, 0, a.Length);
             Buffer.BlockCopy(b, 0, all, a.Length, b.Length);
             return all;
+        }
+
+        // T-BIN-13: keys holding NUL at the start, middle, and end (and the rest of the nasty set) are stored in
+        // extents.object_key with their exact bytes, and each reads back by those bytes.
+        private static async Task NulKeysDurableAsync(CancellationToken token)
+        {
+            RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, token).ConfigureAwait(false);
+            string prefix = Prefix();
+            string endpoint = "127.0.0.1:" + server.RespPort.ToString(CultureInfo.InvariantCulture);
+            try
+            {
+                using (RawResp client = await OpenAsync(endpoint, 0, 2, token).ConfigureAwait(false))
+                {
+                    for (int i = 0; i < _NastyBytes.Length; i++)
+                    {
+                        string reply = await client.CommandAsync(new byte[][] { B("SET"), Key(prefix, _NastyBytes[i]), B("v" + i.ToString(CultureInfo.InvariantCulture)) }).ConfigureAwait(false);
+                        Check.Equal("+OK\r\n", reply, "SET nasty key " + i.ToString(CultureInfo.InvariantCulture));
+                    }
+                    for (int i = 0; i < _NastyBytes.Length; i++)
+                    {
+                        string reply = await client.CommandAsync(new byte[][] { B("GET"), Key(prefix, _NastyBytes[i]) }).ConfigureAwait(false);
+                        string expected = "v" + i.ToString(CultureInfo.InvariantCulture);
+                        Check.Equal("$" + expected.Length.ToString(CultureInfo.InvariantCulture) + "\r\n" + expected + "\r\n", reply, "GET nasty key " + i.ToString(CultureInfo.InvariantCulture));
+                    }
+                }
+
+                // The rows hold the bytes exactly: compare every stored key under the prefix with the nasty set.
+                List<string> stored = new List<string>();
+                await using (Npgsql.NpgsqlConnection conn = new Npgsql.NpgsqlConnection(server.Settings!.Database.BuildConnectionString()))
+                {
+                    await conn.OpenAsync(token).ConfigureAwait(false);
+                    await using (Npgsql.NpgsqlCommand cmd = new Npgsql.NpgsqlCommand(
+                        "SELECT object_key FROM extents WHERE state = 'Active' AND substring(object_key from 1 for @n) = @p ORDER BY object_key;", conn))
+                    {
+                        byte[] head = B(prefix);
+                        cmd.Parameters.Add(new Npgsql.NpgsqlParameter("n", head.Length));
+                        cmd.Parameters.Add(new Npgsql.NpgsqlParameter("p", NpgsqlTypes.NpgsqlDbType.Bytea) { Value = head });
+                        await using (Npgsql.NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                        {
+                            while (await reader.ReadAsync(token).ConfigureAwait(false)) stored.Add(Convert.ToHexString(reader.GetFieldValue<byte[]>(0)));
+                        }
+                    }
+                }
+
+                List<string> expectedRows = new List<string>();
+                foreach (byte[] tail in _NastyBytes) expectedRows.Add(Convert.ToHexString(Key(prefix, tail)));
+                expectedRows.Sort(StringComparer.Ordinal);
+                Check.Equal(String.Join(",", expectedRows), String.Join(",", stored), "extents.object_key bytes (byte order)");
+            }
+            finally
+            {
+                await CleanAsync(endpoint, prefix, 0).ConfigureAwait(false);
+            }
         }
 
         private static async Task MemoryUsageAsync(string redis, string pepperx, CancellationToken token)

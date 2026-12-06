@@ -187,7 +187,7 @@ namespace Test.Shared.Suites
                             await AssertColumnsAsync(conn, "ts_meta", ct, "retention_ms:bigint:NO:0", "duplicate_policy:character varying:YES:");
                             await AssertColumnsAsync(conn, "ts_labels", ct, "container_id:character varying:NO:", "name:text:NO:", "value:text:NO:");
                             Check.True(await IndexExistsAsync(conn, "ix_ts_labels_lookup", ct), "label lookup index");
-                            await AssertColumnsAsync(conn, "ts_rules", ct, "source_extent_id:character varying:NO:", "destination_key:character varying:NO:", "aggregator:character varying:NO:", "bucket_duration_ms:bigint:NO:", "alignment_ms:bigint:NO:0");
+                            await AssertColumnsAsync(conn, "ts_rules", ct, "source_extent_id:character varying:NO:", "destination_key:bytea:NO:", "aggregator:character varying:NO:", "bucket_duration_ms:bigint:NO:", "alignment_ms:bigint:NO:0");
                             await AssertColumnsAsync(conn, "vset_meta", ct, "dimensions:integer:NO:", "quantization:character varying:NO:", "m:integer:NO:16");
                             await AssertColumnsAsync(conn, "vset_elements", ct, "element:bytea:NO:", "vector:bytea:NO:", "attributes:bytea:YES:");
                             await AssertPrimaryKeyAsync(conn, "vset_elements", ct, "extent_id", "element");

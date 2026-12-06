@@ -478,7 +478,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 {
                     while (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
-                        results.Add(new Extent { Id = reader.GetString(0), ContainerId = reader.GetString(1), Key = reader.GetString(2), ValueType = ValueTypeEnum.Set });
+                        results.Add(new Extent { Id = reader.GetString(0), ContainerId = reader.GetString(1), Key = PostgresqlKeys.Read(reader, 2), ValueType = ValueTypeEnum.Set });
                     }
                 }
             }

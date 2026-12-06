@@ -2057,7 +2057,7 @@ verify against a server built from B. About 9 agent-days in total, about 4 elaps
   (`DataTypeService.cs:225`, `McpProtocolHandler.cs:319`, `WebsocketProtocolHandler.cs:353`,
   `TransactionWatch`). No error text containing "Value cannot be null" or "(Parameter '" can reach a
   client. T-STR-51 becomes a real parity script; T-EMK on both targets.
-- [ ] **M24-04** Durable storage: the migration 7 changes in M24.3 (three columns, two indexes recreated,
+- [x] **M24-04** Durable storage: the migration 7 changes in M24.3 (three columns, two indexes recreated,
   statement order before the search triggers); `PostgresqlKeys`; every key bind and read in
   `Queries/`, `Implementations/`, `Engine/`, and `Converters`; prefix ranges and byte-form `LIKE`
   escaping; the `SCAN`/`RANDOMKEY` hash expression; `ORDER BY` byte order. Durable NUL and binary keys
