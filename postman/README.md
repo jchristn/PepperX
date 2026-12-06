@@ -35,7 +35,7 @@ variables by the requests that produce them, so nothing needs pasting by hand.
 ## Folders
 
 **REST** runs in this order: Health, Containers, Objects, Search, Data types, Redis 8 types and
-search, Backups, Admin, Request history, Multipart, Memory mode, Cleanup. The destructive deletes live
+search, Backups, Admin, Request history, Multipart, Binary and empty keys, Memory mode, Cleanup. The destructive deletes live
 in **Cleanup** at the end (which also empties the container with `FLUSHDB` through the command
 interface), so running straight through does not delete what later folders depend on.
 
@@ -56,6 +56,15 @@ interface), so running straight through does not delete what later folders depen
 - **Backups**: create (sync and async), list, read, restore into a new container, delete, and the
   `409 NotSupportedInMode` refusal on a Memory node. On a Memory `baseUrl` the requests that need a
   backup id are skipped.
+- **Binary and empty keys**: a key that is not valid UTF-8 through the command interface
+  (`KeyBase64` in the body, `?keyBase64=`, a `KEYS` reply with `"ReplyEncoding": "Base64"`), `Key`
+  and `KeyBase64` together and invalid base64 refused with `400`, the empty key with `"Key": ""` and a
+  null `Key` running keyless, a transaction watching a binary key (committed and aborted), object
+  write, read, and metadata with `?keyBase64=` (standard and URL-safe) and with `?key=` octets
+  (`bo%2F%FF`), the object routes refusing the empty key with `400` ("The empty key is reachable only
+  over RESP and the command interface."), and a listing showing `Key` null plus `KeyBase64` and
+  `"Key": ""`. The folder deletes the keys it writes. It needs a server with binary key support
+  (0.2.0, Phase M24); an older build fails these requests.
 - **Memory mode**: health and stats mode, memory statistics (keys by type, per-container usage) and
   top keys filtered by container and value type, the same routes on a Durable node (`200` with
   `Applicable: false`, and `409 NotSupportedInMode` for `PUT /admin/memory`), a live eviction policy

@@ -27,6 +27,7 @@ structured values are described in [`BACKUPS.md`](BACKUPS.md).
 - [When the type of a key changes](#when-the-type-of-a-key-changes)
 - [The command interface](#the-command-interface)
 - [Transactions](#transactions)
+- [Binary keys and the empty key](#binary-keys-and-the-empty-key)
 - [Metadata and expiry](#metadata-and-expiry)
 - [Storage by mode](#storage-by-mode)
 - [Durability and snapshots in Durable mode](#durability-and-snapshots-in-durable-mode)
@@ -321,6 +322,9 @@ directions, and `DUMP`/`RESTORE` works for all five types.
   feeds this one, if any. It is reported on reads and ignored on writes: an envelope write replaces the
   key the way a delete followed by a create would, so any rule that fed the old series is unlinked and
   nothing feeds the new one, as when Redis replaces a series.
+- A source or destination key that is not valid UTF-8 is `null` in `SourceKey` or `DestinationKey`,
+  and its bytes are in `SourceKeyBase64` or `DestinationKeyBase64` (standard base64). On write, a rule
+  may name its destination with either field, not both.
 - Only `Value` is required on write. Paging and truncation apply to samples.
 
 ### VectorSet
@@ -523,7 +527,8 @@ arguments, errors, and replies are Redis's.
 | Field | Meaning |
 |---|---|
 | `Command` | The command name, case-insensitive. A command with a subcommand may name both: `"XGROUP CREATE"`, `"XINFO GROUPS"`, `"OBJECT ENCODING"`. |
-| `Key` | The key (REST: the `key` query parameter; WebSockets: the envelope's `Key`; MCP: `key`). Never repeated in `Arguments`. |
+| `Key` | The key (REST: the `key` query parameter; WebSockets: the envelope's `Key`; MCP: `key`). Never repeated in `Arguments`. `""` is the empty key; absent or null means a keyless command. |
+| `KeyBase64` | The key bytes in standard base64, in place of `Key`, for a key that is not valid UTF-8 (REST: also `?keyBase64=`; MCP: `keyBase64`). Never together with `Key`. |
 | `Arguments` | The command's remaining arguments, as JSON strings or numbers. |
 | `ArgumentEncoding` | Optional. `Base64` decodes every string argument from base64, for binary values. |
 
@@ -647,8 +652,9 @@ POST /v1.0/containers/shop/transaction
 { "Executed": true, "Replies": [ 6, 12 ] }
 ```
 
-- Each entry of `Commands` has the same fields as a `/command` request, with its own `Key` (omitted
-  for a keyless command). Every key must be in the URL's container.
+- Each entry of `Commands` has the same fields as a `/command` request, with its own `Key` or
+  `KeyBase64` (omitted for a keyless command). Every key must be in the URL's container. A `Watch`
+  entry also takes `KeyBase64` in place of `Key`, and `"Key": ""` watches the empty key.
 - **`Watch`** lists keys and the `Version` you read them at, from `x-pepperx-version` on any read or
   `Version` in metadata. A version of `0` means "the key did not exist". If any watched key's version
   differs when the transaction runs, nothing runs and the reply is
@@ -675,6 +681,35 @@ POST /v1.0/containers/shop/transaction
 
 Over RESP, `MULTI`, `EXEC`, `DISCARD`, `WATCH`, and `UNWATCH` behave as in Redis, and `WATCH` notices
 a change made over any protocol. See [`RESP_API.md`](RESP_API.md).
+
+---
+
+## Binary keys and the empty key
+
+A key is a byte string, as in Redis. Every data type can live at any key, including keys that are not
+valid UTF-8 and the empty key `""`, in both modes. Over RESP nothing special is needed. On the
+protocols that carry keys as text:
+
+| Protocol | A key that is not valid UTF-8 | The empty key |
+|---|---|---|
+| RESP | Raw bytes | Yes |
+| Command interface (REST `/command` and `/transaction`, WebSocket `Command` and `Transaction`, MCP `pepperx_command` and `pepperx_transaction`) | `KeyBase64` in the request (`?keyBase64=` on REST `/command`, `keyBase64` on MCP); keys inside a reply come back with `"ReplyEncoding": "Base64"` | `"Key": ""` |
+| REST object routes | `?keyBase64=`, or `?key=` with percent-encoded octets (`%FF` is byte 0xFF) | Refused with `400`: "The empty key is reachable only over RESP and the command interface." |
+| WebSocket object operations | Envelope `KeyBase64` | Refused, pointing to `Command` |
+| MCP object tools | `keyBase64` | Refused, pointing to `pepperx_command` |
+| S3 | Not addressable; omitted from listings | Not addressable; omitted from listings |
+
+In every JSON body that carries a key (metadata, listings, searches, write and expiry results, top
+keys, backups, events), a text key is `Key` alone and a key that is not valid UTF-8 is `Key` null plus
+`KeyBase64`. The same pattern covers the time series envelope (`SourceKeyBase64`,
+`DestinationKeyBase64`) and search index prefixes (`PrefixesBase64`). Listings ordered by key use
+unsigned byte order in both modes. Details are in
+[`REST_API.md`](REST_API.md#binary-keys-and-the-empty-key) and
+[`RESP_API.md`](RESP_API.md#keys-and-values).
+
+In Durable mode a key is at most `Storage.MaxKeyBytes` bytes (default 1024, at most 2048) on every
+path that creates or renames a key; Memory mode has no key limit over RESP and the command interface.
+REST, S3, WebSocket, and MCP object writes apply `Storage.MaxKeyBytes` in both modes.
 
 ---
 

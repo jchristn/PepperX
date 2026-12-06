@@ -59,6 +59,57 @@ GET /v1.0/containers/telemetry/object?key=reports%2F2026%2Fq1.pdf
 
 Container names, which are constrained to a safe character set, do travel in the path.
 
+### Binary keys and the empty key
+
+A key is a byte string, as in Redis. Nearly every key is valid UTF-8 text and travels as text
+everywhere; the rules below matter only for keys that are not, and for the empty key `""`.
+
+**In JSON, `Key` or `KeyBase64`.** Every object that carries a key (metadata, listings, search
+results, write and expiry responses, top keys, backups, events) has a `Key` string. For a text key,
+`Key` is the key, including `""`, and `KeyBase64` is absent. For a key that is not valid UTF-8, `Key`
+is `null` and `KeyBase64` holds the key bytes in standard base64:
+
+```json
+{ "Key": "user:42", "ValueType": "Hash", "Version": 3 }
+{ "Key": "", "ValueType": "String", "Version": 1 }
+{ "Key": null, "KeyBase64": "dXNlcjr/AA==", "ValueType": "String", "Version": 1 }
+```
+
+`Key` is `null` on purpose: a client that ignores `KeyBase64` fails visibly instead of acting on a
+look-alike string that may name a different, real key. Request bodies accept `Key` or `KeyBase64`,
+never both (`400 BadRequest`), and refuse `KeyBase64` that is not valid base64 (`400`). The same rule
+applies to other key fields: `SourceKey`/`SourceKeyBase64` and `DestinationKey`/`DestinationKeyBase64`
+in the time series envelope, and `PrefixesBase64` alongside the prefixes of a search index.
+
+**On the object routes, `?key=` or `?keyBase64=`.** `?keyBase64=` takes the key bytes in base64,
+standard or URL-safe alphabet, with or without padding:
+
+```
+GET /v1.0/containers/telemetry/object?keyBase64=dXNlcjr_AA
+```
+
+`?key=` is percent-decoded to octets from the raw query string, so `?key=caf%C3%A9` is `café` as
+before, and `?key=%FF` addresses the single byte 0xFF. Sending both parameters is `400 BadRequest`.
+Every object route takes either form: write, read, head, delete, metadata, and expiry.
+
+**The empty key is not addressable on the object routes.** `?key=` or `?keyBase64=` with an empty
+value returns:
+
+```json
+{
+  "Error": "BadRequest",
+  "Message": "The empty key is reachable only over RESP and the command interface.",
+  "StatusCode": 400
+}
+```
+
+Use [`/command`](#post-v10containerscontainercommandkeykey) with `"Key": ""` to read, write, or delete
+it. Listings and searches still return it, as `"Key": ""`.
+
+**Order.** Listings ordered by key (`KeyAscending`, `KeyDescending`) use unsigned byte order in both
+modes, as Redis and PostgreSQL `bytea` do: uppercase sorts before lowercase, and `""` sorts first. The
+`Prefix` and `Suffix` filters are text and match the key's UTF-8 bytes.
+
 ### JSON casing
 
 Request and response bodies use `PascalCase` property names, matching the .NET types they serialize
@@ -943,7 +994,7 @@ geo, and vector search over the contents of hashes and JSON documents is the Que
 | `MaxResults` | int | 100 | Clamped to a sane maximum |
 | `Skip` | int | 0 | Offset paging; prefer `ContinuationToken` for deep pages |
 | `Ordering` | enum | `CreatedDescending` | `CreatedAscending`, `CreatedDescending`, `KeyAscending`, `KeyDescending` |
-| `Prefix` / `Suffix` | string | null | Match on the key |
+| `Prefix` / `Suffix` | string | null | Match on the key, as text against the key's UTF-8 bytes |
 | `Labels` | array | null | **All** listed labels must be present |
 | `Tags` | object | null | **All** listed pairs must match |
 | `ValueTypes` | array | null | Keep only values of these types (`String`, `Hash`, `List`, `Set`, `SortedSet`, `Stream`, `Json`, `BloomFilter`, `CuckooFilter`, `CountMinSketch`, `TopK`, `TDigest`, `TimeSeries`, `VectorSet`). Any listed type matches |
@@ -972,7 +1023,9 @@ no disjunction; run separate queries and union the results if you need one.
 ```
 
 Each object in `Objects` has the [metadata](#get-v10containerscontainerobjectmetadatakeykey) shape,
-including `ValueType`, `Version`, `MemberCount`, `MemberBytes`, and `EncodingHint`. `TotalRecords`
+including `ValueType`, `Version`, `MemberCount`, `MemberBytes`, and `EncodingHint`, and `Key` null
+plus `KeyBase64` for a key that is not valid UTF-8 ([binary keys](#binary-keys-and-the-empty-key)).
+`TotalRecords`
 counts everything matching the filter, not just this page. Page by following `ContinuationToken` until
 `EndOfResults` is true; that is stable under concurrent writes in a way that `Skip` is not.
 
@@ -1011,8 +1064,9 @@ curl -X POST 'http://localhost:8000/v1.0/containers/users/command?key=user:42' \
 |---|---|---|
 | `Command` | string | Command name, case-insensitive. A subcommand may be included (`"XGROUP CREATE"`) or sent as the first argument |
 | `Arguments` | array | The command's remaining arguments after the key, as JSON strings or numbers. A number reaches the command as its JSON text (`1.5` is `"1.5"`) |
-| `ArgumentEncoding` | string | `Utf8` (default) or `Base64`. With `Base64`, every string argument is base64 of the bytes to send, for binary members and values. Numbers are unaffected |
-| `Key` | string | The key, as an alternative to `?key=`. The query parameter wins when both are given |
+| `ArgumentEncoding` | string | `Utf8` (default) or `Base64`. With `Base64`, every string argument is base64 of the bytes to send, for binary members and values, and for extra keys of multi-key commands that are not text. Numbers are unaffected |
+| `Key` | string | The key, as an alternative to `?key=`. The query parameter wins when both are given. `""` is the empty key; an absent or `null` `Key` means a keyless command |
+| `KeyBase64` | string | The key bytes in standard base64, for a key that is not valid UTF-8, as an alternative to `?keyBase64=`. Never together with `Key` |
 
 **Where the key goes.** The key is never in `Arguments`. The server inserts it where Redis expects
 the command's first key: after the subcommand for `XGROUP`, `XINFO`, `OBJECT`, and `MEMORY`; after the
@@ -1020,6 +1074,24 @@ operation for `BITOP`; after `numkeys` for `LMPOP`, `ZMPOP`, `SINTERCARD`, `ZINT
 `ZINTER`, `ZDIFF`, and `MSETEX`; after `STREAMS` for `XREAD` and `XREADGROUP`. Extra keys of
 multi-key commands (`SMOVE`, `ZUNIONSTORE`, `LMOVE`, `RENAME`) are ordinary arguments, and must be in
 the same container.
+
+**Binary keys and the empty key.** A key that is not valid UTF-8 goes in `KeyBase64` or
+`?keyBase64=`. The empty key is `"Key": ""`, which the command interface accepts, unlike the object
+routes:
+
+```bash
+curl -X POST 'http://localhost:8000/v1.0/containers/users/command' \
+  -H 'Content-Type: application/json' \
+  -d '{"KeyBase64":"dXNlcjr/AA==","Command":"SET","Arguments":["v"]}'
+
+curl -X POST 'http://localhost:8000/v1.0/containers/users/command' \
+  -H 'Content-Type: application/json' \
+  -d '{"Key":"","Command":"GET"}'
+```
+
+A reply that holds a key that is not valid UTF-8 (`KEYS`, `SCAN`, `RANDOMKEY`, `FT.SEARCH` document
+ids, `TS.QUERYINDEX`) comes back with `"ReplyEncoding": "Base64"`, as any reply holding invalid
+UTF-8 does.
 
 **Keyless commands.** `FT.*`, `TS.MGET`, `TS.MRANGE`, `TS.MREVRANGE`, `TS.QUERYINDEX`, and the
 container-wide `KEYS`, `SCAN`, `DBSIZE`, `RANDOMKEY`, and `FLUSHDB` take no key: omit `?key=`, and
@@ -1090,7 +1162,7 @@ curl -X POST 'http://localhost:8000/v1.0/containers/shop/transaction' \
 | Field | Type | Notes |
 |---|---|---|
 | `Commands` | array | Required, at least one and at most `Resp.MaxTransactionCommands` (default 10,000). Each entry has the [`/command` fields](#post-v10containerscontainercommandkeykey) with the key in `Key` (omitted for keyless commands) |
-| `Watch` | array | Optional. Each entry is `{ "Key": ..., "Version": ... }`. `Version` comes from `x-pepperx-version` on a read or head, `Version` in metadata, or `Version` in a write result. `0` means the key did not exist, so the transaction runs only if it still does not |
+| `Watch` | array | Optional. Each entry is `{ "Key": ..., "Version": ... }`, or `KeyBase64` in place of `Key` for a key that is not valid UTF-8. `"Key": ""` watches the empty key. `Version` comes from `x-pepperx-version` on a read or head, `Version` in metadata, or `Version` in a write result. `0` means the key did not exist, so the transaction runs only if it still does not |
 
 Outcomes:
 
@@ -1143,6 +1215,10 @@ One index or alias: the `FT.INFO` reply (RESP3 shape) as a JSON object, with Red
   "percent_indexed": 1
 }
 ```
+
+A prefix that is not valid UTF-8 is `null` in `prefixes`, and `index_definition` adds
+`PrefixesBase64`, a parallel list holding the base64 of every prefix that is not text (`null` for the
+text ones).
 
 `404 NotFound` when no index or alias has that name. Indexes are per container, which is the RESP
 database the container maps to.
@@ -1633,7 +1709,7 @@ Failures return a typed JSON body:
 
 | `Error` | HTTP | Meaning |
 |---|---|---|
-| `BadRequest` | 400 | Malformed request or failed validation |
+| `BadRequest` | 400 | Malformed request or failed validation, including `key` and `keyBase64` together, invalid base64, and the empty key on an object route ("The empty key is reachable only over RESP and the command interface.") |
 | `InvalidValueEnvelope` | 400 | A structured-value envelope is malformed: bad JSON, an unknown `Type`, duplicate hash fields or set members, decreasing stream ids, bad base64, a non-numeric score. The message names the problem and the JSON path |
 | `CommandError` | 400 | A command on the command interface returned a Redis error; the message is the Redis text verbatim (`WRONGTYPE ...`, `ERR syntax error`, `EXECABORT ...`) |
 | `CommandNotAllowed` | 400 | The command does not run on the command interface (blocking, pub/sub, connection, server, scripting, or transaction control) |

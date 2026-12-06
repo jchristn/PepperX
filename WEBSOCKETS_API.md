@@ -57,7 +57,28 @@ envelopes.
 | `Operation` | enum | See [operations](#operations) |
 | `Container` | string | Container name, when the operation needs one |
 | `Key` | string | Object key (or backup id for the `Backup*` operations), when the operation needs one |
+| `KeyBase64` | string | The key bytes in standard base64, in place of `Key`, for a key that is not valid UTF-8. Never together with `Key` |
 | `Body` | object | Operation-specific payload |
+
+### Binary keys and the empty key
+
+Keys are byte strings, as in Redis. The rules are the REST ones
+([binary keys](REST_API.md#binary-keys-and-the-empty-key)):
+
+- A key that is not valid UTF-8 goes in `KeyBase64` instead of `Key`. Every result that carries a key
+  (metadata, listings, write and expiry results, top keys, events) has `Key` null and `KeyBase64` for
+  such a key, and `Key` alone for a text key. Sending `Key` and `KeyBase64` together, or `KeyBase64`
+  that is not valid base64, is `400 BadRequest`.
+- The object operations (`ObjectWrite`, `ObjectRead`, `ObjectExists`, `ObjectReadMetadata`,
+  `ObjectUpdateMetadata`, `ObjectDelete`, `ObjectUpdateExpiry`) cannot address the empty key `""`.
+  They refuse it with `400 BadRequest` and a message pointing to the `Command` operation.
+- `Command` and `Transaction` accept the empty key as `"Key": ""`; an absent or null `Key` means a
+  keyless command.
+
+```json
+{ "RequestId": "b1", "Operation": "ObjectRead", "Container": "app", "KeyBase64": "dXNlcjr/AA==" }
+{ "RequestId": "b2", "Operation": "Command", "Container": "app", "Key": "", "Body": { "Command": "GET" } }
+```
 
 ### Response
 
@@ -242,7 +263,8 @@ Any other content type, including plain `application/json`, stores the bytes as 
 
 `Command` runs one data-type command on one key, atomically, through the same engine RESP uses.
 `Container` is required and is created if it does not exist. The key goes in the envelope's `Key` or
-in `Body.Key`; omit it for keyless commands (`KEYS`, `SCAN`, `DBSIZE`, `FT.*`, `TS.MRANGE`, and the
+in `Body.Key` (`KeyBase64` or `Body.KeyBase64` for a key that is not valid UTF-8, and `"Key": ""` for
+the empty key); omit it for keyless commands (`KEYS`, `SCAN`, `DBSIZE`, `FT.*`, `TS.MRANGE`, and the
 rest).
 
 ```json
@@ -272,7 +294,8 @@ table in [`DATA_TYPES.md`](DATA_TYPES.md#reply-mapping).
 ```
 
 The result is `{ "Executed": true, "Replies": [6, 12] }`, or `{ "Executed": false, "Replies": null }`
-when a watched key changed and nothing ran. A watched `Version` of `0` means the key did not exist. A
+when a watched key changed and nothing ran. A `Watch` or `Commands` entry takes `KeyBase64` in place
+of `Key` for a key that is not valid UTF-8, and `"Key": ""` for the empty key. A watched `Version` of `0` means the key did not exist. A
 runtime error in one command (for example `WRONGTYPE`) appears in its place as `{ "Error": "..." }`
 and the others still run, as in Redis; a command that does not parse cancels the whole transaction
 with a `CommandError` whose message starts with `EXECABORT`. The number of commands is capped by
@@ -435,6 +458,9 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
 | `BackupId` | Set on backup events only |
 | `NodeId` | The node that made the change |
 
+For a key that is not valid UTF-8, `Key` is null and `KeyBase64` holds the key bytes; an event for
+the empty key has `"Key": ""`. The `KeyPrefix` filter is text and matches the key's UTF-8 bytes.
+
 `ExtentId`, `SizeBytes`, and `ExpiresUtc` are present when they apply. For a structured value,
 `SizeBytes` is the member byte total, not the size of its JSON envelope.
 
@@ -584,6 +610,9 @@ A failed operation returns a response envelope, not a closed connection:
 | `TooLarge` | 413 | An envelope is larger than `Storage.MaxStructuredWriteBytes` (this code existed before 0.2.0 and now covers envelopes too) |
 | `InsufficientStorage` | 507 | Memory mode: the write would exceed `Storage.Memory.MaxMemoryBytes` and nothing can be evicted |
 | `NotSupportedInMode` | 409 | A backup operation on a Memory-mode node, or `MemoryUpdate` on a Durable node |
+
+An object operation on the empty key, `Key` and `KeyBase64` together, and invalid `KeyBase64` are
+`400 BadRequest`.
 
 Malformed JSON, or an envelope the server cannot parse, also produces an error response (`400`
 `BadRequest`) instead of a disconnect. An unknown `Operation` gets `400` with the message

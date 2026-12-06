@@ -176,12 +176,24 @@ RedisValue next = await db.ListLeftPopAsync("jobs");
 
 ## Keys and values
 
-- **Keys are currently UTF-8 text.** A key is decoded as UTF-8 when it arrives. Valid UTF-8 keys,
-  which covers nearly every key in practice, round-trip exactly. Invalid UTF-8 bytes are replaced
-  with U+FFFD, so such a key does not round-trip, and two keys that differ only in invalid bytes name
-  the same value. In Durable mode a key may not contain a NUL byte. The empty key is refused (in
-  Memory mode with `ERR Value cannot be null. (Parameter 'Key')`). Support for binary keys and the
-  empty key is being added; until then, treat keys as text.
+- **Keys are byte strings**, as in Redis. A key is stored and compared exactly as the bytes the
+  client sent, in both modes: `"\xff"`, `"\x80"`, and `"\xef\xbf\xbd"` are three different keys, and a
+  key may contain NUL. `KEYS` and `SCAN` return the same bytes, `MATCH` patterns match bytes (`?`
+  matches one byte, so `caf?` does not match `café` but `caf??` does), and every output ordered by key
+  (`KEYS` in Durable mode, `TS.MRANGE`, `TS.MGET`, `TS.QUERYINDEX`) is in unsigned byte order.
+  Keyspace notification channels and blocking wake-ups carry the exact key bytes.
+- **The empty key is a valid key**, as in Redis: `SET "" v`, `GET ""`, `HSET "" f v`, `RENAME "" k`,
+  and every other command accept it in both modes. Its keyspace channel is `__keyspace@0__:`. The REST,
+  S3, WebSocket, and MCP object operations cannot address it (their key slot cannot be empty); over
+  HTTP, use the command interface with `"Key": ""`.
+- **Key length.** Memory mode has no key limit beyond `Resp.MaxValueBytes`, as in Redis. Durable mode
+  caps a key at `Storage.MaxKeyBytes` bytes (default 1024, clamped to 1..2048), counted in bytes, on
+  every command that creates or renames a key (`SET`, `HSET`, `RENAME`, `COPY`, and the rest). A longer
+  key fails with `ERR key exceeds Storage.MaxKeyBytes (1024 bytes) in Durable mode`, quoting the
+  configured value.
+- **On the text protocols.** REST, WebSockets, MCP, and events carry a key that is not valid UTF-8 as
+  `Key` null plus `KeyBase64`; see [`REST_API.md`](REST_API.md#binary-keys-and-the-empty-key). S3
+  cannot address such keys and leaves them out of listings.
 - **Values, fields, and members are binary-safe** in both modes.
 - **Size.** A single string or bulk argument is capped by `Resp.MaxValueBytes` (64 MiB by default,
   `CONFIG GET proto-max-bulk-len`). A longer string fails with
@@ -680,7 +692,7 @@ Everything not listed here is intended to match Redis 8.12.1, and the parity sui
 Both modes:
 
 - Inline commands are not supported yet.
-- Keys are UTF-8 text: invalid bytes are replaced, and the empty key is refused.
+- In Durable mode a key is capped at `Storage.MaxKeyBytes` bytes (default 1024, at most 2048).
 - `INCRBYFLOAT` and `HINCRBYFLOAT` use 64-bit doubles.
 - `WAIT`, `EVAL`, and the rest of [Not supported](#not-supported).
 - `FT.*` indexes are per container: they are created in database 0 and only visible from database 0.

@@ -46,6 +46,21 @@ PepperX labels and the freeform metadata object have no S3 equivalent. They are 
 written over S3 (as empty and null respectively) and are fully visible over REST. If you need them,
 write over REST or use tags, which S3 does model.
 
+### Keys S3 cannot address
+
+PepperX keys are byte strings, as in Redis (see [`RESP_API.md`](RESP_API.md#keys-and-values)). S3
+carries keys as text in the request path and in XML, so it reaches only some of them:
+
+- **Keys that are not valid UTF-8** cannot be addressed over S3. Use REST with `?keyBase64=`, the
+  command interface, or RESP.
+- **The empty key `""`** cannot be addressed over S3 (an empty key is the bucket itself).
+- **`ListObjects` and `ListObjectsV2` omit** keys that are not valid UTF-8, keys containing a
+  character XML 1.0 cannot carry (U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F, U+FFFE, and
+  U+FFFF), and the empty key, so the listing is always valid XML. The node counts the omitted keys in
+  a debug log line. A REST listing shows every key.
+- **A key containing NUL is refused** on `PutObject`, `CopyObject` (destination), and
+  `CreateMultipartUpload` with `400 InvalidArgument`.
+
 ### ETag is MD5, not SHA-256
 
 PepperX checksums payloads with SHA-256 and exposes that as `x-pepperx-sha256`. The S3 surface
@@ -147,7 +162,7 @@ await client.PutBucketAsync("telemetry");
 |---|---|
 | `CreateBucket` | Subject to container naming rules |
 | `HeadBucket` | Existence check |
-| `ListObjects` / `ListObjectsV2` | Supports `prefix`, `delimiter`, `max-keys`, continuation. Lists keys of every type |
+| `ListObjects` / `ListObjectsV2` | Supports `prefix`, `delimiter`, `max-keys`, continuation. Lists keys of every type, except keys S3 [cannot carry](#keys-s3-cannot-address) |
 | `GetBucketLocation` | Returns the configured `S3.Region` |
 | `DeleteBucket` | Fails if the bucket is not empty, matching S3 |
 | `GetBucketTagging` / `PutBucketTagging` / `DeleteBucketTagging` | Container tags |
@@ -418,6 +433,7 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | Bucket already exists | `BucketAlreadyExists` | 409 |
 | Bucket not empty | `BucketNotEmpty` | 409 |
 | Payload too large, or envelope over `Storage.MaxStructuredWriteBytes` | `EntityTooLarge` | 413 |
+| A key containing NUL on `PutObject`, `CopyObject`, or `CreateMultipartUpload` | `InvalidArgument` | 400 |
 | Malformed request (a bad expiry or directive value, a malformed `x-amz-copy-source`, a bad `max-keys`), malformed envelope (`InvalidValueEnvelope`), or invalid expiry metadata | `InvalidArgument` | 400 |
 | Memory mode: the write needs more memory than `Storage.Memory.MaxMemoryBytes` allows and nothing can be evicted | `SlowDown` | 503 |
 | Range outside the object or envelope | `InvalidRange` | 416 |

@@ -163,11 +163,16 @@ An unknown revision returns `-32022` with the list of supported revisions.
 | `pepperx_object_set_expiry` | `container`, `key` | `ttlSeconds` or `expiresUtc` to set (zero, negative, or past expires now), neither to clear; `condition`: `Always`, `IfNoExpiry`, `IfHasExpiry`, `IfGreater`, `IfLess` |
 | `pepperx_object_enumerate` | `container` | `prefix`, `labelsFilter`, `tagsFilter`, `maxResults`, `continuationToken` |
 
+Every object tool that takes `key` also takes `keyBase64`, the key bytes in standard base64, for a key
+that is not valid UTF-8; give one or the other, not both. The object tools cannot address the empty
+key `""` and refuse it with a tool error pointing to `pepperx_command`; see
+[binary keys and the empty key](#binary-keys-and-the-empty-key).
+
 ### Data types
 
 | Tool | Required | Notes |
 |---|---|---|
-| `pepperx_command` | `container`, `command` | One data-type command on one key: `key`, `arguments`, `argumentEncoding` |
+| `pepperx_command` | `container`, `command` | One data-type command on one key: `key` (or `keyBase64`), `arguments`, `argumentEncoding` |
 | `pepperx_transaction` | `container`, `commands` | Several commands atomically, like `MULTI`/`EXEC`, with optional `watch` |
 
 ### Search and admin
@@ -312,6 +317,24 @@ does not parse cancels the whole transaction (`EXECABORT`). See
 Blocking commands (`BLPOP` and the rest, and `XREAD`/`XREADGROUP` with `BLOCK`), pub/sub, connection,
 server, scripting, and `MULTI`/`EXEC`/`WATCH` are refused with `CommandNotAllowed`.
 
+### Binary keys and the empty key
+
+Keys are byte strings, as in Redis, and follow the REST rules
+([binary keys](REST_API.md#binary-keys-and-the-empty-key)):
+
+- A key that is not valid UTF-8 goes in `keyBase64` instead of `key`, on the object tools, on
+  `pepperx_command`, and in each `watch` and `commands` entry of `pepperx_transaction`. `key` and
+  `keyBase64` together, or `keyBase64` that is not valid base64, fail with a tool error.
+- Results that carry such a key have `Key` null and `KeyBase64` with its bytes.
+- `pepperx_command` and `pepperx_transaction` accept the empty key as `"key": ""`; an absent or null
+  `key` means a keyless command. The object tools refuse `""` with a tool error that points to
+  `pepperx_command`.
+
+```json
+{ "container": "app", "keyBase64": "dXNlcjr/AA==", "command": "GET" }
+{ "container": "app", "key": "", "command": "SET", "arguments": ["v"] }
+```
+
 ---
 
 ## Backups
@@ -431,7 +454,8 @@ codes added in 0.2.0:
 | `InsufficientStorage` | Memory mode: the write would exceed the memory limit and nothing can be evicted |
 | `NotSupportedInMode` | A backup tool on a Memory-mode node, or `pepperx_memory_update` on a Durable node |
 
-An envelope larger than `Storage.MaxStructuredWriteBytes` fails with `TooLarge`.
+An envelope larger than `Storage.MaxStructuredWriteBytes` fails with `TooLarge`. The empty key on an
+object tool, `key` and `keyBase64` together, and invalid `keyBase64` fail with `BadRequest`.
 
 ---
 
