@@ -1036,7 +1036,7 @@ existing RESP suites green on both targets; new parity scripts match Redis byte 
   conflict errors.
 - [x] **M10-05** `*SCAN` cursors for hashes, sets, and sorted sets in both modes (Durable cursors
   encode the last member seen, so they stay valid across nodes).
-- [ ] **M10-06** Empty values delete the key; `Modified` events and type-specific notifications for
+- [x] **M10-06** Empty values delete the key; `Modified` events and type-specific notifications for
   every mutating command; `WRONGTYPE` on every cross-type command; `OBJECT ENCODING` reports
   Redis-compatible encodings (`listpack`, `hashtable`, `quicklist`, `intset`, `skiplist`) by Redis's
   size thresholds.
@@ -1086,9 +1086,9 @@ the digit; stream parity scripts match.
   filters, recursive descent, slices, unions, and legacy paths with their single-value replies),
   `JsonFormatter` (byte-identical `JSON.GET` output with `INDENT`/`NEWLINE`/`SPACE`).
 - [x] **M11A-02** Engine operations in both engines (D28); `Storage.MaxJsonDocumentBytes`.
-- [ ] **M11A-03** `RespJsonCommands` for every command in §6, RESP2 and RESP3 reply shapes, Redis's
+- [x] **M11A-03** `RespJsonCommands` for every command in §6, RESP2 and RESP3 reply shapes, Redis's
   error texts (`ERR new objects must be created at the root`, path errors, wrong types).
-- [ ] **M11A-04** JSON envelope reads and writes on every protocol; `Modified` events and `json.*`
+- [x] **M11A-04** JSON envelope reads and writes on every protocol; `Modified` events and `json.*`
   keyspace notifications.
 
 **Tests:** T-JSN, its T-RPS scripts, T-ATM JSON cases, per target. **Gate:** parity scripts match Redis
@@ -1103,7 +1103,7 @@ byte for byte, including formatting and number output.
 - [x] **M11B-02** `CountMinSketch`, `TopK` (HeavyKeeper with Redis's decay and lookup table), and
   `TDigest` (Redis's merging digest, compression, and interpolation).
 - [x] **M11B-03** Engine operations in both engines (D29); Durable page-level writes in `sketch_pages`.
-- [ ] **M11B-04** RESP families for `BF`, `CF`, `CMS`, `TOPK`, `TDIGEST`; envelopes; events and
+- [x] **M11B-04** RESP families for `BF`, `CF`, `CMS`, `TOPK`, `TDIGEST`; envelopes; events and
   notifications.
 
 **Tests:** T-BLM, T-CUK, T-CMS, T-TPK, T-TDG, their T-RPS scripts, per target. **Gate:** identical
@@ -1119,7 +1119,7 @@ the reverse.
   release), `LabelFilter` (`=`, `!=`, `=(a,b)`, `!=(a,b)`, empty-value forms), `CompactionRule`.
 - [x] **M11C-02** Engine operations in both engines (D30), including duplicate policies, `IGNORE`,
   retention trimming, and compaction inside the write.
-- [ ] **M11C-03** `RespTimeSeriesCommands`; multi-key commands over the container's label index;
+- [x] **M11C-03** `RespTimeSeriesCommands`; multi-key commands over the container's label index;
   `GROUPBY`/`REDUCE`; envelopes; events and `ts.*` notifications.
 
 **Tests:** T-TSR, its T-RPS scripts, per target. **Gate:** parity scripts match Redis, including every
@@ -1134,7 +1134,7 @@ aggregator and bucket-alignment case.
   `VectorFilterExpression` (Redis's filter grammar over JSON attributes).
 - [x] **M11D-02** Engine operations in both engines (D31), including the Durable per-node graph cache
   and exact scan below `Storage.VectorExactScanThreshold`.
-- [ ] **M11D-03** `RespVectorSetCommands` with `VALUES`/`FP32` input forms, `WITHSCORES`,
+- [x] **M11D-03** `RespVectorSetCommands` with `VALUES`/`FP32` input forms, `WITHSCORES`,
   `WITHATTRIBS`, `COUNT`, `FILTER-EF`, `TRUTH`, `NOTHREAD` (accepted); envelopes; events and
   notifications.
 

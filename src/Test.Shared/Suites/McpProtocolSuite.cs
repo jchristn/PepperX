@@ -507,10 +507,27 @@ namespace Test.Shared.Suites
         {
             HttpClient http = await HttpAsync(ct).ConfigureAwait(false);
             string payload = "{\"jsonrpc\":\"2.0\",\"id\":" + Random.Shared.Next(2, 100000) + ",\"method\":\"" + method + "\",\"params\":" + paramsJson + "}";
-            using (HttpRequestMessage request = NewRequest(payload))
-            using (HttpResponseMessage response = await http.SendAsync(request, ct).ConfigureAwait(false))
+            for (int attempt = 0; ; attempt++)
             {
-                return await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                string text;
+                using (HttpRequestMessage request = NewRequest(payload))
+                using (HttpResponseMessage response = await http.SendAsync(request, ct).ConfigureAwait(false))
+                {
+                    text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                }
+                // The cached session can expire while a long run does other work; start a new one once.
+                if (attempt > 0 || !text.Contains("\"code\":-32001", StringComparison.Ordinal)) return text;
+                await _McpGate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    // initialize must go without the expired MCP-Session-Id header.
+                    CachedSessionId = null;
+                    await InitializeAsync(ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _McpGate.Release();
+                }
             }
         }
 
