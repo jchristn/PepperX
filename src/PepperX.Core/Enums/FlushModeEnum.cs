@@ -1,7 +1,7 @@
 namespace PepperX.Core.Enums
 {
     /// <summary>
-    /// <c>FLUSHDB</c> mode. Both modes complete the flush before replying; <c>ASYNC</c> is accepted for
+    /// <c>FLUSHDB</c> and <c>FLUSHALL</c> mode. Both modes complete the flush before replying; <c>ASYNC</c> is accepted for
     /// compatibility.
     /// </summary>
     public enum FlushModeEnum

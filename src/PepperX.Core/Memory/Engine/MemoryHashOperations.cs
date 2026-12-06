@@ -378,8 +378,9 @@ namespace PepperX.Core.Memory.Engine
 
                 List<HashFieldEntry> all = new List<HashFieldEntry>(hash.Fields.Count);
                 foreach (KeyValuePair<ByteKey, byte[]> pair in hash.Fields) all.Add(new HashFieldEntry(pair.Key.Bytes, pair.Value));
-                ulong next;
-                List<HashFieldEntry> page = MemoryScanCursor.Page(all, HashOf, request.Cursor, request.Count, out next);
+                // A listpack-encoded hash comes back whole whatever the cursor, as in Redis.
+                ulong next = 0;
+                List<HashFieldEntry> page = hash.IsHashtable ? MemoryScanCursor.Page(all, HashOf, request.Cursor, request.Count, out next) : all;
                 result.NextCursor = next;
                 foreach (HashFieldEntry item in page)
                 {

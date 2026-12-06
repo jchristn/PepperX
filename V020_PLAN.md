@@ -1010,17 +1010,17 @@ returns every object byte for byte.
 
 ## Phase M9: RESP restructuring, strings, bits, HyperLogLog, keys, server commands
 
-- [ ] **M9-01** `RespCommandTable` for every command in [§6](#6-resp-command-coverage); `COMMAND`,
+- [x] **M9-01** `RespCommandTable` for every command in [§6](#6-resp-command-coverage); `COMMAND`,
   `COMMAND INFO`, `COMMAND DOCS`, `COMMAND COUNT`, and `COMMAND LIST` generated from it; arity errors
   in Redis's text.
-- [ ] **M9-02** Split `RespProtocolHandler` into framing, dispatch, and per-family files over
+- [x] **M9-02** Split `RespProtocolHandler` into framing, dispatch, and per-family files over
   `IDataTypeEngine`; `RespReplyWriter` for RESP2 and RESP3; `denyoom` refusal in Memory mode;
   telemetry once in dispatch.
-- [ ] **M9-03** String, bit, HyperLogLog, and key families, both modes.
-- [ ] **M9-04** `INFO` with real `server`, `clients`, `memory`, `stats`, `persistence` (Durable:
+- [x] **M9-03** String, bit, HyperLogLog, and key families, both modes.
+- [x] **M9-04** `INFO` with real `server`, `clients`, `memory`, `stats`, `persistence` (Durable:
   PostgreSQL and snapshot state; Memory: disabled), `keyspace`, `commandstats`, and `errorstats`
   sections; `CONFIG GET/SET` for the keys in §4 plus the read-only keys clients probe.
-- [ ] **M9-05** `OBJECT` and `MEMORY` per mode; `CLIENT INFO/LIST/NO-EVICT/NO-TOUCH`; `RESET`.
+- [x] **M9-05** `OBJECT` and `MEMORY` per mode; `CLIENT INFO/LIST/NO-EVICT/NO-TOUCH`; `RESET`.
 
 **Tests:** T-STR, T-BIT, T-HLL, T-KEY, T-SRVC, and their T-RPS scripts, per target. **Gate:**
 existing RESP suites green on both targets; new parity scripts match Redis byte for byte.
@@ -1029,12 +1029,12 @@ existing RESP suites green on both targets; new parity scripts match Redis byte 
 
 ## Phase M10: Hashes, lists, sets, sorted sets
 
-- [ ] **M10-01** Hash family including `HGETDEL`, `HGETEX`, `HSETEX`, and field expiry commands.
-- [ ] **M10-02** List family including `LPOS` options and `LMPOP`.
-- [ ] **M10-03** Set family including `SINTERCARD` and the store variants.
-- [ ] **M10-04** Sorted-set family with every range form, `WEIGHTS`/`AGGREGATE`, and Redis's flag
+- [x] **M10-01** Hash family including `HGETDEL`, `HGETEX`, `HSETEX`, and field expiry commands.
+- [x] **M10-02** List family including `LPOS` options and `LMPOP`.
+- [x] **M10-03** Set family including `SINTERCARD` and the store variants.
+- [x] **M10-04** Sorted-set family with every range form, `WEIGHTS`/`AGGREGATE`, and Redis's flag
   conflict errors.
-- [ ] **M10-05** `*SCAN` cursors for hashes, sets, and sorted sets in both modes (Durable cursors
+- [x] **M10-05** `*SCAN` cursors for hashes, sets, and sorted sets in both modes (Durable cursors
   encode the last member seen, so they stay valid across nodes).
 - [ ] **M10-06** Empty values delete the key; `Modified` events and type-specific notifications for
   every mutating command; `WRONGTYPE` on every cross-type command; `OBJECT ENCODING` reports
@@ -1048,15 +1048,15 @@ target. **Gate:** parity scripts match Redis; two-node atomicity green.
 
 ## Phase M10A: FLUSHALL and set-member expiry (D36)
 
-- [ ] **M10A-01** Contract: `FLUSHALL [ASYNC|SYNC]` on `IKeyEngine`, and the set-member expiry commands
+- [x] **M10A-01** Contract: `FLUSHALL [ASYNC|SYNC]` on `IKeyEngine`, and the set-member expiry commands
   of the pinned Redis on `ISetEngine`, with parsers, reply mappers, and T-ENG cases captured from
   Redis 8.12.1.
-- [ ] **M10A-02** Memory engine: set-member expiry in `MemorySetValue`, the expiry index, and
+- [x] **M10A-02** Memory engine: set-member expiry in `MemorySetValue`, the expiry index, and
   `MemoryActiveExpiry`; accounting adds 32 bytes per member with an expiry. `FLUSHALL` takes every
   container gate's write side in ascending order.
-- [ ] **M10A-03** Durable engine: nullable `expires_utc` on `set_members` (in migration 7) with lazy
+- [x] **M10A-03** Durable engine: nullable `expires_utc` on `set_members` (in migration 7) with lazy
   checks in every set query and the sweeper extended; `FLUSHALL` locks and purges each container.
-- [ ] **M10A-04** RESP wiring and parity scripts against Redis for both modes.
+- [x] **M10A-04** RESP wiring and parity scripts against Redis for both modes.
 
 **Tests:** T-SME-01 to T-SME-30, T-FLA-01 to T-FLA-10. **Gate:** parity with Redis in both modes.
 
@@ -1064,12 +1064,12 @@ target. **Gate:** parity scripts match Redis; two-node atomicity green.
 
 ## Phase M11: Geospatial and streams
 
-- [ ] **M11-01** Geo family over sorted sets, with Redis's geohash, distance, unit, and ordering
+- [x] **M11-01** Geo family over sorted sets, with Redis's geohash, distance, unit, and ordering
   rules, `ANY`, `COUNT`, `ASC`/`DESC`, `WITHCOORD`/`WITHDIST`/`WITHHASH`, `STOREDIST`.
-- [ ] **M11-02** Stream entries: `XADD` (all id forms, trimming with exact and approximate `MAXLEN`
+- [x] **M11-02** Stream entries: `XADD` (all id forms, trimming with exact and approximate `MAXLEN`
   and `MINID`, `LIMIT`, `NOMKSTREAM`), `XLEN`, `XRANGE`/`XREVRANGE` (exclusive `(` bounds, `COUNT`),
   `XDEL`, `XTRIM`, `XSETID`, and non-blocking `XREAD`.
-- [ ] **M11-03** Consumer groups: `XGROUP` subcommands, non-blocking `XREADGROUP` (`>` and history),
+- [x] **M11-03** Consumer groups: `XGROUP` subcommands, non-blocking `XREADGROUP` (`>` and history),
   `XACK`, `XPENDING` (summary, extended, `IDLE`, consumer filter), `XCLAIM` (`IDLE`, `TIME`,
   `RETRYCOUNT`, `FORCE`, `JUSTID`, `LASTID`), `XAUTOCLAIM` (deleted-id reporting),
   `XINFO STREAM [FULL]`, `XINFO GROUPS`, `XINFO CONSUMERS`, with entries-read and lag as Redis
@@ -2476,3 +2476,30 @@ deviation from this plan (new decisions go into §2 as well).
   Postman, docs). Merge: the branch had rewritten three CRLF files as LF; they were merged with line
   endings normalized and kept CRLF. Merged regression on net10.0: 2808 cases, 2737 passed, 0 failed,
   71 skipped.
+- **2026-12-06: M9, M10, M10A, and M11 (agent track, merged).** RESP restructure: `RespProtocolHandler` does
+  framing, connection state, and dispatch only; every command registered in `DataTypeCommandParser` runs on
+  the mode's engine, so the Redis 8 types are reachable over RESP. `RespServerCommands` (PING, HELLO, AUTH,
+  SELECT, CLIENT, COMMAND, CONFIG, INFO, ...), `RespCommandTable` from Redis 8.12.1's captured `COMMAND
+  INFO`/`DOCS`, `RespReplyWriter`, commandstats and errorstats. `RedisScript` and `RedisParityRunner` drive
+  parity suites against Redis 8.12.1 in RESP2 and RESP3: T-STR, T-BIT, T-HLL, T-KEY, T-SRVC, T-HSH, T-LST,
+  T-SETD, T-ZST, T-GEO, T-XST, T-XGR, per target. M10A (D36): `FLUSHALL` and set-member expiry (`SADDEX`,
+  `SEXPIRE` family, `STTL`, `SPERSIST`) in both engines, `set_members.expires_utc` with two indexes and a
+  `hash_fields` ordinal column in migration 7, the sweeper removes expired members (`sexpired`); T-SME,
+  T-FLA, T-ENG-044a and T-ENG-086a to 086d. About 30 parity bugs fixed in both engines (geo near poles and
+  the antimeridian, stream envelope data loss, small-hash and intset reply order, `OBJECT ENCODING`
+  thresholds, xSCAN on small values, `COMMAND INFO`/`GETKEYSANDFLAGS`). M10-06 stays open (sets and sorted
+  sets report the small encoding again after shrinking). Unfixed deviations: keys decode as UTF-8, so invalid
+  bytes do not round-trip and Durable fails on a NUL byte; the empty key is refused and Memory leaks "Value
+  cannot be null"; small mixed sets are not in insertion order in Durable; set-member TTLs are not carried by
+  envelopes or snapshots; Memory `FLUSHALL` inside a transaction skips its own container's lock (deadlock
+  risk once `MULTI` lands in M12); `MEMORY STATS` missing; `lrm` eviction policies unsupported; `CONFIG SET
+  maxmemory` refused in Durable; Durable `INFO keyspace` reports expires=0; geo trig may differ in the last
+  digit off Linux (about 0.13%); `COUNT` ties may reorder; stream radix-tree-nodes approximate. Infra:
+  Durable concurrency cases capped at 16 engine calls; `RawResp` reads synchronously and starves the pool at
+  200 clients; the RESP parsing library is very slow at about 20,000 arguments. Branch run: 3477 cases,
+  3364 passed, 0 failed, 113 skipped. Merge: the T-ENG rule accepts lettered inserts in the numeric series;
+  the sweeper runs hash fields, set members, then time series retention; RESP arity errors for `V*` now use
+  the upper-case name, as the parser does (T-SRVC-05 failed on both targets without it). Merged regression
+  on net10.0: 4238 cases, 4146 passed, 3 failed, 89 skipped; after the arity fix T-SRVC-05 passes on both
+  targets, and the third failure (DurableSchema version bump, a -1 ms expiry judged on the PostgreSQL clock)
+  passed 3 of 3 on rerun and is fixed by the M20 timing merge.

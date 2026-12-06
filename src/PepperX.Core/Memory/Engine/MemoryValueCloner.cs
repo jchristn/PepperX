@@ -50,6 +50,8 @@ namespace PepperX.Core.Memory.Engine
             {
                 MemorySetValue copy = new MemorySetValue();
                 foreach (ByteKey member in set.Members) copy.Add(member);
+                foreach (KeyValuePair<ByteKey, long> pair in set.MemberExpiries) copy.SetMemberExpiry(pair.Key, pair.Value);
+                copy.ExpiryEncoding = set.ExpiryEncoding;
                 return copy;
             }
 
@@ -89,6 +91,7 @@ namespace PepperX.Core.Memory.Engine
         private static MemoryHashValue CloneHash(MemoryHashValue hash)
         {
             MemoryHashValue copy = new MemoryHashValue();
+            if (hash.IsHashtable) copy.MarkHashtable();
             foreach (KeyValuePair<ByteKey, byte[]> pair in hash.Fields) copy.Set(pair.Key, pair.Value);
             foreach (KeyValuePair<ByteKey, long> pair in hash.FieldExpiries) copy.SetFieldExpiry(pair.Key, pair.Value);
             return copy;

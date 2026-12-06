@@ -156,7 +156,30 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(Skip("T-EVI-09", "denyoom commands are refused at the limit, others run", "Needs the RESP command table and dispatch (M9)"));
+            cases.Add(Case("T-EVI-09", "denyoom commands are refused at the limit, others run", async ct =>
+            {
+                await using (RestTestServer server = await MemoryRespServer.StartAsync(32L * 1024 * 1024, "noeviction", ct).ConfigureAwait(false))
+                using (RawResp px = await MemoryRespServer.ConnectAsync(server, ct).ConfigureAwait(false))
+                {
+                    MemoryStore store = MemoryRespServer.Store(server);
+                    string value = new string('v', 100000);
+                    for (int i = 0; i < 200; i++) await px.CommandAsync("SET", "evi09:" + i, value).ConfigureAwait(false);
+                    Check.True(store.Accountant.UsedBytes > 17L * 1024 * 1024, "filled past 16 MiB");
+                    Check.Equal("+OK\r\n", await px.CommandAsync("CONFIG", "SET", "maxmemory", "16mb").ConfigureAwait(false), "lower the limit below use");
+                    const string Oom = "-OOM command not allowed when used memory > 'maxmemory'.\r\n";
+                    Check.Equal(Oom, await px.CommandAsync("SET", "evi09:new", "x").ConfigureAwait(false), "SET is denyoom");
+                    Check.Equal(Oom, await px.CommandAsync("APPEND", "evi09:0", "x").ConfigureAwait(false), "APPEND is denyoom");
+                    Check.Equal(Oom, await px.CommandAsync("HSET", "evi09:h", "f", "v").ConfigureAwait(false), "HSET is denyoom");
+                    Check.Equal(Oom, await px.CommandAsync("RPUSH", "evi09:l", "a").ConfigureAwait(false), "RPUSH is denyoom");
+                    Check.Equal("+PONG\r\n", await px.CommandAsync("PING").ConfigureAwait(false), "PING runs");
+                    Check.Equal("$100000\r\n" + value + "\r\n", await px.CommandAsync("GET", "evi09:1").ConfigureAwait(false), "GET runs");
+                    Check.Equal(":1\r\n", await px.CommandAsync("EXISTS", "evi09:1").ConfigureAwait(false), "EXISTS runs");
+                    Check.Equal(":1\r\n", await px.CommandAsync("EXPIRE", "evi09:2", "100").ConfigureAwait(false), "EXPIRE is not denyoom");
+                    Check.True(store.Statistics.OomRejections >= 4, "rejections counted");
+                    for (int i = 0; i < 200; i++) await px.CommandAsync("DEL", "evi09:" + i).ConfigureAwait(false);
+                    Check.Equal("+OK\r\n", await px.CommandAsync("SET", "evi09:new", "x").ConfigureAwait(false), "DEL freed room; SET runs again");
+                }
+            }));
 
             cases.Add(Case("T-EVI-10", "allkeys-lru evicts the least recently used keys", async ct =>
             {
@@ -386,8 +409,47 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(Skip("T-EVI-30", "CONFIG SET maxmemory-policy changes the policy live", "Needs CONFIG over RESP (M9); the settings route is covered by T-SRV-21"));
-            cases.Add(Skip("T-EVI-31", "CONFIG SET maxmemory accepts units (kb, mb, gb)", "Needs CONFIG over RESP (M9)"));
+            cases.Add(Case("T-EVI-30", "CONFIG SET maxmemory-policy changes the policy live", async ct =>
+            {
+                await using (RestTestServer server = await MemoryRespServer.StartAsync(64L * 1024 * 1024, "noeviction", ct).ConfigureAwait(false))
+                using (RawResp px = await MemoryRespServer.ConnectAsync(server, ct).ConfigureAwait(false))
+                {
+                    MemoryStore store = MemoryRespServer.Store(server);
+                    string value = new string('v', 100000);
+                    for (int i = 0; i < 200; i++) await px.CommandAsync("SET", "evi30:" + i, value).ConfigureAwait(false);
+                    Check.Equal("+OK\r\n", await px.CommandAsync("CONFIG", "SET", "maxmemory", "16mb").ConfigureAwait(false), "lower the limit");
+                    Check.True((await px.CommandAsync("SET", "evi30:x", "1").ConfigureAwait(false)).StartsWith("-OOM", StringComparison.Ordinal), "noeviction refuses");
+                    Check.Equal(0L, store.Statistics.EvictedKeys, "nothing evicted yet");
+                    Check.Equal("+OK\r\n", await px.CommandAsync("CONFIG", "SET", "maxmemory-policy", "ALLKEYS-LRU").ConfigureAwait(false), "policy set (case-insensitive)");
+                    Check.Equal("*2\r\n$16\r\nmaxmemory-policy\r\n$11\r\nallkeys-lru\r\n", await px.CommandAsync("CONFIG", "GET", "maxmemory-policy").ConfigureAwait(false), "reported by its Redis name");
+                    Check.Equal("+OK\r\n", await px.CommandAsync("SET", "evi30:x", "1").ConfigureAwait(false), "allkeys-lru makes room");
+                    Check.True(store.Statistics.EvictedKeys > 0, "keys were evicted");
+                    Check.True(store.Accountant.UsedBytes <= store.MaxMemoryBytes, "under the limit");
+                    string bad = await px.CommandAsync("CONFIG", "SET", "maxmemory-policy", "sometimes").ConfigureAwait(false);
+                    Check.True(bad.StartsWith("-ERR CONFIG SET failed (possibly related to argument 'maxmemory-policy') - ", StringComparison.Ordinal), "unknown policy: " + bad);
+                    Check.Equal("*2\r\n$16\r\nmaxmemory-policy\r\n$11\r\nallkeys-lru\r\n", await px.CommandAsync("CONFIG", "GET", "maxmemory-policy").ConfigureAwait(false), "unchanged");
+                }
+            }));
+
+            cases.Add(Case("T-EVI-31", "CONFIG SET maxmemory accepts units (kb, mb, gb)", async ct =>
+            {
+                await using (RestTestServer server = await MemoryRespServer.StartAsync(64L * 1024 * 1024, "noeviction", ct).ConfigureAwait(false))
+                using (RawResp px = await MemoryRespServer.ConnectAsync(server, ct).ConfigureAwait(false))
+                {
+                    MemoryStore store = MemoryRespServer.Store(server);
+                    string[] inputs = new string[] { "20mb", "20MB", "30000kb", "1gb", "100m", "50000000", "2g", "40000k" };
+                    long[] expected = new long[] { 20L * 1024 * 1024, 20L * 1024 * 1024, 30000L * 1024, 1024L * 1024 * 1024, 100000000L, 50000000L, 2000000000L, 40000000L };
+                    for (int i = 0; i < inputs.Length; i++)
+                    {
+                        Check.Equal("+OK\r\n", await px.CommandAsync("CONFIG", "SET", "maxmemory", inputs[i]).ConfigureAwait(false), "set " + inputs[i]);
+                        Check.Equal(expected[i], store.MaxMemoryBytes, "applied " + inputs[i]);
+                        string reply = await px.CommandAsync("CONFIG", "GET", "maxmemory").ConfigureAwait(false);
+                        Check.True(reply.EndsWith("\r\n" + expected[i].ToString(System.Globalization.CultureInfo.InvariantCulture) + "\r\n", StringComparison.Ordinal), "reported " + inputs[i] + ": " + reply);
+                    }
+                    Check.Equal("-ERR CONFIG SET failed (possibly related to argument 'maxmemory') - argument must be a memory value\r\n", await px.CommandAsync("CONFIG", "SET", "maxmemory", "12xb").ConfigureAwait(false), "bad unit");
+                    Check.Equal(40000000L, store.MaxMemoryBytes, "unchanged by a bad value");
+                }
+            }));
 
             cases.Add(Case("T-EVI-32", "A value larger than the limit is refused without evicting anything", async ct =>
             {
@@ -676,7 +738,47 @@ namespace Test.Shared.Suites
             }));
 
             cases.Add(Skip("T-EVI-43", "A client blocked on an evicted key keeps waiting", "Needs blocking commands over RESP (M12)"));
-            cases.Add(Skip("T-EVI-44", "An eviction storm does not stall PING beyond 50 ms", "Needs RESP dispatch over the engine (M9)"));
+            cases.Add(Case("T-EVI-44", "An eviction storm does not stall PING beyond 50 ms", async ct =>
+            {
+                await using (RestTestServer server = await MemoryRespServer.StartAsync(32L * 1024 * 1024, "allkeys-lru", ct).ConfigureAwait(false))
+                using (RawResp pinger = await MemoryRespServer.ConnectAsync(server, ct).ConfigureAwait(false))
+                {
+                    MemoryStore store = MemoryRespServer.Store(server);
+                    using (CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                    {
+                        List<Task> writers = new List<Task>();
+                        for (int w = 0; w < 4; w++)
+                        {
+                            int writer = w;
+                            writers.Add(Task.Run(async () =>
+                            {
+                                using (RawResp px = await MemoryRespServer.ConnectAsync(server, ct).ConfigureAwait(false))
+                                {
+                                    string value = new string('s', 64000);
+                                    int i = 0;
+                                    while (!stop.IsCancellationRequested) await px.CommandAsync("SET", "evi44:" + writer + ":" + (i++), value).ConfigureAwait(false);
+                                }
+                            }));
+                        }
+                        // Let the store reach the limit so every write evicts.
+                        while (store.Statistics.EvictedKeys < 200) await Task.Delay(20, ct).ConfigureAwait(false);
+                        List<double> samples = new List<double>();
+                        for (int i = 0; i < 200; i++)
+                        {
+                            System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+                            string pong = await pinger.CommandAsync("PING").ConfigureAwait(false);
+                            samples.Add(sw.Elapsed.TotalMilliseconds);
+                            Check.Equal("+PONG\r\n", pong, "pong");
+                        }
+                        stop.Cancel();
+                        await Task.WhenAll(writers).ConfigureAwait(false);
+                        samples.Sort();
+                        double p99 = samples[(int)(samples.Count * 0.99) - 1];
+                        Check.True(p99 < 50.0, "PING p99 under 50 ms during the storm: " + p99.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
+                        Check.True(store.Accountant.UsedBytes <= store.MaxMemoryBytes + 1024 * 1024, "eviction kept up");
+                    }
+                }
+            }));
 
             cases.Add(Case("T-EVI-45", "The hot set stays resident under allkeys-lru with default sampling", async ct =>
             {

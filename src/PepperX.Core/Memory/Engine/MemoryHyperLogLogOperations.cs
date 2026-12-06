@@ -7,6 +7,7 @@ namespace PepperX.Core.Memory.Engine
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.HyperLogLogs;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Exceptions;
 
     /// <summary>
@@ -74,7 +75,7 @@ namespace PepperX.Core.Memory.Engine
                     HyperLogLog.InvalidateCache(hll);
                     MemoryStringHelpers.CheckLength(_Core, hll.Length);
                     DateTime? expires = existing != null ? existing.ExpiresUtc : _Core.DefaultExpiry(container);
-                    MemoryEntry entry = MemoryStringHelpers.Store(_Core, container, existing, request.Key, hll, expires);
+                    MemoryEntry entry = MemoryStringHelpers.Store(_Core, container, existing, request.Key, hll, expires, false, ValueEncodingHints.HyperLogLog);
                     _Core.PublishWritten(container, entry, "pfadd");
                     result.Value = true;
                 }
@@ -117,7 +118,7 @@ namespace PepperX.Core.Memory.Engine
                     // Redis writes the estimate back into the header cache (the key changes, no event).
                     byte[] updated = (byte[])stored.Clone();
                     HyperLogLog.WriteCache(updated, card);
-                    MemoryStringHelpers.Store(_Core, l.Container!, entry, key, updated, entry.ExpiresUtc);
+                    MemoryStringHelpers.Store(_Core, l.Container!, entry, key, updated, entry.ExpiresUtc, false, ValueEncodingHints.HyperLogLog);
                     result.Count = (long)card;
                 }
 
@@ -179,7 +180,7 @@ namespace PepperX.Core.Memory.Engine
                 if (!HyperLogLog.StoreMerged(ref hll, max, useDense)) throw new CommandException(RedisErrors.CorruptHyperLogLog);
                 MemoryStringHelpers.CheckLength(_Core, hll.Length);
                 DateTime? expires = existing != null ? existing.ExpiresUtc : _Core.DefaultExpiry(container);
-                MemoryEntry written = MemoryStringHelpers.Store(_Core, container, existing, request.Destination, hll, expires);
+                MemoryEntry written = MemoryStringHelpers.Store(_Core, container, existing, request.Destination, hll, expires, false, ValueEncodingHints.HyperLogLog);
                 _Core.PublishWritten(container, written, "pfadd");
             }
 

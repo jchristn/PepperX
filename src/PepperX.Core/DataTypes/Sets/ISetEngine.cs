@@ -209,5 +209,77 @@ namespace PepperX.Core.DataTypes.Sets
         /// <param name="token">Cancellation token.</param>
         /// <returns>Result.</returns>
         Task<SetScanResult> SetScanAsync(DataTypeContext context, MemberScanRequest request, CancellationToken token = default);
+
+        /// <summary>
+        /// Add members with an all-or-nothing condition and a member expiry; true when at least one member was
+        /// added, deleted, or given a different expiry. A time at or before now deletes the members that exist
+        /// and adds none (a missing key is not created).
+        /// <para>Redis: <c>SADDEX</c> (8.12).</para>
+        /// <para>Complexity: O(N) in the members in both modes.</para>
+        /// <para>Errors (<see cref="PepperX.Core.Exceptions.CommandException"/> with the Redis text):
+        /// <list type="bullet">
+        /// <item><description><c>WRONGTYPE Operation against a key holding the wrong kind of value</c> when a key holds
+        /// another type.</description></item>
+        /// <item><description><c>ERR invalid expire time in 'saddex' command</c> when the time is past Redis's member
+        /// expiry ceiling.</description></item>
+        /// <item><description><c>OOM command not allowed when used memory &gt; 'maxmemory'.</c> (Memory mode; raised as
+        /// <see cref="PepperX.Core.Exceptions.InsufficientStorageException"/>, which the protocols map).</description></item>
+        /// </list></para>
+        /// </summary>
+        /// <param name="context">Operation context (container, caller, clock).</param>
+        /// <param name="request">Request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        Task<BooleanResult> SetAddExAsync(DataTypeContext context, SetAddExRequest request, CancellationToken token = default);
+
+        /// <summary>
+        /// Set member expiries, with per-member codes; a time at or before now deletes the member.
+        /// <para>Redis: <c>SEXPIRE</c>, <c>SPEXPIRE</c>, <c>SEXPIREAT</c>, <c>SPEXPIREAT</c> (8.12).</para>
+        /// <para>Complexity: O(N) in the members in both modes.</para>
+        /// <para>Errors (<see cref="PepperX.Core.Exceptions.CommandException"/> with the Redis text):
+        /// <list type="bullet">
+        /// <item><description><c>WRONGTYPE Operation against a key holding the wrong kind of value</c> when a key holds
+        /// another type.</description></item>
+        /// <item><description><c>ERR invalid expire time in 'sexpire' command</c> (with the command name) when the
+        /// time is past Redis's member expiry ceiling.</description></item>
+        /// </list></para>
+        /// </summary>
+        /// <param name="context">Operation context (container, caller, clock).</param>
+        /// <param name="request">Request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        Task<SetMemberCodesResult> SetMemberExpireAsync(DataTypeContext context, SetMemberExpireRequest request, CancellationToken token = default);
+
+        /// <summary>
+        /// Remove member expiries, with per-member codes.
+        /// <para>Redis: <c>SPERSIST</c> (8.12).</para>
+        /// <para>Complexity: O(N) in the members in both modes.</para>
+        /// <para>Errors (<see cref="PepperX.Core.Exceptions.CommandException"/> with the Redis text):
+        /// <list type="bullet">
+        /// <item><description><c>WRONGTYPE Operation against a key holding the wrong kind of value</c> when a key holds
+        /// another type.</description></item>
+        /// </list></para>
+        /// </summary>
+        /// <param name="context">Operation context (container, caller, clock).</param>
+        /// <param name="request">Request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        Task<SetMemberCodesResult> SetMemberPersistAsync(DataTypeContext context, SetMembersRequest request, CancellationToken token = default);
+
+        /// <summary>
+        /// Member expiries and the engine's now.
+        /// <para>Redis: <c>STTL</c>, <c>SPTTL</c>, <c>SEXPIRETIME</c>, <c>SPEXPIRETIME</c> (8.12).</para>
+        /// <para>Complexity: O(N) in the members in both modes.</para>
+        /// <para>Errors (<see cref="PepperX.Core.Exceptions.CommandException"/> with the Redis text):
+        /// <list type="bullet">
+        /// <item><description><c>WRONGTYPE Operation against a key holding the wrong kind of value</c> when a key holds
+        /// another type.</description></item>
+        /// </list></para>
+        /// </summary>
+        /// <param name="context">Operation context (container, caller, clock).</param>
+        /// <param name="request">Request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        Task<SetMemberExpiryResult> SetMemberExpiryAsync(DataTypeContext context, SetMembersRequest request, CancellationToken token = default);
     }
 }

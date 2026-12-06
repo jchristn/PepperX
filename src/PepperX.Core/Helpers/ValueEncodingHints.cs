@@ -26,6 +26,12 @@ namespace PepperX.Core.Helpers
         public const string RawString = "raw";
 
         /// <summary>
+        /// A hash that has grown past Redis's listpack limits and so holds the <c>hashtable</c> encoding for good, as in
+        /// Redis (Durable mode reports it in <c>OBJECT ENCODING</c>).
+        /// </summary>
+        public const string Hashtable = "hashtable";
+
+        /// <summary>
         /// Whether a hint is one PepperX produces.
         /// </summary>
         /// <param name="hint">Hint, or null.</param>
@@ -35,7 +41,8 @@ namespace PepperX.Core.Helpers
             return hint == null
                 || String.Equals(hint, HyperLogLog, StringComparison.Ordinal)
                 || String.Equals(hint, Geo, StringComparison.Ordinal)
-                || String.Equals(hint, RawString, StringComparison.Ordinal);
+                || String.Equals(hint, RawString, StringComparison.Ordinal)
+                || String.Equals(hint, Hashtable, StringComparison.Ordinal);
         }
     }
 }

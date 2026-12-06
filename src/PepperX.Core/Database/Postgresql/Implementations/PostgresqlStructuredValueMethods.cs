@@ -140,6 +140,25 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
         }
 
+        /// <summary>
+        /// Set a structured row's encoding hint inside the command's transaction.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">The command's transaction.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="hint">Hint, or null to clear it.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public async Task SetEncodingHintAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string extentId, string? hint, CancellationToken token = default)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(StructuredValueQueries.SetEncodingHint, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("id", extentId);
+                cmd.Parameters.Add(new NpgsqlParameter("hint", NpgsqlTypes.NpgsqlDbType.Varchar) { Value = (object?)hint ?? DBNull.Value });
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
         /// <inheritdoc />
         public async Task<StructuredValueSnapshot?> ReadSnapshotAsync(string extentId, CancellationToken token = default)
         {

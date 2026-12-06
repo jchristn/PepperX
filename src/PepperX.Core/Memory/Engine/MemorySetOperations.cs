@@ -8,6 +8,7 @@ namespace PepperX.Core.Memory.Engine
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Sets;
     using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
 
     /// <summary>
     /// Memory-mode operations for sets (<see cref="ISetEngine"/>), over <see cref="MemoryEngineCore"/>. A set
@@ -247,31 +248,43 @@ namespace PepperX.Core.Memory.Engine
                 MemoryEntry? sourceEntry;
                 MemoryEntry? destinationEntry;
                 MemorySetValue? source = _Core.Lookup<MemorySetValue>(container, request.Source, out sourceEntry);
-                MemorySetValue? destination = _Core.Lookup<MemorySetValue>(container, request.Destination, out destinationEntry);
+                // Redis answers 0 for a missing source before checking the destination's type.
                 if (source == null || sourceEntry == null) return result;
+                MemorySetValue? destination = _Core.Lookup<MemorySetValue>(container, request.Destination, out destinationEntry);
                 ByteKey member = new ByteKey(request.Member);
                 if (!source.Contains(member)) return result;
                 result.Value = true;
                 if (String.Equals(request.Source, request.Destination, StringComparison.Ordinal)) return result;
 
+                // The member moves with its expiry (D36); a member without one clears the destination's.
+                long sourceExpiry;
+                bool sourceHas = source.TryGetMemberExpiry(member, out sourceExpiry);
                 if (destination == null || destinationEntry == null)
                 {
                     MemorySetValue created = new MemorySetValue();
                     created.Add(member);
+                    if (sourceHas) created.SetMemberExpiry(member, sourceExpiry);
                     MemoryEntry inserted = _Core.Insert(container, request.Destination, created, _Core.DefaultExpiry(container));
                     source.Remove(member);
                     Finish(container, sourceEntry, "srem");
                     _Core.PublishModified(container, inserted, "sadd");
+                    if (sourceHas) _Core.PublishModified(container, inserted, "sexpire");
                     return result;
                 }
 
-                long reserved = _Core.Reserve(MemoryAccountant.SetMemberBytes(member.Length));
+                long reserved = _Core.Reserve(MemoryAccountant.SetMemberBytes(member.Length) + MemoryAccountant.SetMemberExpiryBytes);
                 bool added = destination.Add(member);
+                bool persisted = false;
+                if (sourceHas) destination.SetMemberExpiry(member, sourceExpiry);
+                else if (!added) persisted = destination.ClearMemberExpiry(member);
                 source.Remove(member);
                 Finish(container, sourceEntry, "srem");
                 _Core.Settle(container, destinationEntry, reserved);
+                _Core.Store.TrackFieldExpiry(destinationEntry);
                 _Core.Touched(destinationEntry);
                 if (added) _Core.PublishModified(container, destinationEntry, "sadd");
+                if (sourceHas) _Core.PublishModified(container, destinationEntry, "sexpire");
+                if (persisted) _Core.PublishModified(container, destinationEntry, "spersist");
                 return result;
             }
         }
@@ -321,7 +334,13 @@ namespace PepperX.Core.Memory.Engine
                 }
 
                 MemorySetValue value = new MemorySetValue();
-                foreach (ByteKey member in members) value.Add(member);
+                foreach (ByteKey member in members)
+                {
+                    value.Add(member);
+                    long expiry;
+                    if (TryStoredExpiry(request.Operation, sets, member, out expiry)) value.SetMemberExpiry(member, expiry);
+                }
+
                 MemoryEntry stored = _Core.Replace(container, existing, request.Destination, value, _Core.DefaultExpiry(container));
                 _Core.PublishModified(container, stored, command);
                 result.Count = members.Count;
@@ -367,12 +386,258 @@ namespace PepperX.Core.Memory.Engine
                 if (set == null) return result;
                 List<ByteKey> all = new List<ByteKey>(set.Members);
                 ulong next;
-                List<ByteKey> page = MemoryScanCursor.Page(all, _ScanHash, request.Cursor, request.Count, out next);
+                List<ByteKey> page;
+                if (IsCompact(all))
+                {
+                    // Redis returns a compact (intset or listpack) set whole, whatever the cursor and COUNT.
+                    page = all;
+                    next = 0;
+                }
+                else
+                {
+                    page = MemoryScanCursor.Page(all, _ScanHash, request.Cursor, request.Count, out next);
+                }
                 result.NextCursor = next;
                 foreach (ByteKey member in page)
                 {
                     if (request.Pattern != null && !GlobPattern.IsMatch(request.Pattern, member.Span)) continue;
                     result.Members.Add(member.Bytes);
+                }
+
+                return result;
+            }
+        }
+
+
+        /// <summary>
+        /// See <see cref="ISetEngine.SetAddExAsync"/>.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="request">Request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        internal async Task<BooleanResult> SetAddExAsync(DataTypeContext context, SetAddExRequest request, CancellationToken token)
+        {
+            BooleanResult result = new BooleanResult();
+            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, true, token).ConfigureAwait(false))
+            {
+                MemoryContainer container = held.Container!;
+                MemoryEntry? entry;
+                MemorySetValue? set = _Core.Lookup<MemorySetValue>(container, request.Key, out entry);
+                long nowMs = _Core.NowMs(context);
+                ExpirationSpec expiration = request.Expiration;
+                bool setsExpire = expiration.HasTime;
+                bool keepTtl = expiration.Kind == ExpirationKindEnum.KeepTtl;
+                long target = setsExpire ? TargetMs(expiration, nowMs, "saddex") : 0;
+
+                if (request.Condition == SetMemberAddConditionEnum.IfAllExist)
+                {
+                    if (set == null) return result;
+                    foreach (byte[] member in request.Members)
+                    {
+                        if (!set.Contains(new ByteKey(member))) return result;
+                    }
+                }
+                else if (request.Condition == SetMemberAddConditionEnum.IfNoneExist && set != null)
+                {
+                    foreach (byte[] member in request.Members)
+                    {
+                        if (set.Contains(new ByteKey(member))) return result;
+                    }
+                }
+
+                bool pastTime = setsExpire && target <= nowMs;
+                if (pastTime)
+                {
+                    if (set == null || entry == null) return result;
+                    int deleted = 0;
+                    foreach (byte[] member in request.Members)
+                    {
+                        if (set.Remove(new ByteKey(member))) deleted++;
+                    }
+
+                    if (deleted == 0) return result;
+                    result.Value = true;
+                    FinishMany(container, entry, 0, "srem");
+                    return result;
+                }
+
+                if (set == null || entry == null)
+                {
+                    MemorySetValue created = new MemorySetValue();
+                    foreach (byte[] member in request.Members)
+                    {
+                        ByteKey key = new ByteKey(member);
+                        created.Add(key);
+                        if (setsExpire) created.SetMemberExpiry(key, target);
+                    }
+
+                    result.Value = true;
+                    MemoryEntry inserted = _Core.Insert(container, request.Key, created, _Core.DefaultExpiry(container));
+                    _Core.PublishModified(container, inserted, "sadd");
+                    if (setsExpire) _Core.PublishModified(container, inserted, "sexpire");
+                    return result;
+                }
+
+                long growth = 0;
+                foreach (byte[] member in request.Members) growth += MemoryAccountant.SetMemberBytes(member.Length) + MemoryAccountant.SetMemberExpiryBytes;
+                long reserved = _Core.Reserve(growth);
+                int modified = 0;
+                foreach (byte[] member in request.Members)
+                {
+                    ByteKey key = new ByteKey(member);
+                    bool exists = set.Contains(key);
+                    long current = 0;
+                    bool has = exists && set.TryGetMemberExpiry(key, out current);
+                    bool changed = !exists || (setsExpire ? !has || current != target : has && !keepTtl);
+                    if (!changed) continue;
+                    modified++;
+                    set.Add(key);
+                    if (setsExpire) set.SetMemberExpiry(key, target);
+                    else if (!keepTtl) set.ClearMemberExpiry(key);
+                }
+
+                if (modified == 0)
+                {
+                    _Core.Store.ReleaseBytes(reserved);
+                    return result;
+                }
+
+                result.Value = true;
+                if (setsExpire) FinishMany(container, entry, reserved, "sadd", "sexpire");
+                else FinishMany(container, entry, reserved, "sadd");
+                return result;
+            }
+        }
+
+        /// <summary>
+        /// See <see cref="ISetEngine.SetMemberExpireAsync"/>.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="request">Request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        internal async Task<SetMemberCodesResult> SetMemberExpireAsync(DataTypeContext context, SetMemberExpireRequest request, CancellationToken token)
+        {
+            SetMemberCodesResult result = new SetMemberCodesResult();
+            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            {
+                MemoryEntry? entry;
+                MemorySetValue? set = _Core.Lookup<MemorySetValue>(held.Container, request.Key, out entry);
+                long nowMs = _Core.NowMs(context);
+                long target = TargetMs(request.Expiration, nowMs, ExpireCommandName(request.Expiration.Kind));
+                if (set == null || entry == null)
+                {
+                    for (int i = 0; i < request.Members.Count; i++) result.Codes.Add(-2);
+                    return result;
+                }
+
+                long reserved = _Core.Reserve(request.Members.Count * MemoryAccountant.SetMemberExpiryBytes);
+                bool updated = false;
+                bool deleted = false;
+                foreach (byte[] raw in request.Members)
+                {
+                    ByteKey member = new ByteKey(raw);
+                    if (!set.Contains(member))
+                    {
+                        result.Codes.Add(-2);
+                        continue;
+                    }
+
+                    long current;
+                    bool has = set.TryGetMemberExpiry(member, out current);
+                    if (!ExpiryConditionMet(request.Condition, has, current, target))
+                    {
+                        result.Codes.Add(0);
+                        continue;
+                    }
+
+                    if (target <= nowMs)
+                    {
+                        set.Remove(member);
+                        deleted = true;
+                        result.Codes.Add(2);
+                    }
+                    else
+                    {
+                        set.SetMemberExpiry(member, target);
+                        updated = true;
+                        result.Codes.Add(1);
+                    }
+                }
+
+                if (!updated && !deleted)
+                {
+                    _Core.Store.ReleaseBytes(reserved);
+                    return result;
+                }
+
+                if (deleted && updated) FinishMany(held.Container!, entry, reserved, "srem", "sexpire");
+                else FinishMany(held.Container!, entry, reserved, deleted ? "srem" : "sexpire");
+                return result;
+            }
+        }
+
+        /// <summary>
+        /// See <see cref="ISetEngine.SetMemberPersistAsync"/>.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="request">Request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        internal async Task<SetMemberCodesResult> SetMemberPersistAsync(DataTypeContext context, SetMembersRequest request, CancellationToken token)
+        {
+            SetMemberCodesResult result = new SetMemberCodesResult();
+            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            {
+                MemoryEntry? entry;
+                MemorySetValue? set = _Core.Lookup<MemorySetValue>(held.Container, request.Key, out entry);
+                bool changed = false;
+                foreach (byte[] raw in request.Members)
+                {
+                    ByteKey member = new ByteKey(raw);
+                    if (set == null || !set.Contains(member)) result.Codes.Add(-2);
+                    else if (set.ClearMemberExpiry(member))
+                    {
+                        result.Codes.Add(1);
+                        changed = true;
+                    }
+                    else result.Codes.Add(-1);
+                }
+
+                if (changed) FinishMany(held.Container!, entry!, 0, "spersist");
+                return result;
+            }
+        }
+
+        /// <summary>
+        /// See <see cref="ISetEngine.SetMemberExpiryAsync"/>.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="request">Request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        internal async Task<SetMemberExpiryResult> SetMemberExpiryAsync(DataTypeContext context, SetMembersRequest request, CancellationToken token)
+        {
+            SetMemberExpiryResult result = new SetMemberExpiryResult();
+            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            {
+                MemoryEntry? entry;
+                MemorySetValue? set = _Core.Lookup<MemorySetValue>(held.Container, request.Key, out entry);
+                _Core.Accessed(context, entry);
+                result.NowUnixMs = _Core.NowMs(context);
+                foreach (byte[] raw in request.Members)
+                {
+                    ByteKey member = new ByteKey(raw);
+                    SetMemberExpiry item = new SetMemberExpiry();
+                    if (set != null && set.Contains(member))
+                    {
+                        item.Exists = true;
+                        long expires;
+                        if (set.TryGetMemberExpiry(member, out expires)) item.ExpiresUnixMs = expires;
+                    }
+
+                    result.Members.Add(item);
                 }
 
                 return result;
@@ -386,9 +651,84 @@ namespace PepperX.Core.Memory.Engine
         private void Finish(MemoryContainer container, MemoryEntry entry, string command)
         {
             bool alive = _Core.Settle(container, entry, 0);
-            if (alive) _Core.Touched(entry);
+            if (alive)
+            {
+                _Core.Store.TrackFieldExpiry(entry);
+                _Core.Touched(entry);
+            }
+
             _Core.PublishModified(container, entry, command);
             if (!alive) _Core.PublishDeleted(container, entry, "del");
+        }
+
+        private void FinishMany(MemoryContainer container, MemoryEntry entry, long reserved, params string[] commands)
+        {
+            bool alive = _Core.Settle(container, entry, reserved);
+            if (alive)
+            {
+                _Core.Store.TrackFieldExpiry(entry);
+                _Core.Touched(entry);
+            }
+
+            foreach (string command in commands) _Core.PublishModified(container, entry, command);
+            if (!alive) _Core.PublishDeleted(container, entry, "del");
+        }
+
+        /// <summary>
+        /// The expiry a member stored by <c>SINTERSTORE</c>, <c>SUNIONSTORE</c>, or <c>SDIFFSTORE</c> gets, as Redis
+        /// merges it: sources without an expiry are ignored; the nearest of the rest for an intersection, the farthest
+        /// for a union, and the first set's for a difference.
+        /// </summary>
+        private static bool TryStoredExpiry(SetOperationEnum operation, List<MemorySetValue?> sets, ByteKey member, out long expiry)
+        {
+            expiry = 0;
+            if (operation == SetOperationEnum.Difference)
+            {
+                MemorySetValue? first = sets.Count > 0 ? sets[0] : null;
+                return first != null && first.TryGetMemberExpiry(member, out expiry);
+            }
+
+            bool found = false;
+            foreach (MemorySetValue? set in sets)
+            {
+                long candidate;
+                if (set == null || !set.TryGetMemberExpiry(member, out candidate)) continue;
+                if (!found || (operation == SetOperationEnum.Intersect ? candidate < expiry : candidate > expiry)) expiry = candidate;
+                found = true;
+            }
+
+            return found;
+        }
+
+        private static long TargetMs(ExpirationSpec expiration, long nowMs, string command)
+        {
+            long target;
+            if (!expiration.TryGetUnixMs(nowMs, out target) || target > SetCommandParser.MaxMemberExpiryUnixMs)
+                throw new CommandException(RedisErrors.InvalidExpireTime(command));
+            return target;
+        }
+
+        private static string ExpireCommandName(ExpirationKindEnum kind)
+        {
+            switch (kind)
+            {
+                case ExpirationKindEnum.Seconds: return "sexpire";
+                case ExpirationKindEnum.Milliseconds: return "spexpire";
+                case ExpirationKindEnum.UnixSeconds: return "sexpireat";
+                default: return "spexpireat";
+            }
+        }
+
+        private static bool ExpiryConditionMet(ExpiryConditionEnum condition, bool has, long current, long target)
+        {
+            switch (condition)
+            {
+                case ExpiryConditionEnum.IfNoExpiry: return !has;
+                case ExpiryConditionEnum.IfHasExpiry: return has;
+                case ExpiryConditionEnum.IfGreater: return has && target > current;
+                case ExpiryConditionEnum.IfLess: return !has || target < current;
+                default: return true;
+            }
         }
 
         private List<MemorySetValue?> Load(MemoryContainer container, List<string> keys)
@@ -507,6 +847,19 @@ namespace PepperX.Core.Memory.Engine
             List<ByteKey> chosen = new List<ByteKey>(take);
             for (int i = 0; i < take; i++) chosen.Add(all[i]);
             return chosen;
+        }
+
+        private static bool IsCompact(List<ByteKey> members)
+        {
+            if (members.Count > SetEncodingRules.IntsetEntries) return false;
+            bool integers = true;
+            long longest = 0;
+            foreach (ByteKey member in members)
+            {
+                if (integers && !SetEncodingRules.TryParseInteger(member.Bytes, out long _)) integers = false;
+                if (member.Length > longest) longest = member.Length;
+            }
+            return integers || SetEncodingRules.IsListpack(members.Count, longest);
         }
 
         private static ulong ScanHash(ByteKey member)

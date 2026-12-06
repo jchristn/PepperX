@@ -35,6 +35,10 @@ namespace PepperX.Core.Services
     /// <c>hexpired</c>; a hash left with no fields is deleted (<c>Deleted</c>). The member count counts expired
     /// fields until they are removed here or by a write.
     /// </para>
+    /// <para>
+    /// Expired set members (D36) are removed the same way, publishing <c>Modified</c> with command <c>sexpired</c>;
+    /// a set left with no members is deleted.
+    /// </para>
     /// </summary>
     public sealed class ExpirySweeperService : IDisposable
     {
@@ -137,13 +141,16 @@ namespace PepperX.Core.Services
                 }
 
                 long fields = await SweepHashFieldsAsync(token).ConfigureAwait(false);
+                long members = await SweepSetMembersAsync(token).ConfigureAwait(false);
                 long samples = await SweepTimeSeriesRetentionAsync(token).ConfigureAwait(false);
                 if (samples > 0) _Logging?.Debug(_Header + "trimmed " + samples + " time series sample(s) outside retention");
 
                 __act?.SetTag("pepperx.swept", claimedTotal);
                 __act?.SetTag("pepperx.swept_hash_fields", fields);
+                __act?.SetTag("pepperx.swept_set_members", members);
                 if (claimedTotal > 0) _Logging?.Debug(_Header + "reclaimed " + claimedTotal + " expired object(s)");
                 if (fields > 0) _Logging?.Debug(_Header + "removed " + fields + " expired hash field(s)");
+                if (members > 0) _Logging?.Debug(_Header + "removed " + members + " expired set member(s)");
                 return claimedTotal;
             }
             catch (Exception __ex)
@@ -188,6 +195,44 @@ namespace PepperX.Core.Services
                     catch (Exception ex) when (!(ex is OperationCanceledException))
                     {
                         _Logging?.Debug(_Header + "hash field sweep of extent " + candidate.Id + " deferred: " + ex.Message);
+                    }
+                }
+
+                if (candidates.Count < _Settings.SweepBatchSize) break;
+            }
+            return removed;
+        }
+
+        /// <summary>
+        /// Remove expired set members now (D36; PostgreSQL only, a no-op on other drivers), in batches of
+        /// <see cref="ExpirySettings.SweepBatchSize"/> sets up to <see cref="ExpirySettings.MaxBatchesPerPass"/>.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The number of expired members removed.</returns>
+        public async Task<long> SweepSetMembersAsync(CancellationToken token = default)
+        {
+            PostgresqlMetadataDatabaseDriver? pg = _Db as PostgresqlMetadataDatabaseDriver;
+            if (pg == null) return 0;
+
+            long removed = 0;
+            for (int batch = 0; batch < _Settings.MaxBatchesPerPass; batch++)
+            {
+                token.ThrowIfCancellationRequested();
+                List<Extent> candidates;
+                await using (NpgsqlConnection connection = await pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+                {
+                    candidates = await pg.Sets.ExpiredMemberCandidatesAsync(connection, _Settings.SweepBatchSize, token).ConfigureAwait(false);
+                }
+
+                foreach (Extent candidate in candidates)
+                {
+                    try
+                    {
+                        removed += await SweepHashAsync(pg, candidate, token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (!(ex is OperationCanceledException))
+                    {
+                        _Logging?.Debug(_Header + "set member sweep of extent " + candidate.Id + " deferred: " + ex.Message);
                     }
                 }
 
@@ -272,22 +317,32 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Remove one hash's expired fields under its key lock, in its own transaction; publish after commit.
+        /// Remove one hash's expired fields, or one set's expired members (by the candidate's value type), under its
+        /// key lock, in its own transaction; publish after commit.
         /// </summary>
         private async Task<long> SweepHashAsync(PostgresqlMetadataDatabaseDriver pg, Extent candidate, CancellationToken token)
         {
             MemberCountResult purged;
             StructuredValueCounters counters;
             Extent? tomb = null;
+            bool isSet = candidate.ValueType == ValueTypeEnum.Set;
             await using (NpgsqlConnection connection = await pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
                 await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
                 {
                     long lockId = KeyLockOrder.LockId(candidate.ContainerId, candidate.Key);
                     if (!await pg.Hashes.TryKeyLockAsync(connection, tx, lockId, token).ConfigureAwait(false)) return 0;
-                    if (!await pg.Hashes.IsLiveHashAsync(connection, tx, candidate.Id, token).ConfigureAwait(false)) return 0;
+                    if (isSet)
+                    {
+                        if (!await pg.Sets.IsLiveSetAsync(connection, tx, candidate.Id, token).ConfigureAwait(false)) return 0;
+                        purged = await pg.Sets.PurgeExpiredAsync(connection, tx, candidate.Id, DateTime.UtcNow, token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        if (!await pg.Hashes.IsLiveHashAsync(connection, tx, candidate.Id, token).ConfigureAwait(false)) return 0;
+                        purged = await pg.Hashes.PurgeExpiredAsync(connection, tx, candidate.Id, token).ConfigureAwait(false);
+                    }
 
-                    purged = await pg.Hashes.PurgeExpiredAsync(connection, tx, candidate.Id, token).ConfigureAwait(false);
                     if (purged.Count == 0) return 0;
 
                     counters = await pg.Structured.TouchAsync(connection, tx, candidate.Id, -purged.Count, -purged.Bytes, token).ConfigureAwait(false);
@@ -303,7 +358,7 @@ namespace PepperX.Core.Services
             if (_Events != null && _Events.Enabled)
             {
                 string name = await ContainerNameAsync(candidate.ContainerId, token).ConfigureAwait(false);
-                _Events.Publish(HashEvent(ObjectEventTypeEnum.Modified, candidate, name, "hexpired", counters.Version, counters.MemberBytes));
+                _Events.Publish(HashEvent(ObjectEventTypeEnum.Modified, candidate, name, isSet ? "sexpired" : "hexpired", counters.Version, counters.MemberBytes));
                 if (tomb != null) _Events.Publish(HashEvent(ObjectEventTypeEnum.Deleted, candidate, name, null, tomb.Version, tomb.SizeBytes));
             }
 
@@ -373,7 +428,7 @@ namespace PepperX.Core.Services
                 Key = candidate.Key,
                 ExtentId = candidate.Id,
                 SizeBytes = sizeBytes,
-                ValueType = ValueTypeEnum.Hash,
+                ValueType = candidate.ValueType,
                 Command = command,
                 Version = version,
                 TimestampUtc = DateTime.UtcNow

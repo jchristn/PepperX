@@ -7,6 +7,7 @@ namespace PepperX.Core.Memory.Engine
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.DataTypes.Sets;
     using PepperX.Core.DataTypes.SortedSets;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
@@ -571,6 +572,20 @@ namespace PepperX.Core.Memory.Engine
             {
                 MemorySortedSetValue? value = Read(context, held.Container, request.Key);
                 if (value == null) return result;
+                if (IsListpack(value))
+                {
+                    // Redis returns a listpack sorted set whole, in score order, whatever the cursor and COUNT.
+                    List<SkipListEntry> ordered = new List<SkipListEntry>((int)value.MemberCount);
+                    value.Index.CopyRange(1, value.MemberCount, false, ordered);
+                    foreach (SkipListEntry e in ordered)
+                    {
+                        if (request.Pattern != null && !GlobPattern.IsMatch(request.Pattern, e.Member.Span)) continue;
+                        result.Entries.Add(new SortedSetEntry(e.Member.Bytes, e.Score));
+                    }
+
+                    return result;
+                }
+
                 List<KeyValuePair<ByteKey, double>> items = new List<KeyValuePair<ByteKey, double>>(value.Scores);
                 ulong next;
                 List<KeyValuePair<ByteKey, double>> page = MemoryScanCursor.Page(items, ScanHash, request.Cursor, request.Count, out next);
@@ -695,6 +710,16 @@ namespace PepperX.Core.Memory.Engine
                 if (first > 0) result.Count = last - first + 1;
                 return result;
             }
+        }
+
+        private static bool IsListpack(MemorySortedSetValue value)
+        {
+            if (value.MemberCount > SetEncodingRules.ListpackEntries) return false;
+            foreach (KeyValuePair<ByteKey, double> pair in value.Scores)
+            {
+                if (pair.Key.Length > SetEncodingRules.ListpackValueBytes) return false;
+            }
+            return true;
         }
 
         private void SettleAndPublish(MemoryContainer container, MemoryEntry entry, string command)

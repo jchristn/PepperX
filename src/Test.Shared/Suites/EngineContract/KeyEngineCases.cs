@@ -323,6 +323,30 @@ namespace Test.Shared.Suites.EngineContract
             c.Reply("-ERR syntax error\r\n", "SORT", "teng:044:l", "LIMIT", "1");
             c.Reply("-ERR syntax error\r\n", "SORT", "teng:044:l", "BAD");
             cases.Add(c);
+
+            c = new EngineCase("T-ENG-044a", "KeyFlushAllAsync", "FLUSHALL empties every database in SYNC, ASYNC, and default modes and rejects other options", "FLUSHALL is never sent to the shared reference Redis; its error text (ERR syntax error) was checked with malformed forms only. The context is database 0 and its resolver maps databases 0 to 15");
+            c.EngineReply("+OK\r\n", "MSET", "teng:044a:a", "1", "teng:044a:b", "2");
+            c.EngineReply(":1\r\n", "SADD", "teng:044a:s", "x");
+            c.EngineReply(":1\r\n", "COPY", "teng:044a:a", "teng:044a:a", "DB", "1");
+            c.EngineReply(":0\r\n", "COPY", "teng:044a:a", "teng:044a:a", "DB", "1");
+            c.EngineReply("+OK\r\n", "FLUSHALL");
+            c.EngineReply(":0\r\n", "DBSIZE");
+            c.EngineReply("+OK\r\n", "SET", "teng:044a:a", "1");
+            c.EngineReply(":1\r\n", "COPY", "teng:044a:a", "teng:044a:a", "DB", "1");
+            c.EngineReply(":1\r\n", "DEL", "teng:044a:a");
+            c.EngineReply("+OK\r\n", "SET", "teng:044a:a", "1");
+            c.EngineReply(":1\r\n", "MOVE", "teng:044a:a", "2");
+            c.EngineReply("+OK\r\n", "FLUSHALL", "ASYNC");
+            c.EngineReply("+OK\r\n", "SET", "teng:044a:a", "1");
+            c.EngineReply(":1\r\n", "MOVE", "teng:044a:a", "2");
+            c.EngineReply("+OK\r\n", "FLUSHALL", "SYNC");
+            c.EngineReply("+OK\r\n", "SET", "teng:044a:a", "1");
+            c.EngineReply(":1\r\n", "MOVE", "teng:044a:a", "2");
+            c.EngineReply("+OK\r\n", "SET", "teng:044a:a", "1");
+            c.EngineReply("-ERR syntax error\r\n", "FLUSHALL", "FOO");
+            c.EngineReply("-ERR syntax error\r\n", "FLUSHALL", "ASYNC", "SYNC");
+            c.EngineReply(":1\r\n", "DBSIZE");
+            cases.Add(c);
         }
     }
 }

@@ -300,5 +300,24 @@ namespace PepperX.Core.DataTypes.KeySpace
         /// <param name="token">Cancellation token.</param>
         /// <returns>Result.</returns>
         Task<KeySortResult> KeySortAsync(DataTypeContext context, KeySortRequest request, CancellationToken token = default);
+
+        /// <summary>
+        /// Delete every key of every container that maps to a RESP database (D36), publishing <c>Deleted</c> for
+        /// each. The containers come from <see cref="DataTypeContext.ContainerResolver"/>; without a resolver, or
+        /// when it lists none, only the context's container is flushed. Memory mode takes each container gate's
+        /// write side in ascending container-id order (<see cref="KeyLockOrder.OrderContainers"/>); Durable mode
+        /// tombstones each container's keys in one transaction, as <see cref="KeyFlushAsync"/> does per container.
+        /// <para>Redis: <c>FLUSHALL</c>.</para>
+        /// <para>Complexity: O(N) in the keys of every container in both modes.</para>
+        /// <para>Errors (<see cref="PepperX.Core.Exceptions.CommandException"/> with the Redis text):
+        /// <list type="bullet">
+        /// <item><description>None (argument errors are the parser's).</description></item>
+        /// </list></para>
+        /// </summary>
+        /// <param name="context">Operation context (container, caller, clock).</param>
+        /// <param name="request">Request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        Task<OkResult> KeyFlushAllAsync(DataTypeContext context, KeyFlushRequest request, CancellationToken token = default);
     }
 }

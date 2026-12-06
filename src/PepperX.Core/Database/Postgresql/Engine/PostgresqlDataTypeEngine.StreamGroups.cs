@@ -22,6 +22,20 @@ namespace PepperX.Core.Database.Postgresql
     {
         #region Public-Methods-StreamGroups
 
+        /// <summary>
+        /// Redis 8.12 caps an <c>ENTRIESREAD</c> given to <c>XGROUP CREATE</c> or <c>SETID</c> at the stream's
+        /// entries-added counter; -1 is Redis's unknown counter.
+        /// </summary>
+        /// <param name="entriesRead">Requested counter, or null for unknown.</param>
+        /// <param name="entriesAdded">The stream's entries-added counter.</param>
+        /// <returns>Counter to store.</returns>
+        internal static long? ClampEntriesRead(long? entriesRead, long entriesAdded)
+        {
+            if (!entriesRead.HasValue || entriesRead.Value < 0) return null;
+            if (entriesRead.Value > entriesAdded) return entriesAdded;
+            return entriesRead;
+        }
+
         /// <inheritdoc/>
         public Task<OkResult> StreamGroupCreateAsync(DataTypeContext context, StreamGroupCreateRequest request, CancellationToken token = default)
         {
@@ -34,9 +48,11 @@ namespace PepperX.Core.Database.Postgresql
                     if (!request.MakeStream) throw new CommandException(RedisErrors.GroupKeyMissing);
                     extent = await s.CreateAsync(context.Container, request.Key, ValueTypeEnum.Stream, null, true, token).ConfigureAwait(false);
                 }
+                StreamMeta createMeta = await ReadStreamMetaAsync(s, extent, token).ConfigureAwait(false);
                 StreamId start = request.StartId;
-                if (request.StartKind == StreamReadStartKindEnum.NewEntries) start = (await ReadStreamMetaAsync(s, extent, token).ConfigureAwait(false)).LastId;
-                if (!await InsertStreamGroupAsync(s, extent, request.Group, start, request.EntriesRead, token).ConfigureAwait(false)) throw new CommandException(RedisErrors.BusyGroup);
+                if (request.StartKind == StreamReadStartKindEnum.NewEntries) start = createMeta.LastId;
+                long? entriesRead = ClampEntriesRead(request.EntriesRead, createMeta.EntriesAdded);
+                if (!await InsertStreamGroupAsync(s, extent, request.Group, start, entriesRead, token).ConfigureAwait(false)) throw new CommandException(RedisErrors.BusyGroup);
                 s.Changed(context.Container, extent, 0, 0, "xgroup-create");
                 return new OkResult();
             }, token);
@@ -51,8 +67,9 @@ namespace PepperX.Core.Database.Postgresql
                 Extent extent = await RequireGroupStreamAsync(s, context, request.Key, token).ConfigureAwait(false);
                 StreamGroupSnapshot? group = await GetStreamGroupAsync(s, extent, request.Group, token).ConfigureAwait(false);
                 if (group == null) throw new CommandException(RedisErrors.NoGroupForKey(request.Key, StreamText(request.Group)));
-                group.LastDeliveredId = request.StartKind == StreamReadStartKindEnum.NewEntries ? (await ReadStreamMetaAsync(s, extent, token).ConfigureAwait(false)).LastId : request.StartId;
-                group.EntriesRead = request.EntriesRead;
+                StreamMeta setMeta = await ReadStreamMetaAsync(s, extent, token).ConfigureAwait(false);
+                group.LastDeliveredId = request.StartKind == StreamReadStartKindEnum.NewEntries ? setMeta.LastId : request.StartId;
+                group.EntriesRead = ClampEntriesRead(request.EntriesRead, setMeta.EntriesAdded);
                 await UpdateStreamGroupAsync(s, extent, group, token).ConfigureAwait(false);
                 s.Changed(context.Container, extent, 0, 0, "xgroup-setid");
                 return new OkResult();

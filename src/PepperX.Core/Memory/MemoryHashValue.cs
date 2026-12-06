@@ -52,6 +52,43 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Whether the hash has the <c>hashtable</c> encoding: it once held more than
+        /// <see cref="ListpackEntries"/> fields or a field or value longer than <see cref="ListpackValueBytes"/>
+        /// bytes. Like Redis, a hash never goes back to <c>listpack</c> once converted. While it is a listpack,
+        /// <see cref="Fields"/> enumerates in insertion order (an overwrite keeps the field's place), as Redis's
+        /// listpack does.
+        /// </summary>
+        public bool IsHashtable
+        {
+            get
+            {
+                return _Hashtable;
+            }
+        }
+
+        /// <summary>
+        /// Redis's <c>hash-max-listpack-entries</c> default (512 in Redis 8).
+        /// </summary>
+        public static int ListpackEntries
+        {
+            get
+            {
+                return _ListpackEntries;
+            }
+        }
+
+        /// <summary>
+        /// Redis's <c>hash-max-listpack-value</c> default (64).
+        /// </summary>
+        public static int ListpackValueBytes
+        {
+            get
+            {
+                return _ListpackValueBytes;
+            }
+        }
+
+        /// <summary>
         /// The fields (read-only use; mutate through the methods so accounting stays exact).
         /// </summary>
         public IReadOnlyDictionary<ByteKey, byte[]> Fields
@@ -77,7 +114,12 @@ namespace PepperX.Core.Memory
 
         #region Private-Members
 
-        private readonly Dictionary<ByteKey, byte[]> _Fields = new Dictionary<ByteKey, byte[]>();
+        private static readonly int _ListpackEntries = 512;
+        private static readonly int _ListpackValueBytes = 64;
+
+        private Dictionary<ByteKey, byte[]> _Fields = new Dictionary<ByteKey, byte[]>();
+        private bool _Hashtable = false;
+        private bool _Holes = false;
         private readonly Dictionary<ByteKey, long> _Expiries = new Dictionary<ByteKey, long>();
         private long _ValueBytes = 0;
 
@@ -106,6 +148,7 @@ namespace PepperX.Core.Memory
         public bool Set(ByteKey field, byte[] value)
         {
             if (value == null) throw new ArgumentNullException(nameof(value));
+            if (!_Hashtable && (field.Length > _ListpackValueBytes || value.Length > _ListpackValueBytes)) _Hashtable = true;
             byte[]? existing;
             if (_Fields.TryGetValue(field, out existing))
             {
@@ -114,9 +157,21 @@ namespace PepperX.Core.Memory
                 return false;
             }
 
+            // A removal leaves a free slot the dictionary reuses on the next insert, which would put the new field
+            // in the removed one's place; a listpack appends it, so close the gaps first.
+            if (_Holes && !_Hashtable) Compact();
             _Fields[field] = value;
             _ValueBytes += MemoryAccountant.HashFieldBytes(field.Length, value.Length);
+            if (_Fields.Count > _ListpackEntries) _Hashtable = true;
             return true;
+        }
+
+        /// <summary>
+        /// Give the hash the <c>hashtable</c> encoding (a copy of a converted hash keeps it).
+        /// </summary>
+        public void MarkHashtable()
+        {
+            _Hashtable = true;
         }
 
         /// <summary>
@@ -143,6 +198,7 @@ namespace PepperX.Core.Memory
             byte[]? existing;
             if (!_Fields.TryGetValue(field, out existing)) return false;
             _Fields.Remove(field);
+            _Holes = true;
             _ValueBytes -= MemoryAccountant.HashFieldBytes(field.Length, existing.Length);
             if (_Expiries.Remove(field)) _ValueBytes -= MemoryAccountant.HashFieldExpiryBytes;
             return true;
@@ -223,6 +279,18 @@ namespace PepperX.Core.Memory
             long earliest = Int64.MaxValue;
             foreach (KeyValuePair<ByteKey, long> pair in _Expiries) if (pair.Value < earliest) earliest = pair.Value;
             return earliest;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private void Compact()
+        {
+            Dictionary<ByteKey, byte[]> compact = new Dictionary<ByteKey, byte[]>(_Fields.Count + 1);
+            foreach (KeyValuePair<ByteKey, byte[]> pair in _Fields) compact.Add(pair.Key, pair.Value);
+            _Fields = compact;
+            _Holes = false;
         }
 
         #endregion

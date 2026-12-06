@@ -21,7 +21,7 @@ namespace PepperX.Core.DataTypes.KeySpace
 
         /// <summary>
         /// Redis encoding name for <c>ENCODING</c> (<c>embstr</c>, <c>int</c>, <c>raw</c>, <c>listpack</c>,
-        /// <c>hashtable</c>, <c>quicklist</c>, <c>intset</c>, <c>skiplist</c>, <c>stream</c>), by Redis's
+        /// <c>hashtable</c>, <c>quicklist</c>, <c>intset</c>, <c>btree</c> (Redis 8.12 sorted sets), <c>stream</c>), by Redis's
         /// thresholds.
         /// </summary>
         public string? Encoding { get; set; }

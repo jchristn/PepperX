@@ -38,7 +38,12 @@ namespace PepperX.Core.Memory
         public long FieldsExpired { get; set; } = 0;
 
         /// <summary>
-        /// Keys removed because their last field expired.
+        /// Set members removed because they had expired (D36).
+        /// </summary>
+        public long MembersExpired { get; set; } = 0;
+
+        /// <summary>
+        /// Keys removed because their last field or member expired.
         /// </summary>
         public long KeysRemovedByFields { get; set; } = 0;
 

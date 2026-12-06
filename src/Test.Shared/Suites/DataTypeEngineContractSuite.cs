@@ -198,9 +198,10 @@ namespace Test.Shared.Suites
             }
             foreach (Type t in families) Check.True(typeof(IDataTypeEngine).IsAssignableFrom(t) || t.IsAssignableFrom(typeof(IDataTypeEngine)), t.Name + " is part of IDataTypeEngine");
 
-            // One rule: families outside FamilyGroups() share the numeric series T-ENG-001, T-ENG-002, ...; each
-            // group numbers its own cases T-ENG-<GROUP>-01, T-ENG-<GROUP>-02, ... Either way there is one case per
-            // operation, in interface order, and operation names are unique within a series.
+            // One rule: families outside FamilyGroups() share the numeric series T-ENG-001, T-ENG-002, ... (with
+            // lettered inserts such as T-ENG-044a); each group numbers its own cases T-ENG-<GROUP>-01,
+            // T-ENG-<GROUP>-02, ... Either way there is one case per operation, in interface order, and operation
+            // names are unique within a series.
             Dictionary<Type, string> groupOf = FamilyGroups();
             List<string> seriesOrder = new List<string>();
             Dictionary<string, List<string>> operations = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -238,11 +239,28 @@ namespace Test.Shared.Suites
                 List<EngineCase> mine = cases[series];
                 string label = series.Length == 0 ? "numeric series" : "group " + series;
                 Check.Equal(methods.Count, mine.Count, label + ": one case per operation (" + methods.Count + " operations)");
+                int number = 0;
+                char suffix = 'a';
                 for (int i = 0; i < mine.Count && i < methods.Count; i++)
                 {
-                    string id = series.Length == 0
-                        ? "T-ENG-" + (i + 1).ToString("000", System.Globalization.CultureInfo.InvariantCulture)
-                        : "T-ENG-" + series + "-" + (i + 1).ToString("00", System.Globalization.CultureInfo.InvariantCulture);
+                    // In the numeric series, an operation added after the numbering was published takes the previous
+                    // number plus a letter (T-ENG-044a, T-ENG-086a, ...), so later ids do not move.
+                    string id;
+                    if (series.Length > 0)
+                    {
+                        id = "T-ENG-" + series + "-" + (i + 1).ToString("00", System.Globalization.CultureInfo.InvariantCulture);
+                    }
+                    else if (mine[i].Id.Length == "T-ENG-000a".Length && number > 0)
+                    {
+                        id = "T-ENG-" + number.ToString("000", System.Globalization.CultureInfo.InvariantCulture) + suffix;
+                        suffix++;
+                    }
+                    else
+                    {
+                        number++;
+                        suffix = 'a';
+                        id = "T-ENG-" + number.ToString("000", System.Globalization.CultureInfo.InvariantCulture);
+                    }
                     Check.Equal(id, mine[i].Id, label + ": case ids are sequential");
                     Check.Equal(methods[i], mine[i].Method, id + " covers the operation in interface order");
                     Check.True(mine[i].Steps.Count > 0 || mine[i].TypedBody != null, id + " has steps or a typed body");

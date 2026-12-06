@@ -23,6 +23,8 @@ namespace PepperX.Core.Memory.Engine
 
         private static readonly string _NotDoubleMessage = "ERR One or more scores can't be converted into double";
         private static readonly int _ListpackEntries = 128;
+        private static readonly int _ListListpackBytes = 8192;
+        private static readonly int _EmbeddedKeyAndValue = 41;
         private static readonly int _ListpackValueBytes = 64;
         private static readonly int _IntsetEntries = 512;
         private static readonly int _EmbstrBytes = 44;
@@ -445,8 +447,11 @@ namespace PepperX.Core.Memory.Engine
                 {
                     sample.Clear();
                     if (_Core.Store.Keys.Sample(Random.Shared, _RandomSampleSize, sample) == 0) break;
-                    foreach (MemoryEntry entry in sample)
+                    // A small store returns every entry in insertion order, so start at a random position.
+                    int start = Random.Shared.Next(sample.Count);
+                    for (int i = 0; i < sample.Count; i++)
                     {
+                        MemoryEntry entry = sample[(start + i) % sample.Count];
                         if (entry.Removed || entry.IsExpiredAt(now)) continue;
                         if (!String.Equals(entry.ContainerId, container.Id, StringComparison.Ordinal)) continue;
                         result.Key = entry.Key;
@@ -500,25 +505,53 @@ namespace PepperX.Core.Memory.Engine
             if (container == null) return result;
             using (MemoryMultiLock held = await _Core.LockContainerAsync(container, token).ConfigureAwait(false))
             {
-                foreach (MemoryEntry entry in container.SnapshotEntries())
+                await FlushEntriesAsync(container, "flushdb", token).ConfigureAwait(false);
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// See <see cref="IKeyEngine.KeyFlushAllAsync"/>. Every container the resolver lists (or the context's
+        /// container when it lists none) is emptied under its gate's write side; the gates are taken in
+        /// <see cref="KeyLockOrder.OrderContainers"/> order (D9) and held until every container is empty. Inside a
+        /// transaction the context's container gate is already held and is not taken again.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="request">Request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        internal async Task<OkResult> KeyFlushAllAsync(DataTypeContext context, KeyFlushRequest request, CancellationToken token)
+        {
+            OkResult result = new OkResult();
+            List<string> ids = new List<string>();
+            if (context.ContainerResolver != null)
+            {
+                IReadOnlyList<DataTypeContainer> listed = await context.ContainerResolver.ListDatabasesAsync(token).ConfigureAwait(false);
+                foreach (DataTypeContainer listedContainer in listed) ids.Add(listedContainer.Id);
+            }
+
+            if (ids.Count == 0) ids.Add(context.Container.Id);
+            List<MemoryContainer> containers = new List<MemoryContainer>();
+            using (MemoryMultiLock held = new MemoryMultiLock(_Core.Store, Array.Empty<int>()))
+            {
+                foreach (string id in KeyLockOrder.OrderContainers(ids))
                 {
-                    if (entry.Removed) continue;
-                    if (_Core.InTransaction)
+                    MemoryContainer? container = _Core.Store.GetContainer(id);
+                    if (container == null || container.Removed) continue;
+                    bool alreadyHeld = _Core.InTransaction && String.Equals(id, context.Container.Id, StringComparison.Ordinal);
+                    if (!alreadyHeld)
                     {
-                        if (_Core.Remove(container, entry)) _Core.PublishDeleted(container, entry, "flushdb");
-                        continue;
+                        await container.Gate.EnterWriteAsync(token).ConfigureAwait(false);
+                        held.AddWriteGate(container);
                     }
 
-                    int stripe = _Core.Store.Locks.GetStripe(container.Id, entry.Key);
-                    await _Core.Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
-                    try
-                    {
-                        if (!entry.Removed && _Core.Remove(container, entry)) _Core.PublishDeleted(container, entry, "flushdb");
-                    }
-                    finally
-                    {
-                        _Core.Store.Locks.Release(stripe);
-                    }
+                    containers.Add(container);
+                }
+
+                foreach (MemoryContainer container in containers)
+                {
+                    await FlushEntriesAsync(container, "flushall", token).ConfigureAwait(false);
                 }
             }
 
@@ -759,6 +792,30 @@ namespace PepperX.Core.Memory.Engine
             return pattern.Length == 1 && pattern[0] == (byte)'#';
         }
 
+        private async Task FlushEntriesAsync(MemoryContainer container, string command, CancellationToken token)
+        {
+            foreach (MemoryEntry entry in container.SnapshotEntries())
+            {
+                if (entry.Removed) continue;
+                if (_Core.InTransaction)
+                {
+                    if (_Core.Remove(container, entry)) _Core.PublishDeleted(container, entry, command);
+                    continue;
+                }
+
+                int stripe = _Core.Store.Locks.GetStripe(container.Id, entry.Key);
+                await _Core.Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+                try
+                {
+                    if (!entry.Removed && _Core.Remove(container, entry)) _Core.PublishDeleted(container, entry, command);
+                }
+                finally
+                {
+                    _Core.Store.Locks.Release(stripe);
+                }
+            }
+        }
+
         private static bool Collect(MemoryEntry entry, List<byte[]> elements)
         {
             MemoryListValue? list = entry.Value as MemoryListValue;
@@ -904,12 +961,17 @@ namespace PepperX.Core.Memory.Engine
                 case ValueTypeEnum.List:
                     {
                         MemoryListValue list = (MemoryListValue)value;
-                        if (list.Count > _ListpackEntries) return "quicklist";
+                        // One listpack node holds up to 8 KiB (list-max-listpack-size -2), about two bytes of overhead
+                        // per entry plus the header; Redis has no count limit at this setting.
+                        long total = 6;
                         for (int i = 0; i < list.Count; i++)
                         {
-                            if (list.Get(i).Length > _ListpackValueBytes) return "quicklist";
+                            int length = list.Get(i).Length;
+                            if (length > _ListListpackBytes) return "quicklist";
+                            total += length + 2;
                         }
 
+                        if (total > _ListListpackBytes) return "quicklist";
                         return "listpack";
                     }
                 case ValueTypeEnum.Set:
@@ -925,35 +987,24 @@ namespace PepperX.Core.Memory.Engine
                             if (!integers && !small) break;
                         }
 
+                        if (set.ExpiryEncoding) return small ? "listpackex" : "hashtable";
                         if (integers) return "intset";
                         return small ? "listpack" : "hashtable";
                     }
                 case ValueTypeEnum.Hash:
                     {
                         MemoryHashValue hash = (MemoryHashValue)value;
-                        bool small = hash.Fields.Count <= _ListpackEntries;
-                        if (small)
-                        {
-                            foreach (KeyValuePair<ByteKey, byte[]> pair in hash.Fields)
-                            {
-                                if (pair.Key.Length > _ListpackValueBytes || pair.Value.Length > _ListpackValueBytes)
-                                {
-                                    small = false;
-                                    break;
-                                }
-                            }
-                        }
-
-                        if (!small) return "hashtable";
+                        if (hash.IsHashtable) return "hashtable";
                         return hash.FieldExpiryCount > 0 ? "listpackex" : "listpack";
                     }
                 case ValueTypeEnum.SortedSet:
                     {
                         MemorySortedSetValue zset = (MemorySortedSetValue)value;
-                        if (zset.Scores.Count > _ListpackEntries) return "skiplist";
+                        // Redis 8.12 keeps a sorted set past the listpack limits as a B+ tree (skiplist is transient).
+                        if (zset.Scores.Count > _ListpackEntries) return "btree";
                         foreach (KeyValuePair<ByteKey, double> pair in zset.Scores)
                         {
-                            if (pair.Key.Length > _ListpackValueBytes) return "skiplist";
+                            if (pair.Key.Length > _ListpackValueBytes) return "btree";
                         }
 
                         return "listpack";
@@ -975,6 +1026,9 @@ namespace PepperX.Core.Memory.Engine
             if (bytes.Length >= 4 && bytes[0] == (byte)'H' && bytes[1] == (byte)'Y' && bytes[2] == (byte)'L' && bytes[3] == (byte)'L') return "raw";
             long ignored;
             if (bytes.Length <= 20 && TryParseInteger(bytes, out ignored)) return "int";
+            // Redis 8 embeds the key and an embstr value in one 64-byte allocation: 17 bytes of object header, the
+            // key with a 2-byte sds header, and the value with 4 more, so key plus value must fit in 41 bytes.
+            if (Encoding.UTF8.GetByteCount(entry.Key) + length > _EmbeddedKeyAndValue) return "raw";
             return "embstr";
         }
 

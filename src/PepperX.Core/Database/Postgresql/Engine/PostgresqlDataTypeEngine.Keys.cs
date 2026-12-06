@@ -3,6 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System;
     using System.Collections.Generic;
     using System.Globalization;
+    using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
@@ -14,6 +15,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.DataTypes.KeySpace;
     using PepperX.Core.DataTypes.Vectors;
     using PepperX.Core.Enums;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
 
@@ -24,7 +26,9 @@ namespace PepperX.Core.Database.Postgresql
     {
         #region Private-Members-Keys
 
-        private const int _HashListpackEntries = 128;
+        private const int _ListpackEntries = 128;
+        private const int _HashListpackEntries = 512;
+        private const int _EmbeddedKeyAndValue = 41;
         private const int _ListpackValue = 64;
         private const int _SetIntsetEntries = 512;
         private const int _ListListpackBytes = 8192;
@@ -321,27 +325,29 @@ namespace PepperX.Core.Database.Postgresql
         {
             return RunAsync(context, Array.Empty<string>(), async s =>
             {
-                List<Extent> tombs = new List<Extent>();
-                await using (NpgsqlCommand cmd = s.Command(EngineQueries.TombstoneContainerReturning + PostgresqlExtentMethods.Columns + ";"))
+                await FlushContainerAsync(s, context.Container, token).ConfigureAwait(false);
+                return new OkResult();
+            }, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<OkResult> KeyFlushAllAsync(DataTypeContext context, KeyFlushRequest request, CancellationToken token = default)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return RunAsync(context, Array.Empty<string>(), async s =>
+            {
+                Dictionary<string, DataTypeContainer> byId = new Dictionary<string, DataTypeContainer>(StringComparer.Ordinal);
+                if (context.ContainerResolver != null)
                 {
-                    cmd.Parameters.AddWithValue("cid", context.Container.Id);
-                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                    {
-                        while (await reader.ReadAsync(token).ConfigureAwait(false)) tombs.Add(Converters.ReadExtent(reader));
-                    }
+                    IReadOnlyList<DataTypeContainer> listed = await context.ContainerResolver.ListDatabasesAsync(token).ConfigureAwait(false);
+                    foreach (DataTypeContainer c in listed) byId[c.Id] = c;
                 }
+                if (byId.Count == 0) byId[context.Container.Id] = context.Container;
 
-                long bytes = 0;
-                foreach (Extent t in tombs) bytes += t.SizeBytes;
-                if (tombs.Count > 0) await PostgresqlExtentMethods.AdjustCountersAsync(s.Connection, s.Transaction, context.Container.Id, -tombs.Count, -bytes, token).ConfigureAwait(false);
-
-                Cache.Get(context.Container.Id)?.Clear();
-                foreach (Extent t in tombs)
+                // One transaction purges every container, in the same order the Memory engine takes their gates (D9).
+                foreach (string id in KeyLockOrder.OrderContainers(byId.Keys))
                 {
-                    bool expired = t.ExpiresUtc.HasValue && t.ExpiresUtc.Value <= s.Now;
-                    s.QueueEvent(expired ? ObjectEventTypeEnum.Expired : ObjectEventTypeEnum.Deleted, context.Container, t, null);
-                    Extent tomb = t;
-                    s.AfterCommit(() => DestroyAsync(tomb));
+                    await FlushContainerAsync(s, byId[id], token).ConfigureAwait(false);
                 }
                 return new OkResult();
             }, token);
@@ -523,6 +529,36 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
+        /// Tombstone every key of a container in the session's transaction (<c>FLUSHDB</c>, and each container of
+        /// <c>FLUSHALL</c>): release its counters, clear its cache, and queue the events and the destruction.
+        /// </summary>
+        private async Task FlushContainerAsync(PostgresqlEngineSession s, DataTypeContainer container, CancellationToken token)
+        {
+            List<Extent> tombs = new List<Extent>();
+            await using (NpgsqlCommand cmd = s.Command(EngineQueries.TombstoneContainerReturning + PostgresqlExtentMethods.Columns + ";"))
+            {
+                cmd.Parameters.AddWithValue("cid", container.Id);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) tombs.Add(Converters.ReadExtent(reader));
+                }
+            }
+
+            long bytes = 0;
+            foreach (Extent t in tombs) bytes += t.SizeBytes;
+            if (tombs.Count > 0) await PostgresqlExtentMethods.AdjustCountersAsync(s.Connection, s.Transaction, container.Id, -tombs.Count, -bytes, token).ConfigureAwait(false);
+
+            Cache.Get(container.Id)?.Clear();
+            foreach (Extent t in tombs)
+            {
+                bool expired = t.ExpiresUtc.HasValue && t.ExpiresUtc.Value <= s.Now;
+                s.QueueEvent(expired ? ObjectEventTypeEnum.Expired : ObjectEventTypeEnum.Deleted, container, t, null);
+                Extent tomb = t;
+                s.AfterCommit(() => DestroyAsync(tomb));
+            }
+        }
+
+        /// <summary>
         /// Copy a value to a missing destination key (the caller deleted any destination): strings are rewritten;
         /// structured values get a new row with the same type, expiry, labels, tags, and members.
         /// </summary>
@@ -571,7 +607,7 @@ namespace PepperX.Core.Database.Postgresql
                 cmd.Parameters.AddWithValue("src", source.Id);
                 cmd.Parameters.AddWithValue("dst", copy.Id);
                 s.AddNow(cmd);
-                if (source.ValueType == ValueTypeEnum.Hash)
+                if (source.ValueType == ValueTypeEnum.Hash || source.ValueType == ValueTypeEnum.Set)
                 {
                     await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
@@ -611,9 +647,12 @@ namespace PepperX.Core.Database.Postgresql
                         byte[] value = await s.ReadStringAsync(container, e, token).ConfigureAwait(false);
                         if (IsRedisInteger(value)) return "int";
                     }
-                    return e.SizeBytes <= _EmbstrLimit ? "embstr" : "raw";
+                    // Redis 8 embeds the key and an embstr value in one 64-byte allocation: 17 bytes of object header,
+                    // the key with a 2-byte sds header, and the value with 4 more, so key plus value must fit in 41 bytes.
+                    return e.SizeBytes <= _EmbstrLimit && Encoding.UTF8.GetByteCount(e.Key) + e.SizeBytes <= _EmbeddedKeyAndValue ? "embstr" : "raw";
                 case ValueTypeEnum.Hash:
                     {
+                        if (String.Equals(e.EncodingHint, ValueEncodingHints.Hashtable, StringComparison.Ordinal)) return "hashtable";
                         long count = 0;
                         long longest = 0;
                         bool ttl = false;
@@ -668,7 +707,9 @@ namespace PepperX.Core.Database.Postgresql
                                 while (await reader.ReadAsync(token).ConfigureAwait(false)) sample.Add((byte[])reader.GetValue(0));
                             }
                         }
-                        if (sample.Count <= _SetIntsetEntries)
+                        // A set with a member expiry is kept in an expiry-capable encoding (D36).
+                        bool expiring = await Pg.Sets.HasExpiryAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false);
+                        if (sample.Count <= _SetIntsetEntries && !expiring)
                         {
                             bool ints = true;
                             foreach (byte[] m in sample)
@@ -681,14 +722,14 @@ namespace PepperX.Core.Database.Postgresql
                             }
                             if (ints) return "intset";
                         }
-                        if (sample.Count <= _HashListpackEntries)
+                        if (sample.Count <= _ListpackEntries)
                         {
                             bool small = true;
                             foreach (byte[] m in sample)
                             {
                                 if (m.Length > _ListpackValue) small = false;
                             }
-                            if (small) return "listpack";
+                            if (small) return expiring ? "listpackex" : "listpack";
                         }
                         return "hashtable";
                     }
@@ -708,7 +749,8 @@ namespace PepperX.Core.Database.Postgresql
                                 }
                             }
                         }
-                        return count <= _HashListpackEntries && longest <= _ListpackValue ? "listpack" : "skiplist";
+                        // Redis 8.12 keeps a sorted set past the listpack limits as a B+ tree (skiplist is transient).
+                        return count <= _ListpackEntries && longest <= _ListpackValue ? "listpack" : "btree";
                     }
                 case ValueTypeEnum.Stream:
                     return "stream";

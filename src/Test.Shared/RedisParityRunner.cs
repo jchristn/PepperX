@@ -1,0 +1,303 @@
+namespace Test.Shared
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Globalization;
+    using System.Text;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// Runs a <see cref="RedisScript"/> against the pinned Redis (<see cref="RedisReference"/>) and a PepperX
+    /// target (the shared server of <see cref="TestTarget.Current"/>), under RESP2 and RESP3, and requires the same
+    /// reply from both for every step, compared as the step says (M20-03). Both servers get the same fresh key
+    /// prefix per run and both are cleaned of it afterwards. Steps run in database 9 on both servers; a script that
+    /// moves or copies keys to another database uses database 10, which is cleaned too.
+    /// </summary>
+    public static class RedisParityRunner
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// The database scripts run in on both servers.
+        /// </summary>
+        public static int Database { get; set; } = 9;
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// A Touchstone case that runs scripts against Redis and the current target (skipped without Redis).
+        /// </summary>
+        /// <param name="suiteId">Suite id.</param>
+        /// <param name="caseId">Case id.</param>
+        /// <param name="displayName">Display name.</param>
+        /// <param name="scripts">Scripts.</param>
+        /// <returns>Case.</returns>
+        public static TestCaseDescriptor Case(string suiteId, string caseId, string displayName, params RedisScript[] scripts)
+        {
+            if (!RedisReference.IsAvailable()) return new TestCaseDescriptor(suiteId, caseId, displayName, _ => Task.CompletedTask, skipReason: RedisReference.SkipReason);
+            // Built for the Durable target; TestTarget.Retarget lifts this skip for the Memory target.
+            if (!PostgresTestFixture.IsAvailable()) return new TestCaseDescriptor(suiteId, caseId, displayName, _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable");
+            return new TestCaseDescriptor(suiteId, caseId, displayName, async ct =>
+            {
+                foreach (RedisScript script in scripts) await CheckAsync(script, ct).ConfigureAwait(false);
+            });
+        }
+
+        /// <summary>
+        /// A case from script text.
+        /// </summary>
+        /// <param name="suiteId">Suite id.</param>
+        /// <param name="caseId">Case id.</param>
+        /// <param name="displayName">Display name.</param>
+        /// <param name="text">Script text.</param>
+        /// <returns>Case.</returns>
+        public static TestCaseDescriptor Case(string suiteId, string caseId, string displayName, string text)
+        {
+            return Case(suiteId, caseId, displayName, RedisScript.Parse(caseId, text));
+        }
+
+        /// <summary>
+        /// Run a script against Redis and the current PepperX target under both protocols; throws on the first
+        /// mismatch, naming the step and both replies.
+        /// </summary>
+        /// <param name="script">Script.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public static async Task CheckAsync(RedisScript script, CancellationToken token)
+        {
+            RestTestServer server = await SharedServer.GetAsync(token).ConfigureAwait(false);
+            string pepperx = "127.0.0.1:" + server.RespPort;
+            foreach (int protocol in new int[] { 2, 3 })
+            {
+                string prefix = "rps" + Guid.NewGuid().ToString("N").Substring(0, 10) + ":";
+                Task<List<string>> redisRun = RunAsync(RedisReference.Endpoint, script, prefix, protocol, token);
+                Task<List<string>> pxRun = RunAsync(pepperx, script, prefix, protocol, token);
+                List<string> redisReplies;
+                List<string> pxReplies;
+                try
+                {
+                    redisReplies = await redisRun.ConfigureAwait(false);
+                    pxReplies = await pxRun.ConfigureAwait(false);
+                }
+                finally
+                {
+                    await CleanAsync(RedisReference.Endpoint, prefix, token).ConfigureAwait(false);
+                    await CleanAsync(pepperx, prefix, token).ConfigureAwait(false);
+                }
+
+                int r = 0;
+                foreach (RedisScriptStep step in script.Steps)
+                {
+                    if (step.OnlyProtocol != 0 && step.OnlyProtocol != protocol) continue;
+                    string expected = redisReplies[r];
+                    string actual = pxReplies[r];
+                    r++;
+                    if (!Matches(step, expected, actual))
+                    {
+                        throw new Exception("Assertion failed: " + script.Name + " RESP" + protocol + " step " + r + " [" + step.Line + "]: Redis " + Escape(expected) + " PepperX " + Escape(actual));
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Run a script against one server and return the raw replies.
+        /// </summary>
+        /// <param name="endpoint">host:port.</param>
+        /// <param name="script">Script.</param>
+        /// <param name="prefix">Key prefix.</param>
+        /// <param name="protocol">2 or 3.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Replies, one per step run under the protocol.</returns>
+        public static async Task<List<string>> RunAsync(string endpoint, RedisScript script, string prefix, int protocol, CancellationToken token)
+        {
+            List<string> replies = new List<string>();
+            using (RawResp client = await RawResp.ConnectAsync(endpoint, token).ConfigureAwait(false))
+            {
+                if (protocol == 3) await client.CommandAsync("HELLO", "3").ConfigureAwait(false);
+                await client.CommandAsync("SELECT", Database.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+                foreach (RedisScriptStep step in script.Steps)
+                {
+                    if (step.OnlyProtocol != 0 && step.OnlyProtocol != protocol) continue;
+                    replies.Add(await client.CommandAsync(step.Resolve(prefix)).ConfigureAwait(false));
+                }
+            }
+            return replies;
+        }
+
+        /// <summary>
+        /// Whether two raw replies agree under a step's comparison.
+        /// </summary>
+        /// <param name="step">Step.</param>
+        /// <param name="expected">Redis's reply.</param>
+        /// <param name="actual">PepperX's reply.</param>
+        /// <returns>True when they agree.</returns>
+        public static bool Matches(RedisScriptStep step, string expected, string actual)
+        {
+            switch (step.Mode)
+            {
+                case RedisCompareModeEnum.Ignore:
+                    return true;
+                case RedisCompareModeEnum.Exact:
+                    return expected == actual;
+                case RedisCompareModeEnum.Type:
+                    return expected.Length > 0 && actual.Length > 0 && expected[0] == actual[0];
+                case RedisCompareModeEnum.Length:
+                    return FirstLine(expected) == FirstLine(actual);
+                case RedisCompareModeEnum.Near:
+                    long a;
+                    long b;
+                    if (!TryInteger(expected, out a) || !TryInteger(actual, out b)) return expected == actual;
+                    return Math.Abs(a - b) <= step.Tolerance;
+                case RedisCompareModeEnum.Unordered:
+                    return Canonical(expected, 1) == Canonical(actual, 1);
+                case RedisCompareModeEnum.UnorderedPairs:
+                    return Canonical(expected, 2) == Canonical(actual, 2);
+                default:
+                    return expected == actual;
+            }
+        }
+
+        /// <summary>
+        /// Escape a raw reply for a message.
+        /// </summary>
+        /// <param name="wire">Wire text.</param>
+        /// <returns>Escaped text.</returns>
+        public static string Escape(string wire)
+        {
+            string text = wire.Replace("\r", "\\r").Replace("\n", "\\n");
+            return text.Length > 600 ? text.Substring(0, 600) + "..." : text;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static async Task CleanAsync(string endpoint, string prefix, CancellationToken token)
+        {
+            try
+            {
+                using (RawResp client = await RawResp.ConnectAsync(endpoint, token).ConfigureAwait(false))
+                {
+                    foreach (int db in new int[] { Database, Database + 1 })
+                    {
+                        await client.CommandAsync("SELECT", db.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+                        string cursor = "0";
+                        do
+                        {
+                            string reply = await client.CommandAsync("SCAN", cursor, "MATCH", prefix + "*", "COUNT", "1000").ConfigureAwait(false);
+                            List<string> items = BulkItems(reply);
+                            if (items.Count == 0) break;
+                            cursor = items[0];
+                            if (items.Count > 1)
+                            {
+                                List<string> del = new List<string> { "DEL" };
+                                for (int i = 1; i < items.Count; i++) del.Add(items[i]);
+                                await client.CommandAsync(del.ToArray()).ConfigureAwait(false);
+                            }
+                        }
+                        while (cursor != "0");
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // Cleanup is best effort.
+            }
+        }
+
+        private static List<string> BulkItems(string wire)
+        {
+            // The bulk strings of a SCAN reply, in order: the cursor, then the keys.
+            List<string> items = new List<string>();
+            int i = 0;
+            while (i < wire.Length)
+            {
+                int eol = wire.IndexOf("\r\n", i, StringComparison.Ordinal);
+                if (eol < 0) break;
+                string line = wire.Substring(i, eol - i);
+                i = eol + 2;
+                if (line.Length > 0 && line[0] == '$')
+                {
+                    int len = Int32.Parse(line.Substring(1), CultureInfo.InvariantCulture);
+                    if (len < 0) continue;
+                    items.Add(wire.Substring(i, len));
+                    i += len + 2;
+                }
+            }
+            return items;
+        }
+
+        private static string FirstLine(string wire)
+        {
+            int eol = wire.IndexOf("\r\n", StringComparison.Ordinal);
+            return eol < 0 ? wire : wire.Substring(0, eol);
+        }
+
+        private static bool TryInteger(string wire, out long value)
+        {
+            value = 0;
+            if (wire.Length < 2 || wire[0] != ':') return false;
+            return Int64.TryParse(FirstLine(wire).Substring(1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value);
+        }
+
+        private static string Canonical(string wire, int group)
+        {
+            // Split the top-level aggregate into its elements, group them (pairs for maps and field/value arrays),
+            // and sort the groups, so order does not matter.
+            int pos = 0;
+            string header = FirstLine(wire);
+            if (header.Length == 0 || "*~%>".IndexOf(header[0]) < 0) return wire;
+            pos = header.Length + 2;
+            List<string> elements = new List<string>();
+            while (pos < wire.Length)
+            {
+                int end = Skip(wire, pos);
+                elements.Add(wire.Substring(pos, end - pos));
+                pos = end;
+            }
+            List<string> groups = new List<string>();
+            for (int i = 0; i < elements.Count; i += group)
+            {
+                StringBuilder sb = new StringBuilder();
+                for (int j = 0; j < group && i + j < elements.Count; j++) sb.Append(elements[i + j]);
+                groups.Add(sb.ToString());
+            }
+            groups.Sort(StringComparer.Ordinal);
+            return header + "\r\n" + String.Concat(groups);
+        }
+
+        private static int Skip(string wire, int pos)
+        {
+            int eol = wire.IndexOf("\r\n", pos, StringComparison.Ordinal);
+            string line = wire.Substring(pos, eol - pos);
+            int next = eol + 2;
+            char type = line[0];
+            if (type == '$' || type == '=' || type == '!')
+            {
+                int len = Int32.Parse(line.Substring(1), CultureInfo.InvariantCulture);
+                return len < 0 ? next : next + len + 2;
+            }
+            if (type == '*' || type == '~' || type == '>')
+            {
+                int count = Int32.Parse(line.Substring(1), CultureInfo.InvariantCulture);
+                for (int i = 0; i < count; i++) next = Skip(wire, next);
+                return next;
+            }
+            if (type == '%' || type == '|')
+            {
+                int count = Int32.Parse(line.Substring(1), CultureInfo.InvariantCulture);
+                for (int i = 0; i < count * 2; i++) next = Skip(wire, next);
+                if (type == '|') next = Skip(wire, next);
+                return next;
+            }
+            return next;
+        }
+
+        #endregion
+    }
+}

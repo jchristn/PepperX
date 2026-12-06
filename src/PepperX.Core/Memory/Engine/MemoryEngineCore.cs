@@ -344,7 +344,8 @@ namespace PepperX.Core.Memory.Engine
 
         /// <summary>
         /// The live entry for a key, for a caller that holds its stripe: an expired key is removed (lazy expiry,
-        /// <c>Expired</c> once), and a hash's due fields are removed first (which may remove the key).
+        /// <c>Expired</c> once), and a hash's due fields or a set's due members are removed first (which may
+        /// remove the key).
         /// </summary>
         /// <param name="container">Container, or null.</param>
         /// <param name="key">Key.</param>
@@ -359,6 +360,14 @@ namespace PepperX.Core.Memory.Engine
             {
                 bool keyRemoved;
                 Store.ExpireHashFields(container, entry, Int32.MaxValue, out keyRemoved);
+                if (keyRemoved || entry.Removed) return null;
+            }
+
+            MemorySetValue? set = entry.Value as MemorySetValue;
+            if (set != null && set.MemberExpiryCount > 0 && set.EarliestMemberExpiry() <= Store.Clock.UnixTimeMilliseconds)
+            {
+                bool keyRemoved;
+                Store.ExpireSetMembers(container, entry, Int32.MaxValue, out keyRemoved);
                 if (keyRemoved || entry.Removed) return null;
             }
 
@@ -663,6 +672,12 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="command">Redis command name in lower case.</param>
         internal void PublishModified(MemoryContainer container, MemoryEntry entry, string command)
         {
+            // A sorted set last written by a GEO* command is a geo key (metadata EncodingHint, section 3.1).
+            if (entry.ValueType == ValueTypeEnum.SortedSet)
+            {
+                entry.Metadata.EncodingHint = command.StartsWith("geo", StringComparison.Ordinal) ? ValueEncodingHints.Geo : null;
+            }
+
             if (!EventsEnabled) return;
             ObjectEventTypeEnum type = entry.ValueType == ValueTypeEnum.String ? ObjectEventTypeEnum.Written : ObjectEventTypeEnum.Modified;
             Publish(type, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, command, entry.Version, entry.ExpiresUtc, null);

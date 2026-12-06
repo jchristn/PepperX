@@ -335,7 +335,8 @@ namespace PepperX.Server
 
             if (_Settings.Resp.Enabled)
             {
-                _RespHandler = new RespProtocolHandler(containers, writes, reads, deletes, expiry, _Db, _Settings.Resp, _Logging, DurableEngine);
+                if (_DataTypes == null) throw new InvalidOperationException("RESP needs the data-type engine; the metadata driver provides no structured values.");
+                _RespHandler = new RespProtocolHandler(containers, _Db, _Settings, _DataTypes, _MemoryStore, _Logging, _NodeId);
                 _RespHandler.Start();
                 _Logging.Info(_Header + "RESP listener started on port " + _Settings.Resp.Port);
             }

@@ -177,14 +177,35 @@ namespace PepperX.Core.Database.Postgresql
                     return new BooleanResult { Value = contains };
                 }
 
+                // The member moves with its expiry (D36); a member without one clears the destination's.
+                List<byte[]> one = new List<byte[]> { request.Member };
+                Dictionary<byte[], DateTime?> sourceRow = await Pg.Sets.ReadExpiriesAsync(s.Connection, s.Transaction, source.Id, one, token).ConfigureAwait(false);
+                DateTime? sourceExpiry;
+                if (!sourceRow.TryGetValue(request.Member, out sourceExpiry)) return new BooleanResult { Value = false };
                 bool removed = await Pg.Sets.RemoveAsync(s.Connection, s.Transaction, source.Id, request.Member, token).ConfigureAwait(false);
                 if (!removed) return new BooleanResult { Value = false };
                 long bytes = PostgresqlMemberBytes.SetMember(request.Member);
                 s.Changed(context.Container, source, -1, -bytes, "srem");
 
                 if (destination == null) destination = await s.CreateAsync(context.Container, request.Destination, ValueTypeEnum.Set, null, true, token).ConfigureAwait(false);
-                bool added = await Pg.Sets.AddAsync(s.Connection, s.Transaction, destination.Id, request.Member, token).ConfigureAwait(false);
-                if (added) s.Changed(context.Container, destination, 1, bytes, "sadd");
+                Dictionary<byte[], DateTime?> destinationRow = await Pg.Sets.ReadExpiriesAsync(s.Connection, s.Transaction, destination.Id, one, token).ConfigureAwait(false);
+                DateTime? destinationExpiry;
+                bool present = destinationRow.TryGetValue(request.Member, out destinationExpiry);
+                if (!present)
+                {
+                    await Pg.Sets.AddManyWithExpiryAsync(s.Connection, s.Transaction, destination.Id, one, sourceExpiry, token).ConfigureAwait(false);
+                    s.Changed(context.Container, destination, 1, bytes, sourceExpiry.HasValue ? "sexpire" : "sadd");
+                }
+                else if (sourceExpiry.HasValue)
+                {
+                    await Pg.Sets.SetExpiryManyAsync(s.Connection, s.Transaction, destination.Id, one, sourceExpiry, token).ConfigureAwait(false);
+                    s.Changed(context.Container, destination, 0, 0, "sexpire");
+                }
+                else if (destinationExpiry.HasValue)
+                {
+                    await Pg.Sets.SetExpiryManyAsync(s.Connection, s.Transaction, destination.Id, one, null, token).ConfigureAwait(false);
+                    s.Changed(context.Container, destination, 0, 0, "spersist");
+                }
                 return new BooleanResult { Value = true };
             }, token);
         }
@@ -206,14 +227,17 @@ namespace PepperX.Core.Database.Postgresql
             if (request == null) throw new ArgumentNullException(nameof(request));
             return RunAsync(context, request.GetKeys(), async s =>
             {
-                HashSet<byte[]> combined = await SetCombineCoreAsync(s, context.Container, request.Operation, request.Keys, 0, token).ConfigureAwait(false);
+                List<Dictionary<byte[], DateTime?>> sources = new List<Dictionary<byte[], DateTime?>>();
+                HashSet<byte[]> combined = await SetCombineCoreAsync(s, context.Container, request.Operation, request.Keys, 0, token, sources).ConfigureAwait(false);
 
                 Extent? prior = await s.GetAsync(context.Container, request.Destination, token).ConfigureAwait(false);
                 if (prior != null) await s.DeleteAsync(context.Container, prior, combined.Count == 0, token).ConfigureAwait(false);
                 if (combined.Count == 0) return new CountResult { Count = 0 };
 
                 Extent extent = await s.CreateAsync(context.Container, request.Destination, ValueTypeEnum.Set, null, true, token).ConfigureAwait(false);
-                MemberCountResult added = await Pg.Sets.AddManyAsync(s.Connection, s.Transaction, extent.Id, combined, token).ConfigureAwait(false);
+                Dictionary<byte[], DateTime?> stored = new Dictionary<byte[], DateTime?>(ByteOrder.Instance);
+                foreach (byte[] member in combined) stored[member] = SetStoredExpiry(request.Operation, sources, member);
+                MemberCountResult added = await Pg.Sets.AddManyEachExpiryAsync(s.Connection, s.Transaction, extent.Id, stored, token).ConfigureAwait(false);
                 s.Changed(context.Container, extent, added.Count, added.Bytes, StoreEventName(request.Operation));
                 return new CountResult { Count = added.Count };
             }, token);
@@ -242,6 +266,19 @@ namespace PepperX.Core.Database.Postgresql
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Set, token).ConfigureAwait(false);
                 if (extent == null) return result;
                 List<byte[]> page = new List<byte[]>();
+                if (s.PendingCount(extent) <= SetEncodingRules.IntsetEntries)
+                {
+                    // Redis returns a compact (intset or listpack) set whole, whatever the cursor and COUNT.
+                    List<byte[]> all = await Pg.Sets.ReadAllAsync(s.Connection, s.Transaction, extent.Id, token).ConfigureAwait(false);
+                    if (SetEncodingRules.IsCompactSet(all))
+                    {
+                        foreach (byte[] m in all)
+                        {
+                            if (request.Pattern == null || GlobPattern.IsMatch(request.Pattern, m)) result.Members.Add(m);
+                        }
+                        return result;
+                    }
+                }
                 result.NextCursor = await Pg.Sets.ScanAsync(s.Connection, s.Transaction, extent.Id, request.Cursor, request.Count, page, token).ConfigureAwait(false);
                 foreach (byte[] m in page)
                 {
@@ -257,9 +294,10 @@ namespace PepperX.Core.Database.Postgresql
 
         /// <summary>
         /// Combine sets in key order. Every key is type-checked first, as Redis does, and a missing key is an empty
-        /// set. A positive limit lets an intersection or union stop once it has that many members.
+        /// set. A positive limit lets an intersection or union stop once it has that many members. When
+        /// <paramref name="sources"/> is given it receives each loaded source's members with their expiry, in key order.
         /// </summary>
-        private async Task<HashSet<byte[]>> SetCombineCoreAsync(PostgresqlEngineSession s, DataTypeContainer container, SetOperationEnum operation, IReadOnlyList<string> keys, long limit, CancellationToken token)
+        private async Task<HashSet<byte[]>> SetCombineCoreAsync(PostgresqlEngineSession s, DataTypeContainer container, SetOperationEnum operation, IReadOnlyList<string> keys, long limit, CancellationToken token, List<Dictionary<byte[], DateTime?>>? sources = null)
         {
             Dictionary<string, Extent> rows = await s.GetManyAsync(container, new HashSet<string>(keys, StringComparer.Ordinal), token).ConfigureAwait(false);
             foreach (string key in keys)
@@ -278,11 +316,13 @@ namespace PepperX.Core.Database.Postgresql
                 }
             }
 
-            Dictionary<string, HashSet<byte[]>> loaded = new Dictionary<string, HashSet<byte[]>>(StringComparer.Ordinal);
+            Dictionary<string, Dictionary<byte[], DateTime?>> loaded = new Dictionary<string, Dictionary<byte[], DateTime?>>(StringComparer.Ordinal);
             for (int i = 0; i < keys.Count; i++)
             {
                 string key = keys[i];
-                HashSet<byte[]> members = await SetLoadAsync(s, rows, loaded, key, token).ConfigureAwait(false);
+                Dictionary<byte[], DateTime?> withExpiry = await SetLoadAsync(s, rows, loaded, key, token).ConfigureAwait(false);
+                sources?.Add(withExpiry);
+                ICollection<byte[]> members = withExpiry.Keys;
                 if (i == 0)
                 {
                     if (operation == SetOperationEnum.Difference && members.Count == 0) return result;
@@ -300,15 +340,12 @@ namespace PepperX.Core.Database.Postgresql
             return result;
         }
 
-        private async Task<HashSet<byte[]>> SetLoadAsync(PostgresqlEngineSession s, Dictionary<string, Extent> rows, Dictionary<string, HashSet<byte[]>> loaded, string key, CancellationToken token)
+        private async Task<Dictionary<byte[], DateTime?>> SetLoadAsync(PostgresqlEngineSession s, Dictionary<string, Extent> rows, Dictionary<string, Dictionary<byte[], DateTime?>> loaded, string key, CancellationToken token)
         {
-            if (loaded.TryGetValue(key, out HashSet<byte[]>? cached)) return cached;
-            HashSet<byte[]> members = new HashSet<byte[]>(ByteOrder.Instance);
-            if (rows.TryGetValue(key, out Extent? row))
-            {
-                List<byte[]> all = await Pg.Sets.ReadAllAsync(s.Connection, s.Transaction, row.Id, token).ConfigureAwait(false);
-                foreach (byte[] m in all) members.Add(m);
-            }
+            if (loaded.TryGetValue(key, out Dictionary<byte[], DateTime?>? cached)) return cached;
+            Dictionary<byte[], DateTime?> members = rows.TryGetValue(key, out Extent? row)
+                ? await Pg.Sets.ReadAllWithExpiryAsync(s.Connection, s.Transaction, row.Id, token).ConfigureAwait(false)
+                : new Dictionary<byte[], DateTime?>(ByteOrder.Instance);
             loaded[key] = members;
             return members;
         }

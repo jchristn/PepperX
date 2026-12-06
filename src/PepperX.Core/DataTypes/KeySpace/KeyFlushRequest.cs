@@ -8,7 +8,7 @@ namespace PepperX.Core.DataTypes.KeySpace
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// Delete every key in the container (<c>FLUSHDB</c>).
+    /// Delete every key in the container (<c>FLUSHDB</c>) or in every RESP-mapped container (<c>FLUSHALL</c>).
     /// </summary>
     public sealed class KeyFlushRequest : DataTypeRequest
     {

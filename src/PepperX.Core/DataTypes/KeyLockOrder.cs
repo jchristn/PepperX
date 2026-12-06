@@ -82,6 +82,27 @@ namespace PepperX.Core.DataTypes
         }
 
         /// <summary>
+        /// Put container ids into the order their gates are taken by a command that spans containers
+        /// (<c>FLUSHALL</c>, D9): distinct and ascending by ordinal comparison.
+        /// </summary>
+        /// <param name="containerIds">Container ids, in any order, possibly repeated.</param>
+        /// <returns>Distinct container ids, ascending.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="containerIds"/> is null.</exception>
+        public static string[] OrderContainers(IEnumerable<string> containerIds)
+        {
+            if (containerIds == null) throw new ArgumentNullException(nameof(containerIds));
+
+            List<string> sorted = new List<string>(containerIds);
+            sorted.Sort(StringComparer.Ordinal);
+            List<string> distinct = new List<string>(sorted.Count);
+            for (int i = 0; i < sorted.Count; i++)
+            {
+                if (i == 0 || !String.Equals(sorted[i], sorted[i - 1], StringComparison.Ordinal)) distinct.Add(sorted[i]);
+            }
+            return distinct.ToArray();
+        }
+
+        /// <summary>
         /// Put lock ids into acquisition order: distinct and ascending (signed comparison, which is how
         /// PostgreSQL orders <c>bigint</c> advisory lock ids).
         /// </summary>

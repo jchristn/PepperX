@@ -4,6 +4,7 @@ namespace Test.Shared.Suites
     using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Diagnostics.Metrics;
+    using System.Globalization;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -330,7 +331,29 @@ namespace Test.Shared.Suites
                     Check.Equal(-1L, (await h.OkAsync("PTTL", "h")).Integer, "plain SET clears it");
                 }
             }));
-            cases.Add(Skip("T-EXP-34", "INFO keyspace reports expires and avg_ttl", "Needs RESP INFO (M9)"));
+            cases.Add(Case("T-EXP-34", "INFO keyspace reports expires and avg_ttl", async ct =>
+            {
+                await using (RestTestServer server = await MemoryRespServer.StartAsync(64L * 1024 * 1024, "noeviction", ct).ConfigureAwait(false))
+                using (RawResp px = await MemoryRespServer.ConnectAsync(server, ct).ConfigureAwait(false))
+                {
+                    await px.CommandAsync("SELECT", "3").ConfigureAwait(false);
+                    await px.CommandAsync("SET", "exp34:a", "1").ConfigureAwait(false);
+                    await px.CommandAsync("SET", "exp34:b", "1", "EX", "1000").ConfigureAwait(false);
+                    await px.CommandAsync("SET", "exp34:c", "1", "PX", "2000000").ConfigureAwait(false);
+                    await px.CommandAsync("HSET", "exp34:h", "f", "v", "g", "w").ConfigureAwait(false);
+                    await px.CommandAsync("HEXPIRE", "exp34:h", "100", "FIELDS", "1", "f").ConfigureAwait(false);
+                    string info = MemoryRespServer.Payload(await px.CommandAsync("INFO", "keyspace").ConfigureAwait(false));
+                    string? line = MemoryRespServer.Field(info, "db3");
+                    Check.True(line != null, "db3 listed: " + info);
+                    string[] parts = line!.Split(',');
+                    Check.Equal("keys=4", parts[0], "keys");
+                    Check.Equal("expires=2", parts[1], "expires");
+                    long avg = Int64.Parse(parts[2].Substring("avg_ttl=".Length), CultureInfo.InvariantCulture);
+                    Check.True(Math.Abs(avg - 1500000) < 10000, "avg_ttl is the mean remaining milliseconds: " + avg);
+                    Check.Equal("subexpiry=1", parts[3], "keys with expiring fields");
+                    Check.True(MemoryRespServer.Field(info, "db0") == null, "an empty database is not listed");
+                }
+            }));
             cases.Add(Skip("T-EXP-35", "WATCH is aborted by expiry", "Needs MULTI and WATCH over RESP (M12)"));
             cases.Add(Skip("T-EXP-36", "A blocked client on an expiring key", "Needs blocking commands over RESP (M12)"));
             cases.Add(Case("T-EXP-37", "Every ObjectExpirySuite and ExpiryProtocolSuite case on the Memory target", async ct =>

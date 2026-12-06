@@ -14,6 +14,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Services;
     using PepperX.Core.Storage;
@@ -184,6 +185,17 @@ namespace PepperX.Core.Database.Postgresql
 
                 if (change.Command != null)
                 {
+                    if (change.Extent.ValueType == ValueTypeEnum.SortedSet)
+                    {
+                        // A sorted set last written by a GEO* command is a geo key (metadata EncodingHint, section 3.1).
+                        string? hint = change.Geo ? ValueEncodingHints.Geo : null;
+                        if (!String.Equals(hint, change.Extent.EncodingHint, StringComparison.Ordinal))
+                        {
+                            await Pg.Structured.SetEncodingHintAsync(Connection, Transaction, change.Extent.Id, hint, token).ConfigureAwait(false);
+                            change.Extent.EncodingHint = hint;
+                        }
+                    }
+
                     QueueEvent(ObjectEventTypeEnum.Modified, change.Container, change.Extent, change.Command);
                 }
 
@@ -294,11 +306,14 @@ namespace PepperX.Core.Database.Postgresql
                 cmd.Parameters.AddWithValue("cid", container.Id);
                 cmd.Parameters.AddWithValue("key", key);
                 AddNow(cmd);
+                Extent? found = null;
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     if (!await reader.ReadAsync(token).ConfigureAwait(false)) return null;
-                    return Converters.ReadExtent(reader);
+                    found = Converters.ReadExtent(reader);
                 }
+
+                return await ExpireSetMembersAsync(container, found, token).ConfigureAwait(false);
             }
         }
 
@@ -330,7 +345,33 @@ namespace PepperX.Core.Database.Postgresql
                     }
                 }
             }
+
+            List<string> gone = new List<string>();
+            foreach (KeyValuePair<string, Extent> pair in rows)
+            {
+                if (await ExpireSetMembersAsync(container, pair.Value, token).ConfigureAwait(false) == null) gone.Add(pair.Key);
+            }
+
+            foreach (string key in gone) rows.Remove(key);
             return rows;
+        }
+
+        /// <summary>
+        /// Lazy set-member expiry (D36): remove a set's members whose expiry is at or before the command clock and
+        /// record the change (<c>sexpired</c>). A set left with no members is deleted when the command ends and is
+        /// reported missing now. Other types pass through.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="extent">Row.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The row, or null when the set has no live member left.</returns>
+        internal async Task<Extent?> ExpireSetMembersAsync(DataTypeContainer container, Extent extent, CancellationToken token)
+        {
+            if (extent.ValueType != ValueTypeEnum.Set) return extent;
+            MemberCountResult purged = await Pg.Sets.PurgeExpiredAsync(Connection, Transaction, extent.Id, Now, token).ConfigureAwait(false);
+            if (purged.Count == 0) return extent;
+            Changed(container, extent, -purged.Count, -purged.Bytes, "sexpired");
+            return PendingCount(extent) <= 0 ? null : extent;
         }
 
         /// <summary>
@@ -447,7 +488,22 @@ namespace PepperX.Core.Database.Postgresql
             }
             record.CountDelta += countDelta;
             record.BytesDelta += bytesDelta;
-            if (command != null) record.Command = command;
+            if (command != null)
+            {
+                record.Command = command;
+                record.Geo = command.StartsWith("geo", StringComparison.Ordinal);
+            }
+        }
+
+        /// <summary>
+        /// Mark a changed sorted set as written by a <c>GEO*</c> command whose event name is not a geo name
+        /// (<c>GEOADD</c> publishes <c>zadd</c>), so its encoding hint becomes <c>geo</c>.
+        /// </summary>
+        /// <param name="extent">Row, already passed to <see cref="Changed"/>.</param>
+        internal void MarkGeo(Extent extent)
+        {
+            ChangeRecord? record = Find(extent.Id);
+            if (record != null) record.Geo = true;
         }
 
         /// <summary>
@@ -860,6 +916,8 @@ namespace PepperX.Core.Database.Postgresql
             internal string? Command { get; set; }
 
             internal bool Deleted { get; set; }
+
+            internal bool Geo { get; set; }
 
             internal ChangeRecord(DataTypeContainer container, Extent extent)
             {
