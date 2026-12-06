@@ -1082,7 +1082,7 @@ the digit; stream parity scripts match.
 
 ## Phase M11A: JSON
 
-- [ ] **M11A-01** `JsonDocument` (ordered objects, Redis number semantics), `JsonPath` (JSONPath with
+- [x] **M11A-01** `JsonDocument` (ordered objects, Redis number semantics), `JsonPath` (JSONPath with
   filters, recursive descent, slices, unions, and legacy paths with their single-value replies),
   `JsonFormatter` (byte-identical `JSON.GET` output with `INDENT`/`NEWLINE`/`SPACE`).
 - [ ] **M11A-02** Engine operations in both engines (D28); `Storage.MaxJsonDocumentBytes`.
