@@ -29,6 +29,8 @@ import {
 } from '../../utils/expiry.js';
 import { ExpiryValue, ObjectExpiryEditor } from '../ObjectModals.jsx';
 import ToastHost from '../Toast.jsx';
+import Modal from '../Modal.jsx';
+import i18n from '../../i18n/index.js';
 import { defaultServerUrl, loadRuntimeConfig, runtimeConfig } from '../../utils/runtimeConfig.js';
 import {
   expiryStatus,
@@ -103,6 +105,96 @@ describe('translation catalogs', () => {
     for (const locale of ['es', 'fr', 'de', 'zh', 'ja']) {
       expect(keys(resources[locale].translation).sort()).toEqual(source.sort());
     }
+  });
+});
+
+describe('count strings', () => {
+  it('uses the singular form for one and formats the number per locale', async () => {
+    await i18n.changeLanguage('en');
+    expect(i18n.t('memory.keysCount', { count: 1 })).toBe('1 key');
+    expect(i18n.t('memory.keysCount', { count: 12345 })).toBe('12,345 keys');
+    expect(i18n.t('capacity.keysScanned', { count: 1 })).toBe('1 key scanned');
+    expect(i18n.t('backups.retainedExtents', { count: 2 })).toBe('2 extents');
+    await i18n.changeLanguage('de');
+    expect(i18n.t('memory.keysCount', { count: 12345 })).toBe('12.345 Schlüssel');
+    await i18n.changeLanguage('ja');
+    expect(i18n.t('memory.keysCount', { count: 1 })).toBe('1 件のキー');
+    await i18n.changeLanguage('en');
+  });
+});
+
+describe('Modal keyboard handling', () => {
+  function Harness({ onClose = () => {}, nested = false }) {
+    const [open, setOpen] = React.useState(false);
+    const [inner, setInner] = React.useState(false);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          opener
+        </button>
+        <Modal
+          open={open}
+          onClose={() => {
+            onClose();
+            setOpen(false);
+          }}
+          title="Outer"
+          footer={
+            <>
+              <button type="button">first</button>
+              <button type="button" onClick={() => setInner(true)}>
+                last
+              </button>
+            </>
+          }
+        >
+          <input aria-label="field" />
+        </Modal>
+        {nested ? (
+          <Modal open={inner} onClose={() => setInner(false)} title="Inner">
+            <button type="button">inner</button>
+          </Modal>
+        ) : null}
+      </>
+    );
+  }
+
+  it('keeps Tab inside the dialog and returns focus to the opener on Escape', () => {
+    render(<Harness />);
+    const opener = screen.getByText('opener');
+    opener.focus();
+    fireEvent.click(opener);
+    expect(screen.getByLabelText('field')).toHaveFocus();
+
+    screen.getByText('last').focus();
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(screen.getByLabelText('Close')).toHaveFocus();
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    expect(screen.getByText('last')).toHaveFocus();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
+
+  it('closes only the topmost dialog on Escape', () => {
+    const outerClose = vi.fn();
+    render(<Harness nested onClose={outerClose} />);
+    fireEvent.click(screen.getByText('opener'));
+    fireEvent.click(screen.getByText('last'));
+    expect(screen.getAllByRole('dialog')).toHaveLength(2);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(outerClose).not.toHaveBeenCalled();
+  });
+
+  it('does not pull focus back to the first field when the parent re-renders', () => {
+    const { rerender } = render(<Harness />);
+    fireEvent.click(screen.getByText('opener'));
+    screen.getByText('first').focus();
+    rerender(<Harness onClose={() => {}} />);
+    expect(screen.getByText('first')).toHaveFocus();
   });
 });
 

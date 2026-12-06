@@ -4,6 +4,8 @@ import { chromium } from 'playwright';
 import fs from 'node:fs';
 
 const OUT = process.argv[2];
+// Prefixes every screenshot name, so a Durable and a Memory sweep can share one directory.
+const PREFIX = process.env.PEPPERX_QA_PREFIX ? `${process.env.PEPPERX_QA_PREFIX}-` : '';
 const BASE = process.env.PEPPERX_DASHBOARD || 'http://localhost:3000';
 const ENDPOINT = process.env.PEPPERX_ENDPOINT || 'http://localhost:8100';
 
@@ -22,9 +24,13 @@ const ROUTES = [
   ['uploads', '/uploads'],
   ['uploads-selected', '/uploads?container=telemetry'],
   ['search', '/search'],
+  ['query', '/query'],
   ['capacity', '/capacity'],
   ['requests', '/requests'],
+  ['observability', '/observability'],
   ['explorer', '/explorer'],
+  ['clients', '/clients'],
+  ['backups', '/backups'],
   ['settings', '/settings'],
 ];
 
@@ -60,7 +66,7 @@ for (const theme of ['light', 'dark']) {
       );
       if (overflow > 1) problems.push(`[overflow ${theme}/${viewport.name}/${name}] ${overflow}px horizontal scroll`);
 
-      await page.screenshot({ path: `${OUT}/${theme}-${viewport.name}-${name}.png`, fullPage: true });
+      await page.screenshot({ path: `${OUT}/${PREFIX}${theme}-${viewport.name}-${name}.png`, fullPage: true });
     }
 
     await context.close();
@@ -73,11 +79,11 @@ for (const theme of ['light', 'dark']) {
   await context.addInitScript((themeValue) => window.localStorage.setItem('pepperx.theme', themeValue), theme);
   const page = await context.newPage();
   await page.goto(`${BASE}/connect`, { waitUntil: 'networkidle' });
-  await page.screenshot({ path: `${OUT}/${theme}-desktop-connect.png`, fullPage: true });
+  await page.screenshot({ path: `${OUT}/${PREFIX}${theme}-desktop-connect.png`, fullPage: true });
   await context.close();
 }
 
 await browser.close();
 
-fs.writeFileSync(`${OUT}/report.txt`, problems.join('\n') || 'no problems detected');
+fs.writeFileSync(`${OUT}/${PREFIX}visual-report.txt`, problems.join('\n') || 'no problems detected');
 console.log(problems.length ? problems.join('\n') : 'CLEAN: no console errors or overflow');

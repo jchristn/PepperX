@@ -144,7 +144,8 @@
     "snapshotWritten": "已写入",
     "snapshotFailed": "失败",
     "attentionMemory": "内存使用量已达上限的 {{percent}}。",
-    "attentionSnapshots": "{{count}} 次快照写入失败。"
+    "attentionSnapshots_one": "{{count, number}} 次快照写入失败。",
+    "attentionSnapshots_other": "{{count, number}} 次快照写入失败。"
   },
   "range": {
     "hour": "最近一小时",
@@ -426,7 +427,8 @@
     "topKeysHelp": "按 MEMORY USAGE 报告的统计字节数。每次刷新会扫描所有键一次。",
     "allContainers": "所有容器",
     "topCount": "显示",
-    "keysScanned": "已扫描 {{count}} 个键",
+    "keysScanned_one": "已扫描 {{count, number}} 个键",
+    "keysScanned_other": "已扫描 {{count, number}} 个键",
     "rehydrateMemory": "重新加载会使数据库与磁盘上的区段文件保持一致。内存模式的节点两者都没有，因此不适用。"
   },
   "requests": {
@@ -724,7 +726,8 @@
     },
     "gaugeLabel": "已用内存与上限对比",
     "noKeys": "暂无键。",
-    "keysCount": "{{count}} 个键",
+    "keysCount_one": "{{count, number}} 个键",
+    "keysCount_other": "{{count, number}} 个键",
     "accounted": "已统计",
     "idle": "空闲",
     "policy": "淘汰策略",
@@ -964,9 +967,11 @@
     "listTitle": "备份",
     "listHelp": "备份与活动对象共享区段，因此在原始数据发生变化之前，备份的开销很小。",
     "count": "备份",
-    "completedCount": "已完成 {{count}} 个",
+    "completedCount_one": "已完成 {{count, number}} 个",
+    "completedCount_other": "已完成 {{count, number}} 个",
     "retained": "已保留",
-    "retainedExtents": "{{count}} 个区段",
+    "retainedExtents_one": "{{count, number}} 个区段",
+    "retainedExtents_other": "{{count, number}} 个区段",
     "unreferenced": "未被引用",
     "referencedExtents": "被引用的区段",
     "extents": "区段",

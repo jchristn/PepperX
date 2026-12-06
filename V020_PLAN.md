@@ -1304,7 +1304,7 @@ Swagger UI renders every new route with examples.
   streams, transactions, and pub/sub, and the command endpoint with curl.
 - [x] **M16-11** Observability links to both new Grafana dashboards; API Explorer lists the new
   routes.
-- [ ] **M16-12** i18n for every new string in all six locales with key parity; formatters for bytes,
+- [x] **M16-12** i18n for every new string in all six locales with key parity; formatters for bytes,
   counts, scores, and stream ids; empty, loading, and error states; keyboard focus order in new
   modals; light and dark themes.
 
