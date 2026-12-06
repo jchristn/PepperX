@@ -36,6 +36,9 @@ namespace Test.Performance
         /// <summary>Managed heap size after the interval, bytes.</summary>
         public long HeapBytes { get; set; } = 0;
 
+        /// <summary>Memory the GC has committed (heap plus free space it holds), bytes.</summary>
+        public long CommittedBytes { get; set; } = 0;
+
         /// <summary>Keys evicted so far (Memory mode).</summary>
         public long EvictedKeys { get; set; } = 0;
 

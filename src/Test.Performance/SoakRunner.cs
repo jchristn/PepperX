@@ -103,6 +103,16 @@ namespace Test.Performance
                     await Task.Delay(2000, token).ConfigureAwait(false);
                     afterFlush = Info(await c.CommandAsync("INFO", "memory").ConfigureAwait(false), "used_memory");
                 }
+
+                // A growing working set is either live data or memory the GC keeps: after the flush, a full
+                // compacting collection shows which (the node and the load generator share this process).
+                GC.Collect(2, GCCollectionMode.Forced, true, true);
+                GC.WaitForPendingFinalizers();
+                GC.Collect(2, GCCollectionMode.Forced, true, true);
+                using (Process self = Process.GetCurrentProcess())
+                {
+                    Console.WriteLine("  after flush and a full GC: heap " + Mib(GC.GetTotalMemory(false)) + " MiB, committed " + Mib(GC.GetGCMemoryInfo().TotalCommittedBytes) + " MiB, RSS " + Mib(self.WorkingSet64) + " MiB");
+                }
                 return Summarize("memory", samples, limit, baseline, afterFlush, null);
             }
         }
@@ -319,7 +329,7 @@ namespace Test.Performance
                     }, stop.Token);
                 }
 
-                Console.WriteLine("  minute     ops/s  errors   p50 ms   p99 ms  p99.9 ms   used MiB    RSS MiB   heap MiB    evicted       keys   lag s  maxlag s");
+                Console.WriteLine("  minute     ops/s  errors   p50 ms   p99 ms  p99.9 ms   used MiB    RSS MiB   heap MiB commit MiB    evicted       keys   lag s  maxlag s");
                 for (int i = 0; i < intervals; i++)
                 {
                     Stopwatch interval = Stopwatch.StartNew();
@@ -337,7 +347,8 @@ namespace Test.Performance
                         P50Ms = merged.Percentile(50),
                         P99Ms = merged.Percentile(99),
                         P999Ms = merged.Percentile(99.9),
-                        HeapBytes = GC.GetTotalMemory(false)
+                        HeapBytes = GC.GetTotalMemory(false),
+                        CommittedBytes = GC.GetGCMemoryInfo().TotalCommittedBytes
                     };
                     using (Process self = Process.GetCurrentProcess()) s.RssBytes = self.WorkingSet64;
                     await using (RespBenchConnection c = await ctx.ConnectAsync(token).ConfigureAwait(false))
@@ -372,7 +383,7 @@ namespace Test.Performance
                     }
                     samples.Add(s);
                     Console.WriteLine("  " + F(s.Minute, "F1", 6) + F(s.OpsPerSecond, "F0", 10) + F(s.Errors, "F0", 8) + F(s.P50Ms, "F2", 9) + F(s.P99Ms, "F2", 9) + F(s.P999Ms, "F2", 10)
-                        + F(s.UsedMemoryBytes / 1048576.0, "F1", 11) + F(s.RssBytes / 1048576.0, "F1", 11) + F(s.HeapBytes / 1048576.0, "F1", 11) + F(s.EvictedKeys, "F0", 11) + F(s.Keys, "F0", 11)
+                        + F(s.UsedMemoryBytes / 1048576.0, "F1", 11) + F(s.RssBytes / 1048576.0, "F1", 11) + F(s.HeapBytes / 1048576.0, "F1", 11) + F(s.CommittedBytes / 1048576.0, "F1", 11) + F(s.EvictedKeys, "F0", 11) + F(s.Keys, "F0", 11)
                         + (s.SnapshotLagSeconds.HasValue ? F(s.SnapshotLagSeconds.Value, "F1", 8) + F(s.SnapshotMaxLagSeconds ?? 0, "F1", 10) : String.Empty));
                 }
                 stop.Cancel();
