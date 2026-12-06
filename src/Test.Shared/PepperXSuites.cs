@@ -208,7 +208,9 @@ namespace Test.Shared
                     SearchAggregateSuite.Build(),
                     SearchTokenizerSuite.Build(),
                     SearchEngineSuite.Build(),
-                    TestTarget.Retarget(SearchEngineSuite.BuildProtocol(), TestTargetEnum.Memory)
+                    TestTarget.Retarget(SearchEngineSuite.BuildProtocol(), TestTargetEnum.Memory),
+                    ExternalClientSuite.Build(TestTargetEnum.Durable),
+                    ExternalClientSuite.Build(TestTargetEnum.Memory)
                 };
             }
         }

@@ -1,0 +1,29 @@
+OK
+OK
+"hello"
+(integer) 11
+"hello"
+(integer) 11
+"hello WORLD"
+(integer) 11
+OK
+(integer) 11
+(integer) 16
+(integer) 13
+"14.5"
+OK
+1) "1"
+2) "2"
+3) (nil)
+(integer) 0
+(integer) 0
+"2"
+(nil)
+OK
+(integer) 4102444800
+"v"
+(integer) -1
+"hello WORLD"
+""
+"v"
+(error) ERR value is not an integer or out of range

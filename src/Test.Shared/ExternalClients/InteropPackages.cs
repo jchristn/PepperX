@@ -1,0 +1,116 @@
+namespace Test.Shared.ExternalClients
+{
+    using System;
+    using System.IO;
+    using System.Runtime.InteropServices;
+    using System.Security.Cryptography;
+    using System.Threading;
+    using System.Threading.Tasks;
+
+    /// <summary>
+    /// Prepares the client libraries the interop scripts import, in a cache directory under the temp path and never
+    /// in the repository: redis-py (the <c>REDIS_PY_VERSION</c> of <c>tests/clients.env</c>) in a Python virtual
+    /// environment, and ioredis from <c>tests/ioredis/package-lock.json</c> with <c>npm ci</c>. The first use needs
+    /// the package indexes; later runs reuse the cache.
+    /// </summary>
+    public static class InteropPackages
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// The cache directory.
+        /// </summary>
+        public static string CacheRoot
+        {
+            get
+            {
+                return Path.Combine(Path.GetTempPath(), "pepperx-clients");
+            }
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        private static readonly SemaphoreSlim _Gate = new SemaphoreSlim(1, 1);
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// A Python with redis-py installed (a virtual environment made from the resolved Python).
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A local tool for the environment's Python.</returns>
+        public static async Task<ExternalTool> RedisPyAsync(CancellationToken token)
+        {
+            ExternalTool python = ExternalToolResolver.Resolve(ExternalToolEnum.Python);
+            if (!python.IsAvailable) throw new InvalidOperationException(python.SkipReason);
+            string version = ClientPins.Get("REDIS_PY_VERSION") ?? throw new InvalidOperationException("REDIS_PY_VERSION missing from tests/clients.env");
+            string dir = Path.Combine(CacheRoot, "redis-py-" + version);
+            string venvPython = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? Path.Combine(dir, "Scripts", "python.exe") : Path.Combine(dir, "bin", "python");
+            ExternalTool tool = new ExternalTool(ExternalToolEnum.Python, ExternalToolModeEnum.Local, venvPython, null, null, null);
+
+            await _Gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                if (File.Exists(venvPython))
+                {
+                    ExternalRunResult probe = await tool.RunAsync(new ExternalRunRequest("-c", "import redis; print(redis.__version__)"), token).ConfigureAwait(false);
+                    if (probe.ExitCode == 0 && probe.Output.Trim() == version) return tool;
+                    Directory.Delete(dir, true);
+                }
+
+                Directory.CreateDirectory(CacheRoot);
+                ExternalRunResult venv = await python.RunAsync(new ExternalRunRequest("-m", "venv", dir) { Timeout = TimeSpan.FromMinutes(3) }, token).ConfigureAwait(false);
+                if (venv.ExitCode != 0) throw new InvalidOperationException("redis-py: could not create a virtual environment: " + venv.Describe());
+                ExternalRunRequest install = new ExternalRunRequest("-m", "pip", "install", "--quiet", "--disable-pip-version-check", "redis==" + version) { Timeout = TimeSpan.FromMinutes(5) };
+                ExternalRunResult pip = await tool.RunAsync(install, token).ConfigureAwait(false);
+                if (pip.ExitCode != 0) throw new InvalidOperationException("redis-py: pip install redis==" + version + " failed: " + pip.Describe());
+                return tool;
+            }
+            finally
+            {
+                _Gate.Release();
+            }
+        }
+
+        /// <summary>
+        /// A directory holding <c>interop.mjs</c> with ioredis installed beside it.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Directory.</returns>
+        public static async Task<string> IoredisAsync(CancellationToken token)
+        {
+            string source = ClientPins.RepositoryPath("tests", "ioredis") ?? throw new InvalidOperationException("tests/ioredis not found");
+            string lockFile = Path.Combine(source, "package-lock.json");
+            string hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(lockFile))).Substring(0, 12).ToLowerInvariant();
+            string dir = Path.Combine(CacheRoot, "ioredis-" + hash);
+
+            await _Gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                Directory.CreateDirectory(dir);
+                File.Copy(Path.Combine(source, "package.json"), Path.Combine(dir, "package.json"), true);
+                File.Copy(lockFile, Path.Combine(dir, "package-lock.json"), true);
+                File.Copy(Path.Combine(source, "interop.mjs"), Path.Combine(dir, "interop.mjs"), true);
+                if (!Directory.Exists(Path.Combine(dir, "node_modules", "ioredis")))
+                {
+                    ExternalTool npm = ExternalToolResolver.Resolve(ExternalToolEnum.Npm);
+                    if (!npm.IsAvailable) throw new InvalidOperationException(npm.SkipReason);
+                    ExternalRunRequest ci = new ExternalRunRequest("ci", "--no-audit", "--no-fund", "--loglevel=error") { WorkDirectory = dir, Timeout = TimeSpan.FromMinutes(5) };
+                    ExternalRunResult result = await npm.RunAsync(ci, token).ConfigureAwait(false);
+                    if (result.ExitCode != 0) throw new InvalidOperationException("ioredis: npm ci failed: " + result.Describe());
+                }
+                return dir;
+            }
+            finally
+            {
+                _Gate.Release();
+            }
+        }
+
+        #endregion
+    }
+}

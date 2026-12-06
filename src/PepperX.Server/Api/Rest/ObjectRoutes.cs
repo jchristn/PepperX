@@ -355,6 +355,9 @@ namespace PepperX.Server.Api.Rest
                 if (metadata.HasMetadataObject) response.Headers.Add(Constants.ObjectAvailableHeader, "true");
                 if (metadata.ExpiresUtc.HasValue) response.Headers.Add(Constants.ExpiresUtcHeader, RouteHelpers.FormatExpiry(metadata.ExpiresUtc.Value));
                 response.StatusCode = 200;
+
+                // Headers only, with the Content-Length a GET would send (curl -I and HTTP caches read the size here).
+                await response.Send(metadata.SizeBytes, request.CancellationToken).ConfigureAwait(false);
                 return null!;
             });
         }

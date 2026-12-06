@@ -1,0 +1,399 @@
+namespace Test.Shared.Suites
+{
+    using System;
+    using System.Collections.Generic;
+    using System.IO;
+    using System.Linq;
+    using System.Text;
+    using System.Text.Json;
+    using System.Threading.Tasks;
+    using Test.Shared.ExternalClients;
+
+    /// <summary>
+    /// T-EXT: the AWS CLI and the MinIO client against the S3 listener.
+    /// </summary>
+    public static partial class ExternalClientSuite
+    {
+        private const string EnvelopeType = "application/vnd.pepperx.value+json";
+
+        #region AWS-CLI
+
+        private static void AddAwsCases(Action<string, string, ExternalToolEnum[], Func<Ctx, Task>> add)
+        {
+            ExternalToolEnum[] aws = Tools(ExternalToolEnum.Aws);
+
+            add("T-EXT-01", "aws: s3 mb, list-buckets, s3 rb, and head-bucket after delete", aws, async c =>
+            {
+                string bucket = c.Unique("awsb");
+                Same("make_bucket: " + bucket + "\n", (await AwsOkAsync(c, "s3", "mb", "s3://" + bucket)).Output, "s3 mb");
+                Same(bucket + "\n", (await AwsOkAsync(c, "s3api", "list-buckets", "--query", "Buckets[?Name=='" + bucket + "'].Name", "--output", "text")).Output, "list-buckets shows the bucket");
+                Ok(await AwsAsync(c, "s3api", "head-bucket", "--bucket", bucket), "head-bucket");
+                Same("remove_bucket: " + bucket + "\n", (await AwsOkAsync(c, "s3", "rb", "s3://" + bucket)).Output, "s3 rb");
+                ExternalRunResult gone = await AwsAsync(c, "s3api", "head-bucket", "--bucket", bucket);
+                Check.Equal(254, gone.ExitCode, "head-bucket of a deleted bucket fails: " + gone.Describe());
+                Check.True(gone.Error.Contains("An error occurred (404) when calling the HeadBucket operation: Not Found", StringComparison.Ordinal), "404 Not Found: " + gone.Error);
+            });
+
+            add("T-EXT-02", "aws: s3 cp up and down, to stdout, and s3 ls, byte for byte", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                byte[] data = Pattern(100 * 1024 + 7, 2);
+                c.WriteFile("data.bin", data);
+                Same("upload: ./data.bin to s3://" + bucket + "/dir/data.bin\n", (await AwsOkAsync(c, "s3", "cp", "data.bin", "s3://" + bucket + "/dir/data.bin", "--no-progress")).Output, "s3 cp up");
+                Same("download: s3://" + bucket + "/dir/data.bin to ./out.bin\n", (await AwsOkAsync(c, "s3", "cp", "s3://" + bucket + "/dir/data.bin", "out.bin", "--no-progress")).Output, "s3 cp down");
+                SameBytes(data, c.ReadFile("out.bin"), "downloaded bytes");
+                SameBytes(data, (await AwsOkAsync(c, "s3", "cp", "s3://" + bucket + "/dir/data.bin", "-")).OutputBytes, "s3 cp to stdout");
+                string ls = (await AwsOkAsync(c, "s3", "ls", "s3://" + bucket + "/dir/")).Output;
+                Check.True(ls.EndsWith("     102407 data.bin\n", StringComparison.Ordinal) && ls.Split('\n').Length == 2, "s3 ls lists one object of 102407 bytes: " + ls);
+                Same("delete: s3://" + bucket + "/dir/data.bin\n", (await AwsOkAsync(c, "s3", "rm", "s3://" + bucket + "/dir/data.bin")).Output, "s3 rm");
+                await AwsDropAsync(c, bucket);
+            });
+
+            add("T-EXT-03", "aws: a 20 MiB s3 cp is a three-part multipart upload with the S3 multipart ETag", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                byte[] data = Pattern(20 * 1024 * 1024, 3);
+                c.WriteFile("big.bin", data);
+                Ok(await AwsAsync(c, "s3", "cp", "big.bin", "s3://" + bucket + "/big.bin", "--no-progress"), "s3 cp (multipart)");
+                JsonElement head = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "big.bin")).Output, "head-object");
+                Same("\"" + MultipartEtag(data, 8 * 1024 * 1024) + "\"", Str(head, "ETag"), "multipart ETag (8 MiB parts)");
+                Same("20971520", Str(head, "ContentLength"), "ContentLength");
+                Ok(await AwsAsync(c, "s3", "cp", "s3://" + bucket + "/big.bin", "big.out", "--no-progress"), "s3 cp down");
+                SameBytes(data, c.ReadFile("big.out"), "multipart round trip");
+                await AwsDropAsync(c, bucket);
+            });
+
+            add("T-EXT-04", "aws: put-object, head-object, and list-objects-v2 report the MD5 ETag; an envelope put reports its own", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                byte[] body = Encoding.UTF8.GetBytes("etag check, PepperX\n");
+                c.WriteFile("body.txt", body);
+                string etag = "\"" + Md5Hex(body) + "\"";
+                JsonElement put = Json((await AwsOkAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "e.txt", "--body", "body.txt", "--content-type", "text/plain")).Output, "put-object");
+                Same(etag, Str(put, "ETag"), "put-object ETag");
+                JsonElement head = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "e.txt")).Output, "head-object");
+                Same(etag, Str(head, "ETag"), "head-object ETag");
+                Same(body.Length.ToString(), Str(head, "ContentLength"), "ContentLength");
+                Same("text/plain", Str(head, "ContentType"), "ContentType");
+                Same("{\"pepperx-value-type\":\"String\"}", Compact(head.GetProperty("Metadata").GetRawText()), "value type metadata");
+                Same(etag + "\n", (await AwsOkAsync(c, "s3api", "list-objects-v2", "--bucket", bucket, "--query", "Contents[?Key=='e.txt'].ETag", "--output", "text")).Output.Replace("\t", "\n"), "list-objects-v2 ETag");
+
+                byte[] envelope = Encoding.UTF8.GetBytes("{\"Type\":\"Hash\",\"Encoding\":\"Utf8\",\"Count\":1,\"Value\":{\"a\":\"1\"}}");
+                c.WriteFile("hash.json", envelope);
+                JsonElement putEnvelope = Json((await AwsOkAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "h", "--body", "hash.json", "--content-type", EnvelopeType)).Output, "put-object envelope");
+                Same("\"" + Md5Hex(envelope) + "\"", Str(putEnvelope, "ETag"), "envelope put ETag is the MD5 of the bytes sent");
+                JsonElement headEnvelope = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "h")).Output, "head-object envelope");
+                Same("\"" + Md5Hex(envelope) + "\"", Str(headEnvelope, "ETag"), "the rendered envelope has the same ETag");
+                await AwsDropAsync(c, bucket);
+            });
+
+            add("T-EXT-05", "aws: copy-object with the COPY and REPLACE directives, tagging REPLACE, and the self-copy rule", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                string other = await AwsBucketAsync(c);
+                byte[] body = Encoding.UTF8.GetBytes("a,b,c\n1,2,3\n");
+                c.WriteFile("src.csv", body);
+                string etag = "\"" + Md5Hex(body) + "\"";
+                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "src.csv", "--body", "src.csv", "--content-type", "text/csv", "--tagging", "team=data"), "put-object src");
+
+                JsonElement copy = Json((await AwsOkAsync(c, "s3api", "copy-object", "--bucket", other, "--key", "copy.csv", "--copy-source", bucket + "/src.csv")).Output, "copy-object COPY");
+                Same(etag, Str(copy.GetProperty("CopyObjectResult"), "ETag"), "CopyObjectResult ETag");
+                JsonElement headCopy = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", other, "--key", "copy.csv")).Output, "head copy");
+                Same("text/csv", Str(headCopy, "ContentType"), "COPY keeps the content type");
+                Same(etag, Str(headCopy, "ETag"), "copy ETag");
+                Same("{\"TagSet\":[{\"Key\":\"team\",\"Value\":\"data\"}]}", Compact((await AwsOkAsync(c, "s3api", "get-object-tagging", "--bucket", other, "--key", "copy.csv")).Output), "COPY keeps the tags");
+
+                Ok(await AwsAsync(c, "s3api", "copy-object", "--bucket", bucket, "--key", "replaced.csv", "--copy-source", bucket + "/src.csv", "--metadata-directive", "REPLACE", "--content-type", "application/x-pepperx-test", "--tagging-directive", "REPLACE", "--tagging", "env=prod"), "copy-object REPLACE");
+                JsonElement headReplaced = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "replaced.csv")).Output, "head replaced");
+                Same("application/x-pepperx-test", Str(headReplaced, "ContentType"), "REPLACE takes the request's content type");
+                Same(etag, Str(headReplaced, "ETag"), "same bytes, same ETag");
+                Same("{\"TagSet\":[{\"Key\":\"env\",\"Value\":\"prod\"}]}", Compact((await AwsOkAsync(c, "s3api", "get-object-tagging", "--bucket", bucket, "--key", "replaced.csv")).Output), "tagging REPLACE");
+                Ok(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "replaced.csv", "replaced.out"), "get-object replaced");
+                SameBytes(body, c.ReadFile("replaced.out"), "copied bytes");
+
+                ExternalRunResult self = await AwsAsync(c, "s3api", "copy-object", "--bucket", bucket, "--key", "src.csv", "--copy-source", bucket + "/src.csv");
+                Check.Equal(254, self.ExitCode, "copy onto itself without REPLACE fails: " + self.Describe());
+                Check.True(self.Error.Contains("(InvalidRequest) when calling the CopyObject operation", StringComparison.Ordinal), "InvalidRequest: " + self.Error);
+                Ok(await AwsAsync(c, "s3api", "copy-object", "--bucket", bucket, "--key", "src.csv", "--copy-source", bucket + "/src.csv", "--metadata-directive", "REPLACE", "--content-type", "text/plain"), "copy onto itself with REPLACE");
+                Same("text/plain", Str(Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "src.csv")).Output, "head src"), "ContentType"), "self-copy with REPLACE applies the new content type");
+                await AwsDropAsync(c, bucket);
+                await AwsDropAsync(c, other);
+            });
+
+            add("T-EXT-06", "aws: object and bucket tagging put, get, and delete", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                c.WriteFile("t.txt", Encoding.UTF8.GetBytes("tagged"));
+                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "t.txt", "--body", "t.txt"), "put-object");
+                Ok(await AwsAsync(c, "s3api", "put-object-tagging", "--bucket", bucket, "--key", "t.txt", "--tagging", "TagSet=[{Key=env,Value=prod},{Key=team,Value=platform}]"), "put-object-tagging");
+                Same("{\"TagSet\":[{\"Key\":\"env\",\"Value\":\"prod\"},{\"Key\":\"team\",\"Value\":\"platform\"}]}", Compact((await AwsOkAsync(c, "s3api", "get-object-tagging", "--bucket", bucket, "--key", "t.txt")).Output), "get-object-tagging");
+                Ok(await AwsAsync(c, "s3api", "delete-object-tagging", "--bucket", bucket, "--key", "t.txt"), "delete-object-tagging");
+                Same("{\"TagSet\":[]}", Compact((await AwsOkAsync(c, "s3api", "get-object-tagging", "--bucket", bucket, "--key", "t.txt")).Output), "no tags after delete");
+
+                Ok(await AwsAsync(c, "s3api", "put-bucket-tagging", "--bucket", bucket, "--tagging", "TagSet=[{Key=cost,Value=42}]"), "put-bucket-tagging");
+                Same("{\"TagSet\":[{\"Key\":\"cost\",\"Value\":\"42\"}]}", Compact((await AwsOkAsync(c, "s3api", "get-bucket-tagging", "--bucket", bucket)).Output), "get-bucket-tagging");
+                Ok(await AwsAsync(c, "s3api", "delete-bucket-tagging", "--bucket", bucket), "delete-bucket-tagging");
+                await AwsDropAsync(c, bucket);
+            });
+
+            add("T-EXT-07", "aws: ranged get-object (bytes=2-5 and a suffix range) with Content-Range", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                c.WriteFile("r.txt", Encoding.ASCII.GetBytes("0123456789abcdef"));
+                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "r.txt", "--body", "r.txt"), "put-object");
+                JsonElement range = Json((await AwsOkAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "r.txt", "--range", "bytes=2-5", "part.out")).Output, "ranged get");
+                Same("bytes 2-5/16", Str(range, "ContentRange"), "Content-Range");
+                Same("4", Str(range, "ContentLength"), "Content-Length");
+                Same("2345", Encoding.ASCII.GetString(c.ReadFile("part.out")), "range bytes");
+                JsonElement suffix = Json((await AwsOkAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "r.txt", "--range", "bytes=-3", "suffix.out")).Output, "suffix get");
+                Same("bytes 13-15/16", Str(suffix, "ContentRange"), "suffix Content-Range");
+                Same("def", Encoding.ASCII.GetString(c.ReadFile("suffix.out")), "suffix bytes");
+                await AwsDropAsync(c, bucket);
+            });
+
+            add("T-EXT-08", "aws: delete-objects deletes a batch and reports each key", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                c.WriteFile("x.txt", Encoding.ASCII.GetBytes("x"));
+                foreach (string key in new string[] { "a", "b", "c" }) Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", key, "--body", "x.txt"), "put " + key);
+                JsonElement deleted = Json((await AwsOkAsync(c, "s3api", "delete-objects", "--bucket", bucket, "--delete", "{\"Objects\":[{\"Key\":\"a\"},{\"Key\":\"b\"},{\"Key\":\"missing\"}],\"Quiet\":false}")).Output, "delete-objects");
+                List<string> keys = deleted.GetProperty("Deleted").EnumerateArray().Select(e => e.GetProperty("Key").GetString()!).OrderBy(k => k, StringComparer.Ordinal).ToList();
+                Same("a,b,missing", String.Join(",", keys), "Deleted keys (S3 reports a missing key as deleted)");
+                Check.False(deleted.TryGetProperty("Errors", out JsonElement _), "no Errors");
+                Same("c\n", (await AwsOkAsync(c, "s3api", "list-objects-v2", "--bucket", bucket, "--query", "Contents[].Key", "--output", "text")).Output, "only c is left");
+                await AwsDropAsync(c, bucket);
+            });
+
+            add("T-EXT-09", "aws: a hash and a sorted set read as their JSON envelopes with the value type metadata", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                string hash = "{\"Type\":\"Hash\",\"Encoding\":\"Utf8\",\"Count\":2,\"Value\":{\"name\":\"Ada\",\"visits\":\"42\"}}";
+                c.WriteFile("hash.json", Encoding.UTF8.GetBytes("{\"Type\":\"Hash\",\"Value\":{\"visits\":\"42\",\"name\":\"Ada\"}}"));
+                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "user:42", "--body", "hash.json", "--content-type", EnvelopeType), "put-object hash envelope");
+                Same(hash, (await AwsOkAsync(c, "s3", "cp", "s3://" + bucket + "/user:42", "-")).Output, "the hash's envelope");
+                JsonElement head = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "user:42")).Output, "head-object");
+                Same(EnvelopeType, Str(head, "ContentType"), "envelope content type");
+                Same("{\"pepperx-value-type\":\"Hash\"}", Compact(head.GetProperty("Metadata").GetRawText()), "value type metadata");
+                Same("\"" + Md5Hex(Encoding.UTF8.GetBytes(hash)) + "\"", Str(head, "ETag"), "ETag of the rendered envelope");
+                Same(hash.Length.ToString(), Str(head, "ContentLength"), "ContentLength of the envelope");
+
+                c.WriteFile("z.json", Encoding.UTF8.GetBytes("{\"Type\":\"SortedSet\",\"Value\":[{\"Member\":\"grace\",\"Score\":99.5},{\"Member\":\"ada\",\"Score\":120}]}"));
+                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "board", "--body", "z.json", "--content-type", EnvelopeType), "put-object sorted set envelope");
+                Same("{\"Type\":\"SortedSet\",\"Encoding\":\"Utf8\",\"Count\":2,\"Value\":[{\"Member\":\"grace\",\"Score\":99.5},{\"Member\":\"ada\",\"Score\":120}]}", (await AwsOkAsync(c, "s3", "cp", "s3://" + bucket + "/board", "-")).Output, "the sorted set's envelope, by score");
+                await AwsDropAsync(c, bucket);
+            });
+        }
+
+        private static async Task<ExternalRunResult> AwsAsync(Ctx c, params string[] args)
+        {
+            ExternalTool aws = Tool(ExternalToolEnum.Aws);
+            ExternalRunRequest request = new ExternalRunRequest("--endpoint-url", "http://" + aws.ServerHost + ":" + c.S3Port, "--no-cli-pager", "--output", "json");
+            request.Arguments.AddRange(args);
+            request.WorkDirectory = c.Work;
+            request.Timeout = TimeSpan.FromMinutes(3);
+            request.Environment["AWS_ACCESS_KEY_ID"] = ExternalClientServer.AccessKey;
+            request.Environment["AWS_SECRET_ACCESS_KEY"] = ExternalClientServer.SecretKey;
+            request.Environment["AWS_DEFAULT_REGION"] = "us-west-1";
+            request.Environment["AWS_EC2_METADATA_DISABLED"] = "true";
+            request.Environment["AWS_REQUEST_CHECKSUM_CALCULATION"] = "when_required";
+            request.Environment["AWS_RESPONSE_CHECKSUM_VALIDATION"] = "when_required";
+            request.Environment["AWS_PAGER"] = String.Empty;
+            // Keep the user's own profiles out of the run.
+            request.Environment["AWS_CONFIG_FILE"] = Path.Combine(c.Work, "aws-config-none");
+            request.Environment["AWS_SHARED_CREDENTIALS_FILE"] = Path.Combine(c.Work, "aws-credentials-none");
+            if (aws.Mode == ExternalToolModeEnum.Docker)
+            {
+                request.Environment["AWS_CONFIG_FILE"] = "/work/aws-config-none";
+                request.Environment["AWS_SHARED_CREDENTIALS_FILE"] = "/work/aws-credentials-none";
+            }
+            return await aws.RunAsync(request, c.Token).ConfigureAwait(false);
+        }
+
+        private static async Task<ExternalRunResult> AwsOkAsync(Ctx c, params string[] args)
+        {
+            ExternalRunResult result = await AwsAsync(c, args).ConfigureAwait(false);
+            Ok(result, "aws " + String.Join(" ", args));
+            return result;
+        }
+
+        private static async Task<string> AwsBucketAsync(Ctx c)
+        {
+            string bucket = c.Unique("aws");
+            await AwsOkAsync(c, "s3", "mb", "s3://" + bucket).ConfigureAwait(false);
+            return bucket;
+        }
+
+        private static async Task AwsDropAsync(Ctx c, string bucket)
+        {
+            await AwsOkAsync(c, "s3", "rb", "s3://" + bucket, "--force").ConfigureAwait(false);
+        }
+
+        private static string Compact(string json)
+        {
+            using (JsonDocument doc = JsonDocument.Parse(json))
+            {
+                return JsonSerializer.Serialize(doc.RootElement);
+            }
+        }
+
+        #endregion
+
+        #region MinIO-Client
+
+        private static void AddMcCases(Action<string, string, ExternalToolEnum[], Func<Ctx, Task>> add)
+        {
+            ExternalToolEnum[] mc = Tools(ExternalToolEnum.Mc);
+
+            add("T-EXT-10", "mc: mb, ls lists the bucket, rb", mc, async c =>
+            {
+                string bucket = c.Unique("mcb");
+                Same("Bucket created successfully `px/" + bucket + "`.\n", (await McOkAsync(c, "mb", "px/" + bucket)).Output, "mc mb");
+                List<JsonElement> listed = JsonLines((await McOkAsync(c, "--json", "ls", "px")).Output).Where(e => Str(e, "key") == bucket + "/").ToList();
+                Check.Equal(1, listed.Count, "mc ls lists the bucket once");
+                Same("folder", Str(listed[0], "type"), "a bucket is a folder");
+                Same("Removed `px/" + bucket + "` successfully.\n", (await McOkAsync(c, "rb", "px/" + bucket)).Output, "mc rb");
+                Check.Equal(0, JsonLines((await McOkAsync(c, "--json", "ls", "px")).Output).Count(e => Str(e, "key") == bucket + "/"), "gone after rb");
+            });
+
+            add("T-EXT-11", "mc: cp up and down and cat, byte for byte", mc, async c =>
+            {
+                string bucket = await McBucketAsync(c);
+                byte[] data = Pattern(64 * 1024 + 3, 11);
+                c.WriteFile("data.bin", data);
+                JsonElement up = JsonLines((await McOkAsync(c, "--json", "cp", "data.bin", "px/" + bucket + "/d/data.bin")).Output)[0];
+                Same("success", Str(up, "status"), "cp status");
+                Same(data.Length.ToString(), Str(up, "size"), "cp size");
+                Ok(await McAsync(c, "cp", "px/" + bucket + "/d/data.bin", "back.bin"), "mc cp down");
+                SameBytes(data, c.ReadFile("back.bin"), "downloaded bytes");
+                SameBytes(data, (await McOkAsync(c, "cat", "px/" + bucket + "/d/data.bin")).OutputBytes, "mc cat");
+                await McDropAsync(c, bucket);
+            });
+
+            add("T-EXT-12", "mc: stat reports size, ETag, type, content type, and the value type metadata", mc, async c =>
+            {
+                string bucket = await McBucketAsync(c);
+                byte[] data = Encoding.UTF8.GetBytes("stat me");
+                c.WriteFile("s.txt", data);
+                Ok(await McAsync(c, "cp", "--attr", "Content-Type=text/x-stat", "s.txt", "px/" + bucket + "/s.txt"), "mc cp with a content type");
+                JsonElement stat = JsonLines((await McOkAsync(c, "--json", "stat", "px/" + bucket + "/s.txt")).Output)[0];
+                Same("s.txt", Str(stat, "name"), "name");
+                Same("7", Str(stat, "size"), "size");
+                Same(Md5Hex(data), Str(stat, "etag"), "etag");
+                Same("file", Str(stat, "type"), "type");
+                Same("text/x-stat", Str(stat.GetProperty("metadata"), "Content-Type"), "Content-Type");
+                Same("String", Str(stat.GetProperty("metadata"), "X-Amz-Meta-Pepperx-Value-Type"), "value type metadata");
+                await McDropAsync(c, bucket);
+            });
+
+            add("T-EXT-13", "mc: ls --recursive lists every key with its size and ETag", mc, async c =>
+            {
+                string bucket = await McBucketAsync(c);
+                Dictionary<string, byte[]> files = new Dictionary<string, byte[]>
+                {
+                    { "a.txt", Encoding.ASCII.GetBytes("a") },
+                    { "dir/b.txt", Encoding.ASCII.GetBytes("bb") },
+                    { "dir/sub/c.txt", Encoding.ASCII.GetBytes("ccc") }
+                };
+                foreach (KeyValuePair<string, byte[]> file in files)
+                {
+                    c.WriteFile(file.Key, file.Value);
+                    Ok(await McAsync(c, "cp", file.Key, "px/" + bucket + "/" + file.Key), "mc cp " + file.Key);
+                }
+                List<string> listed = JsonLines((await McOkAsync(c, "--json", "ls", "--recursive", "px/" + bucket)).Output)
+                    .Select(e => Str(e, "key") + " " + Str(e, "size") + " " + Str(e, "etag")).ToList();
+                List<string> expected = files.OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => f.Key + " " + f.Value.Length + " " + Md5Hex(f.Value)).ToList();
+                Same(String.Join("\n", expected), String.Join("\n", listed), "ls --recursive");
+                await McDropAsync(c, bucket);
+            });
+
+            add("T-EXT-14", "mc: mirror a directory up and back down", mc, async c =>
+            {
+                string bucket = await McBucketAsync(c);
+                Dictionary<string, byte[]> files = new Dictionary<string, byte[]>
+                {
+                    { "up/one.txt", Encoding.ASCII.GetBytes("one") },
+                    { "up/nested/two.bin", Pattern(9000, 14) },
+                    { "up/nested/deeper/three.txt", Encoding.ASCII.GetBytes("three") }
+                };
+                foreach (KeyValuePair<string, byte[]> file in files) c.WriteFile(file.Key, file.Value);
+                Ok(await McAsync(c, "mirror", "up", "px/" + bucket + "/m"), "mc mirror up");
+                List<string> listed = JsonLines((await McOkAsync(c, "--json", "ls", "--recursive", "px/" + bucket)).Output).Select(e => Str(e, "key")).ToList();
+                Same("m/nested/deeper/three.txt\nm/nested/two.bin\nm/one.txt", String.Join("\n", listed), "mirrored keys");
+                // Down from the bucket root: mirroring from a prefix needs a delimiter listing, which PepperX does not
+                // implement yet (see the M20 Progress Log entry).
+                Ok(await McAsync(c, "mirror", "px/" + bucket, "down"), "mc mirror down");
+                foreach (KeyValuePair<string, byte[]> file in files) SameBytes(file.Value, c.ReadFile("down/m" + file.Key.Substring(2)), "mirrored back " + file.Key);
+                await McDropAsync(c, bucket);
+            });
+
+            add("T-EXT-15", "mc: a server-side cp across buckets keeps the bytes and the ETag", mc, async c =>
+            {
+                string bucket = await McBucketAsync(c);
+                string other = await McBucketAsync(c);
+                byte[] data = Pattern(40000, 15);
+                c.WriteFile("src.bin", data);
+                Ok(await McAsync(c, "cp", "src.bin", "px/" + bucket + "/src.bin"), "mc cp up");
+                Ok(await McAsync(c, "cp", "px/" + bucket + "/src.bin", "px/" + other + "/copy.bin"), "mc cp server-side");
+                SameBytes(data, (await McOkAsync(c, "cat", "px/" + other + "/copy.bin")).OutputBytes, "copied bytes");
+                Same(Md5Hex(data), Str(JsonLines((await McOkAsync(c, "--json", "stat", "px/" + other + "/copy.bin")).Output)[0], "etag"), "copy ETag");
+                await McDropAsync(c, bucket);
+                await McDropAsync(c, other);
+            });
+
+            add("T-EXT-16", "mc: rm --recursive --force empties a prefix and leaves the rest", mc, async c =>
+            {
+                string bucket = await McBucketAsync(c);
+                c.WriteFile("f.txt", Encoding.ASCII.GetBytes("f"));
+                foreach (string key in new string[] { "gone/1.txt", "gone/2.txt", "gone/sub/3.txt", "kept.txt" }) Ok(await McAsync(c, "cp", "f.txt", "px/" + bucket + "/" + key), "mc cp " + key);
+                List<string> removed = JsonLines((await McOkAsync(c, "--json", "rm", "--recursive", "--force", "px/" + bucket + "/gone/")).Output).Select(e => Str(e, "key")).OrderBy(k => k, StringComparer.Ordinal).ToList();
+                Check.Equal(3, removed.Count, "three objects removed: " + String.Join(",", removed));
+                List<string> left = JsonLines((await McOkAsync(c, "--json", "ls", "--recursive", "px/" + bucket)).Output).Select(e => Str(e, "key")).ToList();
+                Same("kept.txt", String.Join("\n", left), "only kept.txt is left");
+                await McDropAsync(c, bucket);
+            });
+        }
+
+        private static async Task<ExternalRunResult> McAsync(Ctx c, params string[] args)
+        {
+            ExternalTool mc = Tool(ExternalToolEnum.Mc);
+            ExternalRunRequest request = new ExternalRunRequest(args);
+            request.WorkDirectory = c.Work;
+            request.Timeout = TimeSpan.FromMinutes(3);
+            // The alias lives in the environment, credentials included, so they are on no command line.
+            request.Environment["MC_HOST_px"] = "http://" + ExternalClientServer.AccessKey + ":" + ExternalClientServer.SecretKey + "@" + mc.ServerHost + ":" + c.S3Port;
+            return await mc.RunAsync(request, c.Token).ConfigureAwait(false);
+        }
+
+        private static async Task<ExternalRunResult> McOkAsync(Ctx c, params string[] args)
+        {
+            ExternalRunResult result = await McAsync(c, args).ConfigureAwait(false);
+            Ok(result, "mc " + String.Join(" ", args));
+            return result;
+        }
+
+        private static async Task<string> McBucketAsync(Ctx c)
+        {
+            string bucket = c.Unique("mc");
+            await McOkAsync(c, "mb", "px/" + bucket).ConfigureAwait(false);
+            return bucket;
+        }
+
+        private static async Task McDropAsync(Ctx c, string bucket)
+        {
+            await McOkAsync(c, "rb", "--force", "px/" + bucket).ConfigureAwait(false);
+        }
+
+        private static List<JsonElement> JsonLines(string output)
+        {
+            List<JsonElement> lines = new List<JsonElement>();
+            foreach (string line in output.Split('\n'))
+            {
+                if (line.Trim().Length == 0) continue;
+                lines.Add(Json(line, "a JSON line"));
+            }
+            return lines;
+        }
+
+        #endregion
+    }
+}

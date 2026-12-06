@@ -204,6 +204,14 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
 
 ### Fixed
 
+- S3 `GetObject` with a suffix range (`Range: bytes=-N`, which `aws s3api get-object --range` and the SDKs
+  send) failed with `InternalError`; it now returns the last N bytes with `206` and `Content-Range`.
+- REST `HEAD` on a string object sent `Content-Length: 0`; it now sends the object's size, as a `GET`
+  would.
+- `GET /v1.0/containers/{container}/indexes/{name}` did not decode the index name, so a client that
+  percent-encoded `idx:users` got `404`.
+- A `Written` event for a string written over REST, S3, WebSockets, or MCP always carried
+  `Created: false` and no `Version`; it now reports both.
 - A read that missed the per-container cache cached the object's metadata without its labels and
   tags.
 - `Local` delete coordination released its lock on another thread after an `await`; it now uses an

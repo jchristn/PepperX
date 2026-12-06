@@ -2,21 +2,31 @@
 setlocal enabledelayedexpansion
 ::============================================================================
 :: AwsCliTest.bat - exercises the PepperX S3-compatible surface via the AWS CLI.
+:: Matches AwsCliTest.sh step for step.
 ::
 :: Usage:
 ::   AwsCliTest.bat [--endpoint URL] [--access-key KEY] [--secret-key KEY]
 ::                  [--region REGION]
 ::
-:: Arguments (all optional; system defaults are assumed when omitted):
+:: Arguments (all optional):
 ::   --endpoint URL    S3 endpoint.        Default: http://localhost:8001
-::   --access-key KEY  S3 access key.      Default: pepperx
-::   --secret-key KEY  S3 secret key.      Default: pepperx
+::   --access-key KEY  S3 access key.      Default: %PEPPERX_S3_ACCESS_KEY% or pepperx
+::   --secret-key KEY  S3 secret key.      Default: %PEPPERX_S3_SECRET_KEY% or pepperx
 ::   --region REGION   S3 region.          Default: us-west-1
+::
+:: The AWS CLI comes from PEPPERX_CLIENT_AWS, the PATH, or the amazon/aws-cli
+:: image pinned in tests\clients.env (see clients-lib.bat). Keys travel in
+:: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, never on a command line.
+:: Exits 0 when every step passes, 1 on a mismatch, 2 on bad arguments, and 3
+:: when the AWS CLI is unavailable.
 ::============================================================================
 
+set "PXLIB=%~dp0clients-lib.bat"
 set "ENDPOINT=http://localhost:8001"
 set "ACCESSKEY=pepperx"
 set "SECRETKEY=pepperx"
+if defined PEPPERX_S3_ACCESS_KEY set "ACCESSKEY=%PEPPERX_S3_ACCESS_KEY%"
+if defined PEPPERX_S3_SECRET_KEY set "SECRETKEY=%PEPPERX_S3_SECRET_KEY%"
 set "REGION=us-west-1"
 
 :parse
@@ -29,18 +39,8 @@ if /i "%~1"=="--help"       ( goto usage )
 echo Unknown argument: %~1
 goto usage
 :parsed
+if "%ENDPOINT:~-1%"=="/" set "ENDPOINT=%ENDPOINT:~0,-1%"
 
-:: --- dependency check -------------------------------------------------------
-where aws >nul 2>nul
-if errorlevel 1 (
-    echo.
-    echo Missing dependency: 'aws' command not found.
-    echo Install the AWS CLI ^(v2^) and ensure it is on PATH.
-    echo.
-    exit /b 2
-)
-
-:: --- credentials / behavior via environment ---------------------------------
 set "AWS_ACCESS_KEY_ID=%ACCESSKEY%"
 set "AWS_SECRET_ACCESS_KEY=%SECRETKEY%"
 set "AWS_DEFAULT_REGION=%REGION%"
@@ -48,162 +48,178 @@ set "AWS_EC2_METADATA_DISABLED=true"
 :: AWS CLI v2.23+ adds default integrity checksums that non-AWS servers may reject.
 set "AWS_REQUEST_CHECKSUM_CALCULATION=when_required"
 set "AWS_RESPONSE_CHECKSUM_VALIDATION=when_required"
+set "PX_DOCKER_ENV=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION AWS_EC2_METADATA_DISABLED AWS_REQUEST_CHECKSUM_CALCULATION AWS_RESPONSE_CHECKSUM_VALIDATION"
 
-set "AWS=aws --endpoint-url %ENDPOINT% --no-cli-pager --output json"
+call "%PXLIB%" :loadenv
+call "%PXLIB%" :work
+call "%PXLIB%" :require AWS || exit /b 3
+call "%PXLIB%" :url AWS "%ENDPOINT%"
+set "EP=!PX_URL!"
+set "AWSJ=!PX_CMD_AWS! --endpoint-url !EP! --no-cli-pager --output json"
+set "AWST=!PX_CMD_AWS! --endpoint-url !EP! --no-cli-pager --output text"
+call "%PXLIB%" :describe AWS
 
-:: --- workspace --------------------------------------------------------------
-set "WORK=%TEMP%\pxaws_%RANDOM%%RANDOM%"
-mkdir "%WORK%" 2>nul
-set "PAYLOADF=%WORK%\payload.txt"
-set "OUTF=%WORK%\download.txt"
-set "FAILF=%WORK%\fails.txt"
-type nul > "%FAILF%"
-> "%PAYLOADF%" echo hello pepperx over s3
-
-:: bucket names must be 3-63 lowercase alphanumeric or hyphen
+> payload.txt echo hello pepperx over s3
+call "%PXLIB%" :md5 payload.txt PAYLOAD_MD5
+call "%PXLIB%" :size payload.txt PAYLOAD_LEN
 set "BUCKET=awstest%RANDOM%%RANDOM%"
-set /a PASS=0
-set /a FAIL=0
 
 echo Running AWS CLI S3 tests against %ENDPOINT%  (region %REGION%)
+echo AWS CLI: !PX_DESC!
 echo Test bucket: %BUCKET%
 echo.
 
-%AWS% s3api list-buckets >nul 2>&1
-call :res "ListBuckets" %errorlevel%
+!AWSJ! s3api list-buckets >nul 2>&1
+call "%PXLIB%" :ok "ListBuckets" !errorlevel!
+!AWSJ! s3api create-bucket --bucket %BUCKET% >nul 2>&1
+call "%PXLIB%" :ok "CreateBucket" !errorlevel!
+!AWSJ! s3api head-bucket --bucket %BUCKET% >nul 2>&1
+call "%PXLIB%" :ok "HeadBucket" !errorlevel!
+set "C=!AWST! s3api get-bucket-location --bucket %BUCKET% 2>&1"
+call "%PXLIB%" :cap
+set "EXP=%REGION%"
+call "%PXLIB%" :eq "GetBucketLocation is the region"
 
-%AWS% s3api create-bucket --bucket %BUCKET% >nul 2>&1
-call :res "CreateBucket" %errorlevel%
+set "C=!AWST! s3api put-object --bucket %BUCKET% --key hello.txt --body payload.txt --content-type text/x-pepperx --query ETag 2>&1"
+call "%PXLIB%" :cap
+set "EXP="!PAYLOAD_MD5!""
+call "%PXLIB%" :eq "PutObject ETag is the MD5 of the body"
 
-%AWS% s3api head-bucket --bucket %BUCKET% >nul 2>&1
-call :res "HeadBucket" %errorlevel%
+!AWSJ! s3api put-object --bucket %BUCKET% --key second.txt --body payload.txt >nul 2>&1
+call "%PXLIB%" :ok "PutObject (second)" !errorlevel!
 
-%AWS% s3api get-bucket-location --bucket %BUCKET% >nul 2>&1
-call :res "GetBucketLocation" %errorlevel%
+set "C=!AWST! s3api head-object --bucket %BUCKET% --key hello.txt --query "join(' ', [ETag,to_string(ContentLength),ContentType])" 2>&1"
+call "%PXLIB%" :cap
+set "EXP="!PAYLOAD_MD5!" !PAYLOAD_LEN! text/x-pepperx"
+call "%PXLIB%" :eq "HeadObject ETag, length, and type"
 
-%AWS% s3api put-object --bucket %BUCKET% --key hello.txt --body "%PAYLOADF%" >nul 2>&1
-call :res "PutObject" %errorlevel%
+set "C=!AWST! s3api copy-object --bucket %BUCKET% --key copy.txt --copy-source %BUCKET%/hello.txt --query CopyObjectResult.ETag 2>&1"
+call "%PXLIB%" :cap
+set "EXP="!PAYLOAD_MD5!""
+call "%PXLIB%" :eq "CopyObject (COPY) ETag"
 
-%AWS% s3api put-object --bucket %BUCKET% --key second.txt --body "%PAYLOADF%" >nul 2>&1
-call :res "PutObject (second)" %errorlevel%
+set "C=!AWST! s3api head-object --bucket %BUCKET% --key copy.txt --query "join(' ', [ETag,ContentType])" 2>&1"
+call "%PXLIB%" :cap
+set "EXP="!PAYLOAD_MD5!" text/x-pepperx"
+call "%PXLIB%" :eq "CopyObject (COPY) keeps the content type"
 
-%AWS% s3api head-object --bucket %BUCKET% --key hello.txt >nul 2>&1
-call :res "HeadObject" %errorlevel%
+!AWSJ! s3api copy-object --bucket %BUCKET% --key copy.txt --copy-source %BUCKET%/hello.txt --metadata-directive REPLACE --content-type application/json >nul 2>&1
+call "%PXLIB%" :ok "CopyObject (metadata REPLACE)" !errorlevel!
 
-%AWS% s3api copy-object --bucket %BUCKET% --key copy.txt --copy-source %BUCKET%/hello.txt >nul 2>&1
-call :res "CopyObject" %errorlevel%
+set "C=!AWST! s3api head-object --bucket %BUCKET% --key copy.txt --query ContentType 2>&1"
+call "%PXLIB%" :cap
+set "EXP=application/json"
+call "%PXLIB%" :eq "CopyObject (REPLACE) takes the new content type"
 
-%AWS% s3api copy-object --bucket %BUCKET% --key copy.txt --copy-source %BUCKET%/hello.txt --metadata-directive REPLACE --content-type text/plain >nul 2>&1
-call :res "CopyObject (metadata REPLACE)" %errorlevel%
+del download.txt 2>nul
+!AWSJ! s3api get-object --bucket %BUCKET% --key hello.txt download.txt >nul 2>&1
+call "%PXLIB%" :ok "GetObject" !errorlevel!
+fc /b payload.txt download.txt >nul 2>&1
+call "%PXLIB%" :ok "GetObject byte-identical" !errorlevel!
 
-del "%OUTF%" 2>nul
-%AWS% s3api get-object --bucket %BUCKET% --key hello.txt "%OUTF%" >nul 2>&1
-call :res "GetObject" %errorlevel%
+set "C=!AWST! s3api get-object --bucket %BUCKET% --key hello.txt --range bytes=0-4 range.txt --query "join(' ', [ContentRange,to_string(ContentLength)])" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=bytes 0-4/!PAYLOAD_LEN! 5"
+call "%PXLIB%" :eq "GetObject (Range) headers"
+set "C=type range.txt"
+call "%PXLIB%" :cap
+set "EXP=hello"
+call "%PXLIB%" :eq "GetObject (Range) body"
 
-%AWS% s3api list-objects-v2 --bucket %BUCKET% >nul 2>&1
-call :res "ListObjectsV2" %errorlevel%
+set "C=!AWST! s3api list-objects-v2 --bucket %BUCKET% --query "join(' ', Contents[].Key)" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=copy.txt hello.txt second.txt"
+call "%PXLIB%" :eq "ListObjectsV2 keys"
 
-%AWS% s3api list-objects --bucket %BUCKET% >nul 2>&1
-call :res "ListObjects" %errorlevel%
+set "C=!AWST! s3api list-objects --bucket %BUCKET% --query "join(' ', Contents[].Key)" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=copy.txt hello.txt second.txt"
+call "%PXLIB%" :eq "ListObjects keys"
 
-%AWS% s3api put-bucket-tagging --bucket %BUCKET% --tagging "TagSet=[{Key=team,Value=platform}]" >nul 2>&1
-call :res "PutBucketTagging" %errorlevel%
+!AWSJ! s3api put-bucket-tagging --bucket %BUCKET% --tagging "TagSet=[{Key=team,Value=platform}]" >nul 2>&1
+call "%PXLIB%" :ok "PutBucketTagging" !errorlevel!
+set "C=!AWST! s3api get-bucket-tagging --bucket %BUCKET% --query "join(' ', [TagSet[0].Key,TagSet[0].Value])" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=team platform"
+call "%PXLIB%" :eq "GetBucketTagging"
+!AWSJ! s3api delete-bucket-tagging --bucket %BUCKET% >nul 2>&1
+call "%PXLIB%" :ok "DeleteBucketTagging" !errorlevel!
 
-%AWS% s3api get-bucket-tagging --bucket %BUCKET% >nul 2>&1
-call :res "GetBucketTagging" %errorlevel%
-
-%AWS% s3api delete-bucket-tagging --bucket %BUCKET% >nul 2>&1
-call :res "DeleteBucketTagging" %errorlevel%
-
-%AWS% s3api put-object-tagging --bucket %BUCKET% --key hello.txt --tagging "TagSet=[{Key=env,Value=prod}]" >nul 2>&1
-call :res "PutObjectTagging" %errorlevel%
-
-%AWS% s3api get-object-tagging --bucket %BUCKET% --key hello.txt >nul 2>&1
-call :res "GetObjectTagging" %errorlevel%
-
-%AWS% s3api delete-object-tagging --bucket %BUCKET% --key hello.txt >nul 2>&1
-call :res "DeleteObjectTagging" %errorlevel%
+!AWSJ! s3api put-object-tagging --bucket %BUCKET% --key hello.txt --tagging "TagSet=[{Key=env,Value=prod}]" >nul 2>&1
+call "%PXLIB%" :ok "PutObjectTagging" !errorlevel!
+set "C=!AWST! s3api get-object-tagging --bucket %BUCKET% --key hello.txt --query "join(' ', [TagSet[0].Key,TagSet[0].Value])" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=env prod"
+call "%PXLIB%" :eq "GetObjectTagging"
+!AWSJ! s3api delete-object-tagging --bucket %BUCKET% --key hello.txt >nul 2>&1
+call "%PXLIB%" :ok "DeleteObjectTagging" !errorlevel!
+set "C=!AWST! s3api get-object-tagging --bucket %BUCKET% --key hello.txt --query "length(TagSet)" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=0"
+call "%PXLIB%" :eq "GetObjectTagging after delete is empty"
 
 :: --- multipart upload -------------------------------------------------------
-:: aws s3 cp auto-switches to multipart above its threshold (8 MiB default), so a
-:: large-file round-trip exercises initiate/upload-part/complete end to end.
-set "BIGF=%WORK%\big.bin"
-set "BIGOUT=%WORK%\big.out"
-fsutil file createnew "%BIGF%" 10485760 >nul 2>&1
-%AWS% s3 cp "%BIGF%" s3://%BUCKET%/big.bin >nul 2>&1
-call :res "Multipart upload (aws s3 cp, 10 MiB)" %errorlevel%
+:: aws s3 cp switches to multipart above 8 MiB with 8 MiB parts: 20 MiB is 3 parts.
+fsutil file createnew big.bin 20971520 >nul 2>&1
+!AWSJ! s3 cp big.bin s3://%BUCKET%/big.bin >nul 2>&1
+call "%PXLIB%" :ok "Multipart upload (aws s3 cp, 20 MiB)" !errorlevel!
+set "C=!AWST! s3api head-object --bucket %BUCKET% --key big.bin --query ETag 2>&1"
+call "%PXLIB%" :cap
+set "OUT=!OUT:~-3,2!"
+set "EXP=-3"
+call "%PXLIB%" :eq "Multipart ETag has the -3 suffix"
+!AWSJ! s3 cp s3://%BUCKET%/big.bin big.out >nul 2>&1
+call "%PXLIB%" :ok "Multipart download (aws s3 cp)" !errorlevel!
+fc /b big.bin big.out >nul 2>&1
+call "%PXLIB%" :ok "Multipart round-trip byte-identical" !errorlevel!
+!AWSJ! s3api delete-object --bucket %BUCKET% --key big.bin >nul 2>&1
+call "%PXLIB%" :ok "DeleteObject (multipart result)" !errorlevel!
 
-del "%BIGOUT%" 2>nul
-%AWS% s3 cp s3://%BUCKET%/big.bin "%BIGOUT%" >nul 2>&1
-call :res "Multipart download (aws s3 cp)" %errorlevel%
+set "C=!AWST! s3api create-multipart-upload --bucket %BUCKET% --key mp.bin --query UploadId 2>nul"
+call "%PXLIB%" :cap
+set "UPLOADID=!OUT!"
+if defined UPLOADID ( call "%PXLIB%" :pass "CreateMultipartUpload" ) else ( call "%PXLIB%" :fail "CreateMultipartUpload" "no UploadId" )
+set "C=!AWST! s3api list-multipart-uploads --bucket %BUCKET% --query "Uploads[].Key" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=mp.bin"
+call "%PXLIB%" :eq "ListMultipartUploads shows mp.bin"
+!AWSJ! s3api abort-multipart-upload --bucket %BUCKET% --key mp.bin --upload-id "!UPLOADID!" >nul 2>&1
+call "%PXLIB%" :ok "AbortMultipartUpload" !errorlevel!
 
-fc /b "%BIGF%" "%BIGOUT%" >nul 2>&1
-call :res "Multipart round-trip byte-identical" %errorlevel%
+:: --- structured value -------------------------------------------------------
+> hash.json echo {"Type":"Hash","Value":{"a":"1","b":"2"}}
+!AWSJ! s3api put-object --bucket %BUCKET% --key user:1 --body hash.json --content-type application/vnd.pepperx.value+json >nul 2>&1
+call "%PXLIB%" :ok "PutObject (hash envelope)" !errorlevel!
+set "C=!PX_CMD_AWS! --endpoint-url !EP! --no-cli-pager s3 cp s3://%BUCKET%/user:1 - 2>&1"
+call "%PXLIB%" :cap
+set "EXP={"Type":"Hash","Encoding":"Utf8","Count":2,"Value":{"a":"1","b":"2"}}"
+call "%PXLIB%" :eq "GetObject returns the envelope"
+set "C=!AWST! s3api head-object --bucket %BUCKET% --key user:1 --query "Metadata.\"pepperx-value-type\"" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=Hash"
+call "%PXLIB%" :eq "HeadObject reports the value type"
 
-%AWS% s3api delete-object --bucket %BUCKET% --key big.bin >nul 2>&1
-call :res "DeleteObject (multipart result)" %errorlevel%
+:: --- deletes ----------------------------------------------------------------
+!AWSJ! s3api delete-object --bucket %BUCKET% --key hello.txt >nul 2>&1
+call "%PXLIB%" :ok "DeleteObject" !errorlevel!
+set "C=!AWST! s3api delete-objects --bucket %BUCKET% --delete "Objects=[{Key=second.txt},{Key=copy.txt},{Key=user:1}]" --query "length(Deleted)" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=3"
+call "%PXLIB%" :eq "DeleteObjects (batch) deletes 3"
+set "C=!AWST! s3api list-objects-v2 --bucket %BUCKET% --query "Contents[].Key" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=None"
+call "%PXLIB%" :eq "Bucket is empty"
+!AWSJ! s3api delete-bucket --bucket %BUCKET% >nul 2>&1
+call "%PXLIB%" :ok "DeleteBucket" !errorlevel!
 
-:: explicit initiate / list / abort (no ETag juggling)
-set "UPLOADID="
-for /f "usebackq delims=" %%u in (`%AWS% s3api create-multipart-upload --bucket %BUCKET% --key mp.bin --query UploadId --output text 2^>nul`) do set "UPLOADID=%%u"
-if defined UPLOADID ( call :res "CreateMultipartUpload" 0 ) else ( call :res "CreateMultipartUpload" 1 )
-
-%AWS% s3api list-multipart-uploads --bucket %BUCKET% >nul 2>&1
-call :res "ListMultipartUploads" %errorlevel%
-
-if defined UPLOADID (
-    %AWS% s3api abort-multipart-upload --bucket %BUCKET% --key mp.bin --upload-id "%UPLOADID%" >nul 2>&1
-    call :res "AbortMultipartUpload" %errorlevel%
-)
-
-
-%AWS% s3api delete-object --bucket %BUCKET% --key hello.txt >nul 2>&1
-call :res "DeleteObject" %errorlevel%
-
-%AWS% s3api delete-objects --bucket %BUCKET% --delete "Objects=[{Key=second.txt},{Key=copy.txt}]" >nul 2>&1
-call :res "DeleteObjects (batch)" %errorlevel%
-
-%AWS% s3api delete-bucket --bucket %BUCKET% >nul 2>&1
-call :res "DeleteBucket" %errorlevel%
-
-goto summary
-
-::============================================================================
-:: Subroutines
-::============================================================================
-
-:res
-:: %1 = test name, %2 = errorlevel (0 = success)
-:: Result echoed at statement level so a ')' in a test name cannot close a block early.
-set "STATUS=FAIL"
-if "%~2"=="0" set "STATUS=PASS"
-if "!STATUS!"=="PASS" set /a PASS+=1
-if "!STATUS!"=="FAIL" set /a FAIL+=1
-echo [!STATUS!] %~1
-if "!STATUS!"=="FAIL" call :recordfail "  - %~1 [aws exit code %~2]"
-exit /b 0
-
-:recordfail
->> "%FAILF%" echo %~1
-exit /b 0
-
-:summary
-echo.
-echo ============================================================
-echo   Passed: !PASS!    Failed: !FAIL!
-if !FAIL! GTR 0 (
-    echo   Failed tests:
-    type "%FAILF%"
-)
-echo ============================================================
-echo.
-rd /s /q "%WORK%" 2>nul
-exit /b !FAIL!
+call "%PXLIB%" :summary
+exit /b !errorlevel!
 
 :usage
 echo Usage: AwsCliTest.bat [--endpoint URL] [--access-key KEY] [--secret-key KEY] [--region REGION]
 echo   --endpoint URL    S3 endpoint   ^(default http://localhost:8001^)
-echo   --access-key KEY  S3 access key ^(default pepperx^)
-echo   --secret-key KEY  S3 secret key ^(default pepperx^)
+echo   --access-key KEY  S3 access key ^(default PEPPERX_S3_ACCESS_KEY or pepperx^)
+echo   --secret-key KEY  S3 secret key ^(default PEPPERX_S3_SECRET_KEY or pepperx^)
 echo   --region REGION   S3 region     ^(default us-west-1^)
 exit /b 2
