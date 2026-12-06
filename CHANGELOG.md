@@ -197,6 +197,10 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
 - S3 `GetBucketTagging` on a bucket without tags returned an empty `TagSet`; it now fails with
   `404 NoSuchTagSet`, as Amazon S3 does.
 - The S3 error for a copy onto itself without `REPLACE` now carries Amazon S3's message.
+- MCP `initialize` and `server/discover` advertised the prompts, resources, completions, and logging
+  capabilities, which PepperX does not serve; they now advertise only tools, and the methods behind the
+  others answer `-32601`. `MCP_API.md` no longer says a schema violation is a JSON-RPC error: it is a
+  tool error (`isError: true`), as MCP 2025-11-25 and later specify.
 - REST `HEAD` on a structured value sent no `Content-Length`; it now sends the length of the JSON
   envelope a `GET` returns, and its `ETag`.
 - S3 `GetObject` with a suffix range (`Range: bytes=-N`, which `aws s3api get-object --range` and the SDKs
@@ -252,6 +256,10 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   the indexes of database 0. `FT.SUG*` is not supported, and Chinese word segmentation is not ported.
 - A structured value restored from a backup loses its metadata object.
 - The `lrm` eviction policies of Redis 8.x are not supported.
+- With a specific `Websocket.Hostname` or `Mcp.Hostname` (not `*`), the WebSocket and MCP HTTP
+  listeners answer `404` to a request whose `Host` header names anything else, because both are built on
+  `HttpListener`, which matches `Host` against the bound name. The shipped `*` accepts any `Host`; REST
+  and S3 accept any `Host` either way.
 
 ### Fixed
 

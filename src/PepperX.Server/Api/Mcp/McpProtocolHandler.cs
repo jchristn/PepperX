@@ -160,6 +160,10 @@ namespace PepperX.Server.Api.Mcp
             _Http.ServerVersion = Constants.ProductVersion;
             _Tcp.ServerVersion = Constants.ProductVersion;
 
+            // Advertise only what PepperX serves (tools): no prompts, resources, completions, or logging.
+            if (!McpCapabilityFilter.Apply(_Http) || !McpCapabilityFilter.Apply(_Tcp))
+                _Logging?.Warn(_Header + "could not restrict the advertised MCP capabilities to tools; initialize may list prompts, resources, completions, and logging");
+
             RegisterTools();
             RegisterBackupTools();
             RegisterMemoryTools();
