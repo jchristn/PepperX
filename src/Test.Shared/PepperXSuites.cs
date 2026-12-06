@@ -36,6 +36,8 @@ namespace Test.Shared
                     TestTarget.Retarget(AnalyticsRollupSuite.Build(TestTargetEnum.Memory), TestTargetEnum.Memory, AnalyticsRollupSuite.MemorySkips),
                     AnalyticsProtocolSuite.Build(),
                     TestTarget.Retarget(AnalyticsProtocolSuite.Build(TestTargetEnum.Memory), TestTargetEnum.Memory, AnalyticsProtocolSuite.MemorySkips),
+                    AnalyticsApiSuite.Build(),
+                    TestTarget.Retarget(AnalyticsApiSuite.Build(TestTargetEnum.Memory), TestTargetEnum.Memory, AnalyticsApiSuite.MemorySkips),
                     RdbValueSuite.Build(),
                     ValueEnvelopeSuite.Build(),
                     JsonSuite.Build(),

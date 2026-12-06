@@ -82,6 +82,8 @@ namespace PepperX.Server.Api.Mcp
         private McpTcpServer? _Tcp;
         private AnalyticsHost? _Analytics = null;
         private CancellationTokenSource? _Cts;
+        private static readonly AsyncLocal<string?> _CurrentClientName = new AsyncLocal<string?>();
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<ClientConnection, string> _ClientNames = new System.Runtime.CompilerServices.ConditionalWeakTable<ClientConnection, string>();
 
         #endregion
 
@@ -197,7 +199,12 @@ namespace PepperX.Server.Api.Mcp
             RegisterTools();
             RegisterBackupTools();
             RegisterMemoryTools();
-            if (_Analytics != null) RegisterAnalyticsTool();
+            if (_Analytics != null)
+            {
+                RegisterAnalyticsTool();
+                _Http.RequestReceived += OnRequestReceived;
+                _Tcp.RequestReceived += OnRequestReceived;
+            }
 
             _ = _Http.StartAsync(_Cts.Token);
             _ = _Tcp.StartAsync(_Cts.Token);
@@ -848,7 +855,9 @@ namespace PepperX.Server.Api.Mcp
                     if (analytics != null && analytics.Recorder.Enabled)
                     {
                         long end = Stopwatch.GetTimestamp();
-                        analytics.RecordRequest(transport == "tcp" ? AnalyticsProtocolEnum.McpTcp : AnalyticsProtocolEnum.McpHttp, name, status, startTs, end, end, 0, 0, parsed?.Container, parsed?.Key, null);
+                        AnalyticsProtocolEnum protocol = transport == "tcp" ? AnalyticsProtocolEnum.McpTcp : AnalyticsProtocolEnum.McpHttp;
+                        analytics.RecordRequest(protocol, name, status, startTs, end, end, 0, 0, parsed?.Container, parsed?.Key, null);
+                        if (analytics.Recorder.CaptureClients) analytics.Recorder.RecordDimension(AnalyticsDimensionKindEnum.Client, protocol, _CurrentClientName.Value ?? McpClientName(input));
                     }
                 }
             };
@@ -890,6 +899,84 @@ namespace PepperX.Server.Api.Mcp
         {
             if (_DataTypes == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Data types are not available on this node.");
             return _DataTypes;
+        }
+
+        private void OnRequestReceived(object? sender, JsonRpcRequestEventArgs e)
+        {
+            // Analytics client names (M25 E7): the clientInfo name of an initialize request is kept per
+            // connection, and a stateless request carries its own in _meta. The name flows to the tool handler
+            // through an AsyncLocal set here, before Voltaic dispatches the call.
+            try
+            {
+                AnalyticsHost? analytics = _Analytics;
+                if (analytics == null || !analytics.Recorder.CaptureClients) return;
+                string? name = null;
+                if (e.Request?.Params != null)
+                {
+                    JsonElement p = JsonSerializer.SerializeToElement(e.Request.Params, e.Request.Params.GetType());
+                    if (p.ValueKind == JsonValueKind.Object)
+                    {
+                        JsonElement info;
+                        if (String.Equals(e.Request.Method, "initialize", StringComparison.Ordinal) && p.TryGetProperty("clientInfo", out info)) name = InfoName(info);
+                        JsonElement meta;
+                        if (name == null && p.TryGetProperty("_meta", out meta) && meta.ValueKind == JsonValueKind.Object)
+                        {
+                            foreach (JsonProperty property in meta.EnumerateObject())
+                            {
+                                if (property.Name.EndsWith("clientInfo", StringComparison.Ordinal)) name = InfoName(property.Value);
+                            }
+                        }
+                    }
+                }
+                if (e.Client != null)
+                {
+                    if (name != null) _ClientNames.AddOrUpdate(e.Client, name);
+                    else if (_ClientNames.TryGetValue(e.Client, out string? known)) name = known;
+                }
+                _CurrentClientName.Value = name;
+            }
+            catch (Exception ex)
+            {
+                _Logging?.Debug("[McpProtocolHandler] client name: " + ex.Message);
+            }
+        }
+
+        private static string? InfoName(JsonElement info)
+        {
+            if (info.ValueKind != JsonValueKind.Object) return null;
+            JsonElement n;
+            if (!info.TryGetProperty("name", out n) || n.ValueKind != JsonValueKind.String) return null;
+            string? value = n.GetString();
+            if (String.IsNullOrWhiteSpace(value)) return null;
+            return value.Length > 64 ? value.Substring(0, 64) : value;
+        }
+
+        private static string McpClientName(RpcParameters? input)
+        {
+            // The client name an MCP request carries in _meta (stateless 2026-07-28 requests), else unknown.
+            if (input == null || !input.HasValue || input.RawJson == null || input.RawJson.IndexOf("clientInfo", StringComparison.Ordinal) < 0) return "unknown";
+            try
+            {
+                using (JsonDocument doc = JsonDocument.Parse(input.RawJson))
+                {
+                    JsonElement meta;
+                    if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("_meta", out meta) || meta.ValueKind != JsonValueKind.Object) return "unknown";
+                    foreach (JsonProperty property in meta.EnumerateObject())
+                    {
+                        if (!property.Name.EndsWith("clientInfo", StringComparison.Ordinal) || property.Value.ValueKind != JsonValueKind.Object) continue;
+                        JsonElement clientName;
+                        if (property.Value.TryGetProperty("name", out clientName) && clientName.ValueKind == JsonValueKind.String && !String.IsNullOrWhiteSpace(clientName.GetString()))
+                        {
+                            string value = clientName.GetString()!;
+                            return value.Length > 64 ? value.Substring(0, 64) : value;
+                        }
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+            }
+            return "unknown";
         }
 
         private static McpToolArgs Parse(RpcParameters? input)
