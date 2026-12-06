@@ -288,7 +288,8 @@ namespace PepperX.Core.Memory.Engine
                 int want = request.Zeros ? 0 : 1;
                 byte skip = request.Zeros ? (byte)0xFF : (byte)0x00;
                 long bit = firstBit;
-                while (bit <= lastBit && result.Offsets.Count < limit)
+                // In BYTE units Redis finishes the byte of the last match before stopping.
+                while (bit <= lastBit && (result.Offsets.Count < limit || (!request.BitUnit && (bit & 7) != 0)))
                 {
                     int b = bytes[bit >> 3];
                     if ((bit & 7) == 0 && b == skip && bit + 7 <= lastBit)

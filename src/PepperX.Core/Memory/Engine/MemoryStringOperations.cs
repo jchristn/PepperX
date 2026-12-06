@@ -364,7 +364,8 @@ namespace PepperX.Core.Memory.Engine
                     return result;
                 }
 
-                long length = request.Offset + patch.Length;
+                // Saturate rather than overflow, so an offset near the 64-bit limit is refused as too long.
+                long length = request.Offset > Int64.MaxValue - patch.Length ? Int64.MaxValue : request.Offset + patch.Length;
                 MemoryStringHelpers.CheckLength(_Core, length);
                 byte[] bytes = MemoryStringHelpers.CopyGrown(value, length);
                 Buffer.BlockCopy(patch, 0, bytes, (int)request.Offset, patch.Length);

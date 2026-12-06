@@ -23,6 +23,9 @@ namespace PepperX.Core.Memory.Engine
 
         private static readonly string _NotDoubleMessage = "ERR One or more scores can't be converted into double";
         private static readonly int _ListpackEntries = 128;
+        private static readonly int _HashListpackEntries = 512;
+        private static readonly int _ListListpackBytes = 8192;
+        private static readonly int _EmbeddedKeyAndValue = 41;
         private static readonly int _ListpackValueBytes = 64;
         private static readonly int _IntsetEntries = 512;
         private static readonly int _EmbstrBytes = 44;
@@ -442,8 +445,11 @@ namespace PepperX.Core.Memory.Engine
                 {
                     sample.Clear();
                     if (_Core.Store.Keys.Sample(Random.Shared, _RandomSampleSize, sample) == 0) break;
-                    foreach (MemoryEntry entry in sample)
+                    // A small store returns every entry in insertion order, so start at a random position.
+                    int start = Random.Shared.Next(sample.Count);
+                    for (int i = 0; i < sample.Count; i++)
                     {
+                        MemoryEntry entry = sample[(start + i) % sample.Count];
                         if (entry.Removed || entry.IsExpiredAt(now)) continue;
                         if (!String.Equals(entry.ContainerId, container.Id, StringComparison.Ordinal)) continue;
                         result.Key = entry.Key;
@@ -901,12 +907,17 @@ namespace PepperX.Core.Memory.Engine
                 case ValueTypeEnum.List:
                     {
                         MemoryListValue list = (MemoryListValue)value;
-                        if (list.Count > _ListpackEntries) return "quicklist";
+                        // One listpack node holds up to 8 KiB (list-max-listpack-size -2), about two bytes of overhead
+                        // per entry plus the header; Redis has no count limit at this setting.
+                        long total = 6;
                         for (int i = 0; i < list.Count; i++)
                         {
-                            if (list.Get(i).Length > _ListpackValueBytes) return "quicklist";
+                            int length = list.Get(i).Length;
+                            if (length > _ListListpackBytes) return "quicklist";
+                            total += length + 2;
                         }
 
+                        if (total > _ListListpackBytes) return "quicklist";
                         return "listpack";
                     }
                 case ValueTypeEnum.Set:
@@ -928,7 +939,7 @@ namespace PepperX.Core.Memory.Engine
                 case ValueTypeEnum.Hash:
                     {
                         MemoryHashValue hash = (MemoryHashValue)value;
-                        bool small = hash.Fields.Count <= _ListpackEntries;
+                        bool small = hash.Fields.Count <= _HashListpackEntries;
                         if (small)
                         {
                             foreach (KeyValuePair<ByteKey, byte[]> pair in hash.Fields)
@@ -947,10 +958,11 @@ namespace PepperX.Core.Memory.Engine
                 case ValueTypeEnum.SortedSet:
                     {
                         MemorySortedSetValue zset = (MemorySortedSetValue)value;
-                        if (zset.Scores.Count > _ListpackEntries) return "skiplist";
+                        // Redis 8.12 keeps a sorted set past the listpack limits as a B+ tree (skiplist is transient).
+                        if (zset.Scores.Count > _ListpackEntries) return "btree";
                         foreach (KeyValuePair<ByteKey, double> pair in zset.Scores)
                         {
-                            if (pair.Key.Length > _ListpackValueBytes) return "skiplist";
+                            if (pair.Key.Length > _ListpackValueBytes) return "btree";
                         }
 
                         return "listpack";
@@ -972,6 +984,9 @@ namespace PepperX.Core.Memory.Engine
             if (bytes.Length >= 4 && bytes[0] == (byte)'H' && bytes[1] == (byte)'Y' && bytes[2] == (byte)'L' && bytes[3] == (byte)'L') return "raw";
             long ignored;
             if (bytes.Length <= 20 && TryParseInteger(bytes, out ignored)) return "int";
+            // Redis 8 embeds the key and an embstr value in one 64-byte allocation: 17 bytes of object header, the
+            // key with a 2-byte sds header, and the value with 4 more, so key plus value must fit in 41 bytes.
+            if (Encoding.UTF8.GetByteCount(entry.Key) + length > _EmbeddedKeyAndValue) return "raw";
             return "embstr";
         }
 

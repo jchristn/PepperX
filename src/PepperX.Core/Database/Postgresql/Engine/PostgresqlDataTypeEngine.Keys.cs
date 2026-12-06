@@ -3,6 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System;
     using System.Collections.Generic;
     using System.Globalization;
+    using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
@@ -23,7 +24,9 @@ namespace PepperX.Core.Database.Postgresql
     {
         #region Private-Members-Keys
 
-        private const int _HashListpackEntries = 128;
+        private const int _ListpackEntries = 128;
+        private const int _HashListpackEntries = 512;
+        private const int _EmbeddedKeyAndValue = 41;
         private const int _ListpackValue = 64;
         private const int _SetIntsetEntries = 512;
         private const int _ListListpackBytes = 8192;
@@ -570,7 +573,9 @@ namespace PepperX.Core.Database.Postgresql
                         byte[] value = await s.ReadStringAsync(container, e, token).ConfigureAwait(false);
                         if (IsRedisInteger(value)) return "int";
                     }
-                    return e.SizeBytes <= _EmbstrLimit ? "embstr" : "raw";
+                    // Redis 8 embeds the key and an embstr value in one 64-byte allocation: 17 bytes of object header,
+                    // the key with a 2-byte sds header, and the value with 4 more, so key plus value must fit in 41 bytes.
+                    return e.SizeBytes <= _EmbstrLimit && Encoding.UTF8.GetByteCount(e.Key) + e.SizeBytes <= _EmbeddedKeyAndValue ? "embstr" : "raw";
                 case ValueTypeEnum.Hash:
                     {
                         long count = 0;
@@ -640,7 +645,7 @@ namespace PepperX.Core.Database.Postgresql
                             }
                             if (ints) return "intset";
                         }
-                        if (sample.Count <= _HashListpackEntries)
+                        if (sample.Count <= _ListpackEntries)
                         {
                             bool small = true;
                             foreach (byte[] m in sample)
@@ -667,7 +672,8 @@ namespace PepperX.Core.Database.Postgresql
                                 }
                             }
                         }
-                        return count <= _HashListpackEntries && longest <= _ListpackValue ? "listpack" : "skiplist";
+                        // Redis 8.12 keeps a sorted set past the listpack limits as a B+ tree (skiplist is transient).
+                        return count <= _ListpackEntries && longest <= _ListpackValue ? "listpack" : "btree";
                     }
                 case ValueTypeEnum.Stream:
                     return "stream";
