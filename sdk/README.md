@@ -42,8 +42,12 @@ conventions:
   verbatim), and command not allowed.
 - Each SDK ships a data types walkthrough that runs against a node in either mode.
 
-The memory statistics and top-keys calls are written to the v0.2.0 plan and need a node that serves
-`/v1.0/admin/memory`.
+Memory statistics and top keys (`GET /v1.0/admin/memory` and `/v1.0/admin/memory/top-keys`, the
+WebSocket `Memory` operation) describe a Memory-mode node. A Durable node has no memory limit: it answers these routes with an empty report marked `Applicable: false` on the wire, which the SDK's memory models do not expose, so check the mode first.
+
+The C# SDK targets `net10.0`, the Python SDK needs Python 3.9 or newer, and the JavaScript SDK needs
+Node 18 or newer or a modern browser. See [DATA_TYPES.md](../DATA_TYPES.md) for the envelope of each
+type and the command interface, and [BACKUPS.md](../BACKUPS.md) for backups.
 
 ## Which client to use
 

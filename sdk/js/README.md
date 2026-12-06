@@ -312,9 +312,8 @@ if ((await client.mode()) === 'Memory') {
 ```
 
 `memoryStatistics` and `topKeys` call `GET /v1.0/admin/memory` and `/v1.0/admin/memory/top-keys`,
-and the WebSocket client's `memoryStatistics` uses the `Memory` operation. They need a server that
-includes those routes (v0.2.0 phases M13-03 and M14-02); a Durable node answers them with
-`NotSupportedInModeError`. Restarting a Memory-mode node discards its data, so `restart()` there
+and the WebSocket client's `memoryStatistics` uses the `Memory` operation. A Durable node has no memory limit: it answers these routes with an empty report marked `Applicable: false` on the wire, which the SDK's memory models do not expose, so check the mode first.
+Restarting a Memory-mode node discards its data, so `restart()` there
 throws `DataLossConfirmationRequiredError` unless you pass `restart(true)`.
 
 ### Errors for data types
@@ -358,8 +357,8 @@ The WebSocket client supports the same expiry options on `writeObject` and `crea
 Subscribe a connection to object changes and receive them as listener callbacks. Event types are
 `Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, and `Modified` (a command
 changed a structured value in place; `event.command` names it, for example `hset`, and
-`event.valueType` and `event.version` describe the result). Every filter field is optional; the
-`valueTypes` filter needs a server with v0.2.0 phase M14-02.
+`event.valueType` and `event.version` describe the result). Every filter field is optional, including
+`valueTypes`, which limits events to keys of the listed value types.
 
 ```ts
 const stop = client.onNotification(({ subscriptionId, event }) => {

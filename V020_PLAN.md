@@ -1451,7 +1451,7 @@ write does.**
   Redis, configuration, the accounting formula, eviction policies with guidance, expiry and the node
   clock, single-node constraints, what restart does, operating and sizing it, and moving a workload
   from Redis.
-- [ ] **M22-03** **README.md**: Status "Alpha, v0.2.0" with the alpha badge; the two modes; native
+- [x] **M22-03** **README.md**: Status "Alpha, v0.2.0" with the alpha badge; the two modes; native
   data types; replace "Not a Redis replacement" with an accurate statement of where each mode fits
   and what is not supported (Lua, loading third-party modules, cluster protocol, Memory-mode
   persistence); the Redis 8 types and search listed under Capabilities; Capabilities
@@ -1464,15 +1464,15 @@ write does.**
 - [ ] **M22-05** **REST_API.md**, **S3_API.md**, **WEBSOCKETS_API.md**, **MCP_API.md**: typed reads and
   writes, the command and transaction interfaces, new headers, errors, events, operations, tools,
   and admin endpoints, each linking to `DATA_TYPES.md` rather than restating it.
-- [ ] **M22-06** **TELEMETRY.md** (new instruments, dashboards, troubleshooting), **CACHING.md** (strings
+- [x] **M22-06** **TELEMETRY.md** (new instruments, dashboards, troubleshooting), **CACHING.md** (strings
   only in Durable mode; not applicable in Memory mode), **MULTIPART.md** (multipart always produces
   strings).
-- [ ] **M22-07** **PEPPERX.md** and **PEPPERX_PLAN.md**: decision-log entry pointing to this plan;
+- [x] **M22-07** **PEPPERX.md** and **PEPPERX_PLAN.md**: decision-log entry pointing to this plan;
   immutability now stated as applying to string payloads (D11); rehydration covering structured
   values through snapshots (D7).
-- [ ] **M22-08** **docker/README.md**, **DOCKERHUB_README.md**, **dashboard/README.md**,
+- [x] **M22-08** **docker/README.md**, **DOCKERHUB_README.md**, **dashboard/README.md**,
   **sdk/README.md** and each SDK README.
-- [ ] **M22-09** **CHANGELOG.md** `0.2.0`: Added (data types including JSON, probabilistic types, time
+- [x] **M22-09** **CHANGELOG.md** `0.2.0`: Added (data types including JSON, probabilistic types, time
   series, vector sets, and the Query Engine, commands, transactions, pub/sub,
   notifications, blocking, command interface, envelope reads and writes, Memory mode, eviction,
   endpoints, tools, metrics, dashboards, SDK APIs), Changed (`ValueType` and `Version` in
