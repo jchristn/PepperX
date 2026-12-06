@@ -48,10 +48,10 @@ namespace PepperX.Core.Database.Postgresql
             return RunAsync(context, request.GetKeys(), async s =>
             {
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
-                List<HashFieldEntry> wanted = LastWins(request.Fields);
+                List<HashFieldEntry> wanted = HashLastWins(request.Fields);
                 Dictionary<byte[], HashFieldEntry> rows = extent == null
                     ? new Dictionary<byte[], HashFieldEntry>(ByteOrder.Instance)
-                    : await s.Pg.Hashes.ReadRowsAsync(s.Connection, s.Transaction, extent.Id, FieldsOf(wanted), token).ConfigureAwait(false);
+                    : await s.Pg.Hashes.ReadRowsAsync(s.Connection, s.Transaction, extent.Id, HashFieldsOf(wanted), token).ConfigureAwait(false);
 
                 if (request.OnlyIfNew)
                 {
@@ -59,7 +59,7 @@ namespace PepperX.Core.Database.Postgresql
                     foreach (HashFieldEntry e in wanted)
                     {
                         HashFieldEntry? row;
-                        if (rows.TryGetValue(e.Field, out row) && IsLive(s, row)) continue;
+                        if (rows.TryGetValue(e.Field, out row) && HashIsLive(s, row)) continue;
                         fresh.Add(e);
                     }
                     wanted = fresh;
@@ -67,7 +67,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (wanted.Count == 0) return new CountResult { Count = 0 };
 
                 if (extent == null) extent = await s.CreateAsync(context.Container, request.Key, ValueTypeEnum.Hash, null, true, token).ConfigureAwait(false);
-                long added = await WriteFieldsAsync(s, context.Container, extent, wanted, rows, "hset", token).ConfigureAwait(false);
+                long added = await HashWriteFieldsAsync(s, context.Container, extent, wanted, rows, "hset", token).ConfigureAwait(false);
                 return new CountResult { Count = added };
             }, token);
         }
@@ -83,7 +83,7 @@ namespace PepperX.Core.Database.Postgresql
                 Dictionary<byte[], HashFieldEntry> rows = extent == null
                     ? new Dictionary<byte[], HashFieldEntry>(ByteOrder.Instance)
                     : await s.Pg.Hashes.ReadRowsAsync(s.Connection, s.Transaction, extent.Id, request.Fields, token).ConfigureAwait(false);
-                foreach (byte[] field in request.Fields) result.Values.Add(LiveValue(s, rows, field));
+                foreach (byte[] field in request.Fields) result.Values.Add(HashLiveValue(s, rows, field));
                 return result;
             }, token);
         }
@@ -111,7 +111,7 @@ namespace PepperX.Core.Database.Postgresql
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
                 if (extent == null) return new CountResult { Count = 0 };
                 Dictionary<byte[], HashFieldEntry> rows = await s.Pg.Hashes.ReadRowsAsync(s.Connection, s.Transaction, extent.Id, request.Fields, token).ConfigureAwait(false);
-                long deleted = await DeleteRowsAsync(s, context.Container, extent, new List<HashFieldEntry>(rows.Values), "hdel", token).ConfigureAwait(false);
+                long deleted = await HashDeleteRowsAsync(s, context.Container, extent, new List<HashFieldEntry>(rows.Values), "hdel", token).ConfigureAwait(false);
                 return new CountResult { Count = deleted };
             }, token);
         }
@@ -122,7 +122,7 @@ namespace PepperX.Core.Database.Postgresql
             if (request == null) throw new ArgumentNullException(nameof(request));
             return RunAsync(context, request.GetKeys(), async s =>
             {
-                byte[]? value = await ReadLiveValueAsync(s, context, request.Key, request.Field, token).ConfigureAwait(false);
+                byte[]? value = await HashReadLiveValueAsync(s, context, request.Key, request.Field, token).ConfigureAwait(false);
                 return new BooleanResult { Value = value != null };
             }, token);
         }
@@ -144,7 +144,7 @@ namespace PepperX.Core.Database.Postgresql
             if (request == null) throw new ArgumentNullException(nameof(request));
             return RunAsync(context, request.GetKeys(), async s =>
             {
-                byte[]? value = await ReadLiveValueAsync(s, context, request.Key, request.Field, token).ConfigureAwait(false);
+                byte[]? value = await HashReadLiveValueAsync(s, context, request.Key, request.Field, token).ConfigureAwait(false);
                 return new CountResult { Count = value == null ? 0 : value.Length };
             }, token);
         }
@@ -156,8 +156,8 @@ namespace PepperX.Core.Database.Postgresql
             return RunAsync(context, request.GetKeys(), async s =>
             {
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
-                HashFieldEntry? row = await ReadRowAsync(s, extent, request.Field, token).ConfigureAwait(false);
-                bool live = row != null && IsLive(s, row);
+                HashFieldEntry? row = await HashReadRowAsync(s, extent, request.Field, token).ConfigureAwait(false);
+                bool live = row != null && HashIsLive(s, row);
                 long current = 0;
                 if (live && !CommandArguments.TryParseLong(row!.Value, out current)) throw new CommandException(RedisErrors.HashValueNotInteger);
                 if ((request.Delta < 0 && current < 0 && request.Delta < Int64.MinValue - current)
@@ -168,7 +168,7 @@ namespace PepperX.Core.Database.Postgresql
 
                 long next = current + request.Delta;
                 byte[] text = Encoding.ASCII.GetBytes(next.ToString(CultureInfo.InvariantCulture));
-                await StoreIncrementAsync(s, context, request.Key, extent, row, live, request.Field, text, "hincrby", token).ConfigureAwait(false);
+                await HashStoreIncrementAsync(s, context, request.Key, extent, row, live, request.Field, text, "hincrby", token).ConfigureAwait(false);
                 return new HashIncrementResult { Value = next };
             }, token);
         }
@@ -180,14 +180,14 @@ namespace PepperX.Core.Database.Postgresql
             return RunAsync(context, request.GetKeys(), async s =>
             {
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
-                HashFieldEntry? row = await ReadRowAsync(s, extent, request.Field, token).ConfigureAwait(false);
-                bool live = row != null && IsLive(s, row);
+                HashFieldEntry? row = await HashReadRowAsync(s, extent, request.Field, token).ConfigureAwait(false);
+                bool live = row != null && HashIsLive(s, row);
                 double current = 0;
                 if (live && !RedisDouble.TryParseStrict(row!.Value, out current)) throw new CommandException(RedisErrors.HashValueNotFloat);
 
-                string formatted = FormatFloatSum(live ? row!.Value : null, current, request.Delta, out double next);
+                string formatted = HashFormatFloatSum(live ? row!.Value : null, current, request.Delta, out double next);
                 byte[] text = Encoding.ASCII.GetBytes(formatted);
-                await StoreIncrementAsync(s, context, request.Key, extent, row, live, request.Field, text, "hincrbyfloat", token).ConfigureAwait(false);
+                await HashStoreIncrementAsync(s, context, request.Key, extent, row, live, request.Field, text, "hincrbyfloat", token).ConfigureAwait(false);
                 return new HashIncrementFloatResult { Value = next, Text = text };
             }, token);
         }
@@ -280,9 +280,9 @@ namespace PepperX.Core.Database.Postgresql
                 foreach (byte[] field in request.Fields)
                 {
                     // A field named twice is returned once; it is gone by its second mention, as in Redis.
-                    result.Values.Add(seen.Add(field) ? LiveValue(s, rows, field) : null);
+                    result.Values.Add(seen.Add(field) ? HashLiveValue(s, rows, field) : null);
                 }
-                await DeleteRowsAsync(s, context.Container, extent, new List<HashFieldEntry>(rows.Values), "hdel", token).ConfigureAwait(false);
+                await HashDeleteRowsAsync(s, context.Container, extent, new List<HashFieldEntry>(rows.Values), "hdel", token).ConfigureAwait(false);
                 return result;
             }, token);
         }
@@ -294,19 +294,19 @@ namespace PepperX.Core.Database.Postgresql
         /// <summary>
         /// Whether a stored field is live at the command clock.
         /// </summary>
-        private static bool IsLive(PostgresqlEngineSession s, HashFieldEntry row)
+        private static bool HashIsLive(PostgresqlEngineSession s, HashFieldEntry row)
         {
             return !row.ExpiresUtc.HasValue || row.ExpiresUtc.Value > s.Now;
         }
 
-        private static byte[]? LiveValue(PostgresqlEngineSession s, Dictionary<byte[], HashFieldEntry> rows, byte[] field)
+        private static byte[]? HashLiveValue(PostgresqlEngineSession s, Dictionary<byte[], HashFieldEntry> rows, byte[] field)
         {
             HashFieldEntry? row;
-            if (!rows.TryGetValue(field, out row) || !IsLive(s, row)) return null;
+            if (!rows.TryGetValue(field, out row) || !HashIsLive(s, row)) return null;
             return row.Value;
         }
 
-        private static List<byte[]> FieldsOf(List<HashFieldEntry> entries)
+        private static List<byte[]> HashFieldsOf(List<HashFieldEntry> entries)
         {
             List<byte[]> fields = new List<byte[]>(entries.Count);
             foreach (HashFieldEntry e in entries) fields.Add(e.Field);
@@ -317,7 +317,7 @@ namespace PepperX.Core.Database.Postgresql
         /// Distinct entries in first-mention order, each holding the value of its last mention (Redis applies
         /// <c>HSET</c> pairs in order).
         /// </summary>
-        private static List<HashFieldEntry> LastWins(List<HashFieldEntry> entries)
+        private static List<HashFieldEntry> HashLastWins(List<HashFieldEntry> entries)
         {
             Dictionary<byte[], int> index = new Dictionary<byte[], int>(ByteOrder.Instance);
             List<HashFieldEntry> result = new List<HashFieldEntry>(entries.Count);
@@ -337,7 +337,7 @@ namespace PepperX.Core.Database.Postgresql
             return result;
         }
 
-        private static async Task<HashFieldEntry?> ReadRowAsync(PostgresqlEngineSession s, Extent? extent, byte[] field, CancellationToken token)
+        private static async Task<HashFieldEntry?> HashReadRowAsync(PostgresqlEngineSession s, Extent? extent, byte[] field, CancellationToken token)
         {
             if (extent == null) return null;
             Dictionary<byte[], HashFieldEntry> rows = await s.Pg.Hashes.ReadRowsAsync(s.Connection, s.Transaction, extent.Id, new List<byte[]> { field }, token).ConfigureAwait(false);
@@ -345,18 +345,18 @@ namespace PepperX.Core.Database.Postgresql
             return rows.TryGetValue(field, out row) ? row : null;
         }
 
-        private static async Task<byte[]?> ReadLiveValueAsync(PostgresqlEngineSession s, DataTypeContext context, string key, byte[] field, CancellationToken token)
+        private static async Task<byte[]?> HashReadLiveValueAsync(PostgresqlEngineSession s, DataTypeContext context, string key, byte[] field, CancellationToken token)
         {
             Extent? extent = await s.GetTypedAsync(context.Container, key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
-            HashFieldEntry? row = await ReadRowAsync(s, extent, field, token).ConfigureAwait(false);
-            return row != null && IsLive(s, row) ? row.Value : null;
+            HashFieldEntry? row = await HashReadRowAsync(s, extent, field, token).ConfigureAwait(false);
+            return row != null && HashIsLive(s, row) ? row.Value : null;
         }
 
         /// <summary>
         /// Write distinct entries (with the expiries they carry) over the stored rows, record the change, and
         /// return how many fields were new (absent or expired before).
         /// </summary>
-        private static async Task<long> WriteFieldsAsync(PostgresqlEngineSession s, DataTypeContainer container, Extent extent, List<HashFieldEntry> entries, Dictionary<byte[], HashFieldEntry> rows, string command, CancellationToken token)
+        private static async Task<long> HashWriteFieldsAsync(PostgresqlEngineSession s, DataTypeContainer container, Extent extent, List<HashFieldEntry> entries, Dictionary<byte[], HashFieldEntry> rows, string command, CancellationToken token)
         {
             long added = 0;
             long countDelta = 0;
@@ -365,7 +365,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 HashFieldEntry? row;
                 bool stored = rows.TryGetValue(e.Field, out row);
-                if (!stored || !IsLive(s, row!)) added++;
+                if (!stored || !HashIsLive(s, row!)) added++;
                 if (!stored) countDelta++;
                 bytesDelta += PostgresqlMemberBytes.HashField(e.Field, e.Value);
                 if (stored) bytesDelta -= PostgresqlMemberBytes.HashField(row!.Field, row.Value);
@@ -379,7 +379,7 @@ namespace PepperX.Core.Database.Postgresql
         /// Delete stored rows (live or expired), record the change, and return how many were live. The event
         /// is raised only when a live field went.
         /// </summary>
-        private static async Task<long> DeleteRowsAsync(PostgresqlEngineSession s, DataTypeContainer container, Extent extent, List<HashFieldEntry> rows, string command, CancellationToken token)
+        private static async Task<long> HashDeleteRowsAsync(PostgresqlEngineSession s, DataTypeContainer container, Extent extent, List<HashFieldEntry> rows, string command, CancellationToken token)
         {
             if (rows.Count == 0) return 0;
             long live = 0;
@@ -387,7 +387,7 @@ namespace PepperX.Core.Database.Postgresql
             List<byte[]> fields = new List<byte[]>(rows.Count);
             foreach (HashFieldEntry row in rows)
             {
-                if (IsLive(s, row)) live++;
+                if (HashIsLive(s, row)) live++;
                 bytes += PostgresqlMemberBytes.HashField(row.Field, row.Value);
                 fields.Add(row.Field);
             }
@@ -396,7 +396,7 @@ namespace PepperX.Core.Database.Postgresql
             return live;
         }
 
-        private static async Task StoreIncrementAsync(PostgresqlEngineSession s, DataTypeContext context, string key, Extent? extent, HashFieldEntry? row, bool live, byte[] field, byte[] text, string command, CancellationToken token)
+        private static async Task HashStoreIncrementAsync(PostgresqlEngineSession s, DataTypeContext context, string key, Extent? extent, HashFieldEntry? row, bool live, byte[] field, byte[] text, string command, CancellationToken token)
         {
             if (extent == null) extent = await s.CreateAsync(context.Container, key, ValueTypeEnum.Hash, null, true, token).ConfigureAwait(false);
             DateTime? keep = live ? row!.ExpiresUtc : null;
@@ -412,7 +412,7 @@ namespace PepperX.Core.Database.Postgresql
         /// trimmed. Decimal arithmetic over the stored text stands in for the long double when both operands fit,
         /// so <c>0.1 + 0.2</c> gives <c>0.3</c> as in Redis; otherwise the double sum is formatted.
         /// </summary>
-        private static string FormatFloatSum(byte[]? stored, double current, double delta, out double next)
+        private static string HashFormatFloatSum(byte[]? stored, double current, double delta, out double next)
         {
             next = current + delta;
             if (Double.IsNaN(next) || Double.IsInfinity(next)) throw new CommandException(RedisErrors.IncrementNanOrInfinity);

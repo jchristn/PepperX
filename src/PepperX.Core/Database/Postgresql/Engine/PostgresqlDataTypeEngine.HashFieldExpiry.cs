@@ -27,7 +27,7 @@ namespace PepperX.Core.Database.Postgresql
             if (request == null) throw new ArgumentNullException(nameof(request));
             return RunAsync(context, request.GetKeys(), async s =>
             {
-                long? ms = request.Expiration.HasTime ? FieldExpiryMs(request.Expiration, s.NowMs, "hgetex") : null;
+                long? ms = request.Expiration.HasTime ? HashFieldExpiryMs(request.Expiration, s.NowMs, "hgetex") : null;
                 HashValuesResult result = new HashValuesResult();
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
                 if (extent == null)
@@ -42,10 +42,10 @@ namespace PepperX.Core.Database.Postgresql
                 foreach (byte[] field in request.Fields)
                 {
                     bool first = seen.Add(field);
-                    result.Values.Add(first || !deleting ? LiveValue(s, rows, field) : null);
+                    result.Values.Add(first || !deleting ? HashLiveValue(s, rows, field) : null);
                 }
 
-                List<HashFieldEntry> live = LiveRows(s, rows);
+                List<HashFieldEntry> live = HashLiveRows(s, rows);
                 if (live.Count == 0) return result;
 
                 if (request.Expiration.Kind == ExpirationKindEnum.Persist)
@@ -61,11 +61,11 @@ namespace PepperX.Core.Database.Postgresql
                 }
                 else if (deleting)
                 {
-                    await DeleteRowsAsync(s, context.Container, extent, live, "hexpired", token).ConfigureAwait(false);
+                    await HashDeleteRowsAsync(s, context.Container, extent, live, "hexpired", token).ConfigureAwait(false);
                 }
                 else if (ms.HasValue)
                 {
-                    await s.Pg.Hashes.SetExpiryManyAsync(s.Connection, s.Transaction, extent.Id, FieldsOf(live), FromUnixMs(ms.Value), token).ConfigureAwait(false);
+                    await s.Pg.Hashes.SetExpiryManyAsync(s.Connection, s.Transaction, extent.Id, HashFieldsOf(live), HashFromUnixMs(ms.Value), token).ConfigureAwait(false);
                     s.Changed(context.Container, extent, 0, 0, "hexpire");
                 }
                 return result;
@@ -78,17 +78,17 @@ namespace PepperX.Core.Database.Postgresql
             if (request == null) throw new ArgumentNullException(nameof(request));
             return RunAsync(context, request.GetKeys(), async s =>
             {
-                long? ms = request.Expiration.HasTime ? FieldExpiryMs(request.Expiration, s.NowMs, "hsetex") : null;
+                long? ms = request.Expiration.HasTime ? HashFieldExpiryMs(request.Expiration, s.NowMs, "hsetex") : null;
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
-                List<HashFieldEntry> wanted = LastWins(request.Fields);
+                List<HashFieldEntry> wanted = HashLastWins(request.Fields);
                 Dictionary<byte[], HashFieldEntry> rows = extent == null
                     ? new Dictionary<byte[], HashFieldEntry>(ByteOrder.Instance)
-                    : await s.Pg.Hashes.ReadRowsAsync(s.Connection, s.Transaction, extent.Id, FieldsOf(wanted), token).ConfigureAwait(false);
+                    : await s.Pg.Hashes.ReadRowsAsync(s.Connection, s.Transaction, extent.Id, HashFieldsOf(wanted), token).ConfigureAwait(false);
 
                 foreach (HashFieldEntry e in wanted)
                 {
                     HashFieldEntry? row;
-                    bool live = rows.TryGetValue(e.Field, out row) && IsLive(s, row!);
+                    bool live = rows.TryGetValue(e.Field, out row) && HashIsLive(s, row!);
                     if (request.Condition == HashFieldSetConditionEnum.IfNoneExist && live) return new BooleanResult { Value = false };
                     if (request.Condition == HashFieldSetConditionEnum.IfAllExist && !live) return new BooleanResult { Value = false };
                 }
@@ -96,22 +96,22 @@ namespace PepperX.Core.Database.Postgresql
                 if (ms.HasValue && ms.Value <= s.NowMs)
                 {
                     // Set and expired at once: the fields are deleted, and a missing key is not created.
-                    if (extent != null) await DeleteRowsAsync(s, context.Container, extent, new List<HashFieldEntry>(rows.Values), "hexpired", token).ConfigureAwait(false);
+                    if (extent != null) await HashDeleteRowsAsync(s, context.Container, extent, new List<HashFieldEntry>(rows.Values), "hexpired", token).ConfigureAwait(false);
                     return new BooleanResult { Value = true };
                 }
 
-                DateTime? expiry = ms.HasValue ? FromUnixMs(ms.Value) : null;
+                DateTime? expiry = ms.HasValue ? HashFromUnixMs(ms.Value) : null;
                 List<HashFieldEntry> entries = new List<HashFieldEntry>(wanted.Count);
                 foreach (HashFieldEntry e in wanted)
                 {
                     DateTime? exp = expiry;
                     HashFieldEntry? row;
-                    if (request.Expiration.Kind == ExpirationKindEnum.KeepTtl && rows.TryGetValue(e.Field, out row) && IsLive(s, row!)) exp = row!.ExpiresUtc;
+                    if (request.Expiration.Kind == ExpirationKindEnum.KeepTtl && rows.TryGetValue(e.Field, out row) && HashIsLive(s, row!)) exp = row!.ExpiresUtc;
                     entries.Add(new HashFieldEntry(e.Field, e.Value, exp));
                 }
 
                 if (extent == null) extent = await s.CreateAsync(context.Container, request.Key, ValueTypeEnum.Hash, null, true, token).ConfigureAwait(false);
-                await WriteFieldsAsync(s, context.Container, extent, entries, rows, "hset", token).ConfigureAwait(false);
+                await HashWriteFieldsAsync(s, context.Container, extent, entries, rows, "hset", token).ConfigureAwait(false);
                 return new BooleanResult { Value = true };
             }, token);
         }
@@ -122,7 +122,7 @@ namespace PepperX.Core.Database.Postgresql
             if (request == null) throw new ArgumentNullException(nameof(request));
             return RunAsync(context, request.GetKeys(), async s =>
             {
-                long ms = FieldExpiryMs(request.Expiration, s.NowMs, ExpireCommandName(request.Expiration.Kind));
+                long ms = HashFieldExpiryMs(request.Expiration, s.NowMs, HashExpireCommandName(request.Expiration.Kind));
                 HashFieldCodesResult result = new HashFieldCodesResult();
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
                 if (extent == null)
@@ -133,10 +133,10 @@ namespace PepperX.Core.Database.Postgresql
 
                 Dictionary<byte[], HashFieldEntry> rows = await s.Pg.Hashes.ReadRowsAsync(s.Connection, s.Transaction, extent.Id, request.Fields, token).ConfigureAwait(false);
                 Dictionary<byte[], HashFieldEntry> state = new Dictionary<byte[], HashFieldEntry>(ByteOrder.Instance);
-                foreach (HashFieldEntry row in LiveRows(s, rows)) state[row.Field] = row;
+                foreach (HashFieldEntry row in HashLiveRows(s, rows)) state[row.Field] = row;
 
                 bool past = ms <= s.NowMs;
-                DateTime at = FromUnixMs(ms);
+                DateTime at = HashFromUnixMs(ms);
                 HashSet<byte[]> setFields = new HashSet<byte[]>(ByteOrder.Instance);
                 List<HashFieldEntry> deleteRows = new List<HashFieldEntry>();
                 foreach (byte[] field in request.Fields)
@@ -148,8 +148,8 @@ namespace PepperX.Core.Database.Postgresql
                         continue;
                     }
 
-                    long? current = row.ExpiresUtc.HasValue ? ToUnixMs(row.ExpiresUtc.Value) : null;
-                    if (!ExpiryConditionMet(request.Condition, current, ms))
+                    long? current = row.ExpiresUtc.HasValue ? HashToUnixMs(row.ExpiresUtc.Value) : null;
+                    if (!HashExpiryConditionMet(request.Condition, current, ms))
                     {
                         result.Codes.Add(0);
                         continue;
@@ -171,7 +171,7 @@ namespace PepperX.Core.Database.Postgresql
 
                 if (deleteRows.Count > 0)
                 {
-                    await DeleteRowsAsync(s, context.Container, extent, deleteRows, "hexpired", token).ConfigureAwait(false);
+                    await HashDeleteRowsAsync(s, context.Container, extent, deleteRows, "hexpired", token).ConfigureAwait(false);
                 }
                 if (setFields.Count > 0)
                 {
@@ -201,7 +201,7 @@ namespace PepperX.Core.Database.Postgresql
                 foreach (byte[] field in request.Fields)
                 {
                     HashFieldEntry? row;
-                    if (!rows.TryGetValue(field, out row) || !IsLive(s, row)) result.Codes.Add(-2);
+                    if (!rows.TryGetValue(field, out row) || !HashIsLive(s, row)) result.Codes.Add(-2);
                     else if (!row.ExpiresUtc.HasValue || persisted.Contains(field)) result.Codes.Add(-1);
                     else
                     {
@@ -234,10 +234,10 @@ namespace PepperX.Core.Database.Postgresql
                 {
                     HashFieldEntry? row;
                     HashFieldExpiry item = new HashFieldExpiry();
-                    if (rows.TryGetValue(field, out row) && IsLive(s, row))
+                    if (rows.TryGetValue(field, out row) && HashIsLive(s, row))
                     {
                         item.Exists = true;
-                        item.ExpiresUnixMs = row.ExpiresUtc.HasValue ? ToUnixMs(row.ExpiresUtc.Value) : null;
+                        item.ExpiresUnixMs = row.ExpiresUtc.HasValue ? HashToUnixMs(row.ExpiresUtc.Value) : null;
                     }
                     result.Fields.Add(item);
                 }
@@ -254,14 +254,14 @@ namespace PepperX.Core.Database.Postgresql
         /// (<see cref="HashCommandParser.MaxFieldExpiryUnixMs"/>) with <c>ERR invalid expire time in '&lt;command&gt;'
         /// command</c>.
         /// </summary>
-        private static long FieldExpiryMs(ExpirationSpec spec, long nowMs, string command)
+        private static long HashFieldExpiryMs(ExpirationSpec spec, long nowMs, string command)
         {
             long ms;
             if (!spec.TryGetUnixMs(nowMs, out ms) || ms > HashCommandParser.MaxFieldExpiryUnixMs) throw new CommandException(RedisErrors.InvalidExpireTime(command));
             return ms;
         }
 
-        private static string ExpireCommandName(ExpirationKindEnum kind)
+        private static string HashExpireCommandName(ExpirationKindEnum kind)
         {
             switch (kind)
             {
@@ -276,7 +276,7 @@ namespace PepperX.Core.Database.Postgresql
         /// Redis's <c>NX</c>, <c>XX</c>, <c>GT</c>, <c>LT</c> rules; a field without an expiry counts as infinite
         /// for <c>GT</c> and <c>LT</c>.
         /// </summary>
-        private static bool ExpiryConditionMet(ExpiryConditionEnum condition, long? current, long next)
+        private static bool HashExpiryConditionMet(ExpiryConditionEnum condition, long? current, long next)
         {
             switch (condition)
             {
@@ -288,22 +288,22 @@ namespace PepperX.Core.Database.Postgresql
             }
         }
 
-        private static List<HashFieldEntry> LiveRows(PostgresqlEngineSession s, Dictionary<byte[], HashFieldEntry> rows)
+        private static List<HashFieldEntry> HashLiveRows(PostgresqlEngineSession s, Dictionary<byte[], HashFieldEntry> rows)
         {
             List<HashFieldEntry> live = new List<HashFieldEntry>(rows.Count);
             foreach (HashFieldEntry row in rows.Values)
             {
-                if (IsLive(s, row)) live.Add(row);
+                if (HashIsLive(s, row)) live.Add(row);
             }
             return live;
         }
 
-        private static DateTime FromUnixMs(long ms)
+        private static DateTime HashFromUnixMs(long ms)
         {
             return DateTime.SpecifyKind(DateTime.UnixEpoch.AddTicks(ms * TimeSpan.TicksPerMillisecond), DateTimeKind.Utc);
         }
 
-        private static long ToUnixMs(DateTime utc)
+        private static long HashToUnixMs(DateTime utc)
         {
             return (DateTime.SpecifyKind(utc, DateTimeKind.Utc).Ticks - DateTime.UnixEpoch.Ticks) / TimeSpan.TicksPerMillisecond;
         }
