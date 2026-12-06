@@ -523,6 +523,30 @@ namespace Test.Shared.Suites
                 Check.False(await rig.Stack.Storage.ExistsAsync(e.StorageLocation, ct), "removed once nothing uses it");
                 Check.True(await rig.Stack.Db.Extents.ReadByIdAsync(e.Id, ct) == null, "row reclaimed");
             });
+
+            yield return Shared("T-BKP-51", "An object expiring within hours is restored with its expiry, whatever the host time zone", async (rig, ct) =>
+            {
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                DateTime expires = DateTime.UtcNow.AddMinutes(30);
+                await rig.Stack.Writes.WriteAsync(c.Name, "soon", new MemoryStream(Encoding.UTF8.GetBytes("expires soon")), "text/plain", null, null, null, false, ct, null,
+                    ObjectExpiry.At(expires));
+                Backup backup = await rig.Backups.CreateAsync(new BackupCreateRequest { Container = c.Name }, ct);
+
+                BackupExport export = (await rig.Backups.ReadExportAsync(backup.Id, ct))!;
+                BackupObjectRecord record = export.Objects.Single(o => o.Key == "soon");
+                Check.Equal(DateTimeKind.Utc, record.ExpiresUtc!.Value.Kind, "export expiry is UTC");
+                Check.True(ExpiryTestHelper.Near(expires, record.ExpiresUtc, 0.01), "export expiry instant");
+                Check.Equal(DateTimeKind.Utc, record.CreatedUtc.Kind, "export creation time is UTC");
+
+                string target = DbTest.NewContainerName();
+                BackupRestoreResult result = await rig.Backups.RestoreAsync(backup.Id, new BackupRestoreRequest { TargetContainer = target }, ct);
+                Check.Equal(1L, result.ObjectsRestored, "restored, not skipped as expired");
+                Check.Equal(0L, result.ExpiredSkipped, "nothing skipped");
+                Check.Equal("expires soon", await ReadTextAsync(rig.Stack, target, "soon", ct), "payload");
+                ObjectMetadata restored = (await rig.Stack.Reads.ReadMetadataAsync(target, "soon", ct))!;
+                Check.True(ExpiryTestHelper.Near(expires, restored.ExpiresUtc, 0.01), "expiry kept");
+                await rig.Backups.DeleteAsync(backup.Id, ct);
+            });
         }
 
         #endregion

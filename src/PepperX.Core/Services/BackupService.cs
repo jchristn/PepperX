@@ -460,7 +460,18 @@ namespace PepperX.Core.Services
                 await stream.CopyToAsync(ms, token).ConfigureAwait(false);
                 bytes = ms.ToArray();
             }
-            return _Serializer.DeserializeJson<BackupExport>(bytes);
+            BackupExport export = _Serializer.DeserializeJson<BackupExport>(bytes);
+            if (export?.Objects != null)
+            {
+                // The JSON reader hands back local-kind times on a host west or east of UTC; restore
+                // compares expiry with DateTime.UtcNow, so normalize every object's times to UTC here.
+                foreach (BackupObjectRecord obj in export.Objects)
+                {
+                    obj.CreatedUtc = ObjectExpiry.ToUtc(obj.CreatedUtc);
+                    if (obj.ExpiresUtc.HasValue) obj.ExpiresUtc = ObjectExpiry.ToUtc(obj.ExpiresUtc.Value);
+                }
+            }
+            return export;
         }
 
         #endregion
