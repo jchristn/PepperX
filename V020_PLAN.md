@@ -1320,13 +1320,13 @@ screenshots reviewed.
 The SDKs remain REST plus WebSockets. They now cover data types through the envelope and the
 command interface, so an application can use hashes or streams without a Redis client.
 
-- [ ] **M17-01** Models: `ValueType`, `ServerMode`, `ValueEnvelope` with typed subclasses
+- [x] **M17-01** Models: `ValueType`, `ServerMode`, `ValueEnvelope` with typed subclasses
   (`HashValue`, `ListValue`, `SetValue`, `SortedSetValue`, `StreamValue` with `StreamEntry` and
   `StreamGroup`, `JsonValue`, `BloomFilterValue`, `CuckooFilterValue`, `CountMinSketchValue`,
   `TopKValue`, `TDigestValue`, `TimeSeriesValue`, `VectorSetValue`), `SearchIndexInfo`, `CommandRequest`, `CommandReply` (typed, with helpers `AsInteger`, `AsString`,
   `AsArray`, `AsMap`), `TransactionRequest`/`TransactionResult`, `MemoryStatistics`,
   `TopKeysResponse`, new settings, `Modified` events, `Version` on metadata.
-- [ ] **M17-02** Methods: typed read (`ReadValueAsync<T>`) and write (`WriteValueAsync`), member
+- [x] **M17-02** Methods: typed read (`ReadValueAsync<T>`) and write (`WriteValueAsync`), member
   paging, `ExecuteCommandAsync`, `ExecuteTransactionAsync`, and convenience wrappers for the common
   operations of each type (`HashSetAsync`, `HashGetAllAsync`, `ListPushAsync`, `SortedSetAddAsync`,
   `SortedSetRangeAsync`, `StreamAddAsync`, `StreamRangeAsync`, `JsonGetAsync`, `JsonSetAsync`,
@@ -1353,10 +1353,10 @@ SDK suites green; console apps run end to end.
 - [x] **M18-02** Folder **Data types**: write and read an envelope for each type, member paging,
   enumeration by `valueType`, a malformed envelope (`400` example), the command endpoint for each
   type, a transaction that commits and one aborted by a watched version, a command error example.
-- [ ] **M18-02A** Folder **Redis 8 types and search**: envelope write and read for JSON, each sketch,
+- [x] **M18-02A** Folder **Redis 8 types and search**: envelope write and read for JSON, each sketch,
   a time series, and a vector set; `JSON.GET`, `TS.RANGE`, `VSIM`, `FT.CREATE`, `FT.SEARCH`, and
   `FT.AGGREGATE` through `/command`; `GET /indexes` and `/indexes/{name}`.
-- [ ] **M18-03** Folder **Memory mode**: health mode, memory stats, top keys, live policy and limit
+- [x] **M18-03** Folder **Memory mode**: health mode, memory stats, top keys, live policy and limit
   change, restart with and without confirmation, rehydrate refused, a `507` example, cache
   `Applicable: false`.
 - [x] **M18-04** Saved responses on every existing object request updated with `ValueType`,
@@ -3320,3 +3320,22 @@ deviation from this plan (new decisions go into §2 as well).
   the M22 merge. `MCP_API.md` and `docker/README.md` gave `/mcp/rpc`, which returns 404: the Streamable
   HTTP endpoint is `/mcp` (also `/rpc`, events at `/events`), and every request after `initialize` must
   send the `MCP-Session-Id` it returned; the examples now do, checked against a live node.
+- **2026-12-06: M17-01/02 and M18-02A/03 (agent track, merged).** SDKs (C#, Python, JS): settings models with
+  read and partial update (`Memory`, `StructuredValues`, `RespDataTypes`, `AppliedLive`, `RestartRequired`,
+  `Warnings`; an update sends only the fields set), the live memory change over REST and WebSocket
+  `MemoryUpdate`, WebSocket `MemoryTopKeys`, a value-type filter on top keys, 11 memory statistics fields
+  the SDKs lacked, and `KeysByType` and `Snapshots` in node statistics. The C# REST `TopKeysAsync` takes
+  `valueType` before the cancellation token (new API, unreleased). Skips for missing routes removed; the
+  search probe that left a stray container on every node is gone. Tests against a Durable and a Memory node:
+  C# 47 of 47 each; Python 74 passed and 2 skipped, 76 passed; JS 68 passed and 2 skipped, 70 passed (the
+  skips are Memory-only actions whose Durable refusals are tested separately). Server fix: setting `Mode`
+  back to the running mode returned a data-loss warning describing the wrong direction; it is now judged
+  against the running mode (T-SRV-20). Postman: search runs in its own `{{container}}-search` container
+  (indexes live in database 0 and the main container claims RESP index 5), the `db != 0` refusal is
+  asserted, search replies are asserted as maps; the Memory mode, Admin, and Durable `Applicable: false`
+  checks are strict; restart with confirmation runs last. Newman on the branch: 223 requests and 565
+  assertions, 0 failed (224 and 567 with `--allow-restart`; a Memory node alone 211 and 542). M8A-09 was
+  audited here and ticked after the M22 merge. Merge: one `CHANGELOG.md` conflict (two independent fix
+  entries, both kept, CRLF preserved); the Postman collection auto-merged with the S3 branch's requests and
+  parses; the C# SDK builds with zero warnings. Merged regression on net10.0: 5436 cases, 5406 passed,
+  0 failed, 30 skipped.

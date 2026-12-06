@@ -540,19 +540,76 @@ namespace PepperX.Sdk
         /// </summary>
         /// <param name="count">Maximum keys, or null for the server default.</param>
         /// <param name="container">Only keys in this container, or null for every container.</param>
+        /// <param name="valueType">Only keys of this value type, or null for every type.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The largest keys, largest first; check <see cref="TopKeysResponse.Applicable"/>.</returns>
-        public async Task<TopKeysResponse> TopKeysAsync(int? count = null, string? container = null, CancellationToken token = default)
+        public async Task<TopKeysResponse> TopKeysAsync(int? count = null, string? container = null, ValueTypeEnum? valueType = null, CancellationToken token = default)
         {
             List<string> query = new List<string>();
             if (count.HasValue) query.Add("count=" + count.Value.ToString(CultureInfo.InvariantCulture));
             if (!String.IsNullOrEmpty(container)) query.Add("container=" + Escape(container));
+            if (valueType.HasValue) query.Add("valueType=" + Escape(valueType.Value.ToString()));
             string path = Path("/v1.0/admin/memory/top-keys") + (query.Count > 0 ? "?" + String.Join("&", query) : String.Empty);
 
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, path))
             {
                 JsonElement body = await SendAsync<JsonElement>(request, token).ConfigureAwait(false);
                 return TopKeysResponse.Parse(body);
+            }
+        }
+
+        /// <summary>
+        /// Change a Memory-mode node's memory limit, eviction policy, or sampling at once (<c>PUT /v1.0/admin/memory</c>),
+        /// as Redis <c>CONFIG SET</c> does; the node also saves it to its settings file. Lowering the limit evicts in the
+        /// background or, under <c>noeviction</c>, refuses growth until usage falls.
+        /// </summary>
+        /// <param name="update">The fields to change; unset fields are left alone.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Memory statistics after the change.</returns>
+        /// <exception cref="NotSupportedInModeException">The node runs in Durable mode.</exception>
+        /// <exception cref="PepperXException">A value is out of range (400, naming the field).</exception>
+        public async Task<MemoryStatistics> UpdateMemoryAsync(MemoryUpdateRequest update, CancellationToken token = default)
+        {
+            if (update == null) throw new ArgumentNullException(nameof(update));
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, Path("/v1.0/admin/memory")))
+            {
+                request.Content = JsonBody(update);
+                return await SendAsync<MemoryStatistics>(request, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Read the node's settings (<c>GET /v1.0/admin/settings</c>), including the <c>Memory</c>, <c>StructuredValues</c>,
+        /// and <c>RespDataTypes</c> blocks. <see cref="ServerSettings.Mode"/> is the mode in the settings file, which can
+        /// differ from the running mode after an update.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Node settings.</returns>
+        public async Task<ServerSettings> ReadSettingsAsync(CancellationToken token = default)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, Path("/v1.0/admin/settings")))
+            {
+                return await SendAsync<ServerSettings>(request, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Apply a partial settings update (<c>PUT /v1.0/admin/settings</c>) and save it to the node's settings file.
+        /// <see cref="ServerSettings.AppliedLive"/> names what took effect at once and
+        /// <see cref="ServerSettings.RestartRequired"/> what waits for the next start; a mode switch adds a data-loss notice
+        /// to <see cref="ServerSettings.Warnings"/>.
+        /// </summary>
+        /// <param name="update">The fields to change; unset fields are left alone.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Settings after the update.</returns>
+        /// <exception cref="PepperXException">A value is out of range (400, naming the field).</exception>
+        public async Task<ServerSettings> UpdateSettingsAsync(SettingsUpdateRequest update, CancellationToken token = default)
+        {
+            if (update == null) throw new ArgumentNullException(nameof(update));
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, Path("/v1.0/admin/settings")))
+            {
+                request.Content = JsonBody(update);
+                return await SendAsync<ServerSettings>(request, token).ConfigureAwait(false);
             }
         }
 

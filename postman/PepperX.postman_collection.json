@@ -12139,8 +12139,53 @@
             },
             {
               "name": "Search (Query Engine)",
-              "description": "FT.* over hashes and JSON documents in the container (D32), run through /command. Until the Query Engine is integrated on the node, FT.* answers 400 CommandError \"unknown command\" and GET /indexes is 404; the tests accept exactly those answers and log them.",
+              "description": "FT.* over hashes in a container (D32), run through /command. Search indexes live in RESP database 0, as in Redis: FT.CREATE in a container mapped to another RESP database index answers \"Cannot create index on db != 0\". The main container claims index 5 in Containers > Set RESP database index, so this folder creates its own container, {{container}}-search, with no index mapping (database 0 semantics), and deletes it at the end.",
               "item": [
+                {
+                  "name": "Create the search container",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers"
+                      ]
+                    },
+                    "description": "A container with no RESP database index, so FT.* runs with database 0 semantics (indexes live in database 0, as in Redis).",
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Name\": \"{{container}}-search\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "response": [],
+                  "id": "6d2e96e9-5332-4c46-b819-30615c20eb3d"
+                },
                 {
                   "name": "HSET r8doc:1",
                   "event": [
@@ -12163,14 +12208,14 @@
                       }
                     ],
                     "url": {
-                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command?key=r8doc:1",
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}-search/command?key=r8doc:1",
                       "host": [
                         "{{baseUrl}}"
                       ],
                       "path": [
                         "v1.0",
                         "containers",
-                        "{{container}}",
+                        "{{container}}-search",
                         "command"
                       ],
                       "query": [
@@ -12213,14 +12258,14 @@
                           }
                         ],
                         "url": {
-                          "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command?key=r8doc:1",
+                          "raw": "{{baseUrl}}/v1.0/containers/{{container}}-search/command?key=r8doc:1",
                           "host": [
                             "{{baseUrl}}"
                           ],
                           "path": [
                             "v1.0",
                             "containers",
-                            "{{container}}",
+                            "{{container}}-search",
                             "command"
                           ],
                           "query": [
@@ -12266,14 +12311,14 @@
                       }
                     ],
                     "url": {
-                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command?key=r8doc:2",
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}-search/command?key=r8doc:2",
                       "host": [
                         "{{baseUrl}}"
                       ],
                       "path": [
                         "v1.0",
                         "containers",
-                        "{{container}}",
+                        "{{container}}-search",
                         "command"
                       ],
                       "query": [
@@ -12316,14 +12361,14 @@
                           }
                         ],
                         "url": {
-                          "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command?key=r8doc:2",
+                          "raw": "{{baseUrl}}/v1.0/containers/{{container}}-search/command?key=r8doc:2",
                           "host": [
                             "{{baseUrl}}"
                           ],
                           "path": [
                             "v1.0",
                             "containers",
-                            "{{container}}",
+                            "{{container}}-search",
                             "command"
                           ],
                           "query": [
@@ -12355,10 +12400,8 @@
                       "script": {
                         "type": "text/javascript",
                         "exec": [
-                          "const ftBody = pm.response.json();",
-                          "const ftPending = pm.response.code === 400 && ftBody.Error === 'CommandError' && /unknown command/i.test(ftBody.Message || '');",
-                          "if (ftPending) { console.log('Query Engine not integrated on this node yet: ' + ftBody.Message); }",
-                          "pm.test(\"FT.CREATE succeeds (or the Query Engine is not integrated yet)\", function () { if (ftPending) { return; } pm.expect(pm.response.code).to.eql(200); pm.expect(pm.response.json().Reply).to.eql(\"OK\"); });"
+                          "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                          "pm.test(\"Reply is OK\", function () { pm.expect(pm.response.json().Reply).to.eql(\"OK\"); });"
                         ]
                       }
                     }
@@ -12372,14 +12415,14 @@
                       }
                     ],
                     "url": {
-                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}-search/command",
                       "host": [
                         "{{baseUrl}}"
                       ],
                       "path": [
                         "v1.0",
                         "containers",
-                        "{{container}}",
+                        "{{container}}-search",
                         "command"
                       ]
                     },
@@ -12405,10 +12448,9 @@
                       "script": {
                         "type": "text/javascript",
                         "exec": [
-                          "const ftBody = pm.response.json();",
-                          "const ftPending = pm.response.code === 400 && ftBody.Error === 'CommandError' && /unknown command/i.test(ftBody.Message || '');",
-                          "if (ftPending) { console.log('Query Engine not integrated on this node yet: ' + ftBody.Message); }",
-                          "pm.test(\"FT.SEARCH succeeds (or the Query Engine is not integrated yet)\", function () { if (ftPending) { return; } pm.expect(pm.response.code).to.eql(200); pm.expect(JSON.stringify(pm.response.json().Reply)).to.include(\"r8doc:1\"); });"
+                          "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                          "const reply = pm.response.json().Reply;",
+                          "pm.test(\"One match, r8doc:1, with its title\", function () { pm.expect(reply.total_results).to.eql(1); pm.expect(reply.results[0].id).to.eql(\"r8doc:1\"); pm.expect(reply.results[0].extra_attributes.title).to.eql(\"Native data types\"); });"
                         ]
                       }
                     }
@@ -12422,18 +12464,18 @@
                       }
                     ],
                     "url": {
-                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}-search/command",
                       "host": [
                         "{{baseUrl}}"
                       ],
                       "path": [
                         "v1.0",
                         "containers",
-                        "{{container}}",
+                        "{{container}}-search",
                         "command"
                       ]
                     },
-                    "description": "Full-text search. Keyless (D33): the index name goes in Arguments and every key it reaches is in the URL container.",
+                    "description": "Full-text search. Keyless (D33): the index name goes in Arguments and every key it reaches is in the URL container. The reply is the RESP3 map form: total_results, and results with each document's id and returned fields in extra_attributes.",
                     "body": {
                       "mode": "raw",
                       "raw": "{\n  \"Command\": \"FT.SEARCH\",\n  \"Arguments\": [\n    \"r8idx\",\n    \"@title:native\",\n    \"RETURN\",\n    1,\n    \"title\"\n  ]\n}",
@@ -12455,10 +12497,9 @@
                       "script": {
                         "type": "text/javascript",
                         "exec": [
-                          "const ftBody = pm.response.json();",
-                          "const ftPending = pm.response.code === 400 && ftBody.Error === 'CommandError' && /unknown command/i.test(ftBody.Message || '');",
-                          "if (ftPending) { console.log('Query Engine not integrated on this node yet: ' + ftBody.Message); }",
-                          "pm.test(\"FT.AGGREGATE succeeds (or the Query Engine is not integrated yet)\", function () { if (ftPending) { return; } pm.expect(pm.response.code).to.eql(200); pm.expect(pm.response.json().Reply).to.be.an(\"array\"); });"
+                          "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                          "const reply = pm.response.json().Reply;",
+                          "pm.test(\"Two groups, one per year, each counting one document\", function () { pm.expect(reply.total_results).to.eql(2); const years = reply.results.map(function (r) { return r.extra_attributes.year; }); pm.expect(years).to.have.members([\"2026\", \"2025\"]); reply.results.forEach(function (r) { pm.expect(r.extra_attributes.n).to.eql(\"1\"); }); });"
                         ]
                       }
                     }
@@ -12472,18 +12513,18 @@
                       }
                     ],
                     "url": {
-                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}-search/command",
                       "host": [
                         "{{baseUrl}}"
                       ],
                       "path": [
                         "v1.0",
                         "containers",
-                        "{{container}}",
+                        "{{container}}-search",
                         "command"
                       ]
                     },
-                    "description": "Aggregation pipeline. Keyless (D33): the index name goes in Arguments and every key it reaches is in the URL container.",
+                    "description": "Aggregation pipeline. Keyless (D33): the index name goes in Arguments and every key it reaches is in the URL container. The reply is the RESP3 map form: total_results and one entry per group in results, with the group's fields in extra_attributes.",
                     "body": {
                       "mode": "raw",
                       "raw": "{\n  \"Command\": \"FT.AGGREGATE\",\n  \"Arguments\": [\n    \"r8idx\",\n    \"*\",\n    \"GROUPBY\",\n    1,\n    \"@year\",\n    \"REDUCE\",\n    \"COUNT\",\n    0,\n    \"AS\",\n    \"n\"\n  ]\n}",
@@ -12505,9 +12546,8 @@
                       "script": {
                         "type": "text/javascript",
                         "exec": [
-                          "const ixPending = pm.response.code === 404 && /No matching route/i.test(pm.response.text());",
-                          "if (ixPending) { console.log('GET /indexes is not on this node yet (M11E)'); }",
-                          "pm.test(\"Lists r8idx (or the route is not on this node yet)\", function () { if (ixPending) { return; } pm.expect(pm.response.code).to.eql(200); pm.expect(pm.response.text()).to.include(\"r8idx\"); });"
+                          "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                          "pm.test(\"Lists r8idx\", function () { pm.expect(pm.response.json().Indexes).to.include(\"r8idx\"); });"
                         ]
                       }
                     }
@@ -12516,14 +12556,14 @@
                     "method": "GET",
                     "header": [],
                     "url": {
-                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/indexes",
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}-search/indexes",
                       "host": [
                         "{{baseUrl}}"
                       ],
                       "path": [
                         "v1.0",
                         "containers",
-                        "{{container}}",
+                        "{{container}}-search",
                         "indexes"
                       ]
                     },
@@ -12540,9 +12580,9 @@
                       "script": {
                         "type": "text/javascript",
                         "exec": [
-                          "const ixPending = pm.response.code === 404 && /No matching route/i.test(pm.response.text());",
-                          "if (ixPending) { console.log('GET /indexes is not on this node yet (M11E)'); }",
-                          "pm.test(\"Reads r8idx (or the route is not on this node yet)\", function () { if (ixPending) { return; } pm.expect(pm.response.code).to.eql(200); pm.expect(pm.response.text()).to.include(\"r8idx\"); });"
+                          "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                          "const info = pm.response.json();",
+                          "pm.test(\"FT.INFO fields of r8idx\", function () { pm.expect(info.index_name).to.eql(\"r8idx\"); pm.expect(info.index_definition.key_type).to.eql(\"HASH\"); pm.expect(info.index_definition.prefixes).to.include(\"r8doc:\"); pm.expect(info.num_docs).to.eql(2); pm.expect(info.attributes.map(function (a) { return a.identifier; })).to.have.members([\"title\", \"year\"]); });"
                         ]
                       }
                     }
@@ -12551,14 +12591,14 @@
                     "method": "GET",
                     "header": [],
                     "url": {
-                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/indexes/r8idx",
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}-search/indexes/r8idx",
                       "host": [
                         "{{baseUrl}}"
                       ],
                       "path": [
                         "v1.0",
                         "containers",
-                        "{{container}}",
+                        "{{container}}-search",
                         "indexes",
                         "r8idx"
                       ]
@@ -12569,6 +12609,40 @@
                   "id": "bc19aaf7-17b2-59b3-9bb6-08cfd841b504"
                 },
                 {
+                  "name": "Read a missing index (404)",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}-search/indexes/missing",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}-search",
+                        "indexes",
+                        "missing"
+                      ]
+                    },
+                    "description": "An index that does not exist is a 404."
+                  },
+                  "response": [],
+                  "id": "b970b4f9-212a-4495-828c-04f1abad158e"
+                },
+                {
                   "name": "FT.DROPINDEX",
                   "event": [
                     {
@@ -12576,10 +12650,57 @@
                       "script": {
                         "type": "text/javascript",
                         "exec": [
-                          "const ftBody = pm.response.json();",
-                          "const ftPending = pm.response.code === 400 && ftBody.Error === 'CommandError' && /unknown command/i.test(ftBody.Message || '');",
-                          "if (ftPending) { console.log('Query Engine not integrated on this node yet: ' + ftBody.Message); }",
-                          "pm.test(\"FT.DROPINDEX succeeds (or the Query Engine is not integrated yet)\", function () { if (ftPending) { return; } pm.expect(pm.response.code).to.eql(200); pm.expect(pm.response.json().Reply).to.eql(\"OK\"); });"
+                          "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                          "pm.test(\"Reply is OK\", function () { pm.expect(pm.response.json().Reply).to.eql(\"OK\"); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}-search/command",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}-search",
+                        "command"
+                      ]
+                    },
+                    "description": "Drop the index (the hashes stay; add DD to delete them too). Keyless (D33): the index name goes in Arguments and every key it reaches is in the URL container.",
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Command\": \"FT.DROPINDEX\",\n  \"Arguments\": [\n    \"r8idx\"\n  ]\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "response": [],
+                  "id": "123312b1-b375-5bad-9e37-667466d8af88"
+                },
+                {
+                  "name": "FT.CREATE outside database 0 (400)",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                          "pm.test(\"Error is CommandError\", function () { pm.expect(pm.response.json().Error).to.eql(\"CommandError\"); });",
+                          "pm.test(\"Redis text\", function () { pm.expect(pm.response.json().Message).to.eql(\"Cannot create index on db != 0\"); });"
                         ]
                       }
                     }
@@ -12604,10 +12725,10 @@
                         "command"
                       ]
                     },
-                    "description": "Drop the index (the hashes stay; add DD to delete them too). Keyless (D33): the index name goes in Arguments and every key it reaches is in the URL container.",
+                    "description": "The main container claims RESP database index 5, so creating an index there is refused with Redis's own text.",
                     "body": {
                       "mode": "raw",
-                      "raw": "{\n  \"Command\": \"FT.DROPINDEX\",\n  \"Arguments\": [\n    \"r8idx\"\n  ]\n}",
+                      "raw": "{\n  \"Command\": \"FT.CREATE\",\n  \"Arguments\": [\n    \"wrongdb\",\n    \"ON\",\n    \"HASH\",\n    \"SCHEMA\",\n    \"title\",\n    \"TEXT\"\n  ]\n}",
                       "options": {
                         "raw": {
                           "language": "json"
@@ -12616,7 +12737,45 @@
                     }
                   },
                   "response": [],
-                  "id": "123312b1-b375-5bad-9e37-667466d8af88"
+                  "id": "2ffd74c6-9cc9-4051-87c7-0e712a9e4589"
+                },
+                {
+                  "name": "Delete the search container",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is one of 200, 204\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 204]); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "DELETE",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}-search?force=true",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}-search"
+                      ],
+                      "query": [
+                        {
+                          "key": "force",
+                          "value": "true"
+                        }
+                      ]
+                    },
+                    "description": "Remove the container this folder created, with its keys."
+                  },
+                  "response": [],
+                  "id": "bdb3fbfe-a3cc-456f-8e5f-114e00615d52"
                 }
               ]
             }
@@ -13786,7 +13945,11 @@
                     "type": "text/javascript",
                     "exec": [
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
-                      "pm.test(\"Mode is reported\", function () { pm.expect(pm.response.json().Mode).to.eql(pm.variables.get(\"serverMode\")); });"
+                      "const s = pm.response.json();",
+                      "pm.test(\"Mode is reported\", function () { pm.expect(s.Mode).to.eql(pm.variables.get(\"serverMode\")); });",
+                      "pm.test(\"Keys by type\", function () { pm.expect(s.KeysByType).to.be.an(\"object\"); });",
+                      "pm.test(\"Snapshots applicable only in Durable mode\", function () { pm.expect(s.Snapshots.Applicable).to.eql(s.Mode === \"Durable\"); });",
+                      "pm.test(\"Backups applicable only in Durable mode\", function () { pm.expect(s.Backups.Applicable).to.eql(s.Mode === \"Durable\"); });"
                     ]
                   }
                 }
@@ -13851,12 +14014,116 @@
                     "type": "text/javascript",
                     "exec": [
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
-                      "pm.test(\"Mode is reported\", function () { pm.expect(pm.response.json().Mode).to.eql(pm.variables.get(\"serverMode\")); });"
+                      "const s = pm.response.json();",
+                      "pm.test(\"Mode is reported\", function () { pm.expect(s.Mode).to.eql(pm.variables.get(\"serverMode\")); });",
+                      "pm.test(\"Memory block\", function () { pm.expect(s.Memory.EvictionPolicy).to.be.a(\"string\"); pm.expect(s.Memory.LockStripes).to.be.above(0); });",
+                      "pm.test(\"StructuredValues block\", function () { pm.expect(s.StructuredValues.MaxRenderMembers).to.be.above(0); pm.expect(s.StructuredValues.MaxStructuredWriteBytes).to.be.above(0); });",
+                      "pm.test(\"RespDataTypes block\", function () { pm.expect(s.RespDataTypes.MaxTransactionCommands).to.be.above(0); pm.expect(s.RespDataTypes.NotifyKeyspaceEvents).to.be.a(\"string\"); });",
+                      "pm.test(\"A read lists no changes\", function () { pm.expect(s.AppliedLive).to.eql([]); pm.expect(s.RestartRequired).to.eql([]); pm.expect(s.Warnings).to.eql([]); });",
+                      "pm.collectionVariables.set('origNotifyFlags', s.RespDataTypes.NotifyKeyspaceEvents);",
+                      "pm.collectionVariables.set('origMaxSubscriptions', String(s.RespDataTypes.MaxSubscriptionsPerConnection));"
                     ]
                   }
                 }
               ],
               "id": "24c67f73-5651-57da-8cc7-6f4d4550a648"
+            },
+            {
+              "name": "Update settings (AppliedLive and RestartRequired)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const s = pm.response.json();",
+                      "pm.test(\"Keyspace notification flags apply live\", function () { pm.expect(s.AppliedLive).to.include(\"Resp.NotifyKeyspaceEvents\"); });",
+                      "pm.test(\"Subscription cap waits for a restart\", function () { pm.expect(s.RestartRequired).to.include(\"Resp.MaxSubscriptionsPerConnection\"); });",
+                      "pm.test(\"No warning without a mode switch\", function () { pm.expect(s.Warnings).to.eql([]); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/settings",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "settings"
+                  ]
+                },
+                "description": "A partial update, saved to the settings file. It writes back the values Settings read, so nothing changes, and shows which fields apply at once (AppliedLive) and which wait for the next start (RestartRequired). Warnings carries only a mode switch's data-loss notice.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"RespNotifyKeyspaceEvents\": \"{{origNotifyFlags}}\",\n  \"RespMaxSubscriptionsPerConnection\": {{origMaxSubscriptions}}\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "2936a9bb-a081-42bc-94f6-3b4d342b2cbf"
+            },
+            {
+              "name": "Update settings out of range (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Names the field\", function () { pm.expect(pm.response.json().Message).to.include(\"MemoryEvictionSampleSize\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/settings",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "settings"
+                  ]
+                },
+                "description": "Out-of-range values are refused before anything is saved, with 400 naming the field.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"MemoryEvictionSampleSize\": 1000\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "f2c7518a-32fa-468a-b7ba-ecbcd7e08cbd"
             },
             {
               "name": "Rehydrate (verify)",
@@ -14596,7 +14863,7 @@
         },
         {
           "name": "Memory mode",
-          "description": "A Memory-mode node (PEPPERX_MODE=Memory, D1) keeps everything in process memory and persists nothing (D14). These requests run against memoryBaseUrl, or against baseUrl when it is itself a Memory node, and are skipped when neither is a Memory node. The folder changes the eviction policy and memory limit live and restores the values it read. Restart with confirmation runs only when allowRestart is \"true\", because it ends the process.",
+          "description": "A Memory-mode node (PEPPERX_MODE=Memory, D1) keeps everything in process memory and persists nothing (D14). These requests run against memoryBaseUrl, or against baseUrl when it is itself a Memory node, and are skipped when neither is a Memory node. The folder changes the eviction policy and memory limit live and restores the values it read. Restart with confirmation runs last, and only when allowRestart is \"true\", because it ends the process.",
           "item": [
             {
               "name": "Memory node health",
@@ -14811,6 +15078,71 @@
               "id": "dbc22a1c-d342-5f5c-b57a-3c17eae050c9"
             },
             {
+              "name": "Write a large hash on the Memory node",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// memoryTarget: memoryBaseUrl when set, else baseUrl when baseUrl is itself a Memory node.",
+                      "const memUrl = pm.variables.get('memoryBaseUrl') || (pm.variables.get('serverMode') === 'Memory' ? pm.variables.get('baseUrl') : '');",
+                      "if (!memUrl) { pm.execution.skipRequest(); } else { pm.collectionVariables.set('memoryTarget', memUrl); }",
+                      "pm.variables.set('bigField', 'x'.repeat(5000));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{memoryTarget}}/v1.0/containers/{{container}}/command?key=mem/big",
+                  "host": [
+                    "{{memoryTarget}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "command"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "mem/big"
+                    }
+                  ]
+                },
+                "description": "A hash with a 5 KB field, for the statistics and top keys below.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Command\": \"HSET\",\n  \"Arguments\": [\n    \"payload\",\n    \"{{bigField}}\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "2c3588c4-346b-4ec6-b26f-37a64b8d2db6"
+            },
+            {
               "name": "Statistics (Memory block)",
               "event": [
                 {
@@ -14907,8 +15239,11 @@
                     "exec": [
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
                       "const m = pm.response.json();",
-                      "pm.test(\"Limit and usage\", function () { pm.expect(m.MaxMemoryBytes).to.be.above(0); pm.expect(m.UsedBytes).to.be.a(\"number\"); });",
-                      "pm.test(\"Eviction policy\", function () { pm.expect(m.EvictionPolicy).to.be.a(\"string\"); });"
+                      "pm.test(\"Applicable on a Memory node\", function () { pm.expect(m.Applicable).to.eql(true); pm.expect(m.Mode).to.eql(\"Memory\"); });",
+                      "pm.test(\"Limit and usage\", function () { pm.expect(m.MaxMemoryBytes).to.be.above(0); pm.expect(m.UsedBytes).to.be.above(0); });",
+                      "pm.test(\"Eviction policy and sampling\", function () { pm.expect(m.EvictionPolicy).to.be.a(\"string\"); pm.expect(m.EvictionSampleSize).to.be.above(0); });",
+                      "pm.test(\"Keys by type include the hash\", function () { pm.expect(m.KeysByType.Hash).to.be.above(0); });",
+                      "pm.test(\"Per-container usage\", function () { const mine = m.Containers.filter(function (u) { return u.Name === pm.variables.get(\"container\"); }); pm.expect(mine.length).to.eql(1); pm.expect(mine[0].Keys).to.be.above(0); });"
                     ]
                   }
                 }
@@ -14927,7 +15262,7 @@
                     "memory"
                   ]
                 },
-                "description": "Memory accounting (M13-03): the limit, used bytes (accounted, and the process working set), bytes by type, the eviction policy, and eviction and expiry counters."
+                "description": "Memory accounting (M13-03): the limit, used bytes (accounted, and the process working set), bytes and keys by type, per-container usage, the eviction policy and sampling, and eviction and expiry counters."
               },
               "response": [],
               "id": "9a029bd9-fca0-532b-9849-7238eb53655c"
@@ -14952,7 +15287,9 @@
                     "type": "text/javascript",
                     "exec": [
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
-                      "pm.test(\"JSON body\", function () { pm.expect(pm.response.json()).to.not.eql(null); });"
+                      "const t = pm.response.json();",
+                      "pm.test(\"Applicable on a Memory node\", function () { pm.expect(t.Applicable).to.eql(true); });",
+                      "pm.test(\"Lists the large hash with its size\", function () { const big = t.Keys.filter(function (k) { return k.Key === \"mem/big\"; }); pm.expect(big.length).to.eql(1); pm.expect(big[0].ValueType).to.eql(\"Hash\"); pm.expect(big[0].AccountedBytes).to.be.above(4096); });"
                     ]
                   }
                 }
@@ -14961,7 +15298,7 @@
                 "method": "GET",
                 "header": [],
                 "url": {
-                  "raw": "{{memoryTarget}}/v1.0/admin/memory/top-keys?count=10",
+                  "raw": "{{memoryTarget}}/v1.0/admin/memory/top-keys?count=10&container={{container}}&valueType=Hash",
                   "host": [
                     "{{memoryTarget}}"
                   ],
@@ -14975,16 +15312,24 @@
                     {
                       "key": "count",
                       "value": "10"
+                    },
+                    {
+                      "key": "container",
+                      "value": "{{container}}"
+                    },
+                    {
+                      "key": "valueType",
+                      "value": "Hash"
                     }
                   ]
                 },
-                "description": "The largest keys by accounted bytes (M13-03)."
+                "description": "The largest keys, largest first, filtered here to one container and one value type (count, container, and valueType are optional)."
               },
               "response": [],
               "id": "25bf48ce-cae1-54b9-9003-cce0a792b419"
             },
             {
-              "name": "Memory statistics on a Durable node (404)",
+              "name": "Memory statistics on a Durable node (Applicable false)",
               "event": [
                 {
                   "listen": "prerequest",
@@ -15000,8 +15345,9 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });",
-                      "pm.test(\"Error is NotSupportedInMode\", function () { pm.expect(pm.response.json().Error).to.eql(\"NotSupportedInMode\"); });"
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const m = pm.response.json();",
+                      "pm.test(\"Applicable is false\", function () { pm.expect(m.Applicable).to.eql(false); pm.expect(m.Mode).to.eql(\"Durable\"); });"
                     ]
                   }
                 }
@@ -15020,10 +15366,116 @@
                     "memory"
                   ]
                 },
-                "description": "The Memory-only routes answer 404 NotSupportedInMode on a Durable node. Runs against baseUrl when it is Durable."
+                "description": "A Durable node has no memory limit: it answers 200 with Applicable false and zero counters rather than an error."
               },
               "response": [],
               "id": "12dd2ae7-14dc-5af0-bb00-01cce11ef96e"
+            },
+            {
+              "name": "Top keys on a Durable node (Applicable false)",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.variables.get('serverMode') !== 'Durable') { pm.execution.skipRequest(); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const t = pm.response.json();",
+                      "pm.test(\"Applicable is false, no keys\", function () { pm.expect(t.Applicable).to.eql(false); pm.expect(t.Keys).to.eql([]); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/memory/top-keys?count=5",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "memory",
+                    "top-keys"
+                  ],
+                  "query": [
+                    {
+                      "key": "count",
+                      "value": "5"
+                    }
+                  ]
+                },
+                "description": "A Durable node answers 200 with Applicable false and no keys."
+              },
+              "response": [],
+              "id": "ca1b0703-af68-4e4e-8bd1-e3d0e3cfd3aa"
+            },
+            {
+              "name": "Change memory on a Durable node (409)",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.variables.get('serverMode') !== 'Durable') { pm.execution.skipRequest(); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 409\", function () { pm.expect(pm.response.code).to.eql(409); });",
+                      "pm.test(\"Error is NotSupportedInMode\", function () { pm.expect(pm.response.json().Error).to.eql(\"NotSupportedInMode\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/memory",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "memory"
+                  ]
+                },
+                "description": "Changing memory settings applies only to a Memory node; a Durable node refuses with 409 NotSupportedInMode.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"EvictionSampleSize\": 5\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "28fcae8f-a66f-41f1-96f8-23d609e0758c"
             },
             {
               "name": "Read memory settings",
@@ -15047,8 +15499,10 @@
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
                       "const s = pm.response.json();",
                       "pm.test(\"Mode is Memory\", function () { pm.expect(s.Mode).to.eql(\"Memory\"); });",
-                      "pm.collectionVariables.set('origMemoryLimit', String(s.MemoryMaxMemoryBytes));",
-                      "pm.collectionVariables.set('origEvictionPolicy', s.MemoryEvictionPolicy);"
+                      "pm.test(\"Memory, StructuredValues, and RespDataTypes blocks\", function () { pm.expect(s.Memory.EvictionPolicy).to.eql(s.MemoryEvictionPolicy); pm.expect(s.StructuredValues).to.be.an(\"object\"); pm.expect(s.RespDataTypes).to.be.an(\"object\"); });",
+                      "pm.collectionVariables.set('origMemoryLimit', String(s.Memory.MaxMemoryBytes));",
+                      "pm.collectionVariables.set('origEvictionPolicy', s.Memory.EvictionPolicy);",
+                      "pm.collectionVariables.set('origEvictionSampleSize', String(s.Memory.EvictionSampleSize));"
                     ]
                   }
                 }
@@ -15121,7 +15575,10 @@
                     "type": "text/javascript",
                     "exec": [
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
-                      "pm.test(\"Policy saved\", function () { pm.expect(pm.response.json().MemoryEvictionPolicy).to.eql(\"allkeys-lru\"); });"
+                      "const s = pm.response.json();",
+                      "pm.test(\"Policy saved\", function () { pm.expect(s.Memory.EvictionPolicy).to.eql(\"allkeys-lru\"); });",
+                      "pm.test(\"Both apply live\", function () { pm.expect(s.AppliedLive).to.include.members([\"Storage.Memory.EvictionPolicy\", \"Storage.Memory.MaxMemoryBytes\"]); pm.expect(s.RestartRequired).to.eql([]); });",
+                      "pm.test(\"No data-loss warning\", function () { pm.expect(s.Warnings).to.eql([]); });"
                     ]
                   }
                 }
@@ -15276,6 +15733,180 @@
                 }
               ],
               "id": "8c416d4d-5866-5564-8b2d-2d7c5e35d2d1"
+            },
+            {
+              "name": "Change sampling through the memory route (live)",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// memoryTarget: memoryBaseUrl when set, else baseUrl when baseUrl is itself a Memory node.",
+                      "const memUrl = pm.variables.get('memoryBaseUrl') || (pm.variables.get('serverMode') === 'Memory' ? pm.variables.get('baseUrl') : '');",
+                      "if (!memUrl) { pm.execution.skipRequest(); } else { pm.collectionVariables.set('memoryTarget', memUrl); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Sample size is live\", function () { pm.expect(pm.response.json().EvictionSampleSize).to.eql(9); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{memoryTarget}}/v1.0/admin/memory",
+                  "host": [
+                    "{{memoryTarget}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "memory"
+                  ]
+                },
+                "description": "PUT /v1.0/admin/memory changes the limit, policy, or sampling at once, as CONFIG SET does, and answers with the memory statistics.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"EvictionSampleSize\": 9\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "dab38327-8a6d-418b-a150-ffa7a6e3f9d2"
+            },
+            {
+              "name": "Change memory out of range (400)",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// memoryTarget: memoryBaseUrl when set, else baseUrl when baseUrl is itself a Memory node.",
+                      "const memUrl = pm.variables.get('memoryBaseUrl') || (pm.variables.get('serverMode') === 'Memory' ? pm.variables.get('baseUrl') : '');",
+                      "if (!memUrl) { pm.execution.skipRequest(); } else { pm.collectionVariables.set('memoryTarget', memUrl); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Names the field\", function () { pm.expect(pm.response.json().Message).to.include(\"EvictionSampleSize\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{memoryTarget}}/v1.0/admin/memory",
+                  "host": [
+                    "{{memoryTarget}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "memory"
+                  ]
+                },
+                "description": "Out-of-range values are refused with 400 naming the field.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"EvictionSampleSize\": 1000\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "9ded568b-628d-4e6c-b22c-291704684917"
+            },
+            {
+              "name": "Restore sampling through the memory route",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// memoryTarget: memoryBaseUrl when set, else baseUrl when baseUrl is itself a Memory node.",
+                      "const memUrl = pm.variables.get('memoryBaseUrl') || (pm.variables.get('serverMode') === 'Memory' ? pm.variables.get('baseUrl') : '');",
+                      "if (!memUrl) { pm.execution.skipRequest(); } else { pm.collectionVariables.set('memoryTarget', memUrl); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Sample size restored\", function () { pm.expect(String(pm.response.json().EvictionSampleSize)).to.eql(pm.variables.get(\"origEvictionSampleSize\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{memoryTarget}}/v1.0/admin/memory",
+                  "host": [
+                    "{{memoryTarget}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "memory"
+                  ]
+                },
+                "description": "Put back the sample size Read memory settings recorded.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"EvictionSampleSize\": {{origEvictionSampleSize}}\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "225944c0-2e23-43ff-a66b-08f77188d182"
             },
             {
               "name": "Set a 16 MiB limit with noeviction",
@@ -15515,7 +16146,8 @@
                     "type": "text/javascript",
                     "exec": [
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
-                      "pm.test(\"Policy restored\", function () { pm.expect(pm.response.json().MemoryEvictionPolicy).to.eql(pm.variables.get(\"origEvictionPolicy\")); });"
+                      "pm.test(\"Policy restored\", function () { pm.expect(pm.response.json().Memory.EvictionPolicy).to.eql(pm.variables.get(\"origEvictionPolicy\")); });",
+                      "pm.test(\"Limit restored\", function () { pm.expect(String(pm.response.json().Memory.MaxMemoryBytes)).to.eql(pm.variables.get(\"origMemoryLimit\")); });"
                     ]
                   }
                 }
@@ -15792,7 +16424,8 @@
                     "type": "text/javascript",
                     "exec": [
                       "pm.test(\"Status is 409\", function () { pm.expect(pm.response.code).to.eql(409); });",
-                      "pm.test(\"Error is DataLossConfirmationRequired\", function () { pm.expect(pm.response.json().Error).to.eql(\"DataLossConfirmationRequired\"); });"
+                      "pm.test(\"Error is DataLossConfirmationRequired\", function () { pm.expect(pm.response.json().Error).to.eql(\"DataLossConfirmationRequired\"); });",
+                      "pm.test(\"Names the keys it would discard\", function () { pm.expect(pm.response.json().Message).to.match(/\\d+ key/); });"
                     ]
                   }
                 }
@@ -15844,57 +16477,6 @@
                 }
               ],
               "id": "f1fe1dad-c196-5c6c-8fc5-bdc4d278b315"
-            },
-            {
-              "name": "Restart with confirmation",
-              "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "// memoryTarget: memoryBaseUrl when set, else baseUrl when baseUrl is itself a Memory node.",
-                      "const memUrl = pm.variables.get('memoryBaseUrl') || (pm.variables.get('serverMode') === 'Memory' ? pm.variables.get('baseUrl') : '');",
-                      "if (!memUrl) { pm.execution.skipRequest(); } else { pm.collectionVariables.set('memoryTarget', memUrl); }",
-                      "if (pm.variables.get('allowRestart') !== 'true') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 202\", function () { pm.expect(pm.response.code).to.eql(202); });",
-                      "pm.test(\"Restarting\", function () { pm.expect(pm.response.json().Restarting).to.eql(true); });"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [],
-                "url": {
-                  "raw": "{{memoryTarget}}/v1.0/admin/restart?confirmDataLoss=true",
-                  "host": [
-                    "{{memoryTarget}}"
-                  ],
-                  "path": [
-                    "v1.0",
-                    "admin",
-                    "restart"
-                  ],
-                  "query": [
-                    {
-                      "key": "confirmDataLoss",
-                      "value": "true"
-                    }
-                  ]
-                },
-                "description": "DESTRUCTIVE. Ends the process (202) so a container restart policy brings it back empty. Skipped unless allowRestart is \"true\"."
-              },
-              "response": [],
-              "id": "ee8cbc43-d2cc-5a40-a00e-e1a63a715adb"
             },
             {
               "name": "Delete container on the Memory node",
@@ -15980,6 +16562,57 @@
                 }
               ],
               "id": "3b03fe33-7d30-59c5-8849-f26beb68c823"
+            },
+            {
+              "name": "Restart with confirmation",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// memoryTarget: memoryBaseUrl when set, else baseUrl when baseUrl is itself a Memory node.",
+                      "const memUrl = pm.variables.get('memoryBaseUrl') || (pm.variables.get('serverMode') === 'Memory' ? pm.variables.get('baseUrl') : '');",
+                      "if (!memUrl) { pm.execution.skipRequest(); } else { pm.collectionVariables.set('memoryTarget', memUrl); }",
+                      "if (pm.variables.get('allowRestart') !== 'true') { pm.execution.skipRequest(); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 202\", function () { pm.expect(pm.response.code).to.eql(202); });",
+                      "pm.test(\"Restarting\", function () { pm.expect(pm.response.json().Restarting).to.eql(true); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{memoryTarget}}/v1.0/admin/restart?confirmDataLoss=true",
+                  "host": [
+                    "{{memoryTarget}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "restart"
+                  ],
+                  "query": [
+                    {
+                      "key": "confirmDataLoss",
+                      "value": "true"
+                    }
+                  ]
+                },
+                "description": "DESTRUCTIVE. Ends the process (202) so a container restart policy brings it back empty. Skipped unless allowRestart is \"true\"."
+              },
+              "response": [],
+              "id": "ee8cbc43-d2cc-5a40-a00e-e1a63a715adb"
             }
           ]
         },

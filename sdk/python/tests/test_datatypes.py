@@ -14,7 +14,6 @@ import time
 import uuid
 from typing import Iterator
 
-import httpx
 import pytest
 
 from pepperx import (
@@ -35,12 +34,14 @@ from pepperx import (
     InvalidValueEnvelopeError,
     JsonValue,
     ListValue,
+    MemoryUpdateRequest,
     NotSupportedInModeError,
     ObjectEventType,
     ObjectNotification,
     PepperXClient,
     PepperXError,
     ServerMode,
+    SettingsUpdateRequest,
     SetValue,
     SortedSetEntry,
     SortedSetValue,
@@ -70,15 +71,6 @@ def _node_mode() -> object:
 
 MODE = _node_mode()
 requires_node = pytest.mark.skipif(MODE is None, reason=f"No PepperX node at {REST_URL}")
-
-
-def _memory_routes_present() -> bool:
-    """Whether the node has the M13-03 memory routes (an unknown route answers 'No matching route.')."""
-    try:
-        response = httpx.get(REST_URL.rstrip("/") + "/v1.0/admin/memory", timeout=3.0)
-    except Exception:
-        return False
-    return not (response.status_code == 404 and "No matching route" in response.text)
 
 
 def _name() -> str:
@@ -380,7 +372,6 @@ def test_restart_requires_confirmation_in_memory_mode(client: PepperXClient) -> 
 
 
 @requires_node
-@pytest.mark.skipif(not _memory_routes_present(), reason="Pending M13-03: /v1.0/admin/memory is not on this node")
 def test_memory_statistics_and_top_keys(client: PepperXClient, container: str) -> None:
     """Memory mode returns memory statistics and top keys; Durable mode answers with applicable False."""
     if MODE == ServerMode.DURABLE:
@@ -388,6 +379,10 @@ def test_memory_statistics_and_top_keys(client: PepperXClient, container: str) -
         assert not none.applicable and none.mode == "Durable"
         no_keys = client.top_keys()
         assert not no_keys.applicable and no_keys.keys == []
+        with pytest.raises(NotSupportedInModeError):
+            client.update_memory(MemoryUpdateRequest(eviction_sample_size=5))
+        snapshots = client.statistics().snapshots
+        assert snapshots is not None and snapshots.applicable
         return
     client.list_push(container, "big", ["x" * 100] * 50)
     stats = client.memory_statistics()
@@ -395,18 +390,70 @@ def test_memory_statistics_and_top_keys(client: PepperXClient, container: str) -
     top = client.top_keys(count=100)
     assert top.applicable
     assert any(k.key == "big" and k.bytes >= 5000 for k in top.keys)
+    big = next(k for k in top.keys if k.key == "big")
+    assert big.container_name == container and big.value_type == ValueType.LIST and big.member_count == 50
+    assert client.top_keys(count=100, container=container, value_type=ValueType.HASH).keys == []
+    assert stats.keys_by_type.get("List", 0) >= 1 and stats.lock_stripes > 0 and stats.eviction_sample_size > 0
+    usage = next(u for u in stats.containers if u.name == container)
+    assert usage.keys == 1 and usage.accounted_bytes > 0
+    totals = client.statistics()
+    assert totals.keys_by_type.get("List", 0) >= 1
+    assert totals.snapshots is not None and not totals.snapshots.applicable
+
+
+@requires_node
+def test_memory_update(client: PepperXClient) -> None:
+    """A live memory policy change in Memory mode, restored afterwards."""
+    if MODE != ServerMode.MEMORY:
+        pytest.skip("Live memory changes apply only to a Memory-mode node (Durable refusal: test above).")
+    before = client.memory_statistics()
+    try:
+        after = client.update_memory(MemoryUpdateRequest(eviction_policy="allkeys-lru", eviction_sample_size=7))
+        assert after.eviction_policy == "allkeys-lru" and after.eviction_sample_size == 7
+        with pytest.raises(PepperXError) as bad:
+            client.update_memory(MemoryUpdateRequest(eviction_sample_size=1000))
+        assert bad.value.status_code == 400
+    finally:
+        policy, sample = before.eviction_policy, before.eviction_sample_size
+        client.update_memory(MemoryUpdateRequest(eviction_policy=policy, eviction_sample_size=sample))
+
+
+@requires_node
+def test_settings_blocks_and_update(client: PepperXClient) -> None:
+    """Settings blocks, applied_live, restart_required, and the mode-switch warning."""
+    settings = client.read_settings()
+    assert settings.mode == MODE
+    assert any(p.name == "REST" and p.port > 0 for p in settings.protocols)
+    assert settings.memory.lock_stripes > 0 and settings.memory.eviction_policy
+    assert settings.structured_values.max_render_members > 0
+    assert settings.resp_data_types.max_transaction_commands > 0
+    assert settings.applied_live == [] and settings.restart_required == [] and settings.warnings == []
+
+    other = ServerMode.DURABLE if MODE == ServerMode.MEMORY else ServerMode.MEMORY
+    try:
+        updated = client.update_settings(
+            SettingsUpdateRequest(
+                max_render_members=settings.structured_values.max_render_members,
+                memory_lock_stripes=settings.memory.lock_stripes,
+            )
+        )
+        assert "Storage.MaxRenderMembers" in updated.applied_live
+        assert "Storage.Memory.LockStripes" in updated.restart_required
+        assert updated.warnings == []
+        switched = client.update_settings(SettingsUpdateRequest(mode=other))
+        assert switched.mode == other and "Mode" in switched.restart_required and len(switched.warnings) == 1
+    finally:
+        back = client.update_settings(SettingsUpdateRequest(mode=ServerMode(MODE)))
+        assert back.mode == MODE and back.warnings == []
+    with pytest.raises(PepperXError) as bad:
+        client.update_settings(SettingsUpdateRequest(memory_eviction_policy="sometimes"))
+    assert bad.value.status_code == 400
 
 
 @requires_node
 def test_search_wrappers(client: PepperXClient, container: str) -> None:
-    """Query Engine wrappers run when the server has FT.* (skipped until M11E is integrated)."""
-    try:
-        indexes = client.list_indexes(container)
-    except CommandError as exc:
-        if "unknown command" in exc.redis_message:
-            pytest.skip("Pending M11E: FT.* is not integrated on this node")
-        raise
-    assert isinstance(indexes, list)
+    """Query Engine wrappers: FT.CREATE, FT._LIST, FT.INFO, the REST index route, FT.SEARCH, FT.AGGREGATE."""
+    assert client.list_indexes(container) == []
     client.execute_command(
         container, None, "FT.CREATE", "pyidx", "ON", "HASH", "SCHEMA",
         "name", "TEXT", "NOSTEM", "SORTABLE", "city", "TAG", "SEPARATOR", ";",
@@ -497,15 +544,37 @@ async def test_websocket_values_commands_and_events() -> None:
 
 @requires_node
 async def test_websocket_memory_operation() -> None:
-    """The WebSocket Memory operation (pending M14-02; skipped while the server does not answer it)."""
+    """The WebSocket Memory operation in Memory mode; applicable False in Durable mode."""
     async with AsyncPepperXWebsocketClient(WS_URL, timeout=3.0) as ws:
-        try:
-            stats = await ws.memory_statistics()
-        except PepperXError as exc:
-            if exc.status_code == 504:
-                pytest.skip("Pending M14-02: the WebSocket Memory operation is not on this node")
-            raise
+        stats = await ws.memory_statistics()
         if MODE == ServerMode.DURABLE:
             assert not stats.applicable
             return
         assert stats.applicable and stats.max_memory_bytes > 0
+
+
+@requires_node
+async def test_websocket_memory_top_keys_and_update() -> None:
+    """MemoryTopKeys and MemoryUpdate over WebSockets in both modes."""
+    name = _name()
+    async with AsyncPepperXWebsocketClient(WS_URL) as ws:
+        await ws.create_container(name)
+        try:
+            await ws.hash_set(name, "big", {"a": "x" * 2048})
+            top = await ws.top_keys(count=5, container=name, value_type=ValueType.HASH)
+            if MODE == ServerMode.DURABLE:
+                assert not top.applicable and top.keys == []
+                with pytest.raises(NotSupportedInModeError):
+                    await ws.update_memory(MemoryUpdateRequest(eviction_sample_size=5))
+                return
+            assert top.applicable and any(k.key == "big" and k.bytes >= 2048 for k in top.keys)
+            assert (await ws.top_keys(count=5, container=name, value_type="Stream")).keys == []
+            before = await ws.memory_statistics()
+            try:
+                after = await ws.update_memory(MemoryUpdateRequest(active_expiry_sample_size=25))
+                assert after.active_expiry_sample_size == 25
+            finally:
+                await ws.update_memory(MemoryUpdateRequest(active_expiry_sample_size=before.active_expiry_sample_size))
+        finally:
+            with PepperXClient(REST_URL) as rest:
+                rest.delete_container(name, force=True)

@@ -31,6 +31,7 @@ from .models import (
     ExpiryCondition,
     HealthInfo,
     MemoryStatistics,
+    MemoryUpdateRequest,
     ObjectEventFilter,
     ObjectEventType,
     ObjectExpiryResult,
@@ -42,6 +43,7 @@ from .models import (
     ServerMode,
     Statistics,
     Subscription,
+    TopKeysResponse,
     UpdateExpiryRequest,
     ValueType,
     _parse_optional_datetime,
@@ -322,6 +324,30 @@ class AsyncPepperXWebsocketClient(DataTypeCommands):
         A Durable node answers with ``applicable`` False and zero counters; it does not raise.
         """
         return MemoryStatistics.from_wire(self._require(await self._send("Memory")))
+
+    async def top_keys(
+        self,
+        count: Optional[int] = None,
+        container: Optional[str] = None,
+        value_type: Optional[Union[ValueType, str]] = None,
+    ) -> TopKeysResponse:
+        """List the largest keys on a Memory-mode node with the ``MemoryTopKeys`` operation.
+
+        A Durable node answers with ``applicable`` False and no keys; it does not raise.
+        """
+        body: Dict[str, Any] = {}
+        if count is not None:
+            body["Count"] = count
+        if container:
+            body["Container"] = container
+        if value_type is not None:
+            body["ValueType"] = ValueType(value_type).value
+        return TopKeysResponse.from_wire(self._require(await self._send("MemoryTopKeys", body=body)))
+
+    async def update_memory(self, update: MemoryUpdateRequest) -> MemoryStatistics:
+        """Change a Memory-mode node's memory limit, eviction policy, or sampling with the
+        ``MemoryUpdate`` operation. Raises :class:`~pepperx.NotSupportedInModeError` on a Durable node."""
+        return MemoryStatistics.from_wire(self._require(await self._send("MemoryUpdate", body=update.to_wire())))
 
     # ------------------------------------------------------------- structured values
 

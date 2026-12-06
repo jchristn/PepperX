@@ -404,6 +404,14 @@ namespace Test.Shared.Suites
                         {
                             Check.Equal(0, doc.RootElement.GetProperty("Warnings").GetArrayLength(), "no warning without a switch");
                         }
+
+                        HttpResponseMessage back = await server.Client.PutAsync("/v1.0/admin/settings", Json("{\"Mode\":\"Memory\"}"), ct);
+                        using (JsonDocument doc = JsonDocument.Parse(await back.Content.ReadAsStringAsync(ct)))
+                        {
+                            Check.Equal("Memory", doc.RootElement.GetProperty("Mode").GetString(), "back to the running mode");
+                            Check.Equal(0, doc.RootElement.GetProperty("Warnings").GetArrayLength(), "no warning when the file returns to the running mode");
+                            Check.Equal(0, doc.RootElement.GetProperty("RestartRequired").GetArrayLength(), "nothing waits for a restart");
+                        }
                     }
                 }),
 

@@ -399,7 +399,38 @@ node refuses with `DataLossConfirmationRequiredException` unless `confirmDataLos
 `GET /v1.0/admin/memory/top-keys`) and the WebSocket `MemoryStatisticsAsync` (the `Memory` operation)
 work on either mode. A Durable node answers without an error: the result has `Applicable` false, zero
 counters, and no keys, because Durable mode has no memory limit. Check `Applicable` before reading the
-numbers.
+numbers. `TopKeysAsync(count, container, valueType)` filters by value type, and the WebSocket client has
+`TopKeysAsync` too (the `MemoryTopKeys` operation).
+
+`UpdateMemoryAsync` changes a Memory node's limit, eviction policy, or sampling at once, as Redis
+`CONFIG SET` does (REST `PUT /v1.0/admin/memory`, WebSocket `MemoryUpdate`). A Durable node refuses it
+with `NotSupportedInModeException`.
+
+```csharp
+MemoryStatistics after = await client.UpdateMemoryAsync(new MemoryUpdateRequest { EvictionPolicy = "allkeys-lru" });
+```
+
+### Settings
+
+`ReadSettingsAsync` returns the node's settings, including the `Memory`, `StructuredValues`, and
+`RespDataTypes` blocks. `UpdateSettingsAsync` applies a partial update and saves it to the node's
+settings file; only the properties you set are sent. The result lists what took effect at once in
+`AppliedLive` and what waits for the next start in `RestartRequired` (both by settings-file path,
+such as `Storage.Memory.EvictionPolicy`). `Warnings` carries only the data-loss notice of a mode
+switch. `ServerSettings.Mode` is the mode in the settings file, which can differ from the running mode
+until the node restarts.
+
+```csharp
+ServerSettings updated = await client.UpdateSettingsAsync(new SettingsUpdateRequest
+{
+    RespNotifyKeyspaceEvents = "KEA",
+    MemoryLockStripes = 8192
+});
+// updated.AppliedLive: Resp.NotifyKeyspaceEvents; updated.RestartRequired: Storage.Memory.LockStripes
+```
+
+`StatisticsAsync` also reports `KeysByType` and a `Snapshots` section (structured-value snapshot lag
+and counters; `Applicable` is false on a Memory node).
 
 ## Errors for data types
 

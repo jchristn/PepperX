@@ -35,6 +35,7 @@ from pepperx import (
     JsonValue,
     ListValue,
     MemoryStatistics,
+    MemoryUpdateRequest,
     NotSupportedInModeError,
     ObjectEvent,
     ObjectEventFilter,
@@ -45,6 +46,8 @@ from pepperx import (
     PepperXError,
     SearchIndexInfo,
     ServerMode,
+    ServerSettings,
+    SettingsUpdateRequest,
     SetValue,
     SortedSetEntry,
     SortedSetValue,
@@ -533,3 +536,41 @@ def test_read_index_info_route() -> None:
     assert info is not None and info.index_name == "idx" and len(info.attributes) == 4
     assert client.read_index_info("c", "missing") is None
     client.close()
+
+
+def test_settings_models() -> None:
+    """Settings blocks parse from the wire and an update sends only the fields that are set."""
+    settings = ServerSettings.from_wire(
+        {
+            "Protocols": [{"Name": "REST", "Enabled": True, "Hostname": "*", "Port": 8000, "Scheme": "http"}],
+            "Mode": "Memory",
+            "Memory": {"MaxMemoryBytes": 0, "EvictionPolicy": "allkeys-lru", "LockStripes": 1024},
+            "StructuredValues": {"MaxRenderMembers": 500, "VectorExactScanThreshold": 7},
+            "RespDataTypes": {"NotifyKeyspaceEvents": "KEA", "StreamNodeMaxEntries": 0},
+            "AppliedLive": ["Storage.Memory.EvictionPolicy"],
+            "RestartRequired": ["Storage.Memory.LockStripes"],
+            "Warnings": [],
+        }
+    )
+    assert settings.mode == ServerMode.MEMORY and settings.protocols[0].port == 8000
+    assert settings.memory.eviction_policy == "allkeys-lru" and settings.memory.lock_stripes == 1024
+    assert settings.structured_values.max_render_members == 500
+    assert settings.resp_data_types.notify_keyspace_events == "KEA"
+    assert settings.applied_live == ["Storage.Memory.EvictionPolicy"]
+    assert settings.restart_required == ["Storage.Memory.LockStripes"]
+    assert ServerSettings.from_wire({}).memory.eviction_policy == "noeviction"
+
+    update = SettingsUpdateRequest(
+        mode=ServerMode.DURABLE, memory_eviction_policy="allkeys-lfu", resp_stream_node_max_entries=0
+    )
+    expected = {"Mode": "Durable", "MemoryEvictionPolicy": "allkeys-lfu", "RespStreamNodeMaxEntries": 0}
+    assert update.to_wire() == expected
+    assert SettingsUpdateRequest().to_wire() == {}
+    assert MemoryUpdateRequest(max_memory_bytes=0).to_wire() == {"MaxMemoryBytes": 0}
+
+    stats = Statistics.from_wire({"KeysByType": {"Hash": 2}, "Snapshots": {"Applicable": False, "LagSeconds": 0.5}})
+    assert stats.keys_by_type == {"Hash": 2}
+    assert stats.snapshots is not None and not stats.snapshots.applicable and stats.snapshots.lag_seconds == 0.5
+    usage = [{"Name": "c", "Keys": 3, "AccountedBytes": 9}]
+    memory = MemoryStatistics.from_wire({"Containers": usage, "LockStripes": 64})
+    assert memory.containers[0].name == "c" and memory.containers[0].accounted_bytes == 9 and memory.lock_stripes == 64

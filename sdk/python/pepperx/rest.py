@@ -29,12 +29,15 @@ from .models import (
     ExpiryCondition,
     HealthInfo,
     MemoryStatistics,
+    MemoryUpdateRequest,
     Node,
     ObjectExpiryResult,
     ObjectMetadata,
     ObjectReadResult,
     ObjectWriteResult,
     ServerMode,
+    ServerSettings,
+    SettingsUpdateRequest,
     Statistics,
     TopKeysResponse,
     UpdateExpiryRequest,
@@ -274,13 +277,17 @@ def _backup_list_params(
     return params
 
 
-def _top_keys_params(count: Optional[int], container: Optional[str]) -> Dict[str, Any]:
+def _top_keys_params(
+    count: Optional[int], container: Optional[str], value_type: Optional[Union[ValueType, str]] = None
+) -> Dict[str, Any]:
     """Query parameters for the top-keys route."""
     params: Dict[str, Any] = {}
     if count is not None:
         params["count"] = count
     if container:
         params["container"] = container
+    if value_type is not None:
+        params["valueType"] = ValueType(value_type).value
     return params
 
 
@@ -564,14 +571,48 @@ class PepperXClient(DataTypeCommands):
         _raise_for_status(response)
         return MemoryStatistics.from_wire(response.json())
 
-    def top_keys(self, count: Optional[int] = None, container: Optional[str] = None) -> TopKeysResponse:
-        """List the largest keys on a Memory-mode node.
+    def top_keys(
+        self,
+        count: Optional[int] = None,
+        container: Optional[str] = None,
+        value_type: Optional[Union[ValueType, str]] = None,
+    ) -> TopKeysResponse:
+        """List the largest keys on a Memory-mode node, optionally of one value type.
 
         ``GET /v1.0/admin/memory/top-keys``. A Durable node answers with ``applicable`` False and no keys.
         """
-        response = self._http.get("/v1.0/admin/memory/top-keys", params=_top_keys_params(count, container))
+        response = self._http.get(
+            "/v1.0/admin/memory/top-keys", params=_top_keys_params(count, container, value_type)
+        )
         _raise_for_status(response)
         return TopKeysResponse.from_wire(response.json())
+
+    def update_memory(self, update: MemoryUpdateRequest) -> MemoryStatistics:
+        """Change a Memory-mode node's memory limit, eviction policy, or sampling at once.
+
+        ``PUT /v1.0/admin/memory``, as Redis ``CONFIG SET`` does; the node also saves it to its
+        settings file. Raises :class:`~pepperx.NotSupportedInModeError` on a Durable node.
+        """
+        response = self._http.put("/v1.0/admin/memory", json=update.to_wire())
+        _raise_for_status(response)
+        return MemoryStatistics.from_wire(response.json())
+
+    def read_settings(self) -> ServerSettings:
+        """Read the node's settings (``GET /v1.0/admin/settings``), including the ``Memory``,
+        ``StructuredValues``, and ``RespDataTypes`` blocks."""
+        response = self._http.get("/v1.0/admin/settings")
+        _raise_for_status(response)
+        return ServerSettings.from_wire(response.json())
+
+    def update_settings(self, update: SettingsUpdateRequest) -> ServerSettings:
+        """Apply a partial settings update (``PUT /v1.0/admin/settings``) and save it to the settings file.
+
+        ``applied_live`` names what took effect at once and ``restart_required`` what waits for the
+        next start; a mode switch adds a data-loss notice to ``warnings``.
+        """
+        response = self._http.put("/v1.0/admin/settings", json=update.to_wire())
+        _raise_for_status(response)
+        return ServerSettings.from_wire(response.json())
 
     def read_index_info(self, container: str, name: str) -> Optional[SearchIndexInfo]:
         """Read a search index's definition and statistics through the REST index route
@@ -911,14 +952,48 @@ class AsyncPepperXClient(DataTypeCommands):
         _raise_for_status(response)
         return MemoryStatistics.from_wire(response.json())
 
-    async def top_keys(self, count: Optional[int] = None, container: Optional[str] = None) -> TopKeysResponse:
-        """List the largest keys on a Memory-mode node.
+    async def top_keys(
+        self,
+        count: Optional[int] = None,
+        container: Optional[str] = None,
+        value_type: Optional[Union[ValueType, str]] = None,
+    ) -> TopKeysResponse:
+        """List the largest keys on a Memory-mode node, optionally of one value type.
 
         ``GET /v1.0/admin/memory/top-keys``. A Durable node answers with ``applicable`` False and no keys.
         """
-        response = await self._http.get("/v1.0/admin/memory/top-keys", params=_top_keys_params(count, container))
+        response = await self._http.get(
+            "/v1.0/admin/memory/top-keys", params=_top_keys_params(count, container, value_type)
+        )
         _raise_for_status(response)
         return TopKeysResponse.from_wire(response.json())
+
+    async def update_memory(self, update: MemoryUpdateRequest) -> MemoryStatistics:
+        """Change a Memory-mode node's memory limit, eviction policy, or sampling at once.
+
+        ``PUT /v1.0/admin/memory``, as Redis ``CONFIG SET`` does; the node also saves it to its
+        settings file. Raises :class:`~pepperx.NotSupportedInModeError` on a Durable node.
+        """
+        response = await self._http.put("/v1.0/admin/memory", json=update.to_wire())
+        _raise_for_status(response)
+        return MemoryStatistics.from_wire(response.json())
+
+    async def read_settings(self) -> ServerSettings:
+        """Read the node's settings (``GET /v1.0/admin/settings``), including the ``Memory``,
+        ``StructuredValues``, and ``RespDataTypes`` blocks."""
+        response = await self._http.get("/v1.0/admin/settings")
+        _raise_for_status(response)
+        return ServerSettings.from_wire(response.json())
+
+    async def update_settings(self, update: SettingsUpdateRequest) -> ServerSettings:
+        """Apply a partial settings update (``PUT /v1.0/admin/settings``) and save it to the settings file.
+
+        ``applied_live`` names what took effect at once and ``restart_required`` what waits for the
+        next start; a mode switch adds a data-loss notice to ``warnings``.
+        """
+        response = await self._http.put("/v1.0/admin/settings", json=update.to_wire())
+        _raise_for_status(response)
+        return ServerSettings.from_wire(response.json())
 
     async def read_index_info(self, container: str, name: str) -> Optional[SearchIndexInfo]:
         """Read a search index's definition and statistics through the REST index route

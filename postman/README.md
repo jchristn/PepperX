@@ -48,16 +48,25 @@ interface), so running straight through does not delete what later folders depen
 - **Redis 8 types and search**: JSON, Bloom, Cuckoo, Count-min, Top-K, t-digest, time series, and
   vector sets, each written and read as an envelope (the opaque sketches are created with commands,
   read, and written back to a copy that must answer the same way); keyless commands (`JSON.MGET`,
-  `TS.MGET`, `FT.*`) without `?key=`; `FT.CREATE`, `FT.SEARCH`, `FT.AGGREGATE`, and `GET /indexes`.
-  Until the Query Engine is integrated on the node, `FT.*` answers `ERR unknown command` and
-  `/indexes` is a 404; those tests accept exactly that and log it.
+  `TS.MGET`, `FT.*`) without `?key=`; `FT.CREATE`, `FT.SEARCH`, `FT.AGGREGATE`, `GET /indexes`,
+  `GET /indexes/{name}`, and `FT.DROPINDEX`. Search indexes live in RESP database 0, as in Redis, and
+  the main container claims RESP index 5, so the search requests run in their own container,
+  `{{container}}-search` (created and deleted by the folder); one request shows `FT.CREATE` refused
+  in the main container with Redis's `Cannot create index on db != 0`.
 - **Backups**: create (sync and async), list, read, restore into a new container, delete, and the
   `409 NotSupportedInMode` refusal on a Memory node. On a Memory `baseUrl` the requests that need a
   backup id are skipped.
-- **Memory mode**: health and stats mode, memory statistics and top keys, a live eviction policy
-  and limit change (the folder restores the values it read), a `507 InsufficientStorage` write over
-  a 16 MiB limit, cache `Applicable: false`, rehydrate refused, and restart with and without
-  `confirmDataLoss`. It runs against `memoryBaseUrl`; it changes that node's settings file.
+- **Memory mode**: health and stats mode, memory statistics (keys by type, per-container usage) and
+  top keys filtered by container and value type, the same routes on a Durable node (`200` with
+  `Applicable: false`, and `409 NotSupportedInMode` for `PUT /admin/memory`), a live eviction policy
+  and limit change through settings (`AppliedLive`) and a sampling change through
+  `PUT /admin/memory` (the folder restores the values it read), a `507 InsufficientStorage` write
+  over a 16 MiB limit, cache `Applicable: false`, rehydrate refused, and restart without and (last,
+  only with `allowRestart`) with `confirmDataLoss`. It runs against `memoryBaseUrl`; it changes that
+  node's settings file.
+- **Admin**: statistics with `KeysByType`, `Snapshots`, and `Backups`; settings with the `Memory`,
+  `StructuredValues`, and `RespDataTypes` blocks; a partial update that writes back the values it
+  read and reports `AppliedLive` and `RestartRequired`; an out-of-range update refused with `400`.
 
 The **S3** folder mirrors the S3-compatible surface (`{{s3BaseUrl}}`): Buckets, Objects, Multipart,
 then its own Cleanup.

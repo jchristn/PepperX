@@ -93,6 +93,12 @@ namespace PepperX.Sdk.Models
         BackupRestore,
 
         /// <summary>Memory statistics; a Durable node answers with <c>Applicable</c> false.</summary>
-        Memory
+        Memory,
+
+        /// <summary>The largest keys on a Memory-mode node; a Durable node answers with <c>Applicable</c> false.</summary>
+        MemoryTopKeys,
+
+        /// <summary>Change a Memory-mode node's limit, eviction policy, or sampling live; a Durable node refuses it.</summary>
+        MemoryUpdate
     }
 }

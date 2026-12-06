@@ -382,13 +382,43 @@ if client.server_mode() is ServerMode.MEMORY:
     print(stats.used_bytes, "of", stats.max_memory_bytes, "bytes, policy", stats.eviction_policy)
 ```
 
-`memory_statistics()` (`GET /v1.0/admin/memory`) and `top_keys(count, container)`
-(`GET /v1.0/admin/memory/top-keys`), and the WebSocket client's `memory_statistics()` (the `Memory`
-operation), work on either mode. A Durable node answers without an error: the result has
+`memory_statistics()` (`GET /v1.0/admin/memory`) and `top_keys(count, container, value_type)`
+(`GET /v1.0/admin/memory/top-keys`), and the WebSocket client's `memory_statistics()` and `top_keys()`
+(the `Memory` and `MemoryTopKeys` operations), work on either mode. A Durable node answers without an error: the result has
 `applicable` False, zero counters, and no keys, because Durable mode has no memory limit; check
 `applicable` before reading the numbers. Restarting a Memory-mode node discards its data, so
 `client.restart()` raises `DataLossConfirmationRequiredError` unless you pass
 `confirm_data_loss=True`.
+
+`update_memory()` changes a Memory-mode node's limit, eviction policy, or sampling at once, as Redis
+`CONFIG SET` does (REST `PUT /v1.0/admin/memory`, WebSocket `MemoryUpdate`). A Durable node raises
+`NotSupportedInModeError`.
+
+```python
+from pepperx import MemoryUpdateRequest
+
+after = client.update_memory(MemoryUpdateRequest(eviction_policy="allkeys-lru"))
+```
+
+### Settings
+
+`read_settings()` returns the node's settings, including the `memory`, `structured_values`, and
+`resp_data_types` blocks. `update_settings()` applies a partial update and saves it to the node's
+settings file; only the fields you set are sent. The result lists what took effect at once in
+`applied_live` and what waits for the next start in `restart_required` (both by settings-file path,
+such as `Storage.Memory.EvictionPolicy`). `warnings` carries only the data-loss notice of a mode
+switch. `mode` is the mode in the settings file, which can differ from the running mode until the
+node restarts.
+
+```python
+from pepperx import SettingsUpdateRequest
+
+updated = client.update_settings(SettingsUpdateRequest(resp_notify_keyspace_events="KEA", memory_lock_stripes=8192))
+print(updated.applied_live, updated.restart_required)
+```
+
+`statistics()` also reports `keys_by_type` and a `snapshots` section (structured-value snapshot lag
+and counters; `applicable` is False on a Memory-mode node).
 
 ## Errors
 

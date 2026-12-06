@@ -13,6 +13,7 @@ import {
   toBackup,
   toContainer,
   toExpiryResult,
+  memoryUpdateToWire,
   toMemoryStatistics,
   toObjectEvent,
   toObjectMetadata,
@@ -20,6 +21,7 @@ import {
   toPage,
   toRestoreResult,
   toStatistics,
+  toTopKeys,
   toWireQuery,
   toWireTime,
   toWriteResult,
@@ -35,6 +37,7 @@ import type {
   EnumerationResult,
   HealthInfo,
   MemoryStatistics,
+  MemoryUpdateRequest,
   ObjectEventFilter,
   ObjectExpiryResult,
   ObjectMetadata,
@@ -44,6 +47,7 @@ import type {
   OverflowNotification,
   ServerMode,
   Statistics,
+  TopKeysResponse,
   UpdateExpiryOptions,
   WriteObjectOptions,
 } from './types.js';
@@ -333,6 +337,27 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
    */
   async memoryStatistics(): Promise<MemoryStatistics> {
     return toMemoryStatistics(this.require(await this.send('Memory')));
+  }
+
+  /**
+   * Read the largest keys on a Memory-mode node (the `MemoryTopKeys` operation). A Durable node
+   * answers with `applicable` false and no keys; it does not throw.
+   */
+  async topKeys(count?: number, container?: string, valueType?: ValueType): Promise<TopKeysResponse> {
+    const body: Record<string, unknown> = {};
+    if (count != null) body.Count = count;
+    if (container) body.Container = container;
+    if (valueType) body.ValueType = valueType;
+    return toTopKeys(this.require(await this.send('MemoryTopKeys', { body })));
+  }
+
+  /**
+   * Change a Memory-mode node's memory limit, eviction policy, or sampling at once (the
+   * `MemoryUpdate` operation).
+   * @throws {NotSupportedInModeError} On a Durable node.
+   */
+  async updateMemory(update: MemoryUpdateRequest): Promise<MemoryStatistics> {
+    return toMemoryStatistics(this.require(await this.send('MemoryUpdate', { body: memoryUpdateToWire(update) })));
   }
 
   // --------------------------------------------------------------- data types
