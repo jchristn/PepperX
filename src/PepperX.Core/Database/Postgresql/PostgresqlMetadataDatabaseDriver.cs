@@ -111,6 +111,11 @@ namespace PepperX.Core.Database.Postgresql
         /// <inheritdoc />
         IStructuredValueMethods? IMetadataDatabaseDriver.StructuredValues => _Structured;
 
+        /// <summary>
+        /// Backups and extent references (D37).
+        /// </summary>
+        public IBackupMethods? Backups => _Backups;
+
         #endregion
 
         #region Private-Members
@@ -120,6 +125,7 @@ namespace PepperX.Core.Database.Postgresql
         private readonly LoggingModule? _Logging;
 
         private NpgsqlDataSource? _DataSource;
+        private NpgsqlDataSource? _IntentSource;
         private IContainerMethods? _Containers;
         private IExtentMethods? _Extents;
         private IReadLeaseMethods? _ReadLeases;
@@ -128,6 +134,7 @@ namespace PepperX.Core.Database.Postgresql
         private IMultipartMethods? _MultipartUploads;
         private IEventMethods? _Events;
         private PostgresqlStructuredValueMethods? _Structured;
+        private PostgresqlBackupMethods? _Backups;
         private bool _Disposed;
 
         #endregion
@@ -162,13 +169,19 @@ namespace PepperX.Core.Database.Postgresql
             await RunMigrationsAsync(_DataSource, token).ConfigureAwait(false);
 
             _Containers = new PostgresqlContainerMethods(_DataSource);
-            _Extents = new PostgresqlExtentMethods(_DataSource);
+            // Write-intent rows (D37) get their own pool: the data-type engine records one while holding a
+            // connection of the main pool, and a shared pool would deadlock under that pattern at full load.
+            NpgsqlConnectionStringBuilder intent = new NpgsqlConnectionStringBuilder(_Settings.BuildConnectionString());
+            intent.ApplicationName = String.IsNullOrEmpty(intent.ApplicationName) ? "pepperx-intents" : intent.ApplicationName + "-intents";
+            _IntentSource = NpgsqlDataSource.Create(intent.ConnectionString);
+            _Extents = new PostgresqlExtentMethods(_DataSource, _IntentSource);
             _ReadLeases = new PostgresqlReadLeaseMethods(_DataSource);
             _Nodes = new PostgresqlNodeMethods(_DataSource);
             _RequestHistory = new PostgresqlRequestHistoryMethods(_DataSource);
             _MultipartUploads = new PostgresqlMultipartMethods(_DataSource);
             _Events = new PostgresqlEventMethods(_DataSource);
             _Structured = new PostgresqlStructuredValueMethods(_DataSource, Hashes, Lists, Sets, SortedSets, Streams);
+            _Backups = new PostgresqlBackupMethods(_DataSource, _Structured);
 
             _Logging?.Info(_Header + "initialized");
         }
@@ -200,6 +213,11 @@ namespace PepperX.Core.Database.Postgresql
                 await _DataSource.DisposeAsync().ConfigureAwait(false);
                 _DataSource = null;
             }
+            if (_IntentSource != null)
+            {
+                await _IntentSource.DisposeAsync().ConfigureAwait(false);
+                _IntentSource = null;
+            }
         }
 
         /// <summary>
@@ -210,6 +228,8 @@ namespace PepperX.Core.Database.Postgresql
             if (_Disposed) return;
             _DataSource?.Dispose();
             _DataSource = null;
+            _IntentSource?.Dispose();
+            _IntentSource = null;
             _Disposed = true;
         }
 
@@ -222,6 +242,8 @@ namespace PepperX.Core.Database.Postgresql
             if (_Disposed) return;
             if (_DataSource != null) await _DataSource.DisposeAsync().ConfigureAwait(false);
             _DataSource = null;
+            if (_IntentSource != null) await _IntentSource.DisposeAsync().ConfigureAwait(false);
+            _IntentSource = null;
             _Disposed = true;
         }
 

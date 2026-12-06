@@ -35,6 +35,16 @@ namespace PepperX.Server.Api.Websockets
     /// </summary>
     public sealed class WebsocketProtocolHandler
     {
+        #region Public-Members
+
+        /// <summary>
+        /// Backup service for the backup operations (D37), set by the host before <c>Start</c>; null answers them
+        /// with 501.
+        /// </summary>
+        public BackupService? Backups { get; set; } = null;
+
+        #endregion
+
         #region Private-Members
 
         private readonly PepperXSerializer _Serializer = new PepperXSerializer();
@@ -333,6 +343,30 @@ namespace PepperX.Server.Api.Websockets
                     return Ok(request, DataTypeService.ToElement(CommandReplyJsonMapper.ToTransactionJson(result.Executed ? result.Replies : null)));
                 }
 
+                case WsOperationEnum.BackupCreate:
+                {
+                    BackupCreateRequest body = Bind<BackupCreateRequest>(request.Body) ?? new BackupCreateRequest();
+                    if (String.IsNullOrEmpty(body.Container) && !String.IsNullOrEmpty(request.Container)) body.Container = request.Container;
+                    return Ok(request, await RequireBackups().CreateAsync(body, ct).ConfigureAwait(false), 201);
+                }
+
+                case WsOperationEnum.BackupList:
+                {
+                    BackupListRequest body = Bind<BackupListRequest>(request.Body) ?? new BackupListRequest();
+                    if (body.MaxResults < 1 || body.MaxResults > 1000) throw new ArgumentException("MaxResults must be from 1 to 1000.");
+                    return Ok(request, await RequireBackups().ListAsync(body.MaxResults, body.ContinuationToken, body.Container ?? request.Container, ct).ConfigureAwait(false));
+                }
+
+                case WsOperationEnum.BackupRead:
+                    return Ok(request, await RequireBackups().ReadAsync(RequireKey(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.BackupDelete:
+                    await RequireBackups().DeleteAsync(RequireKey(request), ct).ConfigureAwait(false);
+                    return Ok(request, new { Deleted = true }, 204);
+
+                case WsOperationEnum.BackupRestore:
+                    return Ok(request, await RequireBackups().RestoreAsync(RequireKey(request), Bind<BackupRestoreRequest>(request.Body) ?? new BackupRestoreRequest(), ct).ConfigureAwait(false));
+
                 default:
                     return Fail(request.RequestId, ApiErrorEnum.BadRequest, 400, "Unsupported operation.");
             }
@@ -541,6 +575,12 @@ namespace PepperX.Server.Api.Websockets
         {
             if (_DataTypes == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Data types are not available on this node.");
             return _DataTypes;
+        }
+
+        private BackupService RequireBackups()
+        {
+            if (Backups == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Backups are not wired on this listener.");
+            return Backups;
         }
 
         private static string RequireContainer(WsRequestEnvelope request)

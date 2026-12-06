@@ -165,6 +165,33 @@ namespace PepperX.Core.Database.Interfaces
         Task<long> CountActiveAsync(string? containerId, CancellationToken token = default);
 
         /// <summary>
+        /// Record an intent row (state <see cref="ExtentStateEnum.Pending"/>) before an extent file is written, so
+        /// no file ever exists without a row naming it (D37). The row carries the extent id, container, key, and
+        /// the file's location. A caller that gets true sets <see cref="Extent.State"/> to Pending on the extent it
+        /// later creates or replaces with, and the committing transaction consumes the intent. Drivers that keep
+        /// no extent files (Memory mode) return false. Added in v0.2.0 with a default implementation.
+        /// </summary>
+        /// <param name="pending">The intent: id, container, key, storage location, value type, version, and source extent id.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when an intent row was recorded.</returns>
+        Task<bool> RecordPendingAsync(Extent pending, CancellationToken token = default)
+        {
+            return Task.FromResult(false);
+        }
+
+        /// <summary>
+        /// Drop the intent row of a write whose file has already been removed (a failed or abandoned write). Added
+        /// in v0.2.0 with a default implementation.
+        /// </summary>
+        /// <param name="id">Extent identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task DiscardPendingAsync(string id, CancellationToken token = default)
+        {
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
         /// Of the given extent identifiers, return those that have a row in any state. Used by the janitor to
         /// find orphan extent files. The default reads each id; drivers may override it with one query.
         /// </summary>

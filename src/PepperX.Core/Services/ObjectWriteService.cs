@@ -138,41 +138,47 @@ namespace PepperX.Core.Services
                 Extent extent;
                 bool replaced;
                 byte[]? capturedPayload = null;
+
+                // D37: the intent row names the file before it exists, so no file is ever without a row.
+                string? intentLocation = await RecordIntentAsync(container.Id, key, header.ExtentId, token).ConfigureAwait(false);
+                bool committed = false;
+                string? writtenLocation = intentLocation;
                 try
                 {
                     ExtentWriteResult result = await _Storage.WriteAsync(header, capture ?? payload, token).ConfigureAwait(false);
+                    writtenLocation = result.Location;
 
                     if (result.SizeBytes > _StorageSettings.MaxObjectBytes)
                     {
-                        await _Storage.DeleteAsync(result.Location, token).ConfigureAwait(false);
                         throw new ObjectTooLargeException("Payload exceeds the maximum object size of " + _StorageSettings.MaxObjectBytes + " bytes.");
                     }
 
                     extent = BuildExtent(container, key, contentType, result, metadataObject != null, normalizedLabels, normalizedTags, header);
                     extent.Etag = etagOverride;
                     extent.ExpiresUtc = expiresUtc;
+                    if (intentLocation != null) extent.State = ExtentStateEnum.Pending;
 
-                    try
+                    string? oldId = null;
+                    if (noOverwrite)
                     {
-                        if (noOverwrite)
-                        {
-                            await _Db.Extents.CreateAsync(extent, token).ConfigureAwait(false);
-                            replaced = false;
-                        }
-                        else
-                        {
-                            string? oldId = await ReplaceWithRetryAsync(extent, token).ConfigureAwait(false);
-                            replaced = oldId != null;
-                            if (oldId != null) FinishOldExtent(oldId);
-                        }
+                        await _Db.Extents.CreateAsync(extent, token).ConfigureAwait(false);
+                        replaced = false;
                     }
-                    catch (Exception)
+                    else
                     {
-                        await SafeDeleteAsync(result.Location).ConfigureAwait(false);
-                        throw;
+                        oldId = await ReplaceWithRetryAsync(extent, token).ConfigureAwait(false);
+                        replaced = oldId != null;
                     }
+                    committed = true;
+                    extent.State = ExtentStateEnum.Active;
+                    if (oldId != null) FinishOldExtent(oldId);
 
                     if (capture != null && !capture.TryGetCapturedPayload(out capturedPayload)) capturedPayload = null;
+                }
+                catch (Exception) when (!committed)
+                {
+                    await AbandonWriteAsync(intentLocation != null, header.ExtentId, writtenLocation).ConfigureAwait(false);
+                    throw;
                 }
                 finally
                 {
@@ -349,28 +355,31 @@ namespace PepperX.Core.Services
 
                     Extent newExtent;
                     byte[]? capturedPayload = null;
+                    string? intentLocation = await RecordIntentAsync(container.Id, key, header.ExtentId, token).ConfigureAwait(false);
+                    bool committed = false;
+                    string? writtenLocation = intentLocation;
                     try
                     {
                         ExtentWriteResult result = await _Storage.WriteAsync(header, (Stream?)capture ?? handle.Payload, token).ConfigureAwait(false);
+                        writtenLocation = result.Location;
                         newExtent = BuildExtent(container, key, existing.ContentType, result, metadataObject != null, labels, tags, header);
                         newExtent.Etag = existing.Etag;
                         newExtent.ExpiresUtc = existing.ExpiresUtc;
+                        if (intentLocation != null) newExtent.State = ExtentStateEnum.Pending;
 
                         await handle.DisposeAsync().ConfigureAwait(false);
 
-                        string? oldId;
-                        try
-                        {
-                            oldId = await ReplaceWithRetryAsync(newExtent, token).ConfigureAwait(false);
-                        }
-                        catch (Exception)
-                        {
-                            await SafeDeleteAsync(result.Location).ConfigureAwait(false);
-                            throw;
-                        }
+                        string? oldId = await ReplaceWithRetryAsync(newExtent, token).ConfigureAwait(false);
+                        committed = true;
+                        newExtent.State = ExtentStateEnum.Active;
 
                         if (oldId != null) FinishOldExtent(oldId);
                         if (capture != null && !capture.TryGetCapturedPayload(out capturedPayload)) capturedPayload = null;
+                    }
+                    catch (Exception) when (!committed)
+                    {
+                        await AbandonWriteAsync(intentLocation != null, header.ExtentId, writtenLocation).ConfigureAwait(false);
+                        throw;
                     }
                     finally
                     {
@@ -426,14 +435,26 @@ namespace PepperX.Core.Services
             ValidateMetadata(normalizedLabels, normalizedTags, metadataObject);
 
             ExtentHeader header = BuildHeader(container, key, contentType, normalizedLabels, normalizedTags, metadataObject, null, expiresUtc);
+            string? intentLocation = await RecordIntentAsync(container.Id, key, header.ExtentId, token).ConfigureAwait(false);
             ExtentWriteResult result;
-            using (MemoryStream ms = new MemoryStream(payload, false))
+            try
             {
-                result = await _Storage.WriteAsync(header, ms, token).ConfigureAwait(false);
+                using (MemoryStream ms = new MemoryStream(payload, false))
+                {
+                    result = await _Storage.WriteAsync(header, ms, token).ConfigureAwait(false);
+                }
+            }
+            catch (Exception)
+            {
+                await AbandonWriteAsync(intentLocation != null, header.ExtentId, intentLocation).ConfigureAwait(false);
+                throw;
             }
 
             Extent extent = BuildExtent(container, key, contentType, result, metadataObject != null, normalizedLabels, normalizedTags, header);
             extent.ExpiresUtc = expiresUtc;
+
+            // The caller's transaction consumes the intent row as it inserts the extent (D37).
+            if (intentLocation != null) extent.State = ExtentStateEnum.Pending;
             PepperXTelemetry.AddObjectBytesWritten(extent.SizeBytes);
             return new StagedObjectWrite(container, extent, payload, metadataObject);
         }
@@ -447,6 +468,7 @@ namespace PepperX.Core.Services
         public void CompleteStaged(StagedObjectWrite staged, IReadOnlyList<Extent>? replaced)
         {
             if (staged == null) throw new ArgumentNullException(nameof(staged));
+            staged.Extent.State = ExtentStateEnum.Active;
             long ceiling = staged.Container.Cache.MaxCacheableObjectBytes;
             byte[]? captured = staged.Container.Cache.Enabled && ceiling > 0 && staged.Payload.LongLength <= ceiling ? staged.Payload : null;
             PopulateCacheOnWrite(staged.Container, staged.Extent.Key, staged.Extent, captured, staged.MetadataObject);
@@ -465,7 +487,7 @@ namespace PepperX.Core.Services
         public Task AbandonStagedAsync(StagedObjectWrite staged)
         {
             if (staged == null) throw new ArgumentNullException(nameof(staged));
-            return SafeDeleteAsync(staged.Extent.StorageLocation);
+            return AbandonWriteAsync(staged.Extent.State == ExtentStateEnum.Pending, staged.Extent.Id, staged.Extent.StorageLocation);
         }
 
         #endregion
@@ -567,6 +589,39 @@ namespace PepperX.Core.Services
                 Extent? old = await _Db.Extents.ReadByIdAsync(oldExtentId, CancellationToken.None).ConfigureAwait(false);
                 if (old != null) await _DeleteService.FinishTombstonedAsync(old, CancellationToken.None).ConfigureAwait(false);
             });
+        }
+
+        private async Task<string?> RecordIntentAsync(string containerId, string key, string extentId, CancellationToken token)
+        {
+            string? location = _Storage.ResolveLocation(containerId, extentId);
+            if (location == null) return null;
+            Extent intent = new Extent
+            {
+                Id = extentId,
+                ContainerId = containerId,
+                Key = key,
+                State = ExtentStateEnum.Pending,
+                StorageDriver = StorageDriverTypeEnum.Disk,
+                StorageLocation = location
+            };
+            bool recorded = await _Db.Extents.RecordPendingAsync(intent, token).ConfigureAwait(false);
+            return recorded ? location : null;
+        }
+
+        private async Task AbandonWriteAsync(bool intent, string extentId, string? location)
+        {
+            // File first, then the intent: a file never outlives the row naming it. If either step fails the
+            // intent stays and the janitor reclaims both after the pending timeout.
+            if (!String.IsNullOrEmpty(location)) await SafeDeleteAsync(location).ConfigureAwait(false);
+            if (!intent) return;
+            try
+            {
+                await _Db.Extents.DiscardPendingAsync(extentId, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _Logging?.Debug(_Header + "could not discard intent " + extentId + ", the janitor will: " + ex.Message);
+            }
         }
 
         private async Task SafeDeleteAsync(string location)

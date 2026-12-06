@@ -15,16 +15,19 @@ namespace PepperX.Core.Services
 
     /// <summary>
     /// Periodic maintenance: finishes orphaned tombstoned extents (for structured values this purges their
-    /// member rows by cascade and their snapshot files), purges expired leases and leases held by dead nodes,
-    /// removes stale temp files, prunes request history, and removes orphan extent files.
+    /// member rows by cascade and their snapshot files), reclaims intent rows of writes that never committed and
+    /// retained extents no backup references any more (D37), runs backup retention, purges expired leases and
+    /// leases held by dead nodes, removes stale temp files, prunes request history, and reports extent files no
+    /// row names. Those files are never deleted: a missing row does not prove a file is garbage.
     /// </summary>
     public sealed class JanitorService : IDisposable
     {
         #region Public-Members
 
         /// <summary>
-        /// How old an extent file with no <c>extents</c> row must be before it is removed. Default one hour,
-        /// which leaves every in-flight write (file first, row second) alone.
+        /// How old an extent file with no <c>extents</c> row must be before it is reported as unreferenced.
+        /// Default one hour. Such files are reported (log and the <c>pepperx.storage.unreferenced_*</c> gauges),
+        /// never deleted (D37).
         /// </summary>
         public TimeSpan OrphanMinimumAge
         {
@@ -40,7 +43,7 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// How often the orphan pass runs (it reads every extent location). Default one hour.
+        /// How often the unreferenced-file pass runs (it reads every extent location). Default one hour.
         /// </summary>
         public TimeSpan OrphanInterval
         {
@@ -52,6 +55,27 @@ namespace PepperX.Core.Services
             {
                 if (value <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(OrphanInterval));
                 _OrphanInterval = value;
+            }
+        }
+
+        /// <summary>
+        /// Backup maintenance run on every pass (retention and stale backups), set by the host when backups are
+        /// available; null to skip.
+        /// </summary>
+        public Func<CancellationToken, Task>? BackupMaintenance { get; set; } = null;
+
+        /// <summary>
+        /// Locations listed in an unreferenced-file report at most. Clamped to the range 0 to 100,000. Default 100.
+        /// </summary>
+        public int MaxReportedLocations
+        {
+            get
+            {
+                return _MaxReportedLocations;
+            }
+            set
+            {
+                _MaxReportedLocations = Math.Clamp(value, 0, 100000);
             }
         }
 
@@ -72,6 +96,9 @@ namespace PepperX.Core.Services
         private bool _Disposed;
         private TimeSpan _OrphanMinimumAge = TimeSpan.FromHours(1);
         private TimeSpan _OrphanInterval = TimeSpan.FromHours(1);
+        private int _MaxReportedLocations = 100;
+        private readonly StorageSettings _StorageSettings;
+        private const int _ReclaimBatchSize = 500;
         private DateTime _LastOrphanPassUtc = DateTime.MinValue;
         private const int _OrphanBatchSize = 500;
 
@@ -97,6 +124,7 @@ namespace PepperX.Core.Services
             _Cluster = settings.Cluster;
             _RequestHistory = settings.RequestHistory;
             _S3 = settings.S3;
+            _StorageSettings = settings.Storage;
             _Logging = logging;
         }
 
@@ -140,16 +168,28 @@ namespace PepperX.Core.Services
 
                 await PurgeExpiredMultipartUploadsAsync(token).ConfigureAwait(false);
 
+                if (_Db.Backups != null)
+                {
+                    try
+                    {
+                        await ReclaimReferencesAsync(token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _Logging?.Warn(_Header + "extent reference pass failed: " + ex.Message);
+                    }
+                }
+
                 if (DateTime.UtcNow - _LastOrphanPassUtc >= _OrphanInterval)
                 {
                     _LastOrphanPassUtc = DateTime.UtcNow;
                     try
                     {
-                        await RemoveOrphanExtentsAsync(token).ConfigureAwait(false);
+                        await ReportUnreferencedFilesAsync(token).ConfigureAwait(false);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
-                        _Logging?.Warn(_Header + "orphan extent pass failed: " + ex.Message);
+                        _Logging?.Warn(_Header + "unreferenced file pass failed: " + ex.Message);
                     }
                 }
             }
@@ -166,19 +206,56 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Remove extent files that have no <c>extents</c> row (M8-09): files from aborted Durable transactions,
-        /// and snapshots written for values deleted meanwhile. A file is removed only when it is older than
-        /// <see cref="OrphanMinimumAge"/>, its header names it, and its container exists in the database and was
-        /// created before the extent was (header creation time). Extents of unknown containers, or older than their container row, mean
-        /// the database is not the one that wrote them (a fresh or restored database pointed at existing
-        /// storage); those are left for rehydration.
+        /// Reclaim what extent references leave behind (D37): intent rows of writes that never committed (older than
+        /// <c>Storage.PendingExtentTimeoutSeconds</c>; a committed write consumed its intent, so it is never
+        /// touched), and retained extents whose last reference went away. Then run backup maintenance and publish
+        /// the reference gauges. Every destroy goes through the reclaimer, under the extent's row lock.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>Files removed.</returns>
-        public async Task<int> RemoveOrphanExtentsAsync(CancellationToken token = default)
+        /// <returns>Extents destroyed.</returns>
+        public async Task<int> ReclaimReferencesAsync(CancellationToken token = default)
         {
-            int removed = 0;
-            Dictionary<string, Container?> containers = new Dictionary<string, Container?>(StringComparer.Ordinal);
+            if (_Db.Backups == null) return 0;
+            int destroyed = 0;
+
+            IReadOnlyList<Extent> stale = await _Db.Backups.ListStalePendingAsync(TimeSpan.FromSeconds(_StorageSettings.PendingExtentTimeoutSeconds), _ReclaimBatchSize, token).ConfigureAwait(false);
+            int pending = await _DeleteService.Reclaimer.ReclaimManyAsync(stale, token).ConfigureAwait(false);
+            if (pending > 0) _Logging?.Info(_Header + "reclaimed " + pending + " abandoned write intent(s)");
+            PepperXTelemetry.AddJanitorItems("pending_extents", pending);
+            destroyed += pending;
+
+            if (BackupMaintenance != null)
+            {
+                try
+                {
+                    await BackupMaintenance(token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _Logging?.Warn(_Header + "backup maintenance failed: " + ex.Message);
+                }
+            }
+
+            IReadOnlyList<Extent> released = await _Db.Backups.ReleaseUnreferencedRetainedAsync(_ReclaimBatchSize, token).ConfigureAwait(false);
+            int retained = await _DeleteService.Reclaimer.ReclaimManyAsync(released, token).ConfigureAwait(false);
+            PepperXTelemetry.AddJanitorItems("retained_extents", retained);
+            destroyed += retained;
+
+            BackupTelemetry.SetSummary(await _Db.Backups.ReadSummaryAsync(token).ConfigureAwait(false));
+            return destroyed;
+        }
+
+        /// <summary>
+        /// Report extent files that have no <c>extents</c> row and are older than <see cref="OrphanMinimumAge"/>
+        /// (D37). They are logged at Warn and counted in the <c>pepperx.storage.unreferenced_files</c> and
+        /// <c>pepperx.storage.unreferenced_bytes</c> gauges, and never deleted: the database may be an older copy
+        /// that does not know them. <c>rehydrate --mode Verify</c> lists them; <c>rehydrate</c> adopts them.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The report.</returns>
+        public async Task<UnreferencedFilesReport> ReportUnreferencedFilesAsync(CancellationToken token = default)
+        {
+            UnreferencedFilesReport report = new UnreferencedFilesReport();
             Dictionary<string, string> batch = new Dictionary<string, string>(StringComparer.Ordinal);
 
             await foreach (string location in _Storage.EnumerateExtentLocationsAsync(token).ConfigureAwait(false))
@@ -188,15 +265,18 @@ namespace PepperX.Core.Services
                 batch[id] = location;
                 if (batch.Count >= _OrphanBatchSize)
                 {
-                    removed += await RemoveOrphansInBatchAsync(batch, containers, token).ConfigureAwait(false);
+                    await ReportBatchAsync(batch, report, token).ConfigureAwait(false);
                     batch.Clear();
                 }
             }
-            if (batch.Count > 0) removed += await RemoveOrphansInBatchAsync(batch, containers, token).ConfigureAwait(false);
+            if (batch.Count > 0) await ReportBatchAsync(batch, report, token).ConfigureAwait(false);
 
-            PepperXTelemetry.AddJanitorItems("orphan_extents", removed);
-            if (removed > 0) _Logging?.Info(_Header + "removed " + removed + " orphan extent file(s)");
-            return removed;
+            BackupTelemetry.SetUnreferenced(report.Files, report.Bytes);
+            if (report.Files > 0)
+            {
+                _Logging?.Warn(_Header + report.Files + " extent file(s) (" + report.Bytes + " bytes) have no database row; they are kept. Run rehydrate --mode Verify to list them, or rehydrate to adopt them.");
+            }
+            return report;
         }
 
         /// <summary>
@@ -280,10 +360,9 @@ namespace PepperX.Core.Services
             }
         }
 
-        private async Task<int> RemoveOrphansInBatchAsync(Dictionary<string, string> batch, Dictionary<string, Container?> containers, CancellationToken token)
+        private async Task ReportBatchAsync(Dictionary<string, string> batch, UnreferencedFilesReport report, CancellationToken token)
         {
             HashSet<string> existing = await _Db.Extents.ReadExistingIdsAsync(batch.Keys, token).ConfigureAwait(false);
-            int removed = 0;
             foreach (KeyValuePair<string, string> entry in batch)
             {
                 token.ThrowIfCancellationRequested();
@@ -294,31 +373,26 @@ namespace PepperX.Core.Services
                     DateTime? written = await _Storage.GetLastWriteUtcAsync(entry.Value, token).ConfigureAwait(false);
                     if (!written.HasValue || DateTime.UtcNow - written.Value < _OrphanMinimumAge) continue;
 
-                    ExtentHeader header = await _Storage.ReadHeaderAsync(entry.Value, token).ConfigureAwait(false);
-                    if (!String.Equals(header.ExtentId, entry.Key, StringComparison.Ordinal)) continue;
-
-                    if (!containers.TryGetValue(header.ContainerId, out Container? container))
+                    long size = 0;
+                    try
                     {
-                        container = await _Db.Containers.ReadByIdAsync(header.ContainerId, token).ConfigureAwait(false);
-                        containers[header.ContainerId] = container;
+                        ExtentHeader header = await _Storage.ReadHeaderAsync(entry.Value, token).ConfigureAwait(false);
+                        size = header.SizeBytes;
                     }
-                    if (container == null || header.CreatedUtc.ToUniversalTime() < container.CreatedUtc.ToUniversalTime()) continue;
-
-                    // Re-check just before deleting: rehydration may have restored the row meanwhile.
-                    if (await _Db.Extents.ReadByIdAsync(entry.Key, token).ConfigureAwait(false) != null) continue;
-
-                    if (await _Storage.DeleteAsync(entry.Value, token).ConfigureAwait(false))
+                    catch (Exception ex) when (ex is not OperationCanceledException)
                     {
-                        removed++;
-                        _Logging?.Info(_Header + "removed orphan extent " + entry.Key + " (" + header.Key + ") in container " + container.Name);
+                        _Logging?.Debug(_Header + "unreadable header in unreferenced file " + entry.Value + ": " + ex.Message);
                     }
+
+                    report.Files++;
+                    report.Bytes += size;
+                    if (report.Locations.Count < _MaxReportedLocations) report.Locations.Add(entry.Value);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    _Logging?.Debug(_Header + "could not check orphan candidate " + entry.Value + ": " + ex.Message);
+                    _Logging?.Debug(_Header + "could not check unreferenced candidate " + entry.Value + ": " + ex.Message);
                 }
             }
-            return removed;
         }
 
         private static string ExtentIdOf(string location)

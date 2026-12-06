@@ -92,6 +92,34 @@ namespace PepperX.Server.Api.Websockets
         /// "Version" } ], "Commands": [ { "Key", "Command", "Arguments" } ] }. Result: { "Executed": true,
         /// "Replies": [ ... ] }, or Executed false when a watched key changed, as REST POST /transaction returns it.
         /// </summary>
-        Transaction
+        Transaction,
+
+        /// <summary>
+        /// Take a backup (D37). Body: a BackupCreateRequest (Name, Container, RetentionDays; all optional); the
+        /// envelope's Container is used when the body names none. Answers 201 with the completed backup. Memory mode
+        /// answers 409 NotSupportedInMode, as do the other backup operations.
+        /// </summary>
+        BackupCreate,
+
+        /// <summary>
+        /// List backups, newest first. Body: a BackupListRequest (MaxResults, ContinuationToken, Container).
+        /// </summary>
+        BackupList,
+
+        /// <summary>
+        /// Read a backup. Key: the backup identifier.
+        /// </summary>
+        BackupRead,
+
+        /// <summary>
+        /// Delete a backup. Key: the backup identifier. Answers 204.
+        /// </summary>
+        BackupDelete,
+
+        /// <summary>
+        /// Restore a backup. Key: the backup identifier. Body: a BackupRestoreRequest (TargetContainer,
+        /// SourceContainer, ClearTarget; all optional).
+        /// </summary>
+        BackupRestore
     }
 }

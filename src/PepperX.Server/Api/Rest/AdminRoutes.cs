@@ -37,6 +37,15 @@ namespace PepperX.Server.Api.Rest
 
         #endregion
 
+        #region Public-Members
+
+        /// <summary>
+        /// Backup service used by a rehydrate request naming <c>FromBackup</c> (D37), or null.
+        /// </summary>
+        public BackupService? Backups { get; set; } = null;
+
+        #endregion
+
         #region Constructors-and-Factories
 
         /// <summary>
@@ -122,7 +131,7 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(202, OpenApiResponseMetadata.Create("Restart scheduled")));
 
             server.Post<RehydrationRequest>("/v1.0/admin/rehydrate", RehydrateAsync, openApi => openApi
-                .WithTag("Admin").WithDescription("Reconcile the database with raw extent storage (Verify, Repair, or Rebuild).")
+                .WithTag("Admin").WithDescription("Reconcile the database with raw extent storage (Verify, Repair, or Rebuild), or with FromBackup restore a backup (registered from its export when the database has never seen it).")
                 .WithRequestBody(OpenApiRequestBodyMetadata.Json(null, "Rehydration request", true))
                 .WithResponse(200, OpenApiResponseMetadata.Json("Rehydration report", null)));
         }
@@ -293,6 +302,13 @@ namespace PepperX.Server.Api.Rest
                 }
 
                 RehydrationRequest body = request.GetData<RehydrationRequest>() ?? new RehydrationRequest();
+                if (!String.IsNullOrEmpty(body.FromBackup))
+                {
+                    // D37: rehydrate from a backup restores it (registering it from its export when needed).
+                    if (Backups == null) throw new NotSupportedInModeException(_Mode, "Backups are not available on this node.");
+                    BackupRestoreRequest restore = new BackupRestoreRequest { ClearTarget = body.ClearTarget };
+                    return await Backups.RestoreAsync(body.FromBackup, restore, request.CancellationToken).ConfigureAwait(false);
+                }
                 RehydrationReport report = await _Rehydration.RehydrateAsync(body.Mode, request.CancellationToken).ConfigureAwait(false);
                 return report;
             });

@@ -42,11 +42,38 @@ namespace PepperX.Core.Responses
 
         /// <summary>
         /// Extents found in storage, absent from the database, whose expiry (from the extent header, or from
-        /// its expiry sidecar when the expiry was changed after the write) had already passed. Repair and
-        /// Rebuild delete them from storage rather than restoring them, so an expired object never comes back;
-        /// Verify reports them as drift.
+        /// its expiry sidecar when the expiry was changed after the write, or the object was deleted while a
+        /// backup kept its file) had already passed. They are not restored, so an expired object never comes
+        /// back. Since v0.2.0 (D37) their files are kept and counted in <see cref="UnreferencedFiles"/>, never
+        /// deleted: the name is kept for compatibility.
         /// </summary>
         public long ExpiredRemoved { get; set; } = 0;
+
+        /// <summary>
+        /// Extent files no database row names after the run (D37): files a Verify run would adopt, expired files,
+        /// and files that conflict with a row the database has. They are never deleted.
+        /// </summary>
+        public long UnreferencedFiles { get; set; } = 0;
+
+        /// <summary>
+        /// Payload bytes of the unreferenced files (from their headers).
+        /// </summary>
+        public long UnreferencedBytes { get; set; } = 0;
+
+        /// <summary>
+        /// Locations of unreferenced files, up to 1,000. Never null.
+        /// </summary>
+        public List<string> UnreferencedLocations
+        {
+            get
+            {
+                return _UnreferencedLocations;
+            }
+            set
+            {
+                _UnreferencedLocations = value ?? new List<string>();
+            }
+        }
 
         /// <summary>
         /// Structured values (Durable mode) restored from version 2 snapshots, included in <see cref="RowsAdded"/>.
@@ -84,6 +111,7 @@ namespace PepperX.Core.Responses
         #region Private-Members
 
         private List<string> _Drift = new List<string>();
+        private List<string> _UnreferencedLocations = new List<string>();
 
         #endregion
 

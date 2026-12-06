@@ -291,7 +291,14 @@ namespace PepperX.Core.Services
             bool cacheable = !offset.HasValue && served.ValueType == ValueTypeEnum.String && (ceiling <= 0 || served.SizeBytes <= ceiling);
             if (!cacheable) return handle;
 
+            // The leased extent carries no labels or tags; take them from the hydrated row of the same extent,
+            // or the cached metadata would lose them until the entry is replaced.
+            Extent labelled = String.Equals(served.Id, active.Id, StringComparison.Ordinal)
+                ? active
+                : (await _Db.Extents.ReadByIdAsync(served.Id, token).ConfigureAwait(false) ?? served);
             ObjectMetadata metadata = ToMetadata(served, container.Name);
+            metadata.Labels = new System.Collections.Generic.List<string>(labelled.Labels);
+            metadata.Tags = new System.Collections.Generic.Dictionary<string, string>(labelled.Tags);
             metadata.Object = handle.Payload.Header.Object;
 
             byte[] bytes;

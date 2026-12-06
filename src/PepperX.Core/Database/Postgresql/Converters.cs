@@ -230,6 +230,18 @@ namespace PepperX.Core.Database.Postgresql
                 extent.EncodingHint = reader.IsDBNull(hintOrdinal) ? null : reader.GetString(hintOrdinal);
             }
 
+            // Extent references (D37, migration v7).
+            if (HasColumn(reader, "source_extent_id"))
+            {
+                int sourceOrdinal = reader.GetOrdinal("source_extent_id");
+                extent.SourceExtentId = reader.IsDBNull(sourceOrdinal) ? null : reader.GetString(sourceOrdinal);
+            }
+            if (HasColumn(reader, "file_extent_id"))
+            {
+                int fileOrdinal = reader.GetOrdinal("file_extent_id");
+                extent.FileExtentId = reader.IsDBNull(fileOrdinal) ? null : reader.GetString(fileOrdinal);
+            }
+
             return extent;
         }
 

@@ -36,6 +36,21 @@ namespace PepperX.Core.Enums
         /// command. The event carries the value type and the command (for example <c>hset</c>). Strings keep
         /// emitting <see cref="Written"/>.
         /// </summary>
-        Modified
+        Modified,
+
+        /// <summary>
+        /// A backup completed (D37). <see cref="Events.ObjectEvent.BackupId"/> names it.
+        /// </summary>
+        BackupCreated,
+
+        /// <summary>
+        /// A backup was deleted, by request or by retention (D37).
+        /// </summary>
+        BackupDeleted,
+
+        /// <summary>
+        /// A backup was restored (D37). Each restored object also emits <see cref="Written"/>.
+        /// </summary>
+        BackupRestored
     }
 }

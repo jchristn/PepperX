@@ -11,6 +11,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Envelopes;
     using PepperX.Core.Enums;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
@@ -198,6 +199,7 @@ namespace PepperX.Core.Services
         private readonly IStructuredValueMethods _Values;
         private readonly IExtentStorageDriver _Storage;
         private readonly LoggingModule? _Logging;
+        private readonly ExtentReclaimer _Reclaimer;
         private readonly TimeSpan _Delay;
         private readonly ConcurrentDictionary<string, DateTime> _Dirty = new ConcurrentDictionary<string, DateTime>(StringComparer.Ordinal);
         private readonly TimeSpan _TickInterval;
@@ -235,6 +237,7 @@ namespace PepperX.Core.Services
             _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
             _Values = db.StructuredValues ?? throw new ArgumentException("The metadata database driver does not store structured values.", nameof(db));
             _Logging = logging;
+            _Reclaimer = new ExtentReclaimer(db, storage, logging);
             _Delay = TimeSpan.FromSeconds(settings.StructuredSnapshotDelaySeconds);
             _PickupGrace = _Delay + TimeSpan.FromSeconds(5);
             _TickInterval = TimeSpan.FromMilliseconds(Math.Clamp(_Delay.TotalMilliseconds / 4, 250, 1000));
@@ -344,46 +347,45 @@ namespace PepperX.Core.Services
                     }
                 }
 
-                ExtentHeader header = new ExtentHeader
+                IBackupMethods? backups = _Db.Backups;
+                if (backups == null)
                 {
-                    ExtentId = extent.Id,
-                    ContainerId = extent.ContainerId,
-                    ContainerName = container.Name,
-                    Key = extent.Key,
-                    ContentType = extent.ContentType,
-                    Labels = new List<string>(extent.Labels),
-                    Tags = new Dictionary<string, string>(extent.Tags),
-                    Object = metadataObject,
-                    ExpiresUtc = extent.ExpiresUtc,
-                    CreatedUtc = extent.CreatedUtc,
-                    ValueType = extent.ValueType,
-                    Version = extent.Version,
-                    MemberCount = extent.MemberCount,
-                    MemberBytes = extent.MemberBytes,
-                    EncodingHint = extent.EncodingHint
-                };
+                    // A driver without extent references keeps the pre-D37 layout: the snapshot is the live id's file.
+                    ExtentHeader header = BuildSnapshotHeader(extent, container.Name, metadataObject, extent.Id, null);
+                    byte[] payload = ValueSnapshotCodec.Encode(snapshot.Value);
+                    ExtentWriteResult result;
+                    using (MemoryStream ms = new MemoryStream(payload, false))
+                    {
+                        result = await _Storage.WriteAsync(header, ms, token).ConfigureAwait(false);
+                    }
 
-                byte[] payload = ValueSnapshotCodec.Encode(snapshot.Value);
-                ExtentWriteResult result;
-                using (MemoryStream ms = new MemoryStream(payload, false))
-                {
-                    result = await _Storage.WriteAsync(header, ms, token).ConfigureAwait(false);
+                    bool marked = await _Values.MarkSnapshotWrittenAsync(extent.Id, extent.Version, result.Location, token).ConfigureAwait(false);
+                    if (marked)
+                    {
+                        Interlocked.Increment(ref _Written);
+                        return true;
+                    }
+                    Interlocked.Increment(ref _Superseded);
+                    return false;
                 }
 
-                bool marked = await _Values.MarkSnapshotWrittenAsync(extent.Id, extent.Version, result.Location, token).ConfigureAwait(false);
-                if (marked)
+                // D37: one extent per snapshot. The intent row names the new file before it is written; recording
+                // it makes it the value's current snapshot and releases the one it supersedes (which a backup may
+                // still need, in which case it is retained rather than destroyed).
+                BackupSnapshotCapture capture = await WriteSnapshotFileAsync(extent, container.Name, metadataObject, snapshot.Value, token).ConfigureAwait(false);
+                // If the record fails the intent row stays, and the janitor reclaims it (and the file) after the
+                // pending timeout.
+                SnapshotRecordResult recorded = await backups.RecordSnapshotAsync(extent.Id, extent.Version, capture.SnapshotExtentId, capture.Written!, null, token).ConfigureAwait(false);
+
+                await _Reclaimer.ReclaimManyAsync(recorded.Released, token).ConfigureAwait(false);
+                if (recorded.Current)
                 {
                     Interlocked.Increment(ref _Written);
                     return true;
                 }
 
-                // The value changed (it stays stale and is written again) or is gone. A file for a value that
-                // no longer exists must not linger: nothing else knows about it.
-                Extent? row = await _Db.Extents.ReadByIdAsync(extent.Id, token).ConfigureAwait(false);
-                if (row == null || row.State != ExtentStateEnum.Active)
-                {
-                    await _Storage.DeleteAsync(result.Location, token).ConfigureAwait(false);
-                }
+                // The value changed (it stays stale and is written again) or is gone; the unused snapshot was
+                // released with the record and reclaimed above.
                 Interlocked.Increment(ref _Superseded);
                 return false;
             }
@@ -400,6 +402,75 @@ namespace PepperX.Core.Services
             {
                 await claim.DisposeAsync().ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Write a snapshot file for a structured value as a new extent (D37): record its intent row, then write
+        /// the file. The caller records it with <see cref="IBackupMethods.RecordSnapshotAsync"/>. On failure the
+        /// file and intent are removed.
+        /// </summary>
+        /// <param name="live">The live value's row (labels and tags filled in).</param>
+        /// <param name="containerName">Container name for the header.</param>
+        /// <param name="metadataObject">Freeform metadata object to carry, or null.</param>
+        /// <param name="value">The value to encode.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The written snapshot.</returns>
+        /// <exception cref="InvalidOperationException">The driver keeps no extent references.</exception>
+        public async Task<BackupSnapshotCapture> WriteSnapshotFileAsync(Extent live, string containerName, object? metadataObject, ValueEnvelope value, CancellationToken token = default)
+        {
+            if (live == null) throw new ArgumentNullException(nameof(live));
+            if (value == null) throw new ArgumentNullException(nameof(value));
+            if (_Db.Backups == null) throw new InvalidOperationException("The metadata database driver keeps no extent references.");
+
+            string snapshotId = IdGenerator.GenerateExtentId();
+            string? location = _Storage.ResolveLocation(live.ContainerId, snapshotId);
+            if (location == null) throw new InvalidOperationException("The storage driver cannot name a snapshot's location in advance.");
+
+            Extent intent = new Extent
+            {
+                Id = snapshotId,
+                ContainerId = live.ContainerId,
+                Key = live.Key,
+                State = ExtentStateEnum.Pending,
+                StorageDriver = StorageDriverTypeEnum.Disk,
+                StorageLocation = location,
+                ValueType = live.ValueType,
+                Version = live.Version,
+                SourceExtentId = live.Id
+            };
+            await _Db.Extents.RecordPendingAsync(intent, token).ConfigureAwait(false);
+
+            ExtentHeader header = BuildSnapshotHeader(live, containerName, metadataObject, snapshotId, live.Id);
+            byte[] payload = ValueSnapshotCodec.Encode(value);
+            ExtentWriteResult result;
+            try
+            {
+                using (MemoryStream ms = new MemoryStream(payload, false))
+                {
+                    result = await _Storage.WriteAsync(header, ms, token).ConfigureAwait(false);
+                }
+            }
+            catch (Exception)
+            {
+                try
+                {
+                    await _Storage.DeleteAsync(location, CancellationToken.None).ConfigureAwait(false);
+                    await _Db.Extents.DiscardPendingAsync(snapshotId, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _Logging?.Debug(_Header + "could not clean up snapshot " + snapshotId + ", the janitor will: " + ex.Message);
+                }
+                throw;
+            }
+
+            return new BackupSnapshotCapture
+            {
+                SnapshotExtentId = snapshotId,
+                LiveExtentId = live.Id,
+                Version = live.Version,
+                Written = result
+            };
         }
 
         /// <summary>
@@ -474,6 +545,29 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Private-Methods
+
+        private static ExtentHeader BuildSnapshotHeader(Extent extent, string containerName, object? metadataObject, string extentId, string? sourceExtentId)
+        {
+            return new ExtentHeader
+            {
+                ExtentId = extentId,
+                SourceExtentId = sourceExtentId,
+                ContainerId = extent.ContainerId,
+                ContainerName = containerName,
+                Key = extent.Key,
+                ContentType = extent.ContentType,
+                Labels = new List<string>(extent.Labels),
+                Tags = new Dictionary<string, string>(extent.Tags),
+                Object = metadataObject,
+                ExpiresUtc = extent.ExpiresUtc,
+                CreatedUtc = extent.CreatedUtc,
+                ValueType = extent.ValueType,
+                Version = extent.Version,
+                MemberCount = extent.MemberCount,
+                MemberBytes = extent.MemberBytes,
+                EncodingHint = extent.EncodingHint
+            };
+        }
 
         private void RecordLag(TimeSpan lag)
         {

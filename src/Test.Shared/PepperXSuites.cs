@@ -63,6 +63,7 @@ namespace Test.Shared
                     DurableSnapshotSuite.Build(),
                     JsonEngineSuite.Build(),
                     TestTarget.Retarget(JsonEngineSuite.Build(), TestTargetEnum.Memory, JsonEngineSuite.MemorySkips),
+                    BackupSuite.Build(),
                     DatabaseContainerSuite.Build(),
                     DatabaseContainerSuite.Build(TestTargetEnum.Memory),
                     DatabaseContainerCacheSuite.Build(),

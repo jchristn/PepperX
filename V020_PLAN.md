@@ -974,27 +974,27 @@ same engine contract suite (T-ENG) as the Memory engine; two-node atomicity case
 
 ## Phase M8A: Backups and extent references (D37)
 
-- [ ] **M8A-01** Migration 7 (unreleased, so the same migration): `backups`, `backup_extents` with the
+- [x] **M8A-01** Migration 7 (unreleased, so the same migration): `backups`, `backup_extents` with the
   foreign keys in D37, extent states `Pending` and `Retained`, snapshot extent records (one per
   snapshot of a structured value), and the indexes the reference check needs.
-- [ ] **M8A-02** Write path: an intent row (`Pending`) before every extent file write (strings,
+- [x] **M8A-02** Write path: an intent row (`Pending`) before every extent file write (strings,
   multipart completion, snapshots), promoted in the committing transaction; aborted writes leave a
   `Pending` row the janitor reclaims after `Storage.PendingExtentTimeoutSeconds` (default 3,600).
-- [ ] **M8A-03** Delete, replace, expiry, container delete, and flush: an extent referenced by a
+- [x] **M8A-03** Delete, replace, expiry, container delete, and flush: an extent referenced by a
   backup becomes `Retained` instead of deleting; the janitor destroys a file only when the extent is
   neither live nor referenced. Read leases and delete drain apply as today.
-- [ ] **M8A-04** `BackupService`: create a backup of a container or the node (forces a snapshot of
+- [x] **M8A-04** `BackupService`: create a backup of a container or the node (forces a snapshot of
   every dirty structured value, records every live extent, writes a metadata export file through the
   storage driver), list, read, delete (releases references), retention (`Backups.RetentionDays`,
   `Backups.MaxBackups`), and progress for long backups.
-- [ ] **M8A-05** Restore: into the same or a new container, and `rehydrate --from-backup <id>` for a
+- [x] **M8A-05** Restore: into the same or a new container, and `rehydrate --from-backup <id>` for a
   whole node; restored objects get new live references to the same extents (no copying of payloads).
-- [ ] **M8A-06** The janitor's M8-09 orphan deletion is replaced by reporting: a file with no row is
+- [x] **M8A-06** The janitor's M8-09 orphan deletion is replaced by reporting: a file with no row is
   logged at Warn and counted (`pepperx.storage.unreferenced_files`, `pepperx.storage.unreferenced_bytes`),
   and `rehydrate --mode Verify` lists them.
-- [ ] **M8A-07** Events (`BackupCreated`, `BackupDeleted`, `BackupRestored`), telemetry (backup
+- [x] **M8A-07** Events (`BackupCreated`, `BackupDeleted`, `BackupRestored`), telemetry (backup
   duration, bytes, retained extents and bytes), and the stats endpoint's backup section.
-- [ ] **M8A-08** Memory mode refuses backups with `NotSupportedInMode`; the surfaces report
+- [x] **M8A-08** Memory mode refuses backups with `NotSupportedInMode`; the surfaces report
   `Applicable: false`.
 - [ ] **M8A-09** Whole product, each in its phase: REST routes and OpenAPI (M13: `POST/GET
   /v1.0/backups`, `GET/DELETE /v1.0/backups/{id}`, `POST /v1.0/backups/{id}/restore`), WebSocket and
@@ -2455,3 +2455,24 @@ deviation from this plan (new decisions go into §2 as well).
   the Durable engine now names the `Deleted` event for a value emptied by a command `del` (it had none),
   matching Memory for every type; the T-ENG coverage rule gained the `VEC` group. Merged regression on
   net10.0: 2758 cases, 2687 passed, 0 failed, 71 skipped.
+- **2026-12-06: M8A-01 to M8A-08 (agent track, merged; D37).** Migration 7 gains `source_extent_id`,
+  `file_extent_id` (FK RESTRICT), `backups`, and `backup_extents` (backups CASCADE, extents RESTRICT), all
+  idempotent; extent states `Pending`, `Retained`, and `Snapshot`. Every extent file write records a
+  `Pending` intent first (intent rows use their own small connection pool, since the engine records one
+  while holding a main-pool connection), and the janitor reclaims stale intents. One destruction
+  chokepoint (`ExtentReclaimer`) decides at destroy time, under the row lock, whether a backup or restored
+  object still references an extent (`Retained`) or it is destroyed; no count is stored. Orphan deletion
+  is replaced by reporting (Warn log, `pepperx.storage.unreferenced_files`/`_bytes`, `rehydrate --mode
+  Verify`). `BackupService` (container or node, sync or async, retention by days and count, restore into
+  the same or a new container sharing extents), REST `/v1.0/backups`, WebSocket `Backup*`, MCP
+  `pepperx_backup_*`, and `rehydrate --from-backup <id> [--clear]`; Memory mode answers 409
+  `NotSupportedInMode`. Fix: an `ObjectReadService` cache miss cached metadata without labels and tags.
+  Tests: T-BKP 50 of 50; T-DEN orphan cases now assert reporting. Deviations: the extents-to-containers
+  foreign key is replaced by an insert-time check so a referenced extent can outlive its container;
+  snapshot rows use state `Snapshot`; restored structured values lose their metadata object; a backup
+  captures strings and structured values at slightly different moments; restore holds the export in
+  memory; `ExpiredRemoved` in rehydration now means "not restored, file kept"; a storage-only rebuild
+  does not recover `Retained` objects (use `--from-backup`). M8A-09 stays open (Grafana, dashboard, SDKs,
+  Postman, docs). Merge: the branch had rewritten three CRLF files as LF; they were merged with line
+  endings normalized and kept CRLF. Merged regression on net10.0: 2808 cases, 2737 passed, 0 failed,
+  71 skipped.

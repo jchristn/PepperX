@@ -46,6 +46,7 @@ namespace PepperX.Core.Storage.Disk
         private const string _ManifestFile = "container.json";
         private const string _TempDirName = ".tmp";
         private const string _MultipartDirName = ".multipart";
+        private const string _BackupDirName = ".backups";
         private const int _CopyBufferBytes = 81920;
         private const int _DeleteRetryCount = 20;
         private const int _DeleteRetryDelayMs = 25;
@@ -372,6 +373,114 @@ namespace PepperX.Core.Storage.Disk
         }
 
         /// <summary>
+        /// The location <see cref="WriteAsync"/> uses for an extent: <c>{container}/{fanout}/{extent}.pxe</c>.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <returns>Driver-relative location.</returns>
+        public string? ResolveLocation(string containerId, string extentId)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (String.IsNullOrEmpty(extentId)) throw new ArgumentNullException(nameof(extentId));
+            return BuildLocation(containerId, extentId);
+        }
+
+        /// <summary>
+        /// Write a backup's metadata export to <c>.backups/{id}.json</c>, atomically (temp file, then move).
+        /// </summary>
+        /// <param name="backupId">Backup identifier.</param>
+        /// <param name="content">Export content, read to end.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Driver-relative location of the export.</returns>
+        public async Task<string> WriteBackupExportAsync(string backupId, Stream content, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(backupId)) throw new ArgumentNullException(nameof(backupId));
+            if (content == null) throw new ArgumentNullException(nameof(content));
+
+            string location = BackupExportLocation(backupId);
+            string finalPath = Resolve(location);
+            Directory.CreateDirectory(Path.GetDirectoryName(finalPath)!);
+            Directory.CreateDirectory(_TempDir);
+            string temp = Path.Combine(_TempDir, backupId + "." + Guid.NewGuid().ToString("N") + ".export.tmp");
+            try
+            {
+                using (FileStream output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, _CopyBufferBytes, FileOptions.Asynchronous))
+                {
+                    await content.CopyToAsync(output, _CopyBufferBytes, token).ConfigureAwait(false);
+                    await output.FlushAsync(token).ConfigureAwait(false);
+                    output.Flush(true);
+                }
+                File.Move(temp, finalPath, true);
+                return location;
+            }
+            finally
+            {
+                TryDelete(temp);
+            }
+        }
+
+        /// <summary>
+        /// Open a backup's metadata export, or null when it does not exist.
+        /// </summary>
+        /// <param name="backupId">Backup identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Readable stream, or null.</returns>
+        public Task<Stream?> OpenBackupExportAsync(string backupId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(backupId)) throw new ArgumentNullException(nameof(backupId));
+            string path = Resolve(BackupExportLocation(backupId));
+            if (!File.Exists(path)) return Task.FromResult<Stream?>(null);
+            Stream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous);
+            return Task.FromResult<Stream?>(stream);
+        }
+
+        /// <summary>
+        /// Delete a backup's metadata export.
+        /// </summary>
+        /// <param name="backupId">Backup identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when an export was deleted.</returns>
+        public Task<bool> DeleteBackupExportAsync(string backupId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(backupId)) throw new ArgumentNullException(nameof(backupId));
+            string path = Resolve(BackupExportLocation(backupId));
+            if (!File.Exists(path)) return Task.FromResult(false);
+            File.Delete(path);
+            return Task.FromResult(true);
+        }
+
+        /// <summary>
+        /// Delete only a container's manifest, keeping its extent files (some are still referenced by a backup).
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public Task DeleteContainerManifestAsync(string containerId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            TryDelete(Path.Combine(_Root, containerId, _ManifestFile));
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Whether any extent file is stored under a container.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when at least one extent file exists.</returns>
+        public Task<bool> HasExtentFilesAsync(string containerId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            string dir = Path.Combine(_Root, containerId);
+            if (!Directory.Exists(dir)) return Task.FromResult(false);
+            foreach (string _ in Directory.EnumerateFiles(dir, "*" + _ExtentExtension, SearchOption.AllDirectories))
+            {
+                return Task.FromResult(true);
+            }
+            return Task.FromResult(false);
+        }
+
+        /// <summary>
         /// When a stored extent was last written.
         /// </summary>
         /// <param name="location">Driver-relative location.</param>
@@ -497,6 +606,7 @@ namespace PepperX.Core.Storage.Disk
                 token.ThrowIfCancellationRequested();
                 if (String.Equals(Path.GetFileName(dir), _TempDirName, StringComparison.Ordinal)) continue;
                 if (String.Equals(Path.GetFileName(dir), _MultipartDirName, StringComparison.Ordinal)) continue;
+                if (String.Equals(Path.GetFileName(dir), _BackupDirName, StringComparison.Ordinal)) continue;
 
                 string path = Path.Combine(dir, _ManifestFile);
                 if (!File.Exists(path)) continue;
@@ -796,6 +906,11 @@ namespace PepperX.Core.Storage.Disk
                 ? extentId.Substring(Constants.ExtentIdPrefix.Length, 2)
                 : "00";
             return containerId + "/" + fanout + "/" + extentId + _ExtentExtension;
+        }
+
+        private static string BackupExportLocation(string backupId)
+        {
+            return _BackupDirName + "/" + backupId + ".json";
         }
 
         private static string BuildPartLocation(string uploadId, int partNumber)

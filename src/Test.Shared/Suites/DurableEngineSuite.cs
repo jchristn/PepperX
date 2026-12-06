@@ -152,14 +152,15 @@ namespace Test.Shared.Suites
                         Check.Equal(0L, (long)(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM zset_members WHERE extent_id = @p0;", ct, z.Id))!, "member rows purged");
                     }),
 
-                    DbTest.StackCase(SuiteId, "T-DEN-OrphanNotBefore", "An orphan extent file younger than one hour is kept", async (stack, ct) =>
+                    DbTest.StackCase(SuiteId, "T-DEN-OrphanNotBefore", "An extent file with no row younger than one hour is not reported, and is kept", async (stack, ct) =>
                     {
                         string location = await MakeOrphanAsync(stack, ct);
-                        Check.Equal(0, await stack.Janitor.RemoveOrphanExtentsAsync(ct), "nothing removed");
-                        Check.True(await stack.Storage.ExistsAsync(location, ct), "young orphan kept");
+                        UnreferencedFilesReport report = await stack.Janitor.ReportUnreferencedFilesAsync(ct);
+                        Check.Equal(0L, report.Files, "nothing reported");
+                        Check.True(await stack.Storage.ExistsAsync(location, ct), "young file kept");
                     }),
 
-                    DbTest.StackCase(SuiteId, "T-DEN-OrphanAfter", "An orphan extent file older than one hour is removed; files of live rows and unknown containers are kept", async (stack, ct) =>
+                    DbTest.StackCase(SuiteId, "T-DEN-OrphanAfter", "Extent files with no row older than one hour are reported and never deleted (D37); files of live rows are not reported", async (stack, ct) =>
                     {
                         string orphan = await MakeOrphanAsync(stack, ct);
                         Age(stack, orphan);
@@ -173,10 +174,15 @@ namespace Test.Shared.Suites
                         ExtentWriteResult foreignFile = await StorageTestHelper.WriteBytesAsync(stack.Storage, foreign, new byte[] { 1, 2, 3 }, ct);
                         Age(stack, foreignFile.Location);
 
-                        Check.Equal(1, await stack.Janitor.RemoveOrphanExtentsAsync(ct), "one file removed");
-                        Check.False(await stack.Storage.ExistsAsync(orphan, ct), "orphan removed");
+                        UnreferencedFilesReport report = await stack.Janitor.ReportUnreferencedFilesAsync(ct);
+                        Check.Equal(2L, report.Files, "two files reported");
+                        Check.True(report.Locations.Contains(orphan) && report.Locations.Contains(foreignFile.Location), "both listed");
+                        Check.False(report.Locations.Contains(liveLocation), "live file not reported");
+                        Check.Equal(2L, PepperX.Core.Telemetry.BackupTelemetry.UnreferencedFiles(), "gauge published");
+                        await stack.Janitor.RunOnceAsync(ct);
+                        Check.True(await stack.Storage.ExistsAsync(orphan, ct), "orphan kept");
                         Check.True(await stack.Storage.ExistsAsync(liveLocation, ct), "live file kept");
-                        Check.True(await stack.Storage.ExistsAsync(foreignFile.Location, ct), "file of an unknown container kept for rehydration");
+                        Check.True(await stack.Storage.ExistsAsync(foreignFile.Location, ct), "file of an unknown container kept");
                     }),
 
                     DbTest.StackCase(SuiteId, "T-DEN-CacheBypass", "Structured values bypass the cache", async (stack, ct) =>

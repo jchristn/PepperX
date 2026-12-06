@@ -283,8 +283,8 @@ namespace Test.Shared.Suites
                     {
                         PepperX.Core.Responses.ContainerResponse container = await stack.Containers.CreateAsync(new PepperX.Core.Requests.ContainerCreateRequest { Name = DbTest.NewContainerName() }, ct);
                         await stack.Janitor.RunOnceAsync(ct);
-                        int orphans = await stack.Janitor.RemoveOrphanExtentsAsync(ct);
-                        Check.Equal(0, orphans, "no orphans in a store where entries own their payloads");
+                        PepperX.Core.Models.UnreferencedFilesReport orphans = await stack.Janitor.ReportUnreferencedFilesAsync(ct);
+                        Check.Equal(0L, orphans.Files, "no unreferenced files in a store where entries own their payloads");
                         Check.NotNull(container, "container");
                     }
 

@@ -100,6 +100,20 @@ namespace PepperX.Server.Api.Mcp
 
         /// <summary>Commands for pepperx_transaction.</summary>
         public List<PepperX.Core.Requests.CommandRequest>? Commands { get; set; } = null;
+        /// <summary>Backup identifier (backup tools).</summary>
+        public string? BackupId { get; set; } = null;
+
+        /// <summary>Days to keep a new backup, or null for the node default (backup tools).</summary>
+        public int? RetentionDays { get; set; } = null;
+
+        /// <summary>Container to restore into (backup tools).</summary>
+        public string? TargetContainer { get; set; } = null;
+
+        /// <summary>Container of a whole-node backup to restore (backup tools).</summary>
+        public string? SourceContainer { get; set; } = null;
+
+        /// <summary>Delete every object in each restored container first (backup tools).</summary>
+        public bool ClearTarget { get; set; } = false;
 
         #endregion
 

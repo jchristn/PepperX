@@ -14,6 +14,19 @@ namespace PepperX.Core.Requests
         /// </summary>
         public RehydrationModeEnum Mode { get; set; } = RehydrationModeEnum.Verify;
 
+        /// <summary>
+        /// Restore this backup instead of reconciling (D37): the backup is registered from its export when the
+        /// database has never seen it, then every object is restored into its original container. Null for a
+        /// reconciliation. The response is then a backup restore result.
+        /// </summary>
+        public string? FromBackup { get; set; } = null;
+
+        /// <summary>
+        /// With <see cref="FromBackup"/>: delete every object in each restored container first, so it holds exactly
+        /// the backup's objects. Default false.
+        /// </summary>
+        public bool ClearTarget { get; set; } = false;
+
         #endregion
 
         #region Constructors-and-Factories

@@ -161,6 +161,11 @@ namespace PepperX.Server
         /// </summary>
         public PostgresqlDataTypeEngine? DurableEngine { get; private set; }
 
+        /// <summary>
+        /// The backup service (D37), available after start. In Memory mode it refuses every operation.
+        /// </summary>
+        public BackupService? Backups { get; private set; }
+
         #endregion
 
         #region Private-Members
@@ -307,6 +312,12 @@ namespace PepperX.Server
                 }
             }
 
+            // Backups (D37): constructed in both modes so every surface answers; in Memory mode each operation is
+            // refused with NotSupportedInMode.
+            Backups = new BackupService(_Db, _Storage, _Settings, containers, deletes, _Cache, _Snapshots, _Events, _NodeId, _Logging);
+            BackupService backupsForJanitor = Backups;
+            if (backupsForJanitor.Available) _Janitor.BackupMaintenance = async ct => { await backupsForJanitor.RunMaintenanceAsync(ct).ConfigureAwait(false); };
+
             _Capture = new RequestHistoryCaptureService(_Db, _Settings.RequestHistory, _Logging);
 
             // The command interface and structured values on the object protocols (D12, D13) share one service
@@ -332,6 +343,7 @@ namespace PepperX.Server
             if (_Settings.Websocket.Enabled)
             {
                 _WsHandler = new WebsocketProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Events, _Settings.Websocket, _Settings.Notifications, _Logging, dataTypeService);
+                _WsHandler.Backups = Backups;
                 _WsHandler.Start();
                 _Logging.Info(_Header + "WebSocket listener started on port " + _Settings.Websocket.Port);
             }
@@ -339,6 +351,7 @@ namespace PepperX.Server
             if (_Settings.Mcp.Enabled)
             {
                 _McpHandler = new McpProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Settings.Mcp, _Logging, dataTypeService);
+                _McpHandler.Backups = Backups;
                 _McpHandler.Start();
                 _Logging.Info(_Header + "MCP listeners started on ports " + _Settings.Mcp.HttpPort + " (HTTP) and " + _Settings.Mcp.TcpPort + " (TCP)");
             }
@@ -511,6 +524,7 @@ namespace PepperX.Server
                 api.Tags.Add(new OpenApiTag { Name = "Admin", Description = "Statistics, nodes, and rehydration" });
                 api.Tags.Add(new OpenApiTag { Name = "Request History", Description = "Captured request observability" });
                 DataTypeOpenApi.Register(api);
+                api.Tags.Add(new OpenApiTag { Name = "Backups", Description = "Backups and restore (Durable mode)" });
             });
 
             new HealthRoutes(_StartUtc, _Mode).Register(_RestServer);
@@ -518,7 +532,8 @@ namespace PepperX.Server
             new ObjectRoutes(writes, reads, deletes, expiry, search, dataTypes).Register(_RestServer);
             new CommandRoutes(dataTypes).Register(_RestServer);
             new SearchRoutes(search).Register(_RestServer);
-            new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore, code => _ExitProcess(code)).Register(_RestServer);
+            new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore, code => _ExitProcess(code)) { Backups = Backups }.Register(_RestServer);
+            if (Backups != null) new BackupRoutes(Backups).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);
 
             _RestServer.Start();

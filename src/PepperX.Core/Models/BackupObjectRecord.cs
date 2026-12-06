@@ -1,0 +1,208 @@
+namespace PepperX.Core.Models
+{
+    using System;
+    using System.Collections.Generic;
+    using PepperX.Core.Enums;
+
+    /// <summary>
+    /// One object in a backup's metadata export (D37): its identity and metadata as they were when the backup was
+    /// taken, and the extent the backup references for it. For a string the extent is the object's own extent; for
+    /// a structured value it is the snapshot extent written (or found current) at backup time.
+    /// </summary>
+    public class BackupObjectRecord
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// Container identifier when the backup was taken.
+        /// </summary>
+        public string ContainerId { get; set; } = String.Empty;
+
+        /// <summary>
+        /// Container name when the backup was taken.
+        /// </summary>
+        public string ContainerName { get; set; } = String.Empty;
+
+        /// <summary>
+        /// Object key.
+        /// </summary>
+        public string Key { get; set; } = String.Empty;
+
+        /// <summary>
+        /// The extent the backup references: the string's extent or the structured value's snapshot.
+        /// </summary>
+        public string ExtentId { get; set; } = String.Empty;
+
+        /// <summary>
+        /// For a structured value, the live extent the snapshot was taken from; null for a string.
+        /// </summary>
+        public string? LiveExtentId { get; set; } = null;
+
+        /// <summary>
+        /// The extent that owns the file (the referenced extent itself, or the one a restored object shares).
+        /// </summary>
+        public string FileExtentId { get; set; } = String.Empty;
+
+        /// <summary>
+        /// Driver-relative location of the file.
+        /// </summary>
+        public string StorageLocation { get; set; } = String.Empty;
+
+        /// <summary>
+        /// Value type.
+        /// </summary>
+        public ValueTypeEnum ValueType { get; set; } = ValueTypeEnum.String;
+
+        /// <summary>
+        /// Payload bytes (a string's size, or a structured value's member bytes).
+        /// </summary>
+        public long SizeBytes { get; set; } = 0;
+
+        /// <summary>
+        /// Bytes of the referenced file's payload (for a structured value, the snapshot's encoded size).
+        /// </summary>
+        public long FileBytes { get; set; } = 0;
+
+        /// <summary>
+        /// Lowercase hex SHA-256 of the referenced file's payload.
+        /// </summary>
+        public string Sha256 { get; set; } = String.Empty;
+
+        /// <summary>
+        /// Lowercase hex MD5 of a string's payload, or null.
+        /// </summary>
+        public string? Md5 { get; set; } = null;
+
+        /// <summary>
+        /// Persisted multipart ETag, or null.
+        /// </summary>
+        public string? Etag { get; set; } = null;
+
+        /// <summary>
+        /// Content type, or null.
+        /// </summary>
+        public string? ContentType { get; set; } = null;
+
+        /// <summary>
+        /// Whether the object carries a freeform metadata object (stored in its file's header).
+        /// </summary>
+        public bool HasMetadataObject { get; set; } = false;
+
+        /// <summary>
+        /// Labels.
+        /// </summary>
+        public List<string> Labels
+        {
+            get
+            {
+                return _Labels;
+            }
+            set
+            {
+                _Labels = value ?? new List<string>();
+            }
+        }
+
+        /// <summary>
+        /// Tags.
+        /// </summary>
+        public Dictionary<string, string> Tags
+        {
+            get
+            {
+                return _Tags;
+            }
+            set
+            {
+                _Tags = value ?? new Dictionary<string, string>();
+            }
+        }
+
+        /// <summary>
+        /// UTC creation time of the object.
+        /// </summary>
+        public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+
+        /// <summary>
+        /// Absolute UTC expiry, or null.
+        /// </summary>
+        public DateTime? ExpiresUtc { get; set; } = null;
+
+        /// <summary>
+        /// The key's change counter when the backup was taken.
+        /// </summary>
+        public long Version { get; set; } = 0;
+
+        /// <summary>
+        /// Members of a structured value; zero for a string.
+        /// </summary>
+        public long MemberCount { get; set; } = 0;
+
+        /// <summary>
+        /// Accounted member bytes of a structured value; zero for a string.
+        /// </summary>
+        public long MemberBytes { get; set; } = 0;
+
+        /// <summary>
+        /// Encoding hint, or null.
+        /// </summary>
+        public string? EncodingHint { get; set; } = null;
+
+        #endregion
+
+        #region Private-Members
+
+        private List<string> _Labels = new List<string>();
+        private Dictionary<string, string> _Tags = new Dictionary<string, string>();
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate an empty record.
+        /// </summary>
+        public BackupObjectRecord()
+        {
+        }
+
+        /// <summary>
+        /// Build a record from an extent row (a string's own extent, or a structured value's live row with the
+        /// snapshot fields filled in by the caller).
+        /// </summary>
+        /// <param name="extent">Row.</param>
+        /// <param name="containerName">Container name.</param>
+        /// <returns>Record.</returns>
+        public static BackupObjectRecord FromExtent(Extent extent, string containerName)
+        {
+            if (extent == null) throw new ArgumentNullException(nameof(extent));
+            return new BackupObjectRecord
+            {
+                ContainerId = extent.ContainerId,
+                ContainerName = containerName ?? String.Empty,
+                Key = extent.Key,
+                ExtentId = extent.Id,
+                FileExtentId = extent.FileExtentId ?? extent.Id,
+                StorageLocation = extent.StorageLocation,
+                ValueType = extent.ValueType,
+                SizeBytes = extent.SizeBytes,
+                FileBytes = extent.SizeBytes,
+                Sha256 = extent.Sha256,
+                Md5 = extent.Md5,
+                Etag = extent.Etag,
+                ContentType = extent.ContentType,
+                HasMetadataObject = extent.HasMetadataObject,
+                Labels = new List<string>(extent.Labels),
+                Tags = new Dictionary<string, string>(extent.Tags),
+                CreatedUtc = extent.CreatedUtc,
+                ExpiresUtc = extent.ExpiresUtc,
+                Version = extent.Version,
+                MemberCount = extent.MemberCount,
+                MemberBytes = extent.MemberBytes,
+                EncodingHint = extent.EncodingHint
+            };
+        }
+
+        #endregion
+    }
+}
