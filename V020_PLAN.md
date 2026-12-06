@@ -1270,15 +1270,15 @@ Swagger UI renders every new route with examples.
 
 ## Phase M16: Dashboard
 
-- [ ] **M16-01** `api.js`: mode, memory stats, top keys, typed reads with paging, typed writes,
+- [x] **M16-01** `api.js`: mode, memory stats, top keys, typed reads with paging, typed writes,
   command and transaction calls, restart with confirmation, the new settings.
-- [ ] **M16-02** Memory-mode banner in the shell: persistent, not dismissable, theme-token colors,
+- [x] **M16-02** Memory-mode banner in the shell: persistent, not dismissable, theme-token colors,
   "Memory mode: single node, data is lost on restart".
-- [ ] **M16-03** Home: per-type key counts in both modes; in Memory mode a memory gauge, hit rate,
+- [x] **M16-03** Home: per-type key counts in both modes; in Memory mode a memory gauge, hit rate,
   evictions, expirations, and the policy; in Durable mode snapshot lag.
-- [ ] **M16-04** Capacity: mode-aware (memory per container, type distribution, top keys in Memory
+- [x] **M16-04** Capacity: mode-aware (memory per container, type distribution, top keys in Memory
   mode; disk and database as today in Durable mode).
-- [ ] **M16-05** Objects view: `ValueType` column and filter; a value viewer per type (hash table with
+- [x] **M16-05** Objects view: `ValueType` column and filter; a value viewer per type (hash table with
   field TTLs, list with index, set, sorted set with score and rank, stream entries with id and
   fields plus a consumer-group panel with pending counts, geo members with longitude and latitude,
   HyperLogLog showing its estimated cardinality, a JSON tree with path copy, Bloom and Cuckoo info
@@ -1288,18 +1288,18 @@ Swagger UI renders every new route with examples.
 - [ ] **M16-05A** **Search** view: indexes in the container with `FT.INFO` details, indexing
   progress, a query box with dialect and options, results with scores and highlighting, and an
   aggregate builder.
-- [ ] **M16-06** Object editor: create or replace a structured value from an envelope with validation
+- [x] **M16-06** Object editor: create or replace a structured value from an envelope with validation
   messages by JSON path, and a **command console** on the object (runs the command endpoint, shows
   the typed reply, keeps a short history).
-- [ ] **M16-07** Containers: cache panel replaced by an explanation in Memory mode.
-- [ ] **M16-08** Settings: Storage section with mode, memory settings, snapshot delay, keyspace
+- [x] **M16-07** Containers: cache panel replaced by an explanation in Memory mode.
+- [x] **M16-08** Settings: Storage section with mode, memory settings, snapshot delay, keyspace
   notification flag checkboxes, live-versus-restart labels, and a typed confirmation (`memory` or
   `durable`) for a mode change.
-- [ ] **M16-09** Restart in Memory mode states the keys and bytes that will be discarded and requires
+- [x] **M16-09** Restart in Memory mode states the keys and bytes that will be discarded and requires
   typing `restart`.
-- [ ] **M16-10** Setup wizard explains both modes; Connect view shows client snippets for hashes,
+- [x] **M16-10** Setup wizard explains both modes; Connect view shows client snippets for hashes,
   streams, transactions, and pub/sub, and the command endpoint with curl.
-- [ ] **M16-11** Observability links to both new Grafana dashboards; API Explorer lists the new
+- [x] **M16-11** Observability links to both new Grafana dashboards; API Explorer lists the new
   routes.
 - [ ] **M16-12** i18n for every new string in all six locales with key parity; formatters for bytes,
   counts, scores, and stream ids; empty, loading, and error states; keyboard focus order in new

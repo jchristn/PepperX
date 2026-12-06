@@ -30,6 +30,10 @@ src/
     useAsync.js       Request state with a stale-response guard.
   utils/
     api.js            ApiClient — the single point of backend access.
+    valueTypes.js     Value types, envelopes, notification flags, geohashes, command replies.
+    search.js         FT.SEARCH and FT.AGGREGATE builders.
+    snippets.js       Client snippets for the Connect page.
+    storageSettings.js The Settings Storage fields: live or restart, validation, partial update.
   i18n/
     index.js          i18next init, imported before first paint.
     localeRegistry.js Supported locales, normalization, document lang/dir.
@@ -37,6 +41,7 @@ src/
     resources.js      Catalogs; generates the two pseudo-locales.
     en/de/ja.json     Translation catalogs.
   components/         Shared UI. Built before the views, and used by all of them.
+    values/           The value viewer per type, the envelope editor, and the command console.
   views/              One file per route.
 qa/                   Playwright QA sweeps. See qa/README.md.
 ```
@@ -194,9 +199,46 @@ the cluster rollup when no container is selected. Uploads shows the selected con
 upload count plus its object/size rollup, and the cluster rollup when none is selected. Every card
 falls back to an em dash rather than surfacing an error when statistics are unavailable.
 
+## Data types and modes (v0.2.0)
+
+The console follows the node's mode, read from `GET /` (`Mode`, through `useApp().mode`).
+
+- **Memory mode** shows a banner on every page that cannot be dismissed (`ModeBanner`). Home and
+  Capacity show memory used against the limit with marks at 50, 80, and 95 percent (`MemoryGauge`),
+  the eviction policy, hit rate, evictions, and expirations, per-type and per-container usage, and
+  the largest keys (`MemoryCapacity`, `GET /admin/memory`, `/admin/memory/top-keys`). The container
+  cache panel is replaced by an explanation, Backups explains why it is empty, and restarting needs
+  `restart` typed after the modal states how many keys and bytes will be lost (`RestartModal`).
+- **Durable mode** shows snapshot lag and failures on Home, and Backups lists, creates (sync, or in
+  the background with progress), restores (into any container, optionally clearing it first, with a
+  result summary), and deletes backups (`BackupsView`).
+
+**Objects** has a value-type column and filter (`?valueType=`), and opens a value viewer per type
+(`components/values/`): hashes with field expiry, lists, sets, sorted sets with geo coordinates
+decoded from their scores, streams with consumer groups, JSON as a collapsible tree with copyable
+paths, Bloom and cuckoo filter testers, count-min and top-k queries, t-digest quantiles, time series
+charts with aggregation, vector sets with a similarity tester, and HyperLogLog counts. Collections
+are paged by `offset` and `count`; binary members toggle between text and base64; any value copies as
+an envelope. **New value** and **Edit value** open `EnvelopeEditor`, which validates an envelope
+client-side and lists each problem by JSON path, as the server does. The **Console** runs commands
+through `POST /containers/{c}/command`, bound to the open key or free-standing, with history.
+
+**Query** (`/query`) lists a container's search indexes, shows `FT.INFO`, and runs `FT.SEARCH` and
+`FT.AGGREGATE` built from forms (`utils/search.js`). On a node without the Query Engine it explains
+that search is unavailable instead of showing raw errors. **Connect** (`/clients`) explains the
+mode and shows client snippets for redis-cli, Python, Node.js, C#, and curl (`utils/snippets.js`).
+
+**Settings** has a Storage section (`StorageSettings`, `utils/storageSettings.js`): the mode, the
+memory settings, the snapshot delay, structured-value caps, and RESP data-type settings with the
+keyspace-notification flags as checkboxes. Each field says whether a change applies now or at the
+next start; after saving, the server's `AppliedLive` and `RestartRequired` lists are shown. A mode
+change needs the target mode typed. Value-type helpers (geohash decoding, notification flags,
+envelope validation, the command tokenizer, reply parsers) live in `utils/valueTypes.js`, with tests
+in `components/__tests__/datatypes*.test.*`.
+
 ## Known gaps
 
 - **No focus trap in modals.** Escape closes them and focus moves into the dialog on open, but Tab
   can still reach the page behind.
-- **Object payload previews are download-only.** The detail modal shows metadata and links to the
-  payload; it does not render images or text inline.
+- **Object payload previews are text only.** The value viewer shows the first 64 KiB of a string
+  value as text (or base64 when it is binary); it does not render images inline.
