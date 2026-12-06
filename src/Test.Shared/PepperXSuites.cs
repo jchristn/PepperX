@@ -31,6 +31,7 @@ namespace Test.Shared
                     SearchSchemaSuite.Build(),
                     SearchStemmerSuite.Build(),
                     DataTypeEngineContractSuite.Build(),
+                    SearchCommandSuite.Build(),
                     ExtentFormatSuite.Build(),
                     DiskStorageDriverSuite.Build(),
                     DiskStorageDriverSuite.Build(TestTargetEnum.Memory),
