@@ -872,7 +872,7 @@ namespace PepperX.Core.Memory.Engine
                     int consumed;
                     bool erange;
                     double score = RedisDouble.Strtod(by, out consumed, out erange);
-                    if (consumed != by.Length || erange || Double.IsNaN(score)) throw new CommandException(_NotDoubleMessage);
+                    if (consumed != by.Length || by.Length == 0 || erange || Double.IsNaN(score)) throw new CommandException(_NotDoubleMessage);
                     item.Score = score;
                 }
 

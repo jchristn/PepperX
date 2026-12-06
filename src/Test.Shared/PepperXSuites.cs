@@ -149,6 +149,8 @@ namespace Test.Shared
                     TestTarget.Retarget(RespHashSuite.Build(), TestTargetEnum.Memory),
                     RespListSuite.Build(),
                     TestTarget.Retarget(RespListSuite.Build(TestTargetEnum.Memory), TestTargetEnum.Memory),
+                    RespDifferentialFuzzSuite.Build(),
+                    TestTarget.Retarget(RespDifferentialFuzzSuite.Build(), TestTargetEnum.Memory),
                     ProtocolParitySuite.Build(),
                     TestTarget.Retarget(ProtocolParitySuite.Build(), TestTargetEnum.Memory),
                     LibraryTelemetrySuite.Build(),
