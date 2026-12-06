@@ -4,6 +4,7 @@ namespace Test.Shared
     using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.Memory;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
@@ -34,6 +35,16 @@ namespace Test.Shared
             {
                 return "Needs the Memory engine and server wiring (M6)";
             }
+        }
+
+        /// <summary>
+        /// A fresh Memory data-type engine over its own 256 MiB <c>noeviction</c> store (disposed with the engine),
+        /// for the engine contract suite (T-ENG).
+        /// </summary>
+        /// <returns>The engine.</returns>
+        public static IDataTypeEngine NewEngine()
+        {
+            return new MemoryDataTypeEngine(TestTarget.NewStore(), null, true);
         }
 
         /// <summary>

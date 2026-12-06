@@ -28,7 +28,7 @@ namespace Test.Shared
                     DataTypeAlgorithmSuite.Build(),
                     ValueEnvelopeSuite.Build(),
                     DataTypeParserSuite.Build(),
-                    DataTypeEngineContractSuite.Build(),
+                    DataTypeEngineContractSuite.Build(MemoryTestHelper.NewEngine),
                     ExtentFormatSuite.Build(),
                     DiskStorageDriverSuite.Build(),
                     DiskStorageDriverSuite.Build(TestTargetEnum.Memory),

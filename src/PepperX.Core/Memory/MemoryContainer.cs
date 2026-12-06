@@ -83,6 +83,18 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// The container gate (D9): key commands of the data-type engine take its read side, container-wide
+        /// commands its write side.
+        /// </summary>
+        public MemoryContainerGate Gate
+        {
+            get
+            {
+                return _Gate;
+            }
+        }
+
+        /// <summary>
         /// True once the container has been deleted.
         /// </summary>
         public bool Removed
@@ -99,6 +111,7 @@ namespace PepperX.Core.Memory
 
         private readonly string _Id;
         private readonly object _Sync = new object();
+        private readonly MemoryContainerGate _Gate = new MemoryContainerGate();
         private readonly Container _Model;
         private readonly ConcurrentDictionary<string, MemoryEntry> _Entries = new ConcurrentDictionary<string, MemoryEntry>(StringComparer.Ordinal);
         private readonly SortedSet<string> _KeyIndex = new SortedSet<string>(StringComparer.Ordinal);

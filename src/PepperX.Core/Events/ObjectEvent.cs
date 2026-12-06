@@ -60,6 +60,12 @@ namespace PepperX.Core.Events
         public string? Command { get; set; } = null;
 
         /// <summary>
+        /// Why a key went away when the reason is not the caller's own delete: <c>Evicted</c> for a Memory-mode
+        /// eviction (with <see cref="ObjectEventTypeEnum.Deleted"/>), otherwise null.
+        /// </summary>
+        public string? Reason { get; set; } = null;
+
+        /// <summary>
         /// The key's version after the change, when known. Null otherwise.
         /// </summary>
         public long? Version { get; set; } = null;
