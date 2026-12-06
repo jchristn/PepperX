@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 
 import {
   ActivityIcon,
+  AnalyticsIcon,
   BackupIcon,
   CapacityIcon,
   ChevronLeftIcon,
@@ -18,7 +19,6 @@ import {
   ContainerIcon,
   ExplorerIcon,
   FileIcon,
-  HistoryIcon,
   HomeIcon,
   QueryIcon,
   SearchIcon,
@@ -43,7 +43,7 @@ const GROUPS = [
     labelKey: 'nav.groupObservability',
     items: [
       { to: '/capacity', labelKey: 'nav.capacity', Icon: CapacityIcon },
-      { to: '/requests', labelKey: 'nav.requests', Icon: HistoryIcon },
+      { to: '/analytics', labelKey: 'nav.analytics', Icon: AnalyticsIcon },
       { to: '/observability', labelKey: 'nav.observability', Icon: ActivityIcon },
     ],
   },

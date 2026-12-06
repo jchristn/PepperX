@@ -237,6 +237,14 @@ export const ActivityIcon = (props) => (
 );
 
 /** Search indexes: a magnifier over lines of text. */
+/** A bar chart with a trend line, for Analytics. */
+export const AnalyticsIcon = (props) => (
+  <Icon {...props}>
+    <path d="M3 3v18h18" />
+    <path d="M7 16v-3M11 16v-6M15 16v-4M19 16V8" />
+  </Icon>
+);
+
 export const QueryIcon = (props) => (
   <Icon {...props}>
     <path d="M4 6h10M4 10h6M4 14h5" />

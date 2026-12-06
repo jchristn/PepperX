@@ -1,8 +1,11 @@
 /**
- * Every REST request the node served, with full request and response detail.
+ * Every REST request the node served, with full request and response detail: the first Analytics tab
+ * (M25.10). `/requests` redirects here, keeping its query string.
  *
- * Clicking a bar in the chart writes that bucket's boundaries into the time filters and reloads, so
- * "what happened during that spike" is one click rather than a manual timestamp transcription.
+ * The window comes from the Analytics toolbar's shared range control (it replaced this view's own
+ * range state and from/to fields), so it matches every other tab. Clicking a bar narrows the window
+ * to that bucket through the URL, shown as a removable chip, so "what happened during that spike" is
+ * one click. Method, status, and path filters stay here: request history records REST only.
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
@@ -11,11 +14,12 @@ import { useTranslation } from 'react-i18next';
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import ActionMenu from '@components/ActionMenu.jsx';
-import ActivityChart, { getTimeRange, rangeWindow } from '@components/ActivityChart.jsx';
+import ActivityChart from '@components/ActivityChart.jsx';
 import Collapsible from '@components/Collapsible.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
 import Modal from '@components/Modal.jsx';
-import PageHeader, { Card, Metric } from '@components/PageHeader.jsx';
+import { Card, Metric } from '@components/PageHeader.jsx';
+import { useAnalytics } from '@components/analytics/AnalyticsContext.jsx';
 import TableFrame from '@components/TableFrame.jsx';
 import CopyButton, { CopyableId } from '@components/CopyButton.jsx';
 import { ErrorBanner } from '@components/EmptyState.jsx';
@@ -26,29 +30,17 @@ import { MethodBadge, StatusBadge } from '@components/Badges.jsx';
 import { persistedPageSize } from '@components/TablePagination.jsx';
 
 const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH'];
-const DEFAULT_FILTERS = { method: '', statusCode: '', pathContains: '', fromUtc: '', toUtc: '' };
+const DEFAULT_FILTERS = { method: '', statusCode: '', pathContains: '' };
 
-/** Convert a `datetime-local` value to an ISO instant, treating it as local time. */
-function toIso(value) {
-  if (!value) return undefined;
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString();
-}
-
-/** Convert an ISO instant to the `datetime-local` format, which has no timezone and no seconds. */
-function toInputValue(iso) {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  const offset = date.getTimezoneOffset() * 60_000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 16);
-}
-
-export default function RequestHistoryView() {
+export default function RequestHistoryPanel() {
   const { t } = useTranslation();
   const { client, notify } = useApp();
   const formatters = useFormatters();
+  const { window: timeWindow, params, setWindow, refreshKey, track } = useAnalytics();
+  const fromUtc = new Date(timeWindow.fromMs).toISOString();
+  const toUtc = new Date(timeWindow.toMs).toISOString();
+  const bucketMinutes = timeWindow.bucketMinutes;
 
-  const [rangeId, setRangeId] = useState('day');
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [entries, setEntries] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -64,15 +56,11 @@ export default function RequestHistoryView() {
   const [bulkOpen, setBulkOpen] = useState(false);
 
   const load = useCallback(
-    async (nextFilters = filters, nextPageNumber = pageNumber, nextPageSize = pageSize, nextRangeId = rangeId) => {
+    async (nextFilters = filters, nextPageNumber = pageNumber, nextPageSize = pageSize) => {
       if (!client) return;
       setLoading(true);
       setError(null);
 
-      const window = rangeWindow(nextRangeId);
-      // An explicit time filter overrides the range tabs; otherwise the tab defines the window.
-      const fromUtc = toIso(nextFilters.fromUtc) ?? window.from.toISOString();
-      const toUtc = toIso(nextFilters.toUtc) ?? window.to.toISOString();
       const shared = {
         method: nextFilters.method || undefined,
         statusCode: nextFilters.statusCode || undefined,
@@ -81,10 +69,10 @@ export default function RequestHistoryView() {
         toUtc,
       };
 
-      const [pageResult, summaryResult] = await Promise.allSettled([
+      const [pageResult, summaryResult] = await track(Promise.allSettled([
         client.requestHistory({ ...shared, pageNumber: nextPageNumber, pageSize: nextPageSize }),
-        client.requestHistorySummary({ ...shared, bucketMinutes: getTimeRange(nextRangeId).bucketMinutes }),
-      ]);
+        client.requestHistorySummary({ ...shared, bucketMinutes }),
+      ]));
 
       if (pageResult.status === 'fulfilled') {
         setEntries(pageResult.value?.Entries ?? []);
@@ -95,26 +83,17 @@ export default function RequestHistoryView() {
       setSummary(summaryResult.status === 'fulfilled' ? summaryResult.value : null);
       setLoading(false);
     },
-    [client, filters, pageNumber, pageSize, rangeId],
+    [client, filters, pageNumber, pageSize, fromUtc, toUtc, bucketMinutes, track],
   );
 
   useEffect(() => {
     setPageNumber(1);
-    void load(filters, 1, pageSize, rangeId);
-    // Filters are applied explicitly; only the endpoint and the range window reload on their own.
+    void load(filters, 1, pageSize);
+    // Filters are applied explicitly; the endpoint, the toolbar's window, and its refresh reload here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, rangeId]);
+  }, [client, params.range, params.from, params.to, refreshKey]);
 
-  const applyBucket = (bucket) => {
-    const next = {
-      ...filters,
-      fromUtc: toInputValue(bucket.bucketStartUtc),
-      toUtc: toInputValue(bucket.bucketEndUtc),
-    };
-    setFilters(next);
-    setPageNumber(1);
-    void load(next, 1, pageSize, rangeId);
-  };
+  const applyBucket = (bucket) => setWindow(bucket.bucketStartUtc, bucket.bucketEndUtc);
 
   // The list query omits headers and bodies; the detail and JSON views need the full record, so both
   // fetch it by id rather than reusing the row.
@@ -147,18 +126,17 @@ export default function RequestHistoryView() {
 
   const submitBulkDelete = async () => {
     try {
-      const window = rangeWindow(rangeId);
       await client.deleteRequestHistoryBulk({
         method: filters.method || undefined,
         statusCode: filters.statusCode || undefined,
         pathContains: filters.pathContains || undefined,
-        fromUtc: toIso(filters.fromUtc) ?? window.from.toISOString(),
-        toUtc: toIso(filters.toUtc) ?? window.to.toISOString(),
+        fromUtc,
+        toUtc,
       });
       setBulkOpen(false);
       notify(t('common.delete'), 'success');
       setPageNumber(1);
-      await load(filters, 1, pageSize, rangeId);
+      await load(filters, 1, pageSize);
     } catch (caught) {
       notify(caught.message, 'danger');
     }
@@ -204,16 +182,8 @@ export default function RequestHistoryView() {
   ];
 
   return (
-    <div className="page">
-      <PageHeader
-        title={t('requests.title')}
-        subtitle={t('requests.subtitle')}
-        actions={
-          <button type="button" className="button-danger" onClick={() => setBulkOpen(true)} disabled={totalCount === 0}>
-            {t('requests.bulkDelete')}
-          </button>
-        }
-      />
+    <div className="analytics-requests">
+      <p className="analytics-note">{t('requests.subtitle')}</p>
 
       <ErrorBanner error={error} onRetry={() => void load()} />
 
@@ -231,11 +201,10 @@ export default function RequestHistoryView() {
       <Card>
         <ActivityChart
           summary={summary}
-          rangeId={rangeId}
-          onRangeChange={setRangeId}
+          rangeId={params.range}
+          window={{ fromMs: timeWindow.fromMs, toMs: timeWindow.toMs, stepMs: bucketMinutes * 60_000 }}
+          showRangeControl={false}
           onBucketClick={applyBucket}
-          onRefresh={() => void load()}
-          autoRefreshKey="requests-chart"
           loading={loading}
           showStats={false}
         />
@@ -244,18 +213,23 @@ export default function RequestHistoryView() {
       <Card
         title={t('common.filters')}
         actions={
+          <div className="row">
+          <button type="button" className="button-danger" onClick={() => setBulkOpen(true)} disabled={totalCount === 0}>
+            {t('requests.bulkDelete')}
+          </button>
           <FilterActions
             disabled={loading}
             onApply={() => {
               setPageNumber(1);
-              void load(filters, 1, pageSize, rangeId);
+              void load(filters, 1, pageSize);
             }}
             onClear={() => {
               setFilters(DEFAULT_FILTERS);
               setPageNumber(1);
-              void load(DEFAULT_FILTERS, 1, pageSize, rangeId);
+              void load(DEFAULT_FILTERS, 1, pageSize);
             }}
           />
+          </div>
         }
       >
         <FilterGrid wide>
@@ -295,23 +269,6 @@ export default function RequestHistoryView() {
             />
           </Field>
 
-          <Field id="filter-from" label={t('requests.from')}>
-            <input
-              id="filter-from"
-              type="datetime-local"
-              value={filters.fromUtc}
-              onChange={(event) => setFilters({ ...filters, fromUtc: event.target.value })}
-            />
-          </Field>
-
-          <Field id="filter-to" label={t('requests.to')}>
-            <input
-              id="filter-to"
-              type="datetime-local"
-              value={filters.toUtc}
-              onChange={(event) => setFilters({ ...filters, toUtc: event.target.value })}
-            />
-          </Field>
         </FilterGrid>
       </Card>
 
@@ -323,12 +280,12 @@ export default function RequestHistoryView() {
         pageSize={pageSize}
         onPageChange={(next) => {
           setPageNumber(next);
-          void load(filters, next, pageSize, rangeId);
+          void load(filters, next, pageSize);
         }}
         onPageSizeChange={(size) => {
           setPageSize(size);
           setPageNumber(1);
-          void load(filters, 1, size, rangeId);
+          void load(filters, 1, size);
         }}
         onRefresh={() => void load()}
         autoRefresh={false}

@@ -81,7 +81,7 @@ export default function HomeView() {
     attention.push({
       key: 'failures',
       message: t('home.attentionFailures', { count: summary.TotalFailure }),
-      to: '/requests',
+      to: '/analytics/requests',
     });
   }
 
@@ -199,7 +199,7 @@ export default function HomeView() {
           onRangeChange={setRangeId}
           onRefresh={() => void load()}
           autoRefreshKey="home-chart"
-          onBucketClick={() => navigate('/requests')}
+          onBucketClick={() => navigate(`/analytics/requests?range=${rangeId}`)}
           loading={loading}
           title={t('home.activity')}
         />
