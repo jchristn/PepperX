@@ -30,6 +30,13 @@ namespace PepperX.Core.DataTypes.KeySpace
         /// </summary>
         public ExpiryConditionEnum Condition { get; set; } = ExpiryConditionEnum.Always;
 
+        /// <summary>
+        /// Also require an existing expiry: Redis's <c>XX</c> combined with <c>GT</c> or <c>LT</c>, where
+        /// <see cref="Condition"/> holds the comparison. Only <c>XX LT</c> differs from <c>LT</c> alone (a key with
+        /// no expiry is then left unchanged).
+        /// </summary>
+        public bool RequireExistingExpiry { get; set; }
+
         #endregion
 
         #region Public-Methods

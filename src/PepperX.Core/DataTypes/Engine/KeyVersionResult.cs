@@ -21,7 +21,9 @@ namespace PepperX.Core.DataTypes.Engine
         public bool Exists { get; set; }
 
         /// <summary>
-        /// Extent id of the current value, or null when missing.
+        /// Extent id of the current value, or null when missing. Engines must either set it for every existing key or
+        /// never restart <see cref="Version"/> when a key is recreated (Memory mode keeps one monotonic counter per
+        /// container), so a watch taken before a delete and recreate never compares as unchanged.
         /// </summary>
         public string? ExtentId { get; set; }
 

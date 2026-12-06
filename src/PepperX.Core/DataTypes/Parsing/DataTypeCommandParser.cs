@@ -159,9 +159,9 @@ namespace PepperX.Core.DataTypes.Parsing
         public static double ParseTimeoutSeconds(CommandArguments args, int index)
         {
             double value;
-            if (!RedisDouble.TryParseStrict(args.Span(index), out value) || Double.IsInfinity(value)) throw new CommandException(RedisErrors.TimeoutNotFloat);
+            if (!RedisDouble.TryParseStrict(args.Span(index), out value)) throw new CommandException(RedisErrors.TimeoutNotFloat);
             if (value < 0) throw new CommandException(RedisErrors.TimeoutNegative);
-            if (value * 1000 > Int64.MaxValue / 2) throw new CommandException("ERR timeout is out of range");
+            if (Double.IsInfinity(value) || value * 1000 > Int64.MaxValue / 2) throw new CommandException("ERR timeout is out of range");
             return value;
         }
 

@@ -60,7 +60,8 @@ namespace PepperX.Core.DataTypes.Engine
 
         /// <summary>
         /// Resolves RESP database indexes for <c>COPY ... DB</c> and <c>MOVE</c>, or null when the caller has no
-        /// database mapping.
+        /// database mapping. With no resolver, <c>COPY ... DB</c> and <c>MOVE</c> fail with
+        /// <see cref="RedisErrors.DatabaseIndexOutOfRange"/>, as for an unmapped index.
         /// </summary>
         public IDataTypeContainerResolver? ContainerResolver { get; set; } = null;
 

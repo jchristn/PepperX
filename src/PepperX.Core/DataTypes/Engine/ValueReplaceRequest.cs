@@ -21,7 +21,8 @@ namespace PepperX.Core.DataTypes.Engine
 
         /// <summary>
         /// The validated envelope (<see cref="ValueEnvelopeReader"/>). <c>Count</c>, <c>Truncated</c>, and
-        /// <c>LastId</c> are ignored.
+        /// <c>LastId</c> are ignored. Null is refused with <see cref="System.ArgumentException"/> (a caller bug, not
+        /// a Redis error); to delete a key, send an envelope with no members or use <c>KeyDeleteAsync</c>.
         /// </summary>
         public ValueEnvelope? Envelope { get; set; }
 

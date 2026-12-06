@@ -25,6 +25,13 @@ namespace PepperX.Core.DataTypes.Strings
         /// </summary>
         public ExpirationSpec Expiration { get; set; } = ExpirationSpec.None;
 
+        /// <summary>
+        /// An invalid expiry value's error (not an integer, or an invalid expire time), or null. Redis validates the
+        /// value only after finding the key as a string, so a missing key still replies null; the engine raises this
+        /// exact text then, and <see cref="Expiration"/> is <see cref="ExpirationSpec.None"/>.
+        /// </summary>
+        public string? ExpirationError { get; set; }
+
         #endregion
 
         #region Public-Methods

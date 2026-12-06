@@ -19,6 +19,12 @@ namespace PepperX.Core.DataTypes.Streams
         /// </summary>
         public List<StreamEntry> Entries { get; set; } = new List<StreamEntry>();
 
+        /// <summary>
+        /// Whether the key held a stream. Redis replies to <c>XRANGE ... COUNT 0</c> (or a negative count) with a
+        /// null array for an existing stream but with an empty array for a missing key, so the engine sets this.
+        /// </summary>
+        public bool KeyExists { get; set; }
+
         #endregion
     }
 }

@@ -37,6 +37,13 @@ namespace PepperX.Core.DataTypes.Strings
         public byte[]? Comparand { get; set; }
 
         /// <summary>
+        /// An error to raise only when the key holds a string (after the wrong-type check), or null. Redis
+        /// validates a digest comparand's length (and <c>DELEX</c>'s condition name) only then; for a missing key
+        /// the condition simply fails. The parser sets it; the engine raises it with this exact text.
+        /// </summary>
+        public string? ConditionError { get; set; }
+
+        /// <summary>
         /// Return the previous value (<c>GET</c> option, <c>GETSET</c>); the old value must be a string or
         /// missing.
         /// </summary>
