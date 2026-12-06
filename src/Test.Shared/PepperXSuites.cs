@@ -60,6 +60,7 @@ namespace Test.Shared
                     DurableEngineSuite.Build(),
                     DurableHashFieldExpirySuite.Build(),
                     DurableSnapshotSuite.Build(),
+                    BackupSuite.Build(),
                     DatabaseContainerSuite.Build(),
                     DatabaseContainerSuite.Build(TestTargetEnum.Memory),
                     DatabaseContainerCacheSuite.Build(),
