@@ -115,6 +115,15 @@ namespace PepperX.Server.Api.Mcp
         /// <summary>Delete every object in each restored container first (backup tools).</summary>
         public bool ClearTarget { get; set; } = false;
 
+        /// <summary>Memory limit in bytes (pepperx_memory_update).</summary>
+        public long? MaxMemoryBytes { get; set; } = null;
+
+        /// <summary>Eviction policy by Redis name (pepperx_memory_update).</summary>
+        public string? EvictionPolicy { get; set; } = null;
+
+        /// <summary>Keys sampled per eviction (pepperx_memory_update).</summary>
+        public int? EvictionSampleSize { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

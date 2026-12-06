@@ -43,6 +43,12 @@ namespace PepperX.Server.Api.Websockets
         /// </summary>
         public BackupService? Backups { get; set; } = null;
 
+        /// <summary>
+        /// Memory surface for the <c>Memory</c>, <c>MemoryTopKeys</c>, and <c>MemoryUpdate</c> operations (M14-02),
+        /// set by the host before <c>Start</c>; null answers them with 501.
+        /// </summary>
+        public MemoryAdminService? Memory { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -367,6 +373,18 @@ namespace PepperX.Server.Api.Websockets
                 case WsOperationEnum.BackupRestore:
                     return Ok(request, await RequireBackups().RestoreAsync(RequireKey(request), Bind<BackupRestoreRequest>(request.Body) ?? new BackupRestoreRequest(), ct).ConfigureAwait(false));
 
+                case WsOperationEnum.Memory:
+                    return Ok(request, RequireMemory().GetMemory());
+
+                case WsOperationEnum.MemoryTopKeys:
+                {
+                    WsMemoryTopKeysRequest body = Bind<WsMemoryTopKeysRequest>(request.Body) ?? new WsMemoryTopKeysRequest();
+                    return Ok(request, RequireMemory().GetTopKeys(body.Count, body.Container ?? request.Container, body.ValueType));
+                }
+
+                case WsOperationEnum.MemoryUpdate:
+                    return Ok(request, RequireMemory().Update(Bind<MemoryUpdateRequest>(request.Body) ?? new MemoryUpdateRequest()));
+
                 default:
                     return Fail(request.RequestId, ApiErrorEnum.BadRequest, 400, "Unsupported operation.");
             }
@@ -569,6 +587,12 @@ namespace PepperX.Server.Api.Websockets
             EnumerationQuery query = Bind<EnumerationQuery>(body) ?? new EnumerationQuery();
             if (!query.Validate(out string? error)) throw new ArgumentException(error);
             return query;
+        }
+
+        private MemoryAdminService RequireMemory()
+        {
+            if (Memory == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "The memory surface is not available on this node.");
+            return Memory;
         }
 
         private DataTypeService RequireDataTypes()

@@ -11,12 +11,22 @@ namespace PepperX.Core.Services
     using PepperX.Core.Responses;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// Aggregates container, storage, database, and cluster statistics.
     /// </summary>
     public sealed class StatisticsService
     {
+        #region Public-Members
+
+        /// <summary>
+        /// The Durable snapshot writer reported in the snapshot section, or null (Memory mode, or no writer).
+        /// </summary>
+        public StructuredSnapshotWriter? Snapshots { get; set; } = null;
+
+        #endregion
+
         #region Private-Members
 
         private readonly IMetadataDatabaseDriver _Db;
@@ -97,7 +107,16 @@ namespace PepperX.Core.Services
 
             response.Nodes = await GetNodesAsync(token).ConfigureAwait(false);
             response.Mode = _Mode.ToString();
-            if (_MemoryStore != null) response.Memory = MemoryStatisticsResponse.FromStore(_MemoryStore);
+            if (_MemoryStore != null)
+            {
+                response.Memory = MemoryStatisticsResponse.FromStore(_MemoryStore);
+                response.KeysByType = new Dictionary<string, long>(response.Memory.KeysByType);
+            }
+            else
+            {
+                response.KeysByType = await GetDurableKeysByTypeAsync(token).ConfigureAwait(false);
+                response.Snapshots = await GetSnapshotsAsync(token).ConfigureAwait(false);
+            }
             if (_Db.Backups != null)
             {
                 PepperX.Core.Models.ExtentReferenceSummary summary = await _Db.Backups.ReadSummaryAsync(token).ConfigureAwait(false);
@@ -112,6 +131,27 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Live keys by value type name, cluster-wide, in Durable mode; also publishes them to
+        /// <c>pepperx.keyspace.keys</c>. Empty when the driver keeps no structured values.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Type name to key count.</returns>
+        public async Task<Dictionary<string, long>> GetDurableKeysByTypeAsync(CancellationToken token = default)
+        {
+            Dictionary<string, long> result = new Dictionary<string, long>();
+            if (_Db.StructuredValues == null) return result;
+            Dictionary<ValueTypeEnum, long> counts = await _Db.StructuredValues.CountKeysByTypeAsync(token).ConfigureAwait(false);
+            Dictionary<string, long> telemetry = new Dictionary<string, long>(StringComparer.Ordinal);
+            foreach (KeyValuePair<ValueTypeEnum, long> pair in counts)
+            {
+                result[pair.Key.ToString()] = pair.Value;
+                telemetry[MemoryTelemetry.TypeName(pair.Key)] = pair.Value;
+            }
+            DataTypeTelemetry.SetDurableKeysByType(telemetry);
+            return result;
+        }
+
+        /// <summary>
         /// List cluster nodes with liveness.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
@@ -123,6 +163,29 @@ namespace PepperX.Core.Services
             List<NodeResponse> nodeResponses = new List<NodeResponse>();
             foreach (NodeRecord node in nodes) nodeResponses.Add(NodeResponse.FromModel(node, _Cluster.NodeDeadAfterSeconds, now));
             return nodeResponses;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private async Task<SnapshotStatisticsResponse> GetSnapshotsAsync(CancellationToken token)
+        {
+            StructuredSnapshotWriter? writer = Snapshots;
+            if (writer == null || _Db.StructuredValues == null) return new SnapshotStatisticsResponse { Applicable = false };
+            return new SnapshotStatisticsResponse
+            {
+                Applicable = true,
+                DelaySeconds = (int)writer.Delay.TotalSeconds,
+                Dirty = writer.PendingCount,
+                LagSeconds = writer.SnapshotLag.TotalSeconds,
+                MaxLagSeconds = writer.MaxSnapshotLag.TotalSeconds,
+                Stale = await _Db.StructuredValues.CountStaleSnapshotsAsync(token).ConfigureAwait(false),
+                Written = writer.SnapshotsWritten,
+                Skipped = writer.SnapshotsSkipped,
+                Superseded = writer.SnapshotsSuperseded,
+                Failed = writer.SnapshotsFailed
+            };
         }
 
         #endregion

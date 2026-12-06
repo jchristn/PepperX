@@ -119,6 +119,8 @@ namespace Test.Shared
                     TestTarget.Retarget(StructuredValueRestSuite.Build(), TestTargetEnum.Memory),
                     StructuredValueProtocolSuite.Build(),
                     TestTarget.Retarget(StructuredValueProtocolSuite.Build(), TestTargetEnum.Memory),
+                    AdminSurfaceSuite.Build(),
+                    TestTarget.Retarget(AdminSurfaceSuite.Build(), TestTargetEnum.Memory),
                     ExpiryProtocolSuite.Build(),
                     TestTarget.Retarget(ExpiryProtocolSuite.Build(), TestTargetEnum.Memory),
                     RespRedisParitySuite.Build(),

@@ -27,6 +27,12 @@ namespace PepperX.Core.Events
         /// </summary>
         public List<ObjectEventTypeEnum>? EventTypes { get; set; } = null;
 
+        /// <summary>
+        /// Value types to match (D22, M14-02), for example <c>["Hash", "Stream"]</c>; null or empty matches every type.
+        /// An event carries the type of the value it is about (a <c>Deleted</c> event the type the key held).
+        /// </summary>
+        public List<ValueTypeEnum>? ValueTypes { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories
@@ -53,6 +59,7 @@ namespace PepperX.Core.Events
             if (Containers != null && Containers.Count > 0 && !Containers.Contains(evt.ContainerName)) return false;
             if (!String.IsNullOrEmpty(KeyPrefix) && !evt.Key.StartsWith(KeyPrefix, StringComparison.Ordinal)) return false;
             if (EventTypes != null && EventTypes.Count > 0 && !EventTypes.Contains(evt.EventType)) return false;
+            if (ValueTypes != null && ValueTypes.Count > 0 && !ValueTypes.Contains(evt.ValueType)) return false;
             return true;
         }
 
@@ -66,7 +73,8 @@ namespace PepperX.Core.Events
             {
                 Containers = Containers == null ? null : new List<string>(Containers),
                 KeyPrefix = KeyPrefix,
-                EventTypes = EventTypes == null ? null : new List<ObjectEventTypeEnum>(EventTypes)
+                EventTypes = EventTypes == null ? null : new List<ObjectEventTypeEnum>(EventTypes),
+                ValueTypes = ValueTypes == null ? null : new List<ValueTypeEnum>(ValueTypes)
             };
         }
 
