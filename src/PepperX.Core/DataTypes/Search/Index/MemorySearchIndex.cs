@@ -44,6 +44,22 @@ namespace PepperX.Core.DataTypes.Search.Index
         public double AverageDocLength => _Docs.Count == 0 ? 0 : (double)TotalDocLength / _Docs.Count;
 
         /// <summary>
+        /// Estimated bytes held for the indexed documents (postings, field values, and 48 per document), the figure
+        /// Memory mode charges against <c>maxmemory</c> and <c>FT.INFO</c> reports.
+        /// </summary>
+        public long EstimatedBytes { get; private set; } = 0;
+
+        /// <summary>
+        /// Number of distinct text terms.
+        /// </summary>
+        public int TermCount => _Terms.Count;
+
+        /// <summary>
+        /// Number of term postings (one per term per document), RediSearch's <c>num_records</c> for text.
+        /// </summary>
+        public long RecordCount { get; private set; } = 0;
+
+        /// <summary>
         /// Shortest prefix, suffix, or infix pattern expanded (<c>MINPREFIX</c>, default 2).
         /// </summary>
         public int MinTermPrefix
@@ -82,6 +98,19 @@ namespace PepperX.Core.DataTypes.Search.Index
                 _MultiTextOffsetDelta = value;
             }
         }
+
+        /// <summary>
+        /// Whether each document's <see cref="SearchDocumentMetadata.Source"/> keeps the indexed document (default
+        /// true). The engines turn this off so an index does not hold a second copy of every value.
+        /// </summary>
+        public bool RetainSources { get; set; } = true;
+
+        /// <summary>
+        /// Synonym lookup used while indexing: the group terms (<c>~id</c>) a token belongs to, each indexed at the
+        /// token's position with its weight (as RediSearch's forward index does), or null when the index has no
+        /// synonyms.
+        /// </summary>
+        public Func<string, IReadOnlyList<string>?>? Synonyms { get; set; } = null;
 
         #endregion
 
@@ -181,6 +210,9 @@ namespace PepperX.Core.DataTypes.Search.Index
             _Docs[id] = entry;
             _KeyToId[document.Key] = id;
             TotalDocLength += entry.Metadata.DocLength;
+            entry.Bytes = EstimateBytes(entry);
+            EstimatedBytes += entry.Bytes;
+            RecordCount += entry.Terms.Count;
             return id;
         }
 
@@ -219,6 +251,8 @@ namespace PepperX.Core.DataTypes.Search.Index
                 }
             }
             TotalDocLength -= entry.Metadata.DocLength;
+            EstimatedBytes -= entry.Bytes;
+            RecordCount -= entry.Terms.Count;
             _Docs.Remove(id);
             _KeyToId.Remove(key);
             return true;
@@ -358,6 +392,26 @@ namespace PepperX.Core.DataTypes.Search.Index
 
         #region Private-Methods-Indexing
 
+        private static long EstimateBytes(SearchDocumentEntry entry)
+        {
+            long bytes = 48 + 2L * entry.Metadata.Key.Length;
+            foreach (KeyValuePair<string, SearchTermPosting> kv in entry.Terms) bytes += 40 + 2L * kv.Key.Length + 4L * kv.Value.Offsets.Count;
+            foreach (List<double> nums in entry.Numerics.Values) bytes += 16 + 8L * nums.Count;
+            foreach (List<string> tags in entry.Tags.Values)
+            {
+                bytes += 16;
+                foreach (string t in tags) bytes += 32 + 2L * t.Length;
+            }
+            foreach (List<double[]> pts in entry.GeoPoints.Values) bytes += 16 + 24L * pts.Count;
+            foreach (double[] v in entry.Vectors.Values) bytes += 24 + 8L * v.Length;
+            foreach (List<SearchGeometry> g in entry.Geometries.Values) bytes += 64L * g.Count;
+            foreach (IReadOnlyList<SearchFieldValue> vals in entry.Metadata.Values.Values)
+            {
+                foreach (SearchFieldValue v in vals) bytes += 24 + (v.Text != null ? 2L * v.Text.Length : 8);
+            }
+            return bytes;
+        }
+
         private static int CastWeight(double w)
         {
             uint u = w <= 0 || Double.IsNaN(w) ? 0u : (w >= UInt32.MaxValue ? UInt32.MaxValue : (uint)w);
@@ -383,7 +437,7 @@ namespace PepperX.Core.DataTypes.Search.Index
             error = null;
             SearchDocumentMetadata md = entry.Metadata;
             md.Key = doc.Key;
-            md.Source = doc;
+            if (RetainSources) md.Source = doc;
             md.Score = Definition.Score;
             md.Language = Definition.Language;
             IReadOnlyList<SearchFieldValue> vals;
@@ -445,6 +499,11 @@ namespace PepperX.Core.DataTypes.Search.Index
                             docLen += weight;
                             if (t.Stem != null) AddTerm(entry, t.Stem, stemWeight, t.Position, bit);
                             if (t.Phonetic != null) AddTerm(entry, t.Phonetic, weight, t.Position, bit);
+                            if (Synonyms != null && t.Term.Length > 0)
+                            {
+                                IReadOnlyList<string>? groups = Synonyms(t.Term);
+                                if (groups != null) foreach (string g in groups) AddTerm(entry, g, weight, t.Position, bit);
+                            }
                         }
                         tokenizer.LastPosition += delta;
                     }
@@ -557,6 +616,24 @@ namespace PepperX.Core.DataTypes.Search.Index
         }
 
         /// <summary>
+        /// Bytes per vector component for a vector TYPE.
+        /// </summary>
+        /// <param name="type">Vector type.</param>
+        /// <returns>Size in bytes.</returns>
+        internal static int VectorElementSize(string? type)
+        {
+            switch ((type ?? "FLOAT32").ToUpperInvariant())
+            {
+                case "FLOAT64": return 8;
+                case "FLOAT16":
+                case "BFLOAT16": return 2;
+                case "INT8":
+                case "UINT8": return 1;
+                default: return 4;
+            }
+        }
+
+        /// <summary>
         /// Decode a vector blob (little-endian) of the given type.
         /// </summary>
         /// <param name="blob">Bytes.</param>
@@ -566,16 +643,7 @@ namespace PepperX.Core.DataTypes.Search.Index
         internal static double[]? DecodeVector(byte[] blob, string? type, int dim)
         {
             string t = (type ?? "FLOAT32").ToUpperInvariant();
-            int size;
-            switch (t)
-            {
-                case "FLOAT64": size = 8; break;
-                case "FLOAT16":
-                case "BFLOAT16": size = 2; break;
-                case "INT8":
-                case "UINT8": size = 1; break;
-                default: size = 4; break;
-            }
+            int size = VectorElementSize(t);
             if (dim > 0 && blob.Length != size * dim) return null;
             if (blob.Length % size != 0) return null;
             int n = blob.Length / size;
@@ -1034,12 +1102,15 @@ namespace PepperX.Core.DataTypes.Search.Index
             return caseSensitive ? value : SearchText.ToLower(value);
         }
 
-        private static SearchEvalSet TagSet(SortedDictionary<string, SortedSet<long>> values, string value, double weight)
+        private SearchEvalSet TagSet(SortedDictionary<string, SortedSet<long>> values, string value, double weight)
         {
             SortedSet<long>? ids;
             if (!values.TryGetValue(value, out ids) || ids.Count == 0) return SearchEvalSet.Empty();
             SearchEvalSet set = new SearchEvalSet();
             set.Estimate = ids.Count;
+            double idf = Math.ILogB(1.0 + (_Docs.Count + 1) / (double)ids.Count);
+            long n = Math.Max(_Docs.Count, ids.Count);
+            double bm25Idf = Math.Log(1.0 + (n - ids.Count + 0.5) / (ids.Count + 0.5));
             foreach (long id in ids)
             {
                 SearchIndexResult r = new SearchIndexResult();
@@ -1048,6 +1119,8 @@ namespace PepperX.Core.DataTypes.Search.Index
                 r.Frequency = 1;
                 r.Weight = weight;
                 r.Term = value;
+                r.Idf = idf;
+                r.Bm25Idf = bm25Idf;
                 r.FieldMask = UInt128.Zero;
                 set.Results[id] = r;
             }
@@ -1177,7 +1250,13 @@ namespace PepperX.Core.DataTypes.Search.Index
             if (fieldIndex < 0) return SearchEvalSet.Empty();
             SearchFieldDefinition field = Definition.Fields[fieldIndex];
             double[]? query = DecodeVector(vf.Vector, field.VectorType, field.VectorDimension);
-            if (query == null) return SearchEvalSet.Empty();
+            if (query == null)
+            {
+                int expected = VectorElementSize(field.VectorType) * field.VectorDimension;
+                throw new PepperX.Core.Exceptions.CommandException("SEARCH_QUERY_BAD Error parsing vector similarity query: query vector blob size ("
+                    + vf.Vector.Length.ToString(CultureInfo.InvariantCulture) + ") does not match index's expected size ("
+                    + expected.ToString(CultureInfo.InvariantCulture) + ").");
+            }
             SearchEvalSet? filter = node.Children.Count > 0 ? Eval(node.Children[0], req, mask, inNot) : null;
             bool f32 = !String.Equals(field.VectorType, "FLOAT64", StringComparison.OrdinalIgnoreCase);
             List<KeyValuePair<long, double>> candidates = new List<KeyValuePair<long, double>>();
@@ -1209,6 +1288,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                 r.Value = c.Value;
                 r.Weight = node.Weight;
                 r.FieldMask = UInt128.MaxValue;
+                r.YieldName = vf.Knn ? (vf.ScoreField ?? "__" + field.Name + "_score") : node.DistanceField;
                 if (filter != null)
                 {
                     SearchIndexResult h = new SearchIndexResult();

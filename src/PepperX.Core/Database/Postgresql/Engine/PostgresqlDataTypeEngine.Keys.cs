@@ -534,6 +534,7 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         private async Task FlushContainerAsync(PostgresqlEngineSession s, DataTypeContainer container, CancellationToken token)
         {
+            await PostgresqlSearchOperations.FlushAsync(s.Connection, s.Transaction, container.Id, token).ConfigureAwait(false);
             List<Extent> tombs = new List<Extent>();
             await using (NpgsqlCommand cmd = s.Command(EngineQueries.TombstoneContainerReturning + PostgresqlExtentMethods.Columns + ";"))
             {

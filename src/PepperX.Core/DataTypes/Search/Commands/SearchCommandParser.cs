@@ -235,7 +235,7 @@ namespace PepperX.Core.DataTypes.Search
 
         private static DataTypeCommand ParseCreate(CommandArguments args, DataTypeCommandSpec spec)
         {
-            SearchCreateRequest request = new SearchCreateRequest { IndexName = args.Text(1) };
+            SearchCreateRequest request = new SearchCreateRequest { IndexName = args.Text(1), Arguments = args };
             request.Definition = SearchSchemaParser.ParseCreate(args);
             return Command<SearchCreateRequest, OkResult>(spec, request, (e, c, r, t) => e.SearchCreateAsync(c, r, t), SearchReplies.Ok);
         }

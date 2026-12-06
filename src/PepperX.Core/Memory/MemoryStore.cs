@@ -61,6 +61,19 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Keeps a container's search indexes current (M11E, D32): called with the entry after it is committed, its
+        /// value changes, or its expiry changes, and with <c>removed</c> true after it is removed. The caller holds
+        /// the key's stripe. Set by the Memory engine's Query Engine host.
+        /// </summary>
+        internal Action<MemoryContainer, MemoryEntry, bool>? SearchIndexer { get; set; } = null;
+
+        /// <summary>
+        /// Drops a container's search indexes when it is flushed (<c>FLUSHDB</c>/<c>FLUSHALL</c>), as RediSearch
+        /// does. Set by the Memory engine's Query Engine host.
+        /// </summary>
+        internal Action<MemoryContainer>? SearchFlush { get; set; } = null;
+
+        /// <summary>
         /// The accountant.
         /// </summary>
         public MemoryAccountant Accountant
@@ -743,6 +756,7 @@ namespace PepperX.Core.Memory
             _ExpiryIndex.TrackFields(entry);
             MemoryTimeSeriesValue? series = entry.Value as MemoryTimeSeriesValue;
             if (series != null && series.Meta != null) container.TimeSeriesIndex.Set(entry.Key, series.Meta.Labels);
+            if (container.HasSearchIndexes) SearchIndexer?.Invoke(container, entry, false);
         }
 
         /// <summary>
@@ -782,6 +796,7 @@ namespace PepperX.Core.Memory
             _Keys.Remove(entry);
             _ExpiryIndex.Forget(entry);
             if (entry.Value is MemoryTimeSeriesValue && container.HasTimeSeriesIndex) container.TimeSeriesIndex.Remove(entry.Key);
+            if (container.HasSearchIndexes) SearchIndexer?.Invoke(container, entry, true);
             _ActiveById.TryRemove(new KeyValuePair<string, MemoryEntry>(entry.ExtentId, entry));
             if (adjustCounters) container.AdjustCounters(-1, -entry.Metadata.SizeBytes);
 
@@ -996,6 +1011,7 @@ namespace PepperX.Core.Memory
                 _Accountant.AddEntryBytes(entry.ValueType, delta);
                 MemoryContainer? container = GetContainer(entry.ContainerId);
                 container?.AddAccountedBytes(delta);
+                if (container != null && container.HasSearchIndexes) SearchIndexer?.Invoke(container, entry, false);
             }
 
             entry.SetVersion(NextVersion());
@@ -1017,6 +1033,11 @@ namespace PepperX.Core.Memory
             entry.Metadata.LastUpdateUtc = _Clock.UtcNow;
             if (entry.Removed) return;
             _ExpiryIndex.TrackKey(entry);
+            if (SearchIndexer != null)
+            {
+                MemoryContainer? container = GetContainer(entry.ContainerId);
+                if (container != null && container.HasSearchIndexes) SearchIndexer(container, entry, false);
+            }
         }
 
         /// <summary>

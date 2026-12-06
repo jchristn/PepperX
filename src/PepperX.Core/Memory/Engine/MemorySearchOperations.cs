@@ -1,0 +1,328 @@
+namespace PepperX.Core.Memory.Engine
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.Json;
+    using PepperX.Core.DataTypes.Search;
+    using PepperX.Core.DataTypes.Search.Engine;
+    using PepperX.Core.Enums;
+
+    /// <summary>
+    /// The Memory engine's Query Engine host (M11E, D32). Indexes live on the container
+    /// (<see cref="MemoryContainer.SearchState"/>) and are kept current inside the write path:
+    /// <see cref="MemoryStore.SearchIndexer"/> runs under the key's stripe whenever an entry is committed, changed,
+    /// re-expired, or removed by any path (every protocol, rename, eviction, expiry, field expiry, type change), and
+    /// <see cref="MemoryStore.SearchFlush"/> drops the indexes on <c>FLUSHDB</c>/<c>FLUSHALL</c>. Index bytes are
+    /// charged to the store's accountant.
+    /// </summary>
+    internal sealed class MemorySearchOperations : SearchEngineBase
+    {
+        #region Private-Members
+
+        private readonly MemoryEngineCore _Core;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate and attach to the store.
+        /// </summary>
+        /// <param name="core">Engine core.</param>
+        internal MemorySearchOperations(MemoryEngineCore core)
+        {
+            _Core = core ?? throw new ArgumentNullException(nameof(core));
+            if (!core.InTransaction)
+            {
+                core.Store.SearchIndexer = OnEntry;
+                core.Store.SearchFlush = OnFlush;
+            }
+        }
+
+        #endregion
+
+        #region Protected-Methods
+
+        /// <inheritdoc/>
+        protected override Task<SearchContainerState> StateAsync(DataTypeContext context, CancellationToken token)
+        {
+            MemoryContainer container = _Core.EnsureContainer(context.Container);
+            return Task.FromResult(container.SearchState);
+        }
+
+        /// <inheritdoc/>
+        protected override async Task PrepareAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, CancellationToken token)
+        {
+            List<string> due = handle.DueKeys(_Core.Store.Clock.UnixTimeMilliseconds);
+            if (due.Count == 0) return;
+            MemoryContainer? container = _Core.FindContainer(context.Container);
+            if (container == null) return;
+            foreach (string key in due)
+            {
+                using (MemoryKeyLock held = await _Core.LockKeyAsync(context, key, false, token).ConfigureAwait(false))
+                {
+                    MemoryEntry? entry = _Core.Lookup(container, key);
+                    SearchLoadedDocument? doc = entry == null ? null : Load(entry, _Core.Store.Clock.UnixTimeMilliseconds);
+                    Charge(handle, ApplyDocument(handle, key, doc));
+                }
+            }
+        }
+
+        /// <inheritdoc/>
+        protected override async Task<Dictionary<string, SearchLoadedDocument>> LoadAsync(DataTypeContext context, IReadOnlyList<string> keys, CancellationToken token)
+        {
+            Dictionary<string, SearchLoadedDocument> docs = new Dictionary<string, SearchLoadedDocument>(StringComparer.Ordinal);
+            MemoryContainer? container = _Core.FindContainer(context.Container);
+            if (container == null) return docs;
+            using (MemoryMultiLock held = await _Core.LockKeysAsync(container, keys, token).ConfigureAwait(false))
+            {
+                long now = _Core.Store.Clock.UnixTimeMilliseconds;
+                foreach (string key in keys)
+                {
+                    MemoryEntry? entry = _Core.Lookup(container, key);
+                    if (entry == null) continue;
+                    SearchLoadedDocument? doc = Load(entry, now);
+                    if (doc != null) docs[key] = doc;
+                }
+            }
+            return docs;
+        }
+
+        /// <inheritdoc/>
+        protected override async Task CreatedAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, CancellationToken token)
+        {
+            if (handle.Definition.SkipInitialScan) return;
+            await BuildAsync(context, handle, new List<string>(), token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc/>
+        protected override async Task AlteredAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, List<string> order, CancellationToken token)
+        {
+            Release(handle);
+            await BuildAsync(context, handle, order, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc/>
+        protected override async Task DroppedAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, List<string> documentKeys, CancellationToken token)
+        {
+            Release(handle);
+            if (documentKeys.Count == 0) return;
+            MemoryContainer? container = _Core.FindContainer(context.Container);
+            if (container == null) return;
+            foreach (string key in documentKeys)
+            {
+                using (MemoryKeyLock held = await _Core.LockKeyAsync(context, key, false, token).ConfigureAwait(false))
+                {
+                    MemoryEntry? entry = _Core.Lookup(container, key);
+                    if (entry != null && _Core.Remove(container, entry)) _Core.PublishDeleted(container, entry, "ft.dropindex");
+                }
+            }
+        }
+
+        /// <inheritdoc/>
+        protected override Task AliasesChangedAsync(DataTypeContext context, SearchContainerState state, CancellationToken token)
+        {
+            return Task.CompletedTask;
+        }
+
+        /// <inheritdoc/>
+        protected override async Task SynonymsChangedAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, string groupId, List<string> terms, bool skipScan, CancellationToken token)
+        {
+            if (skipScan) return;
+            List<string> order = KeysInDocumentOrder(handle);
+            handle.Reset(handle.Definition);
+            Release(handle);
+            await BuildAsync(context, handle, order, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc/>
+        protected override Task DictionaryChangedAsync(DataTypeContext context, SearchContainerState state, string dictionary, List<string> added, List<string> removed, CancellationToken token)
+        {
+            return Task.CompletedTask;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private void OnEntry(MemoryContainer container, MemoryEntry entry, bool removed)
+        {
+            SearchIndexHandle[] handles = container.SearchState.Handles();
+            if (handles.Length == 0) return;
+            SearchLoadedDocument? doc = null;
+            bool loaded = false;
+            foreach (SearchIndexHandle handle in handles)
+            {
+                if (!handle.CoversKey(entry.Key)) continue;
+                if (!loaded)
+                {
+                    doc = removed ? null : Load(entry, _Core.Store.Clock.UnixTimeMilliseconds);
+                    loaded = true;
+                }
+                try
+                {
+                    Charge(handle, ApplyDocument(handle, entry.Key, doc));
+                }
+                catch (Exception)
+                {
+                    // Indexing must never fail the write; the failure counts in FT.INFO.
+                }
+            }
+        }
+
+        private void OnFlush(MemoryContainer container)
+        {
+            SearchContainerState state = container.SearchState;
+            List<SearchIndexHandle> dropped;
+            lock (state.Sync) dropped = state.ClearLocked();
+            foreach (SearchIndexHandle handle in dropped)
+            {
+                handle.CancelBuild();
+                state.Cursors.DropIndex(handle.Name);
+                Release(handle);
+            }
+        }
+
+        private void Charge(SearchIndexHandle handle, long delta)
+        {
+            if (delta == 0) return;
+            lock (handle)
+            {
+                handle.ChargedBytes += delta;
+            }
+            if (delta > 0) _Core.Store.Accountant.Charge(delta);
+            else _Core.Store.Accountant.Release(-delta);
+        }
+
+        private void Release(SearchIndexHandle handle)
+        {
+            long charged;
+            lock (handle)
+            {
+                charged = handle.ChargedBytes;
+                handle.ChargedBytes = 0;
+            }
+            if (charged > 0) _Core.Store.Accountant.Release(charged);
+        }
+
+        private static SearchLoadedDocument? Load(MemoryEntry entry, long nowMs)
+        {
+            if (entry.Removed || entry.IsExpiredAt(nowMs)) return null;
+            MemoryHashValue? hash = entry.Value as MemoryHashValue;
+            if (hash != null)
+            {
+                SearchLoadedDocument doc = new SearchLoadedDocument(entry.Key, ValueTypeEnum.Hash);
+                doc.ExpiresMs = entry.ExpiresAtMs;
+                long next = 0;
+                foreach (KeyValuePair<ByteKey, byte[]> f in hash.Fields)
+                {
+                    if (hash.FieldExpiryCount > 0)
+                    {
+                        long at;
+                        if (hash.TryGetFieldExpiry(f.Key, out at) && at > 0)
+                        {
+                            if (at <= nowMs) continue;
+                            if (next == 0 || at < next) next = at;
+                        }
+                    }
+                    byte[] value = new byte[f.Value.Length];
+                    Buffer.BlockCopy(f.Value, 0, value, 0, value.Length);
+                    doc.Fields.Add(new KeyValuePair<byte[], byte[]>(f.Key.Bytes, value));
+                }
+                doc.NextFieldExpiryMs = next;
+                return doc;
+            }
+            MemoryJsonValue? json = entry.Value as MemoryJsonValue;
+            if (json != null)
+            {
+                JsonValue? root = json.Document as JsonValue;
+                if (root == null) return null;
+                SearchLoadedDocument doc = new SearchLoadedDocument(entry.Key, ValueTypeEnum.Json);
+                doc.ExpiresMs = entry.ExpiresAtMs;
+                doc.Json = root;
+                return doc;
+            }
+            return null;
+        }
+
+        private async Task BuildAsync(DataTypeContext context, SearchIndexHandle handle, List<string> order, CancellationToken token)
+        {
+            MemoryContainer? container = _Core.FindContainer(context.Container);
+            if (container == null) return;
+            List<string> keys = new List<string>(order);
+            HashSet<string> seen = new HashSet<string>(order, StringComparer.Ordinal);
+            ValueTypeEnum wanted = handle.Definition.Target == SearchIndexTargetEnum.Json ? ValueTypeEnum.Json : ValueTypeEnum.Hash;
+            foreach (MemoryEntry entry in container.SnapshotEntries())
+            {
+                if (entry.Removed || entry.ValueType != wanted || !handle.CoversKey(entry.Key)) continue;
+                if (seen.Add(entry.Key)) keys.Add(entry.Key);
+            }
+            if (keys.Count == 0) return;
+            long generation = handle.BeginBuild(keys.Count);
+            if (keys.Count <= SynchronousBuildThreshold || _Core.InTransaction)
+            {
+                await IndexKeysAsync(context, container, handle, keys, generation, token).ConfigureAwait(false);
+                handle.EndBuild(generation);
+                return;
+            }
+            DataTypeContext background = context;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await IndexKeysAsync(background, container, handle, keys, generation, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // A failed background build leaves the index partial; FT.INFO shows it.
+                }
+                finally
+                {
+                    handle.EndBuild(generation);
+                }
+            });
+        }
+
+        private async Task IndexKeysAsync(DataTypeContext context, MemoryContainer container, SearchIndexHandle handle, List<string> keys, long generation, CancellationToken token)
+        {
+            foreach (string key in keys)
+            {
+                if (handle.Generation != generation) return;
+                if (_Core.InTransaction)
+                {
+                    IndexOne(container, handle, key);
+                }
+                else
+                {
+                    int stripe = _Core.Store.Locks.GetStripe(container.Id, key);
+                    await _Core.Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+                    try
+                    {
+                        IndexOne(container, handle, key);
+                    }
+                    finally
+                    {
+                        _Core.Store.Locks.Release(stripe);
+                    }
+                }
+                handle.Progress(generation, 1);
+            }
+        }
+
+        private void IndexOne(MemoryContainer container, SearchIndexHandle handle, string key)
+        {
+            bool present = handle.Read(index => index.GetDocument(key) != null);
+            if (present) return;
+            MemoryEntry? entry = _Core.Store.GetEntryForWrite(container, key);
+            if (entry == null) return;
+            SearchLoadedDocument? doc = Load(entry, _Core.Store.Clock.UnixTimeMilliseconds);
+            if (doc == null) return;
+            Charge(handle, ApplyDocument(handle, key, doc));
+        }
+
+        #endregion
+    }
+}

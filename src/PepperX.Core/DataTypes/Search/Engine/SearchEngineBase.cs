@@ -1,0 +1,285 @@
+namespace PepperX.Core.DataTypes.Search.Engine
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Text;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.Search.Aggregate;
+    using PepperX.Core.DataTypes.Search.Index;
+    using PepperX.Core.Exceptions;
+
+    /// <summary>
+    /// The Query Engine commands (D32) over per-index <see cref="MemorySearchIndex"/>es, shared by both modes. A host
+    /// (<c>MemorySearchHost</c>, <c>PostgresqlSearchHost</c>) supplies the container state, keeps each index current
+    /// (Memory: inside the write path under the key's stripe; Durable: from the change log PostgreSQL fills in the
+    /// writing transaction), loads key values for returned fields, persists definitions, and runs background builds.
+    /// Every index-scoped command resolves the index (or alias) first and only then raises a deferred argument error,
+    /// as Redis does.
+    /// </summary>
+    internal abstract partial class SearchEngineBase : ISearchEngine
+    {
+        #region Internal-Members
+
+        /// <summary>
+        /// Keys loaded per batch when returning fields or building an index.
+        /// </summary>
+        internal int LoadBatchSize
+        {
+            get => _LoadBatchSize;
+            set => _LoadBatchSize = Math.Clamp(value, 1, 100000);
+        }
+
+        /// <summary>
+        /// A container with at most this many candidate keys is indexed before <c>FT.CREATE</c> returns; a larger one
+        /// is indexed in the background with progress in <c>FT.INFO</c>.
+        /// </summary>
+        internal int SynchronousBuildThreshold
+        {
+            get => _SynchronousBuildThreshold;
+            set => _SynchronousBuildThreshold = Math.Max(0, value);
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        private int _LoadBatchSize = 1000;
+        private int _SynchronousBuildThreshold = 10000;
+
+        #endregion
+
+        #region Protected-Methods-Hooks
+
+        /// <summary>
+        /// The container's search state (Durable: refreshed from PostgreSQL).
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>State.</returns>
+        protected abstract Task<SearchContainerState> StateAsync(DataTypeContext context, CancellationToken token);
+
+        /// <summary>
+        /// Bring an index up to date before it is read: Memory expires due keys; Durable loads the cache, applies the
+        /// change log, and re-reads keys whose expiry is due.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="state">Container state.</param>
+        /// <param name="handle">Index.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        protected abstract Task PrepareAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, CancellationToken token);
+
+        /// <summary>
+        /// Current values of keys (missing, expired, and non-indexable keys are left out).
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="keys">Keys.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Documents by key.</returns>
+        protected abstract Task<Dictionary<string, SearchLoadedDocument>> LoadAsync(DataTypeContext context, IReadOnlyList<string> keys, CancellationToken token);
+
+        /// <summary>
+        /// Persist a new index (Durable) and start its build.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="state">Container state.</param>
+        /// <param name="handle">Index.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        protected abstract Task CreatedAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, CancellationToken token);
+
+        /// <summary>
+        /// Persist an altered definition (Durable) and rebuild (keys in <paramref name="order"/> first, to keep
+        /// document order).
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="state">Container state.</param>
+        /// <param name="handle">Index.</param>
+        /// <param name="order">Previously indexed keys in document order.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        protected abstract Task AlteredAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, List<string> order, CancellationToken token);
+
+        /// <summary>
+        /// Remove a dropped index's persisted state (Durable) and, with <c>DD</c>, delete its documents' keys.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="state">Container state.</param>
+        /// <param name="handle">Index.</param>
+        /// <param name="documentKeys">The keys to delete (empty without <c>DD</c>).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        protected abstract Task DroppedAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, List<string> documentKeys, CancellationToken token);
+
+        /// <summary>
+        /// Persist the aliases (Durable).
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="state">Container state.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        protected abstract Task AliasesChangedAsync(DataTypeContext context, SearchContainerState state, CancellationToken token);
+
+        /// <summary>
+        /// Persist an index's synonyms (Durable) and, unless <paramref name="skipScan"/>, re-index its documents.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="state">Container state.</param>
+        /// <param name="handle">Index.</param>
+        /// <param name="groupId">Changed group.</param>
+        /// <param name="terms">Terms added.</param>
+        /// <param name="skipScan">Do not re-index.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        protected abstract Task SynonymsChangedAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, string groupId, List<string> terms, bool skipScan, CancellationToken token);
+
+        /// <summary>
+        /// Persist a dictionary change (Durable).
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="state">Container state.</param>
+        /// <param name="dictionary">Dictionary.</param>
+        /// <param name="added">Terms added.</param>
+        /// <param name="removed">Terms removed.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        protected abstract Task DictionaryChangedAsync(DataTypeContext context, SearchContainerState state, string dictionary, List<string> added, List<string> removed, CancellationToken token);
+
+        #endregion
+
+        #region Internal-Methods
+
+        /// <summary>
+        /// The document an index should hold for a key's current value, or null when the key is missing, of a type the
+        /// index does not cover, outside its prefixes, or rejected by its <c>FILTER</c>.
+        /// </summary>
+        /// <param name="handle">Index.</param>
+        /// <param name="loaded">Current value, or null.</param>
+        /// <returns>Document or null.</returns>
+        internal static ISearchDocument? DocumentFor(SearchIndexHandle handle, SearchLoadedDocument? loaded)
+        {
+            if (loaded == null) return null;
+            if (!handle.CoversKey(loaded.Key)) return null;
+            ISearchDocument? doc = loaded.ToSearchDocument(handle.Definition.Target);
+            if (doc == null) return null;
+            ApplyExpression? filter = handle.Filter();
+            if (filter != null && !PassesFilter(filter, handle, loaded, doc)) return null;
+            return doc;
+        }
+
+        /// <summary>
+        /// Apply a key's current value to an index (index, re-index, or remove).
+        /// </summary>
+        /// <param name="handle">Index.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="loaded">Current value, or null when the key is gone.</param>
+        /// <returns>Change in the index's estimated bytes.</returns>
+        internal static long ApplyDocument(SearchIndexHandle handle, string key, SearchLoadedDocument? loaded)
+        {
+            if (loaded != null && !handle.CoversKey(key)) return 0;
+            ISearchDocument? doc = DocumentFor(handle, loaded);
+            long delta = handle.Apply(key, doc, doc != null && loaded != null ? loaded.DueMs : 0);
+            JsonSearchDocument? json = doc as JsonSearchDocument;
+            if (json != null) json.Detach();
+            return delta;
+        }
+
+        #endregion
+
+        #region Protected-Methods
+
+        /// <summary>
+        /// Resolve an index by name or alias, or throw Redis's not-found error.
+        /// </summary>
+        /// <param name="state">Container state.</param>
+        /// <param name="name">Name or alias.</param>
+        /// <returns>Index.</returns>
+        protected static SearchIndexHandle Require(SearchContainerState state, string name)
+        {
+            SearchIndexHandle? handle = state.Resolve(name);
+            if (handle == null) throw new CommandException(SearchErrors.IndexNotFound(name));
+            return handle;
+        }
+
+        /// <summary>
+        /// Load documents in batches.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="keys">Keys.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Documents by key.</returns>
+        protected async Task<Dictionary<string, SearchLoadedDocument>> LoadManyAsync(DataTypeContext context, IReadOnlyList<string> keys, CancellationToken token)
+        {
+            if (keys.Count <= _LoadBatchSize) return await LoadAsync(context, keys, token).ConfigureAwait(false);
+            Dictionary<string, SearchLoadedDocument> all = new Dictionary<string, SearchLoadedDocument>(StringComparer.Ordinal);
+            for (int i = 0; i < keys.Count; i += _LoadBatchSize)
+            {
+                List<string> batch = new List<string>();
+                for (int j = i; j < keys.Count && j < i + _LoadBatchSize; j++) batch.Add(keys[j]);
+                Dictionary<string, SearchLoadedDocument> part = await LoadAsync(context, batch, token).ConfigureAwait(false);
+                foreach (KeyValuePair<string, SearchLoadedDocument> kv in part) all[kv.Key] = kv.Value;
+            }
+            return all;
+        }
+
+        /// <summary>
+        /// The keys an index holds, in document order.
+        /// </summary>
+        /// <param name="handle">Index.</param>
+        /// <returns>Keys.</returns>
+        protected static List<string> KeysInDocumentOrder(SearchIndexHandle handle)
+        {
+            return handle.Read(index =>
+            {
+                List<string> keys = new List<string>(index.DocumentCount);
+                foreach (SearchDocumentMetadata md in index.Documents()) keys.Add(md.Key);
+                return keys;
+            });
+        }
+
+        /// <summary>
+        /// UTF-8 bytes of a string.
+        /// </summary>
+        /// <param name="s">Text.</param>
+        /// <returns>Bytes.</returns>
+        protected static byte[] Utf8(string s)
+        {
+            return Encoding.UTF8.GetBytes(s);
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static bool PassesFilter(ApplyExpression filter, SearchIndexHandle handle, SearchLoadedDocument loaded, ISearchDocument doc)
+        {
+            AggregateRow row = new AggregateRow();
+            row.Key = loaded.Key;
+            row.Set("__key", loaded.Key);
+            if (loaded.ValueType == PepperX.Core.Enums.ValueTypeEnum.Hash)
+            {
+                foreach (KeyValuePair<byte[], byte[]> f in loaded.Fields) row.Set(Encoding.UTF8.GetString(f.Key), Encoding.UTF8.GetString(f.Value));
+            }
+            foreach (SearchFieldDefinition field in handle.Definition.Fields)
+            {
+                IReadOnlyList<SearchFieldValue> values;
+                if (!doc.TryGetValues(field.Path, out values) || values.Count == 0) continue;
+                SearchFieldValue v = values[0];
+                if (v.Number.HasValue) row.Set(field.Name, v.Number.Value);
+                else if (v.Text != null) row.Set(field.Name, v.Text);
+            }
+            try
+            {
+                return filter.Evaluate(row).BoolTest();
+            }
+            catch (SearchExpressionException)
+            {
+                return false;
+            }
+        }
+
+        #endregion
+    }
+}

@@ -64,6 +64,12 @@ namespace PepperX.Core.DataTypes.Search.Index
         public double Value { get; set; } = 0;
 
         /// <summary>
+        /// Vector records: the name the distance is yielded as (<c>__field_score</c>, <c>AS</c>, or
+        /// <c>$yield_distance_as</c>), or null.
+        /// </summary>
+        public string? YieldName { get; set; } = null;
+
+        /// <summary>
         /// Aggregate children.
         /// </summary>
         public List<SearchIndexResult> Children { get; set; } = new List<SearchIndexResult>();

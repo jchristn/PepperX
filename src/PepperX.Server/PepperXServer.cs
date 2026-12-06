@@ -533,6 +533,7 @@ namespace PepperX.Server
             new ObjectRoutes(writes, reads, deletes, expiry, search, dataTypes).Register(_RestServer);
             new CommandRoutes(dataTypes).Register(_RestServer);
             new SearchRoutes(search).Register(_RestServer);
+            new IndexRoutes(dataTypes).Register(_RestServer);
             new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore, code => _ExitProcess(code)) { Backups = Backups }.Register(_RestServer);
             if (Backups != null) new BackupRoutes(Backups).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);

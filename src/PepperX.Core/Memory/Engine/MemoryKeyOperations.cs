@@ -794,6 +794,7 @@ namespace PepperX.Core.Memory.Engine
 
         private async Task FlushEntriesAsync(MemoryContainer container, string command, CancellationToken token)
         {
+            if (container.HasSearchIndexes) _Core.Store.SearchFlush?.Invoke(container);
             foreach (MemoryEntry entry in container.SnapshotEntries())
             {
                 if (entry.Removed) continue;
