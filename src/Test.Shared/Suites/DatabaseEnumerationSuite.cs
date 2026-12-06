@@ -16,12 +16,23 @@ namespace Test.Shared.Suites
         /// <returns>Suite descriptor.</returns>
         public static TestSuiteDescriptor Build()
         {
+            return Build(TestTargetEnum.Durable);
+        }
+
+        /// <summary>
+        /// Build the suite for a target (D26): the Durable suite keeps its identifier, the Memory suite adds a
+        /// <c>Memory</c> suffix, and both have the same case list.
+        /// </summary>
+        /// <param name="target">Target.</param>
+        /// <returns>Suite descriptor.</returns>
+        public static TestSuiteDescriptor Build(TestTargetEnum target)
+        {
             return new TestSuiteDescriptor(
-                suiteId: "DatabaseEnumeration",
-                displayName: "Database: enumeration",
+                suiteId: TestTarget.SuiteId("DatabaseEnumeration", target),
+                displayName: TestTarget.DisplayName("Database: enumeration", target),
                 cases: new List<TestCaseDescriptor>
                 {
-                    DbTest.Case("DatabaseEnumeration", "LabelsAnd", "Label filter uses AND semantics", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseEnumeration", "LabelsAnd", "Label filter uses AND semantics", async (driver, ct) =>
                     {
                         Container c = await DbTest.NewContainerAsync(driver, ct);
                         await driver.Extents.CreateAsync(DbTest.MakeExtent(c.Id, "both", 1, new List<string> { "red", "blue" }), ct);
@@ -34,7 +45,7 @@ namespace Test.Shared.Suites
                         Check.Equal("both", result.Objects[0].Key, "correct extent");
                     }),
 
-                    DbTest.Case("DatabaseEnumeration", "TagsAnd", "Tag filter uses AND semantics", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseEnumeration", "TagsAnd", "Tag filter uses AND semantics", async (driver, ct) =>
                     {
                         Container c = await DbTest.NewContainerAsync(driver, ct);
                         await driver.Extents.CreateAsync(DbTest.MakeExtent(c.Id, "match", 1, null, new Dictionary<string, string> { { "team", "a" }, { "tier", "gold" } }), ct);
@@ -47,7 +58,7 @@ namespace Test.Shared.Suites
                         Check.Equal("match", result.Objects[0].Key, "correct extent");
                     }),
 
-                    DbTest.Case("DatabaseEnumeration", "CaseInsensitive", "Case-insensitive label matching", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseEnumeration", "CaseInsensitive", "Case-insensitive label matching", async (driver, ct) =>
                     {
                         Container c = await DbTest.NewContainerAsync(driver, ct);
                         await driver.Extents.CreateAsync(DbTest.MakeExtent(c.Id, "k", 1, new List<string> { "Animal" }), ct);
@@ -56,7 +67,7 @@ namespace Test.Shared.Suites
                         Check.Equal(1L, result.TotalRecords, "case-insensitive match");
                     }),
 
-                    DbTest.Case("DatabaseEnumeration", "Prefix", "Key prefix filter", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseEnumeration", "Prefix", "Key prefix filter", async (driver, ct) =>
                     {
                         Container c = await DbTest.NewContainerAsync(driver, ct);
                         await driver.Extents.CreateAsync(DbTest.MakeExtent(c.Id, "2026/07/a", 1), ct);
@@ -68,7 +79,7 @@ namespace Test.Shared.Suites
                         Check.Equal(2L, result.TotalRecords, "two with prefix");
                     }),
 
-                    DbTest.Case("DatabaseEnumeration", "ContinuationToken", "Paging by continuation token covers all records once", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseEnumeration", "ContinuationToken", "Paging by continuation token covers all records once", async (driver, ct) =>
                     {
                         Container c = await DbTest.NewContainerAsync(driver, ct);
                         for (int i = 0; i < 10; i++) await driver.Extents.CreateAsync(DbTest.MakeExtent(c.Id, "k" + i, 1), ct);
@@ -89,7 +100,7 @@ namespace Test.Shared.Suites
                         Check.Equal(10, seen.Count, "all records seen exactly once");
                     }),
 
-                    DbTest.Case("DatabaseEnumeration", "RemainingAndTotal", "TotalRecords and RecordsRemaining are consistent", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseEnumeration", "RemainingAndTotal", "TotalRecords and RecordsRemaining are consistent", async (driver, ct) =>
                     {
                         Container c = await DbTest.NewContainerAsync(driver, ct);
                         for (int i = 0; i < 7; i++) await driver.Extents.CreateAsync(DbTest.MakeExtent(c.Id, "k" + i, 1), ct);
@@ -100,7 +111,7 @@ namespace Test.Shared.Suites
                         Check.False(page.EndOfResults, "not end");
                     }),
 
-                    DbTest.Case("DatabaseEnumeration", "KeysetRemaining", "RecordsRemaining counts down across continuation-token pages", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseEnumeration", "KeysetRemaining", "RecordsRemaining counts down across continuation-token pages", async (driver, ct) =>
                     {
                         // RecordsRemaining was computed as the total minus the current page, ignoring
                         // pages already consumed through the token: five records paged by two reported
@@ -123,7 +134,7 @@ namespace Test.Shared.Suites
                         Check.Equal("3,1,0", string.Join(",", remaining), "remaining counts down to zero");
                     }),
 
-                    DbTest.Case("DatabaseEnumeration", "KeysetExactFill", "A full final page ends the enumeration without an empty extra page", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseEnumeration", "KeysetExactFill", "A full final page ends the enumeration without an empty extra page", async (driver, ct) =>
                     {
                         Container c = await DbTest.NewContainerAsync(driver, ct);
                         for (int i = 0; i < 4; i++) await driver.Extents.CreateAsync(DbTest.MakeExtent(c.Id, "k" + i, 1), ct);
@@ -139,7 +150,7 @@ namespace Test.Shared.Suites
                         Check.Equal(0L, last.RecordsRemaining, "nothing remains");
                     }),
 
-                    DbTest.Case("DatabaseEnumeration", "ContainerKeysetRemaining", "Container paging counts RecordsRemaining down across tokens", async (driver, ct) =>
+                    DbTest.Case(target, "DatabaseEnumeration", "ContainerKeysetRemaining", "Container paging counts RecordsRemaining down across tokens", async (driver, ct) =>
                     {
                         string prefix = DbTest.NewContainerName();
                         for (int i = 0; i < 3; i++) await driver.Containers.CreateAsync(new Container { Name = prefix + "-" + i }, ct);
