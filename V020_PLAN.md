@@ -169,6 +169,7 @@ decision in the table and in the Progress Log; do not drift silently.
 | **D39** | Binary keys *(owner: decided)* | **Full binary key support, end to end.** A key is an arbitrary byte string, as in Redis: RESP passes raw bytes, both engines store and compare keys as bytes, and `SCAN`/`KEYS` patterns match bytes. Protocols that carry keys as text (REST, S3, WebSockets, MCP, the command interface, events) use a defined encoding for keys that are not valid UTF-8. Designed in Phase M24. |
 | **D40** | The empty key *(owner: decided)* | **`""` is a valid key over RESP and the command interface in both modes**, as in Redis. The REST, S3, WebSocket, and MCP object operations cannot address it and refuse it with a documented message pointing to the command interface. Designed in Phase M24, which runs before M23. |
 | **D41** | Analytics *(owner: requested and decided)* | **An Analytics page in the dashboard's OBSERVABILITY group, built on pre-aggregated rollups rather than raw request history.** Every request on every protocol (REST, S3, RESP per command, WebSockets, MCP over HTTP and TCP) is recorded into per-node, per-minute accumulators keyed by protocol, operation, and status class: counts, bytes in and out, and mergeable log-linear histograms for time to first byte and total time (p50, p95, p99, p99.9, average, max), plus request and response size histograms. A flusher writes them into four tiers (1, 15, 60, and 360 minutes, matching the dashboard's hour, day, week, and month ranges) with per-tier retention. A sampler records gauges (connections, multipart uploads, capacity, container and object counts, keyspace and cache counters) on the same tiers. Durable mode stores rollups in PostgreSQL (tables added to the unreleased migration 7), one row set per node, merged at query time for a cluster-wide view; Memory mode keeps them in process memory under `Analytics.MemoryMaxBytes` (default 64 MiB), reported separately and never counted against `MaxMemoryBytes`, as D24 does for request history. Recording allocates nothing and costs one volatile read when disabled. REST routes under `/v1.0/admin/analytics`, a WebSocket `Analytics` operation, and an MCP `pepperx_analytics` tool. Keys are captured by default (`Analytics.CaptureKeys`, default on, which operators can turn off) and follow M24's `Key`/`KeyBase64` rule. Recording is on by default, subject to the M25-17 overhead gate. Request history keeps its routes, storage, and REST-only capture and becomes the first Analytics tab; it leaves the sidebar and `/requests` redirects. Designed in Phase M25, which runs before M23. |
+| **D42** | Real clients in the test strategy *(owner: decided)* | **Every protocol is exercised with the real third-party clients people use, whenever they are available, in addition to PepperX's own harness.** S3 with the AWS CLI (`aws s3` and `aws s3api`) and the MinIO client (`mc`); RESP with `redis-cli` (RESP2 and RESP3), `redis-benchmark`, redis-py, and ioredis; REST and MCP over HTTP with cURL (and `jq`); WebSockets with `websocat` or `wscat`; the collection with Newman. A tool is used from the `PATH` first, then from its pinned Docker image (`redis:8.12.1` for `redis-cli` and `redis-benchmark`, `minio/mc`, `amazon/aws-cli`, each pinned to a tag in `tests/clients.env`), and otherwise its cases are skipped with a reason that names the tool. The scenarios run in two forms: cross-platform scripts in `tests/` (`.sh` and `.bat` with the same steps, exiting non-zero on a mismatch) and `ExternalClientSuite`, which runs them from the console, xUnit, and NUnit runners against both targets, asserting exact output. Every phase that adds protocol behavior adds cases here. Phase M20-08 and M20-09. |
 
 ---
 
@@ -1406,6 +1407,29 @@ Runs alongside M2 onward; each piece lands before the first phase that needs it.
 - [x] **M20-07** External interop scripts in `tests/` (redis-py, ioredis, `redis-benchmark`) and the
   Newman script, each exiting non-zero on a mismatch.
 
+- [ ] **M20-08** Real clients (D42): `Test.Shared/ExternalClients/` resolves each tool (environment
+  override `PEPPERX_CLIENT_<TOOL>=<path>|docker|off`, then `PATH`, then the pinned image from
+  `tests/clients.env`, run with the server reachable from the container: `host.docker.internal` on
+  macOS and Windows, `--network host` on Linux), runs it with a timeout, and captures exit code, stdout,
+  and stderr; a missing tool skips its cases with a reason naming it. Cross-platform scripts:
+  `tests/AwsCliTest.sh`, `MinioClientTest.sh`, `RedisClientTest.sh`, `RestClientTest.sh` (cURL),
+  `McpClientTest.sh` (cURL, Streamable HTTP with the session id), and `WebsocketClientTest.sh`, each
+  matching its `.bat` step for step (the `.bat` files are brought up to date with the S3 ETag and
+  CopyObject, search, memory, backup, and settings routes); `tests/clients.sh`/`.bat` runs them all
+  against a base URL and prints one summary.
+- [ ] **M20-09** `ExternalClientSuite` (T-EXT), per target: AWS CLI (bucket create, list, and delete;
+  `cp` up and down with a byte-for-byte compare; a multipart upload by size; `s3api put-object` and
+  `head-object` ETags; `copy-object` with COPY and REPLACE directives; tagging; ranged `get-object`;
+  `delete-objects`; a structured value read as its envelope); MinIO client (`mb`, `cp`, `cat`, `stat`,
+  `ls --recursive`, `mirror`, server-side `cp`, `rm --recursive`); `redis-cli` (one script per family
+  in RESP2 and `-3`, `--pipe` mass insert, `--scan --pattern`, `MULTI`/`EXEC`, `SUBSCRIBE` with a
+  publisher, `--raw` output of binary values); `redis-benchmark` (a short run of `SET`, `GET`, `INCR`,
+  `LPUSH`, `HSET`, and `-P 16` that must finish with no errors); cURL (every REST route family, the
+  `/command` and `/transaction` endpoints, envelope reads and writes, OpenAPI fetch and parse, MCP
+  `initialize`, `tools/list`, and `tools/call`); `websocat` or `wscat` (connect, `Health`, a command,
+  an event subscription that sees a write). redis-py, ioredis, and Newman keep their scripts and are
+  also run by the suite when Python, Node, and Newman are available.
+
 **Gate:** Appendix A implemented, registered, and green on all three runners (console on
 net10.0, xUnit, NUnit), three consecutive runs for the concurrency and soak suites.
 
@@ -1502,8 +1526,9 @@ Every step here happens after M22 is closed.
 - [ ] **M23-02** Release build with zero warnings on net10.0; dashboard lint, test, and
   build clean; Python and JS SDK tests and lint clean.
 - [ ] **M23-03** Full green run: console runner (net10.0), xUnit, NUnit, dashboard vitest
-  and Playwright, SDK suites, Newman, external interop scripts, and the Redis parity suites with the
-  pinned Redis present (no parity case skipped).
+  and Playwright, SDK suites, Newman, external interop scripts, `ExternalClientSuite` with every real
+  client available (D42; the Docker fallback counts, and no T-EXT case is skipped), and the Redis parity
+  suites with the pinned Redis present (no parity case skipped).
 - [ ] **M23-04** Fire drill on both compose stacks with telemetry: every type through redis-cli,
   including JSON, each sketch, a time series with a rule, a vector set, and an `FT.SEARCH` over
   hashes written by REST on the other node;
@@ -1834,6 +1859,38 @@ length check and takes an `allowEmpty` flag (the engine path passes true), and t
 WebSocket, and MCP object handlers refuse `""` themselves. `Extent.Key` accepts `""` and still refuses
 null; the `IsNullOrEmpty` guards listed in M24.1 become null checks.
 
+**Contract clarifications (2026-12-06, from building the clients against this section).** These are
+binding for M24-07 and the server tests:
+
+1. On `/command`, an empty `?key=` means no key (a keyless command). The empty key is sent in the body
+   only, as `"Key": ""` or `"KeyBase64": ""`.
+2. `"KeyBase64": ""` (and `?keyBase64=` with an empty value) is the empty key, because zero bytes
+   encode to the empty string. Object routes refuse it like `""`.
+3. A request may name its key in several places (`?key=`, `?keyBase64=`, body `Key`, body `KeyBase64`,
+   and the WebSocket envelope's key). A `null` counts as absent. Every source given must name the same
+   bytes; otherwise the request is refused with `400`.
+4. `PrefixesBase64` is a top-level field of `/indexes/{name}`, a list parallel to `Prefixes` with
+   `null` for each prefix that is text, present only when at least one prefix is not text.
+5. Time series: `SourceKeyBase64` sits beside `SourceKey` and `DestinationKeyBase64` beside every
+   `DestinationKey`, in every shape that carries one. On writes both are ignored, as `SourceKey` is.
+6. For a key that is not text, `Key` is written as an explicit `null`, never omitted.
+7. The refusals (empty key on an object route, two disagreeing key sources, invalid base64) are
+   `400` with `"Error": "BadRequest"` on REST; WebSocket and MCP use the same message text. The
+   empty-key message is "The empty key is reachable only over RESP and the command interface."
+8. `ReplyEncoding: "Base64"` keeps its meaning: every bulk string in the reply is base64, including
+   key names in `KEYS` and `SCAN` and stream names in `XREAD`/`XREADGROUP` maps.
+9. MCP: `key` becomes optional and `keyBase64` is declared on every object tool, and on the command
+   and watch items of `pepperx_transaction`.
+10. REST multipart uploads (`multipart-uploads?key=`) take text keys only, since they share S3's text
+    `multipart_uploads.object_key`; a non-text or empty key is refused with `400`.
+11. A keyless command sent with `"Key": ""` or a `KeyBase64` is refused with `400` ("this command takes
+    no key").
+12. The listing filters `Prefix`, `Suffix`, and the event `KeyPrefix` stay text. This is by design and
+    documented: no client can filter by non-text bytes.
+13. SDKs: `Key` is nullable on every response model (a breaking type change in the unreleased 0.2.0,
+    noted in the CHANGELOG); the C# typed helpers (`HashSetAsync` and the rest) gain `byte[]`
+    overloads, not only the generic command and envelope methods.
+
 ### M24.7 Dashboard, SDKs, Postman, documentation
 
 - **Dashboard** (`dashboard/src/utils/api.js`, `components/DataTable.jsx`, `ObjectModals.jsx`,
@@ -2006,7 +2063,9 @@ verify against a server built from B. About 9 agent-days in total, about 4 elaps
   beyond noise; full regression on net10.0.
 
 **Tests:** T-BIN-01 to 95 and T-EMK-01 to 38, per target, with 2N cases; additions to T-DSH,
-T-SDK, and T-PST. **Gate:** every family's binary-key and empty-key parity scripts match Redis byte
+T-SDK, T-PST, and T-EXT (D42): `redis-cli` with escaped binary keys (`"\xff\x00"`) and `""` across every
+family, cURL with `?keyBase64=`, octet `?key=`, and the documented empty-key refusals, and the AWS CLI
+and `mc` refusing NUL and listing around non-text keys. **Gate:** every family's binary-key and empty-key parity scripts match Redis byte
 for byte on both targets; no key collisions; Durable stores NUL; notifications, events, backups, and
 rehydration keep key bytes exactly; T-STR-51 runs; M21 workloads unchanged; full regression green.
 
@@ -2417,6 +2476,48 @@ Errors use the existing `ApiErrorEnum` and `RouteHelpers` mapping (`400 BadReque
 named). While `Analytics.Enabled` is false, routes still answer from whatever is stored, with
 `Enabled: false` in the catalog.
 
+**Contract clarifications (2026-12-06, from building the clients against this section).** These are
+binding for M25-06 to M25-08 and the server tests:
+
+1. Breakdown rows carry a string `Value` (the status code, client name, or other group value) beside
+   their numeric fields.
+2. Query parameters: `top` (1 to 50, default 8) caps the groups of a series; `limit` caps the rows of
+   breakdown, slow-requests, and top-keys. Slow-requests and top-keys accept the `protocol`,
+   `operation`, `container`, and `node` filters; gauges accept `groupBy=container|node`.
+3. The WebSocket `Analytics` operation takes the REST query names and values as body fields; a
+   multi-valued filter is a comma-joined string, as in the query string.
+4. MCP `pepperx_analytics` `view` values are camelCase: `series`, `breakdown`, `histogram`, `gauges`,
+   `live`, `slowRequests`, `topKeys`, `catalog`.
+5. Every response except `live` carries the window fields (`Mode`, `FromUtc`, `ToUtc`,
+   `BucketSeconds`, `Resolution`, `Nodes`, `Partial`); `live` carries `Mode`, `Nodes`, and `AsOfUtc`.
+6. `ErrorRate` is a fraction from 0 to 1; `SharePercent` is 0 to 100.
+7. Catalog: `Containers` is a list of objects (`Id`, `Name`); the series count is `SeriesCount`;
+   `MaxBytes` is `null` in Durable mode. Mode-specific fields in `live` are `null` in the other mode,
+   never `0`.
+8. Multipart gauges are named `MultipartInitiated`, `MultipartCompleted`, `MultipartAborted`, and
+   `MultipartExpired`.
+9. Reset without `confirm=true` is `400` with `"Error": "BadRequest"`.
+10. Enum values in responses are PascalCase, as in the rest of the API; "every protocol" is `All`.
+11. Top keys: `Applicable` follows `CaptureKeys` (on by default, owner decision 4), so the Postman
+    case asserts it against the catalog's `CaptureKeys`, not `false`.
+12. `groupBy` accepts `protocol`, `operation`, `container`, `node`, `statusClass`, `statusCode`,
+    `client`, and `errorKind` (RESP error prefixes such as `WRONGTYPE`, and S3 error codes).
+13. The series route accepts `excludeStatus` (comma-joined status codes, for example `404`), applied
+    before aggregation, so charts and tiles agree.
+14. Gauge points carry `Sum` beside `Average`, `Min`, `Max`, and `SampleCount`, for counter gauges.
+15. The capacity projection is one response-level `Projection` object (fill date, rate, confidence),
+    not per series.
+16. Gauge and breakdown container dimensions carry both `ContainerId` and `ContainerName`.
+17. Catalog `Nodes` entries are objects (`Id`, `Name`, `Live`); `Protocols` are PascalCase strings.
+18. Largest payloads are the breakdown route with `orderBy=bytes`; no separate route.
+19. `live` reports `RequestHistoryBytes` and `AnalyticsBytes` in Memory mode (`null` in Durable).
+20. Peak requests per second per protocol is computed by clients from the grouped series.
+21. `live` takes `maxUploads` (default 20, 1 to 100) and no other parameters.
+22. On gauges only the `container` and `node` filters apply; `protocol` or `operation` there is refused
+    with `400`.
+23. Gauge metric names in query parameters are PascalCase, matched case-insensitively.
+24. `TotalMeasured` and `BytesMeasured` appear on series groups as well as breakdown rows.
+
 ### M25.7 WebSockets and MCP
 
 Admin stats and memory are on both protocols, so analytics is too, with one entry point each:
@@ -2784,7 +2885,10 @@ from B. About 17 agent-days in total, about 6 elapsed with five agents.
 
 **Tests:** T-ANL-01 to 98 (per target where marked, with 2N cases); T-TEL-31 to 37; T-DSH-101 to 130
 and the Playwright sweeps in both modes, both themes, and six locales; T-SDK-CS/PY/JS-61 to 72 against
-both modes; T-PST-07 and T-PST-08. **Gate:** every tab shows live data from a Durable two-node stack and
+both modes; T-PST-07 and T-PST-08; T-EXT (D42): a known number of AWS CLI, `mc`, `redis-cli`, cURL,
+and WebSocket operations is generated, then the series, breakdown, and live routes (fetched with cURL)
+must count exactly those requests per protocol and operation, with that many samples in the TTFB and
+total-time histograms. **Gate:** every tab shows live data from a Durable two-node stack and
 a Memory node; analytics counts match the Prometheus counters for the same window; percentiles
 within 3.2% of exact on the reference distributions; Memory analytics stays under `MemoryMaxBytes`
 and never triggers an eviction; M21 workloads within the M25-17 budget; `/openapi.json` validates;
@@ -4218,9 +4322,22 @@ deviation from this plan (new decisions go into §2 as well).
   to U+FFFD). Allocations: `Decode` allocates only its result string on both paths; `Encode` into a
   span, `Compare`, `IsText`, `GetByteCount`, and `StartsWith` allocate nothing. Notes for M24-07: read
   `?keyBase64=` from the raw query string, since a decoded `+` becomes a space. Merged regression on
-  net10.0: 5447 cases, 5416 passed, 1 failed, 30 skipped. The failure is T-TXN-24 (a 1,000-command
+  net10.0: 5447 cases, 5415 passed, 1 failed, 31 skipped (the new skip is T-BIN-08B). The failure is T-TXN-24 (a 1,000-command
   `EXEC` on one Durable node while the other node loops `MGET` over the same keys): "No reply to EXEC"
   after the client's 30 s timeout. Rerun alone three times: passed, passed (about 60 s each), failed
   again at 31 s. The merge adds no code on that path, so the flake predates it; a passing round still
   spends about 12 s per `EXEC` under reader contention, which is recorded as an open item to investigate
   after M21 (Durable lock contention between a large transaction and repeated multi-key readers).
+- **2026-12-06: Contract clarifications for M24 and M25, and D42.** The client tracks (`m24-clients`,
+  `m25-clients`, `m25-dashboard`, built against the contracts and held until the server phases land)
+  found 13 open points in M24.6 and 24 in M25.6 and M25.7; each is now settled in a "Contract
+  clarifications" block at the end of those sections and binds the server work. Owner decision D42:
+  every protocol is tested with the real clients people use when they are available (AWS CLI, MinIO
+  `mc`, `redis-cli`, `redis-benchmark`, redis-py, ioredis, cURL, `websocat` or `wscat`, Newman), from the
+  `PATH` or a pinned Docker image, otherwise skipped with a reason naming the tool; new steps M20-08 (tool
+  resolution and cross-platform `.sh` scripts beside the `.bat` ones) and M20-09 (`ExternalClientSuite`,
+  T-EXT, per target), real-client cases added to M24 and M25, and M23-03 requires no T-EXT skip. Today the
+  client scripts in `tests/` are Windows `.bat` only and are not run by any runner; on this machine `aws`,
+  `curl`, `jq`, Python, and Node are installed and `mc` and `redis-cli` come from Docker. Open item added:
+  T-TXN-24 (Durable 1,000-command `EXEC` against repeated `MGET` readers on the other node) takes about
+  12 s per round and sometimes exceeds the 30 s client timeout; investigate after M21.
