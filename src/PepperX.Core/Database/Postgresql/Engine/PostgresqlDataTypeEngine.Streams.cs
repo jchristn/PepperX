@@ -28,6 +28,7 @@ namespace PepperX.Core.Database.Postgresql
         private const string _XSetIdTooSmall = "ERR The ID specified in XSETID is smaller than the target stream top item";
         private const string _XSetIdEntriesAdded = "ERR The entries_added specified in XSETID is smaller than the target stream length";
         private const string _XSetIdBelowMaxDeleted = "ERR The ID specified in XSETID is smaller than the provided max_deleted_entry_id";
+        private const string _XSetIdBelowCurrentMaxDeleted = "ERR The ID specified in XSETID is smaller than current max_deleted_entry_id";
 
         #endregion
 
@@ -157,6 +158,8 @@ namespace PepperX.Core.Database.Postgresql
             {
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Stream, token).ConfigureAwait(false);
                 if (extent == null) throw new CommandException(RedisErrors.NoSuchKey);
+                StreamMeta meta = await ReadStreamMetaAsync(s, extent, token).ConfigureAwait(false);
+                if (request.LastId < meta.MaxDeletedId) throw new CommandException(_XSetIdBelowCurrentMaxDeleted);
                 long length = s.PendingCount(extent);
                 if (length > 0)
                 {
@@ -165,7 +168,6 @@ namespace PepperX.Core.Database.Postgresql
                 }
                 if (request.EntriesAdded.HasValue && length > request.EntriesAdded.Value) throw new CommandException(_XSetIdEntriesAdded);
 
-                StreamMeta meta = await ReadStreamMetaAsync(s, extent, token).ConfigureAwait(false);
                 meta.LastId = request.LastId;
                 if (request.EntriesAdded.HasValue) meta.EntriesAdded = request.EntriesAdded.Value;
                 if (request.MaxDeletedId.HasValue && request.MaxDeletedId.Value != StreamId.Min) meta.MaxDeletedId = request.MaxDeletedId.Value;

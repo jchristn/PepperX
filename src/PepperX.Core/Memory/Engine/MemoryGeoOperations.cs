@@ -96,7 +96,7 @@ namespace PepperX.Core.Memory.Engine
 
                     double longitude;
                     double latitude;
-                    GeoHash.Decode((ulong)score, out longitude, out latitude);
+                    GeoSearch.Decode(score, out longitude, out latitude);
                     result.Positions.Add(new GeoCoordinate { Longitude = longitude, Latitude = latitude });
                 }
 
@@ -126,8 +126,8 @@ namespace PepperX.Core.Memory.Engine
                 double lat1;
                 double lon2;
                 double lat2;
-                GeoHash.Decode((ulong)first, out lon1, out lat1);
-                GeoHash.Decode((ulong)second, out lon2, out lat2);
+                GeoSearch.Decode(first, out lon1, out lat1);
+                GeoSearch.Decode(second, out lon2, out lat2);
                 result.Distance = GeoMath.Distance(lon1, lat1, lon2, lat2) / MetersPerUnit(request.Unit);
                 return result;
             }
@@ -149,7 +149,7 @@ namespace PepperX.Core.Memory.Engine
                 foreach (byte[] m in request.Members)
                 {
                     double score;
-                    if (value != null && value.TryGetScore(new ByteKey(m), out score)) result.Hashes.Add(GeoHash.ToStandardString((ulong)score));
+                    if (value != null && value.TryGetScore(new ByteKey(m), out score)) result.Hashes.Add(GeoHash.ToStandardString(GeoSearch.ScoreToBits(score)));
                     else result.Hashes.Add(null);
                 }
 
@@ -197,7 +197,7 @@ namespace PepperX.Core.Memory.Engine
                 {
                     foreach (GeoSearchItem item in Search(source, request.Query))
                     {
-                        stored.Set(new ByteKey(item.Member), request.StoreDistance ? item.Distance : item.Hash);
+                        stored.Set(new ByteKey(item.Member), request.StoreDistance ? item.Distance : item.Score);
                     }
                 }
 
@@ -226,78 +226,19 @@ namespace PepperX.Core.Memory.Engine
             {
                 double centerScore;
                 if (!value.TryGetScore(new ByteKey(query.FromMember), out centerScore)) throw new CommandException(_CouldNotDecode);
-                GeoHash.Decode((ulong)centerScore, out centerLongitude, out centerLatitude);
+                GeoSearch.Decode(centerScore, out centerLongitude, out centerLatitude);
             }
 
-            double perUnit = MetersPerUnit(query.Unit);
-            double radiusMeters = query.Radius * perUnit;
-            double halfWidth = query.Width * perUnit / 2;
-            double halfHeight = query.Height * perUnit / 2;
-
-            // COUNT without ANY implies ascending order (Redis georadiusGeneric).
-            SortOrderEnum order = query.Order;
-            if (query.Count > 0 && !query.Any && order == SortOrderEnum.None) order = SortOrderEnum.Ascending;
-
-            // Visit members in score (geohash) order so ANY and unordered replies are deterministic.
             List<SkipListEntry> all = new List<SkipListEntry>(checked((int)value.MemberCount));
             value.Index.CopyRange(1, value.MemberCount, false, all);
-            List<GeoSearchItem> items = new List<GeoSearchItem>();
-            foreach (SkipListEntry pair in all)
-            {
-                double longitude;
-                double latitude;
-                GeoHash.Decode((ulong)pair.Score, out longitude, out latitude);
-                double meters;
-                if (query.Shape == GeoShapeEnum.Radius)
-                {
-                    meters = GeoMath.Distance(centerLongitude, centerLatitude, longitude, latitude);
-                    if (meters > radiusMeters) continue;
-                }
-                else
-                {
-                    // Redis geohashGetDistanceIfInRectangle.
-                    if (GeoMath.LatitudeDistance(latitude, centerLatitude) > halfHeight) continue;
-                    if (GeoMath.Distance(longitude, latitude, centerLongitude, latitude) > halfWidth) continue;
-                    meters = GeoMath.Distance(centerLongitude, centerLatitude, longitude, latitude);
-                }
-
-                items.Add(new GeoSearchItem
-                {
-                    Member = pair.Member.Bytes,
-                    Distance = meters / perUnit,
-                    Hash = (long)pair.Score,
-                    Longitude = longitude,
-                    Latitude = latitude
-                });
-
-                if (query.Any && query.Count > 0 && items.Count >= query.Count) break;
-            }
-
-            if (order == SortOrderEnum.Ascending) items.Sort(CompareAscending);
-            else if (order == SortOrderEnum.Descending) items.Sort(CompareDescending);
-
-            if (query.Count > 0 && items.Count > query.Count) items.RemoveRange((int)query.Count, items.Count - (int)query.Count);
-            return items;
+            List<SortedSetEntry> entries = new List<SortedSetEntry>(all.Count);
+            foreach (SkipListEntry pair in all) entries.Add(new SortedSetEntry(pair.Member.Bytes, pair.Score));
+            return GeoSearch.Run(entries, query, centerLongitude, centerLatitude);
         }
 
         private static double MetersPerUnit(GeoUnitEnum unit)
         {
-            string name = unit == GeoUnitEnum.Kilometers ? "km"
-                : unit == GeoUnitEnum.Feet ? "ft"
-                : unit == GeoUnitEnum.Miles ? "mi" : "m";
-            double perUnit;
-            GeoMath.TryGetUnit(name, out perUnit);
-            return perUnit;
-        }
-
-        private static int CompareAscending(GeoSearchItem a, GeoSearchItem b)
-        {
-            return a.Distance.CompareTo(b.Distance);
-        }
-
-        private static int CompareDescending(GeoSearchItem a, GeoSearchItem b)
-        {
-            return b.Distance.CompareTo(a.Distance);
+            return GeoSearch.MetersPerUnit(unit);
         }
 
         #endregion

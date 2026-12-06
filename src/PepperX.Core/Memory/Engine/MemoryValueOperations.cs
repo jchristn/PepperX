@@ -324,6 +324,16 @@ namespace PepperX.Core.Memory.Engine
                     bool created;
                     stream.GetOrCreateConsumer(group, new ByteKey(consumer), nowMs, out created);
                 }
+
+                foreach (StreamPendingEntry pending in snapshot.PendingEntries)
+                {
+                    // A pending entry keeps its owner, delivery time, and count (an owner the snapshot did not list
+                    // is created, as the Durable engine does).
+                    bool created;
+                    MemoryStreamConsumer owner = stream.GetOrCreateConsumer(group, new ByteKey(pending.Consumer), nowMs, out created);
+                    MemoryStreamPendingEntry entry = stream.Deliver(group, owner, pending.Id, pending.DeliveredUnixMs);
+                    entry.DeliveryCount = pending.DeliveryCount;
+                }
             }
 
             return stream;

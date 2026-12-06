@@ -66,7 +66,11 @@ namespace PepperX.Core.Database.Postgresql
                         bytes += PostgresqlMemberBytes.SortedSetMember(point.Member);
                     }
                 }
-                if (added > 0 || updated > 0) s.Changed(container, extent, added, bytes, "zadd");
+                if (added > 0 || updated > 0)
+                {
+                    s.Changed(container, extent, added, bytes, "zadd");
+                    s.MarkGeo(extent);
+                }
                 return new CountResult { Count = added + (request.ReturnChanged ? updated : 0) };
             }, token);
         }
@@ -156,7 +160,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 List<GeoSearchItem> items = await GeoSearchCoreAsync(s, context.Container, request.Source, request.Query, token).ConfigureAwait(false);
                 List<SortedSetEntry> entries = new List<SortedSetEntry>(items.Count);
-                foreach (GeoSearchItem item in items) entries.Add(new SortedSetEntry(item.Member, request.StoreDistance ? item.Distance : (double)item.Hash));
+                foreach (GeoSearchItem item in items) entries.Add(new SortedSetEntry(item.Member, request.StoreDistance ? item.Distance : item.Score));
                 long count = await ZStoreAsync(s, context.Container, request.Destination, entries, "geosearchstore", token).ConfigureAwait(false);
                 return new CountResult { Count = count };
             }, token);
@@ -191,72 +195,14 @@ namespace PepperX.Core.Database.Postgresql
                 GeoHash.Decode(GeoBits(centre.Value), out centreLongitude, out centreLatitude);
             }
 
-            double factor = GeoMetersPerUnit(query.Unit);
-            SortOrderEnum order = query.Order;
-            if (order == SortOrderEnum.None && query.Count > 0 && !query.Any) order = SortOrderEnum.Ascending;
-
             List<SortedSetEntry> all = await s.Pg.SortedSets.ReadAllAsync(s.Connection, s.Transaction, extent.Id, token).ConfigureAwait(false);
-            foreach (SortedSetEntry e in all)
-            {
-                double longitude;
-                double latitude;
-                GeoHash.Decode(GeoBits(e.Score), out longitude, out latitude);
-                double meters;
-                if (!GeoWithin(query, factor, centreLongitude, centreLatitude, longitude, latitude, out meters)) continue;
-                items.Add(new GeoSearchItem
-                {
-                    Member = e.Member,
-                    Distance = meters / factor,
-                    Hash = (long)GeoBits(e.Score),
-                    Longitude = longitude,
-                    Latitude = latitude
-                });
-                if (query.Any && query.Count > 0 && items.Count >= query.Count) break;
-            }
-
-            if (order == SortOrderEnum.Ascending) items.Sort(GeoCompareDistance);
-            else if (order == SortOrderEnum.Descending) items.Sort((a, b) => GeoCompareDistance(b, a));
-            if (query.Count > 0 && items.Count > query.Count) items.RemoveRange((int)query.Count, items.Count - (int)query.Count);
+            items = GeoSearch.Run(all, query, centreLongitude, centreLatitude);
             return items;
-        }
-
-        /// <summary>
-        /// Redis's exact shape test: within the radius, or within half the box height in latitude and half the box
-        /// width in longitude measured along the point's latitude.
-        /// </summary>
-        /// <param name="query">Query.</param>
-        /// <param name="factor">Meters per unit.</param>
-        /// <param name="centreLongitude">Centre longitude.</param>
-        /// <param name="centreLatitude">Centre latitude.</param>
-        /// <param name="longitude">Point longitude.</param>
-        /// <param name="latitude">Point latitude.</param>
-        /// <param name="meters">Distance from the centre in meters.</param>
-        /// <returns>True when inside.</returns>
-        private static bool GeoWithin(GeoSearchQuery query, double factor, double centreLongitude, double centreLatitude, double longitude, double latitude, out double meters)
-        {
-            meters = 0;
-            if (query.Shape == GeoShapeEnum.Box)
-            {
-                if (GeoMath.LatitudeDistance(latitude, centreLatitude) > query.Height * factor / 2) return false;
-                if (GeoMath.Distance(longitude, latitude, centreLongitude, latitude) > query.Width * factor / 2) return false;
-                meters = GeoMath.Distance(centreLongitude, centreLatitude, longitude, latitude);
-                return true;
-            }
-            meters = GeoMath.Distance(centreLongitude, centreLatitude, longitude, latitude);
-            return meters <= query.Radius * factor;
-        }
-
-        private static int GeoCompareDistance(GeoSearchItem a, GeoSearchItem b)
-        {
-            int c = a.Distance.CompareTo(b.Distance);
-            return c != 0 ? c : a.Hash.CompareTo(b.Hash);
         }
 
         private static ulong GeoBits(double score)
         {
-            if (Double.IsNaN(score) || score <= 0) return 0;
-            if (score >= 18446744073709551615.0) return UInt64.MaxValue;
-            return (ulong)score;
+            return GeoSearch.ScoreToBits(score);
         }
 
         private static double GeoMetersPerUnit(GeoUnitEnum unit)

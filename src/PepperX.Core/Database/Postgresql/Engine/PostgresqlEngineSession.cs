@@ -14,6 +14,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Services;
     using PepperX.Core.Storage;
@@ -184,6 +185,17 @@ namespace PepperX.Core.Database.Postgresql
 
                 if (change.Command != null)
                 {
+                    if (change.Extent.ValueType == ValueTypeEnum.SortedSet)
+                    {
+                        // A sorted set last written by a GEO* command is a geo key (metadata EncodingHint, section 3.1).
+                        string? hint = change.Geo ? ValueEncodingHints.Geo : null;
+                        if (!String.Equals(hint, change.Extent.EncodingHint, StringComparison.Ordinal))
+                        {
+                            await Pg.Structured.SetEncodingHintAsync(Connection, Transaction, change.Extent.Id, hint, token).ConfigureAwait(false);
+                            change.Extent.EncodingHint = hint;
+                        }
+                    }
+
                     QueueEvent(ObjectEventTypeEnum.Modified, change.Container, change.Extent, change.Command);
                 }
 
@@ -475,7 +487,22 @@ namespace PepperX.Core.Database.Postgresql
             }
             record.CountDelta += countDelta;
             record.BytesDelta += bytesDelta;
-            if (command != null) record.Command = command;
+            if (command != null)
+            {
+                record.Command = command;
+                record.Geo = command.StartsWith("geo", StringComparison.Ordinal);
+            }
+        }
+
+        /// <summary>
+        /// Mark a changed sorted set as written by a <c>GEO*</c> command whose event name is not a geo name
+        /// (<c>GEOADD</c> publishes <c>zadd</c>), so its encoding hint becomes <c>geo</c>.
+        /// </summary>
+        /// <param name="extent">Row, already passed to <see cref="Changed"/>.</param>
+        internal void MarkGeo(Extent extent)
+        {
+            ChangeRecord? record = Find(extent.Id);
+            if (record != null) record.Geo = true;
         }
 
         /// <summary>
@@ -874,6 +901,8 @@ namespace PepperX.Core.Database.Postgresql
             internal string? Command { get; set; }
 
             internal bool Deleted { get; set; }
+
+            internal bool Geo { get; set; }
 
             internal ChangeRecord(DataTypeContainer container, Extent extent)
             {

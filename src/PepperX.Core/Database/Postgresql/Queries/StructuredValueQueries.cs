@@ -24,6 +24,12 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "SELECT version, member_count, member_bytes FROM t;";
 
         /// <summary>
+        /// Set a row's encoding hint (<c>geo</c> on a sorted set last written by a <c>GEO*</c> command). Parameters
+        /// <c>@id</c>, <c>@hint</c>.
+        /// </summary>
+        internal const string SetEncodingHint = "UPDATE extents SET encoding_hint = @hint WHERE id = @id;";
+
+        /// <summary>
         /// Read a live active row by key, locking it for the rest of the transaction. Parameters <c>@cid</c>,
         /// <c>@key</c>; the column list is appended by the caller.
         /// </summary>

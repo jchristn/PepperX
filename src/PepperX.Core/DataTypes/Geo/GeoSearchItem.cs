@@ -30,6 +30,11 @@ namespace PepperX.Core.DataTypes.Geo
         public long Hash { get; set; }
 
         /// <summary>
+        /// The member's sorted-set score as stored (what a store without <c>STOREDIST</c> writes).
+        /// </summary>
+        public double Score { get; set; }
+
+        /// <summary>
         /// Decoded longitude.
         /// </summary>
         public double Longitude { get; set; }

@@ -27,6 +27,11 @@ namespace PepperX.Core.DataTypes
 
         private static readonly double _DegToRad = Math.PI / 180.0;
 
+        // glibc's libm is what Redis computes with; elsewhere (Apple's libm, musl) the platform functions can differ
+        // from it in the last place, and the correctly rounded functions agree with glibc far more often.
+        private static readonly bool _PlatformIsGlibc = System.OperatingSystem.IsLinux()
+            && System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier.IndexOf("musl", StringComparison.OrdinalIgnoreCase) < 0;
+
         #endregion
 
         #region Public-Methods
@@ -43,13 +48,28 @@ namespace PepperX.Core.DataTypes
         {
             double lon1r = lon1 * _DegToRad;
             double lon2r = lon2 * _DegToRad;
-            double v = Math.Sin((lon2r - lon1r) / 2);
+            double v = Sin((lon2r - lon1r) / 2);
             if (v == 0.0) return LatitudeDistance(lat1, lat2);
             double lat1r = lat1 * _DegToRad;
             double lat2r = lat2 * _DegToRad;
-            double u = Math.Sin((lat2r - lat1r) / 2);
-            double a = u * u + Math.Cos(lat1r) * Math.Cos(lat2r) * v * v;
-            return 2.0 * EarthRadiusMeters * Math.Asin(Math.Sqrt(a));
+            double u = Sin((lat2r - lat1r) / 2);
+            double a = u * u + Cos(lat1r) * Cos(lat2r) * v * v;
+            return 2.0 * EarthRadiusMeters * Asin(Math.Sqrt(a));
+        }
+
+        internal static double Sin(double x)
+        {
+            return _PlatformIsGlibc ? Math.Sin(x) : RoundedMath.Sin(x);
+        }
+
+        internal static double Cos(double x)
+        {
+            return _PlatformIsGlibc ? Math.Cos(x) : RoundedMath.Cos(x);
+        }
+
+        internal static double Asin(double x)
+        {
+            return _PlatformIsGlibc ? Math.Asin(x) : RoundedMath.Asin(x);
         }
 
         /// <summary>

@@ -60,6 +60,8 @@ namespace PepperX.Core.DataTypes.Envelopes
                     {
                         Entries = x.Entries.OrderBy(e => e.Id).Skip(skip).Take(takeInt).ToList(),
                         LastId = x.LastId,
+                        EntriesAdded = x.EntriesAdded,
+                        MaxDeletedId = x.MaxDeletedId,
                         Groups = x.Groups.OrderBy(g => g.Name, ByteOrder.Instance).ToList()
                     };
                     break;
