@@ -7,6 +7,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Threading.Tasks;
     using Npgsql;
     using NpgsqlTypes;
+    using PepperX.Core.Caching;
     using PepperX.Core.Database.Postgresql.Implementations;
     using PepperX.Core.Database.Postgresql.Queries;
     using PepperX.Core.DataTypes.Engine;
@@ -555,7 +556,16 @@ namespace PepperX.Core.Database.Postgresql
         {
             if (!_Containers.TryGetValue(container.Id, out Container? row))
             {
-                row = await Pg.Containers.ReadByIdAsync(container.Id, token).ConfigureAwait(false);
+                // On this session's connection: a second pooled connection while holding key locks could starve
+                // the pool when many commands wait on one key.
+                await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlContainerMethods.Columns + EngineQueries.ContainerByIdWhere))
+                {
+                    cmd.Parameters.AddWithValue("cid", container.Id);
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        row = await reader.ReadAsync(token).ConfigureAwait(false) ? Converters.ReadContainer(reader) : null;
+                    }
+                }
                 _Containers[container.Id] = row;
             }
             if (row == null) throw new ContainerNotFoundException(container.Name);
@@ -653,13 +663,13 @@ namespace PepperX.Core.Database.Postgresql
             if (_StagedById.TryGetValue(extent.Id, out StagedObjectWrite? staged)) return staged.Payload;
             if (extent.SizeBytes == 0) return Array.Empty<byte>();
 
-            Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
-            await using (ObjectReadHandle? handle = await Engine.Reads.ReadAsync(info.Name, extent.Key, null, null, token).ConfigureAwait(false))
+            // The cache when it holds this very extent; otherwise the extent file. No read lease is taken: engine
+            // writers are serialized by the key lock this command holds, and a lease would need a second pooled
+            // connection while holding the lock (pool starvation under contention).
+            ContainerCache? cache = Engine.Cache.Get(container.Id);
+            if (cache != null && cache.TryGet(extent.Key, out CachedObject? hit) && hit != null && String.Equals(hit.ExtentId, extent.Id, StringComparison.Ordinal))
             {
-                if (handle != null && String.Equals(handle.Extent.Id, extent.Id, StringComparison.Ordinal))
-                {
-                    return await DrainAsync(handle.Payload, extent.SizeBytes, token).ConfigureAwait(false);
-                }
+                return hit.Payload;
             }
 
             await using (ExtentPayloadStream payload = await Engine.Storage.OpenReadAsync(extent.StorageLocation, false, token).ConfigureAwait(false))

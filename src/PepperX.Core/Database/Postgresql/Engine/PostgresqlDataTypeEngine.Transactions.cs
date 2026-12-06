@@ -34,6 +34,8 @@ namespace PepperX.Core.Database.Postgresql
 
             for (int attempt = 0; ; attempt++)
             {
+                PostgresqlEngineSession? done = null;
+                DataTypeTransactionResult? executed = null;
                 await using (NpgsqlConnection connection = await Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
                 {
                     NpgsqlTransaction tx = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, token).ConfigureAwait(false);
@@ -83,8 +85,8 @@ namespace PepperX.Core.Database.Postgresql
                         await tx.CommitAsync(token).ConfigureAwait(false);
                         committed = true;
                         await tx.DisposeAsync().ConfigureAwait(false);
-                        await session.AfterCommitAsync().ConfigureAwait(false);
-                        return result;
+                        done = session;
+                        executed = result;
                     }
                     catch (PostgresException ex) when (!committed && attempt < _ConflictRetries && IsTransient(ex))
                     {
@@ -96,6 +98,12 @@ namespace PepperX.Core.Database.Postgresql
                         if (!committed) await RollbackAsync(tx, session).ConfigureAwait(false);
                         throw;
                     }
+                }
+                if (done != null && executed != null)
+                {
+                    // After the connection is back in the pool (see RunLockedAsync).
+                    await done.AfterCommitAsync().ConfigureAwait(false);
+                    return executed;
                 }
                 await Task.Delay(5 * (attempt + 1), token).ConfigureAwait(false);
             }

@@ -75,6 +75,11 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// <summary>
         /// Read a container's default time-to-live. Returns no row when the container does not exist.
         /// </summary>
+        /// <summary>
+        /// Where clause (appended to the container column list) for one container by id.
+        /// </summary>
+        internal const string ContainerByIdWhere = " FROM containers WHERE id = @cid;";
+
         internal const string ContainerDefaultTtl = "SELECT default_ttl_seconds FROM containers WHERE id = @cid;";
 
         /// <summary>

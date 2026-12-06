@@ -77,6 +77,12 @@ namespace PepperX.Core.Database.Postgresql
         /// <summary>The string ceiling: the smaller of <c>Storage.MaxObjectBytes</c> and Redis's 512 MiB.</summary>
         internal long MaxStringBytes { get; }
 
+        /// <summary>
+        /// Test hook: runs after a single command's body and bookkeeping, just before its transaction commits, with
+        /// the command's connection (fault injection and connection-drop tests). Null in production.
+        /// </summary>
+        internal Func<NpgsqlConnection, CancellationToken, Task>? BeforeCommitHook { get; set; }
+
         #endregion
 
         #region Private-Members
@@ -177,6 +183,8 @@ namespace PepperX.Core.Database.Postgresql
 
             for (int attempt = 0; ; attempt++)
             {
+                PostgresqlEngineSession? done = null;
+                T result = default!;
                 await using (NpgsqlConnection connection = await Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
                 {
                     NpgsqlTransaction tx = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, token).ConfigureAwait(false);
@@ -185,14 +193,14 @@ namespace PepperX.Core.Database.Postgresql
                     try
                     {
                         await session.LockAsync(ordered, context.NowUtc, token).ConfigureAwait(false);
-                        T result = await body(session).ConfigureAwait(false);
+                        result = await body(session).ConfigureAwait(false);
                         await session.EndCommandAsync(token).ConfigureAwait(false);
                         session.KeepCommand();
+                        if (BeforeCommitHook != null) await BeforeCommitHook(connection, token).ConfigureAwait(false);
                         await tx.CommitAsync(token).ConfigureAwait(false);
                         committed = true;
                         await tx.DisposeAsync().ConfigureAwait(false);
-                        await session.AfterCommitAsync().ConfigureAwait(false);
-                        return result;
+                        done = session;
                     }
                     catch (PostgresException ex) when (!committed && attempt < _ConflictRetries && IsTransient(ex))
                     {
@@ -204,6 +212,14 @@ namespace PepperX.Core.Database.Postgresql
                         if (!committed) await RollbackAsync(tx, session).ConfigureAwait(false);
                         throw;
                     }
+                }
+                if (done != null)
+                {
+                    // After the connection is back in the pool: the after-commit work (file destruction, lease
+                    // drains, snapshot notification) takes connections of its own, and holding this one meanwhile
+                    // could exhaust the pool when many commands finish at once.
+                    await done.AfterCommitAsync().ConfigureAwait(false);
+                    return result;
                 }
                 await Task.Delay(5 * (attempt + 1), token).ConfigureAwait(false);
             }
