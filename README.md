@@ -41,7 +41,7 @@ else your application needs, without a schema change.
 
 Objects live in **containers**, which map one-to-one onto S3 buckets and onto RESP databases. The same
 data is reachable over five protocols at once, against one namespace with no synchronization between
-them. Which protocol a client uses is a property of the client, not a copy of the data.
+them, so every protocol sees the same copy of the data.
 
 | Protocol | Port | Use it for |
 |---|---|---|
@@ -75,8 +75,8 @@ node.
 **A single backend for many kinds of client.** One namespace answers to five protocols at once, so an
 application backend on HTTP, a data pipeline on S3, a service that speaks Redis, and an LLM agent on
 MCP all read and write the same objects. A hash written with `HSET` reads as JSON over REST, and a
-sorted set written as JSON over REST answers `ZRANGE` over RESP. You add a protocol by pointing a
-different client at the same node, not by standing up another store and keeping it in sync.
+sorted set written as JSON over REST answers `ZRANGE` over RESP. Adding a protocol means pointing a
+different client at the same node; there is no second store to keep in sync.
 
 **Redis data types without a separate Redis.** Hashes, lists, sets, sorted sets, streams with consumer
 groups, geospatial indexes, HyperLogLog, bitmaps, JSON, the probabilistic sketches, time series, vector
@@ -212,7 +212,7 @@ of the Durable stack start is set by `COMPOSE_PROFILES`:
 | `telemetry` | One node, dashboard, bundled telemetry |
 | *(empty)* | One node and dashboard; telemetry goes to the collector at `PEPPERX_OTLP_ENDPOINT`, or nowhere with `PEPPERX_TELEMETRY_ENABLED=false` |
 
-**A single Durable node is a supported configuration**, not a demo mode. Everything works the same:
+**A single Durable node is a supported production configuration.** Everything works the same:
 every protocol and data type, expiry and the sweeper, notifications, backups, rehydration. What you
 give up is what a second node buys:
 

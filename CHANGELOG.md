@@ -365,7 +365,7 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   SHA-256 alongside its MD5. In-progress uploads (and, per upload, their parts) are surfaced and
   manageable in the dashboard (a dedicated Uploads page and an upload-detail parts modal).
 - **Per-container multipart-upload expiry.** A container may override the system-wide
-  `S3.MultipartUploadExpiryDays` with its own `MultipartUploadExpiryDays` (`1`–`365`, `null` inherits the
+  `S3.MultipartUploadExpiryDays` with its own `MultipartUploadExpiryDays` (`1` to `365`, `null` inherits the
   default). The value can be set on create (alongside `Cache` and `RespDatabaseIndex`) or changed later
   via the new `PUT /v1.0/containers/{container}/multipart-expiry` endpoint (body `{"Days": <int|null>}`,
   `null` clears the override); it is returned as `MultipartUploadExpiryDays` on every `ContainerResponse`.

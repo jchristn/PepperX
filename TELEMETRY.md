@@ -69,7 +69,7 @@ it on wherever you have a collector to receive it.
     "Metrics": true,                          // export the metrics pillar
     "Traces": true,                           // export the traces pillar
     "Logs": true,                             // export the logs pillar (with trace correlation)
-    "SamplingRatio": 1.0,                     // head-based trace sampling, 0.0–1.0
+    "SamplingRatio": 1.0,                     // head-based trace sampling, 0.0 to 1.0
     "IncludeRuntimeMetrics": true,            // .NET GC/heap/threads/JIT
     "IncludeProcessMetrics": true,            // working set, uptime, thread count
     "ExportIntervalMs": 15000,                // OTLP metric export cadence
