@@ -1,0 +1,360 @@
+"""Convenience wrappers for the common operations of each data type.
+
+Every wrapper is a thin call to the command interface. They are shared by every client through
+:class:`DataTypeCommands`: on :class:`~pepperx.PepperXClient` a wrapper returns its result, and on
+the asynchronous clients it returns an awaitable of the same result. The documented return type is
+the result after awaiting.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Callable, Dict, List, Optional, Sequence, TypeVar, Union
+
+from .values import (
+    Argument,
+    CommandReply,
+    CommandRequest,
+    StreamEntry,
+    TimeSeriesSample,
+    VectorMatch,
+    _entries_from_pairs,
+    _flatten_fields,
+    _stream_entries,
+)
+
+T = TypeVar("T")
+
+
+def _none(reply: CommandReply) -> None:
+    return None
+
+
+def _int(reply: CommandReply) -> int:
+    return reply.as_integer() or 0
+
+
+def _opt_int(reply: CommandReply) -> Optional[int]:
+    return reply.as_integer()
+
+
+def _bool(reply: CommandReply) -> bool:
+    return bool(reply.as_boolean())
+
+
+def _str(reply: CommandReply) -> Optional[str]:
+    return reply.as_string()
+
+
+def _strs(reply: CommandReply) -> List[str]:
+    return reply.as_string_list()
+
+
+def _double(reply: CommandReply) -> float:
+    return reply.as_double() or 0.0
+
+
+def _opt_double(reply: CommandReply) -> Optional[float]:
+    return reply.as_double()
+
+
+def _map(reply: CommandReply) -> Dict[str, str]:
+    return {k: v.as_string() or "" for k, v in reply.as_map().items()}
+
+
+def _json(reply: CommandReply) -> Any:
+    text = reply.as_string()
+    return None if text is None else json.loads(text)
+
+
+def _samples(reply: CommandReply) -> List[TimeSeriesSample]:
+    result: List[TimeSeriesSample] = []
+    for item in reply.as_array():
+        pair = item.as_array()
+        if len(pair) == 2:
+            result.append(TimeSeriesSample(timestamp=pair[0].as_integer() or 0, value=pair[1].as_double() or 0.0))
+    return result
+
+
+def _matches(reply: CommandReply) -> List[VectorMatch]:
+    return [VectorMatch(element=k, score=v.as_double() or 0.0) for k, v in reply.as_map().items()]
+
+
+class DataTypeCommands:
+    """Mixin with one method per common data-type operation, each a single command."""
+
+    def _run(self, container: str, request: CommandRequest, convert: Callable[[CommandReply], T]) -> Any:
+        """Execute ``request`` and convert its reply; implemented by each client."""
+        raise NotImplementedError
+
+    def _cmd(
+        self,
+        container: str,
+        key: Optional[str],
+        command: str,
+        arguments: Sequence[Argument],
+        convert: Callable[[CommandReply], T],
+    ) -> Any:
+        return self._run(container, CommandRequest(command=command, arguments=list(arguments), key=key), convert)
+
+    # ------------------------------------------------------------------ strings and keys
+
+    def increment(self, container: str, key: str, by: int = 1) -> Any:
+        """``INCRBY``: add ``by`` to an integer string and return the new value (int)."""
+        return self._cmd(container, key, "INCRBY", [by], _int)
+
+    def key_type(self, container: str, key: str) -> Any:
+        """``TYPE``: the Redis type name of the key, ``none`` when missing (str)."""
+        return self._cmd(container, key, "TYPE", [], lambda r: r.as_string() or "none")
+
+    # ------------------------------------------------------------------------- hashes
+
+    def hash_set(self, container: str, key: str, fields: Dict[str, Argument]) -> Any:
+        """``HSET``: set fields and return how many were new (int)."""
+        return self._cmd(container, key, "HSET", _flatten_fields(fields), _int)
+
+    def hash_get(self, container: str, key: str, field: str) -> Any:
+        """``HGET``: a field's value, or None (Optional[str])."""
+        return self._cmd(container, key, "HGET", [field], _str)
+
+    def hash_get_all(self, container: str, key: str) -> Any:
+        """``HGETALL``: every field and value (Dict[str, str])."""
+        return self._cmd(container, key, "HGETALL", [], _map)
+
+    def hash_delete(self, container: str, key: str, *fields: str) -> Any:
+        """``HDEL``: delete fields and return how many existed (int)."""
+        return self._cmd(container, key, "HDEL", list(fields), _int)
+
+    def hash_increment_by(self, container: str, key: str, field: str, by: int = 1) -> Any:
+        """``HINCRBY``: add to an integer field and return the new value (int)."""
+        return self._cmd(container, key, "HINCRBY", [field, by], _int)
+
+    # -------------------------------------------------------------------------- lists
+
+    def list_push(self, container: str, key: str, values: Sequence[Argument], left: bool = False) -> Any:
+        """``RPUSH`` (or ``LPUSH`` with ``left``): append values and return the new length (int)."""
+        return self._cmd(container, key, "LPUSH" if left else "RPUSH", list(values), _int)
+
+    def list_pop(self, container: str, key: str, left: bool = True) -> Any:
+        """``LPOP`` (or ``RPOP``): remove and return one item, or None (Optional[str])."""
+        return self._cmd(container, key, "LPOP" if left else "RPOP", [], _str)
+
+    def list_range(self, container: str, key: str, start: int = 0, stop: int = -1) -> Any:
+        """``LRANGE``: items from ``start`` to ``stop`` inclusive (List[str])."""
+        return self._cmd(container, key, "LRANGE", [start, stop], _strs)
+
+    def list_length(self, container: str, key: str) -> Any:
+        """``LLEN``: the list length (int)."""
+        return self._cmd(container, key, "LLEN", [], _int)
+
+    # --------------------------------------------------------------------------- sets
+
+    def set_add(self, container: str, key: str, members: Sequence[Argument]) -> Any:
+        """``SADD``: add members and return how many were new (int)."""
+        return self._cmd(container, key, "SADD", list(members), _int)
+
+    def set_remove(self, container: str, key: str, members: Sequence[Argument]) -> Any:
+        """``SREM``: remove members and return how many existed (int)."""
+        return self._cmd(container, key, "SREM", list(members), _int)
+
+    def set_members(self, container: str, key: str) -> Any:
+        """``SMEMBERS``: every member (List[str])."""
+        return self._cmd(container, key, "SMEMBERS", [], _strs)
+
+    def set_is_member(self, container: str, key: str, member: Argument) -> Any:
+        """``SISMEMBER``: whether ``member`` is in the set (bool)."""
+        return self._cmd(container, key, "SISMEMBER", [member], _bool)
+
+    # -------------------------------------------------------------------- sorted sets
+
+    def sorted_set_add(self, container: str, key: str, members: Dict[str, float]) -> Any:
+        """``ZADD``: add or update members with scores and return how many were new (int)."""
+        arguments: List[Argument] = []
+        for member, score in members.items():
+            arguments.append(score)
+            arguments.append(member)
+        return self._cmd(container, key, "ZADD", arguments, _int)
+
+    def sorted_set_increment_by(self, container: str, key: str, member: str, by: float) -> Any:
+        """``ZINCRBY``: add to a member's score and return the new score (float)."""
+        return self._cmd(container, key, "ZINCRBY", [by, member], _double)
+
+    def sorted_set_score(self, container: str, key: str, member: str) -> Any:
+        """``ZSCORE``: a member's score, or None (Optional[float])."""
+        return self._cmd(container, key, "ZSCORE", [member], _opt_double)
+
+    def sorted_set_range(
+        self, container: str, key: str, start: int = 0, stop: int = -1, descending: bool = False
+    ) -> Any:
+        """``ZRANGE ... WITHSCORES``: members and scores by rank (List[SortedSetEntry])."""
+        arguments: List[Argument] = [start, stop]
+        if descending:
+            arguments.append("REV")
+        arguments.append("WITHSCORES")
+        return self._cmd(container, key, "ZRANGE", arguments, _entries_from_pairs)
+
+    def sorted_set_rank(self, container: str, key: str, member: str, descending: bool = False) -> Any:
+        """``ZRANK`` (or ``ZREVRANK``): a member's rank, or None (Optional[int])."""
+        return self._cmd(container, key, "ZREVRANK" if descending else "ZRANK", [member], _opt_int)
+
+    # ------------------------------------------------------------------------ streams
+
+    def stream_add(
+        self,
+        container: str,
+        key: str,
+        fields: Union[Dict[str, Argument], Sequence[Argument]],
+        id: str = "*",
+    ) -> Any:
+        """``XADD``: append an entry and return its id (str)."""
+        return self._cmd(container, key, "XADD", [id, *_flatten_fields(fields)], lambda r: r.as_string() or "")
+
+    def stream_range(
+        self, container: str, key: str, start: str = "-", end: str = "+", count: Optional[int] = None
+    ) -> Any:
+        """``XRANGE``: entries between two ids (List[StreamEntry])."""
+        arguments: List[Argument] = [start, end]
+        if count is not None:
+            arguments += ["COUNT", count]
+        return self._cmd(container, key, "XRANGE", arguments, _stream_entries)
+
+    def stream_length(self, container: str, key: str) -> Any:
+        """``XLEN``: the number of entries (int)."""
+        return self._cmd(container, key, "XLEN", [], _int)
+
+    def stream_create_group(
+        self, container: str, key: str, group: str, id: str = "$", mk_stream: bool = True
+    ) -> Any:
+        """``XGROUP CREATE``: create a consumer group starting after ``id`` (None)."""
+        arguments: List[Argument] = ["CREATE", group, id]
+        if mk_stream:
+            arguments.append("MKSTREAM")
+        return self._cmd(container, key, "XGROUP", arguments, _none)
+
+    def stream_read_group(
+        self, container: str, key: str, group: str, consumer: str, count: int = 10, id: str = ">"
+    ) -> Any:
+        """``XREADGROUP``: read entries for a consumer; ``>`` reads new ones (List[StreamEntry])."""
+        arguments: List[Argument] = ["GROUP", group, consumer, "COUNT", count, "STREAMS", key, id]
+
+        def convert(reply: CommandReply) -> List[StreamEntry]:
+            if reply.is_null:
+                return []
+            streams = reply.as_map()
+            entries = streams.get(key)
+            return _stream_entries(entries) if entries is not None else []
+
+        return self._cmd(container, None, "XREADGROUP", arguments, convert)
+
+    def stream_ack(self, container: str, key: str, group: str, *ids: str) -> Any:
+        """``XACK``: acknowledge entries and return how many were pending (int)."""
+        return self._cmd(container, key, "XACK", [group, *ids], _int)
+
+    # --------------------------------------------------------------------------- JSON
+
+    def json_set(self, container: str, key: str, value: Any, path: str = "$") -> Any:
+        """``JSON.SET``: set the document (or the part at ``path``) to ``value`` (bool)."""
+        return self._cmd(container, key, "JSON.SET", [path, json.dumps(value)], lambda r: r.as_string() == "OK")
+
+    def json_get(self, container: str, key: str, path: Optional[str] = None) -> Any:
+        """``JSON.GET``: the document, or with a ``$`` path the array of matches, or None (Any)."""
+        return self._cmd(container, key, "JSON.GET", [path] if path else [], _json)
+
+    # -------------------------------------------------------------------------- Bloom
+
+    def bloom_reserve(self, container: str, key: str, error_rate: float, capacity: int) -> Any:
+        """``BF.RESERVE``: create a Bloom filter with an error rate and capacity (None)."""
+        return self._cmd(container, key, "BF.RESERVE", [error_rate, capacity], _none)
+
+    def bloom_add(self, container: str, key: str, item: Argument) -> Any:
+        """``BF.ADD``: add an item; True when it was not already present (bool)."""
+        return self._cmd(container, key, "BF.ADD", [item], _bool)
+
+    def bloom_exists(self, container: str, key: str, item: Argument) -> Any:
+        """``BF.EXISTS``: whether the item may have been added (bool)."""
+        return self._cmd(container, key, "BF.EXISTS", [item], _bool)
+
+    # -------------------------------------------------------------------- time series
+
+    def time_series_create(
+        self,
+        container: str,
+        key: str,
+        retention_ms: Optional[int] = None,
+        labels: Optional[Dict[str, str]] = None,
+    ) -> Any:
+        """``TS.CREATE``: create a series with optional retention and labels (None)."""
+        arguments: List[Argument] = []
+        if retention_ms is not None:
+            arguments += ["RETENTION", retention_ms]
+        if labels:
+            arguments.append("LABELS")
+            arguments += _flatten_fields(dict(labels))
+        return self._cmd(container, key, "TS.CREATE", arguments, _none)
+
+    def time_series_add(self, container: str, key: str, value: float, timestamp: Union[int, str] = "*") -> Any:
+        """``TS.ADD``: add a sample (``*`` is now) and return its timestamp in ms (int)."""
+        return self._cmd(container, key, "TS.ADD", [timestamp, value], _int)
+
+    def time_series_range(
+        self,
+        container: str,
+        key: str,
+        from_timestamp: Union[int, str] = "-",
+        to_timestamp: Union[int, str] = "+",
+        aggregation: Optional[str] = None,
+        bucket_ms: Optional[int] = None,
+    ) -> Any:
+        """``TS.RANGE``: samples between two timestamps, optionally aggregated (List[TimeSeriesSample])."""
+        arguments: List[Argument] = [from_timestamp, to_timestamp]
+        if aggregation:
+            arguments += ["AGGREGATION", aggregation, bucket_ms if bucket_ms is not None else 1000]
+        return self._cmd(container, key, "TS.RANGE", arguments, _samples)
+
+    # ------------------------------------------------------------------------ vectors
+
+    def vector_add(
+        self,
+        container: str,
+        key: str,
+        element: str,
+        vector: Sequence[float],
+        attributes: Optional[Any] = None,
+    ) -> Any:
+        """``VADD``: add or update an element with its vector and JSON attributes (bool: added)."""
+        arguments: List[Argument] = ["VALUES", len(vector), *[float(v) for v in vector], element]
+        if attributes is not None:
+            arguments += ["SETATTR", json.dumps(attributes)]
+        return self._cmd(container, key, "VADD", arguments, _bool)
+
+    def vector_similar(
+        self, container: str, key: str, query: Union[Sequence[float], str], count: int = 10
+    ) -> Any:
+        """``VSIM``: the elements most similar to a vector or to an element (List[VectorMatch])."""
+        arguments: List[Argument]
+        if isinstance(query, str):
+            arguments = ["ELE", query]
+        else:
+            arguments = ["VALUES", len(query), *[float(v) for v in query]]
+        arguments += ["WITHSCORES", "COUNT", count]
+        return self._cmd(container, key, "VSIM", arguments, _matches)
+
+    # ------------------------------------------------------------------------- search
+
+    def search_index(self, container: str, index: str, query: str, *arguments: Argument) -> Any:
+        """``FT.SEARCH``: run a Query Engine search (CommandReply)."""
+        return self._cmd(container, None, "FT.SEARCH", [index, query, *arguments], lambda r: r)
+
+    def aggregate_index(self, container: str, index: str, query: str, *arguments: Argument) -> Any:
+        """``FT.AGGREGATE``: run a Query Engine aggregation (CommandReply)."""
+        return self._cmd(container, None, "FT.AGGREGATE", [index, query, *arguments], lambda r: r)
+
+    def list_indexes(self, container: str) -> Any:
+        """``FT._LIST``: the search index names (List[str])."""
+        return self._cmd(container, None, "FT._LIST", [], _strs)
+
+    def index_info(self, container: str, index: str) -> Any:
+        """``FT.INFO``: an index's definition and statistics (CommandReply)."""
+        return self._cmd(container, None, "FT.INFO", [index], lambda r: r)
+
+

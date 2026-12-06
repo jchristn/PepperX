@@ -10,28 +10,51 @@ from __future__ import annotations
 import base64
 import json
 from datetime import datetime
-from typing import Any, Dict, Iterator, List, Optional, Union
+from typing import Any, AsyncIterator, Callable, Dict, Iterator, List, Optional, Sequence, Type, TypeVar, Union
 from urllib.parse import quote, urlencode
 
 import httpx
 
-from .errors import PepperXError
+from .datatypes import DataTypeCommands
+from .errors import create_error
 from .models import (
     ApiError,
+    Backup,
+    BackupCreateRequest,
+    BackupRestoreRequest,
+    BackupRestoreResult,
     Container,
     EnumerationQuery,
     EnumerationResult,
     ExpiryCondition,
+    HealthInfo,
+    MemoryStatistics,
     Node,
     ObjectExpiryResult,
     ObjectMetadata,
     ObjectReadResult,
     ObjectWriteResult,
+    ServerMode,
     Statistics,
+    TopKeysResponse,
     UpdateExpiryRequest,
+    ValueType,
     _parse_optional_datetime,
     format_expiry,
 )
+from .values import (
+    VALUE_CONTENT_TYPE,
+    Argument,
+    CommandReply,
+    CommandRequest,
+    TransactionRequest,
+    TransactionResult,
+    ValueEnvelope,
+    ValueReadResult,
+)
+
+E = TypeVar("E", bound=ValueEnvelope)
+R = TypeVar("R")
 
 _DEFAULT_TIMEOUT = 100.0
 
@@ -103,18 +126,13 @@ def _raise_for_status(response: httpx.Response) -> None:
     if body:
         try:
             payload = json.loads(body)
-            raw = payload.get("Error")
-            if raw:
-                try:
-                    error_type = ApiError(raw)
-                except ValueError:
-                    error_type = ApiError.INTERNAL_ERROR
+            error_type = ApiError.parse(payload.get("Error"))
             if payload.get("Message"):
                 message = payload["Message"]
         except (ValueError, AttributeError):
             pass
 
-    raise PepperXError(error_type, response.status_code, message, body)
+    raise create_error(error_type, response.status_code, message, body)
 
 
 def _read_result(response: httpx.Response, data: bytes) -> ObjectReadResult:
@@ -155,7 +173,112 @@ def _objects_page(payload: Dict[str, Any]) -> EnumerationResult[ObjectMetadata]:
     )
 
 
-class PepperXClient:
+def _value_path(container: str, key: str, offset: Optional[int], count: Optional[int]) -> str:
+    """Build the object path with optional member paging."""
+    path = _object_path(container, key)
+    if offset is not None:
+        path += f"&offset={offset}"
+    if count is not None:
+        path += f"&count={count}"
+    return path
+
+
+def _value_result(key: str, response: httpx.Response) -> ValueReadResult:
+    """Build a value read result from an object GET response."""
+    headers = response.headers
+    value_type = ValueType.parse(headers.get("x-pepperx-value-type"))
+    content_type = (headers.get("content-type") or "").split(";")[0].strip().lower()
+    result = ValueReadResult(
+        key=key,
+        value_type=value_type,
+        version=int(headers.get("x-pepperx-version") or 0),
+        member_count=int(headers.get("x-pepperx-member-count") or 0),
+        expires_utc=_parse_optional_datetime(headers.get("x-pepperx-expires-utc")),
+        extent_id=headers.get("x-pepperx-extent-id"),
+    )
+    if value_type == ValueType.STRING and content_type != VALUE_CONTENT_TYPE:
+        result.data = response.content
+        return result
+    envelope = ValueEnvelope.parse(response.content)
+    result.value = envelope
+    result.value_type = envelope.type
+    result.truncated = envelope.truncated
+    if not result.member_count:
+        result.member_count = envelope.count
+    return result
+
+
+def _typed(result: Optional[ValueReadResult], cls: Type[E]) -> Optional[E]:
+    """Narrow a read result to an envelope class, raising TypeError when the key holds another type."""
+    if result is None:
+        return None
+    if not isinstance(result.value, cls):
+        raise TypeError(f"The key holds a {result.value_type.value}, not a {cls.TYPE.value}.")
+    return result.value
+
+
+def _command_path(container: str, key: Optional[str]) -> str:
+    """Build the command path."""
+    path = f"/v1.0/containers/{quote(container, safe='')}/command"
+    if key is not None:
+        path += f"?key={quote(key, safe='')}"
+    return path
+
+
+def _command_request(
+    key: Optional[str], command: Union[str, CommandRequest], arguments: Sequence[Argument], encoding: Optional[str]
+) -> CommandRequest:
+    """Normalize the arguments of ``execute_command`` into a request."""
+    if isinstance(command, CommandRequest):
+        if key is not None:
+            command.key = key
+        return command
+    return CommandRequest(command=command, arguments=list(arguments), key=key, argument_encoding=encoding)
+
+
+def _command_body(request: CommandRequest) -> Dict[str, Any]:
+    """The command body without the key, which travels in the query string."""
+    body = request.to_wire()
+    body.pop("Key", None)
+    return body
+
+
+def _backups_page(payload: Dict[str, Any]) -> EnumerationResult[Backup]:
+    """Build a backup page from the server's JSON."""
+    return EnumerationResult(
+        success=payload.get("Success", True),
+        max_results=payload.get("MaxResults", 100),
+        continuation_token=payload.get("ContinuationToken"),
+        end_of_results=payload.get("EndOfResults", True),
+        total_records=payload.get("TotalRecords", 0),
+        records_remaining=payload.get("RecordsRemaining", 0),
+        objects=[Backup.from_wire(b) for b in (payload.get("Objects") or [])],
+    )
+
+
+def _backup_list_params(
+    max_results: int, continuation_token: Optional[str], container: Optional[str]
+) -> Dict[str, Any]:
+    """Query parameters for listing backups."""
+    params: Dict[str, Any] = {"maxResults": max_results}
+    if continuation_token:
+        params["continuationToken"] = continuation_token
+    if container:
+        params["container"] = container
+    return params
+
+
+def _top_keys_params(count: Optional[int], container: Optional[str]) -> Dict[str, Any]:
+    """Query parameters for the top-keys route."""
+    params: Dict[str, Any] = {}
+    if count is not None:
+        params["count"] = count
+    if container:
+        params["container"] = container
+    return params
+
+
+class PepperXClient(DataTypeCommands):
     """Synchronous client for the PepperX native REST API.
 
     Use as a context manager, or call :meth:`close` when finished.
@@ -413,7 +536,184 @@ class PepperXClient:
         return [Node.from_wire(n) for n in response.json()]
 
 
-class AsyncPepperXClient:
+    # ------------------------------------------------------------- mode and health
+
+    def health_info(self) -> HealthInfo:
+        """Read the node's health report, including its :class:`ServerMode`."""
+        response = self._http.get("/v1.0/api/health")
+        _raise_for_status(response)
+        return HealthInfo.from_wire(response.json())
+
+    def server_mode(self) -> ServerMode:
+        """Return the mode the node runs in."""
+        return self.health_info().mode
+
+    def memory_statistics(self) -> MemoryStatistics:
+        """Read memory accounting from a Memory-mode node.
+
+        Pending M13-03: ``GET /v1.0/admin/memory`` follows V020_PLAN.md; verify at merge. A Durable
+        node raises :class:`~pepperx.NotSupportedInModeError`.
+        """
+        response = self._http.get("/v1.0/admin/memory")
+        _raise_for_status(response)
+        return MemoryStatistics.from_wire(response.json())
+
+    def top_keys(self, count: Optional[int] = None, container: Optional[str] = None) -> TopKeysResponse:
+        """List the largest keys on a Memory-mode node.
+
+        Pending M13-03: ``GET /v1.0/admin/memory/top-keys`` follows V020_PLAN.md; verify at merge.
+        """
+        response = self._http.get("/v1.0/admin/memory/top-keys", params=_top_keys_params(count, container))
+        _raise_for_status(response)
+        return TopKeysResponse.from_wire(response.json())
+
+    def restart(self, confirm_data_loss: bool = False) -> None:
+        """Ask the node to restart. A Memory-mode node loses its data and requires ``confirm_data_loss``;
+        without it the call raises :class:`~pepperx.DataLossConfirmationRequiredError`."""
+        path = "/v1.0/admin/restart" + ("?confirmDataLoss=true" if confirm_data_loss else "")
+        _raise_for_status(self._http.post(path))
+
+    # -------------------------------------------------------------- structured values
+
+    def read_value(
+        self, container: str, key: str, offset: Optional[int] = None, count: Optional[int] = None
+    ) -> Optional[ValueReadResult]:
+        """Read a key as a value, or return None when it does not exist.
+
+        A structured value arrives as its typed envelope in ``value``, paged by ``offset`` and
+        ``count`` (members); a string arrives as bytes in ``data``.
+        """
+        response = self._http.get(_value_path(container, key, offset, count))
+        if response.status_code == 404:
+            return None
+        _raise_for_status(response)
+        return _value_result(key, response)
+
+    def read_value_as(
+        self, container: str, key: str, cls: Type[E], offset: Optional[int] = None, count: Optional[int] = None
+    ) -> Optional[E]:
+        """Read a key as a specific envelope class (for example :class:`HashValue`).
+
+        Returns None when the key does not exist and raises TypeError when it holds another type.
+        """
+        return _typed(self.read_value(container, key, offset, count), cls)
+
+    def read_value_pages(self, container: str, key: str, page_size: int = 100) -> Iterator[ValueReadResult]:
+        """Yield successive pages of a structured value's members until every member was read."""
+        offset = 0
+        while True:
+            page = self.read_value(container, key, offset, page_size)
+            if page is None or page.value is None:
+                return
+            yield page
+            offset += page_size
+            if offset >= page.member_count:
+                return
+
+    def write_value(
+        self,
+        container: str,
+        key: str,
+        value: ValueEnvelope,
+        labels: Optional[List[str]] = None,
+        tags: Optional[Dict[str, str]] = None,
+        metadata_object: Optional[Any] = None,
+        no_overwrite: bool = False,
+        ttl_seconds: Optional[int] = None,
+        expires_utc: Optional[Union[datetime, str]] = None,
+        no_expiry: bool = False,
+    ) -> ObjectWriteResult:
+        """Create or replace a key with a structured value, whatever the key held before.
+
+        An envelope with no members deletes the key (the result's ``deleted`` is True). Metadata and
+        expiry options behave as in :meth:`write_object`.
+        """
+        path = _object_path(container, key)
+        if no_overwrite:
+            path += "&nooverwrite=true"
+        headers = _write_headers(VALUE_CONTENT_TYPE, labels, tags, metadata_object, ttl_seconds, expires_utc, no_expiry)
+        response = self._http.put(path, content=value.to_json().encode("utf-8"), headers=headers)
+        _raise_for_status(response)
+        return ObjectWriteResult.from_wire(response.json())
+
+    # ------------------------------------------------------------- command interface
+
+    def execute_command(
+        self,
+        container: str,
+        key: Optional[str],
+        command: Union[str, CommandRequest],
+        *arguments: Argument,
+        argument_encoding: Optional[str] = None,
+    ) -> CommandReply:
+        """Run one data-type command against one key (None for keyless commands).
+
+        Raises :class:`~pepperx.CommandError` with the Redis text on a Redis error and
+        :class:`~pepperx.CommandNotAllowedError` for commands that run only over RESP.
+        """
+        request = _command_request(key, command, arguments, argument_encoding)
+        response = self._http.post(_command_path(container, request.key), json=_command_body(request))
+        _raise_for_status(response)
+        return CommandReply.from_wire(response.json())
+
+    def execute_transaction(self, container: str, transaction: TransactionRequest) -> TransactionResult:
+        """Run commands atomically. ``executed`` is False when a watched key changed."""
+        response = self._http.post(
+            f"/v1.0/containers/{quote(container, safe='')}/transaction", json=transaction.to_wire()
+        )
+        _raise_for_status(response)
+        return TransactionResult.from_wire(response.json())
+
+    def _run(self, container: str, request: CommandRequest, convert: Callable[[CommandReply], R]) -> R:
+        return convert(self.execute_command(container, request.key, request))
+
+    # ------------------------------------------------------------------------ backups
+
+    def create_backup(self, request: Optional[BackupCreateRequest] = None, run_async: bool = False) -> Backup:
+        """Back up one container or the whole node. With ``run_async`` the call returns at once with
+        the record in state ``CREATING``; read it to follow progress. Memory mode raises
+        :class:`~pepperx.NotSupportedInModeError`."""
+        path = "/v1.0/backups" + ("?async=true" if run_async else "")
+        response = self._http.post(path, json=(request or BackupCreateRequest()).to_wire())
+        _raise_for_status(response)
+        return Backup.from_wire(response.json())
+
+    def list_backups(
+        self, max_results: int = 100, continuation_token: Optional[str] = None, container: Optional[str] = None
+    ) -> EnumerationResult[Backup]:
+        """List backups, newest first."""
+        response = self._http.get(
+            "/v1.0/backups", params=_backup_list_params(max_results, continuation_token, container)
+        )
+        _raise_for_status(response)
+        return _backups_page(response.json())
+
+    def read_backup(self, backup_id: str) -> Optional[Backup]:
+        """Read a backup, or return None when it does not exist."""
+        response = self._http.get(f"/v1.0/backups/{quote(backup_id, safe='')}")
+        if response.status_code == 404:
+            return None
+        _raise_for_status(response)
+        return Backup.from_wire(response.json())
+
+    def delete_backup(self, backup_id: str) -> bool:
+        """Delete a backup. Returns False when it did not exist."""
+        response = self._http.delete(f"/v1.0/backups/{quote(backup_id, safe='')}")
+        if response.status_code == 404:
+            return False
+        _raise_for_status(response)
+        return True
+
+    def restore_backup(self, backup_id: str, request: Optional[BackupRestoreRequest] = None) -> BackupRestoreResult:
+        """Restore a backup into its containers or into ``request.target_container``."""
+        response = self._http.post(
+            f"/v1.0/backups/{quote(backup_id, safe='')}/restore", json=(request or BackupRestoreRequest()).to_wire()
+        )
+        _raise_for_status(response)
+        return BackupRestoreResult.from_wire(response.json())
+
+
+class AsyncPepperXClient(DataTypeCommands):
     """Asynchronous client for the PepperX native REST API.
 
     Mirrors :class:`PepperXClient`. Use as an async context manager, or await :meth:`close`.
@@ -572,3 +872,184 @@ class AsyncPepperXClient:
         response = await self._http.get("/v1.0/admin/stats")
         _raise_for_status(response)
         return Statistics.from_wire(response.json())
+
+    # ------------------------------------------------------------- mode and health
+
+    async def health_info(self) -> HealthInfo:
+        """Read the node's health report, including its :class:`ServerMode`."""
+        response = await self._http.get("/v1.0/api/health")
+        _raise_for_status(response)
+        return HealthInfo.from_wire(response.json())
+
+    async def server_mode(self) -> ServerMode:
+        """Return the mode the node runs in."""
+        return (await self.health_info()).mode
+
+    async def memory_statistics(self) -> MemoryStatistics:
+        """Read memory accounting from a Memory-mode node.
+
+        Pending M13-03: ``GET /v1.0/admin/memory`` follows V020_PLAN.md; verify at merge. A Durable
+        node raises :class:`~pepperx.NotSupportedInModeError`.
+        """
+        response = await self._http.get("/v1.0/admin/memory")
+        _raise_for_status(response)
+        return MemoryStatistics.from_wire(response.json())
+
+    async def top_keys(self, count: Optional[int] = None, container: Optional[str] = None) -> TopKeysResponse:
+        """List the largest keys on a Memory-mode node.
+
+        Pending M13-03: ``GET /v1.0/admin/memory/top-keys`` follows V020_PLAN.md; verify at merge.
+        """
+        response = await self._http.get("/v1.0/admin/memory/top-keys", params=_top_keys_params(count, container))
+        _raise_for_status(response)
+        return TopKeysResponse.from_wire(response.json())
+
+    async def restart(self, confirm_data_loss: bool = False) -> None:
+        """Ask the node to restart. A Memory-mode node loses its data and requires ``confirm_data_loss``;
+        without it the call raises :class:`~pepperx.DataLossConfirmationRequiredError`."""
+        path = "/v1.0/admin/restart" + ("?confirmDataLoss=true" if confirm_data_loss else "")
+        _raise_for_status(await self._http.post(path))
+
+    # -------------------------------------------------------------- structured values
+
+    async def read_value(
+        self, container: str, key: str, offset: Optional[int] = None, count: Optional[int] = None
+    ) -> Optional[ValueReadResult]:
+        """Read a key as a value, or return None when it does not exist.
+
+        A structured value arrives as its typed envelope in ``value``, paged by ``offset`` and
+        ``count`` (members); a string arrives as bytes in ``data``.
+        """
+        response = await self._http.get(_value_path(container, key, offset, count))
+        if response.status_code == 404:
+            return None
+        _raise_for_status(response)
+        return _value_result(key, response)
+
+    async def read_value_as(
+        self, container: str, key: str, cls: Type[E], offset: Optional[int] = None, count: Optional[int] = None
+    ) -> Optional[E]:
+        """Read a key as a specific envelope class (for example :class:`HashValue`).
+
+        Returns None when the key does not exist and raises TypeError when it holds another type.
+        """
+        return _typed(await self.read_value(container, key, offset, count), cls)
+
+    async def read_value_pages(self, container: str, key: str, page_size: int = 100) -> AsyncIterator[ValueReadResult]:
+        """Yield successive pages of a structured value's members until every member was read."""
+        offset = 0
+        while True:
+            page = await self.read_value(container, key, offset, page_size)
+            if page is None or page.value is None:
+                return
+            yield page
+            offset += page_size
+            if offset >= page.member_count:
+                return
+
+    async def write_value(
+        self,
+        container: str,
+        key: str,
+        value: ValueEnvelope,
+        labels: Optional[List[str]] = None,
+        tags: Optional[Dict[str, str]] = None,
+        metadata_object: Optional[Any] = None,
+        no_overwrite: bool = False,
+        ttl_seconds: Optional[int] = None,
+        expires_utc: Optional[Union[datetime, str]] = None,
+        no_expiry: bool = False,
+    ) -> ObjectWriteResult:
+        """Create or replace a key with a structured value, whatever the key held before.
+
+        An envelope with no members deletes the key (the result's ``deleted`` is True). Metadata and
+        expiry options behave as in :meth:`write_object`.
+        """
+        path = _object_path(container, key)
+        if no_overwrite:
+            path += "&nooverwrite=true"
+        headers = _write_headers(VALUE_CONTENT_TYPE, labels, tags, metadata_object, ttl_seconds, expires_utc, no_expiry)
+        response = await self._http.put(path, content=value.to_json().encode("utf-8"), headers=headers)
+        _raise_for_status(response)
+        return ObjectWriteResult.from_wire(response.json())
+
+    # ------------------------------------------------------------- command interface
+
+    async def execute_command(
+        self,
+        container: str,
+        key: Optional[str],
+        command: Union[str, CommandRequest],
+        *arguments: Argument,
+        argument_encoding: Optional[str] = None,
+    ) -> CommandReply:
+        """Run one data-type command against one key (None for keyless commands).
+
+        Raises :class:`~pepperx.CommandError` with the Redis text on a Redis error and
+        :class:`~pepperx.CommandNotAllowedError` for commands that run only over RESP.
+        """
+        request = _command_request(key, command, arguments, argument_encoding)
+        response = await self._http.post(_command_path(container, request.key), json=_command_body(request))
+        _raise_for_status(response)
+        return CommandReply.from_wire(response.json())
+
+    async def execute_transaction(self, container: str, transaction: TransactionRequest) -> TransactionResult:
+        """Run commands atomically. ``executed`` is False when a watched key changed."""
+        response = await self._http.post(
+            f"/v1.0/containers/{quote(container, safe='')}/transaction", json=transaction.to_wire()
+        )
+        _raise_for_status(response)
+        return TransactionResult.from_wire(response.json())
+
+    def _run(self, container: str, request: CommandRequest, convert: Callable[[CommandReply], R]) -> Any:
+        return self._run_async(container, request, convert)
+
+    async def _run_async(self, container: str, request: CommandRequest, convert: Callable[[CommandReply], R]) -> R:
+        return convert(await self.execute_command(container, request.key, request))
+
+    # ------------------------------------------------------------------------ backups
+
+    async def create_backup(self, request: Optional[BackupCreateRequest] = None, run_async: bool = False) -> Backup:
+        """Back up one container or the whole node. With ``run_async`` the call returns at once with
+        the record in state ``CREATING``; read it to follow progress. Memory mode raises
+        :class:`~pepperx.NotSupportedInModeError`."""
+        path = "/v1.0/backups" + ("?async=true" if run_async else "")
+        response = await self._http.post(path, json=(request or BackupCreateRequest()).to_wire())
+        _raise_for_status(response)
+        return Backup.from_wire(response.json())
+
+    async def list_backups(
+        self, max_results: int = 100, continuation_token: Optional[str] = None, container: Optional[str] = None
+    ) -> EnumerationResult[Backup]:
+        """List backups, newest first."""
+        response = await self._http.get(
+            "/v1.0/backups", params=_backup_list_params(max_results, continuation_token, container)
+        )
+        _raise_for_status(response)
+        return _backups_page(response.json())
+
+    async def read_backup(self, backup_id: str) -> Optional[Backup]:
+        """Read a backup, or return None when it does not exist."""
+        response = await self._http.get(f"/v1.0/backups/{quote(backup_id, safe='')}")
+        if response.status_code == 404:
+            return None
+        _raise_for_status(response)
+        return Backup.from_wire(response.json())
+
+    async def delete_backup(self, backup_id: str) -> bool:
+        """Delete a backup. Returns False when it did not exist."""
+        response = await self._http.delete(f"/v1.0/backups/{quote(backup_id, safe='')}")
+        if response.status_code == 404:
+            return False
+        _raise_for_status(response)
+        return True
+
+    async def restore_backup(
+        self, backup_id: str, request: Optional[BackupRestoreRequest] = None
+    ) -> BackupRestoreResult:
+        """Restore a backup into its containers or into ``request.target_container``."""
+        response = await self._http.post(
+            f"/v1.0/backups/{quote(backup_id, safe='')}/restore", json=(request or BackupRestoreRequest()).to_wire()
+        )
+        _raise_for_status(response)
+        return BackupRestoreResult.from_wire(response.json())

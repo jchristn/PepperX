@@ -7,9 +7,13 @@ Typed Python client for [PepperX](../../README.md). Three clients ship in the pa
 - **`AsyncPepperXWebsocketClient`**: operations over one persistent connection, many in flight at once,
   plus pushed change notifications.
 
-Every method returns a dataclass rather than a raw dict. Server errors raise `PepperXError`, which
-carries the server's `ApiError` classification and HTTP status code, so you branch on values rather
-than parsing message text.
+Every method returns a dataclass rather than a raw dict. Server errors raise `PepperXError` (or one
+of its subclasses), which carries the server's `ApiError` classification and HTTP status code, so you
+branch on values rather than parsing message text.
+
+Besides strings with rich metadata, the clients cover PepperX's native data types: typed value
+envelopes for every Redis type, the command interface with typed replies and wrappers, transactions,
+and backups. See [Data types](#data-types).
 
 PepperX is unauthenticated by design: it is backend infrastructure, and access control belongs to
 the application in front of it. There are no credentials to configure.
@@ -159,7 +163,9 @@ The WebSocket client also offers `update_expiry`, `read_object_result` (payload 
 ### Change notifications
 
 A WebSocket connection can subscribe to object events (`Written`, `MetadataUpdated`, `Deleted`,
-`ExpiryChanged`, `Expired`) across the whole cluster. Every filter is optional. Delivery is
+`ExpiryChanged`, `Expired`, and `Modified`, raised when a command changes a structured value in place,
+with `event.command` naming it and `event.value_type` and `event.version` set) across the whole
+cluster. Every filter is optional. Delivery is
 at-most-once with no replay, and subscriptions end when the connection closes.
 
 ```python
@@ -201,6 +207,198 @@ item = await ws.next_notification(timeout=5.0)   # None on timeout
 The queue holds `notification_queue_size` items (default 1000; the oldest is discarded when full).
 Pass `notification_queue_size=0` to the constructor when you only use callbacks.
 
+## Data types
+
+A key holds either a string (its bytes, as above) or a structured value: a hash, list, set, sorted
+set, stream, JSON document, Bloom or Cuckoo filter, Count-min sketch, Top-K, t-digest, time series,
+or vector set. Every client reads and writes structured values as typed envelopes and runs data-type
+commands directly, so an application can use hashes or streams without a Redis client.
+
+### Reading and writing values
+
+`read_value` returns a `ValueReadResult`: `value` is the typed envelope (`HashValue`, `ListValue`,
+`SetValue`, `SortedSetValue`, `StreamValue`, `JsonValue`, `BloomFilterValue`, `CuckooFilterValue`,
+`CountMinSketchValue`, `TopKValue`, `TDigestValue`, `TimeSeriesValue`, or `VectorSetValue`), and a
+string key arrives as bytes in `data` instead. `version` changes on every write and is what a
+transaction watches. `read_value_as` narrows the result to one class and raises `TypeError` when the
+key holds another type.
+
+```python
+from pepperx import HashValue, ListValue, SortedSetEntry, SortedSetValue
+
+client.write_value("app", "session:42", HashValue(fields={"user": "ada", "visits": "1"}), ttl_seconds=1800)
+client.write_value("app", "board", SortedSetValue(entries=[SortedSetEntry("ada", 120), SortedSetEntry("grace", 99.5)]))
+
+session = client.read_value_as("app", "session:42", HashValue)
+print(session.fields, session.field_expires_utc)
+
+result = client.read_value("app", "board", offset=0, count=10)   # page through members
+print(result.value_type, result.version, result.member_count, result.value.entries)
+
+for page in client.read_value_pages("app", "big-list", page_size=500):
+    print(len(page.value.items))
+```
+
+Writing an envelope replaces whatever the key held, of any type, the same way `SET` replaces any
+value in Redis. Labels, tags, the metadata object, and expiry work exactly as for `write_object`. An
+envelope with no members deletes the key (`result.deleted` is `True`). A plain `write_object`, even
+with `content_type="application/json"`, always stores a string.
+
+Notes on the envelope classes:
+
+- Members are in a deterministic order: hash fields and set members by bytes, sorted sets by score
+  then member, lists by position, streams by id.
+- When any string inside a value is not valid UTF-8, `encoding` is `"Base64"` and every string in it
+  is base64 text. `envelope.to_bytes(text)` decodes one.
+- `count` is the total member count even when the read was paged or `truncated`.
+- Scores may be `math.inf` or `-math.inf`.
+- `StreamEntry.fields` is a flat list of field, value pairs (Redis allows repeated names);
+  `field_map()` returns a dict.
+- Sketches (`BloomFilterValue` and the other probabilistic types) are opaque: `data` is base64, and
+  `parameters` and `info` describe them. They can be written back only as a copy of one that was read.
+- Vector sets read back the stored (quantized) vectors, so a `Q8` set carries quantization error.
+
+### Commands
+
+`execute_command` runs one data-type command against one key and returns a `CommandReply`, with
+helpers `as_integer`, `as_double` (handles `"inf"`), `as_string`, `as_bytes`, `as_boolean`,
+`as_array`, and `as_map`. Arguments are strings or numbers. Pass `None` as the key for keyless
+commands such as `FT.SEARCH` or `XREADGROUP`, and put extra keys (for `SMOVE`, `LMOVE`, `RENAME`) in
+the arguments; they must be in the same container.
+
+```python
+reply = client.execute_command("app", "session:42", "HINCRBY", "visits", 1)
+print(reply.as_integer())
+
+client.execute_command("app", "session:42", "HEXPIRE", 600, "FIELDS", 1, "cart")
+client.execute_command("app", "blob", "SET", "/w==", argument_encoding="Base64")   # binary arguments
+```
+
+For the common operations of each type there is a thin wrapper that returns a typed result:
+
+| Type | Wrappers |
+|---|---|
+| Strings and keys | `increment`, `key_type` |
+| Hash | `hash_set`, `hash_get`, `hash_get_all`, `hash_delete`, `hash_increment_by` |
+| List | `list_push`, `list_pop`, `list_range`, `list_length` |
+| Set | `set_add`, `set_remove`, `set_members`, `set_is_member` |
+| Sorted set | `sorted_set_add`, `sorted_set_increment_by`, `sorted_set_score`, `sorted_set_range`, `sorted_set_rank` |
+| Stream | `stream_add`, `stream_range`, `stream_length`, `stream_create_group`, `stream_read_group`, `stream_ack` |
+| JSON | `json_set`, `json_get` |
+| Bloom filter | `bloom_reserve`, `bloom_add`, `bloom_exists` |
+| Time series | `time_series_create`, `time_series_add`, `time_series_range` |
+| Vector set | `vector_add`, `vector_similar` |
+| Query Engine | `search_index`, `aggregate_index`, `list_indexes`, `index_info` |
+
+```python
+client.sorted_set_add("app", "board", {"ada": 120, "grace": 99.5})
+top = client.sorted_set_range("app", "board", 0, 2, descending=True)      # [SortedSetEntry(...), ...]
+
+client.stream_create_group("app", "jobs", "workers", "$")
+client.stream_add("app", "jobs", {"job": "resize"})
+for entry in client.stream_read_group("app", "jobs", "workers", "worker-1", count=10):
+    client.stream_ack("app", "jobs", "workers", entry.id)
+
+client.vector_add("app", "docs", "doc:1", [0.12, -0.4, 0.9], {"year": 1999})
+matches = client.vector_similar("app", "docs", [0.1, -0.4, 0.8], count=5)   # [VectorMatch(element, score)]
+```
+
+The wrappers are the same on every client. On `AsyncPepperXClient` and `AsyncPepperXWebsocketClient`
+they return awaitables. The Query Engine wrappers need a node with the Query Engine integrated
+(`FT.*`); until then the server answers `ERR unknown command`.
+
+### Transactions
+
+`execute_transaction` runs a list of commands atomically, as `MULTI`/`EXEC`. With `watch`, the
+commands run only if every watched key still has the given version (0 for a key that did not exist);
+otherwise `executed` is `False` and `replies` is `None`.
+
+```python
+from pepperx import CommandRequest, TransactionRequest, TransactionWatch
+
+stock = client.read_value("shop", "stock:42")
+result = client.execute_transaction(
+    "shop",
+    TransactionRequest(
+        watch=[TransactionWatch("stock:42", stock.version)],
+        commands=[
+            CommandRequest("DECRBY", [1], key="stock:42"),
+            CommandRequest("RPUSH", ["order-981"], key="orders"),
+        ],
+    ),
+)
+if result.executed:
+    print([r.as_integer() for r in result.replies])
+```
+
+A command that fails at run time (for example `WRONGTYPE`) has an error reply in its place
+(`reply.is_error`, `reply.error_message`) and the later commands still run, as in Redis. A command
+that does not parse discards the whole transaction with a `CommandError` starting `EXECABORT`.
+
+## Backups
+
+A backup references the extents of every object at one point in time, so taking one copies no
+payload. Backups are a Durable-mode feature; a Memory-mode node raises `NotSupportedInModeError`.
+
+```python
+from pepperx import BackupCreateRequest, BackupRestoreRequest
+
+backup = client.create_backup(BackupCreateRequest(name="nightly", container="app"))
+print(backup.state, backup.object_count)
+
+started = client.create_backup(BackupCreateRequest(container="app"), run_async=True)   # returns at once
+print(client.read_backup(started.id).progress)
+
+page = client.list_backups(max_results=100, container="app")
+client.restore_backup(backup.id, BackupRestoreRequest(target_container="app-restored"))
+client.delete_backup(backup.id)
+```
+
+The WebSocket client offers the same calls (without `run_async`).
+
+## Server mode and memory
+
+A node runs in Durable mode (PostgreSQL and extent files) or Memory mode (process memory only; data
+is lost when the process stops). `health_info()` and `statistics()` report it:
+
+```python
+from pepperx import ServerMode
+
+if client.server_mode() is ServerMode.MEMORY:
+    stats = client.statistics().memory
+    print(stats.used_bytes, "of", stats.max_memory_bytes, "bytes, policy", stats.eviction_policy)
+```
+
+`memory_statistics()` (`GET /v1.0/admin/memory`) and `top_keys(count, container)`
+(`GET /v1.0/admin/memory/top-keys`), and the WebSocket client's `memory_statistics()` (the `Memory`
+operation), need a node that ships these routes; on a Durable node they raise
+`NotSupportedInModeError`. Restarting a Memory-mode node discards its data, so
+`client.restart()` raises `DataLossConfirmationRequiredError` unless you pass
+`confirm_data_loss=True`.
+
+## Errors
+
+Every error is a `PepperXError` with `error_type` (an `ApiError`) and `status_code`. The data-type
+classifications raise a subclass, so you can catch exactly what you handle:
+
+| Exception | `ApiError` | Status | When |
+|---|---|---|---|
+| `InsufficientStorageError` | `INSUFFICIENT_STORAGE` | 507 | Memory mode: the memory limit is reached and nothing can be evicted |
+| `NotSupportedInModeError` | `NOT_SUPPORTED_IN_MODE` | 409 or 404 | Backups or rehydrate in Memory mode; a Memory-only endpoint on a Durable node |
+| `DataLossConfirmationRequiredError` | `DATA_LOSS_CONFIRMATION_REQUIRED` | 409 | Restarting a Memory-mode node without confirmation |
+| `InvalidValueEnvelopeError` | `INVALID_VALUE_ENVELOPE` | 400 | A malformed envelope; `json_path` names the spot, for example `$.Value[0].Score` |
+| `CommandError` | `COMMAND_ERROR` | 400 | A Redis error from a command; `redis_message` is the Redis text, for example `WRONGTYPE ...` |
+| `CommandNotAllowedError` | `COMMAND_NOT_ALLOWED` | 400 | Blocking, pub/sub, connection, server, or transaction-control commands, which run only over RESP |
+
+```python
+from pepperx import CommandError, InvalidValueEnvelopeError
+
+try:
+    client.list_push("app", "session:42", ["x"])
+except CommandError as exc:
+    print(exc.redis_message)          # WRONGTYPE Operation against a key holding the wrong kind of value
+```
+
 ## Other protocols
 
 PepperX also speaks S3, Redis RESP, and MCP. Those surfaces are best consumed with their standard
@@ -215,7 +413,8 @@ pip install -e ".[dev]"
 export PEPPERX_URL=http://localhost:8000
 export PEPPERX_WS_URL=ws://localhost:8002/
 
-pytest                        # skips when no node is reachable
+pytest                        # unit tests always; live tests skip when no node is reachable
 python examples/console.py    # narrated end-to-end walkthrough
+python examples/datatypes.py  # data types, commands, transactions, and backups (either mode)
 ruff check . && mypy pepperx
 ```
