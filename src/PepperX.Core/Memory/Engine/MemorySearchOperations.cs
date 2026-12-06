@@ -117,7 +117,7 @@ namespace PepperX.Core.Memory.Engine
                 using (MemoryKeyLock held = await _Core.LockKeyAsync(context, key, false, token).ConfigureAwait(false))
                 {
                     MemoryEntry? entry = _Core.Lookup(container, key);
-                    if (entry != null && _Core.Remove(container, entry)) _Core.PublishDeleted(container, entry, "ft.dropindex");
+                    if (entry != null && _Core.Remove(container, entry)) _Core.PublishDeleted(container, entry, "del");
                 }
             }
         }

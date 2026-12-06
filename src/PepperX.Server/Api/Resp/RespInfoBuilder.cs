@@ -204,13 +204,27 @@ namespace PepperX.Server.Api.Resp
             Line(sb, "maxclients", "10000");
             Line(sb, "client_recent_max_input_buffer", "0");
             Line(sb, "client_recent_max_output_buffer", "0");
-            Line(sb, "blocked_clients", "0");
+            long pubsubClients = 0;
+            long watchingClients = 0;
+            long watchedKeys = 0;
+            foreach (RespConnectionState c in _Handler.Connections)
+            {
+                if (c.Subscriber != null && c.Subscriber.TotalCount > 0) pubsubClients++;
+                int watches = c.Transaction.Watches.Count;
+                if (watches > 0)
+                {
+                    watchingClients++;
+                    watchedKeys += watches;
+                }
+            }
+            int blocked = _Handler.Blocking.BlockedCount;
+            Line(sb, "blocked_clients", blocked.ToString(CultureInfo.InvariantCulture));
             Line(sb, "tracking_clients", "0");
-            Line(sb, "pubsub_clients", "0");
-            Line(sb, "watching_clients", "0");
-            Line(sb, "clients_in_timeout_table", "0");
-            Line(sb, "total_watched_keys", "0");
-            Line(sb, "total_blocking_keys", "0");
+            Line(sb, "pubsub_clients", pubsubClients.ToString(CultureInfo.InvariantCulture));
+            Line(sb, "watching_clients", watchingClients.ToString(CultureInfo.InvariantCulture));
+            Line(sb, "clients_in_timeout_table", blocked.ToString(CultureInfo.InvariantCulture));
+            Line(sb, "total_watched_keys", watchedKeys.ToString(CultureInfo.InvariantCulture));
+            Line(sb, "total_blocking_keys", _Handler.Blocking.BlockingKeyCount.ToString(CultureInfo.InvariantCulture));
             Line(sb, "total_blocking_keys_on_nokey", "0");
             return sb.ToString();
         }
@@ -301,9 +315,9 @@ namespace PepperX.Server.Api.Resp
             Line(sb, "evicted_clients", "0");
             Line(sb, "keyspace_hits", (store != null ? store.Statistics.KeyspaceHits : 0).ToString(CultureInfo.InvariantCulture));
             Line(sb, "keyspace_misses", (store != null ? store.Statistics.KeyspaceMisses : 0).ToString(CultureInfo.InvariantCulture));
-            Line(sb, "pubsub_channels", "0");
-            Line(sb, "pubsub_patterns", "0");
-            Line(sb, "pubsubshard_channels", "0");
+            Line(sb, "pubsub_channels", _Handler.Broker.ChannelCount(false).ToString(CultureInfo.InvariantCulture));
+            Line(sb, "pubsub_patterns", _Handler.Broker.PatternCount().ToString(CultureInfo.InvariantCulture));
+            Line(sb, "pubsubshard_channels", _Handler.Broker.ChannelCount(true).ToString(CultureInfo.InvariantCulture));
             Line(sb, "total_error_replies", stats.ErrorReplies.ToString(CultureInfo.InvariantCulture));
             Line(sb, "pepperx_evicted_bytes", (store != null ? store.Statistics.EvictedBytes : 0).ToString(CultureInfo.InvariantCulture));
             return sb.ToString();

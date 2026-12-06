@@ -96,8 +96,10 @@ namespace PepperX.Core.Memory.Engine
 
                 string? reason = null;
                 if (replacedType.HasValue) reason = replacedType.Value == entry.ValueType ? DumpEvents.Overwritten : DumpEvents.TypeChanged;
+                // Redis notifies new for every restored key, REPLACE included.
+                entry.PendingNew = false;
                 ObjectEventTypeEnum type = entry.ValueType == ValueTypeEnum.String ? ObjectEventTypeEnum.Written : ObjectEventTypeEnum.Modified;
-                _Core.Publish(type, container.Id, container.GetName(), entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, DumpEvents.Restore, entry.Version, entry.ExpiresUtc, reason);
+                _Core.Publish(type, container.Id, container.GetName(), entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, DumpEvents.Restore, entry.Version, entry.ExpiresUtc, reason, true);
                 return new OkResult();
             }
         }

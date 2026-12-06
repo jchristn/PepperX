@@ -23,12 +23,6 @@ namespace Test.Shared.Suites.Probabilistic
     /// </summary>
     internal static class SketchEngineCases
     {
-        #region Internal-Members
-
-        internal const string NotificationsLater = "Keyspace notifications: M12-03 (RespKeyspaceNotifier); the Modified events they map are covered above";
-
-        #endregion
-
         #region Internal-Methods
 
         /// <summary>
@@ -71,7 +65,7 @@ namespace Test.Shared.Suites.Probabilistic
         /// </summary>
         internal static void AddLater(List<TestCaseDescriptor> cases, string suite, SketchFamily f, ref int number)
         {
-            cases.Add(Skip(suite, f, ref number, "Keyspace notifications for " + f.Display + " writes", NotificationsLater));
+            cases.Add(NotificationCase(suite, f, ref number));
             cases.Add(Both(suite, f, ref number, "DUMP/RESTORE of a " + f.Display + " value: the copy answers as the original, and Redis restores the payload to the same answers", (s, ct) => DumpRestoreAsync(s, f, ct)));
         }
 
@@ -132,6 +126,29 @@ namespace Test.Shared.Suites.Probabilistic
                 return new TestCaseDescriptor(suite, id, id + ": " + name, _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable");
             }
             return SketchSuiteCases.Case(suite, f.Code, ref number, name, ct => DurableAsync(body, ct));
+        }
+
+        /// <summary>
+        /// Keyspace notifications over RESP on Memory and Durable servers: as in Redis 8.12.1, a RedisBloom value
+        /// notifies only <c>new</c> when created (with the <c>n</c> class), nothing for later writes, and <c>del</c>.
+        /// </summary>
+        internal static TestCaseDescriptor NotificationCase(string suite, SketchFamily f, ref int number)
+        {
+            string id = "T-" + f.Code + "-" + (number++).ToString("D2", CultureInfo.InvariantCulture);
+            return new TestCaseDescriptor(suite, id, id + ": Keyspace notifications for " + f.Display + " writes (Memory and Durable)", async ct =>
+            {
+                await KeyspaceProbe.OnBothTargetsAsync(async (port, token) =>
+                {
+                    await using (KeyspaceProbe p = await KeyspaceProbe.StartAsync(port, 0, "KEAn", token).ConfigureAwait(false))
+                    {
+                        List<string> seen = new List<string>();
+                        foreach (string[] command in SketchFamily.At(f.Build, "sk")) seen.AddRange(await p.RunAsync(command).ConfigureAwait(false));
+                        seen.AddRange(await p.RunAsync(SketchFamily.At(f.Write, "sk")).ConfigureAwait(false));
+                        Check.Equal("KS sk new | KE new sk", String.Join(" | ", seen), "only new while building and writing");
+                        Check.Equal("KS sk del | KE del sk", String.Join(" | ", await p.RunAsync("DEL", "sk").ConfigureAwait(false)), "del");
+                    }
+                }, ct).ConfigureAwait(false);
+            });
         }
 
         internal static TestCaseDescriptor Skip(string suite, SketchFamily f, ref int number, string name, string reason)

@@ -115,16 +115,13 @@ namespace PepperX.Core.Memory.Engine
 
         internal Task<TimeSeriesRangeResult> ReadAsync(DataTypeContext context, TimeSeriesReadRequest request, CancellationToken token)
         {
+            if (request.BlockMs != null && !context.CanBlock) throw new CommandException(TimeSeriesErrors.ReadBlockingNotAllowed);
             return RunKeysAsync(context, request.GetKeys(), false, 0, async ks =>
             {
                 await TimeSeriesOperations.ResolveReadCursorAsync(ks, request, token).ConfigureAwait(false);
-                TimeSeriesRangeResult result = await TimeSeriesOperations.ReadAsync(ks, request, false, token).ConfigureAwait(false);
-                // Blocking hook (M12, BlockingRegistry, D20): with BLOCK, a Pending result is where the client would be
-                // parked on the key and retried on each write to it (TS.ADD, TS.MADD, TS.INCRBY, compaction writes),
-                // replying with flush once the timeout elapses or the key is deleted. Until M12 the command does not
-                // wait: it replies at once with whatever is available, as a timed-out BLOCK would.
-                if (result.Pending) result = await TimeSeriesOperations.ReadAsync(ks, request, true, token).ConfigureAwait(false);
-                return result;
+                // With BLOCK, a Pending result parks the client in the blocking registry (D20), which retries on each
+                // write to the key and, once the timeout passes, calls again with BlockTimedOut to flush what exists.
+                return await TimeSeriesOperations.ReadAsync(ks, request, context.BlockTimedOut, token).ConfigureAwait(false);
             }, token);
         }
 

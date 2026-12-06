@@ -77,8 +77,9 @@ namespace PepperX.Core.Database.Postgresql
                 {
                     byte[] bytes = plan.Value.StringValue ?? Array.Empty<byte>();
                     string? hint = IsHyperLogLog(bytes) ? ValueEncodingHints.HyperLogLog : null;
-                    Extent written = await s.WriteStringAsync(context.Container, request.Key, bytes, expires, null, hint, token).ConfigureAwait(false);
+                    Extent written = await s.WriteStringAsync(context.Container, request.Key, bytes, expires, null, hint, DumpEvents.Restore, token).ConfigureAwait(false);
                     s.NameStringEvent(written.Id, DumpEvents.Restore, reason);
+                    s.MarkCreated(written.Id);
                     return new OkResult();
                 }
 
@@ -94,6 +95,8 @@ namespace PepperX.Core.Database.Postgresql
                 }
 
                 Extent e = await s.CreateAsync(context.Container, request.Key, envelope.ValueType, expires, false, null, null, token).ConfigureAwait(false);
+                // Redis notifies new for every restored key, REPLACE included.
+                s.MarkCreated(e.Id);
                 MemberCountResult inserted = await InsertEnvelopeAsync(s, e, envelope, token).ConfigureAwait(false);
                 if (inserted.Count == 0 && envelope.ValueType != ValueTypeEnum.Stream && envelope.ValueType != ValueTypeEnum.TimeSeries)
                 {

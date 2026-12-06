@@ -574,7 +574,19 @@ HGETALL {p}h
                 }
             }));
 
-            cases.Add(RespCollectionCases.Skip(SuiteId, "T-HSH-60", "T-HSH-60: hset, hdel, and hincrby keyspace notifications are delivered", "Keyspace notification delivery is M12"));
+            cases.Add(RespCollectionCases.Resp(SuiteId, "T-HSH-60", "T-HSH-60: hset, hdel, and hincrby keyspace notifications are delivered", async (px, p, ct) =>
+            {
+                RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
+                await using (KeyspaceProbe probe = await KeyspaceProbe.StartAsync(server.RespPort, 9, "KEh", ct).ConfigureAwait(false))
+                {
+                    string h = p + "h";
+                    Check.Equal("KS " + h + " hset | KE hset " + h, String.Join(" | ", await probe.RunAsync("HSET", h, "a", "1", "b", "2").ConfigureAwait(false)), "HSET");
+                    Check.Equal("KS " + h + " hincrby | KE hincrby " + h, String.Join(" | ", await probe.RunAsync("HINCRBY", h, "a", "5").ConfigureAwait(false)), "HINCRBY");
+                    Check.Equal("KS " + h + " hdel | KE hdel " + h, String.Join(" | ", await probe.RunAsync("HDEL", h, "a").ConfigureAwait(false)), "HDEL");
+                    Check.Equal(String.Empty, String.Join(" | ", await probe.RunAsync("HDEL", h, "nosuch").ConfigureAwait(false)), "a no-op HDEL is silent");
+                    Check.Equal("KS " + h + " hdel | KE hdel " + h, String.Join(" | ", await probe.RunAsync("HDEL", h, "b").ConfigureAwait(false)), "HDEL of the last field (del is a generic event, not in class h)");
+                }
+            }));
 
             cases.Add(RespCollectionCases.Resp(SuiteId, "T-HSH-61", "T-HSH-61: 200 connections HINCRBY one field, 3 each (and 16 workers on 2N in Durable)", async (px, p, ct) =>
             {

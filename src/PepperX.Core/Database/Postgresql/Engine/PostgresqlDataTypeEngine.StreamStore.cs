@@ -202,9 +202,11 @@ namespace PepperX.Core.Database.Postgresql
             }
         }
 
-        private Task TouchStreamConsumerAsync(PostgresqlEngineSession s, Extent extent, byte[] group, byte[] consumer, bool active, CancellationToken token)
+        private async Task TouchStreamConsumerAsync(PostgresqlEngineSession s, DataTypeContainer container, Extent extent, byte[] group, byte[] consumer, bool active, CancellationToken token)
         {
-            return Pg.Streams.UpsertConsumerAsync(s.Connection, s.Transaction, extent.Id, group, consumer, s.Now, active ? s.Now : (DateTime?)null, token);
+            bool created = await Pg.Streams.UpsertConsumerAsync(s.Connection, s.Transaction, extent.Id, group, consumer, s.Now, active ? s.Now : (DateTime?)null, token).ConfigureAwait(false);
+            // A consumer created by XREADGROUP, XCLAIM, or XAUTOCLAIM notifies as XGROUP CREATECONSUMER does.
+            if (created) s.Changed(container, extent, 0, 0, "xgroup-createconsumer");
         }
 
         private async Task<StreamPendingEntry?> GetStreamPendingAsync(PostgresqlEngineSession s, Extent extent, byte[] group, StreamId id, CancellationToken token)

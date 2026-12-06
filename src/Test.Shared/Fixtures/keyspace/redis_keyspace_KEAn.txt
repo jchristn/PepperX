@@ -1,0 +1,761 @@
+> SET s v
+KS s new
+KE new s
+KS s set
+KE set s
+> SET s v EX 100
+KS s set
+KE set s
+KS s expire
+KE expire s
+> SET s v KEEPTTL
+KS s set
+KE set s
+> SET s v NX
+> SET s2 v XX
+> SET s w GET
+KS s set
+KE set s
+> SETNX s x
+> SETNX s3 x
+KS s3 new
+KE new s3
+KS s3 set
+KE set s3
+> SETEX s 100 v
+KS s set
+KE set s
+KS s expire
+KE expire s
+> PSETEX s 100000 v
+KS s set
+KE set s
+KS s expire
+KE expire s
+> GETEX s EX 50
+KS s expire
+KE expire s
+> GETEX s PERSIST
+KS s persist
+KE persist s
+> GETEX s
+> GETSET s z
+KS s set
+KE set s
+> GETDEL s
+KS s del
+KE del s
+> MSET a 1 b 2
+KS a new
+KE new a
+KS a set
+KE set a
+KS b new
+KE new b
+KS b set
+KE set b
+> MSETNX c 1 d 2
+KS c new
+KE new c
+KS c set
+KE set c
+KS d new
+KE new d
+KS d set
+KE set d
+> APPEND a x
+KS a append
+KE append a
+> SETRANGE a 5 y
+KS a setrange
+KE setrange a
+> INCR n
+KS n new
+KE new n
+KS n incrby
+KE incrby n
+> INCRBY n 5
+KS n incrby
+KE incrby n
+> DECR n
+KS n incrby
+KE incrby n
+> DECRBY n 2
+KS n incrby
+KE incrby n
+> INCRBYFLOAT f 1.5
+KS f new
+KE new f
+KS f incrbyfloat
+KE incrbyfloat f
+> SETBIT bits 3 1
+KS bits new
+KE new bits
+KS bits setbit
+KE setbit bits
+> BITFIELD bf SET u8 0 255
+KS bf new
+KE new bf
+KS bf setbit
+KE setbit bf
+> BITFIELD bf GET u8 0
+> BITOP AND dest a b
+KS dest new
+KE new dest
+KS dest set
+KE set dest
+> PFADD h a b c
+KS h new
+KE new h
+KS h pfadd
+KE pfadd h
+> PFADD h a
+> PFMERGE h2 h
+KS h2 new
+KE new h2
+KS h2 pfadd
+KE pfadd h2
+> PFCOUNT h
+> LCS a b
+> EXPIRE a 100
+KS a expire
+KE expire a
+> PEXPIRE a 100000
+KS a expire
+KE expire a
+> EXPIREAT a 99999999999
+KS a expire
+KE expire a
+> EXPIRE a 100 NX
+> PERSIST a
+KS a persist
+KE persist a
+> EXPIRE b -1
+KS b del
+KE del b
+> RENAME c cc
+KS cc new
+KE new cc
+KS c rename_from
+KE rename_from c
+KS cc rename_to
+KE rename_to cc
+> RENAMENX cc d
+> RENAMENX cc ee
+KS ee new
+KE new ee
+KS cc rename_from
+KE rename_from cc
+KS ee rename_to
+KE rename_to ee
+> COPY d dd
+KS dd new
+KE new dd
+KS dd copy_to
+KE copy_to dd
+> COPY d dd REPLACE
+KS dd new
+KE new dd
+KS dd copy_to
+KE copy_to dd
+> TOUCH d
+> DEL d dd ee
+KS d del
+KE del d
+KS dd del
+KE del dd
+KS ee del
+KE del ee
+> UNLINK a
+KS a del
+KE del a
+> HSET hh f1 v1 f2 v2
+KS hh new
+KE new hh
+KS hh hset
+KE hset hh
+> HSETNX hh f1 x
+> HSETNX hh f3 x
+KS hh hset
+KE hset hh
+> HMSET hh f4 v
+KS hh hset
+KE hset hh
+> HINCRBY hh n 1
+KS hh hincrby
+KE hincrby hh
+> HINCRBYFLOAT hh fl 1.5
+KS hh hincrbyfloat
+KE hincrbyfloat hh
+> HDEL hh f1
+KS hh hdel
+KE hdel hh
+> HDEL hh nothere
+> HEXPIRE hh 100 FIELDS 1 f2
+KS hh hexpire
+KE hexpire hh
+> HPEXPIRE hh 100000 FIELDS 1 f3
+KS hh hexpire
+KE hexpire hh
+> HPERSIST hh FIELDS 1 f2
+KS hh hpersist
+KE hpersist hh
+> HEXPIRE hh 0 FIELDS 1 f3
+KS hh hdel
+KE hdel hh
+> HGETDEL hh FIELDS 1 f4
+KS hh hdel
+KE hdel hh
+> HGETEX hh EX 100 FIELDS 1 n
+KS hh hexpire
+KE hexpire hh
+> HGETEX hh PERSIST FIELDS 1 n
+KS hh hpersist
+KE hpersist hh
+> HSETEX hh EX 100 FIELDS 1 a b
+KS hh hset
+KE hset hh
+KS hh hexpire
+KE hexpire hh
+> HSETEX hh FIELDS 1 a c
+KS hh hset
+KE hset hh
+> HDEL hh f2 n fl a
+KS hh hdel
+KE hdel hh
+KS hh del
+KE del hh
+> LPUSH l a b c
+KS l new
+KE new l
+KS l lpush
+KE lpush l
+> RPUSH l d
+KS l rpush
+KE rpush l
+> LPUSHX l e
+KS l lpush
+KE lpush l
+> RPUSHX nol e
+> LINSERT l BEFORE a x
+KS l linsert
+KE linsert l
+> LSET l 0 q
+KS l lset
+KE lset l
+> LREM l 1 q
+KS l lrem
+KE lrem l
+> LTRIM l 0 1
+KS l ltrim
+KE ltrim l
+> LPOP l
+KS l lpop
+KE lpop l
+> RPOP l
+KS l rpop
+KE rpop l
+KS l del
+KE del l
+> RPUSH l a b c d
+KS l new
+KE new l
+KS l rpush
+KE rpush l
+> LPOP l 2
+KS l lpop
+KE lpop l
+> LMOVE l l2 LEFT RIGHT
+KS l2 new
+KE new l2
+KS l2 rpush
+KE rpush l2
+KS l lpop
+KE lpop l
+> RPOPLPUSH l l2
+KS l2 lpush
+KE lpush l2
+KS l rpop
+KE rpop l
+KS l del
+KE del l
+> LMPOP 2 l l2 LEFT COUNT 10
+KS l2 lpop
+KE lpop l2
+KS l2 del
+KE del l2
+> LMPOP 1 l2 RIGHT COUNT 10
+> RPUSH src a
+KS src new
+KE new src
+KS src rpush
+KE rpush src
+> LMOVE src dst RIGHT LEFT
+KS dst new
+KE new dst
+KS dst lpush
+KE lpush dst
+KS src rpop
+KE rpop src
+KS src del
+KE del src
+> SADD st a b c
+KS st new
+KE new st
+KS st sadd
+KE sadd st
+> SADD st a
+> SREM st a
+KS st srem
+KE srem st
+> SMOVE st st2 b
+KS st srem
+KE srem st
+KS st2 new
+KE new st2
+KS st2 sadd
+KE sadd st2
+> SPOP st
+KS st spop
+KE spop st
+KS st del
+KE del st
+> SADD st x y z
+KS st new
+KE new st
+KS st sadd
+KE sadd st
+> SPOP st 2
+KS st spop
+KE spop st
+> SADD s1 a b
+KS s1 new
+KE new s1
+KS s1 sadd
+KE sadd s1
+> SADD s2 b c
+KS s2 new
+KE new s2
+KS s2 sadd
+KE sadd s2
+> SINTERSTORE si s1 s2
+KS si new
+KE new si
+KS si sinterstore
+KE sinterstore si
+> SUNIONSTORE su s1 s2
+KS su new
+KE new su
+KS su sunionstore
+KE sunionstore su
+> SDIFFSTORE sd s1 s2
+KS sd new
+KE new sd
+KS sd sdiffstore
+KE sdiffstore sd
+> SDIFFSTORE sd s1 s1
+KS sd del
+KE del sd
+> ZADD z 1 a 2 b 3 c
+KS z new
+KE new z
+KS z zadd
+KE zadd z
+> ZADD z XX CH 5 a
+KS z zadd
+KE zadd z
+> ZINCRBY z 1 a
+KS z zincr
+KE zincr z
+> ZREM z a
+KS z zrem
+KE zrem z
+> ZPOPMIN z
+KS z zpopmin
+KE zpopmin z
+> ZPOPMAX z
+KS z zpopmax
+KE zpopmax z
+KS z del
+KE del z
+> ZADD z 1 a 2 b 3 c 4 d
+KS z new
+KE new z
+KS z zadd
+KE zadd z
+> ZREMRANGEBYRANK z 0 0
+KS z zremrangebyrank
+KE zremrangebyrank z
+> ZREMRANGEBYSCORE z 0 2
+KS z zremrangebyscore
+KE zremrangebyscore z
+> ZREMRANGEBYLEX z - +
+KS z zremrangebylex
+KE zremrangebylex z
+KS z del
+KE del z
+> ZADD z1 1 a 2 b
+KS z1 new
+KE new z1
+KS z1 zadd
+KE zadd z1
+> ZADD z2 1 b
+KS z2 new
+KE new z2
+KS z2 zadd
+KE zadd z2
+> ZUNIONSTORE zu 2 z1 z2
+KS zu new
+KE new zu
+KS zu zunionstore
+KE zunionstore zu
+> ZINTERSTORE zi 2 z1 z2
+KS zi new
+KE new zi
+KS zi zinterstore
+KE zinterstore zi
+> ZDIFFSTORE zd 2 z1 z2
+KS zd new
+KE new zd
+KS zd zdiffstore
+KE zdiffstore zd
+> ZRANGESTORE zr z1 0 -1
+KS zr new
+KE new zr
+KS zr zrangestore
+KE zrangestore zr
+> ZMPOP 1 z1 MIN COUNT 5
+KS z1 zpopmin
+KE zpopmin z1
+KS z1 del
+KE del z1
+> GEOADD g 13.361389 38.115556 Palermo 15.087269 37.502669 Catania
+KS g new
+KE new g
+KS g zadd
+KE zadd g
+> GEOSEARCHSTORE gs g FROMLONLAT 15 37 BYRADIUS 200 km
+KS gs new
+KE new gs
+KS gs geosearchstore
+KE geosearchstore gs
+> XADD x 1-1 f v
+KS x new
+KE new x
+KS x xadd
+KE xadd x
+> XADD x 2-1 f v
+KS x xadd
+KE xadd x
+> XGROUP CREATE x g 0
+KS x xgroup-create
+KE xgroup-create x
+> XGROUP CREATECONSUMER x g c2
+KS x xgroup-createconsumer
+KE xgroup-createconsumer x
+> XREADGROUP GROUP g c COUNT 1 STREAMS x >
+KS x xgroup-createconsumer
+KE xgroup-createconsumer x
+> XACK x g 1-1
+> XCLAIM x g c3 0 2-1
+KS x xgroup-createconsumer
+KE xgroup-createconsumer x
+> XAUTOCLAIM x g c4 0 0
+KS x xgroup-createconsumer
+KE xgroup-createconsumer x
+> XGROUP SETID x g 0
+KS x xgroup-setid
+KE xgroup-setid x
+> XGROUP DELCONSUMER x g c2
+KS x xgroup-delconsumer
+KE xgroup-delconsumer x
+> XGROUP DESTROY x g
+KS x xgroup-destroy
+KE xgroup-destroy x
+> XDEL x 1-1
+KS x xdel
+KE xdel x
+> XTRIM x MAXLEN 0
+KS x xtrim
+KE xtrim x
+> XSETID x 5-0
+KS x xsetid
+KE xsetid x
+> XADD x2 NOMKSTREAM * f v
+> SET fl 1
+KS fl new
+KE new fl
+KS fl set
+KE set fl
+> SET s v
+KS s new
+KE new s
+KS s set
+KE set s
+> SET s w
+KS s set
+KE set s
+> SET s v EX 100
+KS s set
+KE set s
+KS s expire
+KE expire s
+> LPUSH s x
+> DEL s
+KS s del
+KE del s
+> LPUSH s x
+KS s new
+KE new s
+KS s lpush
+KE lpush s
+> SET s v
+KS s set
+KE set s
+> GET nokey
+> GET s
+> HGET nohash f
+> LPOP nolist
+> RPUSH l a
+KS l new
+KE new l
+KS l rpush
+KE rpush l
+> LPOP l
+KS l lpop
+KE lpop l
+KS l del
+KE del l
+> INCR i
+KS i new
+KE new i
+KS i incrby
+KE incrby i
+> INCR i
+KS i incrby
+KE incrby i
+> HSET h a 1
+> HSET h b 2
+> SADD st a
+KS st sadd
+KE sadd st
+> ZADD z 1 a
+KS z new
+KE new z
+KS z zadd
+KE zadd z
+> XADD x 1-1 f v
+> RENAME st st2
+KS st2 new
+KE new st2
+KS st rename_from
+KE rename_from st
+KS st2 rename_to
+KE rename_to st2
+> RENAME z st2
+KS st2 new
+KE new st2
+KS z rename_from
+KE rename_from z
+KS st2 rename_to
+KE rename_to st2
+> COPY x st2 REPLACE
+KS st2 new
+KE new st2
+KS st2 copy_to
+KE copy_to st2
+> SETRANGE r 0 x
+KS r new
+KE new r
+KS r setrange
+KE setrange r
+> APPEND ap x
+KS ap new
+KE new ap
+KS ap append
+KE append ap
+> LMOVE nol dst LEFT LEFT
+> RPUSH src a
+KS src new
+KE new src
+KS src rpush
+KE rpush src
+> LMOVE src dst LEFT LEFT
+KS dst lpush
+KE lpush dst
+KS src lpop
+KE lpop src
+KS src del
+KE del src
+> SUNIONSTORE su st2 h
+> SINTERSTORE su2 nos
+> PFADD hl a
+KS hl new
+KE new hl
+KS hl pfadd
+KE pfadd hl
+> SETBIT b 1 1
+KS b new
+KE new b
+KS b setbit
+KE setbit b
+> GETEX nokey EX 10
+> GETDEL nokey
+> EXISTS nokey
+> TYPE nokey
+> JSON.SET j $ '{"a":1,"b":[1,2]}'
+KS j new
+KE new j
+KS j json.set
+KE json.set j
+> JSON.SET j $.a 2
+KS j json.set
+KE json.set j
+> JSON.NUMINCRBY j $.a 1
+KS j json.numincrby
+KE json.numincrby j
+> JSON.NUMMULTBY j $.a 2
+KS j json.nummultby
+KE json.nummultby j
+> JSON.ARRAPPEND j $.b 3
+KS j json.arrappend
+KE json.arrappend j
+> JSON.ARRPOP j $.b
+KS j json.arrpop
+KE json.arrpop j
+> JSON.ARRINSERT j $.b 0 9
+KS j json.arrinsert
+KE json.arrinsert j
+> JSON.ARRTRIM j $.b 0 1
+KS j json.arrtrim
+KE json.arrtrim j
+> JSON.STRAPPEND j $.c '"x"'
+> JSON.SET j $.s '"x"'
+KS j json.set
+KE json.set j
+> JSON.STRAPPEND j $.s '"y"'
+KS j json.strappend
+KE json.strappend j
+> JSON.TOGGLE j $.t
+> JSON.SET j $.t true
+KS j json.set
+KE json.set j
+> JSON.TOGGLE j $.t
+KS j json.toggle
+KE json.toggle j
+> JSON.CLEAR j $.b
+KS j json.clear
+KE json.clear j
+> JSON.MERGE j $ '{"z":1}'
+KS j json.merge
+KE json.merge j
+> JSON.MSET j $.m 1 j2 $ 2
+KS j json.mset
+KE json.mset j
+KS j2 new
+KE new j2
+KS j2 json.mset
+KE json.mset j2
+> JSON.DEL j $.z
+KS j json.del
+KE json.del j
+> JSON.FORGET j $.m
+KS j json.del
+KE json.del j
+> JSON.DEL j
+KS j json.del
+KE json.del j
+> TS.CREATE ts
+KS ts new
+KE new ts
+KS ts ts.create
+KE ts.create ts
+> TS.ALTER ts RETENTION 100
+KS ts ts.alter
+KE ts.alter ts
+> TS.ADD ts 1 1
+KS ts ts.add
+KE ts.add ts
+> TS.MADD ts 2 2 ts 3 3
+KS ts ts.add
+KE ts.add ts
+KS ts ts.add
+KE ts.add ts
+> TS.INCRBY ts 1 TIMESTAMP 4
+KS ts ts.incrby
+KE ts.incrby ts
+> TS.DECRBY ts 1 TIMESTAMP 5
+KS ts ts.decrby
+KE ts.decrby ts
+> TS.CREATE tsd
+KS tsd new
+KE new tsd
+KS tsd ts.create
+KE ts.create tsd
+> TS.CREATERULE ts tsd AGGREGATION avg 10
+KS ts ts.createrule:src
+KE ts.createrule:src ts
+KS tsd ts.createrule:dest
+KE ts.createrule:dest tsd
+> TS.ADD ts 20 1
+KS ts ts.add
+KE ts.add ts
+> TS.DELETERULE ts tsd
+KS ts ts.deleterule:src
+KE ts.deleterule:src ts
+KS tsd ts.deleterule:dest
+KE ts.deleterule:dest tsd
+> TS.DEL ts 0 2
+KS ts ts.del
+KE ts.del ts
+> TS.ADD tsauto 1 1
+KS tsauto new
+KE new tsauto
+KS tsauto ts.add
+KE ts.add tsauto
+> BF.ADD bf a
+> BF.ADD bf b
+> BF.RESERVE bf2 0.01 100
+KS bf2 new
+KE new bf2
+> CF.ADD cf a
+KS cf new
+KE new cf
+> CF.DEL cf a
+> CMS.INITBYDIM cms 10 5
+KS cms new
+KE new cms
+> CMS.INCRBY cms a 1
+> TOPK.RESERVE tk 3
+KS tk new
+KE new tk
+> TOPK.ADD tk a
+> TDIGEST.CREATE td
+KS td new
+KE new td
+> TDIGEST.ADD td 1
+> TDIGEST.MERGE td2 1 td
+KS td2 new
+KE new td2
+> TDIGEST.MERGE td2 1 td
+KS td2 new
+KE new td2
+> TDIGEST.RESET td
+> VADD v VALUES 2 1 2 e1
+KS v new
+KE new v
+> VADD v VALUES 2 1 3 e2
+> VSETATTR v e1 '{"a":1}'
+> VREM v e1
+> VREM v e2
+> VADD v2 VALUES 2 1 2 e1
+KS v2 new
+KE new v2
+> DEL v2
+KS v2 del
+KE del v2
+> SET pp v
+KS pp new
+KE new pp
+KS pp set
+KE set pp

@@ -182,7 +182,21 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(Skip("T-EXP-21", "Expiry publishes Expired and the expired keyspace notification", "Needs keyspace notifications (M12)"));
+            cases.Add(Case("T-EXP-21", "Expiry publishes Expired and the expired keyspace notification", async ct =>
+            {
+                await using (RestTestServer server = await MemoryRespServer.StartAsync(64L * 1024 * 1024, "noeviction", ct).ConfigureAwait(false))
+                await using (KeyspaceProbe probe = await KeyspaceProbe.StartAsync(server.RespPort, 3, "KEx", ct).ConfigureAwait(false))
+                {
+                    await probe.Commands.CommandAsync("SET", "active", "v", "PX", "30").ConfigureAwait(false);
+                    await probe.Commands.CommandAsync("SET", "lazy", "v", "PX", "30").ConfigureAwait(false);
+                    await TestWait.UntilUtcAsync(DateTime.UtcNow.AddMilliseconds(60), ct).ConfigureAwait(false);
+                    Check.Equal("$-1\r\n", await probe.Commands.CommandAsync("GET", "lazy").ConfigureAwait(false), "lazy read misses");
+                    List<string> seen = await probe.WaitForAsync("KE expired active", TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                    if (!seen.Contains("KE expired lazy")) seen.AddRange(await probe.WaitForAsync("KE expired lazy", TimeSpan.FromSeconds(30)).ConfigureAwait(false));
+                    foreach (string expected in new[] { "KS lazy expired", "KE expired lazy", "KS active expired", "KE expired active" }) Check.True(seen.Contains(expected), expected + ": " + String.Join(", ", seen));
+                    Check.Equal(4, seen.Count, "each expiry notified once: " + String.Join(", ", seen));
+                }
+            }));
 
             cases.Add(Case("T-EXP-22", "Active passes record the pepperx.expiry sweep metrics", async ct =>
             {
@@ -365,8 +379,39 @@ namespace Test.Shared.Suites
                     Check.True(MemoryRespServer.Field(info, "db0") == null, "an empty database is not listed");
                 }
             }));
-            cases.Add(Skip("T-EXP-35", "WATCH is aborted by expiry", "Needs MULTI and WATCH over RESP (M12)"));
-            cases.Add(Skip("T-EXP-36", "A blocked client on an expiring key", "Needs blocking commands over RESP (M12)"));
+            cases.Add(Case("T-EXP-35", "WATCH is aborted by expiry", async ct =>
+            {
+                await using (RestTestServer server = await MemoryRespServer.StartAsync(64L * 1024 * 1024, "noeviction", ct).ConfigureAwait(false))
+                using (RawResp px = await MemoryRespServer.ConnectAsync(server, ct).ConfigureAwait(false))
+                {
+                    await px.CommandAsync("SET", "w", "v", "PX", "50").ConfigureAwait(false);
+                    Check.Equal("+OK\r\n", await px.CommandAsync("WATCH", "w").ConfigureAwait(false), "WATCH");
+                    await TestWait.UntilUtcAsync(DateTime.UtcNow.AddMilliseconds(120), ct).ConfigureAwait(false);
+                    await px.CommandAsync("MULTI").ConfigureAwait(false);
+                    await px.CommandAsync("SET", "x", "1").ConfigureAwait(false);
+                    Check.Equal("*-1\r\n", await px.CommandAsync("EXEC").ConfigureAwait(false), "aborted by the expiry");
+                    Check.Equal("$-1\r\n", await px.CommandAsync("GET", "x").ConfigureAwait(false), "nothing ran");
+                    await px.CommandAsync("WATCH", "w").ConfigureAwait(false);
+                    await px.CommandAsync("MULTI").ConfigureAwait(false);
+                    await px.CommandAsync("SET", "x", "1").ConfigureAwait(false);
+                    Check.Equal("*1\r\n+OK\r\n", await px.CommandAsync("EXEC").ConfigureAwait(false), "a watch on the already-missing key runs");
+                }
+            }));
+            cases.Add(Case("T-EXP-36", "A blocked client on an expiring key keeps waiting and is served by a later push", async ct =>
+            {
+                await using (RestTestServer server = await MemoryRespServer.StartAsync(64L * 1024 * 1024, "noeviction", ct).ConfigureAwait(false))
+                using (RespPushClient waiter = await RespPushClient.ConnectAsync(server.RespPort, ct).ConfigureAwait(false))
+                using (RawResp px = await MemoryRespServer.ConnectAsync(server, ct).ConfigureAwait(false))
+                {
+                    await waiter.SendAsync("BLPOP", "k", "0").ConfigureAwait(false);
+                    Check.True(await TestWait.UntilAsync(async () => (await px.CommandAsync("INFO", "clients").ConfigureAwait(false)).Contains("blocked_clients:1\r\n"), ct).ConfigureAwait(false), "blocked");
+                    await px.CommandAsync("SET", "k", "string", "PX", "50").ConfigureAwait(false);
+                    Check.True(await TestWait.UntilAsync(async () => await px.CommandAsync("EXISTS", "k").ConfigureAwait(false) == ":0\r\n", ct).ConfigureAwait(false), "expired");
+                    Check.Equal(RespPushClient.Nothing, await waiter.ReadAsync(TimeSpan.FromMilliseconds(200), ct).ConfigureAwait(false), "still blocked");
+                    await px.CommandAsync("RPUSH", "k", "v").ConfigureAwait(false);
+                    Check.Equal("*2\r\n$1\r\nk\r\n$1\r\nv\r\n", await waiter.ReadAsync().ConfigureAwait(false), "served");
+                }
+            }));
             cases.Add(Case("T-EXP-37", "Every ObjectExpirySuite and ExpiryProtocolSuite case on the Memory target", async ct =>
             {
                 HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);

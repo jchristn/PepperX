@@ -370,8 +370,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// <param name="seenUtc">Seen time.</param>
         /// <param name="activeUtc">Active time, or null to keep the current one.</param>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>Task.</returns>
-        public async Task UpsertConsumerAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, byte[] group, byte[] consumer, DateTime seenUtc, DateTime? activeUtc, CancellationToken token = default)
+        /// <returns>True when the consumer was created.</returns>
+        public async Task<bool> UpsertConsumerAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, byte[] group, byte[] consumer, DateTime seenUtc, DateTime? activeUtc, CancellationToken token = default)
         {
             await using (NpgsqlCommand cmd = new NpgsqlCommand(StreamQueries.UpsertConsumer, connection, transaction))
             {
@@ -380,7 +380,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.Add(Converters.ByteaParam("consumer", consumer));
                 cmd.Parameters.Add(Converters.TimestampParam("seen", seenUtc));
                 cmd.Parameters.Add(Converters.TimestampParam("active", activeUtc));
-                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                object? created = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                return created is bool b && b;
             }
         }
 

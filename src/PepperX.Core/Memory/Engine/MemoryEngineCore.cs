@@ -49,7 +49,7 @@ namespace PepperX.Core.Memory.Engine
         {
             get
             {
-                return Events != null && Events.Enabled;
+                return Events != null && Events.Active;
             }
         }
 
@@ -484,6 +484,7 @@ namespace PepperX.Core.Memory.Engine
             Extent metadata = NewExtent(container, key, value.ValueType, SizeOf(value), expiresUtc);
             MemoryEntry entry = Store.PrepareEntry(metadata, value, 0, reservedBytes);
             if (value.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = value.ValueBytes;
+            entry.PendingNew = true;
             Store.CommitEntry(container, entry);
             return entry;
         }
@@ -505,6 +506,7 @@ namespace PepperX.Core.Memory.Engine
             Extent metadata = NewExtent(container, key, value.ValueType, SizeOf(value), expiresUtc);
             MemoryEntry entry = Store.PrepareEntry(metadata, value, 0, reservedBytes);
             if (value.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = value.ValueBytes;
+            entry.PendingNew = old == null || old.Removed;
             if (old != null && !old.Removed) Store.RemoveEntry(container, old, MemoryRemovalReasonEnum.Deleted, true, true);
             Store.CommitEntry(container, entry);
             return entry;
@@ -665,8 +667,9 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="command">Redis command name in lower case.</param>
         internal void PublishWritten(MemoryContainer container, MemoryEntry entry, string command)
         {
+            bool created = TakeNew(entry);
             if (!EventsEnabled) return;
-            Publish(ObjectEventTypeEnum.Written, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, command, entry.Version, entry.ExpiresUtc, null);
+            Publish(ObjectEventTypeEnum.Written, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, command, entry.Version, entry.ExpiresUtc, null, created);
         }
 
         /// <summary>
@@ -687,11 +690,12 @@ namespace PepperX.Core.Memory.Engine
             // Sets, sorted sets, and lists keep the encodings Redis would hold after this write (M10-06).
             MemoryEncodings.Observe(entry.Value, command);
 
+            bool created = TakeNew(entry);
             if (!EventsEnabled) return;
             ObjectEventTypeEnum type = entry.ValueType == ValueTypeEnum.String ? ObjectEventTypeEnum.Written : ObjectEventTypeEnum.Modified;
             // GEOADD runs ZADD in Redis and is announced as zadd (the geo hint above still marks the key).
             string name = String.Equals(command, "geoadd", StringComparison.Ordinal) ? "zadd" : command;
-            Publish(type, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, name, entry.Version, entry.ExpiresUtc, null);
+            Publish(type, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, name, entry.Version, entry.ExpiresUtc, null, created);
         }
 
         /// <summary>
@@ -732,7 +736,8 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="version">Version, or null.</param>
         /// <param name="expiresUtc">Expiry, or null.</param>
         /// <param name="reason">Reason (eviction), or null.</param>
-        internal void Publish(ObjectEventTypeEnum type, string containerId, string containerName, string key, string? extentId, long? sizeBytes, ValueTypeEnum valueType, string? command, long? version, DateTime? expiresUtc, string? reason)
+        /// <param name="created">Whether the change created the key.</param>
+        internal void Publish(ObjectEventTypeEnum type, string containerId, string containerName, string key, string? extentId, long? sizeBytes, ValueTypeEnum valueType, string? command, long? version, DateTime? expiresUtc, string? reason, bool created = false)
         {
             if (!EventsEnabled) return;
             Events!.Publish(new ObjectEvent
@@ -748,6 +753,7 @@ namespace PepperX.Core.Memory.Engine
                 Version = version,
                 ExpiresUtc = expiresUtc,
                 Reason = reason,
+                Created = created,
                 TimestampUtc = DateTime.UtcNow
             });
         }
@@ -756,9 +762,16 @@ namespace PepperX.Core.Memory.Engine
 
         #region Private-Methods
 
-        private void Publish(ObjectEventTypeEnum type, MemoryContainer container, string key, string? extentId, long? sizeBytes, ValueTypeEnum valueType, string? command, long? version, DateTime? expiresUtc, string? reason)
+        private void Publish(ObjectEventTypeEnum type, MemoryContainer container, string key, string? extentId, long? sizeBytes, ValueTypeEnum valueType, string? command, long? version, DateTime? expiresUtc, string? reason, bool created = false)
         {
-            Publish(type, container.Id, container.GetName(), key, extentId, sizeBytes, valueType, command, version, expiresUtc, reason);
+            Publish(type, container.Id, container.GetName(), key, extentId, sizeBytes, valueType, command, version, expiresUtc, reason, created);
+        }
+
+        private static bool TakeNew(MemoryEntry entry)
+        {
+            if (!entry.PendingNew) return false;
+            entry.PendingNew = false;
+            return true;
         }
 
         private async ValueTask<MemoryKeyLock> LockKeySlowAsync(MemoryContainer container, string key, ValueTask gate, CancellationToken token)

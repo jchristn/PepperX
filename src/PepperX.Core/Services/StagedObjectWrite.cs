@@ -34,15 +34,26 @@ namespace PepperX.Core.Services
         public object? MetadataObject { get; }
 
         /// <summary>
-        /// Redis event name for the <c>Written</c> event published when the write completes (for example
-        /// <c>restore</c>), or null for none.
+        /// The Redis event name the <c>Written</c> event carries (<c>set</c>, <c>append</c>, <c>incrby</c>, ...), or
+        /// null for a plain object write. Empty publishes a <c>Written</c> event that notifies no keyspace event.
         /// </summary>
-        public string? EventCommand { get; set; } = null;
+        public string? Command { get; set; } = null;
 
         /// <summary>
-        /// Reason on the <c>Written</c> event (for example <c>overwritten</c>), or null for none.
+        /// A second event name published right after <see cref="Command"/> as <c>ExpiryChanged</c> (<c>SET ... EX</c>
+        /// notifies <c>set</c> then <c>expire</c>), or null.
         /// </summary>
-        public string? EventReason { get; set; } = null;
+        public string? ExpiryCommand { get; set; } = null;
+
+        /// <summary>
+        /// Whether the write created the key (no value was replaced).
+        /// </summary>
+        public bool Created { get; set; } = false;
+
+        /// <summary>
+        /// Reason on the <c>Written</c> event (for example <c>overwritten</c> for <c>RESTORE</c>), or null for none.
+        /// </summary>
+        public string? Reason { get; set; } = null;
 
         #endregion
 

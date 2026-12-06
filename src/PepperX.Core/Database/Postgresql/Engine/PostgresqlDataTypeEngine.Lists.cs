@@ -249,6 +249,7 @@ namespace PepperX.Core.Database.Postgresql
 
                 bool atHead = request.To == ListEndEnum.Left;
                 await ListPlaceRunAsync(s, context.Container, destination, popped, atHead, atHead ? "lpush" : "rpush", token).ConfigureAwait(false);
+                s.ChangeBefore(destination, source);
                 result.Element = popped[0];
                 return result;
             }, token);
@@ -283,6 +284,7 @@ namespace PepperX.Core.Database.Postgresql
 
                 if (destination == null) destination = await s.CreateAsync(context.Container, request.Destination, ValueTypeEnum.List, null, true, token).ConfigureAwait(false);
                 await ListPlaceRunAsync(s, context.Container, destination, run, atHead, atHead ? "lpush" : "rpush", token).ConfigureAwait(false);
+                s.ChangeBefore(destination, source);
                 result.Exists = true;
                 result.Elements = run;
                 return result;

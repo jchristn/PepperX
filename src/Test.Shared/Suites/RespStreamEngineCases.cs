@@ -146,8 +146,35 @@ namespace Test.Shared.Suites
             cases.Add(EventCase(suiteId, "T-XST-43", "XADD publishes Modified xadd", new[] { "XADD", "x", "5-1", "f", "v" }, "xadd"));
             cases.Add(EventCase(suiteId, "T-XST-44", "XTRIM publishes Modified xtrim", new[] { "XTRIM", "x", "MAXLEN", "1" }, "xtrim"));
             cases.Add(EventCase(suiteId, "T-XST-45", "XDEL publishes Modified xdel", new[] { "XDEL", "x", "1-1" }, "xdel"));
-            cases.Add(Later(suiteId, "T-XST-45N", "xadd, xtrim, and xdel keyspace notifications are delivered", "Needs keyspace notifications (M12)"));
-            cases.Add(Later(suiteId, "T-XST-BLOCK", "XREAD BLOCK waits for and returns new entries", "Needs blocking commands over RESP (M12)"));
+            cases.Add(RespCollectionCases.Resp(suiteId, "T-XST-45N", "T-XST-45N: xadd, xtrim, and xdel keyspace notifications are delivered", async (px, p, ct) =>
+            {
+                RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
+                await using (KeyspaceProbe probe = await KeyspaceProbe.StartAsync(server.RespPort, 9, "KEt", ct).ConfigureAwait(false))
+                {
+                    string x = p + "x";
+                    Check.Equal("KS " + x + " xadd | KE xadd " + x, String.Join(" | ", await probe.RunAsync("XADD", x, "1-1", "f", "v").ConfigureAwait(false)), "XADD");
+                    await probe.RunAsync("XADD", x, "2-1", "f", "v").ConfigureAwait(false);
+                    Check.Equal("KS " + x + " xtrim | KE xtrim " + x, String.Join(" | ", await probe.RunAsync("XTRIM", x, "MAXLEN", "1").ConfigureAwait(false)), "XTRIM");
+                    Check.Equal("KS " + x + " xdel | KE xdel " + x, String.Join(" | ", await probe.RunAsync("XDEL", x, "2-1").ConfigureAwait(false)), "XDEL");
+                    Check.Equal(String.Empty, String.Join(" | ", await probe.RunAsync("XDEL", x, "9-9").ConfigureAwait(false)), "a no-op XDEL is silent");
+                }
+            }));
+            cases.Add(RespCollectionCases.Resp(suiteId, "T-XST-BLOCK", "T-XST-BLOCK: XREAD BLOCK waits for and returns new entries", async (px, p, ct) =>
+            {
+                RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
+                using (RespPushClient waiter = await RespPushClient.ConnectAsync(server.RespPort, ct).ConfigureAwait(false))
+                {
+                    string x = p + "x";
+                    await waiter.CommandAsync("SELECT", "9").ConfigureAwait(false);
+                    await px.CommandAsync("XADD", x, "1-1", "f", "v").ConfigureAwait(false);
+                    await waiter.SendAsync("XREAD", "COUNT", "10", "BLOCK", "0", "STREAMS", x, "$").ConfigureAwait(false);
+                    Check.Equal(RespPushClient.Nothing, await waiter.ReadAsync(TimeSpan.FromMilliseconds(200), ct).ConfigureAwait(false), "blocked");
+                    await px.CommandAsync("XADD", x, "2-1", "g", "w").ConfigureAwait(false);
+                    string expected = "*1\r\n*2\r\n$" + x.Length + "\r\n" + x + "\r\n*1\r\n*2\r\n$3\r\n2-1\r\n*2\r\n$1\r\ng\r\n$1\r\nw\r\n";
+                    Check.Equal(expected, await waiter.ReadAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false), "only the new entry");
+                    Check.Equal("*-1\r\n", await waiter.CommandAsync("XREAD", "BLOCK", "100", "STREAMS", x, "$").ConfigureAwait(false), "timeout");
+                }
+            }));
         }
 
         /// <summary>
@@ -233,17 +260,28 @@ namespace Test.Shared.Suites
             }));
 
             cases.Add(RehydrateCase(suiteId));
-            cases.Add(Later(suiteId, "T-XGR-BLOCK", "XREADGROUP BLOCK waits for and returns new entries", "Needs blocking commands over RESP (M12)"));
+            cases.Add(RespCollectionCases.Resp(suiteId, "T-XGR-BLOCK", "T-XGR-BLOCK: XREADGROUP BLOCK waits for and returns new entries", async (px, p, ct) =>
+            {
+                RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
+                using (RespPushClient waiter = await RespPushClient.ConnectAsync(server.RespPort, ct).ConfigureAwait(false))
+                {
+                    string x = p + "x";
+                    await waiter.CommandAsync("SELECT", "9").ConfigureAwait(false);
+                    await px.CommandAsync("XGROUP", "CREATE", x, "g", "$", "MKSTREAM").ConfigureAwait(false);
+                    await waiter.SendAsync("XREADGROUP", "GROUP", "g", "c", "BLOCK", "0", "STREAMS", x, ">").ConfigureAwait(false);
+                    Check.Equal(RespPushClient.Nothing, await waiter.ReadAsync(TimeSpan.FromMilliseconds(200), ct).ConfigureAwait(false), "blocked");
+                    await px.CommandAsync("XADD", x, "1-1", "f", "v").ConfigureAwait(false);
+                    string expected = "*1\r\n*2\r\n$" + x.Length + "\r\n" + x + "\r\n*1\r\n*2\r\n$3\r\n1-1\r\n*2\r\n$1\r\nf\r\n$1\r\nv\r\n";
+                    Check.Equal(expected, await waiter.ReadAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false), "the new entry");
+                    Check.True((await px.CommandAsync("XPENDING", x, "g").ConfigureAwait(false)).StartsWith("*4\r\n:1\r\n", StringComparison.Ordinal), "now pending");
+                    Check.Equal("*-1\r\n", await waiter.CommandAsync("XREADGROUP", "GROUP", "g", "c", "BLOCK", "100", "STREAMS", x, ">").ConfigureAwait(false), "timeout");
+                }
+            }));
         }
 
         #endregion
 
         #region Private-Methods
-
-        private static TestCaseDescriptor Later(string suiteId, string caseId, string name, string reason)
-        {
-            return new TestCaseDescriptor(suiteId, caseId, caseId + ": " + name, _ => Task.CompletedTask, skipReason: reason);
-        }
 
         private static TestCaseDescriptor EventCase(string suiteId, string caseId, string name, string[] command, string expected)
         {

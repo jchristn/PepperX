@@ -91,7 +91,8 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// </summary>
         internal const string UpsertConsumer =
             "INSERT INTO stream_consumers (extent_id, group_name, name, seen_utc, active_utc) VALUES (@eid, @group, @consumer, @seen, @active) " +
-            "ON CONFLICT (extent_id, group_name, name) DO UPDATE SET seen_utc = EXCLUDED.seen_utc, active_utc = COALESCE(EXCLUDED.active_utc, stream_consumers.active_utc);";
+            "ON CONFLICT (extent_id, group_name, name) DO UPDATE SET seen_utc = EXCLUDED.seen_utc, active_utc = COALESCE(EXCLUDED.active_utc, stream_consumers.active_utc) " +
+            "RETURNING (xmax = 0);";
 
         /// <summary>
         /// Delete a consumer (its pending entries cascade).

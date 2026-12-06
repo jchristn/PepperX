@@ -145,7 +145,7 @@ namespace PepperX.Core.Database.Postgresql
                     Extent extent = extents[i];
                     StreamGroupSnapshot group = groups[i];
                     StreamReadStream stream = new StreamReadStream { Key = position.Key };
-                    await TouchStreamConsumerAsync(s, extent, request.Group, request.Consumer, false, token).ConfigureAwait(false);
+                    await TouchStreamConsumerAsync(s, context.Container, extent, request.Group, request.Consumer, false, token).ConfigureAwait(false);
                     bool delivered;
                     if (position.Kind == StreamReadStartKindEnum.Undelivered)
                     {
@@ -160,7 +160,7 @@ namespace PepperX.Core.Database.Postgresql
                         result.Streams.Add(stream);
                         delivered = false;
                     }
-                    if (delivered) await TouchStreamConsumerAsync(s, extent, request.Group, request.Consumer, true, token).ConfigureAwait(false);
+                    if (delivered) await TouchStreamConsumerAsync(s, context.Container, extent, request.Group, request.Consumer, true, token).ConfigureAwait(false);
                     s.Changed(context.Container, extent, 0, 0, null);
                 }
                 return result;

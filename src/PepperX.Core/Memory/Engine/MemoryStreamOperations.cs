@@ -533,6 +533,7 @@ namespace PepperX.Core.Memory.Engine
                     MemoryStreamGroup group = stream.Groups[groupName];
                     bool created;
                     MemoryStreamConsumer consumer = stream.GetOrCreateConsumer(group, consumerName, now, out created);
+                    if (created && container != null && entry != null) _Core.PublishModified(container, entry, "xgroup-createconsumer");
                     consumer.SeenTimeMs = now;
                     StreamReadStream read = new StreamReadStream { Key = position.Key };
                     result.ResolvedIds.Add(position.Kind == StreamReadStartKindEnum.Id ? position.Id : group.LastDeliveredId);
@@ -855,6 +856,10 @@ namespace PepperX.Core.Memory.Engine
 
                 MemoryStreamConsumer? consumer = null;
                 ByteKey consumerName = new ByteKey(request.Consumer);
+                // Redis creates the consumer whether or not anything is claimed.
+                bool consumerCreated;
+                stream!.GetOrCreateConsumer(group, consumerName, now, out consumerCreated);
+                if (consumerCreated && container != null && entry != null) _Core.PublishModified(container, entry, "xgroup-createconsumer");
                 foreach (StreamId id in request.Ids)
                 {
                     MemoryStreamEntry found;
@@ -864,7 +869,7 @@ namespace PepperX.Core.Memory.Engine
                     if (!group.PendingMap.TryGetValue(id, out pending))
                     {
                         if (!request.Force || !exists) continue;
-                        consumer = consumer ?? Consumer(stream, group, consumerName, now);
+                        consumer = consumer ?? Consumer(container, entry, stream, group, consumerName, now);
                         pending = stream.Deliver(group, consumer, id, now);
                         forced = true;
                         changed = true;
@@ -878,7 +883,7 @@ namespace PepperX.Core.Memory.Engine
                     }
 
                     if (!forced && !MemoryStreamSupport.IdleEnough(now, pending, request.MinIdleMs)) continue;
-                    consumer = consumer ?? Consumer(stream, group, consumerName, now);
+                    consumer = consumer ?? Consumer(container, entry, stream, group, consumerName, now);
                     stream.Reassign(group, pending, consumer);
                     pending.DeliveryTimeMs = deliveryTime;
                     if (request.RetryCount.HasValue) pending.DeliveryCount = request.RetryCount.Value;
@@ -889,7 +894,7 @@ namespace PepperX.Core.Memory.Engine
                     else result.Entries.Add(MemoryStreamSupport.ToEntry(found));
                 }
 
-                if (changed && entry != null && container != null)
+                if ((changed || consumerCreated) && entry != null && container != null)
                 {
                     _Core.Settle(container, entry, 0, true);
                     _Core.Touched(entry);
@@ -929,6 +934,10 @@ namespace PepperX.Core.Memory.Engine
 
                 MemoryStreamConsumer? consumer = null;
                 ByteKey consumerName = new ByteKey(request.Consumer);
+                // Redis creates the consumer whether or not anything is claimed.
+                bool consumerCreated;
+                stream!.GetOrCreateConsumer(group, consumerName, now, out consumerCreated);
+                if (consumerCreated && container != null && entry != null) _Core.PublishModified(container, entry, "xgroup-createconsumer");
                 bool changed = false;
                 int i = 0;
                 while (attempts > 0 && count > 0 && i < ids.Count)
@@ -948,7 +957,7 @@ namespace PepperX.Core.Memory.Engine
                     }
 
                     if (!MemoryStreamSupport.IdleEnough(now, pending, request.MinIdleMs)) continue;
-                    consumer = consumer ?? Consumer(stream, group, consumerName, now);
+                    consumer = consumer ?? Consumer(container, entry, stream, group, consumerName, now);
                     stream.Reassign(group, pending, consumer);
                     pending.DeliveryTimeMs = now;
                     if (!request.JustId) pending.DeliveryCount++;
@@ -960,7 +969,7 @@ namespace PepperX.Core.Memory.Engine
                 }
 
                 result.NextStart = i < ids.Count ? ids[i] : StreamId.Min;
-                if (changed && entry != null && container != null)
+                if ((changed || consumerCreated) && entry != null && container != null)
                 {
                     _Core.Settle(container, entry, 0, true);
                     _Core.Touched(entry);
@@ -1245,10 +1254,12 @@ namespace PepperX.Core.Memory.Engine
             return group;
         }
 
-        private static MemoryStreamConsumer Consumer(MemoryStreamValue stream, MemoryStreamGroup group, ByteKey name, long now)
+        private MemoryStreamConsumer Consumer(MemoryContainer? container, MemoryEntry? entry, MemoryStreamValue stream, MemoryStreamGroup group, ByteKey name, long now)
         {
             bool created;
             MemoryStreamConsumer consumer = stream.GetOrCreateConsumer(group, name, now, out created);
+            // A consumer created by XCLAIM or XAUTOCLAIM notifies as XGROUP CREATECONSUMER does.
+            if (created && container != null && entry != null) _Core.PublishModified(container, entry, "xgroup-createconsumer");
             consumer.SeenTimeMs = now;
             return consumer;
         }

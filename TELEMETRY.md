@@ -206,6 +206,18 @@ behind (`Expiry.SweepIntervalSeconds`, `Expiry.SweepBatchSize`).
 | `pepperx_events_dropped` | counter | `pepperx_reason` (`publish_queue_full`, `publish_failed`, `subscriber_overflow`) |
 | `pepperx_events_subscriptions` | up-down counter | none; active subscriptions on this node |
 
+#### RESP pub/sub and blocking commands
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_pubsub_delivered` | counter | none; pub/sub messages handed to subscribers on this node |
+| `pepperx_pubsub_dropped` | counter | `pepperx_reason` (`output_buffer`, `publish_queue_full`, `publish_failed`) |
+| `pepperx_blocking_completed` | counter | `pepperx_blocking_outcome` (`served`, `timeout`, `unblocked`, `cancelled`) |
+
+Published messages, subscriptions, transactions, and blocked clients are the data-type instruments
+`pepperx_resp_pubsub_messages`, `pepperx_resp_pubsub_subscribers`, `pepperx_resp_transactions`, and
+`pepperx_resp_blocked_clients`. In Durable mode a publish reaches every node, but each count is the
+node's own.
+
 #### Runtime & database (subscribed instrumentation)
 - **.NET runtime** (`OpenTelemetry.Instrumentation.Runtime`): GC collections/heap/allocations, thread
   pool, lock contention, exceptions — `process_runtime_dotnet_*`.

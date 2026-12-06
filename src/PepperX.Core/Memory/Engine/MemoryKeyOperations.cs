@@ -535,7 +535,8 @@ namespace PepperX.Core.Memory.Engine
                 {
                     MemoryContainer? container = _Core.Store.GetContainer(id);
                     if (container == null || container.Removed) continue;
-                    bool alreadyHeld = _Core.InTransaction && String.Equals(id, context.Container.Id, StringComparison.Ordinal);
+                    // Inside EXEC the batch already holds the write gate of every RESP database (MemoryTransactionOperations).
+                    bool alreadyHeld = _Core.InTransaction;
                     if (!alreadyHeld)
                     {
                         await container.Gate.EnterWriteAsync(token).ConfigureAwait(false);

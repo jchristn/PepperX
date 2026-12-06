@@ -10,6 +10,7 @@ namespace Test.Shared.Suites
     using System.Threading.Tasks;
     using PepperX.Core.Database.Memory;
     using PepperX.Core.Enums;
+    using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Memory;
     using PepperX.Core.Models;
@@ -355,7 +356,36 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(Skip("T-EVI-25", "Eviction publishes Deleted with reason Evicted and the evicted keyspace notification", "Needs keyspace notifications (M12)"));
+            cases.Add(Case("T-EVI-25", "Eviction publishes Deleted with reason Evicted and the evicted keyspace notification", async ct =>
+            {
+                await using (RestTestServer server = await MemoryRespServer.StartAsync(16L * 1024 * 1024, "allkeys-lru", ct).ConfigureAwait(false))
+                await using (KeyspaceProbe probe = await KeyspaceProbe.StartAsync(server.RespPort, 4, "KEe", ct).ConfigureAwait(false))
+                {
+                    ConcurrentQueue<ObjectEvent> deleted = new ConcurrentQueue<ObjectEvent>();
+                    Action<ObjectEvent> observer = e =>
+                    {
+                        if (e.EventType == ObjectEventTypeEnum.Deleted) deleted.Enqueue(e);
+                    };
+                    server.Server.Events!.AddObserver(observer);
+                    try
+                    {
+                        string mb = new string('x', 1024 * 1024);
+                        for (int i = 0; i < 40; i++) await probe.Commands.CommandAsync("SET", "k" + i, mb).ConfigureAwait(false);
+                        List<string> seen = await probe.WaitForAsync("KE evicted k0", TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                        Check.True(seen.Contains("KS k0 evicted") && seen.Contains("KE evicted k0"), "evicted notification: " + String.Join(", ", seen));
+                        Check.True(await TestWait.UntilAsync(() => !deleted.IsEmpty, ct).ConfigureAwait(false), "Deleted published");
+                        foreach (ObjectEvent e in deleted)
+                        {
+                            Check.Equal("Evicted", e.Reason, "reason");
+                            Check.Equal("evicted", e.Command, "command");
+                        }
+                    }
+                    finally
+                    {
+                        server.Server.Events!.RemoveObserver(observer);
+                    }
+                }
+            }));
 
             cases.Add(Case("T-EVI-26", "Statistics count evictions, passes, and refusals, and reset", async ct =>
             {
@@ -754,7 +784,25 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(Skip("T-EVI-43", "A client blocked on an evicted key keeps waiting", "Needs blocking commands over RESP (M12)"));
+            cases.Add(Case("T-EVI-43", "A client blocked on an evicted key keeps waiting", async ct =>
+            {
+                await using (RestTestServer server = await MemoryRespServer.StartAsync(16L * 1024 * 1024, "allkeys-lru", ct).ConfigureAwait(false))
+                using (RespPushClient waiter = await RespPushClient.ConnectAsync(server.RespPort, ct).ConfigureAwait(false))
+                using (RawResp px = await MemoryRespServer.ConnectAsync(server, ct).ConfigureAwait(false))
+                {
+                    await waiter.SendAsync("BLPOP", "k", "0").ConfigureAwait(false);
+                    Check.True(await TestWait.UntilAsync(async () => (await px.CommandAsync("INFO", "clients").ConfigureAwait(false)).Contains("blocked_clients:1\r\n"), ct).ConfigureAwait(false), "blocked");
+                    // A string written over the awaited key does not wake the waiter; eviction then removes it.
+                    await px.CommandAsync("SET", "k", "string").ConfigureAwait(false);
+                    string mb = new string('x', 1024 * 1024);
+                    int i = 0;
+                    while (await px.CommandAsync("EXISTS", "k").ConfigureAwait(false) == ":1\r\n" && i < 100) await px.CommandAsync("SET", "fill" + i++, mb).ConfigureAwait(false);
+                    Check.True(i < 100, "k was evicted");
+                    Check.Equal(RespPushClient.Nothing, await waiter.ReadAsync(TimeSpan.FromMilliseconds(200), ct).ConfigureAwait(false), "still blocked");
+                    await px.CommandAsync("RPUSH", "k", "v").ConfigureAwait(false);
+                    Check.Equal("*2\r\n$1\r\nk\r\n$1\r\nv\r\n", await waiter.ReadAsync().ConfigureAwait(false), "served by a later push");
+                }
+            }));
             cases.Add(Case("T-EVI-44", "An eviction storm does not stall PING beyond 50 ms", async ct =>
             {
                 await using (RestTestServer server = await MemoryRespServer.StartAsync(32L * 1024 * 1024, "allkeys-lru", ct).ConfigureAwait(false))

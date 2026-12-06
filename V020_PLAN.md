@@ -1194,14 +1194,14 @@ encoding is deterministic, and successful cross-restores for every type.
 
 ## Phase M12: Transactions, pub/sub, notifications, blocking
 
-- [ ] **M12-01** `TransactionCoordinator` and the RESP transaction commands, both modes (D10);
+- [x] **M12-01** `TransactionCoordinator` and the RESP transaction commands, both modes (D10);
   `MaxTransactionCommands`; `WATCH` against `version`.
-- [ ] **M12-02** `IPubSubBroker`: `LocalPubSubBroker` (Memory) and `PostgresqlPubSubBroker` (Durable,
+- [x] **M12-02** `IPubSubBroker`: `LocalPubSubBroker` (Memory) and `PostgresqlPubSubBroker` (Durable,
   D18) with a per-node echo filter; RESP2 subscribe-mode restrictions and RESP3 push frames;
   bounded per-subscriber output; `PUBSUB` introspection (counts are node-local in Durable mode,
   matching Redis Cluster's per-node behavior, and documented as such).
-- [ ] **M12-03** `RespKeyspaceNotifier` (D19) over `ObjectEventBus`.
-- [ ] **M12-04** `BlockingRegistry` (D20) for every blocking command including `XREAD BLOCK` and
+- [x] **M12-03** `RespKeyspaceNotifier` (D19) over `ObjectEventBus`.
+- [x] **M12-04** `BlockingRegistry` (D20) for every blocking command including `XREAD BLOCK` and
   `XREADGROUP BLOCK`; cross-node wake-ups in Durable mode; blocking commands inside `MULTI` behave
   as non-blocking.
 
@@ -2634,3 +2634,24 @@ deviation from this plan (new decisions go into §2 as well).
   1e-8, because they are quantized again on write. The dashboard is still at 0.1.4 and moves to 0.2.0 in
   M23-05. Merge: only `dashboard/` and the plan changed, no conflicts; after the merge `npm run lint` is clean
   and `npm test` passes 135 of 135. Server regression unchanged (5000 cases, 0 failed).
+- **2026-12-06: M12 transactions, pub/sub, keyspace notifications, blocking (agent track, merged).** Suites, both
+  targets combined: T-TXN 106 passed, 4 skipped; T-PUB 88 passed, 2 skipped; T-KSN 79 passed, 1 skipped; T-BLK 96
+  passed, 4 skipped; all 80 multi-connection parity scripts match in RESP2 and RESP3. Un-skipped: T-EXP-21/35/36,
+  T-EVI-25/43, T-TSR-42 to 46, T-VEC-52, T-HSH-60, T-XST-45N, the stream BLOCK cases, and the sketch notification
+  cases. Still skipped: T-TXN-33 (needs a way to force a commit failure) and T-TXN-45 (needs redis-py).
+  Deviations: Durable PUBLISH and PUBSUB counts are local to each node; Durable `expired` events come from the
+  sweeper; the `o`, `c`, and `m` flags are accepted but produce no events; a write over maxmemory inside MULTI
+  returns OOM at EXEC; T-BLK-33 uses 4,500 clients on macOS because of the descriptor limit; WAIT and EVAL are
+  not implemented; REST string writes notify `set`. Fixes: EXEC with the wrong arity aborts the transaction
+  (EXECABORT); a woken blocked client gets WRONGTYPE when Redis would send it; a TS.READ waiter is flushed when
+  its series is deleted; LMOVE-family commands publish the push before the pop; XCLAIM and XAUTOCLAIM create the
+  consumer; QUIT and output-buffer overflow. Telemetry hooks wired. Redis findings: the invalid-flag error lists
+  `Ag$lshzxeKEtmdnocaSTIV`, and CONFIG GET reorders the flags. M22: RESP_API.md needs rewriting. Merge: M11F's
+  `EventCommand`/`EventReason` on `StagedObjectWrite` folded into M12's `Command` plus a `Reason`; events carry
+  both `Reason` and `Created`; Memory publishes keep the M10-06 encoding update and GEOADD as `zadd`; RESTORE's
+  Durable string write passes its event name. Checked against a private Redis 8.12.1 with notifications on and
+  fixed: RESTORE now notifies `new` then `restore` in both engines (REPLACE included, as Redis deletes and adds),
+  `del` for an already-past TTL (T-KSN-41); Memory FT.DROPINDEX DD named its deletions `ft.dropindex` and now
+  notifies `del` per document, and FT.* commands notify nothing themselves (T-KSN-42, database 0); sketch
+  commands notify only `new` (T-KSN-22). Open: `Resp.StreamNodeMaxEntries` is not read live (engines and the RDB
+  codec use a fixed 100). Merged regression on net10.0: 5384 cases, 5354 passed, 0 failed, 30 skipped.

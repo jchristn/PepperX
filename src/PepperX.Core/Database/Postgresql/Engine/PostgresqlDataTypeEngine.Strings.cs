@@ -72,7 +72,9 @@ namespace PepperX.Core.Database.Postgresql
                     result.Written = true;
                     return result;
                 }
-                await s.WriteStringAsync(context.Container, request.Key, request.Value, expires, null, null, token).ConfigureAwait(false);
+                Extent stored = await s.WriteStringAsync(context.Container, request.Key, request.Value, expires, null, null, "set", token).ConfigureAwait(false);
+                // SET EX / PX / EXAT / PXAT, SETEX, and PSETEX notify "expire" after "set", as Redis does.
+                if (expires.HasValue && request.Expiration != null && request.Expiration.HasTime) s.FollowWrite(stored, "expire");
                 result.Written = true;
                 return result;
             }, token);
@@ -160,7 +162,7 @@ namespace PepperX.Core.Database.Postgresql
                         rows.Remove(kv.Key);
                         continue;
                     }
-                    Extent written = await s.WriteStringAsync(context.Container, kv.Key, kv.Value, expires, null, null, token).ConfigureAwait(false);
+                    Extent written = await s.WriteStringAsync(context.Container, kv.Key, kv.Value, expires, null, null, "set", token).ConfigureAwait(false);
                     rows[kv.Key] = written;
                 }
                 return new StringMultiSetResult { Written = true };
@@ -190,7 +192,7 @@ namespace PepperX.Core.Database.Postgresql
                 byte[] next = new byte[current.Length + request.Value.Length];
                 Buffer.BlockCopy(current, 0, next, 0, current.Length);
                 Buffer.BlockCopy(request.Value, 0, next, current.Length, request.Value.Length);
-                await WriteInPlaceAsync(s, context, request.Key, e, next, e == null ? null : ValueEncodingHints.RawString, token).ConfigureAwait(false);
+                await WriteInPlaceAsync(s, context, request.Key, e, next, e == null ? null : ValueEncodingHints.RawString, "append", token).ConfigureAwait(false);
                 return new CountResult { Count = next.LongLength };
             }, token);
         }
@@ -234,7 +236,7 @@ namespace PepperX.Core.Database.Postgresql
                 byte[] next = new byte[length];
                 Buffer.BlockCopy(current, 0, next, 0, current.Length);
                 Buffer.BlockCopy(request.Value, 0, next, (int)request.Offset, request.Value.Length);
-                await WriteInPlaceAsync(s, context, request.Key, e, next, e == null ? null : ValueEncodingHints.RawString, token).ConfigureAwait(false);
+                await WriteInPlaceAsync(s, context, request.Key, e, next, e == null ? null : ValueEncodingHints.RawString, "setrange", token).ConfigureAwait(false);
                 return new CountResult { Count = length };
             }, token);
         }
@@ -260,7 +262,7 @@ namespace PepperX.Core.Database.Postgresql
                 {
                     throw new CommandException(RedisErrors.IncrementOverflow);
                 }
-                await WriteInPlaceAsync(s, context, request.Key, e, Encoding.ASCII.GetBytes(next.ToString(CultureInfo.InvariantCulture)), null, token).ConfigureAwait(false);
+                await WriteInPlaceAsync(s, context, request.Key, e, Encoding.ASCII.GetBytes(next.ToString(CultureInfo.InvariantCulture)), null, "incrby", token).ConfigureAwait(false);
                 return new StringIncrementResult { Value = next };
             }, token);
         }
@@ -281,7 +283,7 @@ namespace PepperX.Core.Database.Postgresql
                 double next = current + request.Delta;
                 if (Double.IsNaN(next) || Double.IsInfinity(next)) throw new CommandException(RedisErrors.IncrementNanOrInfinity);
                 byte[] text = RedisFloatText.Add(currentText, current, request.Delta);
-                await WriteInPlaceAsync(s, context, request.Key, e, text, null, token).ConfigureAwait(false);
+                await WriteInPlaceAsync(s, context, request.Key, e, text, null, "incrbyfloat", token).ConfigureAwait(false);
                 return new StringIncrementFloatResult { Value = next, Text = text };
             }, token);
         }
@@ -368,7 +370,7 @@ namespace PepperX.Core.Database.Postgresql
                     if (e != null) await s.DeleteAsync(context.Container, e, true, token).ConfigureAwait(false);
                     return result;
                 }
-                await s.WriteStringAsync(context.Container, request.Key, stored, expires, e, null, token).ConfigureAwait(false);
+                await s.WriteStringAsync(context.Container, request.Key, stored, expires, e, null, "increx", token).ConfigureAwait(false);
                 return result;
             }, token);
         }
@@ -434,12 +436,12 @@ namespace PepperX.Core.Database.Postgresql
         /// replaces the old one (<see cref="ValueEncodingHints.RawString"/> for APPEND-style changes, null for
         /// INCR-style ones, which Redis re-encodes).
         /// </summary>
-        private async Task<Extent> WriteInPlaceAsync(PostgresqlEngineSession s, DataTypeContext context, string key, Extent? existing, byte[] value, string? encodingHint, CancellationToken token)
+        private async Task<Extent> WriteInPlaceAsync(PostgresqlEngineSession s, DataTypeContext context, string key, Extent? existing, byte[] value, string? encodingHint, string command, CancellationToken token)
         {
             DateTime? expires;
             if (existing != null) expires = existing.ExpiresUtc;
             else expires = s.DefaultExpiry(await s.RequireContainerAsync(context.Container, token).ConfigureAwait(false));
-            return await s.WriteStringAsync(context.Container, key, value, expires, existing, encodingHint, token).ConfigureAwait(false);
+            return await s.WriteStringAsync(context.Container, key, value, expires, existing, encodingHint, command, token).ConfigureAwait(false);
         }
 
         /// <summary>

@@ -362,6 +362,12 @@ namespace PepperX.Core.Memory
 
         internal bool OwnsRecord { get; set; } = false;
 
+        /// <summary>
+        /// The entry was created by a write whose first event has not been published yet (it carries
+        /// <c>Created</c>, Redis's <c>new</c>).
+        /// </summary>
+        internal bool PendingNew { get; set; } = false;
+
         internal int KeySlot { get; set; } = -1;
 
         internal int ExpirySlot { get; set; } = -1;

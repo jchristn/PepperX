@@ -9,6 +9,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.TimeSeries;
+    using PepperX.Core.Exceptions;
 
     /// <summary>
     /// Time series commands of the Durable engine (M11C-02, D30): the reference operations
@@ -199,15 +200,13 @@ namespace PepperX.Core.Database.Postgresql
 
         private Task<TimeSeriesRangeResult> SeriesReadAsync(DataTypeContext context, TimeSeriesReadRequest request, CancellationToken token)
         {
+            if (request.BlockMs != null && !context.CanBlock) throw new CommandException(TimeSeriesErrors.ReadBlockingNotAllowed);
             return RunSeriesAsync(context, request.GetKeys(), async (ks, t) =>
             {
                 await TimeSeriesOperations.ResolveReadCursorAsync(ks, request, t).ConfigureAwait(false);
-                TimeSeriesRangeResult result = await TimeSeriesOperations.ReadAsync(ks, request, false, t).ConfigureAwait(false);
-                // Blocking hook (M12, BlockingRegistry, D20): with BLOCK, a Pending result is where the client would be
-                // parked on the key (woken by writes to it on any node) and retried, replying with flush once the
-                // timeout elapses. Until M12 the command does not wait and replies as a timed-out BLOCK would.
-                if (result.Pending) result = await TimeSeriesOperations.ReadAsync(ks, request, true, t).ConfigureAwait(false);
-                return result;
+                // With BLOCK, a Pending result parks the client in the blocking registry (D20), woken by writes to the
+                // key on any node; once the timeout passes the handler calls again with BlockTimedOut to flush.
+                return await TimeSeriesOperations.ReadAsync(ks, request, context.BlockTimedOut, t).ConfigureAwait(false);
             }, token);
         }
 

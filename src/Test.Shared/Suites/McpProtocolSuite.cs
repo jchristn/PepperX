@@ -517,7 +517,7 @@ namespace Test.Shared.Suites
                     text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                 }
                 // The cached session can expire while a long run does other work; start a new one once.
-                if (attempt > 0 || !text.Contains("\"code\":-32001", StringComparison.Ordinal)) return text;
+                if (attempt > 0 || !(text.Contains("\"code\":-32001", StringComparison.Ordinal) || text.Contains("Session not found", StringComparison.Ordinal))) return text;
                 await _McpGate.WaitAsync(ct).ConfigureAwait(false);
                 try
                 {

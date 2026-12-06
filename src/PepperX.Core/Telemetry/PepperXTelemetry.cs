@@ -185,6 +185,15 @@ namespace PepperX.Core.Telemetry
         private static readonly UpDownCounter<long> _EventSubscriptions = Meter.CreateUpDownCounter<long>(
             "pepperx.events.subscriptions", "{subscription}", "Active event subscriptions on this node.");
 
+        // RESP pub/sub deliveries and drops, and blocking outcomes (M12); message, subscriber, transaction, and
+        // blocked-client counts are DataTypeTelemetry's pepperx.resp.* instruments (M15).
+        private static readonly Counter<long> _PubSubDelivered = Meter.CreateCounter<long>(
+            "pepperx.pubsub.delivered", "{message}", "Pub/sub messages delivered to subscribers on this node.");
+        private static readonly Counter<long> _PubSubDropped = Meter.CreateCounter<long>(
+            "pepperx.pubsub.dropped", "{message}", "Pub/sub messages dropped, by reason (output_buffer, publish_failed).");
+        private static readonly Counter<long> _BlockingCompleted = Meter.CreateCounter<long>(
+            "pepperx.blocking.completed", "{command}", "Blocking commands that waited, by outcome (served, timeout, unblocked, cancelled).");
+
         private static Func<StorageCapacitySnapshot?>? _CapacityProvider;
 
         #endregion
@@ -525,6 +534,28 @@ namespace PepperX.Core.Telemetry
         {
             _EventSubscriptions.Add(delta);
         }
+
+        /// <summary>Count pub/sub deliveries.</summary>
+        /// <param name="count">Receivers.</param>
+        public static void PubSubDelivered(long count)
+        {
+            _PubSubDelivered.Add(count);
+        }
+
+        /// <summary>Count a dropped pub/sub message.</summary>
+        /// <param name="reason">Reason.</param>
+        public static void PubSubDropped(string reason)
+        {
+            _PubSubDropped.Add(1, new TagList { { TagReason, reason } });
+        }
+
+        /// <summary>Count a blocking command that waited, by outcome.</summary>
+        /// <param name="outcome">served, timeout, unblocked, or cancelled.</param>
+        public static void BlockingCompleted(string outcome)
+        {
+            _BlockingCompleted.Add(1, new TagList { { "pepperx.blocking.outcome", outcome } });
+        }
+
 
         /// <summary>Count a captured request-history record.</summary>
         public static void RequestHistoryCaptured()

@@ -104,7 +104,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (destination != null && request.OnlyIfDestinationMissing) return new BooleanResult { Value = false };
                 if (source.ValueType == ValueTypeEnum.TimeSeries) await LockSeriesLinksAsync(s, context.Container, request.GetKeys(), token).ConfigureAwait(false);
 
-                await MoveValueAsync(s, context.Container, source, context.Container, request.Destination, destination, token).ConfigureAwait(false);
+                await MoveValueAsync(s, context.Container, source, context.Container, request.Destination, destination, false, token).ConfigureAwait(false);
                 return new BooleanResult { Value = true };
             }, token);
         }
@@ -154,7 +154,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (source == null) return new BooleanResult { Value = false };
                 Extent? destination = await s.GetAsync(target, request.Key, token).ConfigureAwait(false);
                 if (destination != null) return new BooleanResult { Value = false };
-                await MoveValueAsync(s, context.Container, source, target, request.Key, null, token).ConfigureAwait(false);
+                await MoveValueAsync(s, context.Container, source, target, request.Key, null, true, token).ConfigureAwait(false);
                 return new BooleanResult { Value = true };
             }, token).ConfigureAwait(false);
         }
@@ -473,15 +473,18 @@ namespace PepperX.Core.Database.Postgresql
         /// Move a value to another key (and container): structured values re-key their row (members stay); strings
         /// are rewritten under the new key so the extent file's header names it (rehydration reads the header).
         /// Any destination value is replaced. Publishes <c>Deleted</c> for the source and <c>Written</c> or
-        /// <c>Modified</c> (<c>rename_to</c>) for the destination.
+        /// <c>Modified</c> for the destination, named <c>rename_from</c> and <c>rename_to</c> (<c>move_from</c> and
+        /// <c>move_to</c> for <c>MOVE</c>).
         /// </summary>
-        private async Task MoveValueAsync(PostgresqlEngineSession s, DataTypeContainer from, Extent source, DataTypeContainer to, string destinationKey, Extent? destination, CancellationToken token)
+        private async Task MoveValueAsync(PostgresqlEngineSession s, DataTypeContainer from, Extent source, DataTypeContainer to, string destinationKey, Extent? destination, bool move, CancellationToken token)
         {
+            string fromCommand = move ? "move_from" : "rename_from";
+            string toCommand = move ? "move_to" : "rename_to";
             if (source.ValueType == ValueTypeEnum.String)
             {
                 byte[] payload = await s.ReadStringAsync(from, source, token).ConfigureAwait(false);
-                await s.DeleteAsync(from, source, true, token).ConfigureAwait(false);
-                await s.WriteStringAsync(to, destinationKey, payload, source.ExpiresUtc, source, source.EncodingHint, token).ConfigureAwait(false);
+                await s.DeleteAsync(from, source, true, fromCommand, token).ConfigureAwait(false);
+                await s.WriteStringAsync(to, destinationKey, payload, source.ExpiresUtc, source, source.EncodingHint, toCommand, token).ConfigureAwait(false);
                 return;
             }
 
@@ -491,7 +494,7 @@ namespace PepperX.Core.Database.Postgresql
                 version = Math.Max(version, destination.Version + 1);
                 await s.DeleteAsync(to, destination, false, token).ConfigureAwait(false);
             }
-            s.QueueEvent(ObjectEventTypeEnum.Deleted, from, source, null);
+            s.QueueEvent(ObjectEventTypeEnum.Deleted, from, source, fromCommand);
 
             await using (NpgsqlCommand cmd = s.Command(EngineQueries.MoveRow))
             {
@@ -525,7 +528,7 @@ namespace PepperX.Core.Database.Postgresql
             }
             source.ContainerId = to.Id;
             source.Key = destinationKey;
-            s.Changed(to, source, 0, 0, "rename_to");
+            s.Changed(to, source, 0, 0, toCommand);
         }
 
         /// <summary>
@@ -553,7 +556,7 @@ namespace PepperX.Core.Database.Postgresql
             foreach (Extent t in tombs)
             {
                 bool expired = t.ExpiresUtc.HasValue && t.ExpiresUtc.Value <= s.Now;
-                s.QueueEvent(expired ? ObjectEventTypeEnum.Expired : ObjectEventTypeEnum.Deleted, container, t, null);
+                s.QueueEvent(expired ? ObjectEventTypeEnum.Expired : ObjectEventTypeEnum.Deleted, container, t, "flushdb");
                 Extent tomb = t;
                 s.AfterCommit(() => DestroyAsync(tomb));
             }
@@ -568,7 +571,7 @@ namespace PepperX.Core.Database.Postgresql
             if (source.ValueType == ValueTypeEnum.String)
             {
                 byte[] payload = await s.ReadStringAsync(from, source, token).ConfigureAwait(false);
-                await s.WriteStringAsync(to, destinationKey, payload, source.ExpiresUtc, source, source.EncodingHint, token).ConfigureAwait(false);
+                await s.WriteStringAsync(to, destinationKey, payload, source.ExpiresUtc, source, source.EncodingHint, command, token).ConfigureAwait(false);
                 return;
             }
 

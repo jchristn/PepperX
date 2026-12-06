@@ -505,12 +505,12 @@ namespace PepperX.Core.Memory.Engine
                 {
                     _Core.Settle(container, sourceEntry, reserved);
                     _Core.Touched(sourceEntry);
-                    _Core.PublishModified(container, sourceEntry, popCommand);
+                    // Redis notifies the push on the destination before the pop on the source.
                     _Core.PublishModified(container, sourceEntry, pushCommand);
+                    _Core.PublishModified(container, sourceEntry, popCommand);
                     return moved;
                 }
 
-                Finish(container, sourceEntry, popCommand);
                 if (created != null)
                 {
                     _Core.PublishModified(container, created, pushCommand);
@@ -521,6 +521,7 @@ namespace PepperX.Core.Memory.Engine
                     _Core.Touched(destinationEntry!);
                     _Core.PublishModified(container, destinationEntry!, pushCommand);
                 }
+                Finish(container, sourceEntry, popCommand);
 
                 return moved;
             }

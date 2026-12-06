@@ -59,6 +59,19 @@ namespace Test.Shared
         /// <returns>Raw reply text (bulk payloads decoded as Latin-1 so every byte survives).</returns>
         public async Task<string> CommandAsync(byte[][] args)
         {
+            await SendAsync(args).ConfigureAwait(false);
+            StringBuilder sb = new StringBuilder();
+            ReadReply(sb);
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Send one command without reading its reply (read it later with <see cref="ReadAsync"/>).
+        /// </summary>
+        /// <param name="args">Command and arguments.</param>
+        /// <returns>Task.</returns>
+        public async Task SendAsync(byte[][] args)
+        {
             MemoryStream ms = new MemoryStream();
             WriteAscii(ms, "*" + args.Length + "\r\n");
             foreach (byte[] a in args)
@@ -69,9 +82,17 @@ namespace Test.Shared
             }
             byte[] frame = ms.ToArray();
             await _Stream.WriteAsync(frame, 0, frame.Length).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Read the next frame without sending (a pushed pub/sub message, or a blocked command's reply).
+        /// </summary>
+        /// <returns>Wire text.</returns>
+        public Task<string> ReadAsync()
+        {
             StringBuilder sb = new StringBuilder();
             ReadReply(sb);
-            return sb.ToString();
+            return Task.FromResult(sb.ToString());
         }
 
         /// <inheritdoc/>

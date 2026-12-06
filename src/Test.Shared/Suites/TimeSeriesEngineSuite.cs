@@ -2,6 +2,7 @@ namespace Test.Shared.Suites
 {
     using System;
     using System.Collections.Generic;
+    using System.Globalization;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -24,8 +25,8 @@ namespace Test.Shared.Suites
     /// references across DEL, UNLINK, RENAME, COPY, FLUSHDB, and expiry; accounting and eviction; envelopes,
     /// snapshots, and rehydration; TYPE, OBJECT ENCODING, MEMORY USAGE, and SCAN TYPE; multi-series commands under
     /// concurrent writes; label queries and compaction across two Durable nodes; and the Durable retention sweeper.
-    /// Every behavior runs on Memory and Durable (D26). Blocking <c>TS.READ</c> and notification delivery wait for
-    /// M12.
+    /// Every behavior runs on Memory and Durable (D26). Blocking <c>TS.READ</c> and keyspace
+    /// notifications run over RESP against Memory and Durable servers.
     /// </summary>
     public static class TimeSeriesEngineSuite
     {
@@ -33,8 +34,6 @@ namespace Test.Shared.Suites
 
         private const string Suite = "TimeSeriesEngine";
         private const string NoDurable = "PostgreSQL test database unavailable";
-        private const string NeedsBlocking = "Needs blocking commands (M12, BlockingRegistry)";
-        private const string NeedsNotifications = "Needs keyspace notification delivery (M12)";
         private static readonly System.Text.RegularExpressions.Regex _ChunkCount = new System.Text.RegularExpressions.Regex("(chunkCount\r\n:)[0-9]+", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         #endregion
@@ -69,9 +68,62 @@ namespace Test.Shared.Suites
                 }, true, ct).ConfigureAwait(false);
             }));
 
-            cases.Add(Skip("T-TSR-42", "TS.READ BLOCK wakes on TS.ADD, TS.MADD, TS.INCRBY, and compaction writes", NeedsBlocking));
-            cases.Add(Skip("T-TSR-43", "TS.READ BLOCK times out with the available samples; DEL of the key flushes the waiter", NeedsBlocking));
-            cases.Add(Skip("T-TSR-44", "TS.READ BLOCK inside MULTI and EVAL replies the deny-blocking error", NeedsBlocking));
+            cases.Add(RespCase("T-TSR-42", "TS.READ BLOCK wakes on TS.ADD, TS.MADD, TS.INCRBY, and compaction writes", durable, async (port, ct) =>
+            {
+                using (RespPushClient waiter = await RespPushClient.ConnectAsync(port, ct).ConfigureAwait(false))
+                using (RespPushClient writer = await RespPushClient.ConnectAsync(port, ct).ConfigureAwait(false))
+                {
+                    await writer.CommandAsync("TS.CREATE", "r").ConfigureAwait(false);
+                    await writer.CommandAsync("TS.CREATE", "agg").ConfigureAwait(false);
+                    await writer.CommandAsync("TS.CREATERULE", "r", "agg", "AGGREGATION", "sum", "10").ConfigureAwait(false);
+                    string[][] writes = new string[][]
+                    {
+                        new[] { "TS.ADD", "r", "1", "1" },
+                        new[] { "TS.MADD", "r", "2", "2" },
+                        new[] { "TS.INCRBY", "r", "1", "TIMESTAMP", "3" }
+                    };
+                    long cursor = 1;
+                    foreach (string[] write in writes)
+                    {
+                        await waiter.SendAsync("TS.READ", "r", cursor.ToString(CultureInfo.InvariantCulture), "BLOCK", "0", "1").ConfigureAwait(false);
+                        Check.Equal(RespPushClient.Nothing, await waiter.ReadAsync(TimeSpan.FromMilliseconds(200), ct).ConfigureAwait(false), write[0] + ": blocked");
+                        await writer.CommandAsync(write).ConfigureAwait(false);
+                        string reply = await waiter.ReadAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+                        Check.True(reply.StartsWith("*1\r\n*2\r\n:" + cursor + "\r\n", StringComparison.Ordinal), write[0] + " wakes the reader: " + reply);
+                        cursor++;
+                    }
+                    await waiter.SendAsync("TS.READ", "agg", "0", "BLOCK", "0", "1").ConfigureAwait(false);
+                    Check.Equal(RespPushClient.Nothing, await waiter.ReadAsync(TimeSpan.FromMilliseconds(200), ct).ConfigureAwait(false), "compaction: blocked");
+                    await writer.CommandAsync("TS.ADD", "r", "15", "1").ConfigureAwait(false);
+                    Check.Equal("*1\r\n*2\r\n:0\r\n+6\r\n", await waiter.ReadAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false), "the closed bucket wakes the destination reader");
+                }
+            }));
+            cases.Add(RespCase("T-TSR-43", "TS.READ BLOCK times out with the available samples; DEL of the key flushes the waiter", durable, async (port, ct) =>
+            {
+                using (RespPushClient waiter = await RespPushClient.ConnectAsync(port, ct).ConfigureAwait(false))
+                using (RespPushClient writer = await RespPushClient.ConnectAsync(port, ct).ConfigureAwait(false))
+                {
+                    await writer.CommandAsync("TS.ADD", "t", "1", "1").ConfigureAwait(false);
+                    await waiter.SendAsync("TS.READ", "t", "-", "BLOCK", "150", "3").ConfigureAwait(false);
+                    Check.Equal("*1\r\n*2\r\n:1\r\n+1\r\n", await waiter.ReadAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false), "timeout replies what is there");
+                    await waiter.SendAsync("TS.READ", "t", "9", "BLOCK", "0", "1").ConfigureAwait(false);
+                    Check.Equal(RespPushClient.Nothing, await waiter.ReadAsync(TimeSpan.FromMilliseconds(200), ct).ConfigureAwait(false), "blocked");
+                    await writer.CommandAsync("DEL", "t").ConfigureAwait(false);
+                    Check.Equal("*0\r\n", await waiter.ReadAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false), "DEL flushes with an empty reply");
+                    Check.Equal("*0\r\n", await waiter.CommandAsync("TS.READ", "missing", "-", "BLOCK", "50", "1").ConfigureAwait(false), "a missing key replies empty at once");
+                }
+            }));
+            cases.Add(RespCase("T-TSR-44", "TS.READ BLOCK inside MULTI replies the deny-blocking error (PepperX has no EVAL)", durable, async (port, ct) =>
+            {
+                using (RespPushClient a = await RespPushClient.ConnectAsync(port, ct).ConfigureAwait(false))
+                {
+                    await a.CommandAsync("TS.ADD", "m", "1", "1").ConfigureAwait(false);
+                    await a.CommandAsync("MULTI").ConfigureAwait(false);
+                    await a.CommandAsync("TS.READ", "m", "-", "BLOCK", "100", "1").ConfigureAwait(false);
+                    await a.CommandAsync("TS.READ", "m", "-").ConfigureAwait(false);
+                    Check.Equal("*2\r\n-TSDB: blocking TS.READ (with BLOCK) is not allowed inside MULTI, EVAL, or a deny-blocking context\r\n*1\r\n*2\r\n:1\r\n+1\r\n", await a.CommandAsync("EXEC").ConfigureAwait(false), "deny-blocking error in place");
+                }
+            }));
 
             cases.Add(BothCase("T-TSR-45", "DEL, UNLINK, RENAME, COPY, FLUSHDB, and expiry keep the label index and rule references", durable, async (engine, cid, ct) =>
             {
@@ -122,7 +174,21 @@ namespace Test.Shared.Suites
                 await ExpectKeysAsync(engine, c, "t=y", ct);
             }));
 
-            cases.Add(Skip("T-TSR-46", "Keyspace notifications (ts.add, ts.add:dest, ts.create, ts.alter, ts.del, ts.createrule, ts.deleterule) reach subscribers", NeedsNotifications));
+            cases.Add(RespCase("T-TSR-46", "Keyspace notifications (ts.add, ts.add:dest, ts.create, ts.alter, ts.del, ts.createrule, ts.deleterule) reach subscribers", durable, async (port, ct) =>
+            {
+                await using (KeyspaceProbe p = await KeyspaceProbe.StartAsync(port, 0, "KEA", ct).ConfigureAwait(false))
+                {
+                    // Expected names captured from Redis 8.12.1.
+                    Expect(await p.RunAsync("TS.CREATE", "src", "LABELS", "a", "1").ConfigureAwait(false), "create", "KS src ts.create", "KE ts.create src");
+                    Expect(await p.RunAsync("TS.CREATE", "dst").ConfigureAwait(false), "create dst", "KS dst ts.create", "KE ts.create dst");
+                    Expect(await p.RunAsync("TS.CREATERULE", "src", "dst", "AGGREGATION", "sum", "10").ConfigureAwait(false), "createrule", "KS src ts.createrule:src", "KE ts.createrule:src src", "KS dst ts.createrule:dest", "KE ts.createrule:dest dst");
+                    Expect(await p.RunAsync("TS.ADD", "src", "1", "1").ConfigureAwait(false), "add", "KS src ts.add", "KE ts.add src");
+                    Expect(await p.RunAsync("TS.ADD", "src", "11", "2").ConfigureAwait(false), "add closing a bucket", "KS dst ts.add:dest", "KE ts.add:dest dst", "KS src ts.add", "KE ts.add src");
+                    Expect(await p.RunAsync("TS.ALTER", "src", "LABELS", "a", "2").ConfigureAwait(false), "alter", "KS src ts.alter", "KE ts.alter src");
+                    Expect(await p.RunAsync("TS.DEL", "src", "0", "5").ConfigureAwait(false), "del", "KS src ts.del", "KE ts.del src");
+                    Expect(await p.RunAsync("TS.DELETERULE", "src", "dst").ConfigureAwait(false), "deleterule", "KS src ts.deleterule:src", "KE ts.deleterule:src src", "KS dst ts.deleterule:dest", "KE ts.deleterule:dest dst");
+                }
+            }));
 
             cases.Add(Case("T-TSR-47", "Memory accounting and eviction of series (chunk growth, rules, label index)", async ct =>
             {
@@ -466,6 +532,34 @@ namespace Test.Shared.Suites
             return n;
         }
 
+        private static TestCaseDescriptor RespCase(string id, string name, bool durable, Func<int, CancellationToken, Task> body)
+        {
+            // Over RESP against a fresh Memory server, then a fresh Durable server when PostgreSQL is available.
+            return Case(id, name + (durable ? " (Memory and Durable)" : " (Memory)"), async ct =>
+            {
+                List<TestTargetEnum> targets = new List<TestTargetEnum> { TestTargetEnum.Memory };
+                if (durable) targets.Add(TestTargetEnum.Durable);
+                foreach (TestTargetEnum target in targets)
+                {
+                    await using (RestTestServer server = await RestTestServer.StartAsync(target, false, true, false, false, null, ct).ConfigureAwait(false))
+                    {
+                        try
+                        {
+                            await body(server.RespPort, ct).ConfigureAwait(false);
+                        }
+                        catch (Exception e)
+                        {
+                            throw new InvalidOperationException(target + ": " + e.Message, e);
+                        }
+                    }
+                }
+            });
+        }
+
+        private static void Expect(List<string> actual, string what, params string[] expected)
+        {
+            Check.Equal(String.Join(" | ", expected), String.Join(" | ", actual), what);
+        }
         private static TestCaseDescriptor Case(string id, string name, Func<CancellationToken, Task> body)
         {
             return new TestCaseDescriptor(Suite, id, id + ": " + name, body);
