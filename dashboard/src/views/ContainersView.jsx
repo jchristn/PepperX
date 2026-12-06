@@ -302,9 +302,22 @@ function DefaultTtlValue({ seconds }) {
   return t('defaultTtl.value', { seconds: formatters.number(seconds), friendly: formatters.ttl(seconds) });
 }
 
+/**
+ * The container cache is a read cache in front of extent files. A Memory-mode node serves every read
+ * from memory already, so there is nothing for it to do; this explains that in place of its settings.
+ */
+export function CacheMemoryNote() {
+  const { t } = useTranslation();
+  return (
+    <p className="banner banner-info" role="note">
+      {t('cache.memoryMode')}
+    </p>
+  );
+}
+
 export default function ContainersView() {
   const { t } = useTranslation();
-  const { client, notify } = useApp();
+  const { client, notify, mode } = useApp();
   const formatters = useFormatters();
   const navigate = useNavigate();
 
@@ -423,7 +436,7 @@ export default function ContainersView() {
       await client.createContainer(
         name,
         cleanTags(newTags),
-        draftToCacheRequest(newCache),
+        mode === 'Memory' ? null : draftToCacheRequest(newCache),
         respIndexToRequest(newRespIndex),
         expiryToRequest(newMultipartExpiry),
         defaultTtlToRequest(newDefaultTtl),
@@ -616,14 +629,18 @@ export default function ContainersView() {
         </Field>
 
         <h3 className="detail-heading">{t('cache.section')}</h3>
-        <CacheSettingsFields
-          idPrefix="create-cache"
-          draft={newCache}
-          onChange={(next) => {
-            setNewCache(next);
-            setCacheError(null);
-          }}
-        />
+        {mode === 'Memory' ? (
+          <CacheMemoryNote />
+        ) : (
+          <CacheSettingsFields
+            idPrefix="create-cache"
+            draft={newCache}
+            onChange={(next) => {
+              setNewCache(next);
+              setCacheError(null);
+            }}
+          />
+        )}
         {cacheError ? <p className="field-error">{cacheError}</p> : null}
 
         <h3 className="detail-heading">{t('resp.section')}</h3>
@@ -706,7 +723,7 @@ export default function ContainersView() {
  */
 function ContainerDetailModal({ container, mode, onClose, onSaved }) {
   const { t } = useTranslation();
-  const { client, notify } = useApp();
+  const { client, notify, mode: serverMode } = useApp();
   const formatters = useFormatters();
 
   const editable = mode === 'edit';
@@ -824,9 +841,12 @@ function ContainerDetailModal({ container, mode, onClose, onSaved }) {
     setBusy(true);
     try {
       await client.updateContainerTags(container.Name, cleanTags(tags));
-      const updated = await client.updateContainerCache(container.Name, draftToCacheRequest(cacheDraft));
-      setCache(updated);
-      setCacheDraft(cacheToDraft(updated));
+      // A Memory-mode node has no extent cache (M16-07), so its settings are left alone there.
+      if (serverMode !== 'Memory') {
+        const updated = await client.updateContainerCache(container.Name, draftToCacheRequest(cacheDraft));
+        setCache(updated);
+        setCacheDraft(cacheToDraft(updated));
+      }
       // The RESP-index endpoint returns the refreshed container; keep the draft in sync with it.
       const refreshed = await client.updateContainerRespIndex(
         container.Name,
@@ -970,7 +990,9 @@ function ContainerDetailModal({ container, mode, onClose, onSaved }) {
       )}
 
       <h3 className="detail-heading">{t('cache.settings')}</h3>
-      {editable ? (
+      {serverMode === 'Memory' || cache?.Applicable === false ? (
+        <CacheMemoryNote />
+      ) : editable ? (
         <>
           <CacheSettingsFields
             idPrefix="edit-cache"

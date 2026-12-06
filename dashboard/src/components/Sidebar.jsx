@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 
 import {
   ActivityIcon,
+  BackupIcon,
   CapacityIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -19,8 +20,10 @@ import {
   FileIcon,
   HistoryIcon,
   HomeIcon,
+  QueryIcon,
   SearchIcon,
   SettingsIcon,
+  TerminalIcon,
   UploadIcon,
 } from './Icons.jsx';
 
@@ -33,6 +36,7 @@ const GROUPS = [
       { to: '/objects', labelKey: 'nav.objects', Icon: FileIcon },
       { to: '/uploads', labelKey: 'nav.uploads', Icon: UploadIcon },
       { to: '/search', labelKey: 'nav.search', Icon: SearchIcon },
+      { to: '/query', labelKey: 'nav.query', Icon: QueryIcon },
     ],
   },
   {
@@ -45,11 +49,17 @@ const GROUPS = [
   },
   {
     labelKey: 'nav.groupDeveloper',
-    items: [{ to: '/explorer', labelKey: 'nav.explorer', Icon: ExplorerIcon }],
+    items: [
+      { to: '/explorer', labelKey: 'nav.explorer', Icon: ExplorerIcon },
+      { to: '/clients', labelKey: 'nav.clients', Icon: TerminalIcon },
+    ],
   },
   {
     labelKey: 'nav.groupSystem',
-    items: [{ to: '/settings', labelKey: 'nav.settings', Icon: SettingsIcon }],
+    items: [
+      { to: '/backups', labelKey: 'nav.backups', Icon: BackupIcon },
+      { to: '/settings', labelKey: 'nav.settings', Icon: SettingsIcon },
+    ],
   },
 ];
 

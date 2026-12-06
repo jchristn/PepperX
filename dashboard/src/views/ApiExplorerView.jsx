@@ -23,8 +23,33 @@ import { PlayIcon } from '@components/Icons.jsx';
 const DESTRUCTIVE = new Set(['DELETE', 'PUT', 'POST', 'PATCH']);
 const METHOD_ORDER = ['get', 'head', 'post', 'put', 'patch', 'delete'];
 
+/**
+ * Starting bodies for the v0.2.0 routes, so the explorer shows a working request for the command
+ * interface, memory, settings, and backups instead of an empty box.
+ */
+export const EXAMPLE_BODIES = {
+  'POST /v1.0/containers/{container}/command': { Command: 'HSET', Arguments: ['field', 'value'] },
+  'POST /v1.0/containers/{container}/transaction': {
+    Commands: [
+      { Key: 'counter', Command: 'INCR', Arguments: [] },
+      { Key: 'counter', Command: 'GET', Arguments: [] },
+    ],
+  },
+  'PUT /v1.0/admin/memory': { EvictionPolicy: 'allkeys-lru' },
+  'PUT /v1.0/admin/settings': { RespNotifyKeyspaceEvents: 'KEA' },
+  'POST /v1.0/backups': { Name: 'nightly', Container: null, RetentionDays: 7 },
+  'POST /v1.0/backups/{id}/restore': { TargetContainer: null, ClearTarget: false },
+};
+
+/** The example body for an operation as editable JSON text, or an empty string. */
+export function exampleBody(operation) {
+  if (!operation) return '';
+  const example = EXAMPLE_BODIES[`${operation.method} ${operation.path}`];
+  return example ? JSON.stringify(example, null, 2) : '';
+}
+
 /** Flatten an OpenAPI paths object into a sorted operation list. */
-function toOperations(spec) {
+export function toOperations(spec) {
   const operations = [];
   for (const [path, pathItem] of Object.entries(spec?.paths ?? {})) {
     for (const method of METHOD_ORDER) {
@@ -95,7 +120,7 @@ export default function ApiExplorerView() {
     setSelectedId(operation?.id ?? null);
     setPathValues({});
     setQueryValues({});
-    setBodyText('');
+    setBodyText(exampleBody(operation));
     setResult(null);
     setResponseTab('body');
   }, []);

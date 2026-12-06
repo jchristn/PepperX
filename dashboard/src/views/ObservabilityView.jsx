@@ -31,6 +31,18 @@ function observabilityHost(endpoint) {
   }
 }
 
+/**
+ * The provisioned Grafana dashboards the console links to directly (`/d/<uid>`), the two v0.2.0
+ * dashboards first: memory (Memory mode) and data types (both modes).
+ */
+export const GRAFANA_DASHBOARDS = [
+  { key: 'memory', uid: 'pepperx-memory', isNew: true },
+  { key: 'dataTypes', uid: 'pepperx-data-types', isNew: true },
+  { key: 'overview', uid: 'pepperx-overview', isNew: false },
+  { key: 'resp', uid: 'pepperx-resp', isNew: false },
+  { key: 'storage', uid: 'pepperx-storage', isNew: false },
+];
+
 export default function ObservabilityView() {
   const { t } = useTranslation();
   const { endpoint } = useApp();
@@ -84,6 +96,20 @@ export default function ObservabilityView() {
 
       <Card>
         <p className="card-padded observability-intro">{t('observability.intro')}</p>
+      </Card>
+
+      <Card title={t('observability.dashboards')} help={t('observability.dashboardsHint')}>
+        <ul className="dashboard-links card-padded">
+          {GRAFANA_DASHBOARDS.map((dashboard) => (
+            <li key={dashboard.uid}>
+              <a className="link-text" href={`${httpUrl(3001)}/d/${dashboard.uid}`} target="_blank" rel="noopener noreferrer">
+                <ExternalIcon size={14} /> {t(`observability.dashboard.${dashboard.key}`)}
+              </a>
+              {dashboard.isNew ? <span className="badge badge-info">{t('observability.newInRelease')}</span> : null}
+              <p className="field-hint">{t(`observability.dashboardHint.${dashboard.key}`)}</p>
+            </li>
+          ))}
+        </ul>
       </Card>
 
       <div className="observability-grid">
