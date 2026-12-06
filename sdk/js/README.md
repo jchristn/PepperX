@@ -6,9 +6,12 @@ Typed TypeScript client for [PepperX](../../README.md). Two clients ship in the 
 - **`PepperXWebsocketClient`**: the same operations over one persistent connection, with many
   requests in flight at once, plus push notifications when objects change.
 
-Every method returns a typed object. Server errors throw `PepperXError`, which carries the server's
-`ApiError` classification and HTTP status code, so you branch on values rather than parsing message
-text.
+Both cover objects and containers, native Redis data types (typed values, the command interface,
+and transactions), backups, and the server mode. See [Data types](#data-types).
+
+Every method returns a typed object. Server errors throw `PepperXError` (or a subclass such as
+`CommandError`), which carries the server's `ApiError` classification and HTTP status code, so you
+branch on values rather than parsing message text.
 
 PepperX is unauthenticated by design. It is backend infrastructure, and access control belongs to
 the application in front of it. There are no credentials to configure.
@@ -145,6 +148,188 @@ await client.setContainerDefaultTtl('cache', 300);   // change it
 await client.setContainerDefaultTtl('cache', null);  // clear it
 ```
 
+## Data types
+
+PepperX stores native Redis data types next to plain objects: hashes, lists, sets, sorted sets,
+streams, JSON documents, Bloom and Cuckoo filters, Count-min sketches, Top-K, t-digest, time series,
+and vector sets. Both clients reach them in two ways: as a typed **value envelope** you read and
+write whole, and through the **command interface**, which runs one Redis command at a time.
+
+### Reading and writing values
+
+`readValue` returns a `ValueReadResult`. For a structured value, `value` is a typed class
+(`HashValue`, `ListValue`, `SetValue`, `SortedSetValue`, `StreamValue`, `JsonValue`,
+`BloomFilterValue`, `CuckooFilterValue`, `CountMinSketchValue`, `TopKValue`, `TDigestValue`,
+`TimeSeriesValue`, or `VectorSetValue`); for a string, `data` holds its bytes. `readValueAs` checks
+the type for you and throws a `TypeError` when the key holds something else.
+
+```ts
+import { HashValue, SortedSetValue } from '@pepperx/sdk';
+
+await client.writeValue('app', 'session:42', new HashValue({ fields: { user: 'ada', cart: '3' } }), {
+  ttlSeconds: 1800,
+  labels: ['session'],
+});
+
+const session = await client.readValueAs('app', 'session:42', 'Hash');
+console.log(session?.fields.user, session?.count);
+
+await client.writeValue('app', 'podium', new SortedSetValue({
+  entries: [{ member: 'gold', score: 1 }, { member: 'silver', score: 2 }],
+}));
+```
+
+Writing an envelope replaces whatever the key held, of any type, the way `SET` does in Redis. An
+envelope with no members deletes the key, and the write result then has `deleted` set. A plain
+`writeObject` always stores a string, even when the payload is JSON.
+
+Large values page: `readValue(container, key, { offset, count })` returns one page, with
+`memberCount` always the total, and `readValuePages` walks the whole value:
+
+```ts
+for await (const page of client.readValuePages('app', 'big-hash', 1000)) {
+  const hash = page.value as HashValue;
+  // ...
+}
+```
+
+Rules worth knowing:
+
+- When any member is not valid UTF-8, the envelope's `encoding` is `Base64` and every string in it
+  is base64; `value.decodeText(text)` returns the bytes.
+- Sorted-set scores may be `Infinity` and `-Infinity`; they travel as `"inf"` and `"-inf"`.
+- Stream entries keep a flat `fields` list because Redis allows repeated field names;
+  `entry.fieldMap()` gives a map.
+- Sketches (Bloom, Cuckoo, Count-min, Top-K, t-digest) are opaque. Their `data` is base64 of the
+  sketch, `parameters` and `info` are informational, and writing one back copies it exactly.
+- Every read reports a `version`, also present on metadata and write results. Use it to watch a key
+  in a transaction.
+
+### The command interface
+
+`executeCommand(container, key, command, ...args)` runs one Redis command and returns a
+`CommandReply`. The key goes in its own argument, never in `args`; pass `null` for keyless commands
+such as `FT.SEARCH` or `XREADGROUP`. The container is created if it does not exist.
+
+```ts
+await client.executeCommand('app', 'visits', 'INCRBY', 5);
+const reply = await client.executeCommand('app', 'session:42', 'HGETALL');
+for (const [field, value] of reply.asMap()) console.log(field, value.asString());
+```
+
+`CommandReply` helpers: `asInteger`, `asDouble` (including `inf`, `-inf`, and `nan`), `asString`,
+`asBytes`, `asBoolean`, `asArray`, `asMap` (from an object, a list of pairs, or a flat list), and
+`isNull`. Binary replies arrive base64 with `replyEncoding` set; the helpers decode them. For binary
+arguments, call `executeCommandRequest` with `argumentEncoding: 'Base64'`.
+
+Blocking, pub/sub, connection, server, and transaction-control commands are refused with
+`CommandNotAllowedError`.
+
+### Convenience wrappers
+
+Each wrapper is a thin call to the command interface and exists on both clients:
+
+| Family | Methods |
+|---|---|
+| Strings and keys | `increment`, `keyType` |
+| Hashes | `hashSet`, `hashGet`, `hashGetAll`, `hashDelete`, `hashIncrementBy` |
+| Lists | `listPush`, `listPop`, `listRange`, `listLength` |
+| Sets | `setAdd`, `setRemove`, `setMembers`, `setIsMember` |
+| Sorted sets | `sortedSetAdd`, `sortedSetIncrementBy`, `sortedSetScore`, `sortedSetRange`, `sortedSetRank` |
+| Streams | `streamAdd`, `streamRange`, `streamLength`, `streamCreateGroup`, `streamReadGroup`, `streamAck` |
+| JSON | `jsonSet`, `jsonGet` |
+| Bloom filters | `bloomReserve`, `bloomAdd`, `bloomExists` |
+| Time series | `timeSeriesCreate`, `timeSeriesAdd`, `timeSeriesRange` |
+| Vector sets | `vectorAdd`, `vectorSimilar` |
+| Query Engine | `searchIndex`, `aggregateIndex`, `listIndexes`, `indexInfo` (raw replies) |
+
+```ts
+await client.sortedSetAdd('game', 'leaderboard', { ada: 120, grace: 99.5 });
+const top = await client.sortedSetRange('game', 'leaderboard', 0, 9, true);
+
+await client.streamCreateGroup('app', 'events', 'workers');
+await client.streamAdd('app', 'events', { kind: 'signup', user: 'ada' });
+const batch = await client.streamReadGroup('app', 'events', 'workers', 'worker-1', 10);
+await client.streamAck('app', 'events', 'workers', ...batch.map((e) => e.id));
+
+await client.vectorAdd('app', 'docs', 'doc:1', [0.9, 0.1, 0.0], { topic: 'cats' });
+const similar = await client.vectorSimilar('app', 'docs', [1, 0, 0], 5);
+```
+
+The Query Engine wrappers are named `searchIndex` and `aggregateIndex` because `search` already
+searches objects by key, label, and tag.
+
+### Transactions
+
+`executeTransaction` runs commands atomically, as `MULTI`/`EXEC`. With `watch`, it runs only if
+every watched key still has the version you read (0 means the key did not exist); otherwise
+`executed` is false and `replies` is null.
+
+```ts
+const before = await client.readValue('shop', 'stock:42');
+const result = await client.executeTransaction('shop', {
+  watch: [{ key: 'stock:42', version: before!.version }],
+  commands: [
+    { key: 'stock:42', command: 'DECRBY', arguments: [1] },
+    { key: 'orders', command: 'RPUSH', arguments: ['order-981'] },
+  ],
+});
+if (!result.executed) {
+  // Someone else changed the stock; read again and retry.
+}
+```
+
+A command that fails at run time (for example `WRONGTYPE`) is reported in place, with
+`reply.isError` and `reply.errorMessage`, and later commands still run, as in Redis. A command that
+does not parse discards the whole transaction with a `CommandError` starting `EXECABORT`.
+
+### Backups
+
+Backups reference the extents of every object at one point in time, so no payload is copied.
+
+```ts
+const backup = await client.createBackup({ name: 'nightly', container: 'app' });
+const page = await client.listBackups(100, null, 'app');
+await client.restoreBackup(backup.id, { targetContainer: 'app-restored' });
+await client.deleteBackup(backup.id);
+```
+
+`createBackup(request, true)` on the REST client returns at once with the backup in state
+`Creating`; poll `readBackup` to follow it. A Memory-mode node refuses backups with
+`NotSupportedInModeError`.
+
+### Server mode and memory
+
+A node runs in `Durable` mode (PostgreSQL and extent files, persistent) or `Memory` mode (held in
+memory, lost when the process stops). `mode()` and `healthInfo()` report it, and `statistics()`
+includes it along with a `memory` section on a Memory-mode node.
+
+```ts
+if ((await client.mode()) === 'Memory') {
+  const memory = await client.memoryStatistics();
+  const top = await client.topKeys(20);
+}
+```
+
+`memoryStatistics` and `topKeys` call `GET /v1.0/admin/memory` and `/v1.0/admin/memory/top-keys`,
+and the WebSocket client's `memoryStatistics` uses the `Memory` operation. They need a server that
+includes those routes (v0.2.0 phases M13-03 and M14-02); a Durable node answers them with
+`NotSupportedInModeError`. Restarting a Memory-mode node discards its data, so `restart()` there
+throws `DataLossConfirmationRequiredError` unless you pass `restart(true)`.
+
+### Errors for data types
+
+| Error class | `errorType` | Status | When |
+|---|---|---|---|
+| `InsufficientStorageError` | `InsufficientStorage` | 507 | Memory mode is full and nothing can be evicted |
+| `NotSupportedInModeError` | `NotSupportedInMode` | 409 or 404 | Backups or rehydrate in Memory mode, memory routes in Durable mode |
+| `DataLossConfirmationRequiredError` | `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode node without confirmation |
+| `InvalidValueEnvelopeError` | `InvalidValueEnvelope` | 400 | A malformed envelope; `jsonPath` names the element, for example `$.Value[0].Score` |
+| `CommandError` | `CommandError` | 400 | Redis returned an error; `redisMessage` is its text verbatim |
+| `CommandNotAllowedError` | `CommandNotAllowed` | 400 | The command is not allowed on the command interface |
+
+Every one extends `PepperXError`, so existing `catch` blocks keep working.
+
 ## WebSockets
 
 Browsers supply a `WebSocket` global; on Node, pass an implementation such as [`ws`](https://www.npmjs.com/package/ws):
@@ -171,8 +356,10 @@ The WebSocket client supports the same expiry options on `writeObject` and `crea
 ### Change notifications
 
 Subscribe a connection to object changes and receive them as listener callbacks. Event types are
-`Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, and `Expired`; every filter field is
-optional.
+`Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, and `Modified` (a command
+changed a structured value in place; `event.command` names it, for example `hset`, and
+`event.valueType` and `event.version` describe the result). Every filter field is optional; the
+`valueTypes` filter needs a server with v0.2.0 phase M14-02.
 
 ```ts
 const stop = client.onNotification(({ subscriptionId, event }) => {
@@ -212,10 +399,15 @@ through this SDK. See the protocol references in the [repository root](../../REA
 npm install
 npm run build          # emits dist/ with .d.ts declarations
 npm run lint           # type-check without emitting
+npm run typecheck      # type-check the sources and tests, including test/types.check.ts
 
 export PEPPERX_URL=http://localhost:8000
 export PEPPERX_WS_URL=ws://localhost:8002/
 
-npm test                        # skips when no node is reachable
+npm test                        # unit tests always; live tests skip when no node is reachable
 node examples/console.mjs       # narrated end-to-end walkthrough
+node examples/datatypes.mjs     # data types walkthrough: leaderboard, session, queue, transaction, ...
 ```
+
+Run the live tests once against a Durable node and once against a Memory node; tests that only apply
+to one mode skip on the other.

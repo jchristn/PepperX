@@ -2,6 +2,8 @@
  * Typed models mirroring the PepperX wire contracts.
  */
 
+import type { ValueType } from './values.js';
+
 /** Machine-readable error classification returned by the server. */
 export type ApiError =
   | 'BadRequest'
@@ -11,7 +13,16 @@ export type ApiError =
   | 'TooLarge'
   | 'Deleting'
   | 'NotImplemented'
-  | 'InternalError';
+  | 'InternalError'
+  | 'InsufficientStorage'
+  | 'NotSupportedInMode'
+  | 'DataLossConfirmationRequired'
+  | 'InvalidValueEnvelope'
+  | 'CommandError'
+  | 'CommandNotAllowed';
+
+/** The node's mode: `Durable` (PostgreSQL and extent files) or `Memory` (in memory, not persisted). */
+export type ServerMode = 'Durable' | 'Memory';
 
 /** Sort ordering for an enumeration result set. */
 export type EnumerationOrder =
@@ -51,6 +62,8 @@ export interface EnumerationQuery {
   caseInsensitive?: boolean;
   /** Restrict a cross-container search to these container names. */
   containers?: string[];
+  /** Keep only keys holding these value types. */
+  valueTypes?: ValueType[];
 }
 
 /** A container: the top-level scope that holds objects. */
@@ -119,6 +132,20 @@ export interface ObjectMetadata {
    * enumeration and search results.
    */
   expiresUtc: Date | null;
+  /** Value type the key holds. */
+  valueType: ValueType;
+  /** Value version, usable as a transaction `watch` version. */
+  version: number;
+  /** Member count of a structured value (0 for strings). */
+  memberCount: number;
+  /** Member byte total of a structured value (0 for strings). */
+  memberBytes: number;
+  /** Encoding hint, for example `geo` or `hyperloglog`, or null. */
+  encodingHint: string | null;
+  /** Lowercase hex MD5 of the payload, when computed. */
+  md5: string | null;
+  /** ETag, when reported. */
+  etag: string | null;
 }
 
 /** The result of writing (creating or replacing) an object. */
@@ -139,6 +166,16 @@ export interface ObjectWriteResult {
   replaced: boolean;
   /** Absolute UTC expiry assigned to the object, or null when it never expires. */
   expiresUtc: Date | null;
+  /** Value type now stored at the key. */
+  valueType: ValueType;
+  /** Value version after the write. */
+  version: number;
+  /** Member count of a structured value (0 for strings). */
+  memberCount: number;
+  /** True when an empty structured value deleted the key instead of storing it. */
+  deleted: boolean;
+  /** Lowercase hex MD5 of the payload, when computed. */
+  md5: string | null;
 }
 
 /** An object's payload plus the identifying headers the server returned. */
@@ -155,6 +192,12 @@ export interface ObjectReadResult {
   hasMetadataObject: boolean;
   /** Absolute UTC expiry, or null when the object never expires. */
   expiresUtc: Date | null;
+  /** Value type, from `x-pepperx-value-type`. */
+  valueType: ValueType;
+  /** Value version, from `x-pepperx-version`. */
+  version: number;
+  /** Member count, from `x-pepperx-member-count` (0 for strings). */
+  memberCount: number;
 }
 
 /** Metadata to attach when writing an object. */
@@ -252,6 +295,199 @@ export interface Statistics {
   databaseSizeBytes: number;
   /** Cluster nodes. */
   nodes: Node[];
+  /** Server mode. */
+  mode: ServerMode;
+  /** Memory section on a Memory-mode node; null in Durable mode. */
+  memory: MemoryStatistics | null;
+  /** Backup and extent-reference statistics. */
+  backups: BackupStatistics | null;
+}
+
+/** Health details. */
+export interface HealthInfo {
+  /** `Healthy` when the node is serving. */
+  status: string;
+  /** Product name. */
+  product: string;
+  /** Server version. */
+  version: string;
+  /** Server mode. */
+  mode: ServerMode;
+}
+
+/** Memory-mode accounting and counters. */
+export interface MemoryStatistics {
+  /** Memory limit in bytes. */
+  maxMemoryBytes: number;
+  /** Accounted bytes in use. */
+  usedBytes: number;
+  /** Bytes held by entries. */
+  entryBytes: number;
+  /** Bytes staged by in-flight writes. */
+  stagedBytes: number;
+  /** Process resident set size in bytes. */
+  usedMemoryRssBytes: number;
+  /** Accounted bytes per value type. */
+  bytesByType: Record<string, number>;
+  /** Eviction policy, for example `noeviction` or `allkeys-lru`. */
+  evictionPolicy: string;
+  /** Keys held. */
+  keys: number;
+  /** Keys with an expiry. */
+  expiringKeys: number;
+  /** Keys evicted. */
+  evictedKeys: number;
+  /** Bytes evicted. */
+  evictedBytes: number;
+  /** Keys expired. */
+  expiredKeys: number;
+  /** Hash fields expired. */
+  expiredFields: number;
+  /** Writes refused because memory was full. */
+  oomRejections: number;
+  /** Reads that found their key. */
+  keyspaceHits: number;
+  /** Reads that did not. */
+  keyspaceMisses: number;
+}
+
+/** Backup and extent-reference statistics. */
+export interface BackupStatistics {
+  /** False in Memory mode, where backups are not available. */
+  applicable: boolean;
+  /** Backups recorded. */
+  backupCount: number;
+  /** Completed backups. */
+  completedBackups: number;
+  /** Time of the last backup, or null. */
+  lastBackupUtc: Date | null;
+  /** Extents referenced by backups. */
+  referencedExtents: number;
+  /** Extents kept only for backups. */
+  retainedExtents: number;
+  /** Bytes kept only for backups. */
+  retainedBytes: number;
+  /** Extent writes still pending. */
+  pendingExtents: number;
+  /** Structured-value snapshot extents. */
+  snapshotExtents: number;
+  /** Files with no database row (reported, never deleted). */
+  unreferencedFiles: number;
+  /** Bytes in unreferenced files. */
+  unreferencedBytes: number;
+}
+
+/**
+ * One key in a top-keys report.
+ *
+ * Pending M13-03: the shape follows V020_PLAN.md and is parsed leniently; verify at merge.
+ */
+export interface TopKeyEntry {
+  /** Container name. */
+  containerName: string;
+  /** Key. */
+  key: string;
+  /** Value type. */
+  valueType: ValueType;
+  /** Accounted bytes. */
+  bytes: number;
+  /** Member count. */
+  memberCount: number;
+}
+
+/** The largest keys on a Memory-mode node (pending M13-03). */
+export interface TopKeysResponse {
+  /** Keys, largest first. */
+  keys: TopKeyEntry[];
+}
+
+/** Backup state. */
+export type BackupState = 'Creating' | 'Completed' | 'Failed';
+
+/** A backup: a point-in-time reference to the extents of a container or the whole node. */
+export interface Backup {
+  /** Backup identifier. */
+  id: string;
+  /** Name. */
+  name: string;
+  /** `Container` or `Node`. */
+  scope: string;
+  /** Backed-up container identifier, or null for a node backup. */
+  containerId: string | null;
+  /** Backed-up container name, or null for a node backup. */
+  containerName: string | null;
+  /** State. */
+  state: BackupState;
+  /** Node that took the backup. */
+  nodeId: string | null;
+  /** Start time. */
+  createdUtc: Date;
+  /** Completion time, or null. */
+  completedUtc: Date | null;
+  /** Retention expiry, or null. */
+  expiresUtc: Date | null;
+  /** Objects captured. */
+  objectCount: number;
+  /** Bytes captured. */
+  totalBytes: number;
+  /** Extents referenced. */
+  extentCount: number;
+  /** Objects planned. */
+  plannedObjects: number;
+  /** Objects processed. */
+  processedObjects: number;
+  /** Progress, 0 to 100. */
+  progress: number;
+  /** Metadata export location, or null. */
+  exportLocation: string | null;
+  /** Failure text, or null. */
+  error: string | null;
+  /** Last update time. */
+  lastUpdateUtc: Date;
+}
+
+/** A backup request. Omit `container` to back up the whole node. */
+export interface BackupCreateRequest {
+  /** Name. */
+  name?: string;
+  /** Container to back up. */
+  container?: string;
+  /** Days to keep the backup. */
+  retentionDays?: number;
+}
+
+/** Options for restoring a backup. */
+export interface BackupRestoreRequest {
+  /** Restore into this container (created when missing) instead of the original. */
+  targetContainer?: string;
+  /** From a node backup, restore only this container. */
+  sourceContainer?: string;
+  /** Delete the target's objects first. */
+  clearTarget?: boolean;
+}
+
+/** The outcome of a restore. */
+export interface BackupRestoreResult {
+  /** Backup identifier. */
+  backupId: string;
+  /** Objects restored. */
+  objectsRestored: number;
+  /** Structured values restored. */
+  structuredRestored: number;
+  /** Objects skipped because they had expired. */
+  expiredSkipped: number;
+  /** Objects that failed. */
+  failed: number;
+  /** Bytes restored. */
+  bytesRestored: number;
+  /** Whether the backup was registered from its export. */
+  registered: boolean;
+  /** Containers restored into. */
+  containers: string[];
+  /** Warnings. */
+  warnings: string[];
+  /** Duration in milliseconds. */
+  durationMs: number;
 }
 
 /**
@@ -301,7 +537,8 @@ export type ObjectEventType =
   | 'MetadataUpdated'
   | 'Deleted'
   | 'ExpiryChanged'
-  | 'Expired';
+  | 'Expired'
+  | 'Modified';
 
 /** A change to an object, delivered to WebSocket subscribers. */
 export interface ObjectEvent {
@@ -325,6 +562,12 @@ export interface ObjectEvent {
   nodeId: string;
   /** Time the event occurred. */
   timestampUtc: Date;
+  /** Value type at the key, when reported. */
+  valueType: ValueType | null;
+  /** Command that changed a structured value (`Modified` events), for example `hset`. */
+  command: string | null;
+  /** Value version after the change, when reported. */
+  version: number | null;
 }
 
 /** Selects which events a subscription receives. Every field is optional; omitted fields match all. */
@@ -335,6 +578,8 @@ export interface ObjectEventFilter {
   keyPrefix?: string;
   /** Keep only these event types. */
   eventTypes?: ObjectEventType[];
+  /** Keep only events for these value types (pending M14-02; older servers ignore it). */
+  valueTypes?: ValueType[];
 }
 
 /** An event pushed to a subscription. */
