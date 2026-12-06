@@ -219,8 +219,9 @@ for (const [field, value] of reply.asMap()) console.log(field, value.asString())
 
 `CommandReply` helpers: `asInteger`, `asDouble` (including `inf`, `-inf`, and `nan`), `asString`,
 `asBytes`, `asBoolean`, `asArray`, `asMap` (from an object, a list of pairs, or a flat list), and
-`isNull`. Binary replies arrive base64 with `replyEncoding` set; the helpers decode them. For binary
-arguments, call `executeCommandRequest` with `argumentEncoding: 'Base64'`.
+`isNull`. Binary replies arrive base64 with `replyEncoding` set; the helpers decode them. A
+`Uint8Array` argument switches the whole command to base64 arguments for you; you can also call
+`executeCommandRequest` with `argumentEncoding: 'Base64'` and base64 strings.
 
 Blocking, pub/sub, connection, server, and transaction-control commands are refused with
 `CommandNotAllowedError`.
@@ -271,6 +272,63 @@ const info = await client.searchIndexInfo('app', 'idx:products');
 const ready = !info.indexing;
 const sortable = info.attribute('price')?.sortable ?? false;
 ```
+
+### Binary keys and the empty key
+
+A key is a byte string, as in Redis. Every method that takes a key accepts a `string` (sent as
+UTF-8) or a `Uint8Array` (sent as exact bytes); the type is `ObjectKey`. The empty key `""` is a
+valid key on the command interface.
+
+```ts
+const raw = new Uint8Array([0xff, 0x00, 0x61]);
+await client.executeCommand('app', raw, 'SET', 'binary');   // KeyBase64 on the wire
+await client.executeCommand('app', '', 'SET', 'empty');     // "Key": "", the empty key
+await client.executeCommand('app', null, 'FT._LIST');       // null or omitted: keyless
+
+await client.writeObject('app', raw, 'payload');            // ?keyBase64=/wBh
+const meta = await client.readObjectMetadata('app', raw);
+```
+
+How keys travel:
+
+- A `string` key goes in `Key` (JSON) or `?key=` (REST). A string holding a lone surrogate has no
+  UTF-8 form and is refused with a `TypeError`; pass such a key as bytes.
+- A `Uint8Array` key always goes in `KeyBase64` (standard base64), on the REST object routes and
+  `/command` as `?keyBase64=`, in the WebSocket envelope, in transaction commands, and in `watch`
+  entries, even when its bytes are valid UTF-8. An empty `Uint8Array` is sent as `"Key": ""`.
+- `""` and an empty `Uint8Array` are the empty key; `null` and `undefined` mean no key. The SDK
+  never drops `""`.
+- A `Uint8Array` among a command's `arguments` (a `RENAME` destination, for example) makes the SDK
+  send every argument as base64 with `ArgumentEncoding: "Base64"`.
+
+Reading keys back: every model that names a key (`ObjectMetadata`, `ObjectWriteResult`,
+`ObjectExpiryResult`, `ObjectEvent`, `TopKeyEntry`, `ValueReadResult`) has `key` and `keyBytes`.
+When the server sends a key that is not valid UTF-8, `key` is null and `keyBytes` holds the bytes
+(the server sends `Key: null` with `KeyBase64`). For a text key both are set, and for the empty key
+`key` is `""`. Time series envelopes have `sourceKey`/`sourceKeyBytes` and, on each rule,
+`destinationKey`/`destinationKeyBytes`; `SearchIndexInfo` has `prefixes` and `prefixBytes`.
+
+```ts
+const page = await client.enumerateObjects('app');
+for (const o of page.objects) {
+  console.log(formatKey(o));                       // redis-cli form: "\xff\x00a", or ""
+  await client.deleteObject('app', keyOf(o));       // keyOf gives the string, or the bytes
+}
+```
+
+Helpers: `formatKey` (redis-cli quoted form for display), `keyOf` (the key to pass back),
+`keyToBytes`, `keyBytesToText` (null when not valid UTF-8), `isTextKey`, `isEmptyKey`, `readKey`,
+`keyToWire`, `keyToQuery`, and `EMPTY_KEY_MESSAGE`.
+
+Where the empty key works: the command interface (`executeCommand`, `executeCommandRequest`,
+`executeTransaction`, the convenience wrappers) over REST and WebSockets. The object methods
+(`writeObject`, `readObject`, `readObjectMetadata`, `updateExpiry`, `deleteObject`, `readValue`,
+`writeValue`, and their WebSocket forms) cannot address it: the server answers 400 with
+"The empty key is reachable only over RESP and the command interface." and the SDK raises a
+`PepperXError` carrying that message. Listings still return the empty key, as `key: ""`.
+
+Over the command interface, replies that hold keys (`SCAN`, `KEYS`, `FT.SEARCH` ids) arrive base64
+when any key in them is binary; read them with `asBytes()`.
 
 ### Transactions
 
@@ -451,4 +509,5 @@ node examples/datatypes.mjs     # data types walkthrough: leaderboard, session, 
 ```
 
 Run the live tests once against a Durable node and once against a Memory node; tests that only apply
-to one mode skip on the other.
+to one mode skip on the other. The binary-key and empty-key live tests (`test/keys.live.test.ts`) also
+need a server with binary key support and run only with `PEPPERX_M24=1`.

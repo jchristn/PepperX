@@ -151,7 +151,14 @@ describe('value envelopes', () => {
     const value = parseValueEnvelope(fixtures.timeSeries) as TimeSeriesValue;
     expect(value.retention).toBe(60000);
     expect(value.labels).toEqual({ sensor: 't1' });
-    expect(value.rules[0]).toEqual({ destinationKey: 't2', aggregation: 'AVG', bucketDuration: 60000, alignTimestamp: 0, state: 'AAE=' });
+    expect(value.rules[0]).toEqual({
+      destinationKey: 't2',
+      destinationKeyBytes: new TextEncoder().encode('t2'),
+      aggregation: 'AVG',
+      bucketDuration: 60000,
+      alignTimestamp: 0,
+      state: 'AAE=',
+    });
     expect(value.samples).toEqual([
       { timestamp: 1733400000000, value: 21.5 },
       { timestamp: 1733400060000, value: 21.7 },
@@ -429,6 +436,7 @@ describe('wire models', () => {
     expect(toTopKeys({ Keys: [{ ContainerName: 'c', Key: 'k', ValueType: 'Hash', Bytes: 10, MemberCount: 2 }] }).keys[0]).toEqual({
       containerName: 'c',
       key: 'k',
+      keyBytes: new TextEncoder().encode('k'),
       valueType: 'Hash',
       bytes: 10,
       memberCount: 2,

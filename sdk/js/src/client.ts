@@ -6,6 +6,7 @@
 
 import { PepperXDataTypeClient } from './datatypes.js';
 import { createPepperXError } from './errors.js';
+import { keyToBytes, keyToQuery, type ObjectKey } from './keys.js';
 import {
   toBackup,
   toContainer,
@@ -274,7 +275,7 @@ export class PepperXClient extends PepperXDataTypeClient {
    */
   async writeObject(
     container: string,
-    key: string,
+    key: ObjectKey,
     payload: ObjectPayload,
     options: WriteObjectOptions = {},
   ): Promise<ObjectWriteResult> {
@@ -291,7 +292,7 @@ export class PepperXClient extends PepperXDataTypeClient {
    * Read an object into memory, or resolve null when it does not exist. A structured value reads as
    * its JSON envelope bytes; use {@link readValue} to get it typed.
    */
-  async readObject(container: string, key: string): Promise<ObjectReadResult | null> {
+  async readObject(container: string, key: ObjectKey): Promise<ObjectReadResult | null> {
     const response = await this.send('GET', this.objectPath(container, key));
     if (response.status === 404) return null;
     await this.throwIfError(response);
@@ -313,7 +314,7 @@ export class PepperXClient extends PepperXDataTypeClient {
    * Open an object as a stream, without buffering it in memory. Resolves null when the object does
    * not exist.
    */
-  async openObject(container: string, key: string): Promise<ReadableStream<Uint8Array> | null> {
+  async openObject(container: string, key: ObjectKey): Promise<ReadableStream<Uint8Array> | null> {
     const response = await this.send('GET', this.objectPath(container, key));
     if (response.status === 404) return null;
     await this.throwIfError(response);
@@ -321,7 +322,7 @@ export class PepperXClient extends PepperXDataTypeClient {
   }
 
   /** Read an object's metadata, or resolve null when it does not exist. */
-  async readObjectMetadata(container: string, key: string): Promise<ObjectMetadata | null> {
+  async readObjectMetadata(container: string, key: ObjectKey): Promise<ObjectMetadata | null> {
     const response = await this.send('GET', this.objectMetadataPath(container, key));
     if (response.status === 404) return null;
     await this.throwIfError(response);
@@ -331,7 +332,7 @@ export class PepperXClient extends PepperXDataTypeClient {
   /** Update an object's metadata, preserving its payload. */
   async updateObjectMetadata(
     container: string,
-    key: string,
+    key: ObjectKey,
     options: UpdateMetadataOptions = {},
   ): Promise<ObjectWriteResult> {
     const body: Record<string, unknown> = { ClearObject: options.clearObject ?? false };
@@ -353,14 +354,14 @@ export class PepperXClient extends PepperXDataTypeClient {
    */
   async updateExpiry(
     container: string,
-    key: string,
+    key: ObjectKey,
     options: UpdateExpiryOptions = {},
   ): Promise<ObjectExpiryResult | null> {
     const body: Record<string, unknown> = { Condition: options.condition ?? 'Always' };
     if (options.ttlSeconds != null) body.TtlSeconds = options.ttlSeconds;
     if (options.expiresUtc != null) body.ExpiresUtc = toWireTime(options.expiresUtc);
 
-    const path = `/v1.0/containers/${encodeURIComponent(container)}/object/expiry?key=${encodeURIComponent(key)}`;
+    const path = `/v1.0/containers/${encodeURIComponent(container)}/object/expiry?${keyToQuery(key)}`;
     const response = await this.send('PUT', path, { json: body });
     if (response.status === 404) return null;
     await this.throwIfError(response);
@@ -368,13 +369,13 @@ export class PepperXClient extends PepperXDataTypeClient {
   }
 
   /** Resolve true when the object exists. */
-  async objectExists(container: string, key: string): Promise<boolean> {
+  async objectExists(container: string, key: ObjectKey): Promise<boolean> {
     const response = await this.send('HEAD', this.objectPath(container, key));
     return response.status !== 404;
   }
 
   /** Delete an object. Resolves false when it did not exist. */
-  async deleteObject(container: string, key: string): Promise<boolean> {
+  async deleteObject(container: string, key: ObjectKey): Promise<boolean> {
     const response = await this.send('DELETE', this.objectPath(container, key));
     if (response.status === 404) return false;
     await this.throwIfError(response);
@@ -408,7 +409,7 @@ export class PepperXClient extends PepperXDataTypeClient {
    * Read a key. A structured value returns its typed envelope, paged by `offset` and `count`; a
    * string returns its bytes in `data`. Resolves null when the key does not exist.
    */
-  async readValue(container: string, key: string, paging: ValuePaging = {}): Promise<ValueReadResult | null> {
+  async readValue(container: string, key: ObjectKey, paging: ValuePaging = {}): Promise<ValueReadResult | null> {
     let path = this.objectPath(container, key);
     if (paging.offset != null) path += `&offset=${paging.offset}`;
     if (paging.count != null) path += `&count=${paging.count}`;
@@ -419,7 +420,8 @@ export class PepperXClient extends PepperXDataTypeClient {
     const valueType = (response.headers.get('x-pepperx-value-type') ?? 'String') as ValueType;
     const contentType = response.headers.get('content-type') ?? '';
     const base = {
-      key,
+      key: typeof key === 'string' ? key : null,
+      keyBytes: keyToBytes(key),
       valueType,
       version: Number(response.headers.get('x-pepperx-version') ?? 0),
       memberCount: Number(response.headers.get('x-pepperx-member-count') ?? 0),
@@ -440,7 +442,7 @@ export class PepperXClient extends PepperXDataTypeClient {
    */
   async writeValue(
     container: string,
-    key: string,
+    key: ObjectKey,
     value: ValueEnvelope | Record<string, unknown>,
     options: WriteValueOptions = {},
   ): Promise<ObjectWriteResult> {
@@ -455,9 +457,14 @@ export class PepperXClient extends PepperXDataTypeClient {
   /** Run one command (`POST /command`). The container is created when it does not exist. */
   async executeCommandRequest(container: string, request: CommandRequest): Promise<CommandReply> {
     let path = `/v1.0/containers/${encodeURIComponent(container)}/command`;
-    if (request.key != null) path += `?key=${encodeURIComponent(request.key)}`;
     const body = commandToWire(request);
-    delete body.Key;
+    // A non-empty key goes in the query string (`?key=` or `?keyBase64=`). The empty key stays in the
+    // body as `"Key": ""`, the one form the contract defines for it.
+    if (request.key != null && request.key.length > 0) {
+      path += `?${keyToQuery(request.key)}`;
+      delete body.Key;
+      delete body.KeyBase64;
+    }
     const response = await this.send('POST', path, { json: body });
     await this.throwIfError(response);
     return CommandReply.fromWire(await response.json());
@@ -624,12 +631,16 @@ export class PepperXClient extends PepperXDataTypeClient {
 
   // -------------------------------------------------------------------- private
 
-  private objectPath(container: string, key: string): string {
-    return `/v1.0/containers/${encodeURIComponent(container)}/object?key=${encodeURIComponent(key)}`;
+  /**
+   * The object route for a key: `?key=` for text, `?keyBase64=` for bytes. The empty key is sent as
+   * `?key=`, which the server refuses with a 400 naming the command interface.
+   */
+  private objectPath(container: string, key: ObjectKey): string {
+    return `/v1.0/containers/${encodeURIComponent(container)}/object?${keyToQuery(key)}`;
   }
 
-  private objectMetadataPath(container: string, key: string): string {
-    return `/v1.0/containers/${encodeURIComponent(container)}/object/metadata?key=${encodeURIComponent(key)}`;
+  private objectMetadataPath(container: string, key: ObjectKey): string {
+    return `/v1.0/containers/${encodeURIComponent(container)}/object/metadata?${keyToQuery(key)}`;
   }
 
   private async send(

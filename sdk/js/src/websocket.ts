@@ -9,6 +9,7 @@
 
 import { PepperXDataTypeClient } from './datatypes.js';
 import { PepperXError, createPepperXError } from './errors.js';
+import { keyToBytes, keyToWire, readKey, type ObjectKey } from './keys.js';
 import {
   toBackup,
   toContainer,
@@ -239,7 +240,7 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
   /** Write an object. */
   async writeObject(
     container: string,
-    key: string,
+    key: ObjectKey,
     payload: Uint8Array,
     options: WriteObjectOptions = {},
   ): Promise<ObjectWriteResult> {
@@ -253,7 +254,7 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
    * Read an object's payload, or resolve null when it does not exist. A structured value has no
    * payload here; use {@link readValue}.
    */
-  async readObject(container: string, key: string): Promise<Uint8Array | null> {
+  async readObject(container: string, key: ObjectKey): Promise<Uint8Array | null> {
     const response = await this.send('ObjectRead', { container, key });
     if (response.StatusCode === 404) return null;
     this.throwIfError(response);
@@ -264,7 +265,7 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
    * Read an object's payload together with its identifying details, including its expiry. Resolves
    * null when the object does not exist.
    */
-  async readObjectResult(container: string, key: string): Promise<ObjectReadResult | null> {
+  async readObjectResult(container: string, key: ObjectKey): Promise<ObjectReadResult | null> {
     const response = await this.send('ObjectRead', { container, key });
     if (response.StatusCode === 404) return null;
     this.throwIfError(response);
@@ -283,7 +284,7 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
   }
 
   /** Read an object's metadata, or resolve null when it does not exist. */
-  async readObjectMetadata(container: string, key: string): Promise<ObjectMetadata | null> {
+  async readObjectMetadata(container: string, key: ObjectKey): Promise<ObjectMetadata | null> {
     const response = await this.send('ObjectReadMetadata', { container, key });
     if (response.StatusCode === 404) return null;
     return toObjectMetadata(this.require(response));
@@ -297,7 +298,7 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
    */
   async updateExpiry(
     container: string,
-    key: string,
+    key: ObjectKey,
     options: UpdateExpiryOptions = {},
   ): Promise<ObjectExpiryResult | null> {
     const body: Record<string, unknown> = { Condition: options.condition ?? 'Always' };
@@ -310,7 +311,7 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
   }
 
   /** Delete an object. Resolves false when it did not exist. */
-  async deleteObject(container: string, key: string): Promise<boolean> {
+  async deleteObject(container: string, key: ObjectKey): Promise<boolean> {
     const response = await this.send('ObjectDelete', { container, key });
     if (response.StatusCode === 404) return false;
     this.throwIfError(response);
@@ -366,7 +367,7 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
    * Read a key. A structured value returns its typed envelope, paged by `offset` and `count`; a
    * string returns its bytes in `data`. Resolves null when the key does not exist.
    */
-  async readValue(container: string, key: string, paging: ValuePaging = {}): Promise<ValueReadResult | null> {
+  async readValue(container: string, key: ObjectKey, paging: ValuePaging = {}): Promise<ValueReadResult | null> {
     const body: Record<string, unknown> = {};
     if (paging.offset != null) body.Offset = paging.offset;
     if (paging.count != null) body.Count = paging.count;
@@ -375,7 +376,7 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
     const data = this.require(response);
     const valueType = (data.ValueType ?? 'String') as ValueType;
     const base = {
-      key: data.Key ?? key,
+      ...readResultKey(data, key),
       valueType,
       version: data.Version ?? 0,
       memberCount: data.MemberCount ?? 0,
@@ -397,7 +398,7 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
    */
   async writeValue(
     container: string,
-    key: string,
+    key: ObjectKey,
     value: ValueEnvelope | Record<string, unknown>,
     options: Omit<WriteObjectOptions, 'contentType'> = {},
   ): Promise<ObjectWriteResult> {
@@ -410,7 +411,7 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
 
   /** Run one command (the `Command` operation). */
   async executeCommandRequest(container: string, request: CommandRequest): Promise<CommandReply> {
-    const options: { container: string; key?: string; body: unknown } = { container, body: commandToWire(request) };
+    const options: { container: string; key?: ObjectKey; body: unknown } = { container, body: commandToWire(request) };
     if (request.key != null) options.key = request.key;
     return CommandReply.fromWire(this.require(await this.send('Command', options)));
   }
@@ -528,14 +529,15 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
 
   private send(
     operation: string,
-    options: { container?: string; key?: string; body?: unknown } = {},
+    options: { container?: string; key?: ObjectKey; body?: unknown } = {},
   ): Promise<ResponseEnvelope> {
     if (!this.socket) throw new Error('The client is not connected; call connect() first.');
 
     const requestId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const envelope: Record<string, unknown> = { RequestId: requestId, Operation: operation };
     if (options.container !== undefined) envelope.Container = options.container;
-    if (options.key !== undefined) envelope.Key = options.key;
+    // A text key goes in `Key` (`""` included), bytes in `KeyBase64`.
+    if (options.key !== undefined) Object.assign(envelope, keyToWire(options.key));
     if (options.body !== undefined) envelope.Body = options.body;
 
     return new Promise<ResponseEnvelope>((resolve, reject) => {
@@ -621,4 +623,11 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
     }
     return response.Result;
   }
+}
+
+/** The key of a read result: the server's `Key`/`KeyBase64` when it sent one, otherwise the key asked for. */
+function readResultKey(data: Record<string, any>, asked: ObjectKey): { key: string | null; keyBytes: Uint8Array | null } {
+  const fromServer = readKey(data);
+  if (fromServer.keyBytes != null) return fromServer;
+  return { key: typeof asked === 'string' ? asked : null, keyBytes: keyToBytes(asked) };
 }

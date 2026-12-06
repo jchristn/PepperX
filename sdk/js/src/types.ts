@@ -103,8 +103,10 @@ export interface CreateContainerOptions {
  * listings omit it for performance, so read an object's metadata directly to retrieve it.
  */
 export interface ObjectMetadata {
-  /** Object key. */
-  key: string;
+  /** Object key, or null when it is not valid UTF-8 (its bytes are then in `keyBytes`). `""` is the empty key. */
+  key: string | null;
+  /** The key's bytes: from `KeyBase64` for a non-text key, otherwise the UTF-8 of `key`. */
+  keyBytes: Uint8Array | null;
   /** Backing extent identifier. */
   extentId: string;
   /** Owning container identifier. */
@@ -152,8 +154,10 @@ export interface ObjectMetadata {
 export interface ObjectWriteResult {
   /** Identifier of the extent that now backs the key. */
   extentId: string;
-  /** Object key. */
-  key: string;
+  /** Object key, or null when it is not valid UTF-8 (its bytes are then in `keyBytes`). `""` is the empty key. */
+  key: string | null;
+  /** The key's bytes: from `KeyBase64` for a non-text key, otherwise the UTF-8 of `key`. */
+  keyBytes: Uint8Array | null;
   /** Owning container identifier. */
   containerId: string;
   /** Payload size in bytes. */
@@ -452,8 +456,10 @@ export interface BackupStatistics {
 export interface TopKeyEntry {
   /** Container name. */
   containerName: string;
-  /** Key. */
-  key: string;
+  /** Object key, or null when it is not valid UTF-8 (its bytes are then in `keyBytes`). `""` is the empty key. */
+  key: string | null;
+  /** The key's bytes: from `KeyBase64` for a non-text key, otherwise the UTF-8 of `key`. */
+  keyBytes: Uint8Array | null;
   /** Value type. */
   valueType: ValueType;
   /** Accounted bytes. */
@@ -599,8 +605,10 @@ export interface UpdateExpiryOptions {
 export interface ObjectExpiryResult {
   /** Owning container name. */
   containerName: string;
-  /** Object key. */
-  key: string;
+  /** Object key, or null when it is not valid UTF-8 (its bytes are then in `keyBytes`). `""` is the empty key. */
+  key: string | null;
+  /** The key's bytes: from `KeyBase64` for a non-text key, otherwise the UTF-8 of `key`. */
+  keyBytes: Uint8Array | null;
   /** Identifier of the extent that backs the key. */
   extentId: string;
   /** Whether the change was applied; false when the condition was not met. */
@@ -630,8 +638,10 @@ export interface ObjectEvent {
   containerId: string;
   /** Owning container name. */
   containerName: string;
-  /** Object key. */
-  key: string;
+  /** Object key, or null when it is not valid UTF-8 (its bytes are then in `keyBytes`). `""` is the empty key. */
+  key: string | null;
+  /** The key's bytes: from `KeyBase64` for a non-text key, otherwise the UTF-8 of `key`. */
+  keyBytes: Uint8Array | null;
   /** Backing extent identifier, when applicable. */
   extentId: string | null;
   /** Payload size in bytes, when applicable. */

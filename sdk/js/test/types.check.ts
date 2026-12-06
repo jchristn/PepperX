@@ -33,6 +33,8 @@ import {
   TopKValue,
   ValueEnvelope,
   VectorSetValue,
+  KeyFields,
+  ObjectKey,
 } from '../src/index.js';
 import type {
   AnyValueEnvelope,
@@ -85,7 +87,10 @@ function assertType<T extends true>(): T | void {}
 assertType<Equal<ServerMode, 'Durable' | 'Memory'>>();
 assertType<Equal<BackupState, 'Creating' | 'Completed' | 'Failed'>>();
 assertType<Equal<ValueEncoding, 'Utf8' | 'Base64'>>();
-assertType<Equal<CommandArgument, string | number>>();
+assertType<Equal<CommandArgument, string | number | Uint8Array>>();
+assertType<Equal<ObjectKey, string | Uint8Array>>();
+assertType<Equal<KeyFields['key'], string | null>>();
+assertType<Equal<ObjectMetadata['keyBytes'], Uint8Array | null>>();
 assertType<Equal<ValueTypeMap['Hash'], HashValue>>();
 assertType<Equal<ValueTypeMap['VectorSet'], VectorSetValue>>();
 assertType<Equal<Exclude<ValueType, keyof ValueTypeMap>, 'String'>>();

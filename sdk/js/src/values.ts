@@ -7,6 +7,9 @@
  * type `application/vnd.pepperx.value+json`.
  */
 
+import { base64ToBytes, bytesToBase64 } from './base64.js';
+import { keyBytesToText, keyToWire, readKey, type ObjectKey } from './keys.js';
+
 /** Content type of a structured value envelope. */
 export const VALUE_ENVELOPE_CONTENT_TYPE = 'application/vnd.pepperx.value+json';
 
@@ -53,26 +56,7 @@ export type JsonData = null | boolean | number | string | JsonData[] | { [key: s
 
 // ------------------------------------------------------------------------------------ base64
 
-/** Encode bytes as base64. */
-export function bytesToBase64(bytes: Uint8Array): string {
-  if (typeof btoa === 'function') {
-    let binary = '';
-    for (const byte of bytes) binary += String.fromCharCode(byte);
-    return btoa(binary);
-  }
-  return Buffer.from(bytes).toString('base64');
-}
-
-/** Decode base64 to bytes. */
-export function base64ToBytes(value: string): Uint8Array {
-  if (typeof atob === 'function') {
-    const binary = atob(value);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return bytes;
-  }
-  return new Uint8Array(Buffer.from(value, 'base64'));
-}
+export { base64ToBytes, bytesToBase64 };
 
 const utf8Decoder = new TextDecoder();
 const utf8Encoder = new TextEncoder();
@@ -392,8 +376,16 @@ export class JsonValue extends ValueEnvelope {
 
 /** One time-series compaction rule. */
 export interface TimeSeriesRule {
-  /** Key of the destination series, which must exist when the envelope is written. */
-  destinationKey: string;
+  /**
+   * Key of the destination series, which must exist when the envelope is written. Null when the key
+   * is not valid UTF-8; its bytes are then in `destinationKeyBytes`.
+   */
+  destinationKey: string | null;
+  /**
+   * The destination key's bytes. Set it (with `destinationKey` null) to name a binary key; on a read
+   * it is always filled in.
+   */
+  destinationKeyBytes?: Uint8Array | null;
   /** Aggregation, for example `AVG`. */
   aggregation: string;
   /** Bucket duration in milliseconds. */
@@ -429,6 +421,10 @@ export class TimeSeriesValue extends ValueEnvelope {
   rules: TimeSeriesRule[];
   /** Samples. */
   samples: TimeSeriesSample[];
+  /** Key of the series this one is compacted from (read only), or null; null too for a non-text key. */
+  sourceKey: string | null = null;
+  /** Bytes of the source key (read only), or null when the series is not a rule destination. */
+  sourceKeyBytes: Uint8Array | null = null;
 
   constructor(
     init: ValueEnvelopeInit & {
@@ -459,7 +455,7 @@ export class TimeSeriesValue extends ValueEnvelope {
       duplicatePolicy: data.DuplicatePolicy ?? null,
       labels: { ...asRecord(data.Labels) },
       rules: (Array.isArray(data.Rules) ? data.Rules : []).map((r: Record<string, any>) => ({
-        destinationKey: String(r.DestinationKey ?? ''),
+        ...ruleKey(r),
         aggregation: String(r.Aggregation ?? ''),
         bucketDuration: r.BucketDuration ?? 0,
         alignTimestamp: r.AlignTimestamp ?? 0,
@@ -471,6 +467,9 @@ export class TimeSeriesValue extends ValueEnvelope {
       })),
     }).load(data);
     value.chunkEncoding = data.ChunkEncoding ?? null;
+    const source = readKey(data, 'SourceKey');
+    value.sourceKey = source.key;
+    value.sourceKeyBytes = source.keyBytes;
     value.count = data.Count ?? value.samples.length;
     return value;
   }
@@ -484,7 +483,7 @@ export class TimeSeriesValue extends ValueEnvelope {
     wire.Labels = { ...this.labels };
     wire.Rules = this.rules.map((r) => {
       const rule: Record<string, unknown> = {
-        DestinationKey: r.destinationKey,
+        ...keyToWire(r.destinationKey ?? r.destinationKeyBytes ?? '', 'DestinationKey'),
         Aggregation: r.aggregation,
         BucketDuration: r.bucketDuration,
         AlignTimestamp: r.alignTimestamp,
@@ -495,6 +494,11 @@ export class TimeSeriesValue extends ValueEnvelope {
     wire.Value = this.samples.map((s) => [s.timestamp, s.value]);
     return wire;
   }
+}
+
+function ruleKey(r: Record<string, any>): { destinationKey: string | null; destinationKeyBytes: Uint8Array | null } {
+  const k = readKey(r, 'DestinationKey');
+  return { destinationKey: k.key, destinationKeyBytes: k.keyBytes };
 }
 
 /** One vector-set element. */
@@ -783,8 +787,10 @@ export function parseValueEnvelope(json: string | Record<string, unknown>): AnyV
  * envelope in `value`; a string carries its bytes in `data` and `value` is null.
  */
 export interface ValueReadResult {
-  /** Object key. */
-  key: string;
+  /** Object key, or null when it is not valid UTF-8. */
+  key: string | null;
+  /** The key's bytes. */
+  keyBytes: Uint8Array | null;
   /** Value type. */
   valueType: ValueType;
   /** Value version, usable as a transaction `watch` version. */
@@ -813,26 +819,48 @@ export interface ValuePaging {
 
 // --------------------------------------------------------------------------- commands
 
-/** An argument to a command: a string or a number. */
-export type CommandArgument = string | number;
+/**
+ * An argument to a command: a string, a number, or bytes. When any argument is a `Uint8Array` and no
+ * `argumentEncoding` is given, every argument is sent as base64 with `ArgumentEncoding: "Base64"`,
+ * which is how a binary key inside the arguments (a `RENAME` destination, for example) travels.
+ */
+export type CommandArgument = string | number | Uint8Array;
 
 /** One command against one key (or no key, for keyless commands such as `FT.SEARCH`). */
 export interface CommandRequest {
-  /** The key the command addresses; omit for a keyless command. */
-  key?: string | null;
+  /**
+   * The key the command addresses: text, or bytes for a binary key (sent as `KeyBase64`). `""` is the
+   * empty key; omit it, or pass null, for a keyless command.
+   */
+  key?: ObjectKey | null;
   /** Command name, for example `HINCRBY`. */
   command: string;
   /** The command's remaining arguments. */
   arguments?: CommandArgument[];
-  /** `Base64` when every string argument is base64 of binary bytes. */
+  /**
+   * `Base64` when every string argument is base64 of binary bytes. Set automatically when an argument
+   * is a `Uint8Array`.
+   */
   argumentEncoding?: 'Base64' | null;
 }
 
 /** Wire form of a command request. */
 export function commandToWire(request: CommandRequest): Record<string, unknown> {
-  const body: Record<string, unknown> = { Command: request.command, Arguments: request.arguments ?? [] };
-  if (request.key != null) body.Key = request.key;
-  if (request.argumentEncoding) body.ArgumentEncoding = request.argumentEncoding;
+  const args = request.arguments ?? [];
+  const hasBytes = args.some((a) => a instanceof Uint8Array);
+  let encoding = request.argumentEncoding ?? null;
+  let wireArgs: (string | number)[];
+  if (!hasBytes) {
+    wireArgs = args as (string | number)[];
+  } else if (encoding === 'Base64') {
+    // The caller already sends base64 strings; encode only the byte arguments.
+    wireArgs = args.map((a) => (a instanceof Uint8Array ? bytesToBase64(a) : a));
+  } else {
+    encoding = 'Base64';
+    wireArgs = args.map((a) => bytesToBase64(a instanceof Uint8Array ? a : utf8Encoder.encode(String(a))));
+  }
+  const body: Record<string, unknown> = { ...keyToWire(request.key), Command: request.command, Arguments: wireArgs };
+  if (encoding) body.ArgumentEncoding = encoding;
   return body;
 }
 
@@ -1009,6 +1037,37 @@ function replyStrings(reply: CommandReply | undefined): string[] {
   return [replyText(reply)];
 }
 
+/**
+ * Read the prefixes of an index definition. `PrefixesBase64` (beside `prefixes`, inside the
+ * definition or at the top level) is parallel to the text list: a string at a position holds that
+ * prefix's bytes, and a null leaves the text prefix in force. A base64 reply (`ReplyEncoding:
+ * "Base64"`) decodes each prefix to its exact bytes.
+ */
+function readPrefixes(
+  definition: Map<string, CommandReply>,
+  fields: Map<string, CommandReply>,
+): { key: string | null; keyBytes: Uint8Array | null }[] {
+  const textReply = definition.get('prefixes') ?? definition.get('Prefixes');
+  const base64Reply =
+    definition.get('PrefixesBase64') ?? definition.get('prefixes_base64') ?? fields.get('PrefixesBase64') ?? fields.get('prefixes_base64');
+  const texts: CommandReply[] = textReply && Array.isArray(textReply.raw) ? textReply.asArray() : textReply && textReply.raw !== null ? [textReply] : [];
+  const encoded: unknown[] = base64Reply && Array.isArray(base64Reply.raw) ? (base64Reply.raw as unknown[]) : [];
+  const length = Math.max(texts.length, encoded.length);
+  const out: { key: string | null; keyBytes: Uint8Array | null }[] = [];
+  for (let i = 0; i < length; i++) {
+    const b = encoded[i];
+    if (typeof b === 'string') {
+      out.push(readKey({ KeyBase64: b }));
+    } else if (texts[i] && !texts[i].isNull) {
+      const bytes = texts[i].asBytes() ?? new Uint8Array();
+      out.push({ key: keyBytesToText(bytes), keyBytes: bytes });
+    } else {
+      out.push({ key: null, keyBytes: null });
+    }
+  }
+  return out;
+}
+
 function optionalText(reply: CommandReply | undefined): string | null {
   return reply && reply.raw !== null ? replyText(reply) : null;
 }
@@ -1110,8 +1169,10 @@ export class SearchIndexInfo {
   indexOptions: string[] = [];
   /** `HASH` or `JSON` (`index_definition.key_type`). */
   keyType = '';
-  /** Key prefixes; one empty string means every key. */
-  prefixes: string[] = [];
+  /** Key prefixes; one empty string means every key. A prefix that is not valid UTF-8 is null. */
+  prefixes: (string | null)[] = [];
+  /** Key prefixes as bytes, parallel to `prefixes`. */
+  prefixBytes: Uint8Array[] = [];
   /** The `FILTER` expression, or null. */
   filter: string | null = null;
   /** The default language when not English, or null. */
@@ -1166,7 +1227,9 @@ export class SearchIndexInfo {
     if (definition && !definition.isNull) {
       const d = definition.asMap();
       info.keyType = optionalText(d.get('key_type')) ?? '';
-      info.prefixes = replyStrings(d.get('prefixes'));
+      const prefixes = readPrefixes(d, fields);
+      info.prefixes = prefixes.map((p) => p.key);
+      info.prefixBytes = prefixes.map((p) => p.keyBytes ?? new Uint8Array());
       info.filter = optionalText(d.get('filter'));
       info.defaultLanguage = optionalText(d.get('default_language'));
       info.defaultScore = replyNumber(d.get('default_score')) ?? 1;
@@ -1193,8 +1256,8 @@ export class SearchIndexInfo {
 
 /** A watched key: the transaction runs only if the key still has this version (0: did not exist). */
 export interface TransactionWatch {
-  /** Key. */
-  key: string;
+  /** Key: text, bytes (sent as `KeyBase64`), or `""` for the empty key. */
+  key: ObjectKey;
   /** Version, from `version` on a read, metadata, or a write result. */
   version: number;
 }
@@ -1210,7 +1273,7 @@ export interface TransactionRequest {
 /** Wire form of a transaction request. */
 export function transactionToWire(request: TransactionRequest): Record<string, unknown> {
   const body: Record<string, unknown> = { Commands: request.commands.map(commandToWire) };
-  if (request.watch?.length) body.Watch = request.watch.map((w) => ({ Key: w.key, Version: w.version }));
+  if (request.watch?.length) body.Watch = request.watch.map((w) => ({ ...keyToWire(w.key), Version: w.version }));
   return body;
 }
 
