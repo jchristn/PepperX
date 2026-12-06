@@ -127,6 +127,7 @@ namespace PepperX.Core.Database.Postgresql
             Cache = cache ?? throw new ArgumentNullException(nameof(cache));
             MaxStringBytes = Math.Min(settings.Storage.MaxObjectBytes, _RedisMaxStringBytes);
             MaxJsonDocumentBytes = settings.Storage.MaxJsonDocumentBytes;
+            VectorExactScanThreshold = settings.Storage.VectorExactScanThreshold;
             _Events = events;
             _Snapshots = snapshots;
             _Logging = logging;

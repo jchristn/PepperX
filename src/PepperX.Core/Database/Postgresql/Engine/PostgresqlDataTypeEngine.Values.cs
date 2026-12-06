@@ -9,6 +9,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Envelopes;
     using PepperX.Core.DataTypes.Json;
+    using PepperX.Core.DataTypes.Vectors;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Helpers;
@@ -148,6 +149,8 @@ namespace PepperX.Core.Database.Postgresql
                 case ValueTypeEnum.TopK:
                 case ValueTypeEnum.TDigest:
                     return new PepperX.Core.DataTypes.Probabilistic.SketchEnvelope(await LoadSketchAsync(s, e, token).ConfigureAwait(false));
+                case ValueTypeEnum.VectorSet:
+                    return await Pg.VectorSets.ReadEnvelopeAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false);
                 default:
                     return null;
             }
@@ -190,6 +193,8 @@ namespace PepperX.Core.Database.Postgresql
                     return await PostgresqlTimeSeriesMethods.InsertEnvelopeAsync(s.Connection, s.Transaction, e.Id, e.ContainerId, e.Key, t, false, token).ConfigureAwait(false);
                 case PepperX.Core.DataTypes.Probabilistic.SketchEnvelope k:
                     return await InsertSketchAsync(s, e, k.Sketch, token).ConfigureAwait(false);
+                case VectorSetEnvelope v:
+                    return await Pg.VectorSets.InsertEnvelopeAsync(s.Connection, s.Transaction, e.Id, v, token).ConfigureAwait(false);
                 default:
                     throw new CommandException("ERR a " + envelope.ValueType + " envelope is not supported in Durable mode yet");
             }

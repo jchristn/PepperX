@@ -677,15 +677,7 @@ namespace Test.Shared.Suites
 
         private static void AddSkippedCases(List<TestCaseDescriptor> cases)
         {
-            cases.Add(VectorKit.Skipped("T-VEC-40", "Memory engine: V* commands over RESP2 and RESP3 match the captured Redis replies"));
-            cases.Add(VectorKit.Skipped("T-VEC-41", "Durable engine: V* commands over RESP2 and RESP3 match the captured Redis replies"));
-            cases.Add(VectorKit.Skipped("T-VEC-42", "Durable graph cache rebuilt after a write on another node (2N)"));
-            cases.Add(VectorKit.Skipped("T-VEC-43", "Durable exact scan below Storage.VectorExactScanThreshold"));
-            cases.Add(VectorKit.Skipped("T-VEC-44", "Concurrent VADD from 200 connections (2N)"));
-            cases.Add(VectorKit.Skipped("T-VEC-45", "Keyspace events and object notifications for VADD, VREM, VSETATTR"));
-            cases.Add(VectorKit.Skipped("T-VEC-46", "WRONGTYPE across types and TYPE replies vectorset"));
-            cases.Add(VectorKit.Skipped("T-VEC-47", "Memory accounting and eviction of vector sets"));
-            cases.Add(VectorKit.Skipped("T-VEC-48", "REST envelope read and write of a vector set in both modes"));
+            VectorEngineCases.Add(cases);
         }
 
         #endregion

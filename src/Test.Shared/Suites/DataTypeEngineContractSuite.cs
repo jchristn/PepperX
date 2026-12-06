@@ -20,6 +20,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.DataTypes.Streams;
     using PepperX.Core.DataTypes.Strings;
     using PepperX.Core.DataTypes.TimeSeries;
+    using PepperX.Core.DataTypes.Vectors;
     using Test.Shared.Suites.EngineContract;
     using Touchstone.Core;
 
@@ -124,6 +125,7 @@ namespace Test.Shared.Suites
             CountMinEngineCases.Add(cases);
             TopKEngineCases.Add(cases);
             TDigestEngineCases.Add(cases);
+            VectorSetEngineCases.Add(cases);
             return cases;
         }
 
@@ -149,7 +151,8 @@ namespace Test.Shared.Suites
                 typeof(ICuckooEngine),
                 typeof(ICountMinEngine),
                 typeof(ITopKEngine),
-                typeof(ITDigestEngine)
+                typeof(ITDigestEngine),
+                typeof(IVectorSetEngine)
             };
         }
 
@@ -167,7 +170,8 @@ namespace Test.Shared.Suites
                 { typeof(ICuckooEngine), "PRB" },
                 { typeof(ICountMinEngine), "PRB" },
                 { typeof(ITopKEngine), "PRB" },
-                { typeof(ITDigestEngine), "PRB" }
+                { typeof(ITDigestEngine), "PRB" },
+                { typeof(IVectorSetEngine), "VEC" }
             };
         }
 

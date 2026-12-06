@@ -73,8 +73,9 @@ namespace PepperX.Core.Settings
         /// </summary>
         /// <param name="settings">Settings to override.</param>
         /// <exception cref="ArgumentNullException"><paramref name="settings"/> is null.</exception>
-        /// <exception cref="ArgumentException"><c>PEPPERX_MODE</c> or <c>PEPPERX_MEMORY_EVICTION_POLICY</c> is not a known value, or
-        /// <c>PEPPERX_MEMORY_MAX_BYTES</c> or <c>PEPPERX_MAX_JSON_DOCUMENT_BYTES</c> is not a whole number.</exception>
+        /// <exception cref="ArgumentException"><c>PEPPERX_MODE</c> or <c>PEPPERX_MEMORY_EVICTION_POLICY</c> is not a known value,
+        /// <c>PEPPERX_MEMORY_MAX_BYTES</c> or <c>PEPPERX_MAX_JSON_DOCUMENT_BYTES</c> is not a whole number, or
+        /// <c>PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD</c> is not valid.</exception>
         public static void ApplyEnvironmentOverrides(PepperXSettings settings)
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
@@ -121,6 +122,18 @@ namespace PepperX.Core.Settings
                     throw new ArgumentException("PEPPERX_MEMORY_EVICTION_POLICY '" + evictionPolicy + "' is not a known policy.");
                 }
                 settings.Storage.Memory.EvictionPolicy = evictionPolicy;
+            }
+
+            string? vectorThreshold = Environment.GetEnvironmentVariable("PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD");
+            if (!String.IsNullOrWhiteSpace(vectorThreshold))
+            {
+                int parsedThreshold;
+                if (!Int32.TryParse(vectorThreshold.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedThreshold)
+                    || parsedThreshold < 0 || parsedThreshold > 1000000)
+                {
+                    throw new ArgumentException("PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD '" + vectorThreshold + "' is not valid: use a whole number from 0 to 1000000.");
+                }
+                settings.Storage.VectorExactScanThreshold = parsedThreshold;
             }
 
             string? dbHost = Environment.GetEnvironmentVariable("PEPPERX_DB_HOSTNAME");

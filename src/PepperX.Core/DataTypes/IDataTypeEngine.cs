@@ -15,6 +15,7 @@ namespace PepperX.Core.DataTypes
     using PepperX.Core.DataTypes.Streams;
     using PepperX.Core.DataTypes.Strings;
     using PepperX.Core.DataTypes.TimeSeries;
+    using PepperX.Core.DataTypes.Vectors;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -74,6 +75,7 @@ namespace PepperX.Core.DataTypes
         ICountMinEngine,
         ITopKEngine,
         ITDigestEngine,
+        IVectorSetEngine,
         IValueEngine,
         IDataTypeTransactionEngine,
         IJsonEngine,

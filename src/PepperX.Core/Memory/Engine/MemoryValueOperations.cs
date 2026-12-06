@@ -8,6 +8,7 @@ namespace PepperX.Core.Memory.Engine
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Envelopes;
     using PepperX.Core.DataTypes.Json;
+    using PepperX.Core.DataTypes.Vectors;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
@@ -219,6 +220,9 @@ namespace PepperX.Core.Memory.Engine
                     return MemoryTimeSeriesOperations.ToEnvelope(series);
                 case MemorySketchValue sketch when sketch.Sketch is PepperX.Core.DataTypes.Probabilistic.ProbabilisticSketch live:
                     return new PepperX.Core.DataTypes.Probabilistic.SketchEnvelope(MemorySketchOperations.CopySketch(live));
+                case MemoryVectorSetValue vectors:
+                    // Under the key lock, which every writer of the set holds.
+                    return vectors.Graph != null ? VectorSetEnvelopeCodec.ToEnvelope(vectors.Graph) : null;
 
                 default:
                     return null;
@@ -313,6 +317,9 @@ namespace PepperX.Core.Memory.Engine
                     return document;
                 case PepperX.Core.DataTypes.Probabilistic.SketchEnvelope k:
                     return MemorySketchOperations.NewValue(k.Sketch);
+                case VectorSetEnvelope v:
+                    VectorSet? vectorSet = VectorSetEnvelopeCodec.FromEnvelope(v);
+                    return vectorSet == null ? null : new MemoryVectorSetValue { Graph = vectorSet };
 
                 default:
                     throw new InvalidValueEnvelopeException("$.Type", "values of type " + envelope.ValueType + " are not supported yet");

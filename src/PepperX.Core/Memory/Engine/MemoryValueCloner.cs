@@ -4,6 +4,7 @@ namespace PepperX.Core.Memory.Engine
     using System.Collections.Generic;
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.Vectors;
     using PepperX.Core.Exceptions;
 
     /// <summary>
@@ -75,6 +76,8 @@ namespace PepperX.Core.Memory.Engine
             if (series != null) return MemoryTimeSeriesOperations.CloneValue(series);
             MemorySketchValue? sketch = source as MemorySketchValue;
             if (sketch != null) return MemorySketchOperations.Clone(sketch);
+            // Redis's vector set module type has no copy callback.
+            if (source is MemoryVectorSetValue) throw new CommandException(VectorSetErrors.CopyNotSupported);
 
             throw new CommandException("ERR COPY of a " + source.ValueType + " value is not supported yet");
         }

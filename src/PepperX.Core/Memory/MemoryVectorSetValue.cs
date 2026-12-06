@@ -1,12 +1,18 @@
 namespace PepperX.Core.Memory
 {
     using System.Collections.Generic;
+    using System.Threading;
+    using PepperX.Core.DataTypes.Vectors;
     using PepperX.Core.Enums;
 
     /// <summary>
-    /// A vector set. The engine owns the graph object and reports each element's size with
-    /// <see cref="SetElement"/>. Accounted bytes: per element, its name length, quantized vector bytes,
-    /// attribute bytes, 16 per HNSW link, and 64.
+    /// A vector set. The engine keeps the set in <see cref="Graph"/>, whose <see cref="VectorSet.AccountedBytes"/>
+    /// are the value's accounted bytes: per element, its name length, quantized vector bytes, attribute bytes, and 64,
+    /// plus 16 per directed HNSW link. Without a graph, sizes reported through <see cref="SetElement"/> are used.
+    /// <para>
+    /// Readers search the graph under <see cref="Access"/>'s read lock after releasing the key lock, so searches run
+    /// concurrently; writers hold the key lock and take the write lock, which waits for searches in progress.
+    /// </para>
     /// </summary>
     public sealed class MemoryVectorSetValue : MemoryValue
     {
@@ -24,7 +30,8 @@ namespace PepperX.Core.Memory
         {
             get
             {
-                return _ValueBytes;
+                VectorSet? set = Graph;
+                return set != null ? set.AccountedBytes : _ValueBytes;
             }
         }
 
@@ -35,14 +42,21 @@ namespace PepperX.Core.Memory
         {
             get
             {
-                return _Elements.Count;
+                VectorSet? set = Graph;
+                return set != null ? set.Count : _Elements.Count;
             }
         }
 
         /// <summary>
-        /// The engine's graph object.
+        /// The vector set (HNSW graph, elements, and attributes).
         /// </summary>
-        public object? Graph { get; set; } = null;
+        public VectorSet? Graph { get; set; } = null;
+
+        /// <summary>
+        /// Reader-writer lock over <see cref="Graph"/>: searches hold the read lock, writers (under the key lock) the
+        /// write lock. Never held across an await.
+        /// </summary>
+        public ReaderWriterLockSlim Access { get; } = new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion);
 
         #endregion
 

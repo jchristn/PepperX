@@ -189,7 +189,8 @@ namespace PepperX.Core.Database.Postgresql
 
                 if (counters.MemberCount <= 0 && change.Extent.ValueType != ValueTypeEnum.Stream && change.Extent.ValueType != ValueTypeEnum.TimeSeries)
                 {
-                    await DeleteAsync(change.Container, change.Extent, true, token).ConfigureAwait(false);
+                    // Named "del" as the Memory engine names the removal of an emptied value.
+                    await DeleteAsync(change.Container, change.Extent, true, "del", token).ConfigureAwait(false);
                     continue;
                 }
 
@@ -469,7 +470,21 @@ namespace PepperX.Core.Database.Postgresql
         /// <param name="publish">Publish a <c>Deleted</c> event.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>True when the row was active and is now tombstoned.</returns>
-        internal async Task<bool> DeleteAsync(DataTypeContainer container, Extent extent, bool publish, CancellationToken token)
+        internal Task<bool> DeleteAsync(DataTypeContainer container, Extent extent, bool publish, CancellationToken token)
+        {
+            return DeleteAsync(container, extent, publish, null, token);
+        }
+
+        /// <summary>
+        /// Delete a key in this transaction (any type), naming the <c>Deleted</c> event.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="extent">Row.</param>
+        /// <param name="publish">Publish a <c>Deleted</c> event.</param>
+        /// <param name="command">Lowercase Redis event name for the <c>Deleted</c> event, or null for none.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the row was active and is now tombstoned.</returns>
+        internal async Task<bool> DeleteAsync(DataTypeContainer container, Extent extent, bool publish, string? command, CancellationToken token)
         {
             ChangeRecord? record = Find(extent.Id);
             if (record != null) record.Deleted = true;
@@ -487,7 +502,7 @@ namespace PepperX.Core.Database.Postgresql
 
             await PostgresqlExtentMethods.AdjustCountersAsync(Connection, Transaction, container.Id, -1, -tomb.SizeBytes, token).ConfigureAwait(false);
             DeferDestroy(tomb);
-            if (publish) QueueEvent(ObjectEventTypeEnum.Deleted, container, tomb, null);
+            if (publish) QueueEvent(ObjectEventTypeEnum.Deleted, container, tomb, command);
             return true;
         }
 

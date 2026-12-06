@@ -19,6 +19,7 @@ namespace PepperX.Core.DataTypes.Parsing
     using PepperX.Core.DataTypes.Streams;
     using PepperX.Core.DataTypes.Strings;
     using PepperX.Core.DataTypes.TimeSeries;
+    using PepperX.Core.DataTypes.Vectors;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
 
@@ -100,7 +101,12 @@ namespace PepperX.Core.DataTypes.Parsing
                 for (int i = 1; i < args.Count; i++) rest.Add(args.Text(i));
                 throw new CommandException(RedisErrors.UnknownCommand(args.Text(0), rest));
             }
-            if (!spec.AcceptsArgumentCount(args.Count)) throw new CommandException(RedisErrors.WrongArgumentCount(spec.Name));
+            if (!spec.AcceptsArgumentCount(args.Count))
+            {
+                // Module commands (vector sets) name themselves in upper case in arity errors.
+                if (spec.Family == DataTypeFamilyEnum.VectorSet) throw new CommandException(VectorSetErrors.WrongArity(spec.Name));
+                throw new CommandException(RedisErrors.WrongArgumentCount(spec.Name));
+            }
             return spec.Parse(args);
         }
 
@@ -188,6 +194,7 @@ namespace PepperX.Core.DataTypes.Parsing
             all.AddRange(JsonCommandParser.Specs);
             all.AddRange(TimeSeriesCommandParser.Specs);
             all.AddRange(ProbabilisticCommandParser.Specs);
+            all.AddRange(VectorSetCommandParser.Specs);
             return all;
         }
 

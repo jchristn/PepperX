@@ -1132,7 +1132,7 @@ aggregator and bucket-alignment case.
 - [x] **M11D-01** `HnswGraph` (insert, delete with relinking, search with `EF` and `EPSILON`),
   `VectorQuantizer` (`Q8`, `BIN`, `NOQUANT`), `RandomProjection` for `REDUCE`, and
   `VectorFilterExpression` (Redis's filter grammar over JSON attributes).
-- [ ] **M11D-02** Engine operations in both engines (D31), including the Durable per-node graph cache
+- [x] **M11D-02** Engine operations in both engines (D31), including the Durable per-node graph cache
   and exact scan below `Storage.VectorExactScanThreshold`.
 - [ ] **M11D-03** `RespVectorSetCommands` with `VALUES`/`FP32` input forms, `WITHSCORES`,
   `WITHATTRIBS`, `COUNT`, `FILTER-EF`, `TRUTH`, `NOTHREAD` (accepted); envelopes; events and
@@ -2439,3 +2439,19 @@ deviation from this plan (new decisions go into §2 as well).
   rule, numeric ids T-ENG-001 onward in sequence plus groups (`TS`, `PRB`) each numbered in sequence
   within the group, one case per operation either way. Merged regression on net10.0: 2723 cases, 2644
   passed, 0 failed, 79 skipped.
+- **2026-12-06: M11D-02 (agent track, merged).** Vector sets in both engines: `IVectorSetEngine` composed
+  into `IDataTypeEngine` and `VectorSetCommandParser` registered centrally. Memory keeps a `VectorSet` per
+  key; writes (`VADD`, `VREM`, `VSETATTR`) hold the key lock and the value's write lock, reads take the
+  value's read lock after releasing the key lock, so searches run concurrently. Durable stores
+  `vset_meta` and one `vset_elements` row per element (`PostgresqlVectorSetMethods`, `VectorSetQueries`)
+  with a per-node `VectorSetGraphCache` keyed by extent id and version (another node's write forces a
+  rebuild; bypassed inside `MULTI`); `VSIM ... TRUTH` or a set below `Storage.VectorExactScanThreshold`
+  (env `PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD`) is an exact scan over rows. `TYPE vectorset`, `SCAN TYPE`,
+  `RENAME`, `DEL`, `MEMORY USAGE`, envelopes, snapshots, and rehydration work; `COPY` replies "ERR not
+  supported for this module key", as Redis does. Tests: T-VEC 64 passed and 1 skipped (notification
+  delivery, M12); T-ENG-VEC-01 to 13 on both targets. Deviations: Durable search below the exact-scan
+  threshold orders ties oldest first; Durable reads take a shared advisory lock. Event names `vadd`,
+  `vrem`, and `vsetattr` are unconfirmed against Redis (notifications are off on the reference). Merge:
+  the Durable engine now names the `Deleted` event for a value emptied by a command `del` (it had none),
+  matching Memory for every type; the T-ENG coverage rule gained the `VEC` group. Merged regression on
+  net10.0: 2758 cases, 2687 passed, 0 failed, 71 skipped.
