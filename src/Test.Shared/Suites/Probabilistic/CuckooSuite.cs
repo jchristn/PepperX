@@ -6,7 +6,7 @@ namespace Test.Shared.Suites.Probabilistic
     /// <summary>
     /// T-CUK: Cuckoo filters (CF.*). Replies, errors, INFO fields, and dumps are compared byte for byte with vectors captured from Redis
     /// 8.12.1 (RESP2 and RESP3), each replayed in Memory style and in Durable style (reload from pages per command).
-    /// Envelope, snapshot, and page cases cover the stored forms. Protocol and engine paths wait for M11B-03.
+    /// Envelope, snapshot, and page cases cover the stored forms. Engine cases run the family through the real Memory and Durable engines (M11B-03).
     /// </summary>
     public static class CuckooSuite
     {
@@ -30,15 +30,11 @@ namespace Test.Shared.Suites.Probabilistic
                 new[] { "CF.DEL", "k", "m4" }
             });
             SketchSuiteCases.AddDirtyPageCase(cases, Suite, "CUK", ref n, new[] { "CF.RESERVE", "k", "4000000" }, new[] { "CF.ADD", "k", "one" }, 21);
-            SketchSuiteCases.AddSkips(cases, Suite, "CUK", ref n, new string[]
-            {
-                "TYPE reports MBbloomCF over RESP",
-                "Commands over RESP, REST, WebSocket, and MCP reach the Cuckoo engine",
-                "Durable: sketch_meta and sketch_pages rows written with dirty pages only",
-                "MULTI/EXEC and keyspace notifications for CF writes",
-                "Memory accounting charges allocated bytes + 128 and releases on DEL",
-                "CF.COMPACT runs under the key lock without blocking other keys"
-            });
+            SketchFamily f = SketchFamily.Cuckoo();
+            SketchEngineCases.AddCommon(cases, Suite, f, ref n);
+            cases.Add(SketchEngineCases.Both(Suite, f, ref n, "CF.COMPACT runs under the key lock, interleaved with adds and deletes, without blocking other keys", SketchEngineExtras.CompactAsync));
+            cases.Add(SketchCrossDump.EngineCase(Suite, "CUK", ref n, false));
+            SketchEngineCases.AddLater(cases, Suite, f, ref n);
             return new TestSuiteDescriptor(Suite, "T-CUK: Cuckoo filters (CF.*)", cases);
         }
     }

@@ -6,7 +6,7 @@ namespace Test.Shared.Suites.Probabilistic
     /// <summary>
     /// T-TDG: t-digest (TDIGEST.*). Replies, errors, INFO fields, and dumps are compared byte for byte with vectors captured from Redis
     /// 8.12.1 (RESP2 and RESP3), each replayed in Memory style and in Durable style (reload from pages per command).
-    /// Envelope, snapshot, and page cases cover the stored forms. Protocol and engine paths wait for M11B-03.
+    /// Envelope, snapshot, and page cases cover the stored forms. Engine cases run the family through the real Memory and Durable engines (M11B-03).
     /// </summary>
     public static class TDigestSuite
     {
@@ -28,14 +28,11 @@ namespace Test.Shared.Suites.Probabilistic
                 new[] { "TDIGEST.QUANTILE", "k", "0.5" },
                 new[] { "TDIGEST.ADD", "k", "7", "8", "9" }
             });
-            SketchSuiteCases.AddSkips(cases, Suite, "TDG", ref n, new string[]
-            {
-                "TYPE reports TDIS-TYPE over RESP",
-                "Commands over RESP, REST, WebSocket, and MCP reach the t-digest engine",
-                "Durable: merges rewrite only the node pages they touch",
-                "TDIGEST.MERGE locks the destination and every source in key order",
-                "Memory accounting charges allocated bytes + 128 and releases on DEL"
-            });
+            SketchFamily f = SketchFamily.TDigest();
+            SketchEngineCases.AddCommon(cases, Suite, f, ref n);
+            cases.Add(SketchEngineCases.DurableOnly(Suite, f, ref n, "Durable: a merge rewrites the destination's pages and drops those past its new end", SketchEngineExtras.TDigestMergePagesAsync));
+            cases.Add(SketchEngineCases.Both(Suite, f, ref n, "TDIGEST.MERGE locks the destination and every source in key order (concurrent rotating merges finish)", (s, ct) => SketchEngineExtras.MergeOrderAsync(s, false, ct)));
+            SketchEngineCases.AddLater(cases, Suite, f, ref n);
             return new TestSuiteDescriptor(Suite, "T-TDG: t-digest (TDIGEST.*)", cases);
         }
     }

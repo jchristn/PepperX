@@ -1102,7 +1102,7 @@ byte for byte, including formatting and number output.
   sizing, expansion, and `SCANDUMP`/`LOADCHUNK` chunk format (`ChunkDumpCodec`).
 - [x] **M11B-02** `CountMinSketch`, `TopK` (HeavyKeeper with Redis's decay and lookup table), and
   `TDigest` (Redis's merging digest, compression, and interpolation).
-- [ ] **M11B-03** Engine operations in both engines (D29); Durable page-level writes in `sketch_pages`.
+- [x] **M11B-03** Engine operations in both engines (D29); Durable page-level writes in `sketch_pages`.
 - [ ] **M11B-04** RESP families for `BF`, `CF`, `CMS`, `TOPK`, `TDIGEST`; envelopes; events and
   notifications.
 

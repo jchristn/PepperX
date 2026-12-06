@@ -6,7 +6,7 @@ namespace Test.Shared.Suites.Probabilistic
     /// <summary>
     /// T-TPK: Top-K (TOPK.*). Replies, errors, INFO fields, and dumps are compared byte for byte with vectors captured from Redis
     /// 8.12.1 (RESP2 and RESP3), each replayed in Memory style and in Durable style (reload from pages per command).
-    /// Envelope, snapshot, and page cases cover the stored forms. Protocol and engine paths wait for M11B-03.
+    /// Envelope, snapshot, and page cases cover the stored forms. Engine cases run the family through the real Memory and Durable engines (M11B-03).
     /// </summary>
     public static class TopKSuite
     {
@@ -27,14 +27,10 @@ namespace Test.Shared.Suites.Probabilistic
                 new[] { "TOPK.ADD", "k", "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a0", "a1", "a2", "a3", "a4", "a5" },
                 new[] { "TOPK.INCRBY", "k", "big", "40" }
             });
-            SketchSuiteCases.AddSkips(cases, Suite, "TPK", ref n, new string[]
-            {
-                "TYPE reports TopK-TYPE over RESP",
-                "Commands over RESP, REST, WebSocket, and MCP reach the Top-K engine",
-                "Durable: the heap region is rewritten after each write that changes it",
-                "Decay with fingerprint collisions (per-command random seed in Redis)",
-                "Memory accounting charges allocated bytes + 128 and releases on DEL"
-            });
+            SketchFamily f = SketchFamily.TopK();
+            SketchEngineCases.AddCommon(cases, Suite, f, ref n);
+            cases.Add(SketchEngineCases.Both(Suite, f, ref n, "Decay with fingerprint collisions keeps the heavy hitter first and counts bounded (Redis seeds per command)", SketchEngineExtras.TopKDecayAsync));
+            SketchEngineCases.AddLater(cases, Suite, f, ref n);
             return new TestSuiteDescriptor(Suite, "T-TPK: Top-K (TOPK.*)", cases);
         }
     }
