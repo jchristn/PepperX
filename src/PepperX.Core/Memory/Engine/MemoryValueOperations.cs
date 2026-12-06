@@ -7,6 +7,7 @@ namespace PepperX.Core.Memory.Engine
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.DataTypes.Vectors;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
@@ -208,6 +209,10 @@ namespace PepperX.Core.Memory.Engine
                 case MemoryStreamValue stream:
                     return StreamToEnvelope(stream);
 
+                case MemoryVectorSetValue vectors:
+                    // Under the key lock, which every writer of the set holds.
+                    return vectors.Graph != null ? VectorSetEnvelopeCodec.ToEnvelope(vectors.Graph) : null;
+
                 default:
                     return null;
             }
@@ -292,6 +297,10 @@ namespace PepperX.Core.Memory.Engine
                 case StreamEnvelope x:
                     if (x.Entries.Count == 0 && x.Groups.Count == 0) return null;
                     return StreamFromEnvelope(x, nowMs);
+
+                case VectorSetEnvelope v:
+                    VectorSet? vectorSet = VectorSetEnvelopeCodec.FromEnvelope(v);
+                    return vectorSet == null ? null : new MemoryVectorSetValue { Graph = vectorSet };
 
                 default:
                     throw new InvalidValueEnvelopeException("$.Type", "values of type " + envelope.ValueType + " are not supported yet");

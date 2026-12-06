@@ -4,7 +4,7 @@ namespace PepperX.Core.DataTypes.Vectors
     using System.Collections.Generic;
 
     /// <summary>
-    /// A <c>vset_elements</c> row (Durable mode): one element, its stored vector (see <see cref="VectorSetRowCodec.EncodeVector"/>), and its attributes.
+    /// A <c>vset_elements</c> row (Durable mode): one element, its stored vector (see <see cref="VectorSetRowCodec.EncodeVector(HnswNode)"/>), and its attributes.
     /// </summary>
     public sealed class VectorSetElementRow
     {

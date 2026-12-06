@@ -6,6 +6,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.DataTypes.Vectors;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Helpers;
@@ -127,6 +128,8 @@ namespace PepperX.Core.Database.Postgresql
                     return new SortedSetEnvelope { Entries = await Pg.SortedSets.ReadAllAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false) };
                 case ValueTypeEnum.Stream:
                     return await Pg.Streams.ReadAllAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false);
+                case ValueTypeEnum.VectorSet:
+                    return await Pg.VectorSets.ReadEnvelopeAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false);
                 default:
                     return null;
             }
@@ -157,6 +160,8 @@ namespace PepperX.Core.Database.Postgresql
                     return await Pg.SortedSets.InsertManyAsync(s.Connection, e.Id, z.Entries, token).ConfigureAwait(false);
                 case StreamEnvelope x:
                     return await Pg.Streams.InsertAllAsync(s.Connection, s.Transaction, e.Id, x, token).ConfigureAwait(false);
+                case VectorSetEnvelope v:
+                    return await Pg.VectorSets.InsertEnvelopeAsync(s.Connection, s.Transaction, e.Id, v, token).ConfigureAwait(false);
                 default:
                     throw new CommandException("ERR a " + envelope.ValueType + " envelope is not supported in Durable mode yet");
             }

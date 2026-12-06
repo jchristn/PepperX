@@ -126,6 +126,7 @@ namespace PepperX.Core.Database.Postgresql
             Deletes = deletes ?? throw new ArgumentNullException(nameof(deletes));
             Cache = cache ?? throw new ArgumentNullException(nameof(cache));
             MaxStringBytes = Math.Min(settings.Storage.MaxObjectBytes, _RedisMaxStringBytes);
+            VectorExactScanThreshold = settings.Storage.VectorExactScanThreshold;
             _Events = events;
             _Snapshots = snapshots;
             _Logging = logging;

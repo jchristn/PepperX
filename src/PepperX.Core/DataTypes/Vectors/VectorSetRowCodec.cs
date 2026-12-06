@@ -37,24 +37,163 @@ namespace PepperX.Core.DataTypes.Vectors
         public static byte[] EncodeVector(HnswNode node)
         {
             if (node == null) throw new ArgumentNullException(nameof(node));
-            byte[] buffer = new byte[1 + 10 + 8 + node.Vector.Length];
+            return EncodeVector(node.Id, node.L2, node.QuantsRange, node.Vector);
+        }
+
+        /// <summary>
+        /// Encode a stored vector for <c>vset_elements.vector</c> from its parts.
+        /// </summary>
+        /// <param name="nodeId">Node id.</param>
+        /// <param name="l2">L2 norm of the vector before normalization.</param>
+        /// <param name="range">Q8 range.</param>
+        /// <param name="quants">Stored (quantized) vector bytes.</param>
+        /// <returns>Bytes.</returns>
+        public static byte[] EncodeVector(ulong nodeId, float l2, float range, byte[] quants)
+        {
+            if (quants == null) throw new ArgumentNullException(nameof(quants));
+            byte[] buffer = new byte[1 + 10 + 8 + quants.Length];
             int p = 0;
             buffer[p++] = VectorFormat;
-            ulong id = node.Id;
+            ulong id = nodeId;
             while (id >= 0x80)
             {
                 buffer[p++] = (byte)(id | 0x80);
                 id >>= 7;
             }
             buffer[p++] = (byte)id;
-            BinaryPrimitives.WriteSingleLittleEndian(buffer.AsSpan(p), node.L2);
+            BinaryPrimitives.WriteSingleLittleEndian(buffer.AsSpan(p), l2);
             p += 4;
-            BinaryPrimitives.WriteSingleLittleEndian(buffer.AsSpan(p), node.QuantsRange);
+            BinaryPrimitives.WriteSingleLittleEndian(buffer.AsSpan(p), range);
             p += 4;
-            node.Vector.CopyTo(buffer, p);
-            p += node.Vector.Length;
+            quants.CopyTo(buffer, p);
+            p += quants.Length;
             Array.Resize(ref buffer, p);
             return buffer;
+        }
+
+        /// <summary>
+        /// Bytes an element row counts toward a Durable value's member bytes: element, encoded vector, and attributes.
+        /// </summary>
+        /// <param name="row">Row.</param>
+        /// <returns>Bytes.</returns>
+        public static long RowBytes(VectorSetElementRow row)
+        {
+            if (row == null) throw new ArgumentNullException(nameof(row));
+            return row.Element.LongLength + row.Vector.LongLength + (row.Attributes != null ? row.Attributes.LongLength : 0);
+        }
+
+        /// <summary>
+        /// The <c>vset_meta</c> row of an envelope's set.
+        /// </summary>
+        /// <param name="extentId">Extent id.</param>
+        /// <param name="envelope">Envelope.</param>
+        /// <returns>Row.</returns>
+        public static VectorSetMetaRow ToMetaRow(string extentId, VectorSetEnvelope envelope)
+        {
+            if (envelope == null) throw new ArgumentNullException(nameof(envelope));
+            bool reduced = envelope.ProjectionInputDimension > 0;
+            return new VectorSetMetaRow
+            {
+                ExtentId = extentId ?? String.Empty,
+                Dimensions = reduced ? envelope.ProjectionInputDimension : envelope.Dimensions,
+                ReducedDimensions = reduced ? envelope.Dimensions : null,
+                Quantization = VectorQuantizer.OptionName(envelope.Quantization),
+                Projection = null,
+                M = envelope.M,
+                EfConstruction = HnswGraph.DefaultEfConstruction
+            };
+        }
+
+        /// <summary>
+        /// The element rows of an envelope without building a graph. Entries carrying their stored form (snapshots)
+        /// keep it exactly, node ids included; others (JSON envelopes) are normalized and quantized again and get node
+        /// ids after the largest stored one, in envelope order.
+        /// </summary>
+        /// <param name="envelope">Envelope.</param>
+        /// <returns>Rows.</returns>
+        public static List<VectorSetElementRow> ToElementRows(VectorSetEnvelope envelope)
+        {
+            if (envelope == null) throw new ArgumentNullException(nameof(envelope));
+            int quantBytes = VectorQuantizer.QuantBytes(envelope.Quantization, envelope.Dimensions);
+            ulong next = 0;
+            foreach (VectorSetEntry e in envelope.Entries)
+            {
+                if (IsStored(e, quantBytes) && e.NodeId > next) next = e.NodeId;
+            }
+
+            List<VectorSetElementRow> rows = new List<VectorSetElementRow>(envelope.Entries.Count);
+            foreach (VectorSetEntry e in envelope.Entries)
+            {
+                byte[] vector;
+                if (IsStored(e, quantBytes))
+                {
+                    vector = EncodeVector(e.NodeId, e.L2, e.Range, e.Quants!);
+                }
+                else
+                {
+                    float[] normalized = (float[])e.Vector.Clone();
+                    float l2 = VectorQuantizer.Normalize(normalized);
+                    float range;
+                    byte[] quants = VectorQuantizer.Quantize(envelope.Quantization, normalized, out range);
+                    vector = EncodeVector(++next, l2, range, quants);
+                }
+                rows.Add(new VectorSetElementRow { Element = e.Element, Vector = vector, Attributes = e.Attributes });
+            }
+            return rows;
+        }
+
+        /// <summary>
+        /// The envelope of a set stored in rows, without building a graph: elements in byte order, with the reported
+        /// vectors and the stored form (as <see cref="VectorSetEnvelopeCodec.ToEnvelope"/> gives for the same set).
+        /// </summary>
+        /// <param name="meta">Meta row.</param>
+        /// <param name="rows">Element rows in any order.</param>
+        /// <returns>Envelope.</returns>
+        public static VectorSetEnvelope ToEnvelope(VectorSetMetaRow meta, IEnumerable<VectorSetElementRow> rows)
+        {
+            if (meta == null) throw new ArgumentNullException(nameof(meta));
+            if (rows == null) throw new ArgumentNullException(nameof(rows));
+            VectorQuantizationEnum quantization = ParseQuantization(meta.Quantization);
+            int dimension = meta.ReducedDimensions ?? meta.Dimensions;
+            int quantBytes = VectorQuantizer.QuantBytes(quantization, dimension);
+            VectorSetEnvelope envelope = new VectorSetEnvelope
+            {
+                Dimensions = dimension,
+                Quantization = quantization,
+                M = meta.M,
+                ProjectionInputDimension = meta.ReducedDimensions.HasValue ? meta.Dimensions : 0
+            };
+            foreach (VectorSetElementRow row in rows)
+            {
+                ulong id;
+                float l2;
+                float range;
+                byte[] quants = DecodeVector(row.Vector, quantBytes, out id, out l2, out range);
+                envelope.Entries.Add(new VectorSetEntry
+                {
+                    Element = row.Element,
+                    Vector = VectorQuantizer.Dequantize(quantization, dimension, quants, l2, range),
+                    Attributes = row.Attributes,
+                    Quants = quants,
+                    L2 = l2,
+                    Range = range,
+                    NodeId = id
+                });
+            }
+            envelope.Entries.Sort((a, b) => ByteOrder.CompareBytes(a.Element, b.Element));
+            envelope.Count = envelope.Entries.Count;
+            return envelope;
+        }
+
+        /// <summary>
+        /// The stored vector dimension of a meta row (the reduced dimension when the set uses <c>REDUCE</c>).
+        /// </summary>
+        /// <param name="meta">Meta row.</param>
+        /// <returns>Dimension.</returns>
+        public static int StoredDimension(VectorSetMetaRow meta)
+        {
+            if (meta == null) throw new ArgumentNullException(nameof(meta));
+            return meta.ReducedDimensions ?? meta.Dimensions;
         }
 
         /// <summary>
@@ -246,6 +385,11 @@ namespace PepperX.Core.DataTypes.Vectors
         #endregion
 
         #region Private-Methods
+
+        private static bool IsStored(VectorSetEntry entry, int quantBytes)
+        {
+            return entry.Quants != null && entry.Quants.Length == quantBytes && entry.NodeId > 0;
+        }
 
         private static List<DecodedRow> Decode(IEnumerable<VectorSetElementRow> rows, int quantBytes)
         {

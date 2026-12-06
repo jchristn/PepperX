@@ -12,6 +12,7 @@ namespace PepperX.Core.DataTypes
     using PepperX.Core.DataTypes.SortedSets;
     using PepperX.Core.DataTypes.Streams;
     using PepperX.Core.DataTypes.Strings;
+    using PepperX.Core.DataTypes.Vectors;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -63,6 +64,7 @@ namespace PepperX.Core.DataTypes
         ISortedSetEngine,
         IGeoEngine,
         IStreamEngine,
+        IVectorSetEngine,
         IValueEngine,
         IDataTypeTransactionEngine,
         IDisposable

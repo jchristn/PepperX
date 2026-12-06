@@ -12,6 +12,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.KeySpace;
+    using PepperX.Core.DataTypes.Vectors;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
@@ -513,6 +514,8 @@ namespace PepperX.Core.Database.Postgresql
                 return;
             }
 
+            // Redis's vector set module type has no copy callback.
+            if (source.ValueType == ValueTypeEnum.VectorSet) throw new CommandException(VectorSetErrors.CopyNotSupported);
             Extent copy = await s.CreateAsync(to, destinationKey, source.ValueType, source.ExpiresUtc, false, token).ConfigureAwait(false);
             long count = source.MemberCount;
             long bytes = source.MemberBytes;

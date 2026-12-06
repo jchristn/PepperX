@@ -10,6 +10,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using PepperX.Core.Database.Postgresql.Queries;
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.DataTypes.Vectors;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
 
@@ -29,6 +30,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private readonly PostgresqlSetMethods _Sets;
         private readonly PostgresqlSortedSetMethods _SortedSets;
         private readonly PostgresqlStreamMethods _Streams;
+        private readonly PostgresqlVectorSetMethods _VectorSets = new PostgresqlVectorSetMethods();
 
         #endregion
 
@@ -312,6 +314,10 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     foreach (StreamEntry e in x.Entries) bytes += PostgresqlMemberBytes.StreamEntry(e.Fields);
                     count = x.Entries.Count;
                     break;
+                case VectorSetEnvelope v:
+                    foreach (VectorSetElementRow row in VectorSetRowCodec.ToElementRows(v)) bytes += VectorSetRowCodec.RowBytes(row);
+                    count = v.Entries.Count;
+                    break;
                 default:
                     throw new NotSupportedException("Restoring a " + value.ValueType + " is not supported yet.");
             }
@@ -347,6 +353,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     case StreamEnvelope x:
                         await _Streams.InsertAllAsync(connection, tx, extent.Id, x, token).ConfigureAwait(false);
                         break;
+                    case VectorSetEnvelope v:
+                        await _VectorSets.InsertEnvelopeAsync(connection, tx, extent.Id, v, token).ConfigureAwait(false);
+                        break;
                 }
                 await PostgresqlExtentMethods.AdjustCountersAsync(connection, tx, extent.ContainerId, 1, bytes, token).ConfigureAwait(false);
                 await tx.CommitAsync(token).ConfigureAwait(false);
@@ -373,6 +382,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     return new SortedSetEnvelope { Entries = await _SortedSets.ReadAllAsync(connection, tx, extent.Id, token).ConfigureAwait(false) };
                 case ValueTypeEnum.Stream:
                     return await _Streams.ReadAllAsync(connection, tx, extent.Id, token).ConfigureAwait(false);
+                case ValueTypeEnum.VectorSet:
+                    return await _VectorSets.ReadEnvelopeAsync(connection, tx, extent.Id, token).ConfigureAwait(false);
                 default:
                     // The Redis 8 types gain snapshots in their own phases (M11A to M11D).
                     return null;

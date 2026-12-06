@@ -40,6 +40,12 @@ namespace PepperX.Core.DataTypes.Vectors
         public static string MMismatch => "ERR asked M value mismatch with existing vector set";
 
         /// <summary>
+        /// <c>COPY</c> of a vector set: the module type has no copy callback, so Redis refuses it once the source exists
+        /// and the destination check passes.
+        /// </summary>
+        public static string CopyNotSupported => "ERR not supported for this module key";
+
+        /// <summary>
         /// <c>REDUCE</c> on a set created without it.
         /// </summary>
         public static string ProjectionOnSetWithout => "ERR cannot add projection to existing set without projection";
