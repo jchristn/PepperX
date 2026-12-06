@@ -108,9 +108,40 @@ namespace PepperX.Core.DataTypes.Search
         /// </summary>
         public List<SearchFieldDefinition> Fields { get; set; } = new List<SearchFieldDefinition>();
 
+        /// <summary>
+        /// Wide schema (<c>Index_WideSchema</c>): set by <c>MAXTEXTFIELDS</c>, or by <c>FT.CREATE</c> itself when a
+        /// schema with field flags stored declares more than 32 TEXT fields. Without it <c>FT.ALTER</c> cannot add
+        /// a 33rd TEXT field.
+        /// </summary>
+        public bool WideSchema { get; set; } = false;
+
+        /// <summary>
+        /// Some field was declared with <c>AS</c> (<c>Index_HasFieldAlias</c>).
+        /// </summary>
+        public bool HasFieldAlias { get; set; } = false;
+
+        /// <summary>
+        /// <c>ASYNC</c> (accepted for compatibility; no effect).
+        /// </summary>
+        public bool Asynchronous { get; set; } = false;
+
         #endregion
 
         #region Public-Methods
+
+        /// <summary>
+        /// A deep copy (fields and lists copied).
+        /// </summary>
+        /// <returns>Copy.</returns>
+        public SearchIndexDefinition Clone()
+        {
+            SearchIndexDefinition c = (SearchIndexDefinition)MemberwiseClone();
+            c.Prefixes = new List<string>(Prefixes);
+            c.StopWords = StopWords == null ? null : new List<string>(StopWords);
+            c.Fields = new List<SearchFieldDefinition>(Fields.Count);
+            for (int i = 0; i < Fields.Count; i++) c.Fields.Add(Fields[i].Clone());
+            return c;
+        }
 
         /// <summary>
         /// The field with this query name (case-sensitive, as <c>IndexSpec_GetFieldWithLength</c>), or null.

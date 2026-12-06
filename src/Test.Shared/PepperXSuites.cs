@@ -28,6 +28,8 @@ namespace Test.Shared
                     DataTypeAlgorithmSuite.Build(),
                     ValueEnvelopeSuite.Build(),
                     DataTypeParserSuite.Build(),
+                    SearchSchemaSuite.Build(),
+                    SearchStemmerSuite.Build(),
                     DataTypeEngineContractSuite.Build(),
                     ExtentFormatSuite.Build(),
                     DiskStorageDriverSuite.Build(),

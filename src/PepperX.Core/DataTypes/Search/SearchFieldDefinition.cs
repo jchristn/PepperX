@@ -84,7 +84,8 @@ namespace PepperX.Core.DataTypes.Search
         public bool IndexMissing { get; set; } = false;
 
         /// <summary>
-        /// <c>SEPARATOR</c> for a <c>TAG</c> field (default comma).
+        /// <c>SEPARATOR</c> for a <c>TAG</c> field: default comma on a HASH index, <c>'\0'</c> (none) on a JSON index
+        /// (<c>TAG_FIELD_DEFAULT_JSON_SEP</c>).
         /// </summary>
         public char Separator { get; set; } = ',';
 
@@ -126,9 +127,30 @@ namespace PepperX.Core.DataTypes.Search
         /// </summary>
         public List<KeyValuePair<string, string>> VectorAttributes { get; set; } = new List<KeyValuePair<string, string>>();
 
+        /// <summary>
+        /// The field was declared with <c>AS</c> (its <see cref="Path"/> differs from its <see cref="Name"/> in source).
+        /// </summary>
+        public bool HasAlias { get; set; } = false;
+
+        /// <summary>
+        /// Position among the index's <c>SORTABLE</c> fields (<c>sortIdx</c>), or -1.
+        /// </summary>
+        public int SortIndex { get; set; } = -1;
+
         #endregion
 
         #region Public-Methods
+
+        /// <summary>
+        /// A deep copy.
+        /// </summary>
+        /// <returns>Copy.</returns>
+        public SearchFieldDefinition Clone()
+        {
+            SearchFieldDefinition c = (SearchFieldDefinition)MemberwiseClone();
+            c.VectorAttributes = new List<KeyValuePair<string, string>>(VectorAttributes);
+            return c;
+        }
 
         /// <summary>
         /// The field's bit in a text field mask, or 0 when it is not an indexed TEXT field.

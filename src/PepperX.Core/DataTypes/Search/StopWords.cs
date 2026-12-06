@@ -13,6 +13,12 @@ namespace PepperX.Core.DataTypes.Search
         #region Public-Members
 
         /// <summary>
+        /// The most words a list keeps (<c>MAX_STOPWORDLIST_SIZE</c>); extra words are ignored. Declared first: static
+        /// initializers run in order, and <see cref="Default"/> needs it.
+        /// </summary>
+        public static int MaxWords { get; } = 1024;
+
+        /// <summary>
         /// RediSearch's default list (<c>DEFAULT_STOPWORDS</c>), in its order.
         /// </summary>
         public static IReadOnlyList<string> DefaultWords { get; } = new string[]
@@ -31,11 +37,6 @@ namespace PepperX.Core.DataTypes.Search
         /// The empty list.
         /// </summary>
         public static StopWords Empty { get; } = new StopWords(Array.Empty<string>());
-
-        /// <summary>
-        /// The most words a list keeps (<c>MAX_STOPWORDLIST_SIZE</c>); extra words are ignored.
-        /// </summary>
-        public static int MaxWords { get; } = 1024;
 
         /// <summary>
         /// The words as given (after the size cap), in order.
