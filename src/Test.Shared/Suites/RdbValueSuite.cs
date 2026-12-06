@@ -23,7 +23,7 @@ namespace Test.Shared.Suites
     /// must be byte-identical to Redis's wherever Redis is deterministic; legacy encodings Redis still accepts must
     /// decode; and, against the live reference Redis, a PepperX payload must <c>RESTORE</c> and dump back the same.
     /// </summary>
-    public static class RdbValueSuite
+    public static partial class RdbValueSuite
     {
         private const string Suite = "RdbValue";
 
@@ -41,6 +41,10 @@ namespace Test.Shared.Suites
             AddErrorCases(cases);
             AddParserCases(cases);
             AddDifferentialCases(cases);
+            AddJsonModuleCases(cases);
+            AddSketchModuleCases(cases);
+            AddTimeSeriesModuleCases(cases);
+            AddVectorSetModuleCases(cases);
             AddSkippedCases(cases);
             return new TestSuiteDescriptor(Suite, "RDB value codec, DUMP and RESTORE (T-RDB)", cases);
         }
@@ -122,7 +126,8 @@ namespace Test.Shared.Suites
                 m.Items.Add(RdbModuleItem.FromDouble(2.5));
                 m.Items.Add(RdbModuleItem.FromFloat(0.5f));
                 m.Items.Add(RdbModuleItem.FromBytes(B("{\"a\":1}")));
-                RdbValue back = RdbValueCodec.Default.Decode(RdbValueCodec.Default.Encode(RdbValue.FromModule(m)));
+                RdbValueCodec itemsOnly = new RdbValueCodec { MapModules = false };
+                RdbValue back = itemsOnly.Decode(itemsOnly.Encode(RdbValue.FromModule(m)));
                 Check.NotNull(back.Module, "module");
                 Check.Equal(ValueTypeEnum.Json, back.ValueType, "type");
                 Check.Equal(5, back.Module!.Items.Count, "items");
@@ -474,24 +479,6 @@ namespace Test.Shared.Suites
 
         private static void AddSkippedCases(List<TestCaseDescriptor> cases)
         {
-            string[][] modules = new string[][]
-            {
-                new string[] { "JSON", "M11A" },
-                new string[] { "Bloom filter", "M11B" },
-                new string[] { "Cuckoo filter", "M11B" },
-                new string[] { "Count-min sketch", "M11B" },
-                new string[] { "Top-K", "M11B" },
-                new string[] { "t-digest", "M11B" },
-                new string[] { "time series", "M11C" },
-                new string[] { "vector set", "M11D" }
-            };
-            int i = 1;
-            foreach (string[] m in modules)
-            {
-                string reason = "Needs the " + m[0] + " library (" + m[1] + ")";
-                cases.Add(Skipped("T-RDB-60-" + i.ToString("D2", CultureInfo.InvariantCulture), m[0] + " module value decodes and encodes byte-identical to Redis", reason));
-                i++;
-            }
             string engine = "Needs engine integration (M11F-02)";
             cases.Add(Skipped("T-RDB-70", "DUMP through the Memory and Durable engines equals Redis's DUMP of the same value", engine));
             cases.Add(Skipped("T-RDB-71", "RESTORE into both engines (REPLACE, ABSTTL, BUSYKEY, expired TTL deletes) reads back identically", engine));
