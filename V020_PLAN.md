@@ -1213,11 +1213,11 @@ to Redis in the parity scripts.
 
 ## Phase M13: REST API and OpenAPI
 
-- [ ] **M13-01** Typed reads and writes on the object routes per
+- [x] **M13-01** Typed reads and writes on the object routes per
   [§5.1](#51-reading-a-structured-value) and [§5.2](#52-writing-a-structured-value): envelope content
   type, headers, member paging, `x-pepperx-version`, and the `valueType` filter on enumeration and
   search.
-- [ ] **M13-02** `CommandRoutes`: `POST /command` and `POST /transaction` per
+- [x] **M13-02** `CommandRoutes`: `POST /command` and `POST /transaction` per
   [§5.4](#54-the-command-interface).
 - [ ] **M13-03** Health and stats `Mode`; `GET /v1.0/admin/memory` and
   `/v1.0/admin/memory/top-keys` (Memory); Durable stats gain per-type key counts and snapshot lag.
