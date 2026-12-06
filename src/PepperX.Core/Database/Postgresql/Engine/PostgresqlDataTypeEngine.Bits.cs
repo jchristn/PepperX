@@ -193,7 +193,8 @@ namespace PepperX.Core.Database.Postgresql
                 int want = request.Zeros ? 0 : 1;
                 for (long bit = start; bit <= end; bit++)
                 {
-                    if (request.Limit.HasValue && result.Offsets.Count >= request.Limit.Value) break;
+                    // In BYTE units Redis finishes the byte of the last match before stopping.
+                    if (request.Limit.HasValue && result.Offsets.Count >= request.Limit.Value && (request.BitUnit || (bit & 7) == 0)) break;
                     // Skip whole bytes that cannot match.
                     if ((bit & 7) == 0 && bit + 7 <= end)
                     {

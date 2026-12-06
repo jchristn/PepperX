@@ -226,7 +226,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 Extent? e = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.String, token).ConfigureAwait(false);
                 if (e == null && request.Value.Length == 0) return new CountResult();
-                if (request.Value.Length > 0 && request.Offset + request.Value.Length > MaxStringBytes) throw new CommandException(RedisErrors.StringTooLong);
+                if (request.Value.Length > 0 && request.Offset > MaxStringBytes - request.Value.Length) throw new CommandException(RedisErrors.StringTooLong);
                 byte[] current = e == null ? Array.Empty<byte>() : await s.ReadStringAsync(context.Container, e, token).ConfigureAwait(false);
                 if (request.Value.Length == 0) return new CountResult { Count = current.LongLength };
 
