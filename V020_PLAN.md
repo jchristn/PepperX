@@ -1345,8 +1345,8 @@ SDK suites green; console apps run end to end.
 
 ## Phase M18: Postman
 
-- [ ] **M18-01** Environment: `memoryBaseUrl` beside `baseUrl`.
-- [ ] **M18-02** Folder **Data types**: write and read an envelope for each type, member paging,
+- [x] **M18-01** Environment: `memoryBaseUrl` beside `baseUrl`.
+- [x] **M18-02** Folder **Data types**: write and read an envelope for each type, member paging,
   enumeration by `valueType`, a malformed envelope (`400` example), the command endpoint for each
   type, a transaction that commits and one aborted by a watched version, a command error example.
 - [ ] **M18-02A** Folder **Redis 8 types and search**: envelope write and read for JSON, each sketch,
@@ -1355,9 +1355,9 @@ SDK suites green; console apps run end to end.
 - [ ] **M18-03** Folder **Memory mode**: health mode, memory stats, top keys, live policy and limit
   change, restart with and without confirmation, rehydrate refused, a `507` example, cache
   `Applicable: false`.
-- [ ] **M18-04** Saved responses on every existing object request updated with `ValueType`,
+- [x] **M18-04** Saved responses on every existing object request updated with `ValueType`,
   `Version`, and the new headers.
-- [ ] **M18-05** `pm.test` assertions on every request so Newman runs clean; descriptions with no
+- [x] **M18-05** `pm.test` assertions on every request so Newman runs clean; descriptions with no
   em-dashes.
 
 **Tests:** T-PST-01 to T-PST-06. **Gate:** Newman green against a Durable stack and a Memory node.
@@ -2517,3 +2517,15 @@ deviation from this plan (new decisions go into §2 as well).
   branches added (T-VEC-50, the sketch expiry case, T-KEY-27, T-SME-29 and 30), and T-XST-42's exact-trim
   bound is judged on the best of three runs (it took 2.1 s once under load, 0.75 s alone). Merged
   regression on net10.0: 4238 cases, 4149 passed, 0 failed, 89 skipped.
+- **2026-12-06: M18 and the Newman scripts of M20-07 (agent track, merged).** Collection and
+  environment: `memoryBaseUrl`, a Data types folder (an envelope for every core type, paging, `/command`
+  per family, errors, transactions with WATCH and EXECABORT), a Redis 8 types and search folder (search
+  requests tolerate "unknown command" until M11E), a Memory mode folder written from M13-03, a Backups
+  folder, saved examples on 131 requests, and `pm.test` assertions on all 210. A first request records
+  the node's mode so expectations adjust. `tests/newman.sh` and `.bat` take a base URL and exit
+  non-zero on failure. Newman: 520 assertions, 5 failed, all on M13-03 Memory routes not built yet.
+  Fixes: backup restore compared local-time export timestamps with UTC and skipped objects expiring
+  within the host's UTC offset (T-BKP-51); the old JSON write request sent `Data` instead of
+  `DataBase64`. Open: S3 UploadPartCopy returns 501 because the S3 library refuses it before PepperX's
+  handler. M18-02A and M18-03 tick once M11E and M13-03 land. Merged regression on net10.0: 4239
+  cases, 4150 passed, 0 failed, 89 skipped.
