@@ -166,6 +166,8 @@ namespace Test.Shared
                     TestTarget.Retarget(RespTimeSeriesSuite.Build(), TestTargetEnum.Memory),
                     RespVectorSetSuite.Build(),
                     TestTarget.Retarget(RespVectorSetSuite.Build(), TestTargetEnum.Memory),
+                    Redis8ProtocolSuite.Build(),
+                    TestTarget.Retarget(Redis8ProtocolSuite.Build(), TestTargetEnum.Memory),
                     ProtocolParitySuite.Build(),
                     TestTarget.Retarget(ProtocolParitySuite.Build(), TestTargetEnum.Memory),
                     LibraryTelemetrySuite.Build(),

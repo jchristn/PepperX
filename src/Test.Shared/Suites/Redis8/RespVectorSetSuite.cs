@@ -35,21 +35,22 @@ namespace Test.Shared.Suites.Redis8
             }
 
             RedisScript keyspace = Redis8ParityKit.Keyspace("T-VEC-63 keyspace",
-                new string[] { "VADD {k} NOQUANT VALUES 2 1 0 a SETATTR '{\"n\":1}'", "VADD {k} NOQUANT VALUES 2 0 1 b" },
+                new string[] { "VADD {k} VALUES 2 1 0 a NOQUANT SETATTR '{\"n\":1}'", "VADD {k} VALUES 2 0 1 b NOQUANT" },
                 new string[] { "VCARD {k}", "VDIM {k}", "VEMB {k} a", "VGETATTR {k} a", "VISMEMBER {k} b", "VSIM {k} VALUES 2 1 0 WITHSCORES TRUTH", "VRANGE {k} - +" },
-                new string[] { "VADD {k} NOQUANT VALUES 2 1 1 c", "VSETATTR {k} b '{\"n\":2}'", "VREM {k} c" });
+                new string[] { "VADD {k} VALUES 2 1 1 c NOQUANT", "VSETATTR {k} b '{\"n\":2}'", "VREM {k} c" });
             cases.Add(Redis8ParityKit.KeyspaceCase(Suite, "T-VEC-63", "TYPE, OBJECT, MEMORY USAGE, COPY refused, RENAME, DEL, expiry, WRONGTYPE, and SCAN TYPE vectorset", keyspace, "vectorset"));
 
             cases.Add(Redis8ParityKit.Scripts(Suite, "T-VEC-64", "COMMAND INFO and DOCS, COMMAND LIST, and arity errors (upper-case names) for every V command",
                 new RedisScript[] { Redis8ParityKit.CommandTable("T-VEC-64", "vectorset", DataTypeFamilyEnum.VectorSet) }));
 
             cases.Add(Redis8ParityKit.Script(Suite, "T-VEC-65", "WITHSCORES, WITHATTRIBS, COUNT, FILTER, FILTER-EF, EPSILON, TRUTH, NOTHREAD, and RESP3 shapes", @"
-VADD {p}v NOQUANT VALUES 3 1 0 0 a SETATTR '{""n"":1,""s"":""x""}'
-VADD {p}v NOQUANT VALUES 3 0 1 0 b SETATTR '{""n"":2,""s"":""y""}'
-VADD {p}v NOQUANT VALUES 3 0 0 1 c
-VADD {p}v NOQUANT VALUES 3 1 1 0 d NOTHREAD
-VADD {p}v NOQUANT VALUES 3 1 1 0 d CAS
-VADD {p}v Q8 VALUES 3 1 1 1 e
+VADD {p}v VALUES 3 1 0 0 a NOQUANT SETATTR '{""n"":1,""s"":""x""}'
+VADD {p}v VALUES 3 0 1 0 b NOQUANT SETATTR '{""n"":2,""s"":""y""}'
+VADD {p}v VALUES 3 0 0 1 c NOQUANT
+VADD {p}v VALUES 3 1 1 0 d NOQUANT NOTHREAD
+VADD {p}v VALUES 3 1 1 0 d NOQUANT CAS
+VADD {p}v VALUES 3 1 1 1 e Q8
+VADD {p}v VALUES 3 1 1 1 e NOQUANT
 VSIM {p}v VALUES 3 1 0.5 0 WITHSCORES TRUTH
 VSIM {p}v VALUES 3 1 0.5 0 WITHSCORES WITHATTRIBS COUNT 2 TRUTH
 VSIM {p}v ELE a WITHATTRIBS TRUTH

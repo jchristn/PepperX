@@ -102,19 +102,19 @@ namespace Test.Shared.Suites
                 Check.True(ttl > 90 && ttl <= 100, "ttl " + ttl);
                 Check.Equal(1L, (await R(c, "k", "DEL", ct)).GetInt64(), "deleted");
             }));
-            cases.Add(Case("T-CMD-12", "JSON: JSON.SET and JSON.GET", skip ?? "Needs M11A-02 and M11A-03 (JSON engine operations and commands)", async (c, ct) =>
+            cases.Add(Case("T-CMD-12", "JSON: JSON.SET and JSON.GET", skip, async (c, ct) =>
             {
                 Check.Equal("OK", (await R(c, "j", "JSON.SET", ct, "$", "{\"a\":[1,2]}")).GetString(), "set");
                 Check.Equal("[[1,2]]", (await R(c, "j", "JSON.GET", ct, "$.a")).GetString(), "path read");
             }));
-            cases.Add(Case("T-CMD-13", "Time series: TS.ADD and TS.GET", skip ?? "Needs M11C-02 and M11C-03 (time-series engine operations and commands)", async (c, ct) =>
+            cases.Add(Case("T-CMD-13", "Time series: TS.ADD and TS.GET", skip, async (c, ct) =>
             {
                 Check.Equal(1000L, (await R(c, "ts", "TS.ADD", ct, 1000, 2.5)).GetInt64(), "timestamp");
                 JsonElement r = await R(c, "ts", "TS.GET", ct);
                 Check.Equal(1000L, r[0].GetInt64(), "sample timestamp");
                 Check.Equal(2.5, r[1].GetDouble(), "sample value");
             }));
-            cases.Add(Case("T-CMD-14", "Probabilistic: BF.ADD and BF.EXISTS", skip ?? "Needs M11B-03 (probabilistic engine operations and commands)", async (c, ct) =>
+            cases.Add(Case("T-CMD-14", "Probabilistic: BF.ADD and BF.EXISTS", skip, async (c, ct) =>
             {
                 JsonElement added = await R(c, "bf", "BF.ADD", ct, "x");
                 Check.True(added.ValueKind == JsonValueKind.True || (added.ValueKind == JsonValueKind.Number && added.GetInt64() == 1), "added: " + added.GetRawText());

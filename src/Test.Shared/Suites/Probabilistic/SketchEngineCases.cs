@@ -25,8 +25,6 @@ namespace Test.Shared.Suites.Probabilistic
     {
         #region Internal-Members
 
-        internal const string ProtocolsLater = "RESP families: M11B-04 (RESP dispatch track); REST, WebSocket, and MCP: M13 and M14";
-
         internal const string NotificationsLater = "Keyspace notifications: M12-03 (RespKeyspaceNotifier); the Modified events they map are covered above";
 
         internal const string DumpRestoreLater = "DUMP and RESTORE: M11F-02";
@@ -43,7 +41,7 @@ namespace Test.Shared.Suites.Probabilistic
         internal static void AddCommon(List<TestCaseDescriptor> cases, string suite, SketchFamily f, ref int number)
         {
             cases.Add(Both(suite, f, ref number, "TYPE " + f.TypeName + ", OBJECT ENCODING, SCAN TYPE, and MEMORY USAGE", (s, ct) => TypeAsync(s, f)));
-            cases.Add(Skip(suite, f, ref number, "Commands over RESP, REST, WebSocket, and MCP reach the " + f.Display + " engine", ProtocolsLater));
+            cases.Add(SketchSuiteCases.Case(suite, f.Code, ref number, "Commands over RESP, REST, WebSocket, and MCP reach the " + f.Display + " engine (both targets)", ct => ProtocolsAsync(f, ct)));
             if (f.BigCreate.Length > 0)
             {
                 cases.Add(DurableOnly(suite, f, ref number, "Durable: sketch_meta and sketch_pages hold the sketch; a write rewrites only its dirty pages", (s, ct) => DirtyPagesAsync(s, f)));
@@ -104,6 +102,13 @@ namespace Test.Shared.Suites.Probabilistic
         {
             string id = "T-" + f.Code + "-" + (number++).ToString("D2", CultureInfo.InvariantCulture);
             return new TestCaseDescriptor(suite, id, id + ": " + name, _ => Task.CompletedTask, skipReason: reason);
+        }
+
+        internal static async Task ProtocolsAsync(SketchFamily f, CancellationToken token)
+        {
+            Redis8.Redis8Sample sample = Redis8.Redis8Sample.For(f.ValueType.ToString());
+            await TestTarget.RunAsAsync(TestTargetEnum.Memory, () => Redis8.Redis8ProtocolSuite.ReachAsync(sample, token)).ConfigureAwait(false);
+            if (PostgresTestFixture.IsAvailable()) await TestTarget.RunAsAsync(TestTargetEnum.Durable, () => Redis8.Redis8ProtocolSuite.ReachAsync(sample, token)).ConfigureAwait(false);
         }
 
         internal static async Task BothAsync(Func<SketchEngineScope, CancellationToken, Task> body, CancellationToken token)
