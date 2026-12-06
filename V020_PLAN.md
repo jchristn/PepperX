@@ -1386,21 +1386,22 @@ Grafana work against each.
 
 Runs alongside M2 onward; each piece lands before the first phase that needs it.
 
-- [ ] **M20-01** `TestTarget` dimension (D26) in `DbTest`, `ServiceStack`, and the shared servers;
+- [x] **M20-01** `TestTarget` dimension (D26) in `DbTest`, `ServiceStack`, and the shared servers;
   case ids suffixed `@Durable` and `@Memory`; inherently Durable suites stay Durable-only and say so.
-- [ ] **M20-02** `SharedMemoryServer` and `TwoNodeCluster` (two Durable nodes on one PostgreSQL, used
-  by every cross-node case).
-- [ ] **M20-03** `RedisScript`, `MultiConnectionScript`, and `RedisParityRunner`: scripts run against
+- [x] **M20-02** `SharedMemoryServer` and `TwoNodeCluster` (two Durable nodes on one PostgreSQL, used
+  by every cross-node case). The Memory shared server is `SharedServer` with a `TestTargetEnum.Memory`
+  instance rather than a separate `SharedMemoryServer` type.
+- [x] **M20-03** `RedisScript`, `MultiConnectionScript`, and `RedisParityRunner`: scripts run against
   PepperX Memory, PepperX Durable, and the pinned Redis (`PEPPERX_TEST_REDIS`, default
   `127.0.0.1:6391`), under RESP2 and RESP3, requiring byte-identical replies (with documented,
   per-step tolerances only for wall-clock values and stream ids generated from time).
-- [ ] **M20-04** Engine contract suite (T-ENG): every `IDataTypeEngine` operation tested directly
+- [x] **M20-04** Engine contract suite (T-ENG): every `IDataTypeEngine` operation tested directly
   against both engines with identical expectations.
 - [x] **M20-05** `RespDifferentialFuzzSuite`: seeded random commands over the whole command table,
   compared with Redis, printing the seed and the first divergent command.
-- [ ] **M20-06** Register every suite in `PepperXSuites.All`; xUnit and NUnit pick them up through
+- [x] **M20-06** Register every suite in `PepperXSuites.All`; xUnit and NUnit pick them up through
   `PepperXSuiteProvider`.
-- [ ] **M20-07** External interop scripts in `tests/` (redis-py, ioredis, `redis-benchmark`) and the
+- [x] **M20-07** External interop scripts in `tests/` (redis-py, ioredis, `redis-benchmark`) and the
   Newman script, each exiting non-zero on a mismatch.
 
 **Gate:** Appendix A implemented, registered, and green on all three runners (console on
