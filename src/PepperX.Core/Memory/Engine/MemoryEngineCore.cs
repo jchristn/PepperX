@@ -339,7 +339,8 @@ namespace PepperX.Core.Memory.Engine
 
         /// <summary>
         /// The live entry for a key, for a caller that holds its stripe: an expired key is removed (lazy expiry,
-        /// <c>Expired</c> once), and a hash's due fields are removed first (which may remove the key).
+        /// <c>Expired</c> once), and a hash's due fields or a set's due members are removed first (which may
+        /// remove the key).
         /// </summary>
         /// <param name="container">Container, or null.</param>
         /// <param name="key">Key.</param>
@@ -354,6 +355,14 @@ namespace PepperX.Core.Memory.Engine
             {
                 bool keyRemoved;
                 Store.ExpireHashFields(container, entry, Int32.MaxValue, out keyRemoved);
+                if (keyRemoved || entry.Removed) return null;
+            }
+
+            MemorySetValue? set = entry.Value as MemorySetValue;
+            if (set != null && set.MemberExpiryCount > 0 && set.EarliestMemberExpiry() <= Store.Clock.UnixTimeMilliseconds)
+            {
+                bool keyRemoved;
+                Store.ExpireSetMembers(container, entry, Int32.MaxValue, out keyRemoved);
                 if (keyRemoved || entry.Removed) return null;
             }
 

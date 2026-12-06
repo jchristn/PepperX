@@ -49,6 +49,8 @@ namespace PepperX.Core.Memory.Engine
             {
                 MemorySetValue copy = new MemorySetValue();
                 foreach (ByteKey member in set.Members) copy.Add(member);
+                foreach (KeyValuePair<ByteKey, long> pair in set.MemberExpiries) copy.SetMemberExpiry(pair.Key, pair.Value);
+                copy.ExpiryEncoding = set.ExpiryEncoding;
                 return copy;
             }
 

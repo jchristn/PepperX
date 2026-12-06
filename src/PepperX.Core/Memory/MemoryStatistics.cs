@@ -158,7 +158,7 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// Record expired hash fields.
+        /// Record expired hash fields or set members (Redis counts both as expired subkeys).
         /// </summary>
         /// <param name="count">Fields removed.</param>
         public void RecordExpiredFields(long count)

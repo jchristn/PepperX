@@ -319,27 +319,29 @@ namespace PepperX.Core.Database.Postgresql
         {
             return RunAsync(context, Array.Empty<string>(), async s =>
             {
-                List<Extent> tombs = new List<Extent>();
-                await using (NpgsqlCommand cmd = s.Command(EngineQueries.TombstoneContainerReturning + PostgresqlExtentMethods.Columns + ";"))
+                await FlushContainerAsync(s, context.Container, token).ConfigureAwait(false);
+                return new OkResult();
+            }, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<OkResult> KeyFlushAllAsync(DataTypeContext context, KeyFlushRequest request, CancellationToken token = default)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return RunAsync(context, Array.Empty<string>(), async s =>
+            {
+                Dictionary<string, DataTypeContainer> byId = new Dictionary<string, DataTypeContainer>(StringComparer.Ordinal);
+                if (context.ContainerResolver != null)
                 {
-                    cmd.Parameters.AddWithValue("cid", context.Container.Id);
-                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                    {
-                        while (await reader.ReadAsync(token).ConfigureAwait(false)) tombs.Add(Converters.ReadExtent(reader));
-                    }
+                    IReadOnlyList<DataTypeContainer> listed = await context.ContainerResolver.ListDatabasesAsync(token).ConfigureAwait(false);
+                    foreach (DataTypeContainer c in listed) byId[c.Id] = c;
                 }
+                if (byId.Count == 0) byId[context.Container.Id] = context.Container;
 
-                long bytes = 0;
-                foreach (Extent t in tombs) bytes += t.SizeBytes;
-                if (tombs.Count > 0) await PostgresqlExtentMethods.AdjustCountersAsync(s.Connection, s.Transaction, context.Container.Id, -tombs.Count, -bytes, token).ConfigureAwait(false);
-
-                Cache.Get(context.Container.Id)?.Clear();
-                foreach (Extent t in tombs)
+                // One transaction purges every container, in the same order the Memory engine takes their gates (D9).
+                foreach (string id in KeyLockOrder.OrderContainers(byId.Keys))
                 {
-                    bool expired = t.ExpiresUtc.HasValue && t.ExpiresUtc.Value <= s.Now;
-                    s.QueueEvent(expired ? ObjectEventTypeEnum.Expired : ObjectEventTypeEnum.Deleted, context.Container, t, null);
-                    Extent tomb = t;
-                    s.AfterCommit(() => DestroyAsync(tomb));
+                    await FlushContainerAsync(s, byId[id], token).ConfigureAwait(false);
                 }
                 return new OkResult();
             }, token);
@@ -501,6 +503,36 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
+        /// Tombstone every key of a container in the session's transaction (<c>FLUSHDB</c>, and each container of
+        /// <c>FLUSHALL</c>): release its counters, clear its cache, and queue the events and the destruction.
+        /// </summary>
+        private async Task FlushContainerAsync(PostgresqlEngineSession s, DataTypeContainer container, CancellationToken token)
+        {
+            List<Extent> tombs = new List<Extent>();
+            await using (NpgsqlCommand cmd = s.Command(EngineQueries.TombstoneContainerReturning + PostgresqlExtentMethods.Columns + ";"))
+            {
+                cmd.Parameters.AddWithValue("cid", container.Id);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) tombs.Add(Converters.ReadExtent(reader));
+                }
+            }
+
+            long bytes = 0;
+            foreach (Extent t in tombs) bytes += t.SizeBytes;
+            if (tombs.Count > 0) await PostgresqlExtentMethods.AdjustCountersAsync(s.Connection, s.Transaction, container.Id, -tombs.Count, -bytes, token).ConfigureAwait(false);
+
+            Cache.Get(container.Id)?.Clear();
+            foreach (Extent t in tombs)
+            {
+                bool expired = t.ExpiresUtc.HasValue && t.ExpiresUtc.Value <= s.Now;
+                s.QueueEvent(expired ? ObjectEventTypeEnum.Expired : ObjectEventTypeEnum.Deleted, container, t, null);
+                Extent tomb = t;
+                s.AfterCommit(() => DestroyAsync(tomb));
+            }
+        }
+
+        /// <summary>
         /// Copy a value to a missing destination key (the caller deleted any destination): strings are rewritten;
         /// structured values get a new row with the same type, expiry, labels, tags, and members.
         /// </summary>
@@ -531,7 +563,7 @@ namespace PepperX.Core.Database.Postgresql
                 cmd.Parameters.AddWithValue("src", source.Id);
                 cmd.Parameters.AddWithValue("dst", copy.Id);
                 s.AddNow(cmd);
-                if (source.ValueType == ValueTypeEnum.Hash)
+                if (source.ValueType == ValueTypeEnum.Hash || source.ValueType == ValueTypeEnum.Set)
                 {
                     await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
@@ -627,7 +659,9 @@ namespace PepperX.Core.Database.Postgresql
                                 while (await reader.ReadAsync(token).ConfigureAwait(false)) sample.Add((byte[])reader.GetValue(0));
                             }
                         }
-                        if (sample.Count <= _SetIntsetEntries)
+                        // A set with a member expiry is kept in an expiry-capable encoding (D36).
+                        bool expiring = await Pg.Sets.HasExpiryAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false);
+                        if (sample.Count <= _SetIntsetEntries && !expiring)
                         {
                             bool ints = true;
                             foreach (byte[] m in sample)
@@ -647,7 +681,7 @@ namespace PepperX.Core.Database.Postgresql
                             {
                                 if (m.Length > _ListpackValue) small = false;
                             }
-                            if (small) return "listpack";
+                            if (small) return expiring ? "listpackex" : "listpack";
                         }
                         return "hashtable";
                     }

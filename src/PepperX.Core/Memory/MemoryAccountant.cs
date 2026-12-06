@@ -51,6 +51,17 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Accounted bytes added by a set member that carries an expiry (as for hash fields).
+        /// </summary>
+        public static long SetMemberExpiryBytes
+        {
+            get
+            {
+                return _SetMemberExpiryBytes;
+            }
+        }
+
+        /// <summary>
         /// Fixed accounted bytes per stream entry.
         /// </summary>
         public static long StreamEntryBytes
@@ -140,6 +151,7 @@ namespace PepperX.Core.Memory
         private static readonly long _HashFieldExpiryBytes = 32;
         private static readonly long _ListElementOverheadBytes = 32;
         private static readonly long _SetMemberOverheadBytes = 48;
+        private static readonly long _SetMemberExpiryBytes = 32;
         private static readonly long _SortedSetMemberOverheadBytes = 96;
         private static readonly long _StreamFieldOverheadBytes = 48;
         private static readonly long _StreamEntryOverheadBytes = 64;

@@ -394,6 +394,7 @@ namespace PepperX.Server.Api.Resp
                             ttlSum += Math.Max(0, entry.ExpiresAtMs - now);
                         }
                         if (entry.Value is MemoryHashValue hash && hash.FieldExpiryCount > 0) subExpiry++;
+                        if (entry.Value is MemorySetValue members && members.MemberExpiryCount > 0) subExpiry++;
                     }
                     avgTtl = expires == 0 ? 0 : ttlSum / expires;
                 }

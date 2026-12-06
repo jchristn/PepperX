@@ -163,9 +163,118 @@ namespace PepperX.Core.DataTypes.Sets
             return CommandReply.Arr(CommandReply.Bulk(result.NextCursor.ToString(CultureInfo.InvariantCulture)), CommandReply.Arr(Items(result.Members)));
         }
 
+
+        /// <summary>
+        /// <c>SADDEX</c>: integer 1 when at least one member was added, deleted, or given a different expiry, else 0.
+        /// </summary>
+        /// <param name="request">Request.</param>
+        /// <param name="result">Result.</param>
+        /// <param name="protocol">Protocol.</param>
+        /// <returns>Reply.</returns>
+        public static CommandReply AddEx(SetAddExRequest request, BooleanResult result, ReplyProtocolEnum protocol)
+        {
+            return result.Value ? CommandReply.One : CommandReply.Zero;
+        }
+
+        /// <summary>
+        /// <c>SEXPIRE</c>, <c>SPEXPIRE</c>, <c>SEXPIREAT</c>, <c>SPEXPIREAT</c>: an array with a code per member
+        /// (-2 no such member, 0 condition not met, 1 set, 2 deleted because the time is in the past).
+        /// </summary>
+        /// <param name="request">Request.</param>
+        /// <param name="result">Result.</param>
+        /// <param name="protocol">Protocol.</param>
+        /// <returns>Reply.</returns>
+        public static CommandReply Expire(SetMemberExpireRequest request, SetMemberCodesResult result, ReplyProtocolEnum protocol)
+        {
+            return CodeArray(result.Codes);
+        }
+
+        /// <summary>
+        /// <c>SPERSIST</c>: an array with a code per member (-2 no such member, -1 no expiry, 1 removed).
+        /// </summary>
+        /// <param name="request">Request.</param>
+        /// <param name="result">Result.</param>
+        /// <param name="protocol">Protocol.</param>
+        /// <returns>Reply.</returns>
+        public static CommandReply Persist(SetMembersRequest request, SetMemberCodesResult result, ReplyProtocolEnum protocol)
+        {
+            return CodeArray(result.Codes);
+        }
+
+        /// <summary>
+        /// <c>STTL</c>: an array with the remaining seconds per member, rounded up (-2 no such member, -1 no expiry).
+        /// </summary>
+        /// <param name="request">Request.</param>
+        /// <param name="result">Result.</param>
+        /// <param name="protocol">Protocol.</param>
+        /// <returns>Reply.</returns>
+        public static CommandReply TimeToLive(SetMembersRequest request, SetMemberExpiryResult result, ReplyProtocolEnum protocol)
+        {
+            return ExpiryArray(result, result.NowUnixMs, true);
+        }
+
+        /// <summary>
+        /// <c>SPTTL</c>: an array with the remaining milliseconds per member (-2 no such member, -1 no expiry).
+        /// </summary>
+        /// <param name="request">Request.</param>
+        /// <param name="result">Result.</param>
+        /// <param name="protocol">Protocol.</param>
+        /// <returns>Reply.</returns>
+        public static CommandReply TimeToLiveMs(SetMembersRequest request, SetMemberExpiryResult result, ReplyProtocolEnum protocol)
+        {
+            return ExpiryArray(result, result.NowUnixMs, false);
+        }
+
+        /// <summary>
+        /// <c>SEXPIRETIME</c>: an array with the Unix expiry in seconds per member, rounded up as Redis does (-2 no
+        /// such member, -1 no expiry).
+        /// </summary>
+        /// <param name="request">Request.</param>
+        /// <param name="result">Result.</param>
+        /// <param name="protocol">Protocol.</param>
+        /// <returns>Reply.</returns>
+        public static CommandReply ExpireTime(SetMembersRequest request, SetMemberExpiryResult result, ReplyProtocolEnum protocol)
+        {
+            return ExpiryArray(result, 0, true);
+        }
+
+        /// <summary>
+        /// <c>SPEXPIRETIME</c>: an array with the Unix expiry in milliseconds per member (-2 no such member, -1 no
+        /// expiry).
+        /// </summary>
+        /// <param name="request">Request.</param>
+        /// <param name="result">Result.</param>
+        /// <param name="protocol">Protocol.</param>
+        /// <returns>Reply.</returns>
+        public static CommandReply ExpireTimeMs(SetMembersRequest request, SetMemberExpiryResult result, ReplyProtocolEnum protocol)
+        {
+            return ExpiryArray(result, 0, false);
+        }
+
         #endregion
 
         #region Private-Methods
+
+        private static CommandReply CodeArray(List<long> codes)
+        {
+            List<CommandReply> items = new List<CommandReply>(codes.Count);
+            foreach (long code in codes) items.Add(CommandReply.Int(code));
+            return CommandReply.Arr(items);
+        }
+
+        private static CommandReply ExpiryArray(SetMemberExpiryResult result, long baseMs, bool seconds)
+        {
+            List<CommandReply> items = new List<CommandReply>(result.Members.Count);
+            foreach (SetMemberExpiry m in result.Members)
+            {
+                if (!m.Exists) items.Add(CommandReply.Int(-2));
+                else if (!m.ExpiresUnixMs.HasValue) items.Add(CommandReply.Int(-1));
+                else if (m.ExpiresUnixMs.Value < result.NowUnixMs) items.Add(CommandReply.Int(-2));
+                else if (seconds) items.Add(CommandReply.Int((m.ExpiresUnixMs.Value + 999 - baseMs) / 1000));
+                else items.Add(CommandReply.Int(m.ExpiresUnixMs.Value - baseMs));
+            }
+            return CommandReply.Arr(items);
+        }
 
         private static List<CommandReply> Items(List<byte[]> members)
         {

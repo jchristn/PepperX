@@ -134,7 +134,7 @@ namespace PepperX.Core.DataTypes.KeySpace
         }
 
         /// <summary>
-        /// <c>FLUSHDB</c>: <c>+OK</c>.
+        /// <c>FLUSHDB</c>, <c>FLUSHALL</c>: <c>+OK</c>.
         /// </summary>
         /// <param name="request">Request.</param>
         /// <param name="result">Result.</param>

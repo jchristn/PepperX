@@ -11,10 +11,11 @@ namespace PepperX.Core.Memory
     /// Redis's active expiry for a Memory store (D17): every <see cref="MemoryStore.ActiveExpiryIntervalMs"/>, a
     /// pass samples <see cref="MemoryStore.ActiveExpirySampleSize"/> keys that carry an expiry, removes the
     /// expired ones, and repeats while more than <see cref="RepeatThresholdPercent"/> of a sample had expired,
-    /// within a <see cref="BudgetMs"/> time budget. Hash entries with field expiries are sampled the same way
-    /// and their expired fields removed. Keys whose stripe is busy are passed over, so the sampler never waits
-    /// on a command. Expiry decisions use the store's clock (injectable for tests); the budget uses wall time.
-    /// Each pass records the <c>pepperx.expiry.*</c> sweep metrics. This type is thread-safe.
+    /// within a <see cref="BudgetMs"/> time budget. Hash entries with field expiries and set entries with member
+    /// expiries (D36) are sampled the same way and their expired fields or members removed. Keys whose stripe is
+    /// busy are passed over, so the sampler never waits on a command. Expiry decisions use the store's clock
+    /// (injectable for tests); the budget uses wall time. Each pass records the <c>pepperx.expiry.*</c> sweep
+    /// metrics. This type is thread-safe.
     /// </summary>
     public sealed class MemoryActiveExpiry : IDisposable
     {
@@ -315,7 +316,11 @@ namespace PepperX.Core.Memory
                 foreach (MemoryEntry entry in sample)
                 {
                     MemoryHashValue? hash = entry.Value as MemoryHashValue;
-                    if (entry.Removed || hash == null || hash.EarliestFieldExpiry() > nowMs) continue;
+                    MemorySetValue? members = entry.Value as MemorySetValue;
+                    if (entry.Removed) continue;
+                    if (hash != null && hash.EarliestFieldExpiry() > nowMs) continue;
+                    if (members != null && members.EarliestMemberExpiry() > nowMs) continue;
+                    if (hash == null && members == null) continue;
                     MemoryContainer? container = _Store.GetContainer(entry.ContainerId);
                     if (container == null) continue;
                     int stripe = _Store.Locks.GetStripe(entry.ContainerId, entry.Key);
@@ -328,9 +333,19 @@ namespace PepperX.Core.Memory
                     try
                     {
                         bool keyRemoved;
-                        int removed = _Store.ExpireHashFields(container, entry, perHash, out keyRemoved);
+                        int removed;
+                        if (hash != null)
+                        {
+                            removed = _Store.ExpireHashFields(container, entry, perHash, out keyRemoved);
+                            result.FieldsExpired += removed;
+                        }
+                        else
+                        {
+                            removed = _Store.ExpireSetMembers(container, entry, perHash, out keyRemoved);
+                            result.MembersExpired += removed;
+                        }
+
                         if (removed > 0) hit++;
-                        result.FieldsExpired += removed;
                         if (keyRemoved) result.KeysRemovedByFields++;
                     }
                     finally

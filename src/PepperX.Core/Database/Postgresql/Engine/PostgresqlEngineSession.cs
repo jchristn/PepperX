@@ -293,11 +293,14 @@ namespace PepperX.Core.Database.Postgresql
                 cmd.Parameters.AddWithValue("cid", container.Id);
                 cmd.Parameters.AddWithValue("key", key);
                 AddNow(cmd);
+                Extent? found = null;
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     if (!await reader.ReadAsync(token).ConfigureAwait(false)) return null;
-                    return Converters.ReadExtent(reader);
+                    found = Converters.ReadExtent(reader);
                 }
+
+                return await ExpireSetMembersAsync(container, found, token).ConfigureAwait(false);
             }
         }
 
@@ -329,7 +332,33 @@ namespace PepperX.Core.Database.Postgresql
                     }
                 }
             }
+
+            List<string> gone = new List<string>();
+            foreach (KeyValuePair<string, Extent> pair in rows)
+            {
+                if (await ExpireSetMembersAsync(container, pair.Value, token).ConfigureAwait(false) == null) gone.Add(pair.Key);
+            }
+
+            foreach (string key in gone) rows.Remove(key);
             return rows;
+        }
+
+        /// <summary>
+        /// Lazy set-member expiry (D36): remove a set's members whose expiry is at or before the command clock and
+        /// record the change (<c>sexpired</c>). A set left with no members is deleted when the command ends and is
+        /// reported missing now. Other types pass through.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="extent">Row.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The row, or null when the set has no live member left.</returns>
+        internal async Task<Extent?> ExpireSetMembersAsync(DataTypeContainer container, Extent extent, CancellationToken token)
+        {
+            if (extent.ValueType != ValueTypeEnum.Set) return extent;
+            MemberCountResult purged = await Pg.Sets.PurgeExpiredAsync(Connection, Transaction, extent.Id, Now, token).ConfigureAwait(false);
+            if (purged.Count == 0) return extent;
+            Changed(container, extent, -purged.Count, -purged.Bytes, "sexpired");
+            return PendingCount(extent) <= 0 ? null : extent;
         }
 
         /// <summary>

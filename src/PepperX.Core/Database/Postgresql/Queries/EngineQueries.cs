@@ -157,9 +157,11 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string CopyList = "INSERT INTO list_items (extent_id, position, value) SELECT @dst, position, value FROM list_items WHERE extent_id = @src;";
 
         /// <summary>
-        /// Copy a set's members to another extent.
+        /// Copy a set's members and their expiries to another extent; returns the count and bytes copied.
         /// </summary>
-        internal const string CopySet = "INSERT INTO set_members (extent_id, member) SELECT @dst, member FROM set_members WHERE extent_id = @src;";
+        internal const string CopySet =
+            "WITH ins AS (INSERT INTO set_members (extent_id, member, expires_utc) SELECT @dst, member, expires_utc FROM set_members WHERE extent_id = @src " +
+            "RETURNING octet_length(member) AS b) SELECT count(*), COALESCE(sum(b), 0) FROM ins;";
 
         /// <summary>
         /// Copy a sorted set's members to another extent.

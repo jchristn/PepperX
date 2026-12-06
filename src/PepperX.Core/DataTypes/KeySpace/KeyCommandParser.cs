@@ -36,6 +36,7 @@ namespace PepperX.Core.DataTypes.KeySpace
             new DataTypeCommandSpec("RANDOMKEY", 1, DataTypeFamilyEnum.Key, DataTypeCommandFlagsEnum.ReadOnly | DataTypeCommandFlagsEnum.ContainerWide, ParseRandom),
             new DataTypeCommandSpec("DBSIZE", 1, DataTypeFamilyEnum.Key, DataTypeCommandFlagsEnum.ReadOnly | DataTypeCommandFlagsEnum.Fast | DataTypeCommandFlagsEnum.ContainerWide, ParseCount),
             new DataTypeCommandSpec("FLUSHDB", -1, DataTypeFamilyEnum.Key, DataTypeCommandFlagsEnum.Write | DataTypeCommandFlagsEnum.ContainerWide, ParseFlush),
+            new DataTypeCommandSpec("FLUSHALL", -1, DataTypeFamilyEnum.Key, DataTypeCommandFlagsEnum.Write | DataTypeCommandFlagsEnum.ContainerWide, ParseFlushAll),
             new DataTypeCommandSpec("OBJECT", -2, DataTypeFamilyEnum.Key, DataTypeCommandFlagsEnum.None, ParseContainer, new List<DataTypeCommandSpec>
             {
                 new DataTypeCommandSpec("OBJECT|ENCODING", 3, DataTypeFamilyEnum.Key, DataTypeCommandFlagsEnum.ReadOnly, ParseObject),
@@ -225,6 +226,16 @@ namespace PepperX.Core.DataTypes.KeySpace
             else if (args.Count != 1) throw new CommandException(RedisErrors.Syntax);
             return new DataTypeCommand<KeyFlushRequest, OkResult>(spec, request,
                 (e, c, r, t) => e.KeyFlushAsync(c, r, t), KeyReplies.Flush);
+        }
+
+        private static DataTypeCommand ParseFlushAll(CommandArguments args, DataTypeCommandSpec spec)
+        {
+            KeyFlushRequest request = new KeyFlushRequest();
+            if (args.Count == 2 && args.Is(1, "SYNC")) request.Mode = FlushModeEnum.Sync;
+            else if (args.Count == 2 && args.Is(1, "ASYNC")) request.Mode = FlushModeEnum.Async;
+            else if (args.Count != 1) throw new CommandException(RedisErrors.Syntax);
+            return new DataTypeCommand<KeyFlushRequest, OkResult>(spec, request,
+                (e, c, r, t) => e.KeyFlushAllAsync(c, r, t), KeyReplies.Flush);
         }
 
         private static DataTypeCommand ParseContainer(CommandArguments args, DataTypeCommandSpec spec)

@@ -88,6 +88,7 @@ namespace PepperX.Core.Memory
         {
             store.EntryRemoved += OnEntryRemoved;
             store.HashFieldsExpired += OnHashFieldsExpired;
+            store.SetMembersExpired += OnSetMembersExpired;
             _Bridged = true;
         }
 
@@ -360,6 +361,12 @@ namespace PepperX.Core.Memory
         }
 
         /// <inheritdoc />
+        public Task<OkResult> KeyFlushAllAsync(DataTypeContext context, KeyFlushRequest request, CancellationToken token = default)
+        {
+            return _Keys.KeyFlushAllAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
+        }
+
+        /// <inheritdoc />
         public Task<KeyObjectResult> KeyObjectAsync(DataTypeContext context, KeyObjectRequest request, CancellationToken token = default)
         {
             return _Keys.KeyObjectAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
@@ -627,6 +634,30 @@ namespace PepperX.Core.Memory
         public Task<SetScanResult> SetScanAsync(DataTypeContext context, MemberScanRequest request, CancellationToken token = default)
         {
             return _Sets.SetScanAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
+        }
+
+        /// <inheritdoc />
+        public Task<BooleanResult> SetAddExAsync(DataTypeContext context, SetAddExRequest request, CancellationToken token = default)
+        {
+            return _Sets.SetAddExAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
+        }
+
+        /// <inheritdoc />
+        public Task<SetMemberCodesResult> SetMemberExpireAsync(DataTypeContext context, SetMemberExpireRequest request, CancellationToken token = default)
+        {
+            return _Sets.SetMemberExpireAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
+        }
+
+        /// <inheritdoc />
+        public Task<SetMemberCodesResult> SetMemberPersistAsync(DataTypeContext context, SetMembersRequest request, CancellationToken token = default)
+        {
+            return _Sets.SetMemberPersistAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
+        }
+
+        /// <inheritdoc />
+        public Task<SetMemberExpiryResult> SetMemberExpiryAsync(DataTypeContext context, SetMembersRequest request, CancellationToken token = default)
+        {
+            return _Sets.SetMemberExpiryAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
         }
 
         /// <inheritdoc />
@@ -958,6 +989,7 @@ namespace PepperX.Core.Memory
             {
                 _Core.Store.EntryRemoved -= OnEntryRemoved;
                 _Core.Store.HashFieldsExpired -= OnHashFieldsExpired;
+                _Core.Store.SetMembersExpired -= OnSetMembersExpired;
             }
 
             if (_OwnsStore) _Core.Store.Dispose();
@@ -1006,6 +1038,16 @@ namespace PepperX.Core.Memory
             _Core.Publish(ObjectEventTypeEnum.Modified, args.ContainerId, name, args.Key, args.ExtentId, null, ValueTypeEnum.Hash, "hexpired", null, null, null);
             if (args.KeyRemoved)
                 _Core.Publish(ObjectEventTypeEnum.Deleted, args.ContainerId, name, args.Key, args.ExtentId, null, ValueTypeEnum.Hash, "del", null, null, null);
+        }
+
+        private void OnSetMembersExpired(object? sender, MemoryFieldsExpiredEventArgs args)
+        {
+            if (!_Core.EventsEnabled) return;
+            MemoryContainer? container = _Core.Store.GetContainer(args.ContainerId);
+            string name = container != null ? container.GetName() : String.Empty;
+            _Core.Publish(ObjectEventTypeEnum.Modified, args.ContainerId, name, args.Key, args.ExtentId, null, ValueTypeEnum.Set, "sexpired", null, null, null);
+            if (args.KeyRemoved)
+                _Core.Publish(ObjectEventTypeEnum.Deleted, args.ContainerId, name, args.Key, args.ExtentId, null, ValueTypeEnum.Set, "del", null, null, null);
         }
 
         #endregion
