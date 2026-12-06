@@ -18,17 +18,21 @@ import PageHeader, { Card, Metric } from '@components/PageHeader.jsx';
 import EmptyState, { ErrorBanner, LoadingState } from '@components/EmptyState.jsx';
 import DataTable from '@components/DataTable.jsx';
 import JsonViewer from '@components/JsonViewer.jsx';
+import Modal from '@components/Modal.jsx';
+import ConfirmModal from '@components/ConfirmModal.jsx';
 import { Field } from '@components/FilterBar.jsx';
 import { Badge } from '@components/Badges.jsx';
 import { ContainerIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon } from '@components/Icons.jsx';
-import { isUnknownCommandError } from '@utils/api.js';
+import { isIndexDbZeroError, isUnknownCommandError } from '@utils/api.js';
 import { parseAggregateReply, parseSearchReply } from '@utils/valueTypes.js';
 import {
   DIALECTS,
   REDUCERS,
   SCORERS,
   buildAggregatePipeline,
+  buildCreateIndexArgs,
   buildSearchOptions,
+  canCreateIndexOn,
   highlightParts,
   indexSummary,
 } from '@utils/search.js';
@@ -99,6 +103,10 @@ export default function QueryView() {
   const [info, setInfo] = useState(null);
   const [infoError, setInfoError] = useState(null);
   const [unavailable, setUnavailable] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const [dropping, setDropping] = useState(false);
+  const containerEntry = containers.find((entry) => entry.Name === container) ?? null;
+  const indexable = canCreateIndexOn(containerEntry);
 
   useEffect(() => {
     if (!client) return;
@@ -170,10 +178,16 @@ export default function QueryView() {
         subtitle={t('query.subtitle')}
         actions={
           container ? (
-            <button type="button" className="button-secondary" onClick={() => void loadIndexes()}>
-              <RefreshIcon size={16} />
-              {t('common.refresh')}
-            </button>
+            <>
+              <button type="button" className="button-secondary" onClick={() => void loadIndexes()}>
+                <RefreshIcon size={16} />
+                {t('common.refresh')}
+              </button>
+              <button type="button" className="button-primary" onClick={() => setCreating(true)} disabled={Boolean(unavailable)}>
+                <PlusIcon size={16} />
+                {t('query.createIndex')}
+              </button>
+            </>
           ) : null
         }
       />
@@ -203,8 +217,49 @@ export default function QueryView() {
               </select>
             </label>
           ) : null}
+          {selected ? (
+            <button type="button" className="button-secondary" onClick={() => setDropping(true)}>
+              <TrashIcon size={14} />
+              {t('query.dropIndex')}
+            </button>
+          ) : null}
         </div>
+        <p className="field-hint card-padded" id="query-db-zero-hint">
+          {indexable ? t('query.dbZeroHint') : t('query.dbZeroBlocked', { container, database: containerEntry?.RespDatabaseIndex })}
+        </p>
       </Card>
+
+      <CreateIndexModal
+        open={creating}
+        container={container}
+        indexable={indexable}
+        database={containerEntry?.RespDatabaseIndex}
+        onClose={() => setCreating(false)}
+        onCreated={async (name) => {
+          setCreating(false);
+          await loadIndexes();
+          setSelected(name);
+        }}
+      />
+      <ConfirmModal
+        open={dropping}
+        title={t('query.dropTitle', { name: selected })}
+        message={t('query.dropMessage', { name: selected })}
+        confirmLabel={t('query.dropIndex')}
+        danger
+        onCancel={() => setDropping(false)}
+        onConfirm={async () => {
+          try {
+            await client.dropIndex(container, selected);
+            setDropping(false);
+            setSelected('');
+            await loadIndexes();
+          } catch (caught) {
+            setDropping(false);
+            setListError(caught);
+          }
+        }}
+      />
 
       {!container ? (
         <EmptyState icon={<ContainerIcon size={22} />} title={t('objects.selectPrompt')} message={t('query.selectHint')} />
@@ -230,6 +285,96 @@ export default function QueryView() {
         </>
       )}
     </div>
+  );
+}
+
+/** FT.CREATE from a small form: name, key type, prefixes, and the schema as typed. */
+export function CreateIndexModal({ open, container, indexable, database, onClose, onCreated }) {
+  const { t } = useTranslation();
+  const { client } = useApp();
+  const [form, setForm] = useState({ name: '', on: 'HASH', prefixes: '', schema: '' });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setForm({ name: '', on: 'HASH', prefixes: '', schema: '' });
+    setError(null);
+  }, [open]);
+
+  const set = (field, value) => setForm((previous) => ({ ...previous, [field]: value }));
+
+  const submit = async () => {
+    const name = form.name.trim();
+    const definition = buildCreateIndexArgs(form);
+    if (!name) {
+      setError(t('query.createNameRequired'));
+      return;
+    }
+    if (definition === null || definition[definition.length - 1] === 'SCHEMA') {
+      setError(t('query.createSchemaRequired'));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await client.createIndex(container, name, definition);
+      await onCreated(name);
+    } catch (caught) {
+      setError(isIndexDbZeroError(caught) ? t('query.dbZeroError', { container, database }) : caught.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={t('query.createTitle', { container })}
+      subtitle={t('query.dbZeroHint')}
+      size="medium"
+      footer={
+        <>
+          <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
+            {t('common.cancel')}
+          </button>
+          <button type="button" className="button-primary" onClick={() => void submit()} disabled={busy}>
+            {busy ? t('common.loading') : t('query.createIndex')}
+          </button>
+        </>
+      }
+    >
+      {!indexable ? (
+        <p className="field-error" role="alert">
+          {t('query.dbZeroBlocked', { container, database })}
+        </p>
+      ) : null}
+      <Field id="create-index-name" label={t('common.name')}>
+        <input id="create-index-name" type="text" value={form.name} onChange={(event) => set('name', event.target.value)} />
+      </Field>
+      <Field id="create-index-on" label={t('query.createOn')}>
+        <select id="create-index-on" value={form.on} onChange={(event) => set('on', event.target.value)}>
+          <option value="HASH">HASH</option>
+          <option value="JSON">JSON</option>
+        </select>
+      </Field>
+      <Field id="create-index-prefixes" label={t('query.createPrefixes')} hint={t('query.createPrefixesHint')}>
+        <input id="create-index-prefixes" type="text" value={form.prefixes} placeholder="doc:" onChange={(event) => set('prefixes', event.target.value)} />
+      </Field>
+      <Field id="create-index-schema" label={t('query.createSchema')} hint={t('query.createSchemaHint')}>
+        <textarea
+          id="create-index-schema"
+          className="mono"
+          rows={3}
+          spellCheck={false}
+          value={form.schema}
+          placeholder="title TEXT SORTABLE price NUMERIC tags TAG"
+          onChange={(event) => set('schema', event.target.value)}
+        />
+      </Field>
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
+    </Modal>
   );
 }
 

@@ -3,6 +3,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
     using System;
     using System.Collections.Generic;
     using System.Globalization;
+    using System.Text;
     using PepperX.Core.DataTypes.Search.Index;
 
     /// <summary>
@@ -119,6 +120,32 @@ namespace PepperX.Core.DataTypes.Search.Engine
             return SearchValues.Map(map);
         }
 
+        /// <summary>
+        /// The RESP3 layout of a reply from <see cref="Build"/>: the same entries, with each attribute a map whose
+        /// value-less flags sit in a <c>flags</c> array (RESP2 lists them inline after the keyed options).
+        /// </summary>
+        /// <param name="resp2">Reply from <see cref="Build"/>.</param>
+        /// <param name="def">Index definition the reply describes.</param>
+        /// <returns>Reply value.</returns>
+        internal static SearchValue Resp3Layout(SearchValue resp2, SearchIndexDefinition def)
+        {
+            SearchValue copy = new SearchValue { Kind = resp2.Kind };
+            foreach (KeyValuePair<SearchValue, SearchValue> e in resp2.Entries)
+            {
+                if (e.Key.Kind == SearchValueKindEnum.Simple && e.Key.Bytes != null && Encoding.ASCII.GetString(e.Key.Bytes) == "attributes")
+                {
+                    List<SearchValue> attributes = new List<SearchValue>();
+                    foreach (SearchFieldDefinition f in def.Fields) attributes.Add(AttributeResp3(f));
+                    copy.Entries.Add(new KeyValuePair<SearchValue, SearchValue>(e.Key, SearchValues.Array(attributes)));
+                }
+                else
+                {
+                    copy.Entries.Add(e);
+                }
+            }
+            return copy;
+        }
+
         #endregion
 
         #region Private-Methods
@@ -169,16 +196,32 @@ namespace PepperX.Core.DataTypes.Search.Engine
 
         private static SearchValue Attribute(SearchFieldDefinition f, SearchIndexDefinition def)
         {
+            List<SearchValue> flags = new List<SearchValue>();
+            SearchValue value = SearchValues.Map(AttributeEntries(f, flags));
+            foreach (SearchValue flag in flags) value.Entries.Add(new KeyValuePair<SearchValue, SearchValue>(flag, null!));
+            return Flatten(value);
+        }
+
+        private static SearchValue AttributeResp3(SearchFieldDefinition f)
+        {
+            List<SearchValue> flags = new List<SearchValue>();
+            List<KeyValuePair<string, SearchValue>> map = AttributeEntries(f, flags);
+            map.Add(Entry("flags", SearchValues.Array(flags)));
+            return SearchValues.Map(map);
+        }
+
+        private static List<KeyValuePair<string, SearchValue>> AttributeEntries(SearchFieldDefinition f, List<SearchValue> flags)
+        {
+            // RediSearch 8.12.1 order: the type's keyed options, the tag's CASESENSITIVE, then SORTABLE, UNF (also
+            // on a sortable NUMERIC field), NOSTEM, NOINDEX, WITHSUFFIXTRIE, INDEXEMPTY, INDEXMISSING. PHONETIC is
+            // not reported.
             List<KeyValuePair<string, SearchValue>> map = new List<KeyValuePair<string, SearchValue>>();
             map.Add(Entry("identifier", SearchValues.Simple(f.Path)));
             map.Add(Entry("attribute", SearchValues.Simple(f.Name)));
             map.Add(Entry("type", SearchValues.Simple(TypeName(f.Type))));
-            List<SearchValue> flags = new List<SearchValue>();
             if ((f.Type & SearchFieldTypeEnum.Text) != 0)
             {
                 map.Add(Entry("WEIGHT", SearchValues.InfoDouble(f.Weight)));
-                if (f.NoStem) flags.Add(SearchValues.Simple("NOSTEM"));
-                if (f.Phonetic != null) map.Add(Entry("PHONETIC", SearchValues.Simple(f.Phonetic)));
             }
             if ((f.Type & SearchFieldTypeEnum.Tag) != 0)
             {
@@ -193,14 +236,13 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 map.Add(Entry("distance_metric", SearchValues.Simple(f.VectorDistanceMetric ?? "L2")));
             }
             if (f.Sortable) flags.Add(SearchValues.Simple("SORTABLE"));
-            if (f.Unf && (f.Type & SearchFieldTypeEnum.Numeric) == 0) flags.Add(SearchValues.Simple("UNF"));
+            if (f.Unf || (f.Sortable && (f.Type & SearchFieldTypeEnum.Numeric) != 0)) flags.Add(SearchValues.Simple("UNF"));
+            if (f.NoStem && (f.Type & SearchFieldTypeEnum.Text) != 0) flags.Add(SearchValues.Simple("NOSTEM"));
             if (f.NoIndex) flags.Add(SearchValues.Simple("NOINDEX"));
             if (f.WithSuffixTrie) flags.Add(SearchValues.Simple("WITHSUFFIXTRIE"));
             if (f.IndexEmpty) flags.Add(SearchValues.Simple("INDEXEMPTY"));
             if (f.IndexMissing) flags.Add(SearchValues.Simple("INDEXMISSING"));
-            SearchValue value = SearchValues.Map(map);
-            foreach (SearchValue flag in flags) value.Entries.Add(new KeyValuePair<SearchValue, SearchValue>(flag, null!));
-            return Flatten(value);
+            return map;
         }
 
         private static SearchValue Flatten(SearchValue map)
