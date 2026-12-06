@@ -149,7 +149,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// </summary>
         internal const string CopyHashCounted =
             "WITH ins AS (INSERT INTO hash_fields (extent_id, field, value, expires_utc) SELECT @dst, field, value, expires_utc FROM hash_fields " +
-            "WHERE extent_id = @src AND (expires_utc IS NULL OR expires_utc > @now) RETURNING octet_length(field) + octet_length(value) AS b) SELECT count(*), COALESCE(sum(b), 0) FROM ins;";
+            "WHERE extent_id = @src AND (expires_utc IS NULL OR expires_utc > @now) ORDER BY ordinal RETURNING octet_length(field) + octet_length(value) AS b) SELECT count(*), COALESCE(sum(b), 0) FROM ins;";
 
         /// <summary>
         /// Copy a list's items to another extent.

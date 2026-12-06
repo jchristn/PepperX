@@ -24,6 +24,7 @@ namespace PepperX.Core.Memory.Engine
         private static readonly string _NotDoubleMessage = "ERR One or more scores can't be converted into double";
         private static readonly int _ListpackEntries = 128;
         private static readonly int _ListpackValueBytes = 64;
+        private static readonly int _ListListpackBytes = 8192;
         private static readonly int _IntsetEntries = 512;
         private static readonly int _EmbstrBytes = 44;
         private static readonly int _RandomSampleRounds = 8;
@@ -901,13 +902,11 @@ namespace PepperX.Core.Memory.Engine
                 case ValueTypeEnum.List:
                     {
                         MemoryListValue list = (MemoryListValue)value;
-                        if (list.Count > _ListpackEntries) return "quicklist";
-                        for (int i = 0; i < list.Count; i++)
-                        {
-                            if (list.Get(i).Length > _ListpackValueBytes) return "quicklist";
-                        }
-
-                        return "listpack";
+                        // One listpack node holds up to 8 KiB (list-max-listpack-size -2), about two bytes of overhead
+                        // per entry plus the header; Redis converts by size, not by entry count or length.
+                        long total = 6 + 2L * list.Count;
+                        for (int i = 0; i < list.Count && total <= _ListListpackBytes; i++) total += list.Get(i).Length;
+                        return total <= _ListListpackBytes ? "listpack" : "quicklist";
                     }
                 case ValueTypeEnum.Set:
                     {
@@ -928,20 +927,7 @@ namespace PepperX.Core.Memory.Engine
                 case ValueTypeEnum.Hash:
                     {
                         MemoryHashValue hash = (MemoryHashValue)value;
-                        bool small = hash.Fields.Count <= _ListpackEntries;
-                        if (small)
-                        {
-                            foreach (KeyValuePair<ByteKey, byte[]> pair in hash.Fields)
-                            {
-                                if (pair.Key.Length > _ListpackValueBytes || pair.Value.Length > _ListpackValueBytes)
-                                {
-                                    small = false;
-                                    break;
-                                }
-                            }
-                        }
-
-                        if (!small) return "hashtable";
+                        if (hash.IsHashtable) return "hashtable";
                         return hash.FieldExpiryCount > 0 ? "listpackex" : "listpack";
                     }
                 case ValueTypeEnum.SortedSet:

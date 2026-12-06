@@ -13,6 +13,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.KeySpace;
     using PepperX.Core.Enums;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
 
@@ -23,7 +24,7 @@ namespace PepperX.Core.Database.Postgresql
     {
         #region Private-Members-Keys
 
-        private const int _HashListpackEntries = 128;
+        private const int _HashListpackEntries = 512;
         private const int _ListpackValue = 64;
         private const int _SetIntsetEntries = 512;
         private const int _ListListpackBytes = 8192;
@@ -573,6 +574,7 @@ namespace PepperX.Core.Database.Postgresql
                     return e.SizeBytes <= _EmbstrLimit ? "embstr" : "raw";
                 case ValueTypeEnum.Hash:
                     {
+                        if (String.Equals(e.EncodingHint, ValueEncodingHints.Hashtable, StringComparison.Ordinal)) return "hashtable";
                         long count = 0;
                         long longest = 0;
                         bool ttl = false;

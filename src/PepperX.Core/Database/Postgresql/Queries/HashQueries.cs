@@ -78,14 +78,20 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string RowsOf = "SELECT field, value, expires_utc FROM hash_fields WHERE extent_id = @eid AND field = ANY(@fields);";
 
         /// <summary>
-        /// Every field and value live at <c>@now</c>, ordered by field bytes.
+        /// Every field and value live at <c>@now</c>, in insertion order (the order of Redis's listpack, where an
+        /// overwrite keeps the field's place).
         /// </summary>
-        internal const string LiveAt = "SELECT field, value, expires_utc FROM hash_fields WHERE extent_id = @eid AND (expires_utc IS NULL OR expires_utc > @now) ORDER BY field;";
+        internal const string LiveAt = "SELECT field, value, expires_utc FROM hash_fields WHERE extent_id = @eid AND (expires_utc IS NULL OR expires_utc > @now) ORDER BY ordinal;";
 
         /// <summary>
-        /// Every field live at <c>@now</c> (no values), ordered by field bytes.
+        /// Every field live at <c>@now</c> (no values), in insertion order.
         /// </summary>
-        internal const string LiveFieldsAt = "SELECT field FROM hash_fields WHERE extent_id = @eid AND (expires_utc IS NULL OR expires_utc > @now) ORDER BY field;";
+        internal const string LiveFieldsAt = "SELECT field FROM hash_fields WHERE extent_id = @eid AND (expires_utc IS NULL OR expires_utc > @now) ORDER BY ordinal;";
+
+        /// <summary>
+        /// Give a hash row the sticky <c>hashtable</c> encoding hint. Parameter <c>@id</c>.
+        /// </summary>
+        internal const string MarkHashtable = "UPDATE extents SET encoding_hint = 'hashtable' WHERE id = @id;";
 
         /// <summary>
         /// Up to <c>@limit</c> distinct random fields live at <c>@now</c>.

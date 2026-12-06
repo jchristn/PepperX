@@ -73,6 +73,7 @@ namespace PepperX.Core.Memory.Engine
         private static MemoryHashValue CloneHash(MemoryHashValue hash)
         {
             MemoryHashValue copy = new MemoryHashValue();
+            if (hash.IsHashtable) copy.MarkHashtable();
             foreach (KeyValuePair<ByteKey, byte[]> pair in hash.Fields) copy.Set(pair.Key, pair.Value);
             foreach (KeyValuePair<ByteKey, long> pair in hash.FieldExpiries) copy.SetFieldExpiry(pair.Key, pair.Value);
             return copy;

@@ -6,13 +6,16 @@ namespace PepperX.Core.Database.Postgresql
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
+    using Npgsql;
     using PepperX.Core.Database.Postgresql.Implementations;
+    using PepperX.Core.Database.Postgresql.Queries;
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Envelopes;
     using PepperX.Core.DataTypes.Hashes;
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Enums;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
 
@@ -32,10 +35,15 @@ namespace PepperX.Core.Database.Postgresql
         #region Private-Members
 
         /// <summary>
-        /// Redis's <c>hash-max-listpack-entries</c> default: a hash this small is scanned in one page, as Redis
-        /// returns a listpack-encoded hash whole.
+        /// Redis's <c>hash-max-listpack-entries</c> default (512 in Redis 8): a hash this small and without the
+        /// sticky <c>hashtable</c> hint is scanned in one page, as Redis returns a listpack-encoded hash whole.
         /// </summary>
-        private const long _HashSmallScanEntries = 128;
+        private static readonly long _HashSmallScanEntries = 512;
+
+        /// <summary>
+        /// Redis's <c>hash-max-listpack-value</c> default: a longer field or value converts a hash to a hashtable.
+        /// </summary>
+        private static readonly int _HashListpackValue = 64;
 
         #endregion
 
@@ -232,11 +240,10 @@ namespace PepperX.Core.Database.Postgresql
                 if (extent == null) return result;
 
                 List<HashFieldEntry> page;
-                if (extent.MemberCount <= _HashSmallScanEntries)
+                if (extent.MemberCount <= _HashSmallScanEntries && !String.Equals(extent.EncodingHint, ValueEncodingHints.Hashtable, StringComparison.Ordinal))
                 {
-                    page = request.Cursor == 0
-                        ? await s.Pg.Hashes.ReadLiveAtAsync(s.Connection, s.Transaction, extent.Id, s.Now, true, token).ConfigureAwait(false)
-                        : new List<HashFieldEntry>();
+                    // A listpack-encoded hash comes back whole whatever the cursor, as in Redis.
+                    page = await s.Pg.Hashes.ReadLiveAtAsync(s.Connection, s.Transaction, extent.Id, s.Now, true, token).ConfigureAwait(false);
                     result.NextCursor = 0;
                 }
                 else if (request.Cursor > UInt32.MaxValue)
@@ -372,6 +379,7 @@ namespace PepperX.Core.Database.Postgresql
             }
             await s.Pg.Hashes.UpsertManyAsync(s.Connection, s.Transaction, extent.Id, entries, token).ConfigureAwait(false);
             s.Changed(container, extent, countDelta, bytesDelta, command);
+            await HashMarkHashtableAsync(s, extent, entries, token).ConfigureAwait(false);
             return added;
         }
 
@@ -405,6 +413,29 @@ namespace PepperX.Core.Database.Postgresql
             long bytesDelta = PostgresqlMemberBytes.HashField(field, text) - (row == null ? 0 : PostgresqlMemberBytes.HashField(row.Field, row.Value));
             await s.Pg.Hashes.UpsertManyAsync(s.Connection, s.Transaction, extent.Id, new List<HashFieldEntry> { entry }, token).ConfigureAwait(false);
             s.Changed(context.Container, extent, countDelta, bytesDelta, command);
+            await HashMarkHashtableAsync(s, extent, new List<HashFieldEntry> { entry }, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Give a hash the sticky <c>hashtable</c> hint once a write takes it past Redis's listpack limits (more than
+        /// 512 fields, or a field or value longer than 64 bytes). Redis never converts a hash back, so
+        /// <c>OBJECT ENCODING</c> and <c>HSCAN</c> keep treating it as a hashtable after it shrinks.
+        /// </summary>
+        private static async Task HashMarkHashtableAsync(PostgresqlEngineSession s, Extent extent, List<HashFieldEntry> written, CancellationToken token)
+        {
+            if (String.Equals(extent.EncodingHint, ValueEncodingHints.Hashtable, StringComparison.Ordinal)) return;
+            bool convert = s.PendingCount(extent) > _HashSmallScanEntries;
+            for (int i = 0; !convert && i < written.Count; i++)
+            {
+                convert = written[i].Field.Length > _HashListpackValue || written[i].Value.Length > _HashListpackValue;
+            }
+            if (!convert) return;
+            await using (NpgsqlCommand cmd = s.Command(HashQueries.MarkHashtable))
+            {
+                cmd.Parameters.AddWithValue("id", extent.Id);
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+            extent.EncodingHint = ValueEncodingHints.Hashtable;
         }
 
         /// <summary>
