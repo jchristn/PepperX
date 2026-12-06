@@ -53,7 +53,9 @@ namespace PepperX.Core.Memory.Engine
             {
                 MemoryContainer container = held.Container!;
                 MemoryEntry? entry;
-                MemorySetValue? set = _Core.Lookup<MemorySetValue>(container, request.Key, out entry);
+                MemorySetExpiryPurge? purge;
+                MemorySetValue? set = _Core.LookupSet(container, request.Key, out entry, out purge);
+                _Core.NotifySetExpiryAll(purge);
                 if (set == null || entry == null)
                 {
                     MemorySetValue created = new MemorySetValue();
@@ -96,14 +98,29 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemorySetValue? set = _Core.Lookup<MemorySetValue>(held.Container, request.Key, out entry);
-                if (set == null || entry == null) return result;
+                MemorySetExpiryPurge? purge;
+                MemorySetValue? set = _Core.LookupSet(held.Container, request.Key, out entry, out purge);
+                // Redis still holds expired members until a command names them, and SREM removes them as ordinary
+                // members: counted and notified as srem (then del when that empties the set).
+                bool emptied;
+                result.Count = _Core.SetExpiryRemoved(purge, request.Members, out emptied);
+                if (set == null || entry == null)
+                {
+                    if (result.Count > 0 && purge != null)
+                    {
+                        _Core.PublishSetExpiry(purge, "srem");
+                        if (emptied) _Core.PublishSetExpiry(purge, "del");
+                    }
+
+                    return result;
+                }
+
                 foreach (byte[] member in request.Members)
                 {
                     if (set.Remove(new ByteKey(member))) result.Count++;
                 }
 
-                if (result.Count > 0) Finish(held.Container!, entry, "srem");
+                if (result.Count > 0) Finish(held.Container!, entry, "srem", purge);
                 return result;
             }
         }
@@ -143,7 +160,9 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemorySetValue? set = _Core.Lookup<MemorySetValue>(held.Container, request.Key, out entry);
+                MemorySetExpiryPurge? purge;
+                MemorySetValue? set = _Core.LookupSet(held.Container, request.Key, out entry, out purge);
+                _Core.NotifySetExpiryTouched(purge, request.Members);
                 _Core.Accessed(context, entry);
                 foreach (byte[] member in request.Members) result.Flags.Add(set != null && set.Contains(new ByteKey(member)));
                 return result;
@@ -183,7 +202,9 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemorySetValue? set = _Core.Lookup<MemorySetValue>(held.Container, request.Key, out entry);
+                MemorySetExpiryPurge? purge;
+                MemorySetValue? set = _Core.LookupSet(held.Container, request.Key, out entry, out purge);
+                _Core.NotifySetExpiryAll(purge);
                 if (set == null || entry == null) return result;
                 long count = request.Count.HasValue ? request.Count.Value : 1;
                 if (count <= 0) return result;
@@ -217,7 +238,9 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemorySetValue? set = _Core.Lookup<MemorySetValue>(held.Container, request.Key, out entry);
+                MemorySetExpiryPurge? purge;
+                MemorySetValue? set = _Core.LookupSet(held.Container, request.Key, out entry, out purge);
+                _Core.NotifySetExpiryAll(purge);
                 _Core.Accessed(context, entry);
                 if (set == null || set.MemberCount == 0) return result;
                 long count = request.Count.HasValue ? request.Count.Value : 1;
@@ -252,7 +275,9 @@ namespace PepperX.Core.Memory.Engine
             {
                 MemoryEntry? sourceEntry;
                 MemoryEntry? destinationEntry;
-                MemorySetValue? source = _Core.Lookup<MemorySetValue>(container, request.Source, out sourceEntry);
+                MemorySetExpiryPurge? purge;
+                MemorySetValue? source = _Core.LookupSet(container, request.Source, out sourceEntry, out purge);
+                _Core.NotifySetExpiryTouched(purge, new byte[][] { request.Member });
                 // Redis answers 0 for a missing source before checking the destination's type.
                 if (source == null || sourceEntry == null) return result;
                 MemorySetValue? destination = _Core.Lookup<MemorySetValue>(container, request.Destination, out destinationEntry);
@@ -271,7 +296,7 @@ namespace PepperX.Core.Memory.Engine
                     if (sourceHas) created.SetMemberExpiry(member, sourceExpiry);
                     MemoryEntry inserted = _Core.Insert(container, request.Destination, created, _Core.DefaultExpiry(container));
                     source.Remove(member);
-                    Finish(container, sourceEntry, "srem");
+                    Finish(container, sourceEntry, "srem", purge);
                     _Core.PublishModified(container, inserted, "sadd");
                     if (sourceHas) _Core.PublishModified(container, inserted, "sexpire");
                     return result;
@@ -283,7 +308,7 @@ namespace PepperX.Core.Memory.Engine
                 if (sourceHas) destination.SetMemberExpiry(member, sourceExpiry);
                 else if (!added) persisted = destination.ClearMemberExpiry(member);
                 source.Remove(member);
-                Finish(container, sourceEntry, "srem");
+                Finish(container, sourceEntry, "srem", purge);
                 _Core.Settle(container, destinationEntry, reserved);
                 _Core.Store.TrackFieldExpiry(destinationEntry);
                 _Core.Touched(destinationEntry);
@@ -328,7 +353,7 @@ namespace PepperX.Core.Memory.Engine
             if (container == null) return result;
             using (MemoryMultiLock held = await _Core.LockKeysAsync(container, request.GetKeys(), token).ConfigureAwait(false))
             {
-                List<MemorySetValue?> sets = Load(container, request.Keys);
+                List<MemorySetValue?> sets = Load(container, request.Keys, true);
                 List<ByteKey> members = Combine(request.Operation, sets, 0);
                 string command = request.Operation == SetOperationEnum.Union ? "sunionstore" : request.Operation == SetOperationEnum.Intersect ? "sinterstore" : "sdiffstore";
                 MemoryEntry? existing = _Core.Lookup(container, request.Destination);
@@ -653,7 +678,7 @@ namespace PepperX.Core.Memory.Engine
 
         #region Private-Methods
 
-        private void Finish(MemoryContainer container, MemoryEntry entry, string command)
+        private void Finish(MemoryContainer container, MemoryEntry entry, string command, MemorySetExpiryPurge? purge = null)
         {
             bool alive = _Core.Settle(container, entry, 0);
             if (alive)
@@ -663,7 +688,9 @@ namespace PepperX.Core.Memory.Engine
             }
 
             _Core.PublishModified(container, entry, command);
-            if (!alive) _Core.PublishDeleted(container, entry, "del");
+            // A set whose expired members are not yet notified is not empty in Redis (they stay until a command
+            // names them), so its removal is silent.
+            if (!alive) _Core.PublishDeleted(container, entry, purge != null && purge.Pending.Count > 0 ? String.Empty : "del");
         }
 
         private void FinishMany(MemoryContainer container, MemoryEntry entry, long reserved, params string[] commands)
@@ -736,13 +763,16 @@ namespace PepperX.Core.Memory.Engine
             }
         }
 
-        private List<MemorySetValue?> Load(MemoryContainer container, List<string> keys)
+        private List<MemorySetValue?> Load(MemoryContainer container, List<string> keys, bool notifyExpired = false)
         {
             List<MemorySetValue?> sets = new List<MemorySetValue?>(keys.Count);
             foreach (string key in keys)
             {
                 MemoryEntry? entry;
-                sets.Add(_Core.Lookup<MemorySetValue>(container, key, out entry));
+                MemorySetExpiryPurge? purge;
+                sets.Add(_Core.LookupSet(container, key, out entry, out purge));
+                // The STORE forms remove the sources' expired members as Redis does (sexpired, then del when emptied).
+                if (notifyExpired) _Core.NotifySetExpiryAll(purge);
             }
 
             return sets;

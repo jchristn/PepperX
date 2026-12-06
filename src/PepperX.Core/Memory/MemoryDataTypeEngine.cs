@@ -1077,9 +1077,11 @@ namespace PepperX.Core.Memory
             if (!_Core.EventsEnabled) return;
             MemoryContainer? container = _Core.Store.GetContainer(args.ContainerId);
             string name = container != null ? container.GetName() : String.Empty;
-            _Core.Publish(ObjectEventTypeEnum.Modified, args.ContainerId, name, args.Key, args.ExtentId, null, ValueTypeEnum.Set, "sexpired", null, null, null);
+            // A silent lazy removal (a read that did not name the members) still tells event subscribers, under an
+            // empty name that publishes no Redis keyspace event; the command notifies what Redis would.
+            _Core.Publish(ObjectEventTypeEnum.Modified, args.ContainerId, name, args.Key, args.ExtentId, null, ValueTypeEnum.Set, args.Silent ? String.Empty : "sexpired", null, null, null);
             if (args.KeyRemoved)
-                _Core.Publish(ObjectEventTypeEnum.Deleted, args.ContainerId, name, args.Key, args.ExtentId, null, ValueTypeEnum.Set, "del", null, null, null);
+                _Core.Publish(ObjectEventTypeEnum.Deleted, args.ContainerId, name, args.Key, args.ExtentId, null, ValueTypeEnum.Set, args.Silent ? String.Empty : "del", null, null, null);
         }
 
         #endregion

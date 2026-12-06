@@ -197,6 +197,11 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
 - S3 `GetBucketTagging` on a bucket without tags returned an empty `TagSet`; it now fails with
   `404 NoSuchTagSet`, as Amazon S3 does.
 - The S3 error for a copy onto itself without `REPLACE` now carries Amazon S3's message.
+- Lazily expired set members notified `sexpired` (and `del`) on every command that read the set, in both
+  modes, where Redis notifies only commands that name the member (`SISMEMBER`, `SMISMEMBER`, `SMOVE`) or
+  work on the whole set (`SADD`, `SPOP`, `SRANDMEMBER`, the `STORE` forms of set algebra). Reads such as
+  `SMEMBERS`, `SCARD`, `SSCAN`, `SINTER`, and `EXISTS` are now silent, and `SREM` counts expired members it
+  names and notifies `srem`, as Redis 8.12.1 does.
 - `stream-node-max-bytes` was fixed at 4096 (`CONFIG SET` refused it). It is now `Resp.StreamNodeMaxBytes`,
   settable live through `CONFIG SET` (memory units, Redis's range and errors) and
   `PUT /v1.0/admin/settings` (`RespStreamNodeMaxBytes`), and both engines and `DUMP` lay out stream

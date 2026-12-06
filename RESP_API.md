@@ -367,8 +367,17 @@ Hash field expiry: `HEXPIRE`, `HPEXPIRE`, `HEXPIREAT`, `HPEXPIREAT`, `HTTL`, `HP
 Set-member expiry (Redis 8.12): `SADDEX`, `SEXPIRE`, `SPEXPIRE`, `SEXPIREAT`, `SPEXPIREAT`, `STTL`,
 `SPTTL`, `SEXPIRETIME`, `SPEXPIRETIME`, `SPERSIST`
 
-- Expired members are removed lazily and by active expiry, publishing `sexpired` (then `del` when the
-  set empties). Member TTLs travel in envelopes, snapshots, and `DUMP`.
+- Expired members are removed by active expiry (publishing `sexpired`, then `del` when the set empties)
+  and lazily, notifying only what Redis does: a command that names an expired member (`SISMEMBER`,
+  `SMISMEMBER`, `SMOVE`) publishes `sexpired` for it, or `del` when it was the last; `SADD`, `SPOP`,
+  `SRANDMEMBER`, and the sources of `SINTERSTORE`, `SUNIONSTORE`, and `SDIFFSTORE` publish `sexpired`
+  once, then `del` when the set empties; `SREM` counts expired members it names and publishes `srem`; reads
+  that do not name them (`SMEMBERS`, `SCARD`, `SSCAN`, `SINTER`, `EXISTS`, and others) publish nothing.
+  Member TTLs travel in envelopes, snapshots, and `DUMP`.
+- Redis keeps an expired member until a command removes it, so its `SCARD` still counts it, a set whose
+  members have all expired still exists (`EXISTS`, `TYPE`, `RENAME`), and a later command that names the
+  member notifies it then. PepperX removes expired members as soon as any command reads the set, so they are
+  never counted or visible, and a member already removed by a read is not notified again.
 - `SPOP` and `SRANDMEMBER` with a count take time proportional to the set's size in both modes.
 - `SADD` does not use the number of arguments as a size hint, so `OBJECT ENCODING` can differ from
   Redis right after a large `SADD`.

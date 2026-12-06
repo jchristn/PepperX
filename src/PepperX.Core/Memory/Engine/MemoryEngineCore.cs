@@ -382,6 +382,22 @@ namespace PepperX.Core.Memory.Engine
         /// <returns>The entry, or null.</returns>
         internal MemoryEntry? Lookup(MemoryContainer? container, string key)
         {
+            MemorySetExpiryPurge? purge;
+            return Lookup(container, key, out purge);
+        }
+
+        /// <summary>
+        /// The live entry for a key, as <see cref="Lookup(MemoryContainer?, string)"/>. A set's expired members are
+        /// removed silently; <paramref name="purge"/> receives them so a set command can notify what Redis would
+        /// (<see cref="NotifySetExpiryAll"/>, <see cref="NotifySetExpiryTouched"/>, <see cref="SetExpiryRemoved"/>).
+        /// </summary>
+        /// <param name="container">Container, or null.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="purge">Set members removed by this lookup, or null.</param>
+        /// <returns>The entry, or null.</returns>
+        internal MemoryEntry? Lookup(MemoryContainer? container, string key, out MemorySetExpiryPurge? purge)
+        {
+            purge = null;
             if (container == null) return null;
             MemoryEntry? entry = Store.GetEntryForWrite(container, key);
             if (entry == null) return null;
@@ -397,11 +413,97 @@ namespace PepperX.Core.Memory.Engine
             if (set != null && set.MemberExpiryCount > 0 && set.EarliestMemberExpiry() <= Store.Clock.UnixTimeMilliseconds)
             {
                 bool keyRemoved;
-                Store.ExpireSetMembers(container, entry, Int32.MaxValue, out keyRemoved);
+                List<ByteKey> removed = new List<ByteKey>();
+                Store.ExpireSetMembers(container, entry, Int32.MaxValue, true, removed, out keyRemoved);
+                if (removed.Count > 0) purge = new MemorySetExpiryPurge(container, entry, removed, keyRemoved || entry.Removed);
                 if (keyRemoved || entry.Removed) return null;
             }
 
             return entry;
+        }
+
+        /// <summary>
+        /// The live value of a set key with a type check, with the members its lookup removed silently.
+        /// </summary>
+        /// <param name="container">Container, or null.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="entry">The entry, or null when missing.</param>
+        /// <param name="purge">Set members removed by this lookup, or null.</param>
+        /// <returns>The set, or null when the key is missing.</returns>
+        /// <exception cref="CommandException">The key holds another type (<c>WRONGTYPE</c>).</exception>
+        internal MemorySetValue? LookupSet(MemoryContainer? container, string key, out MemoryEntry? entry, out MemorySetExpiryPurge? purge)
+        {
+            entry = Lookup(container, key, out purge);
+            if (entry == null) return null;
+            MemorySetValue? value = entry.Value as MemorySetValue;
+            if (value == null) throw new CommandException(RedisErrors.WrongType);
+            return value;
+        }
+
+        /// <summary>
+        /// Notify the expired members a whole-set command removed (<c>SADD</c>, <c>SPOP</c>, <c>SRANDMEMBER</c>, and
+        /// the sources of <c>SINTERSTORE</c>, <c>SUNIONSTORE</c>, <c>SDIFFSTORE</c>): <c>sexpired</c> once, then
+        /// <c>del</c> when the set emptied, as Redis does.
+        /// </summary>
+        /// <param name="purge">Purge record, or null.</param>
+        internal void NotifySetExpiryAll(MemorySetExpiryPurge? purge)
+        {
+            if (purge == null || purge.Pending.Count == 0) return;
+            purge.Pending.Clear();
+            PublishSetExpiry(purge, "sexpired");
+            if (purge.Emptied) PublishSetExpiry(purge, "del");
+        }
+
+        /// <summary>
+        /// Notify the expired members a command named (<c>SISMEMBER</c>, <c>SMISMEMBER</c>, the member of
+        /// <c>SMOVE</c>): Redis removes each one it meets, publishing <c>sexpired</c>, or <c>del</c> instead when
+        /// it was the set's last member.
+        /// </summary>
+        /// <param name="purge">Purge record, or null.</param>
+        /// <param name="members">Members the command names, in order.</param>
+        internal void NotifySetExpiryTouched(MemorySetExpiryPurge? purge, IEnumerable<byte[]> members)
+        {
+            if (purge == null || purge.Pending.Count == 0) return;
+            foreach (byte[] member in members)
+            {
+                if (!purge.Pending.Remove(new ByteKey(member))) continue;
+                PublishSetExpiry(purge, purge.Emptied && purge.Pending.Count == 0 ? "del" : "sexpired");
+                if (purge.Pending.Count == 0) return;
+            }
+        }
+
+        /// <summary>
+        /// The expired members an <c>SREM</c> names: Redis removes them as ordinary members (counted in the reply,
+        /// notified as <c>srem</c>, no <c>sexpired</c>).
+        /// </summary>
+        /// <param name="purge">Purge record, or null.</param>
+        /// <param name="members">Members the command names.</param>
+        /// <param name="emptied">Whether removing them leaves the set with no member in Redis.</param>
+        /// <returns>Expired members named (each once).</returns>
+        internal int SetExpiryRemoved(MemorySetExpiryPurge? purge, IEnumerable<byte[]> members, out bool emptied)
+        {
+            emptied = false;
+            if (purge == null || purge.Pending.Count == 0) return 0;
+            int count = 0;
+            foreach (byte[] member in members)
+            {
+                if (purge.Pending.Remove(new ByteKey(member))) count++;
+            }
+
+            emptied = count > 0 && purge.Emptied && purge.Pending.Count == 0;
+            return count;
+        }
+
+        /// <summary>
+        /// Publish an event about a set whose entry may already be removed.
+        /// </summary>
+        /// <param name="purge">Purge record.</param>
+        /// <param name="command">Event name.</param>
+        internal void PublishSetExpiry(MemorySetExpiryPurge purge, string command)
+        {
+            if (!EventsEnabled) return;
+            ObjectEventTypeEnum type = String.Equals(command, "del", StringComparison.Ordinal) ? ObjectEventTypeEnum.Deleted : ObjectEventTypeEnum.Modified;
+            Publish(type, purge.Container, purge.Entry.Key, purge.Entry.ExtentId, null, ValueTypeEnum.Set, command, null, null, null);
         }
 
         /// <summary>
