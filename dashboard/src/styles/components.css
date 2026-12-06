@@ -2821,3 +2821,14 @@ mark {
     grid-row: 2;
   }
 }
+
+.analytics-header-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+@media (max-width: 720px) {
+  .analytics-header-actions {
+    justify-content: flex-start;
+  }
+}

@@ -8,6 +8,30 @@ const OUT = process.argv[2];
 const PREFIX = process.env.PEPPERX_QA_PREFIX ? `${process.env.PEPPERX_QA_PREFIX}-` : '';
 const BASE = process.env.PEPPERX_DASHBOARD || 'http://localhost:3000';
 const ENDPOINT = process.env.PEPPERX_ENDPOINT || 'http://localhost:8100';
+// The dev-only analytics mock (`data`, `empty`, `disabled`, `partial`, `nokeys`), for nodes that do not
+// serve /v1.0/admin/analytics yet. Unset, the Analytics tabs talk to the node.
+const ANALYTICS_MOCK = process.env.PEPPERX_ANALYTICS_MOCK || '';
+// With the mock, the mode its answers are computed in (Durable or Memory); default: the node's mode.
+const ANALYTICS_MOCK_MODE = process.env.PEPPERX_ANALYTICS_MOCK_MODE || '';
+
+/** Every Analytics tab (M25.10), plus a deep link with filters and a custom window. */
+const ANALYTICS_TABS = [
+  'requests', 'protocols', 'latency', 'errors', 'throughput', 'connections',
+  'uploads', 'capacity', 'inventory', 'keyspace', 'hotspots',
+];
+const ANALYTICS_ROUTES = [
+  ...ANALYTICS_TABS.map((tab) => [`analytics-${tab}`, `/analytics/${tab}?range=day`]),
+  ['analytics-latency-deeplink', '/analytics/latency?range=week&protocol=Resp&operation=GET&latency=ttfb'],
+  ['analytics-protocols-window', `/analytics/protocols?range=hour&from=${encodeURIComponent(new Date(Date.now() - 1_800_000).toISOString())}&to=${encodeURIComponent(new Date(Date.now() - 1_740_000).toISOString())}`],
+];
+
+/**
+ * A 404 from an analytics route is the "not available on this node" state working as designed on a
+ * node without the routes, not a page error, so it is reported separately.
+ */
+function isExpectedAnalytics404(message) {
+  return /status of 404/.test(message.text()) && /\/v1\.0\/admin\/analytics/.test(message.location()?.url || '');
+}
 
 const VIEWPORTS = [
   { name: 'desktop', width: 1280, height: 900 },
@@ -26,16 +50,18 @@ const ROUTES = [
   ['search', '/search'],
   ['query', '/query'],
   ['capacity', '/capacity'],
-  ['requests', '/requests'],
+  ['requests-redirect', '/requests'],
   ['observability', '/observability'],
   ['explorer', '/explorer'],
   ['clients', '/clients'],
   ['backups', '/backups'],
   ['settings', '/settings'],
+  ...ANALYTICS_ROUTES,
 ];
 
 fs.mkdirSync(OUT, { recursive: true });
 const problems = [];
+const notes = [];
 
 const browser = await chromium.launch();
 
@@ -43,17 +69,23 @@ for (const theme of ['light', 'dark']) {
   for (const viewport of VIEWPORTS) {
     const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height } });
     await context.addInitScript(
-      ([endpoint, themeValue]) => {
+      ([endpoint, themeValue, mock, mockMode]) => {
         window.localStorage.setItem('pepperx.endpoint', endpoint);
         window.localStorage.setItem('pepperx.theme', themeValue);
         window.localStorage.setItem('pepperx.setupDismissed', 'true');
+        if (mock) window.localStorage.setItem('pepperx.analyticsMock', mock);
+        else window.localStorage.removeItem('pepperx.analyticsMock');
+        if (mockMode) window.localStorage.setItem('pepperx.analyticsMockMode', mockMode);
+        else window.localStorage.removeItem('pepperx.analyticsMockMode');
       },
-      [ENDPOINT, theme],
+      [ENDPOINT, theme, ANALYTICS_MOCK, ANALYTICS_MOCK_MODE],
     );
 
     const page = await context.newPage();
     page.on('console', (message) => {
-      if (message.type() === 'error') problems.push(`[console ${theme}/${viewport.name}] ${message.text()}`);
+      if (message.type() !== 'error') return;
+      if (isExpectedAnalytics404(message)) notes.push(`[analytics-404 ${theme}/${viewport.name}] ${message.location()?.url}`);
+      else problems.push(`[console ${theme}/${viewport.name}] ${message.text()}`);
     });
     page.on('pageerror', (error) => problems.push(`[pageerror ${theme}/${viewport.name}] ${error.message}`));
 
@@ -85,5 +117,7 @@ for (const theme of ['light', 'dark']) {
 
 await browser.close();
 
-fs.writeFileSync(`${OUT}/${PREFIX}visual-report.txt`, problems.join('\n') || 'no problems detected');
+const report = [problems.join('\n') || 'no problems detected'];
+if (notes.length) report.push('', `Expected analytics 404s (node without analytics routes): ${notes.length}`);
+fs.writeFileSync(`${OUT}/${PREFIX}visual-report.txt`, report.join('\n'));
 console.log(problems.length ? problems.join('\n') : 'CLEAN: no console errors or overflow');

@@ -123,7 +123,7 @@ function AnalyticsPage({ tab }) {
         title={t('analytics.title')}
         subtitle={t('analytics.subtitle')}
         actions={
-          <div className="row">
+          <div className="row analytics-header-actions">
             {mock ? (
               <Badge tone="warning" title={t('analytics.mockHint')}>
                 {t('analytics.mock', { scenario: mock })}

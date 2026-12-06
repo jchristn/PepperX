@@ -35,7 +35,7 @@ export const PERCENTILES = [
   { key: 'P50Ms', labelKey: 'analytics.metrics.p50', color: 'var(--color-chart-1)', dash: '' },
   { key: 'P95Ms', labelKey: 'analytics.metrics.p95', color: 'var(--color-chart-3)', dash: '6,3' },
   { key: 'P99Ms', labelKey: 'analytics.metrics.p99', color: 'var(--color-chart-4)', dash: '2,3' },
-  { key: 'P999Ms', labelKey: 'analytics.metrics.p999', color: 'var(--color-chart-5)', dash: '8,3,2,3' },
+  { key: 'P999Ms', labelKey: 'analytics.metrics.p999', color: 'var(--color-chart-7)', dash: '8,3,2,3' },
   { key: 'AverageMs', labelKey: 'analytics.metrics.avg', color: 'var(--color-text-muted)', dash: '4,4' },
 ];
 

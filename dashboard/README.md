@@ -30,8 +30,11 @@ src/
   hooks/
     useFormatters.js  Locale-bound formatting helpers.
     useAsync.js       Request state with a stale-response guard.
+    useAnalyticsParams.js  Analytics range and filters in the query string.
   utils/
     api.js            ApiClient, the single point of backend access.
+    analytics.js      Analytics tab keys, protocol colors, URL parsing, window arithmetic.
+    analyticsMock.js  Dev-only mock of /v1.0/admin/analytics, also used by the tests.
     valueTypes.js     Value types, envelopes, notification flags, geohashes, command replies.
     search.js         FT.SEARCH and FT.AGGREGATE builders.
     snippets.js       Client snippets for the Connect page.
@@ -44,7 +47,9 @@ src/
     en/es/fr/de/zh/ja.json  Translation catalogs.
   components/         Shared UI. Built before the views, and used by all of them.
     values/           The value viewer per type, the envelope editor, and the command console.
+    analytics/        Analytics tabs, toolbar, ChartFrame, and the SVG chart kit.
   views/              One file per route.
+    analytics/        One lazily loaded panel per Analytics tab.
 qa/                   Playwright QA sweeps. See qa/README.md.
 ```
 
@@ -86,6 +91,69 @@ modifying it:
 Axis labels are thinned by measuring a real rendered label rather than guessing a character count,
 because label width varies enormously across locales.
 
+The last hour / day / week / month control is `components/TimeRangeControl.jsx`, an `aria-pressed`
+button group inside `role="group"`. `ActivityChart` renders it by default (`showRangeControl`), so Home
+is unchanged; the Analytics page turns it off and puts one control in its toolbar instead.
+
+---
+
+## Analytics
+
+`/analytics/:tab` (`views/AnalyticsView.jsx`), in the Observability group of the sidebar. It reads the
+rollups of Phase M25 from `GET /v1.0/admin/analytics/{series,breakdown,histogram,gauges,live,
+slow-requests,top-keys,catalog}` through `ApiClient.analytics*()` methods, one per route, with the
+field names of the M25.6 contract.
+
+**Routes.** `/analytics` redirects to `/analytics/protocols`, and an unknown tab does too. `/requests`
+redirects to `/analytics/requests`; both keep the query string, so old links land on the same data.
+The tabs, in order: `requests` (request history, today's view as a panel), `protocols`, `latency`,
+`errors`, `throughput`, `connections`, `uploads`, `capacity`, `inventory`, `keyspace`, and `hotspots`.
+
+**One range control per tab.** The layout is header, tab list, toolbar, panel. The toolbar holds the
+range control, the custom window chip, the protocol, operation, container, and node (Durable only)
+filters filled from `/catalog`, the TTFB/Total switch on the Latency tab, auto refresh (key
+`analytics`, default 30 s, skipping a tick while a load is running), and a refresh button. Every chart
+on a tab reads its window and filters from the toolbar through `AnalyticsContext`; no chart has a
+range control of its own. Range and filters live in the query string (`range`, `from`, `to`,
+`protocol`, `operation`, `container`, `node`, `latency`), parsed and written by
+`hooks/useAnalyticsParams.js`, so switching tabs keeps them and a link such as
+`/analytics/latency?range=week&protocol=Resp&operation=GET` pins all of it. Clicking a bar (or Enter on
+a focused bucket) narrows the window to that bucket; a table row sets a filter.
+
+**Tabs pattern.** `components/analytics/AnalyticsTabs.jsx` implements WAI-ARIA tabs: `role="tablist"`,
+`aria-selected`, `aria-controls`, roving `tabIndex`, Left/Right/Home/End, and a `role="tabpanel"`
+labelled by its tab. Only the active panel mounts, and each panel is `React.lazy`.
+
+**Charts.** Hand-drawn SVG, no chart dependency: `StackedBarChart`, `MultiLineChart` (percentile
+lines and a dashed average, gaps for missing readings, optional limit line), `HistogramChart` (log
+scale), and `StackedAreaChart`, sharing `chartKit.jsx`. Each bucket is focusable with a roving
+`tabIndex` and an HTML tooltip with `role="tooltip"`, so no chart needs a mouse. Protocols keep one
+color and dash pattern on every tab (`PROTOCOL_STYLE`, `--color-chart-1..8` in both themes).
+
+**ChartFrame.** Every chart sits in `components/analytics/ChartFrame.jsx`: a `<figure>` with title,
+legend, a `<figcaption>` summary sentence built from the data, a "Show data table" toggle, and the
+states: loading, error with retry, no data in the window, analytics disabled (with a link to
+Settings), not applicable in this mode, partial (`Partial: true`), and not available on this node (the
+node answers 404 for the analytics routes, for example a build without them). Gaps (`SampleCount: 0`)
+are drawn as gaps, never as zeros.
+
+**Settings.** `components/AnalyticsSettings.jsx` adds an Analytics section to Settings (recording,
+intervals, retention per tier, the Memory-mode limit, slow requests, key and client capture), saved
+through the flat `Analytics*` fields of `PUT /v1.0/admin/settings`, and a typed-confirmation reset
+(`DELETE /v1.0/admin/analytics?confirm=true`).
+
+**Mock mode (development only).** Until a node serves the analytics routes, a development build can
+answer them itself from `utils/analyticsMock.js`, shaped exactly like the contract:
+
+```bash
+VITE_PEPPERX_ANALYTICS_MOCK=1 npm run dev     # or, in the browser console:
+localStorage.setItem('pepperx.analyticsMock', 'data')   # data, empty, disabled, partial, nokeys
+```
+
+`?analyticsMock=data` in the URL works too. The page shows a "Mock data" badge while it is on. The
+production build compiles the check to `null` and never bundles the mock. Everything else (request
+history, Settings) still talks to the node.
+
 ---
 
 ## Internationalization
@@ -101,9 +169,12 @@ Switch locales from the topbar, or pin one with `?lang=de`.
 ## Testing
 
 ```bash
-npm test          # component and formatter tests
+npm test          # component, formatter, and Analytics tests
 npm run lint
 ```
+
+Set `PEPPERX_ANALYTICS_MOCK=data` for the sweeps to cover the Analytics tabs against a node that does
+not serve the analytics routes yet (see [`qa/README.md`](qa/README.md)).
 
 The Playwright sweeps in [`qa/`](qa/) catch what unit tests cannot: layout that breaks at a
 particular width, a theme that renders unreadable text, a locale that overflows its container. They
@@ -111,9 +182,9 @@ need a running node and dev server:
 
 ```bash
 npm install --no-save playwright
-node qa/visual.mjs ./qa-output           # 8 routes × 3 widths × 2 themes
+node qa/visual.mjs ./qa-output           # every route, Analytics tabs included, × 3 widths × 2 themes
 node qa/locales.mjs ./qa-output-locales  # all six locales
-node qa/modals.mjs ./qa-output-modals    # new dialogs: focus order, Escape, both themes
+node qa/modals.mjs ./qa-output-modals    # dialogs and the Analytics tabs by keyboard, both themes
 ```
 
 Both fail on console errors and horizontal overflow. Review the screenshots even when the report is

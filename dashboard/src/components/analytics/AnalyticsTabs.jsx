@@ -7,10 +7,22 @@
  * every chart and above the tab content. Only the active panel mounts.
  */
 
-import React, { useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 
 export default function AnalyticsTabs({ tabs, activeKey, onSelect, label, between = null, children }) {
   const refs = useRef({});
+
+  // On a narrow screen the tab list scrolls sideways; keep the selected tab in view, without moving
+  // the page vertically.
+  useEffect(() => {
+    const tab = refs.current[activeKey];
+    const list = tab?.parentElement;
+    if (!tab || !list || list.scrollWidth <= list.clientWidth) return;
+    const left = tab.offsetLeft - list.offsetLeft;
+    if (left < list.scrollLeft || left + tab.offsetWidth > list.scrollLeft + list.clientWidth) {
+      list.scrollLeft = Math.max(0, left - 16);
+    }
+  }, [activeKey]);
 
   const onKeyDown = (event) => {
     const index = tabs.findIndex((tab) => tab.key === activeKey);
