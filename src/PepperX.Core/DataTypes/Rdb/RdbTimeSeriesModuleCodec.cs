@@ -73,7 +73,7 @@ namespace PepperX.Core.DataTypes.Rdb
 
             RdbModuleValue m = new RdbModuleValue { TypeName = TypeName, EncodingVersion = EncodingVersion };
             List<RdbModuleItem> items = m.Items;
-            items.Add(RdbModuleItem.FromBytes(Encoding.UTF8.GetBytes(keyName ?? String.Empty)));
+            items.Add(RdbModuleItem.FromBytes(RedisKeyCodec.Encode(keyName ?? String.Empty)));
             items.Add(RdbModuleItem.Unsigned((ulong)meta.RetentionMs));
             items.Add(RdbModuleItem.Unsigned((ulong)chunkSize));
             items.Add(RdbModuleItem.Unsigned(meta.Uncompressed ? _OptionUncompressed : _OptionGorilla));

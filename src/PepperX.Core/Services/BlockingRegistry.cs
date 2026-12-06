@@ -447,7 +447,7 @@ namespace PepperX.Core.Services
                     StringBuilder sb = new StringBuilder(_NodeId);
                     foreach (DataTypeLockKey key in batch)
                     {
-                        string line = "\n" + key.ContainerId + "\t" + Convert.ToBase64String(Encoding.UTF8.GetBytes(key.Key));
+                        string line = "\n" + key.ContainerId + "\t" + RedisKeyCodec.ToBase64(key.Key);
                         if (sb.Length + line.Length > 7000)
                         {
                             await SendAsync(sb.ToString(), token).ConfigureAwait(false);
@@ -526,7 +526,7 @@ namespace PepperX.Core.Services
                 {
                     int tab = lines[i].IndexOf('\t');
                     if (tab <= 0) continue;
-                    string key = Encoding.UTF8.GetString(Convert.FromBase64String(lines[i].Substring(tab + 1)));
+                    string key = RedisKeyCodec.Decode(Convert.FromBase64String(lines[i].Substring(tab + 1)));
                     Signal(new DataTypeLockKey(lines[i].Substring(0, tab), key));
                 }
             }

@@ -224,7 +224,7 @@ namespace PepperX.Core.Services
             {
                 if (request.Key.Length == 0) throw new ArgumentException(where + "Key must not be empty; omit it for a keyless command.");
                 if (IsKeyless(name, spec)) throw new ArgumentException(where + name + " takes no key; send it without one and put any names it needs in Arguments.");
-                rest.Insert(KeyIndex(name, spec, rest), Encoding.UTF8.GetBytes(request.Key));
+                rest.Insert(KeyIndex(name, spec, rest), RedisKeyCodec.Encode(request.Key));
             }
 
             List<ReadOnlyMemory<byte>> args = new List<ReadOnlyMemory<byte>>(rest.Count + 1);

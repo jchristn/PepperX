@@ -360,7 +360,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
             foreach (SearchQueryHit h in page)
             {
                 SearchResultRow row = new SearchResultRow();
-                row.Key = Utf8(h.Key);
+                row.Key = RedisKeyCodec.Encode(h.Key);
                 row.Score = h.Score;
                 if (request.ExplainScore && h.Explanation != null) row.ScoreExplanation = ExplanationValue(h.Explanation);
                 row.Payload = h.Payload;
@@ -407,7 +407,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
             foreach (AggregateRow r in rows)
             {
                 SearchResultRow row = new SearchResultRow();
-                row.Key = r.Key != null ? Utf8(r.Key) : null;
+                row.Key = r.Key != null ? RedisKeyCodec.Encode(r.Key) : null;
                 row.Score = r.Score;
                 row.Fields = runner.Fields(r);
                 all.Add(row);

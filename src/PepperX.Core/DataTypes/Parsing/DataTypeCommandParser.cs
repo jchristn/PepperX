@@ -89,12 +89,11 @@ namespace PepperX.Core.DataTypes.Parsing
         /// Parse a command.
         /// </summary>
         /// <param name="args">Arguments, index 0 being the command name.</param>
-        /// <param name="keyEncoding">Key encoding, or null for UTF-8.</param>
         /// <returns>The parsed command.</returns>
         /// <exception cref="CommandException">Unknown command, wrong arity, or invalid arguments, with Redis's text.</exception>
-        public static DataTypeCommand Parse(IReadOnlyList<ReadOnlyMemory<byte>> args, Encoding? keyEncoding = null)
+        public static DataTypeCommand Parse(IReadOnlyList<ReadOnlyMemory<byte>> args)
         {
-            return Parse(new CommandArguments(args, keyEncoding));
+            return Parse(new CommandArguments(args));
         }
 
         /// <summary>

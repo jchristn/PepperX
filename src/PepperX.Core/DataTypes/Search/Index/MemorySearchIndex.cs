@@ -164,12 +164,7 @@ namespace PepperX.Core.DataTypes.Search.Index
         public bool CoversKey(string key)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            if (Definition.Prefixes.Count == 0) return true;
-            foreach (string p in Definition.Prefixes)
-            {
-                if (key.StartsWith(p, StringComparison.Ordinal)) return true;
-            }
-            return false;
+            return Definition.CoversKey(key);
         }
 
         /// <summary>

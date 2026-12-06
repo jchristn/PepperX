@@ -24,6 +24,26 @@ namespace Test.Shared
         /// </summary>
         public static int Database { get; set; } = 9;
 
+        /// <summary>
+        /// The database empty-key scripts (<see cref="RedisScript.EmptyKey"/>) run in on both servers (M24.9 item 9).
+        /// </summary>
+        public static int EmptyKeyDatabase { get; set; } = 13;
+
+        /// <summary>
+        /// How long a run waits for the cross-run empty-key lock on the reference Redis before failing.
+        /// </summary>
+        public static TimeSpan EmptyKeyLockWait { get; set; } = TimeSpan.FromSeconds(120);
+
+        #endregion
+
+        #region Private-Members
+
+        private static readonly SemaphoreSlim _EmptyKeyGate = new SemaphoreSlim(1, 1);
+        private static readonly string _EmptyKeyLock = "pepperx-test:empty-key-lock";
+
+        // The lock lives outside the empty-key database so that database holds only what the scripts write.
+        private static readonly int _EmptyKeyLockDatabase = 14;
+
         #endregion
 
         #region Public-Methods
@@ -69,11 +89,46 @@ namespace Test.Shared
         /// <returns>Task.</returns>
         public static async Task CheckAsync(RedisScript script, CancellationToken token)
         {
+            if (!script.EmptyKey)
+            {
+                await CheckUnlockedAsync(script, token).ConfigureAwait(false);
+                return;
+            }
+
+            // The empty key cannot carry the run's prefix: serialize every empty-key script in this process and,
+            // through a lock key on the reference Redis, across runs and machines sharing it.
+            await _EmptyKeyGate.WaitAsync(token).ConfigureAwait(false);
+            string owner = Guid.NewGuid().ToString("N");
+            try
+            {
+                await AcquireEmptyKeyLockAsync(owner, token).ConfigureAwait(false);
+                try
+                {
+                    await CheckUnlockedAsync(script, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    await ReleaseEmptyKeyLockAsync(owner).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                _EmptyKeyGate.Release();
+            }
+        }
+
+        private static async Task CheckUnlockedAsync(RedisScript script, CancellationToken token)
+        {
             RestTestServer server = await SharedServer.GetAsync(token).ConfigureAwait(false);
             string pepperx = "127.0.0.1:" + server.RespPort;
             foreach (int protocol in new int[] { 2, 3 })
             {
                 string prefix = "rps" + Guid.NewGuid().ToString("N").Substring(0, 10) + ":";
+                if (script.EmptyKey)
+                {
+                    await DeleteEmptyKeyAsync(RedisReference.Endpoint, DatabaseOf(script), token).ConfigureAwait(false);
+                    await DeleteEmptyKeyAsync(pepperx, DatabaseOf(script), token).ConfigureAwait(false);
+                }
                 Task<List<string>> redisRun = RunAsync(RedisReference.Endpoint, script, prefix, protocol, token);
                 Task<List<string>> pxRun = RunAsync(pepperx, script, prefix, protocol, token);
                 List<string> redisReplies;
@@ -85,8 +140,13 @@ namespace Test.Shared
                 }
                 finally
                 {
-                    await CleanAsync(RedisReference.Endpoint, prefix, script.Database, token).ConfigureAwait(false);
-                    await CleanAsync(pepperx, prefix, script.Database, token).ConfigureAwait(false);
+                    await CleanAsync(RedisReference.Endpoint, prefix, DatabaseOf(script), token).ConfigureAwait(false);
+                    await CleanAsync(pepperx, prefix, DatabaseOf(script), token).ConfigureAwait(false);
+                    if (script.EmptyKey)
+                    {
+                        await DeleteEmptyKeyAsync(RedisReference.Endpoint, DatabaseOf(script), token).ConfigureAwait(false);
+                        await DeleteEmptyKeyAsync(pepperx, DatabaseOf(script), token).ConfigureAwait(false);
+                    }
                 }
 
                 int r = 0;
@@ -119,7 +179,7 @@ namespace Test.Shared
             using (RawResp client = await RawResp.ConnectAsync(endpoint, token).ConfigureAwait(false))
             {
                 if (protocol == 3) await client.CommandAsync("HELLO", "3").ConfigureAwait(false);
-                await client.CommandAsync("SELECT", (script.Database ?? Database).ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+                await client.CommandAsync("SELECT", DatabaseOf(script).ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
                 foreach (RedisScriptStep step in script.Steps)
                 {
                     if (step.OnlyProtocol != 0 && step.OnlyProtocol != protocol) continue;
@@ -289,9 +349,12 @@ namespace Test.Shared
                             cursor = items[0];
                             if (items.Count > 1)
                             {
-                                List<string> del = new List<string> { "DEL" };
-                                for (int i = 1; i < items.Count; i++) del.Add(items[i]);
-                                await client.CommandAsync(del.ToArray()).ConfigureAwait(false);
+                                // Replies are read as Latin-1, so each char is one key byte: send the keys back as
+                                // those bytes (binary keys included).
+                                byte[][] del = new byte[items.Count][];
+                                del[0] = Encoding.ASCII.GetBytes("DEL");
+                                for (int i = 1; i < items.Count; i++) del[i] = Encoding.Latin1.GetBytes(items[i]);
+                                await client.CommandAsync(del).ConfigureAwait(false);
                             }
                         }
                         while (cursor != "0");
@@ -301,6 +364,55 @@ namespace Test.Shared
             catch (Exception)
             {
                 // Cleanup is best effort.
+            }
+        }
+
+        private static int DatabaseOf(RedisScript script)
+        {
+            if (script.Database != null) return script.Database.Value;
+            return script.EmptyKey ? EmptyKeyDatabase : Database;
+        }
+
+        private static async Task DeleteEmptyKeyAsync(string endpoint, int database, CancellationToken token)
+        {
+            using (RawResp client = await RawResp.ConnectAsync(endpoint, token).ConfigureAwait(false))
+            {
+                await client.CommandAsync("SELECT", database.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+                await client.CommandAsync(new byte[][] { Encoding.ASCII.GetBytes("DEL"), Array.Empty<byte>() }).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task AcquireEmptyKeyLockAsync(string owner, CancellationToken token)
+        {
+            DateTime deadline = DateTime.UtcNow + EmptyKeyLockWait;
+            using (RawResp client = await RawResp.ConnectAsync(RedisReference.Endpoint, token).ConfigureAwait(false))
+            {
+                await client.CommandAsync("SELECT", _EmptyKeyLockDatabase.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+                while (true)
+                {
+                    // The lock expires on its own, so a run that dies never blocks the next one for long.
+                    string reply = await client.CommandAsync("SET", _EmptyKeyLock, owner, "NX", "PX", "120000").ConfigureAwait(false);
+                    if (reply.StartsWith("+OK", StringComparison.Ordinal)) return;
+                    if (DateTime.UtcNow > deadline) throw new TimeoutException("The empty-key lock " + _EmptyKeyLock + " on the reference Redis stayed taken for " + EmptyKeyLockWait + ".");
+                    await Task.Delay(200, token).ConfigureAwait(false);
+                }
+            }
+        }
+
+        private static async Task ReleaseEmptyKeyLockAsync(string owner)
+        {
+            try
+            {
+                using (RawResp client = await RawResp.ConnectAsync(RedisReference.Endpoint, CancellationToken.None).ConfigureAwait(false))
+                {
+                    await client.CommandAsync("SELECT", _EmptyKeyLockDatabase.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+                    string held = await client.CommandAsync("GET", _EmptyKeyLock).ConfigureAwait(false);
+                    if (held.EndsWith("\r\n" + owner + "\r\n", StringComparison.Ordinal)) await client.CommandAsync("DEL", _EmptyKeyLock).ConfigureAwait(false);
+                }
+            }
+            catch (Exception)
+            {
+                // The lock expires on its own.
             }
         }
 

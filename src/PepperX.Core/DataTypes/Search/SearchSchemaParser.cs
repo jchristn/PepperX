@@ -229,7 +229,7 @@ namespace PepperX.Core.DataTypes.Search
                     throw new CommandException(_Limit + "Number of prefixes (" + prefixes.Remaining.ToString(CultureInfo.InvariantCulture)
                         + ") exceeds maximum allowed (" + MaxPrefixes.ToString(CultureInfo.InvariantCulture) + ")");
                 }
-                while (!prefixes.AtEnd) def.Prefixes.Add(prefixes.Next());
+                while (!prefixes.AtEnd) def.Prefixes.Add(prefixes.NextKey());
             }
             else
             {
@@ -1160,6 +1160,11 @@ namespace PepperX.Core.DataTypes.Search
             internal string Next()
             {
                 return Args.Text(Pos++);
+            }
+
+            internal string NextKey()
+            {
+                return Args.Key(Pos++);
             }
 
             internal bool AdvanceIfMatch(string token)

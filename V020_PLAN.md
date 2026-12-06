@@ -2040,7 +2040,7 @@ verify against a server built from B. About 9 agent-days in total, about 4 elaps
   for logs and errors), `RedisKeyComparer` (`Core/DataTypes/RedisKeyComparer.cs`, byte order with the
   `CommonPrefixLength` fast path), and `RedisKeyJsonConverter` (`Core/Serialization/RedisKeyJsonConverter.cs`,
   `Key` null for non-text keys). Pure additions; T-BIN-01 to 10.
-- [ ] **M24-02** Every byte/string key conversion through the codec: `CommandArguments.Key`, `Keys`,
+- [x] **M24-02** Every byte/string key conversion through the codec: `CommandArguments.Key`, `Keys`,
   `FromStrings` (the `KeyEncoding` hook and the `keyEncoding` parameters of `DataTypeCommandParser.Parse`,
   `ProbabilisticCommandParser.Parse`, and `SearchCommandParser` are removed); `CommandReply.Bulk(string)`,
   `Simple`, `Verbatim`; `KeyLockOrder.LockId`; `RespProtocolHandler` `WATCH` and `TYPE` probe;

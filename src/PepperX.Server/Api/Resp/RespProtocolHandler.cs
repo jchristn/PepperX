@@ -685,7 +685,7 @@ namespace PepperX.Server.Api.Resp
 
         private async Task<string> KeyTypeAsync(DataTypeContext context, string key, CancellationToken token)
         {
-            List<byte[]> args = new List<byte[]> { Encoding.UTF8.GetBytes("TYPE"), Encoding.UTF8.GetBytes(key) };
+            List<byte[]> args = new List<byte[]> { Encoding.UTF8.GetBytes("TYPE"), RedisKeyCodec.Encode(key) };
             DataTypeContext probe = context.Clone();
             probe.NoTouch = true;
             CommandReply reply = await DataTypeCommandParser.Parse(ToMemory(args)).ExecuteAsync(_Engine, probe, token).ConfigureAwait(false);
@@ -729,7 +729,7 @@ namespace PepperX.Server.Api.Resp
         {
             if (state.Transaction.InMulti) return CommandReply.Error("ERR WATCH inside MULTI is not allowed");
             List<string> keys = new List<string>(args.Count - 1);
-            for (int i = 1; i < args.Count; i++) keys.Add(Encoding.UTF8.GetString(args[i]));
+            for (int i = 1; i < args.Count; i++) keys.Add(RedisKeyCodec.Decode(args[i]));
             DataTypeContext context = await ContextAsync(state, token).ConfigureAwait(false);
             await _Transactions.WatchAsync(state.Transaction, context, keys, token).ConfigureAwait(false);
             return CommandReply.Ok;

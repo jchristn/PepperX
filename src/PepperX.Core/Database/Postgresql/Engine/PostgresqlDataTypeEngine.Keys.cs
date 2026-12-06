@@ -389,7 +389,7 @@ namespace PepperX.Core.Database.Postgresql
                 Extent? e = await s.GetAsync(context.Container, request.Key, token).ConfigureAwait(false);
                 if (e == null) return new KeyMemoryUsageResult();
                 // Bytes held: the payload (strings) or member bytes (structured values) plus a fixed per-key cost.
-                long bytes = 56 + System.Text.Encoding.UTF8.GetByteCount(e.Key) + (e.ValueType == ValueTypeEnum.String ? e.SizeBytes : e.MemberBytes + (e.ValueType == ValueTypeEnum.TimeSeries ? 0 : 16 * e.MemberCount));
+                long bytes = 56 + RedisKeyCodec.GetByteCount(e.Key) + (e.ValueType == ValueTypeEnum.String ? e.SizeBytes : e.MemberBytes + (e.ValueType == ValueTypeEnum.TimeSeries ? 0 : 16 * e.MemberCount));
                 return new KeyMemoryUsageResult { Bytes = bytes };
             }, token);
         }
@@ -668,7 +668,7 @@ namespace PepperX.Core.Database.Postgresql
                     }
                     // Redis 8 embeds the key and an embstr value in one 64-byte allocation: 17 bytes of object header,
                     // the key with a 2-byte sds header, and the value with 4 more, so key plus value must fit in 41 bytes.
-                    return e.SizeBytes <= _EmbstrLimit && Encoding.UTF8.GetByteCount(e.Key) + e.SizeBytes <= _EmbeddedKeyAndValue ? "embstr" : "raw";
+                    return e.SizeBytes <= _EmbstrLimit && RedisKeyCodec.GetByteCount(e.Key) + e.SizeBytes <= _EmbeddedKeyAndValue ? "embstr" : "raw";
                 case ValueTypeEnum.Hash:
                     {
                         if (String.Equals(e.EncodingHint, ValueEncodingHints.Hashtable, StringComparison.Ordinal)) return "hashtable";

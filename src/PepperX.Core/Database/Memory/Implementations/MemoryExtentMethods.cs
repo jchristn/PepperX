@@ -5,6 +5,7 @@ namespace PepperX.Core.Database.Memory.Implementations
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Database.Interfaces;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
@@ -593,13 +594,13 @@ namespace PepperX.Core.Database.Memory.Implementations
                 case EnumerationOrderEnum.KeyAscending:
                     return (a, b) =>
                     {
-                        int c = String.CompareOrdinal(a.Key, b.Key);
+                        int c = RedisKeyComparer.Instance.Compare(a.Key, b.Key);
                         return c != 0 ? c : String.CompareOrdinal(a.ExtentId, b.ExtentId);
                     };
                 case EnumerationOrderEnum.KeyDescending:
                     return (a, b) =>
                     {
-                        int c = String.CompareOrdinal(b.Key, a.Key);
+                        int c = RedisKeyComparer.Instance.Compare(b.Key, a.Key);
                         return c != 0 ? c : String.CompareOrdinal(b.ExtentId, a.ExtentId);
                     };
                 default:

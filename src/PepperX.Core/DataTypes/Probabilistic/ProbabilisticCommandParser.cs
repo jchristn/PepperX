@@ -75,11 +75,10 @@ namespace PepperX.Core.DataTypes.Probabilistic
         /// Parse a command given as raw arguments.
         /// </summary>
         /// <param name="args">Arguments.</param>
-        /// <param name="keyEncoding">Key encoding, or null for UTF-8.</param>
         /// <returns>The command.</returns>
-        public static DataTypeCommand Parse(IReadOnlyList<ReadOnlyMemory<byte>> args, Encoding? keyEncoding = null)
+        public static DataTypeCommand Parse(IReadOnlyList<ReadOnlyMemory<byte>> args)
         {
-            return Parse(new CommandArguments(args, keyEncoding));
+            return Parse(new CommandArguments(args));
         }
 
         /// <summary>

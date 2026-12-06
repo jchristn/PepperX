@@ -38,6 +38,13 @@ namespace Test.Shared
         /// </summary>
         public int? Database { get; set; } = null;
 
+        /// <summary>
+        /// Whether the script uses the empty key <c>""</c>, which the run's key prefix cannot isolate. Such a script
+        /// runs in <see cref="RedisParityRunner.EmptyKeyDatabase"/> (unless <see cref="Database"/> says otherwise) under
+        /// a lock shared by every run against the same reference Redis, and <c>""</c> is deleted before and after.
+        /// </summary>
+        public bool EmptyKey { get; set; } = false;
+
         #endregion
 
         #region Private-Members

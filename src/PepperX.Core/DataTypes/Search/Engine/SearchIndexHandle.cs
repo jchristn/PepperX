@@ -179,13 +179,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
         /// <returns>True when covered.</returns>
         internal bool CoversKey(string key)
         {
-            List<string> prefixes = Definition.Prefixes;
-            if (prefixes.Count == 0) return true;
-            for (int i = 0; i < prefixes.Count; i++)
-            {
-                if (key.StartsWith(prefixes[i], StringComparison.Ordinal)) return true;
-            }
-            return false;
+            return Definition.CoversKey(key);
         }
 
         /// <summary>
