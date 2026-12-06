@@ -144,7 +144,8 @@
     "snapshotWritten": "Geschrieben",
     "snapshotFailed": "Fehlgeschlagen",
     "attentionMemory": "Die Arbeitsspeichernutzung liegt bei {{percent}} des Limits.",
-    "attentionSnapshots": "{{count}} Snapshot-Schreibvorgänge sind fehlgeschlagen."
+    "attentionSnapshots_one": "{{count, number}} Snapshot-Schreibvorgang ist fehlgeschlagen.",
+    "attentionSnapshots_other": "{{count, number}} Snapshot-Schreibvorgänge sind fehlgeschlagen."
   },
   "range": {
     "hour": "Letzte Stunde",
@@ -426,7 +427,8 @@
     "topKeysHelp": "Nach erfassten Bytes, wie MEMORY USAGE sie meldet. Jeder Schlüssel wird pro Aktualisierung einmal gescannt.",
     "allContainers": "Alle Container",
     "topCount": "Anzeigen",
-    "keysScanned": "{{count}} Schlüssel gescannt",
+    "keysScanned_one": "{{count, number}} Schlüssel gescannt",
+    "keysScanned_other": "{{count, number}} Schlüssel gescannt",
     "rehydrateMemory": "Die Rehydrierung gleicht die Datenbank mit den Extent-Dateien auf dem Datenträger ab. Ein Knoten im Memory-Modus hat weder das eine noch das andere, daher entfällt sie hier."
   },
   "requests": {
@@ -724,7 +726,8 @@
     },
     "gaugeLabel": "Genutzter Arbeitsspeicher im Verhältnis zum Limit",
     "noKeys": "Noch keine Schlüssel.",
-    "keysCount": "{{count}} Schlüssel",
+    "keysCount_one": "{{count, number}} Schlüssel",
+    "keysCount_other": "{{count, number}} Schlüssel",
     "accounted": "Erfasst",
     "idle": "Ungenutzt",
     "policy": "Verdrängungsrichtlinie",
@@ -964,9 +967,11 @@
     "listTitle": "Backups",
     "listHelp": "Backups teilen Extents mit aktiven Objekten, daher kostet ein Backup wenig, bis sich die Originale ändern.",
     "count": "Backups",
-    "completedCount": "{{count}} abgeschlossen",
+    "completedCount_one": "{{count, number}} abgeschlossen",
+    "completedCount_other": "{{count, number}} abgeschlossen",
     "retained": "Aufbewahrt",
-    "retainedExtents": "{{count}} Extents",
+    "retainedExtents_one": "{{count, number}} Extent",
+    "retainedExtents_other": "{{count, number}} Extents",
     "unreferenced": "Nicht referenziert",
     "referencedExtents": "Referenzierte Extents",
     "extents": "Extents",

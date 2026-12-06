@@ -95,7 +95,7 @@ namespace PepperX.Core.Telemetry
         private static readonly Counter<long> _Operations = PepperXTelemetry.Meter.CreateCounter<long>(
             "pepperx.datatype.operations", "{operation}", "Data-type commands, by family, command, and status.");
         private static readonly Histogram<double> _Duration = PepperXTelemetry.Meter.CreateHistogram<double>(
-            "pepperx.datatype.operation.duration", "s", "Duration of data-type commands, by family, command, and status.");
+            "pepperx.datatype.operation.duration", "s", "Duration of data-type commands, by family, command, and status.", tags: null, advice: PepperXTelemetry.SecondsAdvice);
         private static readonly Counter<long> _Transactions = PepperXTelemetry.Meter.CreateCounter<long>(
             "pepperx.resp.transactions", "{transaction}", "Transactions (MULTI/EXEC and /transaction), by outcome.");
         private static readonly Counter<long> _PubSubMessages = PepperXTelemetry.Meter.CreateCounter<long>(

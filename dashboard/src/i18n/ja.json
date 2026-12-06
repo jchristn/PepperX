@@ -144,7 +144,8 @@
     "snapshotWritten": "書き込み済み",
     "snapshotFailed": "失敗",
     "attentionMemory": "メモリー使用量が上限の {{percent}} に達しています。",
-    "attentionSnapshots": "{{count}} 件のスナップショット書き込みが失敗しました。"
+    "attentionSnapshots_one": "{{count, number}} 件のスナップショット書き込みが失敗しました。",
+    "attentionSnapshots_other": "{{count, number}} 件のスナップショット書き込みが失敗しました。"
   },
   "range": {
     "hour": "過去 1 時間",
@@ -426,7 +427,8 @@
     "topKeysHelp": "MEMORY USAGE が報告する計上バイト数順です。更新のたびにすべてのキーを一度スキャンします。",
     "allContainers": "すべてのコンテナー",
     "topCount": "表示件数",
-    "keysScanned": "{{count}} 件のキーをスキャンしました",
+    "keysScanned_one": "{{count, number}} 件のキーをスキャンしました",
+    "keysScanned_other": "{{count, number}} 件のキーをスキャンしました",
     "rehydrateMemory": "再構築は、データベースとディスク上のエクステントファイルを整合させます。Memory モードのノードにはどちらもないため、ここでは適用されません。"
   },
   "requests": {
@@ -724,7 +726,8 @@
     },
     "gaugeLabel": "上限に対するメモリー使用量",
     "noKeys": "キーはまだありません。",
-    "keysCount": "{{count}} 件のキー",
+    "keysCount_one": "{{count, number}} 件のキー",
+    "keysCount_other": "{{count, number}} 件のキー",
     "accounted": "計上済み",
     "idle": "アイドル",
     "policy": "退避ポリシー",
@@ -964,9 +967,11 @@
     "listTitle": "バックアップ",
     "listHelp": "バックアップは稼働中のオブジェクトとエクステントを共有するため、元のデータが変更されるまでほとんどコストがかかりません。",
     "count": "バックアップ",
-    "completedCount": "{{count}} 件が完了",
+    "completedCount_one": "{{count, number}} 件が完了",
+    "completedCount_other": "{{count, number}} 件が完了",
     "retained": "保持中",
-    "retainedExtents": "{{count}} 個のエクステント",
+    "retainedExtents_one": "{{count, number}} 個のエクステント",
+    "retainedExtents_other": "{{count, number}} 個のエクステント",
     "unreferenced": "参照なし",
     "referencedExtents": "参照されているエクステント",
     "extents": "エクステント",

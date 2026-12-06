@@ -144,7 +144,8 @@
     "snapshotWritten": "Escritas",
     "snapshotFailed": "Con error",
     "attentionMemory": "El uso de memoria está al {{percent}} del límite.",
-    "attentionSnapshots": "Fallaron {{count}} escrituras de instantáneas."
+    "attentionSnapshots_one": "Falló {{count, number}} escritura de instantánea.",
+    "attentionSnapshots_other": "Fallaron {{count, number}} escrituras de instantáneas."
   },
   "range": {
     "hour": "Última hora",
@@ -426,7 +427,8 @@
     "topKeysHelp": "Por bytes contabilizados, tal como los informa MEMORY USAGE. Cada clave se analiza una vez por actualización.",
     "allContainers": "Todos los contenedores",
     "topCount": "Mostrar",
-    "keysScanned": "{{count}} claves analizadas",
+    "keysScanned_one": "{{count, number}} clave analizada",
+    "keysScanned_other": "{{count, number}} claves analizadas",
     "rehydrateMemory": "La rehidratación concilia la base de datos con los archivos de extents en disco. Un nodo en modo Memoria no tiene ninguno de los dos, así que no se aplica aquí."
   },
   "requests": {
@@ -724,7 +726,8 @@
     },
     "gaugeLabel": "Memoria usada frente al límite",
     "noKeys": "Aún no hay claves.",
-    "keysCount": "{{count}} claves",
+    "keysCount_one": "{{count, number}} clave",
+    "keysCount_other": "{{count, number}} claves",
     "accounted": "Contabilizada",
     "idle": "Inactiva",
     "policy": "Política de expulsión",
@@ -964,9 +967,11 @@
     "listTitle": "Copias de seguridad",
     "listHelp": "Las copias de seguridad comparten extents con los objetos activos, así que una copia cuesta poco hasta que los originales cambian.",
     "count": "Copias de seguridad",
-    "completedCount": "{{count}} completadas",
+    "completedCount_one": "{{count, number}} completada",
+    "completedCount_other": "{{count, number}} completadas",
     "retained": "Retenido",
-    "retainedExtents": "{{count}} extents",
+    "retainedExtents_one": "{{count, number}} extent",
+    "retainedExtents_other": "{{count, number}} extents",
     "unreferenced": "Sin referencia",
     "referencedExtents": "Extents referenciados",
     "extents": "Extents",

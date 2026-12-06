@@ -162,7 +162,10 @@ suffix**, and histograms expose the usual `_bucket` / `_sum` / `_count` series. 
 Prometheus labels (dots → underscores). The resource attributes `service_name` and
 `service_instance_id` are attached to every series.
 
-Latency histograms are in **seconds**; size counters/histograms are in **bytes**.
+Latency histograms are in **seconds**, with explicit bucket boundaries from 0.5 ms to 5 minutes
+(0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10, 30,
+60, 300) advised on each instrument; a view in your own pipeline overrides them. Size
+counters/histograms are in **bytes**.
 
 #### HTTP / REST (`pepperx_http_*`)
 | Metric | Type | Labels |

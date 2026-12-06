@@ -113,6 +113,7 @@ need a running node and dev server:
 npm install --no-save playwright
 node qa/visual.mjs ./qa-output           # 8 routes × 3 widths × 2 themes
 node qa/locales.mjs ./qa-output-locales  # all six locales
+node qa/modals.mjs ./qa-output-modals    # new dialogs: focus order, Escape, both themes
 ```
 
 Both fail on console errors and horizontal overflow. Review the screenshots even when the report is

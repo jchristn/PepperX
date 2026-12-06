@@ -1262,7 +1262,7 @@ Swagger UI renders every new route with examples.
 - [x] **M15-02** Resource attribute `pepperx.mode`.
 - [x] **M15-03** No span per Memory-mode command beyond the RESP command span; spans for eviction
   passes, active expiry passes, snapshot passes, and Durable data-type transactions.
-- [ ] **M15-04** Grafana: `pepperx-memory.json` (Memory) and `pepperx-data-types.json` (both modes:
+- [x] **M15-04** Grafana: `pepperx-memory.json` (Memory) and `pepperx-data-types.json` (both modes:
   operations by type, latency by command, transactions, pub/sub, blocked clients, snapshot lag), and
   a mode row on the overview dashboard.
 - [x] **M15-05** Rate-limited log lines for eviction pressure, OOM refusals, snapshot lag, and
@@ -1305,7 +1305,7 @@ Swagger UI renders every new route with examples.
   streams, transactions, and pub/sub, and the command endpoint with curl.
 - [x] **M16-11** Observability links to both new Grafana dashboards; API Explorer lists the new
   routes.
-- [ ] **M16-12** i18n for every new string in all six locales with key parity; formatters for bytes,
+- [x] **M16-12** i18n for every new string in all six locales with key parity; formatters for bytes,
   counts, scores, and stream ids; empty, loading, and error states; keyboard focus order in new
   modals; light and dark themes.
 
@@ -3294,3 +3294,19 @@ deviation from this plan (new decisions go into §2 as well).
   conflicts in `S3_API.md`, both sides kept. T-SRV-24, which failed on the M22 merge because ports 8000 to
   8004 were held by a compose stack, passes here. Merged regression on net10.0: 5435 cases, 5405 passed,
   0 failed, 30 skipped.
+- **2026-12-06: M16-12 and M15-04 (agent track, merged).** The three Playwright sweeps (`visual.mjs`,
+  `locales.mjs`, and a new `qa/modals.mjs` for focus start, Tab containment, Escape, and focus return) ran
+  against a live Durable node and a live Memory node, both themes, all six locales. Fixes: `Modal` traps Tab
+  and Shift+Tab, returns focus to the opener, lets only the topmost dialog take Escape, and no longer pulls
+  focus back to the first field on a parent re-render; five count strings gain `_one`/`_other` forms with
+  locale number formatting in all six locales; the Download envelope link is styled as a button; the QA
+  scripts read `PEPPERX_DASHBOARD`, `PEPPERX_ENDPOINT`, and `PEPPERX_QA_PREFIX`. M15-04 verified on compose
+  stacks with telemetry (local images, RESP load for every type, transactions, pub/sub, blocking, search,
+  S3, WebSocket, MCP, backups, memory pressure), every panel queried through Grafana's `/api/ds/query`.
+  Fix: every second-valued histogram was exported with the SDK's millisecond default buckets, so every
+  quantile read 2.5, 4.75, or 4.95 s; the 16 of them now advise buckets from 0.5 ms to 5 min (T-TEL-30).
+  The overview request and HTTP error rates and the data-types error rate count a missing series as zero;
+  the memory hit ratio no longer needs a miss. Panels without data by design: Memory-only panels on Durable,
+  snapshot and backup panels on Memory. Found: `MCP_API.md` gave `/mcp/rpc`, which returns 404 (fixed
+  after this merge). Merge: no conflicts; `npm run lint` clean, vitest 147 of 147. Merged regression on
+  net10.0: 5436 cases, 5406 passed, 0 failed, 30 skipped.

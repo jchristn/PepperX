@@ -161,7 +161,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * sum(rate(pepperx_datatype_operations{pepperx_status=\"error\",service_instance_id=~\"$instance\"}[$__rate_interval])) / clamp_min(sum(rate(pepperx_datatype_operations{service_instance_id=~\"$instance\"}[$__rate_interval])), 1e-9)",
+          "expr": "100 * (sum(rate(pepperx_datatype_operations{pepperx_status=\"error\",service_instance_id=~\"$instance\"}[$__rate_interval])) or vector(0)) / clamp_min(sum(rate(pepperx_datatype_operations{service_instance_id=~\"$instance\"}[$__rate_interval])), 1e-9)",
           "legendFormat": "error %"
         }
       ],

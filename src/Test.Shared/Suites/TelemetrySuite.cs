@@ -522,6 +522,32 @@ namespace Test.Shared.Suites
                         }
                         Check.Equal("{index}", capture.Instrument("pepperx.search.indexes")!.Unit, "unit");
                     }
+                }),
+
+                Case("T-TEL-30", "Every second-valued histogram advises second-scale buckets (not the SDK's millisecond defaults)", null, ct =>
+                {
+                    foreach (Type type in new[] { typeof(PepperXTelemetry), typeof(DataTypeTelemetry), typeof(SearchTelemetry), typeof(BackupTelemetry) })
+                        System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(type.TypeHandle);
+
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        string[] names = new[]
+                        {
+                            "pepperx.http.server.request.duration", "pepperx.resp.command.duration", "pepperx.datatype.operation.duration",
+                            "pepperx.search.query.duration", "pepperx.backup.duration", "pepperx.storage.operation.duration"
+                        };
+                        foreach (string name in names)
+                        {
+                            System.Diagnostics.Metrics.Histogram<double>? histogram = capture.Instrument(name) as System.Diagnostics.Metrics.Histogram<double>;
+                            Check.True(histogram != null, name + " is a double histogram");
+                            Check.Equal("s", histogram!.Unit, name + " unit");
+                            IReadOnlyList<double>? bounds = histogram.Advice?.HistogramBucketBoundaries;
+                            Check.True(bounds != null && bounds.Count > 0, name + " has bucket advice");
+                            Check.True(bounds![0] <= 0.001, name + " resolves a millisecond (first bound " + bounds[0] + ")");
+                            Check.True(bounds.Contains(1) && bounds.Contains(10), name + " has 1 s and 10 s bounds");
+                        }
+                    }
+                    return Task.CompletedTask;
                 })
             };
 

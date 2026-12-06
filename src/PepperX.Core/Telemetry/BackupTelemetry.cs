@@ -25,7 +25,7 @@ namespace PepperX.Core.Telemetry
         private const string TagStatus = "pepperx.status";
 
         private static readonly Histogram<double> _Duration = PepperXTelemetry.Meter.CreateHistogram<double>(
-            "pepperx.backup.duration", "s", "Duration of backup operations (create, restore, delete).");
+            "pepperx.backup.duration", "s", "Duration of backup operations (create, restore, delete).", tags: null, advice: PepperXTelemetry.SecondsAdvice);
         private static readonly Counter<long> _Operations = PepperXTelemetry.Meter.CreateCounter<long>(
             "pepperx.backup.operations", null, "Backup operations by kind and outcome.");
         private static readonly Counter<long> _Bytes = PepperXTelemetry.Meter.CreateCounter<long>(

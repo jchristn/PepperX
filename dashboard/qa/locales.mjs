@@ -7,14 +7,20 @@ import fs from 'node:fs';
 import { LOCALE_CODES, directionFor } from '../src/i18n/localeRegistry.js';
 
 const OUT = process.argv[2];
-const BASE = 'http://localhost:3000';
-const ENDPOINT = 'http://localhost:8100';
+const BASE = process.env.PEPPERX_DASHBOARD || 'http://localhost:3000';
+const ENDPOINT = process.env.PEPPERX_ENDPOINT || 'http://localhost:8100';
+const PREFIX = process.env.PEPPERX_QA_PREFIX ? `${process.env.PEPPERX_QA_PREFIX}-` : '';
 
 const LOCALES = LOCALE_CODES;
 const ROUTES = [
   ['home', '/'],
   ['containers', '/containers'],
+  ['objects-selected', '/objects?container=telemetry'],
+  ['search', '/search'],
+  ['capacity', '/capacity'],
   ['requests', '/requests'],
+  ['observability', '/observability'],
+  ['backups', '/backups'],
   ['settings', '/settings'],
 ];
 
@@ -52,12 +58,12 @@ for (const locale of LOCALES) {
     const expectedDir = directionFor(locale);
     if (state.dir !== expectedDir) problems.push(`[dir ${locale}/${name}] expected ${expectedDir}, got "${state.dir}"`);
 
-    await page.screenshot({ path: `${OUT}/${locale}-${name}.png`, fullPage: true });
+    await page.screenshot({ path: `${OUT}/${PREFIX}${locale}-${name}.png`, fullPage: true });
   }
 
   await context.close();
 }
 
 await browser.close();
-fs.writeFileSync(`${OUT}/report.txt`, problems.join('\n') || 'no problems detected');
+fs.writeFileSync(`${OUT}/${PREFIX}locales-report.txt`, problems.join('\n') || 'no problems detected');
 console.log(problems.length ? problems.join('\n') : 'CLEAN: all locales render without overflow, lang/dir correct');

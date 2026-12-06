@@ -62,7 +62,7 @@ namespace PepperX.Core.Telemetry
         private static readonly Counter<long> _Queries = PepperXTelemetry.Meter.CreateCounter<long>(
             "pepperx.search.queries", "{query}", "Query Engine queries, by command and status.");
         private static readonly Histogram<double> _Duration = PepperXTelemetry.Meter.CreateHistogram<double>(
-            "pepperx.search.query.duration", "s", "Duration of Query Engine queries, by command and status.");
+            "pepperx.search.query.duration", "s", "Duration of Query Engine queries, by command and status.", tags: null, advice: PepperXTelemetry.SecondsAdvice);
         private static readonly Counter<long> _Indexing = PepperXTelemetry.Meter.CreateCounter<long>(
             "pepperx.search.indexing", "{document}", "Documents indexed (added or updated in a search index), by status.");
 

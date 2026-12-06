@@ -144,7 +144,8 @@
     "snapshotWritten": "Written",
     "snapshotFailed": "Failed",
     "attentionMemory": "Memory use is at {{percent}} of the limit.",
-    "attentionSnapshots": "{{count}} snapshot writes failed."
+    "attentionSnapshots_one": "{{count, number}} snapshot write failed.",
+    "attentionSnapshots_other": "{{count, number}} snapshot writes failed."
   },
   "range": {
     "hour": "Last hour",
@@ -426,7 +427,8 @@
     "topKeysHelp": "By accounted bytes, as MEMORY USAGE reports them. Every key is scanned once per refresh.",
     "allContainers": "All containers",
     "topCount": "Show",
-    "keysScanned": "{{count}} keys scanned",
+    "keysScanned_one": "{{count, number}} key scanned",
+    "keysScanned_other": "{{count, number}} keys scanned",
     "rehydrateMemory": "Rehydration reconciles the database with extent files on disk. A Memory-mode node has neither, so it does not apply here."
   },
   "requests": {
@@ -724,7 +726,8 @@
     },
     "gaugeLabel": "Memory used against the limit",
     "noKeys": "No keys yet.",
-    "keysCount": "{{count}} keys",
+    "keysCount_one": "{{count, number}} key",
+    "keysCount_other": "{{count, number}} keys",
     "accounted": "Accounted",
     "idle": "Idle",
     "policy": "Eviction policy",
@@ -964,9 +967,11 @@
     "listTitle": "Backups",
     "listHelp": "Backups share extents with live objects, so a backup costs little until the originals change.",
     "count": "Backups",
-    "completedCount": "{{count}} completed",
+    "completedCount_one": "{{count, number}} completed",
+    "completedCount_other": "{{count, number}} completed",
     "retained": "Retained",
-    "retainedExtents": "{{count}} extents",
+    "retainedExtents_one": "{{count, number}} extent",
+    "retainedExtents_other": "{{count, number}} extents",
     "unreferenced": "Unreferenced",
     "referencedExtents": "Referenced extents",
     "extents": "Extents",

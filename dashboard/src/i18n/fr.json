@@ -144,7 +144,8 @@
     "snapshotWritten": "Écrits",
     "snapshotFailed": "En échec",
     "attentionMemory": "L'utilisation de la mémoire atteint {{percent}} de la limite.",
-    "attentionSnapshots": "{{count}} écritures d'instantanés ont échoué."
+    "attentionSnapshots_one": "{{count, number}} écriture d'instantané a échoué.",
+    "attentionSnapshots_other": "{{count, number}} écritures d'instantanés ont échoué."
   },
   "range": {
     "hour": "Dernière heure",
@@ -426,7 +427,8 @@
     "topKeysHelp": "En octets comptabilisés, comme les rapporte MEMORY USAGE. Chaque clé est analysée une fois par actualisation.",
     "allContainers": "Tous les conteneurs",
     "topCount": "Afficher",
-    "keysScanned": "{{count}} clés analysées",
+    "keysScanned_one": "{{count, number}} clé analysée",
+    "keysScanned_other": "{{count, number}} clés analysées",
     "rehydrateMemory": "La réhydratation réconcilie la base de données avec les fichiers d'extents sur disque. Un nœud en mode Mémoire n'a ni l'un ni l'autre, elle ne s'applique donc pas ici."
   },
   "requests": {
@@ -724,7 +726,8 @@
     },
     "gaugeLabel": "Mémoire utilisée par rapport à la limite",
     "noKeys": "Aucune clé pour le moment.",
-    "keysCount": "{{count}} clés",
+    "keysCount_one": "{{count, number}} clé",
+    "keysCount_other": "{{count, number}} clés",
     "accounted": "Comptabilisée",
     "idle": "Inactive",
     "policy": "Politique d'éviction",
@@ -964,9 +967,11 @@
     "listTitle": "Sauvegardes",
     "listHelp": "Les sauvegardes partagent des extents avec les objets actifs : une sauvegarde coûte donc peu tant que les originaux ne changent pas.",
     "count": "Sauvegardes",
-    "completedCount": "{{count}} terminées",
+    "completedCount_one": "{{count, number}} terminée",
+    "completedCount_other": "{{count, number}} terminées",
     "retained": "Conservés",
-    "retainedExtents": "{{count}} extents",
+    "retainedExtents_one": "{{count, number}} extent",
+    "retainedExtents_other": "{{count, number}} extents",
     "unreferenced": "Non référencés",
     "referencedExtents": "Extents référencés",
     "extents": "Extents",
