@@ -2079,13 +2079,13 @@ verify against a server built from B. About 9 agent-days in total, about 4 elaps
 - [x] **M24-08** S3: ListObjects (v1 and v2) omits keys that are not valid UTF-8 or not XML 1.0
   representable, with a debug log line; PUT, multipart initiate, and copy refuse keys containing NUL
   (400 `InvalidArgument`).
-- [ ] **M24-09** Dashboard: `formatKey`, badges, `keyBase64` on every object call, empty-key action
+- [x] **M24-09** Dashboard: `formatKey`, badges, `keyBase64` on every object call, empty-key action
   gating, command console `KeyBase64` and `""`, i18n in six locales, vitest and Playwright cases.
-- [ ] **M24-10** SDKs: binary keys and the empty key in C#, Python, and JavaScript per M24.7, models
+- [x] **M24-10** SDKs: binary keys and the empty key in C#, Python, and JavaScript per M24.7, models
   with `KeyBytes`/`key_bytes`/`keyBytes`, READMEs and walkthroughs, tests against both modes.
-- [ ] **M24-11** Postman "Binary and empty keys" folder with saved examples and `pm.test` assertions;
+- [x] **M24-11** Postman "Binary and empty keys" folder with saved examples and `pm.test` assertions;
   Newman green.
-- [ ] **M24-12** Documentation per M24.7, humanizer pass, no em-dashes.
+- [x] **M24-12** Documentation per M24.7, humanizer pass, no em-dashes.
 - [ ] **M24-13** Tests: T-BIN and T-EMK parity scripts for every family in RESP2 and RESP3 against
   Redis 8.12.1 on both targets; `RedisParityRunner.CleanAsync` and the fuzz cleanup send raw bytes
   (`RawResp.CommandAsync(byte[][])`); `RedisScript.Database` 13 plus a cross-run lock for empty-key
@@ -4628,3 +4628,28 @@ deviation from this plan (new decisions go into §2 as well).
   keyBase64 together" request expects 400 for the same bytes twice (now 200), its `REST_API.md` says
   the query parameter wins on `/command` (now 400 when sources differ), and it reads `PrefixesBase64`
   inside `index_definition` (the server puts it at the top level; the C# SDK reads either).
+- **2026-12-06: M24-09 to M24-12 merged into `m24-clients` and verified against the merged server.**
+  Merged feature (M24-07/08, M25 dashboard and clients) into `m24-clients`. Conflicts: `CHANGELOG.md`
+  (both kept, CRLF kept), `MCP_API.md`, `REST_API.md`, `WEBSOCKETS_API.md` (feature's key-source wording),
+  `RESP_API.md` (the branch's text-protocol bullet), `S3_API.md` (feature's listing row), the two Object
+  details modals (the branch's key subtitle with feature's `size="full"`), the Postman variables
+  (`binVersion` and the Analytics ones), `postman/README.md`, `SdkSuites.cs` (key and analytics suites),
+  and the imports of `mappers.ts` and `models.py`; no line-ending conflicts. The four known differences
+  now follow the server: the Postman request "key and keyBase64 naming different keys (400)" sends
+  `bo/x` and `bo/\xff` (both 400 requests assert the server's message); `REST_API.md`, `DATA_TYPES.md`,
+  and `postman/README.md` say disagreeing sources are 400; `PrefixesBase64` is read only at the top
+  level of `/indexes/{name}` in the three SDKs and the dashboard; and the C# clients no longer refuse
+  `Key` with `KeyBase64` (Python keeps the text when both arrive). Also: C# typed helpers gained
+  `byte[]` overloads (clarification 13; not `StreamReadGroupAsync`, whose key follows `STREAMS`), the
+  CHANGELOG notes the nullable SDK `Key`, the Analytics key label uses the M24 quoted form, and
+  `qa/modals.mjs` gained the binary and empty key cases. Checks against a Memory and a Durable node
+  built from the merged tree (binary and empty keys loaded over RESP): solution and C# SDK build with
+  zero warnings; C# 73 passed, 0 failed, 12 skipped on each node; Python 131 passed and 12 skipped
+  (Memory), 129 and 14 (Durable); JavaScript 104 passed and 12 skipped (Memory), 102 and 14 (Durable);
+  every skip is an analytics case (no M25 server yet) or the other mode's case. Newman over the whole
+  collection: every folder except Analytics passes on both nodes (Binary and empty keys 26 requests,
+  65 of 65 assertions); the Analytics folder's 73 assertions fail because the server does not serve
+  `/v1.0/admin/analytics` yet (M25-14). Dashboard lint clean, vitest 231 of 231 (a CSV-download test
+  removed its `revokeObjectURL` stub before the deferred revoke ran; fixed), build clean; the visual,
+  locale, and modal sweeps are clean on both nodes. Open: the Postman Analytics folder and the SDK
+  analytics live tests wait for the M25 server.
