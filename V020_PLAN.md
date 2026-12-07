@@ -1615,11 +1615,11 @@ Every step here happens after M22 is closed.
   manifests, `dashboard/package.json` and lock (preserving CRLF), `docker/.env`, compose files, build
   scripts, `DOCKERHUB_README.md`, the Postman collection, and the README version badge, with the
   README stating the release is alpha.
-- [ ] **M23-06** Commit the final changes on `feature/v0.2.0`, merge `feature/v0.2.0` into `main`,
+- [x] **M23-06** Commit the final changes on `feature/v0.2.0`, merge `feature/v0.2.0` into `main`,
   and push `main` (and the branch) to GitHub.
-- [ ] **M23-07** Run `build-all.sh v0.2.0` from `main` and confirm the `v0.2.0` and `latest` tags of
+- [x] **M23-07** Run `build-all.sh v0.2.0` from `main` and confirm the `v0.2.0` and `latest` tags of
   `jchristn77/pepperx-server` and `jchristn77/pepperx-dashboard` are published.
-- [ ] **M23-08** Remind the owner to integrate v0.2.0 into Switchboard.
+- [x] **M23-08** Remind the owner to integrate v0.2.0 into Switchboard.
 
 **Definition of done:** every Redis data type (core and Redis 8, plus the Query Engine) is native in both modes, atomic, cluster-wide in
 Durable mode, and reply-identical to the pinned Redis; Memory mode serves them on a single node
@@ -4891,3 +4891,11 @@ deviation from this plan (new decisions go into §2 as well).
   record landed (now reads until the gauge and the recorder agree, as T-ANL-53 and T-ANL-89 do). After
   the fixes: DurableEngine 53 of 53; Telemetry 37 of 37 in three runs. No product code changed.
   M23-03 ticked.
+- **2026-12-07: M23-06 to M23-08 (release, owner's go-ahead).** STATE.md deleted. `feature/v0.2.0`
+  merged into `main` (`410c6a2`, no conflicts: `main` had no commits of its own) and both pushed.
+  `build-all.sh v0.2.0` from `main` published `jchristn77/pepperx-server` and
+  `jchristn77/pepperx-dashboard` at `v0.2.0` and `latest` (Docker Hub shows each `latest` digest equal
+  to its `v0.2.0`). `PepperX.Sdk` 0.2.0 and its symbols package pushed to NuGet. The Python (`pepperx`)
+  and JavaScript (`@pepperx/sdk`) packages were not published: this machine has no npm login or PyPI
+  credentials. The owner's local stack runs the published `v0.2.0` images with its volumes kept. The
+  owner was reminded to integrate v0.2.0 into Switchboard.
