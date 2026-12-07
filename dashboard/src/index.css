@@ -20,11 +20,10 @@
   --color-text-muted: #7b8794;
   --color-text-inverse: #ffffff;
 
-  /* Brand and status. The accent is indigo, not red: red is reserved for danger, and an active nav
-   * item or primary button should not read as an error. */
-  --color-accent: #4f46e5;
-  --color-accent-hover: #4338ca;
-  --color-accent-soft: #eef0fe;
+  /* Brand and status */
+  --color-accent: #b8253c;
+  --color-accent-hover: #9c1d32;
+  --color-accent-soft: #fdeef1;
   --color-success: #1a7f47;
   --color-success-soft: #e6f4ec;
   --color-warning: #a86a00;
@@ -97,9 +96,9 @@
   --color-text-muted: #7d8b9a;
   --color-text-inverse: #0f141a;
 
-  --color-accent: #a5b4fc;
-  --color-accent-hover: #c7d2fe;
-  --color-accent-soft: #252a4a;
+  --color-accent: #f2637a;
+  --color-accent-hover: #ff7d90;
+  --color-accent-soft: #3a1c24;
   --color-success: #4ac585;
   --color-success-soft: #14301f;
   --color-warning: #e0a34a;

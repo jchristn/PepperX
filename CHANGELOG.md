@@ -14,8 +14,6 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Changed
 
-- **Dashboard accent is indigo, not red**, in both themes. Red is reserved for danger, so the active
-  nav item and primary buttons no longer read as errors.
 - **Home's "failed requests" link opens Analytics, Request history filtered to failures**, for the
   same window as Home (`/analytics/requests?range=<range>&outcome=failure`). Request history has a new
   Outcome filter, and it is reflected in the URL.
