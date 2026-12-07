@@ -601,8 +601,16 @@ namespace Test.Shared.Suites
                     using (TelemetryCapture capture = new TelemetryCapture())
                     {
                         await AnalyticsTestApi.GetJsonAsync(server, "/v1.0/admin/stats", 200, ct);
-                        capture.Collect();
-                        double? series = capture.Observe("pepperx.analytics.series");
+                        // The request is recorded after its response is sent, so the count can still move: read until
+                        // the gauge and the recorder agree.
+                        double? series = null;
+                        for (int attempt = 0; attempt < 50; attempt++)
+                        {
+                            if (attempt > 0) await Task.Delay(100, ct);
+                            capture.Collect();
+                            series = capture.Observe("pepperx.analytics.series");
+                            if (series.HasValue && series.Value == server.Server.Analytics!.Recorder.SeriesCount) break;
+                        }
                         Check.True(series.HasValue && series.Value >= 1, "series observed");
                         Check.Equal((double)server.Server.Analytics!.Recorder.SeriesCount, series!.Value, "equals the recorder's count");
                     }

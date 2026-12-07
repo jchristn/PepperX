@@ -763,9 +763,9 @@ namespace Test.Shared.Suites
                     ContainerResponse c = await DurableTestHelper.NewContainerAsync(stack, ct);
                     await DurableTestHelper.ExecAsync(stack.Db,
                         "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, storage_driver, storage_location, value_type) " +
-                        "SELECT 'ks' || g, @p0, 'key:' || g, 'Active', 0, '', 'Disk', '', CASE WHEN g % 10 = 0 THEN 1 ELSE 0 END FROM generate_series(1, @p1) g; " +
+                        "SELECT 'ks' || g, @p0, convert_to('key:' || g, 'UTF8'), 'Active', 0, '', 'Disk', '', CASE WHEN g % 10 = 0 THEN 1 ELSE 0 END FROM generate_series(1, @p1) g; " +
                         "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, storage_driver, storage_location, expires_utc) " +
-                        "SELECT 'kx' || g, @p0, 'expired:' || g, 'Active', 0, '', 'Disk', '', now() - interval '1 hour' FROM generate_series(1, 10000) g; ANALYZE extents;",
+                        "SELECT 'kx' || g, @p0, convert_to('expired:' || g, 'UTF8'), 'Active', 0, '', 'Disk', '', now() - interval '1 hour' FROM generate_series(1, 10000) g; ANALYZE extents;",
                         ct, c.Id, keyCount);
                     DataTypeContext context = new DataTypeContext(new DataTypeContainer(c.Id, c.Name, 0));
                     await body(stack.CreateEngine(), context, ct);

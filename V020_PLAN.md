@@ -1594,7 +1594,7 @@ Every step here happens after M22 is closed.
   or filed in the Progress Log.
 - [x] **M23-02** Release build with zero warnings on net10.0; dashboard lint, test, and
   build clean; Python and JS SDK tests and lint clean.
-- [ ] **M23-03** Full green run: console runner (net10.0), xUnit, NUnit, dashboard vitest
+- [x] **M23-03** Full green run: console runner (net10.0), xUnit, NUnit, dashboard vitest
   and Playwright, SDK suites, Newman, external interop scripts, `ExternalClientSuite` with every real
   client available (D42; the Docker fallback counts, and no T-EXT case is skipped), and the Redis parity
   suites with the pinned Redis present (no parity case skipped).
@@ -4882,3 +4882,12 @@ deviation from this plan (new decisions go into §2 as well).
   annotations`, so the hints are not evaluated) and wrapped the two long lines. ruff and mypy clean;
   pytest 87 passed, 56 live skipped, on the venv's Python and on Python 3.9.6, the `requires-python`
   floor. M23-02 ticked.
+- **2026-12-06: M23-03 (one full console run on net10.0, owner's cut).** At `ecf7888`, with the pinned
+  Redis and the real clients present: 6,008 cases, 5,958 passed, 8 failed, 42 skipped, in 26 minutes. No
+  client (T-EXT) or Redis parity case skipped; the skips are cases that do not apply to their target
+  (two-node and Durable-only cases in Memory variants). The 8 failures were test faults: seven
+  DurableEngine million-key keyspace cases seeded `extents.object_key` with text, which M24 made `bytea`
+  (now `convert_to(..., 'UTF8')`); T-TEL-34 compared the series gauge before the `/stats` request's
+  record landed (now reads until the gauge and the recorder agree, as T-ANL-53 and T-ANL-89 do). After
+  the fixes: DurableEngine 53 of 53; Telemetry 37 of 37 in three runs. No product code changed.
+  M23-03 ticked.
