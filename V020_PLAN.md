@@ -2909,7 +2909,7 @@ from B. About 17 agent-days in total, about 6 elapsed with five agents.
 - [x] **M25-07** REST routes and `AnalyticsOpenApi` per M25.6 (tag **Analytics**, schemas, examples, the
   `400` cases); settings fields and block view with `AppliedLive`/`RestartRequired` and the environment
   override; `AnalyticsBytes`/`AnalyticsMaxBytes` in Memory statistics. T-ANL-73 to 88.
-- [ ] **M25-08** WebSocket `Analytics` operation (`WsAnalyticsRequest`) and MCP `pepperx_analytics`
+- [x] **M25-08** WebSocket `Analytics` operation (`WsAnalyticsRequest`) and MCP `pepperx_analytics`
   (camelCase schema, descriptive text), both answering with the REST body for each view.
 - [x] **M25-09** Telemetry per M25.9: REST response sizes recorded, the six recorder instruments,
   the overview dashboard row. T-TEL-31 to 37.
