@@ -3,7 +3,7 @@
 Add S3 multipart upload support to the S3 protocol surface: `CreateMultipartUpload`, `UploadPart`,
 `CompleteMultipartUpload`, `AbortMultipartUpload`, `ListParts`, and `ListMultipartUploads`. Parts are
 staged on shared storage, tracked in the metadata database, and, on completion, assembled into a
-**single immutable extent** through the existing write path, so nothing about PepperX's read, cache,
+single immutable extent through the existing write path, so nothing about PepperX's read, cache,
 coherence, or rehydration model has to change.
 
 **Status:** ✅ **Complete** (2026-07-26). All phases M0–M9 done: S3 multipart upload (incl.
@@ -36,11 +36,11 @@ multipart uploads:
 
 ## 0. How to use this document
 
-- Work the **phases (M0–M9) in order**. Each phase has checkbox tasks `- [ ] **Mxx-yy**`; flip to
+- Work the phases (M0–M9) in order. Each phase has checkbox tasks `- [ ] **Mxx-yy**`; flip to
   `- [x]` as you complete them, and append a note to the [Progress Log](#appendix-a-progress-log)
   at each phase gate.
-- Every phase ends with **Conformance gates**, do not close the phase until they pass.
-- All C# conforms to the **Non-Negotiable Code Conformance Rules** in
+- Every phase ends with Conformance gates; do not close the phase until they pass.
+- All C# conforms to the Non-Negotiable Code Conformance Rules in
   [`PEPPERX_PLAN.md` §6](PEPPERX_PLAN.md) (distilled from `c:\code\agents\requirements\CODE_STYLE.md`
   and `BACKEND_ARCHITECTURE.md`). The rules that bite hardest here are called out in
   [§8](#8-conformance-rules-that-apply-most-here).
@@ -50,8 +50,8 @@ multipart uploads:
   `Classes/CleanupManager.cs`. Where less3 and PepperX's architecture disagree, this plan follows
   PepperX (immutable extents, multi-node shared storage, provider-neutral database); the divergences
   are called out in the [Decision Log](#2-decision-log).
-- The S3Server 7.3.0 multipart surface is already present in the referenced package, the object and
-  bucket callbacks exist and simply aren't assigned today, so the library returns `NotImplemented`.
+- The S3Server 7.3.0 multipart surface is already present in the referenced package. The object and
+  bucket callbacks exist but aren't assigned today, so the library returns `NotImplemented`.
   See [§3](#3-the-s3server-multipart-surface).
 
 ---
@@ -67,28 +67,28 @@ for the CLI by default), so "make `aws s3 cp` of a 200 MB file work" is the conc
 
 Multipart is the mechanism S3 clients use to move objects that are too large or too slow for one
 request. PepperX already accepts single-request uploads up to `Storage.MaxObjectBytes` (5 GiB), so the
-value here is not a higher ceiling, it is **resumability, parallel part upload, and SDK
-compatibility**. A client that loses its connection after 180 of 200 parts re-sends 20, not 200.
+value here is not a higher ceiling; it is resumability, parallel part upload, and SDK
+compatibility. A client that loses its connection after 180 of 200 parts re-sends 20, not 200.
 
 The completed object is an ordinary extent. Because assembly runs through
 `ObjectWriteService.WriteAsync`, the object participates in write-through caching, coherence, cluster
-delete-blocks-reads, and rehydration with **zero new code in any of those paths**. Multipart is an
-S3-surface concern plus a staging area plus two database tables. That containment is the whole design.
+delete-blocks-reads, and rehydration with zero new code in any of those paths. Multipart is an
+S3-surface concern plus a staging area plus two database tables.
 
-**In scope:** the six multipart operations over S3; **`UploadPartCopy`** (copy-source header on
-`UploadPart`) and **pagination** for `ListParts`/`ListMultipartUploads`, both required, real S3
+**In scope:** the six multipart operations over S3; `UploadPartCopy` (copy-source header on
+`UploadPart`) and pagination for `ListParts`/`ListMultipartUploads`, both required because real S3
 clients depend on them ([D12](#2-decision-log)); shared-storage part staging; the metadata tables via
-an idempotent startup migration; assembly into one extent; **a stored content MD5 alongside the
-existing SHA-256 on every object, and both hashes on every staged part** ([D3](#2-decision-log)); the
+an idempotent startup migration; assembly into one extent; a stored content MD5 alongside the
+existing SHA-256 on every object, and both hashes on every staged part ([D3](#2-decision-log)); the
 S3 ETag as a response-DTO value derived from MD5; abort and 7-day expiry with janitor-driven GC;
-multi-node completion; **a required dashboard view of in-progress uploads**
+multi-node completion; a required dashboard view of in-progress uploads
 ([M8-05](#phase-m8-postman-dashboard--documentation)); Postman, `REST_API.md`, `S3_API.md`, `README.md`,
 `DOCKERHUB_README.md`, `CHANGELOG.md` updates; the `tests/AwsCliTest.bat` and `tests/MinioClientTest.bat`
 harnesses; Touchstone tests across all runners.
 
 **Out of scope:** versioning, ACLs, encryption, and everything else already listed under "What is not
-implemented" in `S3_API.md`; any REST/RESP/WS/MCP *multipart* surface, multipart is an S3 protocol
-concept and the REST SDKs already upload in one request, so the SDK upload paths are untouched (the
+implemented" in `S3_API.md`; any REST/RESP/WS/MCP *multipart* surface (multipart is an S3 protocol
+concept, and the REST SDKs already upload in one request, so the SDK upload paths are untouched; the
 REST object read/metadata responses do gain the new MD5 field, [D3](#2-decision-log)).
 
 ---
@@ -96,20 +96,20 @@ REST object read/metadata responses do gain the new MD5 field, [D3](#2-decision-
 ## 2. Decision Log
 
 Resolve these with the product owner before closing Phase M0. All are pre-resolved here to the design
-this plan builds; **D3** is the one with a user-visible behavior change and is called out again in the
+this plan builds; D3 is the one with a user-visible behavior change and is called out again in the
 gate for M5.
 
 | # | Decision | Resolution |
 |---|---|---|
-| **D1** | How a completed upload becomes an object | **Assemble into one immutable extent.** On `CompleteMultipartUpload`, stream the staged parts in ascending part order through a concatenating read-only stream into `ObjectWriteService.WriteAsync(...)`, which produces exactly one extent via the normal temp→hash→atomic-move path. The result is an ordinary object; the read, cache, coherence, and rehydration paths are untouched. **Rejected alternative:** store the object as a *manifest of part-extents* to avoid the assembly copy. It would break the one-extent-per-object assumption that range reads, the cache coherence token, and Rebuild all rely on, rippling through the entire core. Not worth it. |
+| **D1** | How a completed upload becomes an object | **Assemble into one immutable extent.** On `CompleteMultipartUpload`, stream the staged parts in ascending part order through a concatenating read-only stream into `ObjectWriteService.WriteAsync(...)`, which produces exactly one extent via the normal temp→hash→atomic-move path. The result is an ordinary object; the read, cache, coherence, and rehydration paths are untouched. **Rejected alternative:** store the object as a *manifest of part-extents* to avoid the assembly copy. It would break the one-extent-per-object assumption that range reads, the cache coherence token, and Rebuild all rely on, rippling through the entire core. |
 | **D2** | Where parts are staged | **On the shared storage root, via new `IExtentStorageDriver` methods**, keyed `_multipart/{uploadId}/{partNumber}`. less3 stages under a node-local temp directory because it is single-node; PepperX nodes are stateless and share storage, so a client can `UploadPart` on node 1 and `CompleteMultipartUpload` on node 2. Staged parts and their metadata rows must both be reachable cluster-wide. Node-local temp is explicitly wrong here. |
-| **D3** | Hashes and ETag | **Every object carries both a content MD5 and a content SHA-256; the S3 ETag is a DTO value derived from MD5.** PepperX already computes and stores SHA-256 (its native content hash). Add a **content MD5**, computed in the same streamed write pass, stored in a new nullable `extents.md5` column. The **internal model property is named `Md5`, never `ETag`**, `ETag` exists only on the S3 response DTOs. Every staged part likewise stores **both** its MD5 and SHA-256 (`multipart_parts.md5`, `multipart_parts.sha256`). S3 ETag rules the surface must honor: the per-part `UploadPart` response ETag is the part's MD5; the `CompleteMultipartUpload` ETag is `hex(MD5(concat of the raw per-part MD5 bytes)) + "-" + partCount`. That multipart form is **not** the object's content MD5 and cannot be recomputed after the parts are cleaned up, so it is persisted in a nullable `extents.etag` column (an internal S3-surface cache, set only on multipart completion; null for single-part). The S3 DTO returns `ETag = etag ?? md5`. **This also fixes an existing inconsistency:** today `GetObject` returns an MD5 ETag computed on the fly (`S3ProtocolHandler` line 284) while `HeadObject`/`ListObjects` return SHA-256 (lines 195, 309), three paths, two different ETags for one object. After the fix all three return the same MD5-based ETag. **Behavior change to note:** `HeadObject`/`ListObjects` return MD5 (matching real S3) instead of SHA-256, correct behavior, removes a real bug, but visible to any client that was reading SHA-256 out of the ETag field. SHA-256 remains available (REST object metadata exposes both `md5` and `sha256`; S3 GET/HEAD may also surface it via `x-amz-checksum-sha256`). |
-| **D4** | Upload/part persistence | **Two new tables**, `multipart_uploads` and `multipart_parts`, added by a **new versioned migration (schema v4)** using `CREATE TABLE IF NOT EXISTS` (idempotent, applied at startup, version-gated by `schema_migrations`). Mirrors less3's `uploads`/`uploadparts` but PepperX-shaped: `PrettyId` string keys, tenant-neutral (PepperX has no tenants), provider-neutral interface. |
+| **D3** | Hashes and ETag | **Every object carries both a content MD5 and a content SHA-256; the S3 ETag is a DTO value derived from MD5.** PepperX already computes and stores SHA-256 (its native content hash). Add a content MD5, computed in the same streamed write pass, stored in a new nullable `extents.md5` column. The internal model property is named `Md5`, never `ETag`; `ETag` exists only on the S3 response DTOs. Every staged part likewise stores both its MD5 and SHA-256 (`multipart_parts.md5`, `multipart_parts.sha256`). S3 ETag rules the surface must honor: the per-part `UploadPart` response ETag is the part's MD5; the `CompleteMultipartUpload` ETag is `hex(MD5(concat of the raw per-part MD5 bytes)) + "-" + partCount`. That multipart form is not the object's content MD5 and cannot be recomputed after the parts are cleaned up, so it is persisted in a nullable `extents.etag` column (an internal S3-surface cache, set only on multipart completion; null for single-part). The S3 DTO returns `ETag = etag ?? md5`. **This also fixes an existing inconsistency:** today `GetObject` returns an MD5 ETag computed on the fly (`S3ProtocolHandler` line 284) while `HeadObject`/`ListObjects` return SHA-256 (lines 195, 309): three paths, two different ETags for one object. After the fix all three return the same MD5-based ETag. **Behavior change to note:** `HeadObject`/`ListObjects` return MD5 (matching real S3) instead of SHA-256. That is correct and removes a real bug, but it is visible to any client that was reading SHA-256 out of the ETag field. SHA-256 remains available (REST object metadata exposes both `md5` and `sha256`; S3 GET/HEAD may also surface it via `x-amz-checksum-sha256`). |
+| **D4** | Upload/part persistence | **Two new tables**, `multipart_uploads` and `multipart_parts`, added by a new versioned migration (schema v4) using `CREATE TABLE IF NOT EXISTS` (idempotent, applied at startup, version-gated by `schema_migrations`). Mirrors less3's `uploads`/`uploadparts` but PepperX-shaped: `PrettyId` string keys, tenant-neutral (PepperX has no tenants), provider-neutral interface. |
 | **D5** | Abort and expiry | **7-day default expiry, swept by `JanitorService`.** `AbortMultipartUpload` deletes the staged parts and the rows immediately. Uploads never completed or aborted expire after `S3.MultipartUploadExpiryDays` (default 7, matching less3 and S3 convention); the janitor's periodic `RunOnceAsync` purges expired upload rows and their staged part blobs, plus any orphaned staging directory with no matching upload row (crash recovery). |
-| **D6** | Concurrency on the same upload | **Guarded.** `UploadPart` upserts on the unique `(upload_id, part_number)` index, re-uploading a part replaces it (last write wins, S3 semantics). `CompleteMultipartUpload` takes a PostgreSQL advisory lock on the upload id (the replace path already uses `pg_advisory_xact_lock`) and deletes the upload row transactionally as its last step, so a concurrent second `Complete` finds no upload and returns `NoSuchUpload`. A part uploaded concurrently with a `Complete` either lands before the lock or fails cleanly after the row is gone. |
+| **D6** | Concurrency on the same upload | **Guarded.** `UploadPart` upserts on the unique `(upload_id, part_number)` index; re-uploading a part replaces it (last write wins, S3 semantics). `CompleteMultipartUpload` takes a PostgreSQL advisory lock on the upload id (the replace path already uses `pg_advisory_xact_lock`) and deletes the upload row transactionally as its last step, so a concurrent second `Complete` finds no upload and returns `NoSuchUpload`. A part uploaded concurrently with a `Complete` either lands before the lock or fails cleanly after the row is gone. |
 | **D7** | Multi-node | Uploads and parts live in the shared database ([D4](#2-decision-log)) and parts on shared storage ([D2](#2-decision-log)), so any node serves any operation for any upload. No node affinity, no sticky sessions. |
-| **D8** | Rebuild interaction | In-progress uploads are transient state, not durable objects, there is no extent for an incomplete upload. A full `rehydrate --mode Rebuild`, which reconstructs the database from extent storage, **abandons in-flight uploads** (documented in `S3_API.md`); the janitor then reclaims the orphaned staging directories ([D5](#2-decision-log)). Completed objects are ordinary extents and rebuild normally. |
-| **D9** | Part validation | On `Complete`: parts must be strictly ascending with no duplicates; each supplied ETag must match the stored part MD5; every part except the last must be `>= S3.MultipartMinPartBytes` (default 5 MiB, S3's rule), the last part may be smaller; part numbers are `1..S3.MultipartMaxParts` (default 10000). Violations return `InvalidPart`, `InvalidPartOrder`, or `EntityTooSmall`. The assembled object is still subject to `Storage.MaxObjectBytes`. |
+| **D8** | Rebuild interaction | In-progress uploads are transient state, not durable objects; there is no extent for an incomplete upload. A full `rehydrate --mode Rebuild`, which reconstructs the database from extent storage, abandons in-flight uploads (documented in `S3_API.md`); the janitor then reclaims the orphaned staging directories ([D5](#2-decision-log)). Completed objects are ordinary extents and rebuild normally. |
+| **D9** | Part validation | On `Complete`: parts must be strictly ascending with no duplicates; each supplied ETag must match the stored part MD5; every part except the last must be `>= S3.MultipartMinPartBytes` (default 5 MiB, S3's rule), and the last part may be smaller; part numbers are `1..S3.MultipartMaxParts` (default 10000). Violations return `InvalidPart`, `InvalidPartOrder`, or `EntityTooSmall`. The assembled object is still subject to `Storage.MaxObjectBytes`. |
 | **D10** | Caching interaction | None special. The assembled object flows through `ObjectWriteService.WriteAsync`, so write-through caching (if the container has caching enabled) admits it exactly like any write, subject to the cacheable-size ceiling. Staged parts are never cached. |
 | **D11** | Configuration | New `S3Settings` fields: `MultipartEnabled` (default `true`), `MultipartUploadExpiryDays` (default 7, clamp 1–365), `MultipartMinPartBytes` (default 5 MiB, clamp 0–`MaxObjectBytes`), `MultipartMaxParts` (default 10000, clamp 1–10000). When `MultipartEnabled` is false the callbacks are not wired and the library returns `NotImplemented` as today. |
 | **D12** | UploadPartCopy + pagination: **required** | Both are implemented; some S3 clients depend on them. **`UploadPartCopy`:** S3Server 7.3.0 had no separate callback, so the operation originally arrived through the `UploadPart` callback carrying an `x-amz-copy-source` header. S3Server 8.x added `Object.UploadPartCopy` and never routes a copy to `UploadPart` (an unset callback answers 501 `NotImplemented`), so since v0.2.0 the handler is wired to `Object.UploadPartCopy`: the library parses and URL-decodes the source (`ctx.Request.CopySourceBucket`/`CopySourceKey`/`CopySourceVersionId`), the range (`CopySourceRangeStart`/`End`), and the `x-amz-copy-source-if-*` conditions; the handler checks the source exists and holds a string, evaluates the conditions (412 `PreconditionFailed`), requires the range to lie inside the source (416 `InvalidRange`), accepts only the `null` version id, stages the bytes through `MultipartUploadService.UploadPartCopyAsync`, and returns a `CopyPartResult` (ETag is the part MD5, `LastModified` the part's staging time). **Pagination:** `ListParts` honors `MaxParts` + `PartNumberMarker` and sets `NextPartNumberMarker`/`IsTruncated`; `ListMultipartUploads` honors `MaxUploads` + `KeyMarker`/`UploadIdMarker` and sets the `Next*` markers. The database list methods take limit + marker arguments and the service maps them to the S3 result models. |
@@ -121,7 +121,7 @@ gate for M5.
 
 S3Server 7.3.0 (the package PepperX already references) exposes the entire multipart callback surface.
 The handler assigns object and bucket callbacks in `S3ProtocolHandler.Start()`; the multipart ones are
-simply not set today. Wiring them is the whole protocol integration.
+not set today. Wiring them is the whole protocol integration.
 
 | S3 operation | Callback to assign | Delegate shape | Result / request type |
 |---|---|---|---|
@@ -137,7 +137,7 @@ simply not set today. Wiring them is the whole protocol integration.
 models (`InitiateMultipartUploadResult`, `Part`, `ListPartsResult`, `ListMultipartUploadsResult`,
 `CompleteMultipartUploadResult` with its own `ETag`) are all present in `S3ServerLibrary.S3Objects`.
 Confirm the exact delegate signatures against `S3Server.xml` in the local NuGet cache before wiring,
-match the assignment shape less3's `Program.cs` uses.
+and match the assignment shape less3's `Program.cs` uses.
 
 ---
 
@@ -171,12 +171,12 @@ match the assignment shape less3's `Program.cs` uses.
 
 ### 4.1 Why assembly is cheap enough
 
-The completed object is written once through the normal path. `ObjectWriteService.WriteAsync` takes a
-`Stream`; feed it a `ConcatReadStream` that opens each staged part in order and reads them
-back-to-back. No whole-object buffer in memory, the parts stream through. Peak extra disk during
-`Complete` is the staged parts (deleted right after) plus one extent's worth in the write temp before
-the atomic move. That is the same 2× transient cost less3 pays by concatenating into a temp file, but
-without the intermediate file: PepperX's write temp *is* the concatenation target.
+The completed object is written once through the normal path. `ObjectWriteService.WriteAsync` takes
+a `Stream`; feed it a `ConcatReadStream` that opens each staged part in order and reads them
+back-to-back. There is no whole-object buffer in memory; the parts stream through. Peak extra disk
+during `Complete` is the staged parts (deleted right after) plus one extent's worth in the write
+temp before the atomic move. That is the same 2× transient cost less3 pays by concatenating into a
+temp file, but without the intermediate file: PepperX's write temp *is* the concatenation target.
 
 ### 4.2 Complete flow (pseudocode)
 
@@ -266,7 +266,7 @@ new SchemaMigration(4, "S3 multipart uploads", new List<string>
 ```
 
 The `ON DELETE CASCADE` means deleting the upload row removes its part rows; the staged blobs are
-removed separately via `Storage.DeletePartsAsync` (storage and DB are distinct systems, never rely on
+removed separately via `Storage.DeletePartsAsync` (storage and DB are distinct systems; never rely on
 one to clean the other). `expires_utc` is set by the service at initiate time (`now + expiry`), not by
 a column default, so the expiry window is a configurable service concern ([D11](#2-decision-log)).
 
@@ -274,7 +274,7 @@ a column default, so the expiry window is a configurable service concern ([D11](
 
 | Table | Column | Model property | Notes |
 |---|---|---|---|
-| `multipart_uploads` | `id` | `MultipartUpload.Id` | `PrettyId` prefix `mpu_`; this **is** the S3 `UploadId` |
+| `multipart_uploads` | `id` | `MultipartUpload.Id` | `PrettyId` prefix `mpu_`; this is the S3 `UploadId` |
 | | `container_id` | `ContainerId` | FK to `containers` |
 | | `object_key` | `Key` | target object key |
 | | `content_type` | `ContentType` | nullable |
@@ -294,12 +294,12 @@ a column default, so the expiry window is a configurable service concern ([D11](
 ### 5.3 Validation and clamping
 
 Every value that enters from an S3 request or is read back from the database is null-checked and
-range-clamped in the model setters, never trusted as-is, the pattern the cache settings already
-follow (`CACHING.md` §5.3). `PartNumber` clamps to `1..MultipartMaxParts`. `Md5` setter rejects a
-null/empty or non-32-hex value with `ArgumentException`. `Tags` coalesces null to an empty dictionary.
-The `S3Settings` multipart tunables are public properties over private defaults with `Math.Clamp`
-ranges ([D11](#2-decision-log)), not `const` (Rule 6). `Converters` reads every column through the
-clamped setters so a hand-edited or legacy row is normalized on read.
+range-clamped in the model setters, never trusted as-is; this is the pattern the cache settings
+already follow (`CACHING.md` §5.3). `PartNumber` clamps to `1..MultipartMaxParts`. `Md5` setter
+rejects a null/empty or non-32-hex value with `ArgumentException`. `Tags` coalesces null to an empty
+dictionary. The `S3Settings` multipart tunables are public properties over private defaults with
+`Math.Clamp` ranges ([D11](#2-decision-log)), not `const` (Rule 6). `Converters` reads every column
+through the clamped setters so a hand-edited or legacy row is normalized on read.
 
 ---
 
@@ -334,7 +334,7 @@ clamped setters so a hand-edited or legacy row is normalized on read.
 | `src/PepperX.Core/Database/Postgresql/Implementations/PostgresqlExtentMethods.cs` | implement `SetEtagAsync`; read/write `md5` + `etag` |
 | `src/PepperX.Core/Database/Postgresql/Converters.cs` | read `md5` + `etag` into `ObjectMetadata`/extent |
 | `src/PepperX.Core/Storage/IExtentStorageDriver.cs` | add `WritePartAsync`, `OpenPartAsync`, `DeletePartAsync`, `DeletePartsAsync`, `CleanupOrphanedPartsAsync` |
-| `src/PepperX.Core/Storage/Disk/DiskExtentStorageDriver.cs` | implement part staging under `_multipart/{uploadId}/{partNumber}`; compute part MD5 **and** SHA-256 in one pass; add MD5 to extent `WriteAsync` |
+| `src/PepperX.Core/Storage/Disk/DiskExtentStorageDriver.cs` | implement part staging under `_multipart/{uploadId}/{partNumber}`; compute part MD5 and SHA-256 in one pass; add MD5 to extent `WriteAsync` |
 | `src/PepperX.Core/Storage/ExtentWriteResult.cs` | add `Md5` (computed in the same pass as SHA-256, [M1-05](#phase-m1-persistence-schema--driver)) |
 | `src/PepperX.Core/Storage/Format/ExtentHeader.cs` | carry `Md5` so the write result and read path agree |
 | `src/PepperX.Core/Models/ObjectMetadata.cs` | add `string? Md5` (content MD5) and `string? Etag` (multipart S3 ETag; null single-part), never a property literally named `ETag` for the content hash ([D3](#2-decision-log)) |
@@ -348,9 +348,9 @@ clamped setters so a hand-edited or legacy row is normalized on read.
 | `src/PepperX.Server/PepperXServer.cs` | construct `MultipartUploadService`; inject into `S3ProtocolHandler` and `JanitorService` |
 | `src/Test.Shared/ServiceStack.cs` | expose `MultipartUploadService` for tests |
 | `src/Test.Shared/PepperXSuites.cs` | register the four new suites |
-| `postman/PepperX.postman_collection.json` | new **Multipart** subfolder under S3 (§ M8) |
+| `postman/PepperX.postman_collection.json` | new Multipart subfolder under S3 (§ M8) |
 | `REST_API.md`, `S3_API.md`, `README.md`, `DOCKERHUB_README.md`, `CHANGELOG.md`, `postman/README.md` | document the capability (REST_API: the new `md5` field on object metadata) |
-| `dashboard/src/utils/api.js`, `dashboard/src/views/ContainersView.jsx`, `dashboard/src/i18n/*.json` | **required** in-progress-uploads view ([M8-05](#phase-m8-postman-dashboard--documentation)) |
+| `dashboard/src/utils/api.js`, `dashboard/src/views/ContainersView.jsx`, `dashboard/src/i18n/*.json` | required in-progress-uploads view ([M8-05](#phase-m8-postman-dashboard--documentation)) |
 | `src/PepperX.Server/Api/Rest/*Routes.cs` | REST read endpoint backing the dashboard uploads list (`GET /v1.0/containers/{container}/multipart-uploads`) |
 | `tests/AwsCliTest.bat`, `tests/MinioClientTest.bat` | add multipart round-trip coverage ([M8-06](#phase-m8-postman-dashboard--documentation)) |
 
@@ -361,10 +361,10 @@ clamped setters so a hand-edited or legacy row is normalized on read.
 `MultipartUploadService` (Core, no protocol types) is the single orchestration seam. It depends on
 `IMetadataDatabaseDriver`, `IExtentStorageDriver`, `ObjectWriteService`, `ContainerService` (to resolve
 the container), `S3Settings` (for the limits/expiry), and an optional `LoggingModule`. It does not
-reference S3Server, the handler maps S3Server request/response types to and from the service's typed
+reference S3Server; the handler maps S3Server request/response types to and from the service's typed
 requests, so the service stays protocol-agnostic and unit-testable without a live listener. The
 `CompleteMultipartUploadRequest` DTO is the handler's translation of S3Server's `CompleteMultipartUpload`
-into a Core type ([BACKEND_ARCHITECTURE](BACKEND_ARCHITECTURE) dependency-direction rule).
+into a Core type (`BACKEND_ARCHITECTURE.md` dependency-direction rule).
 
 The storage additions extend `IExtentStorageDriver` because staging is a storage concern and the seam
 is already driver-agnostic (only the disk driver exists). `WritePartAsync` streams a part to
@@ -375,7 +375,7 @@ upload row for crash recovery (called from the janitor).
 
 `ConcatReadStream` is a read-only, forward-only `Stream` that lazily opens each staged part via
 `Storage.OpenPartAsync` and reads them in sequence, so completion never buffers the whole object. It
-computes nothing, MD5 per part is already stored, and the assembled object's SHA-256/MD5 come from the
+computes nothing: MD5 per part is already stored, and the assembled object's SHA-256/MD5 come from the
 normal `WriteAsync` pass. Full dispose pattern; documented as not thread-safe (single consumer).
 
 ---
@@ -386,7 +386,7 @@ From [`PEPPERX_PLAN.md` §6](PEPPERX_PLAN.md), all 20 apply; the ones this featu
 
 - **No `var`; no tuples** (Rules 2, 3), `MultipartStageResult`, `MultipartStage`, and every service
   return is a named type, not a tuple. The part MD5 + size + location travel as a class.
-- **One public type per file; no partial classes** (Rule 4), every new type is its own file.
+- **One public type per file; no partial classes** (Rule 4); every new type is its own file.
 - **XML docs on all public members** with defaults/ranges and `<exception>` (Rule 5); none on private.
 - **Public `LikeThis`, private `_LikeThis`**; the `S3Settings` multipart tunables are public properties
   over private defaults, not `const` (Rule 6).
@@ -396,7 +396,7 @@ From [`PEPPERX_PLAN.md` §6](PEPPERX_PLAN.md), all 20 apply; the ones this featu
   `ConfigureAwait(false)`** (Rule 8).
 - **Full dispose pattern; classic `using (...) {}`** (Rule 11), `ConcatReadStream` and every part
   stream opened during assembly.
-- **No `Console.WriteLine` in `PepperX.Core`** (Rule 14), use the injected `LoggingModule`.
+- **No `Console.WriteLine` in `PepperX.Core`** (Rule 14); use the injected `LoggingModule`.
 - **Typed request/response DTOs; no `JsonElement` navigation** (Rule 16), `CompleteMultipartUploadRequest`.
 - **Handwritten SQL in `Queries/`, parameterized via Npgsql** (Rule 17), `MultipartQueries`.
 - **IDs via `PrettyId` with fixed prefixes** (Rule 18), `mpu_`, `mpp_` in `Constants.cs`.
@@ -407,7 +407,7 @@ From [`PEPPERX_PLAN.md` §6](PEPPERX_PLAN.md), all 20 apply; the ones this featu
 
 ## 9. Requirements compliance (`c:\code\agents\requirements`)
 
-Conformance with the requirements repository is **mandatory**, for the new code and for the existing
+Conformance with the requirements repository is mandatory, for the new code and for the existing
 paths it touches. Where a requirement and a local reference app (less3) conflict, the requirement wins
 (`EXAMPLE_APPLICATIONS.md`). Each phase gate re-checks the relevant document; **M9** is the final audit.
 
@@ -418,7 +418,7 @@ paths it touches. Where a requirement and a local reference app (less3) conflict
 | `BACKEND_TEST_ARCHITECTURE.md` | All of Phase **M7**, Touchstone descriptors, runner-agnostic (console/xUnit/NUnit), skip-on-no-DB, suites registered in `PepperXSuites.All`. |
 | `REPOSITORY_REQUIREMENTS.md` | File placement under `src/`; `DOCKERHUB_README.md` kept in sync with `README.md`; `CHANGELOG.md` entry; no build artifacts committed. |
 | `WRITING_DOCUMENTS.md` | This plan and the doc updates in Phase **M8**, accurate prose, commands executed once against a live node before they are written down. |
-| `FRONTEND_ARCHITECTURE.md` / `DASHBOARD_STYLE_AND_USABILITY.md` / `I18N.md` | The **required** in-progress-uploads dashboard panel ([M8-05](#phase-m8-postman-dashboard--documentation)), `ApiClient` single access point, component structure, operator-console clarity, every string through `t()` with locale key-parity. |
+| `FRONTEND_ARCHITECTURE.md` / `DASHBOARD_STYLE_AND_USABILITY.md` / `I18N.md` | The required in-progress-uploads dashboard panel ([M8-05](#phase-m8-postman-dashboard--documentation)), `ApiClient` single access point, component structure, operator-console clarity, every string through `t()` with locale key-parity. |
 | `AUTHENTICATION.md` | **Explicit divergence (inherited):** PepperX is unauthenticated by design ([D13](#2-decision-log)). No new auth surface. |
 | `EXAMPLE_APPLICATIONS.md` | less3 is the reference to mirror; when it conflicts with a requirement or with PepperX's multi-node/immutable-extent model, the requirement and PepperX win. |
 
@@ -444,7 +444,7 @@ paths it touches. Where a requirement and a local reference app (less3) conflict
   defaults, documented ranges (Rule 6/7). Reflect them in the default `pepperx.json` and settings docs.
 - [x] **M0-07** `ObjectMetadata.cs`, add `string? Md5` (content MD5; null for legacy objects) and
   `string? Etag` (multipart S3 ETag `digest-N`; null for single-part). XML docs make clear `Md5` is
-  the content hash and `Etag` is the S3-surface multipart value; there is **no** property named `ETag`
+  the content hash and `Etag` is the S3-surface multipart value; there is no property named `ETag`
   for the content hash ([D3](#2-decision-log)). Add `Md5` to `ObjectWriteResponse` too.
 
 **Conformance gate:** zero-warning build (net8.0 + net10.0); §6 audit of the new files; the new
@@ -469,10 +469,10 @@ paths it touches. Where a requirement and a local reference app (less3) conflict
 - [x] **M1-04** `IMetadataDatabaseDriver` + `PostgresqlMetadataDatabaseDriver`, expose
   `MultipartUploads`.
 - [x] **M1-05** **Content MD5 in the write path (D3).** Extend `ExtentWriteResult` and `ExtentHeader`
-  with `Md5` and compute MD5 alongside SHA-256 in `DiskExtentStorageDriver.WriteAsync` in the **same**
+  with `Md5` and compute MD5 alongside SHA-256 in `DiskExtentStorageDriver.WriteAsync` in the same
   streamed pass (a second `IncrementalHash`, no second read). `Converters` reads the `md5` and `etag`
   columns into `ObjectMetadata`. `ObjectWriteService.WriteAsync` persists `md5 = writeResult.Md5` on
-  **every** write (single-part and the multipart assembly), so `GetObject`/`HeadObject`/`ListObjects`
+  every write (single-part and the multipart assembly), so `GetObject`/`HeadObject`/`ListObjects`
   return one consistent MD5-based ETag ([M5-07](#phase-m5-s3-protocol-wiring--etag-consistency)).
 - [x] **M1-06** `IExtentMethods`, create/replace carry `md5` (nullable); add
   `SetEtagAsync(extentId, etag, token)` (parameterized `UPDATE extents SET etag = @etag WHERE id = @id`)
@@ -491,7 +491,7 @@ an already-migrated DB (version-gated); a DB pre-carrying the columns still init
   `DeletePartsAsync(uploadId)`; `CleanupOrphanedPartsAsync(olderThan, knownUploadIds)` → count. XML
   docs incl. the `_multipart/{uploadId}/{partNumber}` layout and durability guarantee.
 - [x] **M2-02** `DiskExtentStorageDriver`, implement all five. Stage under a `_multipart` root beside
-  the extent tree on the **shared** storage root ([D2](#2-decision-log)); write temp→move for
+  the extent tree on the shared storage root ([D2](#2-decision-log)); write temp→move for
   durability; compute MD5 while streaming; `DeletePartsAsync` removes the upload's directory;
   `CleanupOrphanedPartsAsync` removes staging dirs whose upload id is not in the known set and whose
   mtime is older than the threshold. Reuse the existing transient-IO retry the extent delete path uses.
@@ -526,7 +526,7 @@ files; `CleanupOrphanedPartsAsync` removes only unknown, aged directories.
 - [x] **M3-05** `AbortAsync(container, key, uploadId)`, delete staged parts + rows; idempotent
   (aborting an unknown upload is a no-op or `NoSuchUpload`, matching S3).
 - [x] **M3-06** `ListPartsAsync(uploadId, partNumberMarker, maxParts)` / `ListUploadsAsync(containerId,
-  keyMarker, uploadIdMarker, maxUploads)`, **paginated** ([D12](#2-decision-log)). Return the page of
+  keyMarker, uploadIdMarker, maxUploads)`, paginated ([D12](#2-decision-log)). Return the page of
   rows plus enough state for the handler to set `Next*`/`IsTruncated`. The DB methods take the marker +
   limit; the service maps to Core page models.
 - [x] **M3-08** **UploadPartCopy** support ([D12](#2-decision-log)): `UploadPartCopyAsync(container,
@@ -568,7 +568,7 @@ its rows and its staged directory.
   disabled (library returns `NotImplemented`).
 - [x] **M5-02** `CreateMultipartUploadAsync`, parse `x-amz-tagging` (reuse `ParseAmzTagging`) and
   content type; call `InitiateAsync`; return `InitiateMultipartUploadResult(bucket, key, uploadId)`.
-- [x] **M5-03** `UploadPartAsync`, if `x-amz-copy-source` is present, this is **UploadPartCopy**
+- [x] **M5-03** `UploadPartAsync`, if `x-amz-copy-source` is present, this is UploadPartCopy
   ([D12](#2-decision-log)): parse the source `bucket/key` (URL-decoded) and optional
   `x-amz-copy-source-range`, call `UploadPartCopyAsync`, and return a `CopyPartResult`
   (`ETag`, `LastModified`). Otherwise read `ctx.Request.UploadId`/`PartNumber`/`Data` (wrap
@@ -578,7 +578,7 @@ its rows and its staged directory.
   to `CompleteMultipartUploadRequest`; call `CompleteAsync`; return `CompleteMultipartUploadResult`
   with `Bucket`, `Key`, `Location`, and the `"\"…-N\""` ETag.
 - [x] **M5-05** `AbortMultipartUploadAsync` / `ReadPartsAsync` / `ReadMultipartUploadsAsync`, map to
-  the service; **honor pagination** ([D12](#2-decision-log)): `ReadParts` reads `ctx.Request.MaxParts`
+  the service; honor pagination ([D12](#2-decision-log)): `ReadParts` reads `ctx.Request.MaxParts`
   + `PartNumberMarker` and sets `Parts`, `MaxParts`, `PartNumberMarker`, `NextPartNumberMarker`,
   `IsTruncated`; `ReadMultipartUploads` reads `MaxUploads` + `KeyMarker`/`UploadIdMarker` and sets the
   `Next*` markers + `IsTruncated`. Fill the fixed `pepperx` owner/initiator.
@@ -595,7 +595,7 @@ its rows and its staged directory.
 **Conformance gate:** zero-warning build; against a live in-process node, `aws s3 cp` of a file larger
 than the CLI's multipart threshold (a >8 MiB file) round-trips byte-identically; `aws s3api
 list-multipart-uploads` / `list-parts` / `abort-multipart-upload` / `upload-part-copy` behave;
-GET, HEAD, and LIST return **the same** ETag for the same object (D3 fixed); a bad part list returns
+GET, HEAD, and LIST return the same ETag for the same object (D3 fixed); a bad part list returns
 the right S3 error code. Commands recorded in the Progress Log.
 
 ---
@@ -621,7 +621,7 @@ of the list route recorded in the Progress Log.
 ## Phase M7: Tests (Touchstone, all runners)
 
 Follow `c:\code\agents\requirements\BACKEND_TEST_ARCHITECTURE.md`. Register every suite in
-`src/Test.Shared/PepperXSuites.cs`. Suites run under the console runner, xUnit, **and** NUnit unchanged
+`src/Test.Shared/PepperXSuites.cs`. Suites run under the console runner, xUnit, and NUnit unchanged
 and skip cleanly when PostgreSQL is unavailable. Functional, concurrency, and consistency each get
 their own suite so a gap in one is visible.
 
@@ -652,7 +652,7 @@ their own suite so a gap in one is visible.
 - [x] **M7-10** Assembled object respects `MaxObjectBytes` (oversize assembly → `EntityTooLarge`),
   interacts correctly with a caching-enabled container (write-through admits the completed object,
   subject to the cacheable-size ceiling, [D10](#2-decision-log)), and rehydrates as a normal extent.
-- [x] **M7-11** `ListParts` / `ListUploads` **pagination** ([D12](#2-decision-log)): with more rows
+- [x] **M7-11** `ListParts` / `ListUploads` pagination ([D12](#2-decision-log)): with more rows
   than the page size, the first page is truncated with the right `Next*` marker, the marker fetches the
   next page, and the concatenation of pages equals the full ordered set with no gaps or duplicates.
 - [x] **M7-11a** **UploadPartCopy** ([D12](#2-decision-log)): stage one part from an inline body and
@@ -684,7 +684,7 @@ their own suite so a gap in one is visible.
   one shared storage root): initiate + upload parts on node 1; `Complete` on node 2; the object is
   correct and readable from both nodes. Prove the staged parts and rows are visible cluster-wide ([D2](#2-decision-log)/[D7](#2-decision-log)).
 
-**Conformance gate:** all three .NET runners green on **net8.0 and net10.0**; new suites skip (not
+**Conformance gate:** all three .NET runners green on net8.0 and net10.0; new suites skip (not
 fail) without PostgreSQL; existing suites unaffected; the concurrency/cross-node suites run clean
 repeatedly (≥3×) with no deadlocks or leaked staging.
 
@@ -692,13 +692,13 @@ repeatedly (≥3×) with no deadlocks or leaked staging.
 
 ## Phase M8: Postman, dashboard & documentation
 
-- [x] **M8-01** Postman, add a **Multipart** subfolder under the existing **S3** top-level folder with
+- [x] **M8-01** Postman, add a Multipart subfolder under the existing S3 top-level folder with
   requests for Initiate (`POST …?uploads`), Upload Part (`PUT …?partNumber=&uploadId=`), UploadPartCopy
   (`PUT …?partNumber=&uploadId=` with `x-amz-copy-source`), Complete (`POST …?uploadId=` with the XML
   part list body), Abort (`DELETE …?uploadId=`), List Parts (`GET …?uploadId=`), and List Multipart
   Uploads (`GET …?uploads`). Use the existing `s3BaseUrl` variables; add an `uploadId` collection
   variable set by the Initiate request's test script. Verify end-to-end against the running node.
-- [x] **M8-02** `S3_API.md`, move **Multipart upload** out of "What is not implemented" into a new
+- [x] **M8-02** `S3_API.md`, move Multipart upload out of "What is not implemented" into a new
   supported-operations subsection: the six operations plus UploadPartCopy, the part-size rule (5 MiB
   minimum except the last), the max-parts limit, the multipart ETag format, list pagination, the 7-day
   expiry, and the [D8](#2-decision-log) Rebuild-abandons-in-flight caveat. Add the new error codes
@@ -714,8 +714,8 @@ repeatedly (≥3×) with no deadlocks or leaked staging.
   container detail modal (upload id, key, initiated, expires; optional abort action if M6-02 is built),
   loaded via a new `api.js` method against the M6-01 REST route. Follow `FRONTEND_ARCHITECTURE.md`
   (`ApiClient` single access point, component structure), `DASHBOARD_STYLE_AND_USABILITY.md`
-  (operator-console clarity), and `I18N.md`, every string through `t()` with key-parity across **all**
-  locale catalogs. `dashboard/README.md` documents the panel.
+  (operator-console clarity), and `I18N.md` (every string through `t()` with key-parity across all
+  locale catalogs). `dashboard/README.md` documents the panel.
 - [x] **M8-06** **Client harnesses.** Update `tests/AwsCliTest.bat` to add a multipart round-trip (`aws
   s3 cp` of a >8 MiB file, which triggers multipart automatically; plus an explicit
   `aws s3api create-multipart-upload`/`upload-part`/`complete-multipart-upload` sequence) with pass/fail
@@ -737,13 +737,13 @@ and `README.md` agree on multipart.
   `using` outside namespace, `Console.Write*` in Core, awaits missing `ConfigureAwait(false)`, `const`
   where a tunable property belongs, multi-type files/partial classes, missing XML docs via build
   warnings). Fix all findings.
-- [x] **M9-02** `dotnet build src/PepperX.sln -c Release`, **zero warnings, zero errors** on net8.0
+- [x] **M9-02** `dotnet build src/PepperX.sln -c Release`: zero warnings, zero errors on net8.0
   and net10.0.
 - [x] **M9-03** Full green run: console runner (JSON archived), xUnit, NUnit; the concurrency/cross-node
   suites run ≥3×.
 - [x] **M9-04** End-to-end fire drill on the running Docker stack (rebuild images first via
   `build-all.bat v0.1.0` then `cd docker && update.bat`): `aws s3 cp` and `mc cp` a large file
-  (auto-multipart), confirm it reads back byte-identical over S3 **and** REST (cross-protocol reuse,
+  (auto-multipart), confirm it reads back byte-identical over S3 and REST (cross-protocol reuse;
   the assembled object is an ordinary extent); exercise UploadPartCopy and list pagination; confirm the
   dashboard shows an in-progress upload; interrupt an upload and confirm the janitor reclaims it after
   expiry; complete an upload whose parts were sent to node1 from node2. Record in the Progress Log.
@@ -779,7 +779,7 @@ new decisions here and in the Decision Log table above).
   that needs URL encoding with passing conditions, the error cases (`NoSuchKey`, `NoSuchUpload`,
   `InvalidRange`, `PreconditionFailed`, `InvalidArgument`), and a raw-HTTP check of the XML reply.
 - **2026-07-26: Follow-on: full multipart over REST + S3Server 7.3.1 ranged download + FK fix.** After
-  the S3 surface shipped, added the **complete multipart lifecycle to the native REST API** exposing the
+  the S3 surface shipped, added the complete multipart lifecycle to the native REST API, exposing the
   existing `MultipartUploadService`: `POST …/multipart-uploads?key=` (initiate), `PUT …/{uploadId}/parts/{n}`
   (upload; copy via `x-pepperx-copy-source`), `GET …/{uploadId}/parts` (list, paginated), `POST
   …/{uploadId}/complete`, alongside the existing list/abort. New REST DTOs (`MultipartInitiateResponse`,
@@ -788,10 +788,10 @@ new decisions here and in the Decision Log table above).
   DeleteAsync` now purges uploads (rows + staged parts) first, via a new `IMultipartMethods.DeleteByContainerAsync`.
   **S3Server 7.3.1** (published to NuGet) fixes ranged downloads: PepperX's `ObjectReadRangeAsync` returns
   the requested byte range with `S3Object.TotalSize` set, so `aws s3 cp`/`mc cp`/SDK large-object downloads
-  round-trip. Docs (`REST_API.md`, `S3_API.md`, `CHANGELOG.md`), Postman (REST **Multipart** subfolder),
+  round-trip. Docs (`REST_API.md`, `S3_API.md`, `CHANGELOG.md`), Postman (REST Multipart subfolder),
   `RestClientTest.bat` (full REST lifecycle), and Touchstone (`RestApiSuite`: MultipartLifecycle,
   MultipartAbort, ContainerDeleteWithInProgressUpload; `S3MultipartSuite.RangedDownload`) updated.
-  **Validated:** zero-warning Release build (net8.0 + net10.0); **198/198** across console + xUnit + NUnit
+  **Validated:** zero-warning Release build (net8.0 + net10.0); 198/198 across console + xUnit + NUnit
   on both TFMs (0 failures, 1 soak skip on the console runner). `RestClientTest.bat` structurally verified
   (its live multipart pass awaits a PepperX image rebuilt with these routes).
 
@@ -803,19 +803,19 @@ new decisions here and in the Decision Log table above).
   `Extent`, `ExtentHeader` gained `Md5` (content hash) and `Etag` (nullable multipart S3 ETag). Core
   builds zero-warning (net10.0).
 - **2026-07-26: M1 (Persistence), complete.** Migration v4 (`S3 multipart uploads`) adds
-  `multipart_uploads`, `multipart_parts` (both `md5` **and** `sha256` per part), and the nullable
+  `multipart_uploads`, `multipart_parts` (both `md5` and `sha256` per part), and the nullable
   `extents.md5` + `extents.etag` columns. `IMultipartMethods` + `PostgresqlMultipartMethods`
   (create/read/list-paginated/delete upload, upsert/list parts, `PurgeExpiredAsync` returning purged
   ids); wired onto `IMetadataDatabaseDriver`/`PostgresqlMetadataDatabaseDriver` as `MultipartUploads`.
   `Converters` gained `ReadMultipartUpload`/`ReadMultipartPart` and reads `md5`/`etag` on extents
-  (HasColumn-guarded). `HashHelper.CopyAndHashAsync` now computes MD5 **and** SHA-256 in one pass
+  (HasColumn-guarded). `HashHelper.CopyAndHashAsync` now computes MD5 and SHA-256 in one pass
   (`HashResult.Md5`); `ExtentWriteResult.Md5`; the disk driver sets `header.Md5` and returns it;
   `ObjectWriteService` persists `md5` on every write and threads an optional `etagOverride` into the
   extent, header, and cache metadata; `RehydrationService` restores `Md5`/`Etag` from the header.
   Full solution builds zero-warning (net10.0).
   - **Deviation 1 (SQL placement):** the plan's §6 mentions a `Queries/` folder, but the existing
     provider inlines parameterized SQL in the `Implementations/*Methods` classes (see
-    `PostgresqlExtentMethods`). Matched the codebase convention, SQL is inlined in
+    `PostgresqlExtentMethods`). Matched the codebase convention: SQL is inlined in
     `PostgresqlMultipartMethods`, parameterized throughout (Rule 17 satisfied; consistency wins).
   - **Deviation 2 (ETag persistence):** replaced the planned `IExtentMethods.SetEtagAsync` with an
     optional `etagOverride` parameter on `ObjectWriteService.WriteAsync`. Setting the ETag atomically
@@ -827,11 +827,12 @@ new decisions here and in the Decision Log table above).
   `DiskExtentStorageDriver` stages parts under `.multipart/{uploadId}/{partNumber}.part` on the shared
   root (temp→move durable, MD5+SHA-256 in one pass via `HashHelper`). `ConcatReadStream` (read-only,
   forward-only, lazily opens/disposes each part) assembles parts without buffering the whole object.
-- **2026-07-26: M3 (MultipartUploadService), complete.** Initiate/UploadPart/UploadPartCopy/Complete/
-  Abort/ListParts/ListUploads. Complete claims the upload via a conditional `DeleteUploadAsync` (winner
-  proceeds, loser gets `NoSuchUpload`, satisfies the double-complete test), validates ascending order +
-  per-part ETag match + min-part-size, assembles staged parts through `ObjectWriteService.WriteAsync`
-  with the computed `digest-N` ETag override, then reclaims the staged blobs. Domain exceptions
+- **2026-07-26: M3 (MultipartUploadService), complete.**
+  Initiate/UploadPart/UploadPartCopy/Complete/Abort/ListParts/ListUploads. Complete claims the
+  upload via a conditional `DeleteUploadAsync` (winner proceeds, loser gets `NoSuchUpload`, which
+  satisfies the double-complete test), validates ascending order + per-part ETag match +
+  min-part-size, assembles staged parts through `ObjectWriteService.WriteAsync` with the computed
+  `digest-N` ETag override, then reclaims the staged blobs. Domain exceptions
   `NoSuchUpload`/`InvalidPart`/`InvalidPartOrder`/`EntityTooSmall`.
 - **2026-07-26: M4 (Composition & janitor), complete.** `PepperXServer` builds one
   `MultipartUploadService` and injects it into `S3ProtocolHandler` and the REST `ContainerRoutes`; the
@@ -849,21 +850,21 @@ new decisions here and in the Decision Log table above).
   **Open item to verify live (M7c/M9):** whether S3Server double-sends after the UploadPartCopy callback
   writes its own response body; `Part.Size` is `int` in S3Server so a staged part >2 GiB is reported
   clamped (parts are expected well under that).
-- **2026-07-26: M9 (Conformance sweep & live fire drill), complete.** Release build **zero warnings /
-  zero errors on net8.0 + net10.0** (`TreatWarningsAsErrors`). §6 audit across the multipart blast radius
+- **2026-07-26: M9 (Conformance sweep & live fire drill), complete.** Release build zero warnings /
+  zero errors on net8.0 + net10.0 (`TreatWarningsAsErrors`). §6 audit across the multipart blast radius
   clean (no `var`, no `Console` in Core, no tuples, `using` inside namespaces, Core references no
   S3Server types, the only "S3Server" strings in Core are doc comments). All runners green after every
   fix: console (net8.0 + net10.0), xUnit (net8.0 + net10.0), NUnit (net10.0), 193–194 pass, 0 fail, 1
   soak skip. `PEPPERX_PLAN.md` D10 + S3 callback table updated to point to MULTIPART.md.
   **Images rebuilt and pushed via `build-all.bat v0.1.0`; stack redeployed via `docker/update.bat`.**
   Live fire drill against the running two-node stack: `aws s3 cp` multipart upload of a 12 MiB object;
-  the object reads back **byte-identical over both S3 (`get-object`) and REST**; S3 **GET, HEAD, and
-  LIST all return the same `…-2` multipart ETag**; REST exposes `x-pepperx-md5` + `x-pepperx-sha256`; an
-  in-progress upload is **visible over the REST `multipart-uploads` endpoint** (dashboard backing).
+  the object reads back byte-identical over both S3 (`get-object`) and REST; S3 GET, HEAD, and
+  LIST all return the same `…-2` multipart ETag; REST exposes `x-pepperx-md5` + `x-pepperx-sha256`; an
+  in-progress upload is visible over the REST `multipart-uploads` endpoint (dashboard backing).
   `tests/AwsCliTest.bat` (26/0) and `tests/MinioClientTest.bat` (19/0) pass against the live node.
   - **Two read-path bugs the live drill caught and fixed (both in cluster mode, which the tests then
     pinned):** (1) `PostgresqlReadLeaseMethods._ExtentColumns` omitted the new `md5`/`etag` columns, so
-    the cluster read path returned an `Extent` with null `md5`/`etag`, this made S3 `GetObject` of a
+    the cluster read path returned an `Extent` with null `md5`/`etag`. This made S3 `GetObject` of a
     multipart object return the wrong ETag (content MD5 instead of `…-N`) and dropped the REST
     `x-pepperx-md5` header. Added the columns; added a GET-ETag parity assertion to `S3MultipartSuite`
     (the gap that had let it slip). (2) The `MinioClientTest.bat` insertion had corrupted the staged-file
@@ -876,8 +877,8 @@ new decisions here and in the Decision Log table above).
     byte-for-byte both ways. PepperX's `S3Server` reference bumped to 7.3.1; the `S3Multipart.RangedDownload`
     Touchstone case asserts the numeric total; the `AwsCliTest.bat`/`MinioClientTest.bat` harnesses download
     via `aws s3 cp` / `mc cp` again; `S3_API.md`/`CHANGELOG.md` updated to drop the caveat.
-- **2026-07-26: M8 (Postman, dashboard, docs, harnesses), complete.** Postman: **Multipart** subfolder
-  under **S3** (Create/UploadPart/UploadPartCopy/Complete/ListParts/ListMultipartUploads/Abort; Create's
+- **2026-07-26: M8 (Postman, dashboard, docs, harnesses), complete.** Postman: Multipart subfolder
+  under S3 (Create/UploadPart/UploadPartCopy/Complete/ListParts/ListMultipartUploads/Abort; Create's
   test script captures `UploadId` into a collection variable) + `uploadId`/`part1Etag` vars; JSON revalidated.
   Docs: `S3_API.md` (multipart moved out of "not implemented" into a supported section + new error codes +
   ETag note), `REST_API.md` (the two multipart-uploads endpoints + the `Md5` field and `x-pepperx-md5`
@@ -898,7 +899,7 @@ new decisions here and in the Decision Log table above).
   double-complete one-winner, cross-node complete), and `S3Multipart` (AWS SDK: lifecycle incl. 5 MiB
   part, abort, ETag parity GET/HEAD/LIST for single- and multi-part). Added a REST `MultipartUploads`
   case to `RestApiSuite`. **Results: 194 total, 193 pass, 0 fail, 1 skip (soak, env-gated)** on the
-  console runner (net8.0 **and** net10.0) and the xUnit + NUnit adapters (net10.0, 193 each).
+  console runner (net8.0 and net10.0) and the xUnit + NUnit adapters (net10.0, 193 each).
   - **Two real bugs the tests caught and fixed in the disk driver:** (1) concurrent staging of the same
     part number collided on a deterministic temp filename → made the part temp name unique per attempt;
     (2) concurrent re-uploads of the same part raced on the shared final path (Windows access violation)
@@ -908,4 +909,4 @@ new decisions here and in the Decision Log table above).
 - **2026-07-26: M6 (REST endpoint), complete.** `GET /v1.0/containers/{container}/multipart-uploads`
   (paginated, returns a clean `MultipartUploadInfoPage`) and `DELETE
   /v1.0/containers/{container}/multipart-uploads/{uploadId}` (abort), both with OpenAPI metadata, backing
-  the required dashboard panel. Full solution builds zero-warning on net8.0 **and** net10.0.
+  the required dashboard panel. Full solution builds zero-warning on net8.0 and net10.0.
