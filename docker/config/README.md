@@ -8,7 +8,7 @@ Both differ from the repository's root `pepperx.json` in two ways:
 
 - `Database.Hostname` is `postgres`, the compose service name, rather than `localhost`.
 - `Logging.FileLogging` is off. Container logs belong on stdout where `docker logs` and any log
-  collector can see them; writing to a file inside a container just hides them.
+  collector can see them; writing to a file inside a container hides them.
 
 ## Changing configuration
 
@@ -22,7 +22,7 @@ Settings are read once at startup. The dashboard's Settings page can edit a cura
 level, checksum verification, delete-coordination mode, request-history options) and persist it here
 via `PUT /v1.0/admin/settings`; its **Restart node** button then exits the process so the container's
 `restart: unless-stopped` policy brings it back up on the new file. For that write to succeed the
-config file is bind-mounted **read-write** in `compose.yaml`, so saving settings modifies the
+config file is bind-mounted read-write in `compose.yaml`, so saving settings modifies the
 committed `config/nodeN.json` in place. Ports, hostnames, and database details are intentionally not
 editable from the console: a wrong value would leave the node unable to start after the restart.
 

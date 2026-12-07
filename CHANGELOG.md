@@ -109,8 +109,9 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   `Storage.VectorExactScanThreshold` (`PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD`),
   `Storage.PendingExtentTimeoutSeconds`, `Resp.NotifyKeyspaceEvents`, `Resp.MaxTransactionCommands`,
   `Resp.MaxSubscriptionsPerConnection`, `Resp.PubSubOutputBufferBytes`, `Resp.StreamNodeMaxEntries`,
-  `Resp.StreamNodeMaxBytes`, and `RequestHistory.MemoryMaxEntries`. `GET /v1.0/admin/settings` gains the `Memory`,
-  `StructuredValues`, and `RespDataTypes` blocks, and `PUT` reports `AppliedLive` and `RestartRequired`.
+  `Resp.StreamNodeMaxBytes`, and `RequestHistory.MemoryMaxEntries`. `GET /v1.0/admin/settings` gains
+  the `Memory`, `StructuredValues`, and `RespDataTypes` blocks, and `PUT` reports `AppliedLive` and
+  `RestartRequired`.
 - **Mode reporting**: `Mode` (`Durable` or `Memory`) in `GET /v1.0/api/health`, the WebSocket `Health`
   reply, `GET /v1.0/admin/stats`, RESP `INFO server`, and the startup banner. The statistics gain
   `KeysByType` and the `Memory`, `Snapshots`, and `Backups` sections.
@@ -163,9 +164,9 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   `slow-requests`, `top-keys`, `catalog`, and `DELETE ?confirm=true`), the WebSocket `Analytics`
   operation, and the MCP tool `pepperx_analytics` (29 tools). Settings block `Analytics` (on by
   default; keys captured by default with `CaptureKeys`), `PEPPERX_ANALYTICS_ENABLED`, and
-  `pepperx.analytics.*` instruments for the recorder. The dashboard gains an **Analytics** page.
+  `pepperx.analytics.*` instruments for the recorder. The dashboard gains an Analytics page.
   The SDKs gain the analytics reads over REST and WebSockets with typed models, the reset over REST,
-  and the `Analytics` settings block; Postman gains an **Analytics** folder. See `ANALYTICS.md`.
+  and the `Analytics` settings block; Postman gains an Analytics folder. See `ANALYTICS.md`.
 - **Binary keys and the empty key.** A key is a byte string, as in Redis, in both modes: keys that
   are not valid UTF-8 round-trip exactly, `"\xff"`, `"\x80"`, and `"\xef\xbf\xbd"` are three keys,
   Durable keys may contain NUL, and `""` is a valid key over RESP and the command interface. `SCAN`
@@ -544,8 +545,8 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   returns `-32601`; it used to run the tool and skip argument validation.
 - **MCP tool arguments the schema does not declare are rejected** before the tool runs, with a tool
   error (`isError: true`) naming the argument (`... has unexpected property '<name>'`), so the model
-  can correct the call. Misspelled or unsupported arguments used to be dropped
-  silently. Tag values must be strings.
+  can correct the call. Misspelled or unsupported arguments used to be dropped silently. Tag values
+  must be strings.
 - **`pepperx_container_list` and `pepperx_container_enumerate` publish their own schema** (`prefix`,
   `maxResults`, `continuationToken`). They used to advertise `container`, `labelsFilter`, and
   `tagsFilter` and then ignore them. An agent looking for labelled objects passed those filters and
@@ -578,7 +579,7 @@ format may still change before 1.0.
 
 ### Storage
 
-- Containers holding immutable **extents**. An object is a key, a binary payload, and metadata in
+- Containers holding immutable extents. An object is a key, a binary payload, and metadata in
   three forms: labels (flat list), tags (key-value), and a freeform JSON object.
 - **PXE1 self-describing extent format.** Each file carries its own key, labels, tags, metadata
   object, and SHA-256 checksum in a header ahead of the payload, so raw storage is sufficient to
@@ -643,7 +644,7 @@ All five share one namespace: an object written over any protocol is readable ov
 
 ### Notes
 
-PepperX is **unauthenticated by design**. It is backend infrastructure meant to sit behind a service
+PepperX is unauthenticated by design. It is backend infrastructure meant to sit behind a service
 that performs its own access control. See [Security](README.md#security) before deploying.
 
 [Unreleased]: https://github.com/jchristn/PepperX/compare/v0.1.4...HEAD
