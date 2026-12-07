@@ -4,29 +4,7 @@ All notable changes to PepperX are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Added
-
-- **Request history `outcome` filter.** `GET` and `DELETE /v1.0/api/request-history` and
-  `/request-history/summary` accept `outcome=failure` (status 400 or above) or `outcome=success`, the
-  same split `TotalSuccess` and `TotalFailure` use.
-
-### Changed
-
-- **Home's "failed requests" link opens Analytics, Request history filtered to failures**, for the
-  same window as Home (`/analytics/requests?range=<range>&outcome=failure`). Request history has a new
-  Outcome filter, and it is reflected in the URL.
-- **Dropdowns are as wide as their options**, not their container, so a container picker on a
-  full-width card no longer opens a page-wide list. In filter grids they still fill their column.
-- **Search is now "Find objects" and Query is now "Query engine"**, with subtitles that point to each
-  other: Find objects matches object metadata (key prefix, label, tag); Query engine queries inside
-  hashes and JSON documents through search indexes. The Query engine's search card is "Full-text query".
-- **Analytics charts are twice as tall.**
-- **Observability is the last section of the Analytics page** instead of its own sidebar entry.
-  `/observability` redirects to it.
-
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-12-07
 
 PepperX 0.2.0 adds native Redis data types and a second deployment mode. The release is alpha.
 
@@ -203,6 +181,9 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   form with a badge, and the SDKs accept byte keys and expose `KeyBytes`, `key_bytes`, and `keyBytes`.
   See `RESP_API.md` and `REST_API.md`.
 - New documents: `DATA_TYPES.md`, `SEARCH.md`, `MEMORY_MODE.md`, `BACKUPS.md`, and `ANALYTICS.md`.
+- **Request history `outcome` filter.** `GET` and `DELETE /v1.0/api/request-history` and
+  `/request-history/summary` accept `outcome=failure` (status 400 or above) or `outcome=success`, the
+  same split `TotalSuccess` and `TotalFailure` use.
 
 ### Changed
 
@@ -249,7 +230,7 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
 - **Listings ordered by key use unsigned byte order** in both modes (Durable used the database's
   locale order, Memory UTF-16 order), so the two modes list in the same order for the first time.
 - **REST `?key=` is percent-decoded to octets**, so `?key=%FF` addresses byte 0xFF instead of U+FFFD.
-- **SDK models: `Key` is nullable** (a breaking type change within the unreleased 0.2.0). Every
+- **SDK models: `Key` is nullable** (a breaking type change made during 0.2.0 development). Every
   response model that carries a key (C# `string?`, Python `Optional[str]`, JavaScript `string | null`)
   has `Key` null for a key that is not valid UTF-8; read `KeyBytes`, `key_bytes`, or `keyBytes` for the
   exact bytes. The C# typed helpers (`HashSetAsync` and the rest) gain `byte[]` key overloads.
@@ -264,6 +245,17 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   unchanged.
 - **REST response sizes are recorded.** `pepperx.http.server.response.body.size` was always empty; it
   is now recorded from the length of each response sent.
+- **Home's "failed requests" link opens Analytics, Request history filtered to failures**, for the
+  same window as Home (`/analytics/requests?range=<range>&outcome=failure`). Request history has a new
+  Outcome filter, and it is reflected in the URL.
+- **Dropdowns are as wide as their options**, not their container, so a container picker on a
+  full-width card no longer opens a page-wide list. In filter grids they still fill their column.
+- **Search is now "Find objects" and Query is now "Query engine"**, with subtitles that point to each
+  other: Find objects matches object metadata (key prefix, label, tag); Query engine queries inside
+  hashes and JSON documents through search indexes. The Query engine's search card is "Full-text query".
+- **Analytics charts are twice as tall.**
+- **Observability is the last section of the Analytics page** instead of its own sidebar entry.
+  `/observability` redirects to it.
 
 ### Removed
 
@@ -677,7 +669,6 @@ All five share one namespace: an object written over any protocol is readable ov
 PepperX is unauthenticated by design. It is backend infrastructure meant to sit behind a service
 that performs its own access control. See [Security](README.md#security) before deploying.
 
-[Unreleased]: https://github.com/jchristn/PepperX/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/jchristn/PepperX/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/jchristn/PepperX/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/jchristn/PepperX/compare/v0.1.1...v0.1.3
