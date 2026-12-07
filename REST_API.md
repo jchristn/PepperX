@@ -1668,6 +1668,7 @@ would be unusable.
 |---|---|---|
 | `method` | string | Exact match, for example `PUT` |
 | `statusCode` | int | Exact match |
+| `outcome` | string | `failure` (status 400 or above) or `success` (below 400), the split `TotalSuccess` / `TotalFailure` use in the summary |
 | `pathContains` | string | Substring match on the path |
 | `fromUtc` / `toUtc` | timestamp | Half-open range |
 | `pageNumber` | int | 1-based |
@@ -1690,7 +1691,7 @@ Time-bucketed counts, for charting.
 |---|---|---|
 | `fromUtc`, `toUtc` | yes | Window bounds |
 | `bucketMinutes` | yes | Bucket width |
-| `method`, `statusCode`, `pathContains` | no | Same filters as the list |
+| `method`, `statusCode`, `outcome`, `pathContains` | no | Same filters as the list |
 
 ```json
 {

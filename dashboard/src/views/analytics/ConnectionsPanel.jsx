@@ -116,7 +116,7 @@ export default function ConnectionsPanel() {
         summary={sentence(t('analytics.charts.connectionChurn'), windowText, churnSeries.map((item) => `${item.label} ${formatters.count(item.values.reduce((sum, value) => sum + (value ?? 0), 0))}`))}
         table={timeTable(churnTimes, churnSeries, (value) => formatters.number(Math.round(value)), t, formatters)}
       >
-        <StackedBarChart times={churnTimes} series={churnSeries} formatValue={(value) => formatters.count(Math.round(value))} ariaLabel={t('analytics.charts.connectionChurn')} height={200} />
+        <StackedBarChart times={churnTimes} series={churnSeries} formatValue={(value) => formatters.count(Math.round(value))} ariaLabel={t('analytics.charts.connectionChurn')} height={400} />
       </ChartFrame>
 
       <PanelGrid>

@@ -175,7 +175,7 @@ export default function LatencyPanel() {
                 <div className="small-multiple-title">{protocolLabel(item.Protocol)}</div>
                 <MultiLineChart
                   times={protocolTimes}
-                  height={170}
+                  height={340}
                   series={[{ key: 'P99Ms', label: t('analytics.metrics.p99'), color: style.color, dash: style.dash, values: item.Points.map((point) => (point.Count ? point.P99Ms : null)) }]}
                   formatValue={formatters.latency}
                   ariaLabel={`${t('analytics.metrics.p99')} ${protocolLabel(item.Protocol)}`}

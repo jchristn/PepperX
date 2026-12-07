@@ -750,6 +750,7 @@ export default class ApiClient {
       `/v1.0/api/request-history${buildQuery({
         method: filters.method,
         statusCode: filters.statusCode,
+        outcome: filters.outcome,
         pathContains: filters.pathContains,
         fromUtc: filters.fromUtc,
         toUtc: filters.toUtc,
@@ -768,6 +769,7 @@ export default class ApiClient {
         bucketMinutes,
         method: filters.method,
         statusCode: filters.statusCode,
+        outcome: filters.outcome,
         pathContains: filters.pathContains,
       })}`,
     );
@@ -787,6 +789,7 @@ export default class ApiClient {
       `/v1.0/api/request-history${buildQuery({
         method: filters.method,
         statusCode: filters.statusCode,
+        outcome: filters.outcome,
         pathContains: filters.pathContains,
         fromUtc: filters.fromUtc,
         toUtc: filters.toUtc,

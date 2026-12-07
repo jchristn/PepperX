@@ -182,7 +182,7 @@ function DurableCapacity() {
           summary={sentence(t('analytics.metrics.databaseBytes'), windowText, [formatters.bytes(dbSeries[0].values.filter((value) => value !== null).pop() ?? 0)])}
           table={timeTable(dbTimes, dbSeries, formatters.bytes, t, formatters)}
         >
-          <MultiLineChart times={dbTimes} series={dbSeries} formatValue={formatters.bytes} ariaLabel={t('analytics.metrics.databaseBytes')} height={200} />
+          <MultiLineChart times={dbTimes} series={dbSeries} formatValue={formatters.bytes} ariaLabel={t('analytics.metrics.databaseBytes')} height={400} />
         </ChartFrame>
         <ByContainer result={containers} windowText={windowText} note={containersNote} />
       </PanelGrid>

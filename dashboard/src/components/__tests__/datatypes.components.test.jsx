@@ -26,7 +26,7 @@ import RestartModal from '../RestartModal.jsx';
 import QueryView from '../../views/QueryView.jsx';
 import BackupsView from '../../views/BackupsView.jsx';
 import ClientsView from '../../views/ClientsView.jsx';
-import ObservabilityView from '../../views/ObservabilityView.jsx';
+import ObservabilitySection from '../ObservabilitySection.jsx';
 import { CacheMemoryNote } from '../../views/ContainersView.jsx';
 import { ENVELOPE_CONTENT_TYPE } from '../../utils/api.js';
 import { textToBase64 } from '../../utils/valueTypes.js';
@@ -330,7 +330,7 @@ describe('QueryView', () => {
         ['POST /v1.0/containers/demo/command', () => response({ status: 400, json: { Error: 'CommandError', Message: "ERR unknown command 'FT._LIST'" } })],
       ],
     });
-    expect(await screen.findByText('Search is not available on this node')).toBeInTheDocument();
+    expect(await screen.findByText('The query engine is not available on this node')).toBeInTheDocument();
   });
 
   it('lists indexes and runs a search with highlighted matches', async () => {
@@ -600,7 +600,7 @@ describe('Memory-mode explanations and links', () => {
   });
 
   it('links the memory and data-type Grafana dashboards', async () => {
-    renderWithApp(<ObservabilityView />);
+    renderWithApp(<ObservabilitySection />);
     expect(screen.getByRole('link', { name: /PepperX memory/ })).toHaveAttribute('href', 'http://node:3001/d/pepperx-memory');
     expect(screen.getByRole('link', { name: /PepperX data types/ })).toHaveAttribute('href', 'http://node:3001/d/pepperx-data-types');
     await act(async () => {});

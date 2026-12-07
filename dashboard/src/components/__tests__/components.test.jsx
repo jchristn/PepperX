@@ -14,7 +14,7 @@ import '@testing-library/jest-dom/vitest';
 
 import '../../i18n/index.js';
 import { AppProvider } from '../../context/AppContext.jsx';
-import ObservabilityView from '../../views/ObservabilityView.jsx';
+import ObservabilitySection from '../ObservabilitySection.jsx';
 import DataTable from '../DataTable.jsx';
 import TablePagination from '../TablePagination.jsx';
 import { StatusBadge, toneForStatus } from '../Badges.jsx';
@@ -371,12 +371,12 @@ describe('body formatting', () => {
   });
 });
 
-describe('ObservabilityView', () => {
+describe('ObservabilitySection', () => {
   const renderView = () =>
     render(
       <MemoryRouter>
         <AppProvider>
-          <ObservabilityView />
+          <ObservabilitySection />
         </AppProvider>
       </MemoryRouter>,
     );

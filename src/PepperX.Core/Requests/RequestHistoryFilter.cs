@@ -20,6 +20,12 @@ namespace PepperX.Core.Requests
         public int? StatusCode { get; set; } = null;
 
         /// <summary>
+        /// Filter by outcome: true keeps failures (status code 400 or above), false keeps successes
+        /// (below 400). The same split the summary's TotalSuccess and TotalFailure use. Null disables the filter.
+        /// </summary>
+        public bool? Failed { get; set; } = null;
+
+        /// <summary>
         /// Keep only entries whose path contains this substring. Null disables the filter.
         /// </summary>
         public string? PathContains { get; set; } = null;

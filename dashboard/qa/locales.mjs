@@ -26,7 +26,7 @@ const ROUTES = [
   ['objects-selected', '/objects?container=telemetry'],
   ['search', '/search'],
   ['capacity', '/capacity'],
-  ['observability', '/observability'],
+  ['observability', '/analytics/protocols#observability'],
   ['backups', '/backups'],
   ['settings', '/settings'],
   ...ANALYTICS_TABS.map((tab) => [`analytics-${tab}`, `/analytics/${tab}?range=day`]),

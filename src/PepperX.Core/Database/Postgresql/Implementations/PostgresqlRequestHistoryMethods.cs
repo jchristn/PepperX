@@ -256,6 +256,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             if (!String.IsNullOrEmpty(filter.Method)) sql.Append(" AND lower(r.method) = @method");
             if (filter.StatusCode.HasValue) sql.Append(" AND r.status_code = @status");
+            if (filter.Failed.HasValue) sql.Append(filter.Failed.Value ? " AND r.status_code >= 400" : " AND r.status_code < 400");
             if (!String.IsNullOrEmpty(filter.PathContains)) sql.Append(" AND r.path LIKE @pathcontains ESCAPE '\\'");
             if (includeTimeRange && filter.FromUtc.HasValue) sql.Append(" AND r.created_utc >= @rangefrom");
             if (includeTimeRange && filter.ToUtc.HasValue) sql.Append(" AND r.created_utc <= @rangeto");

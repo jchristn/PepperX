@@ -84,7 +84,7 @@ export default function InventoryPanel() {
           summary={sentence(t('analytics.metrics.containers'), windowText, [formatters.number(last(containerLine[0].values) ?? 0)])}
           table={timeTable(times, containerLine, formatters.number, t, formatters)}
         >
-          <MultiLineChart times={times} series={containerLine} formatValue={formatters.count} onSelect={select} ariaLabel={t('analytics.metrics.containers')} height={200} />
+          <MultiLineChart times={times} series={containerLine} formatValue={formatters.count} onSelect={select} ariaLabel={t('analytics.metrics.containers')} height={400} />
         </ChartFrame>
         <ChartFrame
           title={t('analytics.metrics.objects')}
@@ -93,7 +93,7 @@ export default function InventoryPanel() {
           summary={sentence(t('analytics.metrics.objects'), windowText, [formatters.count(last(objectLine[0].values) ?? 0)])}
           table={timeTable(times, objectLine, formatters.number, t, formatters)}
         >
-          <MultiLineChart times={times} series={objectLine} formatValue={formatters.count} onSelect={select} ariaLabel={t('analytics.metrics.objects')} height={200} />
+          <MultiLineChart times={times} series={objectLine} formatValue={formatters.count} onSelect={select} ariaLabel={t('analytics.metrics.objects')} height={400} />
         </ChartFrame>
       </PanelGrid>
 

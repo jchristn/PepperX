@@ -21,7 +21,6 @@ import ConnectView from '@views/ConnectView.jsx';
 import ContainersView from '@views/ContainersView.jsx';
 import HomeView from '@views/HomeView.jsx';
 import ObjectsView from '@views/ObjectsView.jsx';
-import ObservabilityView from '@views/ObservabilityView.jsx';
 import QueryView from '@views/QueryView.jsx';
 import SearchView from '@views/SearchView.jsx';
 import SettingsView from '@views/SettingsView.jsx';
@@ -53,7 +52,8 @@ export default function App() {
           <Route path="analytics" element={<RedirectKeepingSearch to="/analytics/protocols" />} />
           <Route path="analytics/:tab" element={<AnalyticsView />} />
           <Route path="requests" element={<RedirectKeepingSearch to="/analytics/requests" />} />
-          <Route path="observability" element={<ObservabilityView />} />
+          {/* Observability became the last section of the Analytics page. */}
+          <Route path="observability" element={<Navigate to="/analytics/protocols#observability" replace />} />
           <Route path="explorer" element={<ApiExplorerView />} />
           <Route path="clients" element={<ClientsView />} />
           <Route path="backups" element={<BackupsView />} />

@@ -32,7 +32,7 @@ export default function StackedAreaChart({
   reference = null,
   onSelect = null,
   ariaLabel,
-  height = 240,
+  height = 480,
 }) {
   const { t } = useTranslation();
   const formatters = useFormatters();

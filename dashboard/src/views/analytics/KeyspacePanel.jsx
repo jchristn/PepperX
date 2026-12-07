@@ -57,7 +57,7 @@ function CounterBars({ result, metrics, title, windowText }) {
       summary={sentence(title, windowText, series.map((item) => `${item.label} ${formatters.count(Math.round(total(item.values)))}`))}
       table={timeTable(times, series, (value) => formatters.number(Math.round(value)), t, formatters)}
     >
-      <StackedBarChart times={times} series={series} formatValue={(value) => formatters.count(Math.round(value))} ariaLabel={title} height={200} />
+      <StackedBarChart times={times} series={series} formatValue={(value) => formatters.count(Math.round(value))} ariaLabel={title} height={400} />
     </ChartFrame>
   );
 }
@@ -97,7 +97,7 @@ function MemoryKeyspace() {
         summary={sentence(t('analytics.charts.hitRatio'), windowText, [formatters.percentOne(hitTotal + missTotal ? hitTotal / (hitTotal + missTotal) : 0)])}
         table={timeTable(times, hitLine, (value) => formatters.percentOne(value), t, formatters, 'ratio')}
       >
-        <MultiLineChart times={times} series={hitLine} formatValue={(value) => formatters.percent(value, 0)} onSelect={select} ariaLabel={t('analytics.charts.hitRatio')} height={200} />
+        <MultiLineChart times={times} series={hitLine} formatValue={(value) => formatters.percent(value, 0)} onSelect={select} ariaLabel={t('analytics.charts.hitRatio')} height={400} />
       </ChartFrame>
       <CounterBars result={lookups} metrics={[['KeyspaceHits', 'hits'], ['KeyspaceMisses', 'misses']]} title={t('analytics.charts.lookups')} windowText={windowText} />
       <CounterBars

@@ -9,6 +9,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
@@ -32,7 +33,14 @@ import { MethodBadge, StatusBadge } from '@components/Badges.jsx';
 import { persistedPageSize } from '@components/TablePagination.jsx';
 
 const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH'];
-const DEFAULT_FILTERS = { method: '', statusCode: '', pathContains: '' };
+const DEFAULT_FILTERS = { method: '', statusCode: '', outcome: '', pathContains: '' };
+const OUTCOMES = ['failure', 'success'];
+
+/** `?outcome=failure` (Home's "failed requests" link) pre-selects the outcome filter. */
+function initialFilters(searchParams) {
+  const outcome = (searchParams.get('outcome') || '').toLowerCase();
+  return { ...DEFAULT_FILTERS, outcome: OUTCOMES.includes(outcome) ? outcome : '' };
+}
 
 export default function RequestHistoryPanel() {
   const chartRef = useRef(null);
@@ -44,7 +52,8 @@ export default function RequestHistoryPanel() {
   const toUtc = new Date(timeWindow.toMs).toISOString();
   const bucketMinutes = timeWindow.bucketMinutes;
 
-  const [filters, setFilters] = useState(DEFAULT_FILTERS);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [filters, setFilters] = useState(() => initialFilters(searchParams));
   const [entries, setEntries] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
   const [summary, setSummary] = useState(null);
@@ -67,6 +76,7 @@ export default function RequestHistoryPanel() {
       const shared = {
         method: nextFilters.method || undefined,
         statusCode: nextFilters.statusCode || undefined,
+        outcome: nextFilters.outcome || undefined,
         pathContains: nextFilters.pathContains || undefined,
         fromUtc,
         toUtc,
@@ -95,6 +105,19 @@ export default function RequestHistoryPanel() {
     // Filters are applied explicitly; the endpoint, the toolbar's window, and its refresh reload here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, params.range, params.from, params.to, refreshKey]);
+
+  /** Mirror the applied outcome into the query string, so the link and the back button agree with the table. */
+  const syncOutcomeParam = (outcome) => {
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        if (outcome) next.set('outcome', outcome);
+        else next.delete('outcome');
+        return next;
+      },
+      { replace: true },
+    );
+  };
 
   const applyBucket = (bucket) => setWindow(bucket.bucketStartUtc, bucket.bucketEndUtc);
 
@@ -132,6 +155,7 @@ export default function RequestHistoryPanel() {
       await client.deleteRequestHistoryBulk({
         method: filters.method || undefined,
         statusCode: filters.statusCode || undefined,
+        outcome: filters.outcome || undefined,
         pathContains: filters.pathContains || undefined,
         fromUtc,
         toUtc,
@@ -237,6 +261,7 @@ export default function RequestHistoryPanel() {
           onBucketClick={applyBucket}
           loading={loading}
           showStats={false}
+          height={440}
         />
         </div>
       </Card>
@@ -252,11 +277,13 @@ export default function RequestHistoryPanel() {
             disabled={loading}
             onApply={() => {
               setPageNumber(1);
+              syncOutcomeParam(filters.outcome);
               void load(filters, 1, pageSize);
             }}
             onClear={() => {
               setFilters(DEFAULT_FILTERS);
               setPageNumber(1);
+              syncOutcomeParam('');
               void load(DEFAULT_FILTERS, 1, pageSize);
             }}
           />
@@ -288,6 +315,18 @@ export default function RequestHistoryPanel() {
               placeholder={t('requests.statusPlaceholder')}
               onChange={(event) => setFilters({ ...filters, statusCode: event.target.value.replace(/[^\d]/g, '') })}
             />
+          </Field>
+
+          <Field id="filter-outcome" label={t('requests.outcome')}>
+            <select
+              id="filter-outcome"
+              value={filters.outcome}
+              onChange={(event) => setFilters({ ...filters, outcome: event.target.value })}
+            >
+              <option value="">{t('requests.outcomeAny')}</option>
+              <option value="failure">{t('requests.outcomeFailure')}</option>
+              <option value="success">{t('requests.outcomeSuccess')}</option>
+            </select>
           </Field>
 
           <Field id="filter-path" label={t('requests.pathContains')}>
@@ -322,7 +361,7 @@ export default function RequestHistoryPanel() {
         autoRefresh={false}
         loading={loading}
         storageKey="requests"
-        emptyMessage={totalCount === 0 && !filters.method && !filters.pathContains ? t('requests.empty') : t('requests.noMatches')}
+        emptyMessage={totalCount === 0 && !filters.method && !filters.statusCode && !filters.outcome && !filters.pathContains ? t('requests.empty') : t('requests.noMatches')}
         rowId={(item) => item.Id}
         onRowClick={(item) => void openDetail(item)}
       />
@@ -353,7 +392,10 @@ export default function RequestHistoryPanel() {
         title={t('requests.bulkDelete')}
         message={t('requests.bulkDeleteConfirm', {
           count: formatters.number(totalCount),
-          filters: filters.method || filters.pathContains || t('requests.bulkDeleteAll'),
+          filters:
+            [filters.method, filters.statusCode, filters.outcome ? t(`requests.outcome${filters.outcome === 'failure' ? 'Failure' : 'Success'}`) : '', filters.pathContains]
+              .filter(Boolean)
+              .join(', ') || t('requests.bulkDeleteAll'),
         })}
         confirmLabel={t('common.delete')}
         onConfirm={submitBulkDelete}

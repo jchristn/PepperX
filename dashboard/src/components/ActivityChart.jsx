@@ -20,12 +20,12 @@ import { RefreshIcon } from './Icons.jsx';
 export { TIME_RANGES, getTimeRange, rangeWindow };
 
 const WIDTH = 1000;
-const HEIGHT = 220;
+// Default viewBox height; the Analytics request-history tab passes a taller one.
+const DEFAULT_HEIGHT = 220;
 const PAD_TOP = 14;
 const PAD_BOTTOM = 26;
 const PAD_LEFT = 44;
 const PAD_RIGHT = 14;
-const PLOT_HEIGHT = HEIGHT - PAD_TOP - PAD_BOTTOM;
 const PLOT_WIDTH = WIDTH - PAD_LEFT - PAD_RIGHT;
 
 function floorToStep(milliseconds, stepMs) {
@@ -91,7 +91,10 @@ export default function ActivityChart({
   showStats = true,
   showRangeControl = true,
   window: customWindow = null,
+  height = DEFAULT_HEIGHT,
 }) {
+  const HEIGHT = height;
+  const PLOT_HEIGHT = HEIGHT - PAD_TOP - PAD_BOTTOM;
   const { t } = useTranslation();
   const formatters = useFormatters();
   const [hovered, setHovered] = useState(null);

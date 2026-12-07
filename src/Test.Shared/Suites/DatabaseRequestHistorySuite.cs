@@ -80,6 +80,47 @@ namespace Test.Shared.Suites
                         Check.Equal(1L, failPage.TotalCount, "one failure");
                     }),
 
+                    DbTest.Case(target, "DatabaseRequestHistory", "OutcomeFilter", "Filter by outcome: failures are status 400 and above", async (driver, ct) =>
+                    {
+                        string marker = "/t/" + Guid.NewGuid().ToString("N") + "/";
+                        int[] statuses = { 200, 302, 399, 400, 404, 503 };
+                        foreach (int status in statuses)
+                        {
+                            await driver.RequestHistory.CreateAsync(new RequestHistoryEntry
+                            {
+                                Method = "GET",
+                                Path = marker + status,
+                                Url = "http://localhost" + marker + status,
+                                StatusCode = status,
+                                DurationMs = 1
+                            }, ct);
+                        }
+
+                        RequestHistoryPage failures = await driver.RequestHistory.EnumerateAsync(new RequestHistoryFilter { PathContains = marker, Failed = true }, ct);
+                        Check.Equal(3L, failures.TotalCount, "400, 404, and 503 are failures");
+                        foreach (RequestHistoryEntry entry in failures.Entries) Check.True(entry.StatusCode >= 400, "only failures listed");
+
+                        RequestHistoryPage successes = await driver.RequestHistory.EnumerateAsync(new RequestHistoryFilter { PathContains = marker, Failed = false }, ct);
+                        Check.Equal(3L, successes.TotalCount, "200, 302, and 399 are successes");
+
+                        RequestHistorySummary summary = await driver.RequestHistory.SummarizeAsync(new RequestHistoryFilter
+                        {
+                            PathContains = marker,
+                            Failed = true,
+                            FromUtc = DateTime.UtcNow.AddHours(-1),
+                            ToUtc = DateTime.UtcNow.AddMinutes(1),
+                            BucketMinutes = 15
+                        }, ct);
+                        Check.Equal(3L, summary.TotalCount, "summary counts only failures");
+                        Check.Equal(3L, summary.TotalFailure, "every counted entry is a failure");
+                        Check.Equal(0L, summary.TotalSuccess, "no successes counted");
+
+                        int deleted = await driver.RequestHistory.DeleteManyAsync(new RequestHistoryFilter { PathContains = marker, Failed = true }, ct);
+                        Check.Equal(3, deleted, "bulk delete removes only failures");
+                        RequestHistoryPage remaining = await driver.RequestHistory.EnumerateAsync(new RequestHistoryFilter { PathContains = marker }, ct);
+                        Check.Equal(3L, remaining.TotalCount, "successes remain");
+                    }),
+
                     DbTest.Case(target, "DatabaseRequestHistory", "SummaryGapFill", "Summary emits every bucket including empty ones", async (driver, ct) =>
                     {
                         DateTime from = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);

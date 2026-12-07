@@ -51,7 +51,7 @@ const ROUTES = [
   ['query', '/query'],
   ['capacity', '/capacity'],
   ['requests-redirect', '/requests'],
-  ['observability', '/observability'],
+  ['observability', '/analytics/protocols#observability'],
   ['explorer', '/explorer'],
   ['clients', '/clients'],
   ['backups', '/backups'],

@@ -83,7 +83,7 @@ export default function UploadsPanel() {
           summary={sentence(t('analytics.metrics.activeUploads'), windowText, [t('analytics.aria.uploadsNow', { count: live.data?.MultipartUploadCount ?? 0, formatted: formatters.number(live.data?.MultipartUploadCount ?? 0) })])}
           table={timeTable(times, active, formatters.number, t, formatters)}
         >
-          <MultiLineChart times={times} series={active} formatValue={formatters.count} onSelect={select} ariaLabel={t('analytics.metrics.activeUploads')} height={200} />
+          <MultiLineChart times={times} series={active} formatValue={formatters.count} onSelect={select} ariaLabel={t('analytics.metrics.activeUploads')} height={400} />
         </ChartFrame>
         <ChartFrame
           title={t('analytics.metrics.stagedBytes')}
@@ -92,7 +92,7 @@ export default function UploadsPanel() {
           summary={sentence(t('analytics.metrics.stagedBytes'), windowText, [formatters.bytes(stagedNow)])}
           table={timeTable(times, staged, formatters.bytes, t, formatters)}
         >
-          <MultiLineChart times={times} series={staged} formatValue={formatters.bytes} onSelect={select} ariaLabel={t('analytics.metrics.stagedBytes')} height={200} />
+          <MultiLineChart times={times} series={staged} formatValue={formatters.bytes} onSelect={select} ariaLabel={t('analytics.metrics.stagedBytes')} height={400} />
         </ChartFrame>
       </PanelGrid>
 
@@ -104,7 +104,7 @@ export default function UploadsPanel() {
         summary={sentence(t('analytics.charts.uploadEvents'), windowText, eventSeries.map((item) => `${item.label} ${formatters.count(Math.round(item.values.reduce((sum, value) => sum + (value ?? 0), 0)))}`))}
         table={timeTable(eventTimes, eventSeries, (value) => formatters.number(Math.round(value)), t, formatters)}
       >
-        <StackedBarChart times={eventTimes} series={eventSeries} formatValue={(value) => formatters.count(Math.round(value))} ariaLabel={t('analytics.charts.uploadEvents')} height={200} />
+        <StackedBarChart times={eventTimes} series={eventSeries} formatValue={(value) => formatters.count(Math.round(value))} ariaLabel={t('analytics.charts.uploadEvents')} height={400} />
       </ChartFrame>
 
       <ChartFrame

@@ -23,7 +23,7 @@ export default function StackedBarChart({
   line = null,
   onSelect = null,
   ariaLabel,
-  height = 240,
+  height = 480,
   openIndex = -1,
 }) {
   const { t } = useTranslation();

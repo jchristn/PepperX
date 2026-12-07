@@ -147,7 +147,7 @@ export default function ThroughputPanel() {
         summary={totals ? sentence(t('analytics.metrics.requestsPerSecond'), windowText, [t('analytics.aria.peak', { rate: formatters.rate(totals.PeakRequestsPerSecond), time: formatters.timeShort(totals.PeakBucketStartUtc) })]) : ''}
         table={timeTable(rate.times, rateLine, formatters.rate, t, formatters)}
       >
-        <MultiLineChart times={rate.times} series={rateLine} formatValue={formatters.rate} openIndex={rate.openIndex} ariaLabel={t('analytics.metrics.requestsPerSecond')} height={200} />
+        <MultiLineChart times={rate.times} series={rateLine} formatValue={formatters.rate} openIndex={rate.openIndex} ariaLabel={t('analytics.metrics.requestsPerSecond')} height={400} />
       </ChartFrame>
 
       <PanelGrid>

@@ -4,6 +4,30 @@ All notable changes to PepperX are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Request history `outcome` filter.** `GET` and `DELETE /v1.0/api/request-history` and
+  `/request-history/summary` accept `outcome=failure` (status 400 or above) or `outcome=success`, the
+  same split `TotalSuccess` and `TotalFailure` use.
+
+### Changed
+
+- **Dashboard accent is indigo, not red**, in both themes. Red is reserved for danger, so the active
+  nav item and primary buttons no longer read as errors.
+- **Home's "failed requests" link opens Analytics, Request history filtered to failures**, for the
+  same window as Home (`/analytics/requests?range=<range>&outcome=failure`). Request history has a new
+  Outcome filter, and it is reflected in the URL.
+- **Dropdowns are as wide as their options**, not their container, so a container picker on a
+  full-width card no longer opens a page-wide list. In filter grids they still fill their column.
+- **Search is now "Find objects" and Query is now "Query engine"**, with subtitles that point to each
+  other: Find objects matches object metadata (key prefix, label, tag); Query engine queries inside
+  hashes and JSON documents through search indexes. The Query engine's search card is "Full-text query".
+- **Analytics charts are twice as tall.**
+- **Observability is the last section of the Analytics page** instead of its own sidebar entry.
+  `/observability` redirects to it.
+
 ## [0.2.0] - Unreleased
 
 PepperX 0.2.0 adds native Redis data types and a second deployment mode. The release is alpha.

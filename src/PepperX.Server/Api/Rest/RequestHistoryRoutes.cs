@@ -54,7 +54,7 @@ namespace PepperX.Server.Api.Rest
             if (server == null) throw new ArgumentNullException(nameof(server));
 
             server.Get("/v1.0/api/request-history", ListAsync, openApi => openApi
-                .WithTag("Request History").WithDescription("List captured requests (bodies omitted). Filters: method, statusCode, pathContains, fromUtc, toUtc, pageNumber, pageSize.")
+                .WithTag("Request History").WithDescription("List captured requests (bodies omitted). Filters: method, statusCode, outcome (success|failure), pathContains, fromUtc, toUtc, pageNumber, pageSize.")
                 .WithResponse(200, OpenApiResponseMetadata.Json("Paginated request history", null)));
 
             server.Get("/v1.0/api/request-history/summary", SummaryAsync, openApi => openApi
@@ -156,6 +156,10 @@ namespace PepperX.Server.Api.Rest
 
             string? status = RouteHelpers.OptionalQuery(request, "statusCode");
             if (!String.IsNullOrEmpty(status) && Int32.TryParse(status, out int code)) filter.StatusCode = code;
+
+            string? outcome = RouteHelpers.OptionalQuery(request, "outcome");
+            if (String.Equals(outcome, "failure", StringComparison.OrdinalIgnoreCase)) filter.Failed = true;
+            else if (String.Equals(outcome, "success", StringComparison.OrdinalIgnoreCase)) filter.Failed = false;
 
             filter.FromUtc = ParseUtc(RouteHelpers.OptionalQuery(request, "fromUtc"));
             filter.ToUtc = ParseUtc(RouteHelpers.OptionalQuery(request, "toUtc"));

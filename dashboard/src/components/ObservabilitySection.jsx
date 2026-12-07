@@ -1,5 +1,7 @@
 /**
- * Observability view: one card per telemetry service in the docker compose stack.
+ * Observability section, at the bottom of the Analytics page: one card per telemetry service in the
+ * docker compose stack. It was its own page (`/observability`, which now redirects here) until the
+ * Analytics page absorbed it, so the sidebar has one fewer entry.
  *
  * These are external services (Grafana, Prometheus, Tempo, Loki, the OTLP collector) rather than
  * anything the node's REST API serves, so every card is a plain outbound link that opens in a new
@@ -11,8 +13,8 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
-import PageHeader, { Card } from '@components/PageHeader.jsx';
-import { ExternalIcon } from '@components/Icons.jsx';
+import { Card } from './PageHeader.jsx';
+import { ExternalIcon } from './Icons.jsx';
 
 /**
  * Host the observability services are reachable on.
@@ -43,7 +45,7 @@ export const GRAFANA_DASHBOARDS = [
   { key: 'storage', uid: 'pepperx-storage', isNew: false },
 ];
 
-export default function ObservabilityView() {
+export default function ObservabilitySection() {
   const { t } = useTranslation();
   const { endpoint } = useApp();
 
@@ -91,8 +93,13 @@ export default function ObservabilityView() {
   ];
 
   return (
-    <div className="page">
-      <PageHeader title={t('observability.title')} subtitle={t('observability.subtitle')} />
+    <section id="observability" className="observability-section" aria-labelledby="observability-heading">
+      <div className="observability-section-header">
+        <h2 id="observability-heading" className="observability-section-title">
+          {t('observability.title')}
+        </h2>
+        <p className="observability-section-subtitle">{t('observability.subtitle')}</p>
+      </div>
 
       <Card>
         <p className="card-padded observability-intro">{t('observability.intro')}</p>
@@ -163,6 +170,6 @@ export default function ObservabilityView() {
           </section>
         ))}
       </div>
-    </div>
+    </section>
   );
 }

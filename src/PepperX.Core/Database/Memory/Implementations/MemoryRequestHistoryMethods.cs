@@ -300,6 +300,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         {
             if (!String.IsNullOrEmpty(filter.Method) && !String.Equals(entry.Method.ToLowerInvariant(), filter.Method.ToLowerInvariant(), StringComparison.Ordinal)) return false;
             if (filter.StatusCode.HasValue && entry.StatusCode != filter.StatusCode.Value) return false;
+            if (filter.Failed.HasValue && (entry.StatusCode >= 400) != filter.Failed.Value) return false;
             if (!String.IsNullOrEmpty(filter.PathContains) && entry.Path.IndexOf(filter.PathContains, StringComparison.Ordinal) < 0) return false;
             if (includeTimeRange && filter.FromUtc.HasValue && entry.CreatedUtc < AsUtc(filter.FromUtc.Value)) return false;
             if (includeTimeRange && filter.ToUtc.HasValue && entry.CreatedUtc > AsUtc(filter.ToUtc.Value)) return false;

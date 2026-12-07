@@ -10,7 +10,6 @@ import { NavLink } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import {
-  ActivityIcon,
   AnalyticsIcon,
   BackupIcon,
   CapacityIcon,
@@ -44,7 +43,6 @@ const GROUPS = [
     items: [
       { to: '/capacity', labelKey: 'nav.capacity', Icon: CapacityIcon },
       { to: '/analytics', labelKey: 'nav.analytics', Icon: AnalyticsIcon },
-      { to: '/observability', labelKey: 'nav.observability', Icon: ActivityIcon },
     ],
   },
   {

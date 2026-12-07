@@ -8,7 +8,7 @@
  * (`useAnalyticsParams`), so switching views keeps them and one link pins all of it.
  */
 
-import React, { Suspense, lazy, useCallback, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -21,6 +21,7 @@ import { LoadingState } from '@components/EmptyState.jsx';
 import { ExternalIcon, InfoIcon } from '@components/Icons.jsx';
 import AnalyticsViewSelect from '@components/analytics/AnalyticsViewSelect.jsx';
 import AnalyticsToolbar from '@components/analytics/AnalyticsToolbar.jsx';
+import ObservabilitySection from '@components/ObservabilitySection.jsx';
 import { AnalyticsContext } from '@components/analytics/AnalyticsContext.jsx';
 import { ANALYTICS_TABS, DEFAULT_TAB, windowFor } from '@utils/analytics.js';
 import { analyticsMockScenario } from '@utils/api.js';
@@ -60,7 +61,30 @@ export default function AnalyticsView() {
 function AnalyticsPage({ tab }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
   const { client, mode: nodeMode, endpoint } = useApp();
+
+  // `/observability` redirects to `#observability`; the router does not scroll to a hash on its own.
+  // The panels above load asynchronously and push the section down as their charts arrive, so keep
+  // it in view for a few seconds, and stop as soon as the reader scrolls or types.
+  useEffect(() => {
+    if (location.hash !== '#observability') return undefined;
+    const started = Date.now();
+    let timer = null;
+    const stop = () => {
+      window.clearInterval(timer);
+      for (const name of ['wheel', 'touchstart', 'keydown', 'mousedown']) window.removeEventListener(name, stop);
+    };
+    const pin = () => {
+      const section = document.getElementById('observability');
+      if (section) section.scrollIntoView({ block: 'start' });
+      if (Date.now() - started > 4000) stop();
+    };
+    for (const name of ['wheel', 'touchstart', 'keydown', 'mousedown']) window.addEventListener(name, stop, { passive: true });
+    pin();
+    timer = window.setInterval(pin, 250);
+    return stop;
+  }, [location.hash]);
   const { params, search, setRange, setWindow, clearWindow, setFilter, clearFilters, query } = useAnalyticsParams();
 
   const [refreshKey, setRefreshKey] = useState(0);
@@ -168,6 +192,8 @@ function AnalyticsPage({ tab }) {
           </section>
         </div>
       </AnalyticsContext.Provider>
+
+      <ObservabilitySection />
     </div>
   );
 }

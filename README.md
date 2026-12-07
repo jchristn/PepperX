@@ -332,12 +332,11 @@ interchangeable nodes it is the only thing telling you where a destructive actio
 | **Containers** | Create, tag, browse, and delete. Deleting a non-empty container makes you type its name. |
 | **Objects** | Upload with labels, tags, and freeform JSON; filter by prefix, label, tag, or value type; a viewer for every data type, an envelope editor, and a command console on each key. |
 | **Uploads** | S3 multipart uploads in progress. |
-| **Search** | Metadata filters across every container at once. |
-| **Query** | The Query Engine: indexes with their `FT.INFO` details, a query box, results with scores, and an aggregate builder. |
+| **Find objects** | Metadata filters (key prefix, label, tag) across every container at once. |
+| **Query engine** | Queries inside hashes and JSON documents through search indexes: indexes with their `FT.INFO` details, a query box, results with scores, and an aggregate builder. |
 | **Capacity** | Where storage or memory is going, per container and per type, and which cluster nodes are alive. Rehydration lives here. |
 | **Backups** | Durable mode: create, restore, and delete backups. |
-| **Request History** | Every request served, with full detail. Click a bar in the chart to filter to that moment. |
-| **Observability** | Links to Grafana, Prometheus, Tempo, and Loki, including the Memory and Data Types dashboards. |
+| **Analytics** | Request history (every REST request, with full detail and success/failure filters) and traffic, latency, errors, connections, uploads, capacity, and inventory over time on every protocol. Click a bar in a chart to narrow to that moment. At the bottom, links to Grafana, Prometheus, Tempo, and Loki, including the Memory and Data Types dashboards. |
 | **API Explorer** | Run any endpoint against the live node. Operations come from the node's own OpenAPI document. |
 | **Connect** | Where each protocol listens, what the mode means for a client, and client snippets for hashes, streams, transactions, pub/sub, and the command endpoint. |
 | **Settings** | How this node is configured, including the mode, memory limit and eviction policy, snapshot delay, and keyspace notifications; which changes apply live and which need a restart. |

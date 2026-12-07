@@ -14,7 +14,7 @@ import { ChartCanvas, niceTicks } from './chartKit.jsx';
  * @param {{LowerBound:number,UpperBound:number,Count:number}[]} bins
  * @param {'ms'|'bytes'} unit
  */
-export default function HistogramChart({ bins, unit, ariaLabel, height = 220 }) {
+export default function HistogramChart({ bins, unit, ariaLabel, height = 440 }) {
   const { t } = useTranslation();
   const formatters = useFormatters();
   const formatBound = unit === 'bytes' ? formatters.bytes : formatters.latency;

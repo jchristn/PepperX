@@ -81,7 +81,7 @@ export default function HomeView() {
     attention.push({
       key: 'failures',
       message: t('home.attentionFailures', { count: summary.TotalFailure }),
-      to: '/analytics/requests',
+      to: `/analytics/requests?range=${rangeId}&outcome=failure`,
     });
   }
 
