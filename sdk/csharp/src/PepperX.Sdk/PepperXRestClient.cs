@@ -266,11 +266,54 @@ namespace PepperX.Sdk
         /// <param name="token">Cancellation token.</param>
         /// <returns>The write result.</returns>
         /// <exception cref="PepperXException">The server rejected the write.</exception>
-        public async Task<ObjectWriteResponse> WriteObjectAsync(string container, string key, Stream payload, WriteObjectRequest? metadata = null, CancellationToken token = default)
+        public Task<ObjectWriteResponse> WriteObjectAsync(string container, string key, Stream payload, WriteObjectRequest? metadata = null, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return WriteObjectCoreAsync(container, PepperXKey.QueryParameter(key), payload, metadata, token);
+        }
+
+        /// <summary>
+        /// Write an object from a byte array, addressing the key as bytes. Bytes that are valid UTF-8 address the
+        /// same key as the text overload; other bytes travel as <c>keyBase64</c>.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes. The empty array is the empty key, which the server refuses on object routes.</param>
+        /// <param name="data">Payload bytes.</param>
+        /// <param name="metadata">Optional content type, labels, tags, metadata object, overwrite behavior, and expiry.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The write result.</returns>
+        /// <exception cref="PepperXException">The server rejected the write.</exception>
+        public async Task<ObjectWriteResponse> WriteObjectAsync(string container, byte[] key, byte[] data, WriteObjectRequest? metadata = null, CancellationToken token = default)
+        {
+            if (data == null) throw new ArgumentNullException(nameof(data));
+
+            using (MemoryStream stream = new MemoryStream(data, false))
+            {
+                return await WriteObjectAsync(container, key, stream, metadata, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Write an object by streaming a payload, addressing the key as bytes.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes. The empty array is the empty key, which the server refuses on object routes.</param>
+        /// <param name="payload">Payload stream, read to end.</param>
+        /// <param name="metadata">Optional content type, labels, tags, metadata object, overwrite behavior, and expiry.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The write result.</returns>
+        /// <exception cref="PepperXException">The server rejected the write.</exception>
+        public Task<ObjectWriteResponse> WriteObjectAsync(string container, byte[] key, Stream payload, WriteObjectRequest? metadata = null, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return WriteObjectCoreAsync(container, PepperXKey.QueryParameter(key), payload, metadata, token);
+        }
+
+        private async Task<ObjectWriteResponse> WriteObjectCoreAsync(string container, string keyQuery, Stream payload, WriteObjectRequest? metadata, CancellationToken token)
         {
             if (payload == null) throw new ArgumentNullException(nameof(payload));
 
-            string path = ObjectPath(container, key);
+            string path = ObjectPath(container, keyQuery);
             if (metadata != null && metadata.NoOverwrite) path += "&nooverwrite=true";
 
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, path))
@@ -295,9 +338,28 @@ namespace PepperX.Sdk
         /// <param name="key">Object key.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The payload and identifying headers, or null when the object does not exist.</returns>
-        public async Task<ObjectReadResult?> ReadObjectAsync(string container, string key, CancellationToken token = default)
+        public Task<ObjectReadResult?> ReadObjectAsync(string container, string key, CancellationToken token = default)
         {
-            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, ObjectPath(container, key)))
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return ReadObjectCoreAsync(container, PepperXKey.QueryParameter(key), token);
+        }
+
+        /// <summary>
+        /// Read an object into memory.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as <c>keyBase64</c>. The empty array is the empty key, which the server refuses on object routes.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The payload and identifying headers, or null when the object does not exist.</returns>
+        public Task<ObjectReadResult?> ReadObjectAsync(string container, byte[] key, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return ReadObjectCoreAsync(container, PepperXKey.QueryParameter(key), token);
+        }
+
+        private async Task<ObjectReadResult?> ReadObjectCoreAsync(string container, string keyQuery, CancellationToken token)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, ObjectPath(container, keyQuery)))
             using (HttpResponseMessage response = await _Http.SendAsync(request, token).ConfigureAwait(false))
             {
                 if (response.StatusCode == HttpStatusCode.NotFound) return null;
@@ -326,9 +388,29 @@ namespace PepperX.Sdk
         /// <param name="key">Object key.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>A readable payload stream, or null when the object does not exist.</returns>
-        public async Task<Stream?> OpenObjectAsync(string container, string key, CancellationToken token = default)
+        public Task<Stream?> OpenObjectAsync(string container, string key, CancellationToken token = default)
         {
-            HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, ObjectPath(container, key));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return OpenObjectCoreAsync(container, PepperXKey.QueryParameter(key), token);
+        }
+
+        /// <summary>
+        /// Open an object for streaming, without buffering it in memory. The caller disposes the returned
+        /// stream.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as <c>keyBase64</c>. The empty array is the empty key, which the server refuses on object routes.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A readable payload stream, or null when the object does not exist.</returns>
+        public Task<Stream?> OpenObjectAsync(string container, byte[] key, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return OpenObjectCoreAsync(container, PepperXKey.QueryParameter(key), token);
+        }
+
+        private async Task<Stream?> OpenObjectCoreAsync(string container, string keyQuery, CancellationToken token)
+        {
+            HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, ObjectPath(container, keyQuery));
             HttpResponseMessage response = await _Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
 
             if (response.StatusCode == HttpStatusCode.NotFound)
@@ -358,9 +440,28 @@ namespace PepperX.Sdk
         /// <param name="key">Object key.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The metadata, or null when the object does not exist.</returns>
-        public async Task<ObjectMetadata?> ReadObjectMetadataAsync(string container, string key, CancellationToken token = default)
+        public Task<ObjectMetadata?> ReadObjectMetadataAsync(string container, string key, CancellationToken token = default)
         {
-            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, ObjectMetadataPath(container, key)))
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return ReadObjectMetadataCoreAsync(container, PepperXKey.QueryParameter(key), token);
+        }
+
+        /// <summary>
+        /// Read an object's metadata, including labels, tags, and the freeform metadata object.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as <c>keyBase64</c>. The empty array is the empty key, which the server refuses on object routes.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The metadata, or null when the object does not exist.</returns>
+        public Task<ObjectMetadata?> ReadObjectMetadataAsync(string container, byte[] key, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return ReadObjectMetadataCoreAsync(container, PepperXKey.QueryParameter(key), token);
+        }
+
+        private async Task<ObjectMetadata?> ReadObjectMetadataCoreAsync(string container, string keyQuery, CancellationToken token)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, ObjectMetadataPath(container, keyQuery)))
             {
                 return await SendOrNullAsync<ObjectMetadata>(request, token).ConfigureAwait(false);
             }
@@ -375,9 +476,30 @@ namespace PepperX.Sdk
         /// <param name="token">Cancellation token.</param>
         /// <returns>The write result for the rewritten object.</returns>
         /// <exception cref="PepperXException">The object does not exist.</exception>
-        public async Task<ObjectWriteResponse> UpdateObjectMetadataAsync(string container, string key, UpdateMetadataRequest update, CancellationToken token = default)
+        public Task<ObjectWriteResponse> UpdateObjectMetadataAsync(string container, string key, UpdateMetadataRequest update, CancellationToken token = default)
         {
-            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, ObjectMetadataPath(container, key)) { Content = JsonBody(update ?? new UpdateMetadataRequest()) })
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return UpdateObjectMetadataCoreAsync(container, PepperXKey.QueryParameter(key), update, token);
+        }
+
+        /// <summary>
+        /// Update an object's metadata. The payload is preserved.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as <c>keyBase64</c>. The empty array is the empty key, which the server refuses on object routes.</param>
+        /// <param name="update">Metadata changes.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The write result for the rewritten object.</returns>
+        /// <exception cref="PepperXException">The object does not exist.</exception>
+        public Task<ObjectWriteResponse> UpdateObjectMetadataAsync(string container, byte[] key, UpdateMetadataRequest update, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return UpdateObjectMetadataCoreAsync(container, PepperXKey.QueryParameter(key), update, token);
+        }
+
+        private async Task<ObjectWriteResponse> UpdateObjectMetadataCoreAsync(string container, string keyQuery, UpdateMetadataRequest update, CancellationToken token)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, ObjectMetadataPath(container, keyQuery)) { Content = JsonBody(update ?? new UpdateMetadataRequest()) })
             {
                 return await SendAsync<ObjectWriteResponse>(request, token).ConfigureAwait(false);
             }
@@ -393,10 +515,32 @@ namespace PepperX.Sdk
         /// <param name="token">Cancellation token.</param>
         /// <returns>The result; <see cref="ObjectExpiryResponse.Applied"/> is false when the condition was not met.</returns>
         /// <exception cref="PepperXException">The object does not exist or has already expired, or the request is invalid.</exception>
-        public async Task<ObjectExpiryResponse> UpdateExpiryAsync(string container, string key, UpdateExpiryRequest update, CancellationToken token = default)
+        public Task<ObjectExpiryResponse> UpdateExpiryAsync(string container, string key, UpdateExpiryRequest update, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return UpdateExpiryCoreAsync(container, PepperXKey.QueryParameter(key), update, token);
+        }
+
+        /// <summary>
+        /// Set, change, or clear an object's expiry. Leave both <see cref="UpdateExpiryRequest.ExpiresUtc"/>
+        /// and <see cref="UpdateExpiryRequest.TtlSeconds"/> null to clear it.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as <c>keyBase64</c>. The empty array is the empty key, which the server refuses on object routes.</param>
+        /// <param name="update">Expiry change and condition.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The result; <see cref="ObjectExpiryResponse.Applied"/> is false when the condition was not met.</returns>
+        /// <exception cref="PepperXException">The object does not exist or has already expired, or the request is invalid.</exception>
+        public Task<ObjectExpiryResponse> UpdateExpiryAsync(string container, byte[] key, UpdateExpiryRequest update, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return UpdateExpiryCoreAsync(container, PepperXKey.QueryParameter(key), update, token);
+        }
+
+        private async Task<ObjectExpiryResponse> UpdateExpiryCoreAsync(string container, string keyQuery, UpdateExpiryRequest update, CancellationToken token)
         {
             object body = ExpiryBody(update ?? new UpdateExpiryRequest());
-            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, Path("/v1.0/containers/" + Escape(container) + "/object/expiry?key=" + Escape(key))) { Content = JsonBody(body) })
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, Path("/v1.0/containers/" + Escape(container) + "/object/expiry?" + keyQuery)) { Content = JsonBody(body) })
             {
                 return await SendAsync<ObjectExpiryResponse>(request, token).ConfigureAwait(false);
             }
@@ -409,9 +553,28 @@ namespace PepperX.Sdk
         /// <param name="key">Object key.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>True when the object exists.</returns>
-        public async Task<bool> ObjectExistsAsync(string container, string key, CancellationToken token = default)
+        public Task<bool> ObjectExistsAsync(string container, string key, CancellationToken token = default)
         {
-            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Head, ObjectPath(container, key)))
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return ObjectExistsCoreAsync(container, PepperXKey.QueryParameter(key), token);
+        }
+
+        /// <summary>
+        /// Determine whether an object exists.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as <c>keyBase64</c>. The empty array is the empty key, which the server refuses on object routes.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the object exists.</returns>
+        public Task<bool> ObjectExistsAsync(string container, byte[] key, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return ObjectExistsCoreAsync(container, PepperXKey.QueryParameter(key), token);
+        }
+
+        private async Task<bool> ObjectExistsCoreAsync(string container, string keyQuery, CancellationToken token)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Head, ObjectPath(container, keyQuery)))
             using (HttpResponseMessage response = await _Http.SendAsync(request, token).ConfigureAwait(false))
             {
                 return response.StatusCode != HttpStatusCode.NotFound;
@@ -425,9 +588,28 @@ namespace PepperX.Sdk
         /// <param name="key">Object key.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>True when an object was deleted; false when it did not exist.</returns>
-        public async Task<bool> DeleteObjectAsync(string container, string key, CancellationToken token = default)
+        public Task<bool> DeleteObjectAsync(string container, string key, CancellationToken token = default)
         {
-            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Delete, ObjectPath(container, key)))
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return DeleteObjectCoreAsync(container, PepperXKey.QueryParameter(key), token);
+        }
+
+        /// <summary>
+        /// Delete an object.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as <c>keyBase64</c>. The empty array is the empty key, which the server refuses on object routes.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when an object was deleted; false when it did not exist.</returns>
+        public Task<bool> DeleteObjectAsync(string container, byte[] key, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return DeleteObjectCoreAsync(container, PepperXKey.QueryParameter(key), token);
+        }
+
+        private async Task<bool> DeleteObjectCoreAsync(string container, string keyQuery, CancellationToken token)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Delete, ObjectPath(container, keyQuery)))
             using (HttpResponseMessage response = await _Http.SendAsync(request, token).ConfigureAwait(false))
             {
                 if (response.StatusCode == HttpStatusCode.NotFound) return false;
@@ -661,12 +843,26 @@ namespace PepperX.Sdk
         #region Public-Methods-Data-Types
 
         /// <inheritdoc/>
-        public async Task<ValueReadResult?> ReadValueAsync(string container, string key, long? offset = null, long? count = null, CancellationToken token = default)
+        public Task<ValueReadResult?> ReadValueAsync(string container, string key, long? offset = null, long? count = null, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return ReadValueCoreAsync(container, PepperXKey.QueryParameter(key), key, null, offset, count, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<ValueReadResult?> ReadValueAsync(string container, byte[] key, long? offset = null, long? count = null, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            PepperXKey.ToWire(key, out string? keyText, out string? keyBase64);
+            return ReadValueCoreAsync(container, PepperXKey.QueryParameter(key), keyText, keyBase64, offset, count, token);
+        }
+
+        private async Task<ValueReadResult?> ReadValueCoreAsync(string container, string keyQuery, string? keyText, string? keyBase64, long? offset, long? count, CancellationToken token)
         {
             if (offset.HasValue && offset.Value < 0) throw new ArgumentOutOfRangeException(nameof(offset));
             if (count.HasValue && count.Value < 0) throw new ArgumentOutOfRangeException(nameof(count));
 
-            string path = ObjectPath(container, key);
+            string path = ObjectPath(container, keyQuery);
             if (offset.HasValue) path += "&offset=" + offset.Value.ToString(CultureInfo.InvariantCulture);
             if (count.HasValue) path += "&count=" + count.Value.ToString(CultureInfo.InvariantCulture);
 
@@ -680,7 +876,8 @@ namespace PepperX.Sdk
                 string? contentType = response.Content.Headers.ContentType?.MediaType;
                 ValueReadResult result = new ValueReadResult
                 {
-                    Key = key,
+                    Key = keyText,
+                    KeyBase64 = keyBase64,
                     ValueType = ValueTypeHeader(response),
                     Version = LongHeader(response, "x-pepperx-version"),
                     MemberCount = LongHeader(response, "x-pepperx-member-count"),
@@ -707,11 +904,24 @@ namespace PepperX.Sdk
         }
 
         /// <inheritdoc/>
-        public async Task<ObjectWriteResponse> WriteValueAsync(string container, string key, ValueEnvelope value, WriteObjectRequest? options = null, CancellationToken token = default)
+        public Task<ObjectWriteResponse> WriteValueAsync(string container, string key, ValueEnvelope value, WriteObjectRequest? options = null, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return WriteValueCoreAsync(container, PepperXKey.QueryParameter(key), value, options, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<ObjectWriteResponse> WriteValueAsync(string container, byte[] key, ValueEnvelope value, WriteObjectRequest? options = null, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return WriteValueCoreAsync(container, PepperXKey.QueryParameter(key), value, options, token);
+        }
+
+        private async Task<ObjectWriteResponse> WriteValueCoreAsync(string container, string keyQuery, ValueEnvelope value, WriteObjectRequest? options, CancellationToken token)
         {
             if (value == null) throw new ArgumentNullException(nameof(value));
 
-            string path = ObjectPath(container, key);
+            string path = ObjectPath(container, keyQuery);
             if (options != null && options.NoOverwrite) path += "&nooverwrite=true";
 
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, path))
@@ -731,9 +941,9 @@ namespace PepperX.Sdk
             if (request == null) throw new ArgumentNullException(nameof(request));
             if (String.IsNullOrEmpty(request.Command)) throw new ArgumentException("A command is required.", nameof(request));
 
+            // The key travels in the body, where "" is the empty key; an absent Key means a keyless command.
             string path = Path("/v1.0/containers/" + Escape(container) + "/command");
-            if (request.Key != null) path += "?key=" + Escape(request.Key);
-            object body = new { request.Command, request.Arguments, request.ArgumentEncoding };
+            object body = new { request.Key, request.KeyBase64, request.Command, request.Arguments, request.ArgumentEncoding };
 
             using (HttpRequestMessage message = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonBody(body) })
             {
@@ -870,14 +1080,14 @@ namespace PepperX.Sdk
             return _BaseUrl + relative;
         }
 
-        private string ObjectPath(string container, string key)
+        private string ObjectPath(string container, string keyQuery)
         {
-            return Path("/v1.0/containers/" + Escape(container) + "/object?key=" + Escape(key));
+            return Path("/v1.0/containers/" + Escape(container) + "/object?" + keyQuery);
         }
 
-        private string ObjectMetadataPath(string container, string key)
+        private string ObjectMetadataPath(string container, string keyQuery)
         {
-            return Path("/v1.0/containers/" + Escape(container) + "/object/metadata?key=" + Escape(key));
+            return Path("/v1.0/containers/" + Escape(container) + "/object/metadata?" + keyQuery);
         }
 
         private static string Escape(string value)

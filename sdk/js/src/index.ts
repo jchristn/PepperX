@@ -30,6 +30,22 @@ export {
   createPepperXError,
   parseJsonPath,
 } from './errors.js';
+export {
+  EMPTY_KEY_MESSAGE,
+  assertTextKey,
+  formatKey,
+  isEmptyKey,
+  isKeyBytes,
+  isTextKey,
+  keyBytesToText,
+  keyOf,
+  keyToBytes,
+  keyToQuery,
+  keyToWire,
+  quoteBytes,
+  readKey,
+} from './keys.js';
+export type { KeyFields, ObjectKey } from './keys.js';
 export { PepperXWebsocketClient } from './websocket.js';
 export type {
   NotificationListener,

@@ -191,6 +191,9 @@ RedisValue next = await db.ListLeftPopAsync("jobs");
   every command that creates or renames a key (`SET`, `HSET`, `RENAME`, `COPY`, and the rest). A longer
   key fails with `ERR key exceeds Storage.MaxKeyBytes (1024 bytes) in Durable mode`, quoting the
   configured value.
+- **On the text protocols.** REST, WebSockets, MCP, and events carry a key that is not valid UTF-8 as
+  `Key` null plus `KeyBase64`; see [`REST_API.md`](REST_API.md#binary-keys-and-the-empty-key). S3
+  cannot address such keys and leaves them out of listings.
 - **Values, fields, and members are binary-safe** in both modes.
 - **Size.** A single string or bulk argument is capped by `Resp.MaxValueBytes` (64 MiB by default,
   `CONFIG GET proto-max-bulk-len`). A longer string fails with

@@ -174,8 +174,8 @@ methods answer `-32601` (method not found), as any method outside the declared c
 
 Every object tool that takes `key` also takes `keyBase64`, the key bytes in standard base64, for a key
 that is not valid UTF-8; with both, they must name the same bytes. `key` is optional and may be `null`
-in every schema. The object tools cannot address the empty
-key `""` and refuse it with a tool error pointing to `pepperx_command`; see
+in every schema. The object tools cannot address the empty key `""` and refuse it with a tool error
+pointing to `pepperx_command`; see
 [binary keys and the empty key](#binary-keys-and-the-empty-key).
 
 ### Data types

@@ -4,6 +4,7 @@
  */
 
 import { infoToObject, tokenizeCommandLine } from './valueTypes.js';
+import { formatKey } from './keys.js';
 
 /** Query dialects the pinned Redis supports. */
 export const DIALECTS = [1, 2, 3, 4];
@@ -218,7 +219,7 @@ export function indexSummary(info) {
   return {
     name: object.index_name ?? object.IndexName ?? object.Name ?? '',
     keyType: definition.key_type ?? definition.KeyType ?? '',
-    prefixes: definition.prefixes ?? definition.Prefixes ?? [],
+    prefixes: indexPrefixes(definition, object),
     documents: number(object.num_docs ?? object.NumDocs),
     terms: number(object.num_terms ?? object.NumTerms),
     records: number(object.num_records ?? object.NumRecords),
@@ -227,6 +228,25 @@ export function indexSummary(info) {
     percentIndexed: number(object.percent_indexed ?? object.PercentIndexed),
     attributes,
   };
+}
+
+/**
+ * An index's key prefixes for display. Prefixes are keys, so one that is not valid UTF-8 arrives as null
+ * in the definition's prefixes with its bytes at the same position in the response's top-level
+ * `PrefixesBase64` (M24.6, clarification 4); it is shown in
+ * redis-cli's quoted form, and the empty prefix as `""`.
+ */
+export function indexPrefixes(definition = {}, object = {}) {
+  const texts = definition.prefixes ?? definition.Prefixes ?? object.Prefixes ?? null;
+  const base64 = object.PrefixesBase64 ?? null;
+  const length = Math.max(Array.isArray(texts) ? texts.length : 0, Array.isArray(base64) ? base64.length : 0);
+  const result = [];
+  for (let index = 0; index < length; index += 1) {
+    const text = Array.isArray(texts) ? texts[index] : undefined;
+    const bytes = Array.isArray(base64) ? base64[index] : undefined;
+    result.push(formatKey(typeof text === 'string' ? text : null, bytes ?? null).text);
+  }
+  return result;
 }
 
 /**

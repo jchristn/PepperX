@@ -18,6 +18,7 @@ import httpx
 from .analytics import AnalyticsRestMethods, AsyncAnalyticsRestMethods
 from .datatypes import DataTypeCommands
 from .errors import create_error
+from .keys import KeyLike, key_query, key_text, key_to_bytes
 from .models import (
     ApiError,
     Backup,
@@ -64,19 +65,20 @@ R = TypeVar("R")
 _DEFAULT_TIMEOUT = 100.0
 
 
-def _object_path(container: str, key: str) -> str:
-    """Build the single-object path, encoding the key so it may contain any characters."""
-    return f"/v1.0/containers/{quote(container, safe='')}/object?key={quote(key, safe='')}"
+def _object_path(container: str, key: KeyLike) -> str:
+    """Build the single-object path, addressing the key with ``?key=`` (text, percent-encoded) or
+    ``?keyBase64=`` (a key that is not valid UTF-8)."""
+    return f"/v1.0/containers/{quote(container, safe='')}/object?{key_query(key)}"
 
 
-def _object_metadata_path(container: str, key: str) -> str:
+def _object_metadata_path(container: str, key: KeyLike) -> str:
     """Build the object-metadata path."""
-    return f"/v1.0/containers/{quote(container, safe='')}/object/metadata?key={quote(key, safe='')}"
+    return f"/v1.0/containers/{quote(container, safe='')}/object/metadata?{key_query(key)}"
 
 
-def _object_expiry_path(container: str, key: str) -> str:
+def _object_expiry_path(container: str, key: KeyLike) -> str:
     """Build the object-expiry path."""
-    return f"/v1.0/containers/{quote(container, safe='')}/object/expiry?key={quote(key, safe='')}"
+    return f"/v1.0/containers/{quote(container, safe='')}/object/expiry?{key_query(key)}"
 
 
 def _index_path(container: str, name: str) -> str:
@@ -183,7 +185,7 @@ def _objects_page(payload: Dict[str, Any]) -> EnumerationResult[ObjectMetadata]:
     )
 
 
-def _value_path(container: str, key: str, offset: Optional[int], count: Optional[int]) -> str:
+def _value_path(container: str, key: KeyLike, offset: Optional[int], count: Optional[int]) -> str:
     """Build the object path with optional member paging."""
     path = _object_path(container, key)
     if offset is not None:
@@ -193,13 +195,14 @@ def _value_path(container: str, key: str, offset: Optional[int], count: Optional
     return path
 
 
-def _value_result(key: str, response: httpx.Response) -> ValueReadResult:
+def _value_result(key: KeyLike, response: httpx.Response) -> ValueReadResult:
     """Build a value read result from an object GET response."""
     headers = response.headers
     value_type = ValueType.parse(headers.get("x-pepperx-value-type"))
     content_type = (headers.get("content-type") or "").split(";")[0].strip().lower()
     result = ValueReadResult(
-        key=key,
+        key=key_text(key),
+        key_bytes=key_to_bytes(key),
         value_type=value_type,
         version=int(headers.get("x-pepperx-version") or 0),
         member_count=int(headers.get("x-pepperx-member-count") or 0),
@@ -227,16 +230,17 @@ def _typed(result: Optional[ValueReadResult], cls: Type[E]) -> Optional[E]:
     return result.value
 
 
-def _command_path(container: str, key: Optional[str]) -> str:
-    """Build the command path."""
+def _command_path(container: str, key: Optional[KeyLike]) -> str:
+    """Build the command path. A non-empty key travels in the query string (``?key=`` or
+    ``?keyBase64=``); the empty key travels in the body as ``"Key": ""`` (see :func:`_command_body`)."""
     path = f"/v1.0/containers/{quote(container, safe='')}/command"
-    if key is not None:
-        path += f"?key={quote(key, safe='')}"
+    if key is not None and len(key) > 0:
+        path += "?" + key_query(key)
     return path
 
 
 def _command_request(
-    key: Optional[str], command: Union[str, CommandRequest], arguments: Sequence[Argument], encoding: Optional[str]
+    key: Optional[KeyLike], command: Union[str, CommandRequest], arguments: Sequence[Argument], encoding: Optional[str]
 ) -> CommandRequest:
     """Normalize the arguments of ``execute_command`` into a request."""
     if isinstance(command, CommandRequest):
@@ -247,9 +251,12 @@ def _command_request(
 
 
 def _command_body(request: CommandRequest) -> Dict[str, Any]:
-    """The command body without the key, which travels in the query string."""
+    """The command body. A non-empty key travels in the query string, so it is removed here; the
+    empty key stays in the body as ``"Key": ""``, which is how the command interface addresses it."""
     body = request.to_wire()
-    body.pop("Key", None)
+    if request.key is not None and len(request.key) > 0:
+        body.pop("Key", None)
+        body.pop("KeyBase64", None)
     return body
 
 
@@ -386,7 +393,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
     def write_object(
         self,
         container: str,
-        key: str,
+        key: KeyLike,
         data: bytes,
         content_type: Optional[str] = None,
         labels: Optional[List[str]] = None,
@@ -397,7 +404,9 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         expires_utc: Optional[Union[datetime, str]] = None,
         no_expiry: bool = False,
     ) -> ObjectWriteResult:
-        """Write an object. Keys may contain any characters, including slashes.
+        """Write an object. A key is ``str`` or ``bytes`` and may hold any bytes, including slashes;
+        a key that is not valid UTF-8 is sent as ``keyBase64``. Object routes refuse the empty key
+        (use :meth:`execute_command` with ``""``).
 
         Pass at most one of ``ttl_seconds``, ``expires_utc`` (a :class:`~datetime.datetime`, naive
         meaning UTC, or an ISO-8601 string), and ``no_expiry``. With none, the container's default
@@ -419,7 +428,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
     def write_object_stream(
         self,
         container: str,
-        key: str,
+        key: KeyLike,
         stream: Iterator[bytes],
         content_type: Optional[str] = None,
         labels: Optional[List[str]] = None,
@@ -447,7 +456,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         _raise_for_status(response)
         return ObjectWriteResult.from_wire(response.json())
 
-    def read_object(self, container: str, key: str) -> Optional[ObjectReadResult]:
+    def read_object(self, container: str, key: KeyLike) -> Optional[ObjectReadResult]:
         """Read an object into memory, or return None when it does not exist."""
         response = self._http.get(_object_path(container, key))
         if response.status_code == 404:
@@ -455,7 +464,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         _raise_for_status(response)
         return _read_result(response, response.content)
 
-    def read_object_metadata(self, container: str, key: str) -> Optional[ObjectMetadata]:
+    def read_object_metadata(self, container: str, key: KeyLike) -> Optional[ObjectMetadata]:
         """Read an object's metadata, or return None when it does not exist."""
         response = self._http.get(_object_metadata_path(container, key))
         if response.status_code == 404:
@@ -466,7 +475,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
     def update_object_metadata(
         self,
         container: str,
-        key: str,
+        key: KeyLike,
         labels: Optional[List[str]] = None,
         tags: Optional[Dict[str, str]] = None,
         metadata_object: Optional[Any] = None,
@@ -487,7 +496,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
     def update_expiry(
         self,
         container: str,
-        key: str,
+        key: KeyLike,
         ttl_seconds: Optional[int] = None,
         expires_utc: Optional[Union[datetime, str]] = None,
         condition: ExpiryCondition = ExpiryCondition.ALWAYS,
@@ -506,11 +515,11 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         _raise_for_status(response)
         return ObjectExpiryResult.from_wire(response.json())
 
-    def object_exists(self, container: str, key: str) -> bool:
+    def object_exists(self, container: str, key: KeyLike) -> bool:
         """Return True when the object exists."""
         return self._http.head(_object_path(container, key)).status_code != 404
 
-    def delete_object(self, container: str, key: str) -> bool:
+    def delete_object(self, container: str, key: KeyLike) -> bool:
         """Delete an object. Returns False when it did not exist."""
         response = self._http.delete(_object_path(container, key))
         if response.status_code == 404:
@@ -634,7 +643,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
     # -------------------------------------------------------------- structured values
 
     def read_value(
-        self, container: str, key: str, offset: Optional[int] = None, count: Optional[int] = None
+        self, container: str, key: KeyLike, offset: Optional[int] = None, count: Optional[int] = None
     ) -> Optional[ValueReadResult]:
         """Read a key as a value, or return None when it does not exist.
 
@@ -648,7 +657,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         return _value_result(key, response)
 
     def read_value_as(
-        self, container: str, key: str, cls: Type[E], offset: Optional[int] = None, count: Optional[int] = None
+        self, container: str, key: KeyLike, cls: Type[E], offset: Optional[int] = None, count: Optional[int] = None
     ) -> Optional[E]:
         """Read a key as a specific envelope class (for example :class:`HashValue`).
 
@@ -656,7 +665,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         """
         return _typed(self.read_value(container, key, offset, count), cls)
 
-    def read_value_pages(self, container: str, key: str, page_size: int = 100) -> Iterator[ValueReadResult]:
+    def read_value_pages(self, container: str, key: KeyLike, page_size: int = 100) -> Iterator[ValueReadResult]:
         """Yield successive pages of a structured value's members until every member was read."""
         offset = 0
         while True:
@@ -671,7 +680,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
     def write_value(
         self,
         container: str,
-        key: str,
+        key: KeyLike,
         value: ValueEnvelope,
         labels: Optional[List[str]] = None,
         tags: Optional[Dict[str, str]] = None,
@@ -699,12 +708,13 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
     def execute_command(
         self,
         container: str,
-        key: Optional[str],
+        key: Optional[KeyLike],
         command: Union[str, CommandRequest],
         *arguments: Argument,
         argument_encoding: Optional[str] = None,
     ) -> CommandReply:
-        """Run one data-type command against one key (None for keyless commands).
+        """Run one data-type command against one key: ``str`` or ``bytes``, ``""`` for the empty key, and
+        None for keyless commands.
 
         Raises :class:`~pepperx.CommandError` with the Redis text on a Redis error and
         :class:`~pepperx.CommandNotAllowedError` for commands that run only over RESP.
@@ -840,7 +850,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
     async def write_object(
         self,
         container: str,
-        key: str,
+        key: KeyLike,
         data: bytes,
         content_type: Optional[str] = None,
         labels: Optional[List[str]] = None,
@@ -865,7 +875,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         _raise_for_status(response)
         return ObjectWriteResult.from_wire(response.json())
 
-    async def read_object(self, container: str, key: str) -> Optional[ObjectReadResult]:
+    async def read_object(self, container: str, key: KeyLike) -> Optional[ObjectReadResult]:
         """Read an object into memory, or return None when it does not exist."""
         response = await self._http.get(_object_path(container, key))
         if response.status_code == 404:
@@ -873,7 +883,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         _raise_for_status(response)
         return _read_result(response, response.content)
 
-    async def read_object_metadata(self, container: str, key: str) -> Optional[ObjectMetadata]:
+    async def read_object_metadata(self, container: str, key: KeyLike) -> Optional[ObjectMetadata]:
         """Read an object's metadata, or return None when it does not exist."""
         response = await self._http.get(_object_metadata_path(container, key))
         if response.status_code == 404:
@@ -884,7 +894,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
     async def update_expiry(
         self,
         container: str,
-        key: str,
+        key: KeyLike,
         ttl_seconds: Optional[int] = None,
         expires_utc: Optional[Union[datetime, str]] = None,
         condition: ExpiryCondition = ExpiryCondition.ALWAYS,
@@ -900,7 +910,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         _raise_for_status(response)
         return ObjectExpiryResult.from_wire(response.json())
 
-    async def delete_object(self, container: str, key: str) -> bool:
+    async def delete_object(self, container: str, key: KeyLike) -> bool:
         """Delete an object. Returns False when it did not exist."""
         response = await self._http.delete(_object_path(container, key))
         if response.status_code == 404:
@@ -1015,7 +1025,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
     # -------------------------------------------------------------- structured values
 
     async def read_value(
-        self, container: str, key: str, offset: Optional[int] = None, count: Optional[int] = None
+        self, container: str, key: KeyLike, offset: Optional[int] = None, count: Optional[int] = None
     ) -> Optional[ValueReadResult]:
         """Read a key as a value, or return None when it does not exist.
 
@@ -1029,7 +1039,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         return _value_result(key, response)
 
     async def read_value_as(
-        self, container: str, key: str, cls: Type[E], offset: Optional[int] = None, count: Optional[int] = None
+        self, container: str, key: KeyLike, cls: Type[E], offset: Optional[int] = None, count: Optional[int] = None
     ) -> Optional[E]:
         """Read a key as a specific envelope class (for example :class:`HashValue`).
 
@@ -1037,7 +1047,9 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         """
         return _typed(await self.read_value(container, key, offset, count), cls)
 
-    async def read_value_pages(self, container: str, key: str, page_size: int = 100) -> AsyncIterator[ValueReadResult]:
+    async def read_value_pages(
+        self, container: str, key: KeyLike, page_size: int = 100
+    ) -> AsyncIterator[ValueReadResult]:
         """Yield successive pages of a structured value's members until every member was read."""
         offset = 0
         while True:
@@ -1052,7 +1064,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
     async def write_value(
         self,
         container: str,
-        key: str,
+        key: KeyLike,
         value: ValueEnvelope,
         labels: Optional[List[str]] = None,
         tags: Optional[Dict[str, str]] = None,
@@ -1080,12 +1092,13 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
     async def execute_command(
         self,
         container: str,
-        key: Optional[str],
+        key: Optional[KeyLike],
         command: Union[str, CommandRequest],
         *arguments: Argument,
         argument_encoding: Optional[str] = None,
     ) -> CommandReply:
-        """Run one data-type command against one key (None for keyless commands).
+        """Run one data-type command against one key: ``str`` or ``bytes``, ``""`` for the empty key, and
+        None for keyless commands.
 
         Raises :class:`~pepperx.CommandError` with the Redis text on a Redis error and
         :class:`~pepperx.CommandNotAllowedError` for commands that run only over RESP.

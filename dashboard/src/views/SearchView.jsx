@@ -20,6 +20,8 @@ import { JsonViewerModal } from '@components/JsonViewer.jsx';
 import { EditMetadataModal, ExpiryValue, ObjectDetailModal } from '@components/ObjectModals.jsx';
 import { ChipInput, Field, FilterActions, FilterGrid, TagEditor, cleanTags } from '@components/FilterBar.jsx';
 import { persistedPageSize } from '@components/TablePagination.jsx';
+import KeyLabel from '@components/KeyLabel.jsx';
+import { emptyKeyGate, formatKeyRef, isEmptyKey, keyId, keyQuery, objectKeyOf } from '@utils/keys.js';
 
 const EMPTY_FILTERS = { prefix: '', labels: [], tags: {}, containers: [], caseInsensitive: false };
 
@@ -45,16 +47,24 @@ export default function SearchView() {
   // container — work unchanged on cross-container results. Full metadata is fetched on demand; the
   // enumeration row omits the freeform Object.
   const openDetail = async (item) => {
+    // Object routes refuse the empty key (D40); its console in the Objects view can address it.
+    if (isEmptyKey(objectKeyOf(item))) {
+      openConsole(item);
+      return;
+    }
     try {
-      setDetail(await client.readObjectMetadata(item.ContainerName, item.Key));
+      setDetail(await client.readObjectMetadata(item.ContainerName, objectKeyOf(item)));
     } catch (caught) {
       notify(caught.message, 'danger');
     }
   };
 
+  const openConsole = (item) =>
+    navigate(`/objects?container=${encodeURIComponent(item.ContainerName)}&${keyQuery(objectKeyOf(item))}`);
+
   const openJson = async (item) => {
     try {
-      setJsonTarget(await client.readObjectMetadata(item.ContainerName, item.Key));
+      setJsonTarget(await client.readObjectMetadata(item.ContainerName, objectKeyOf(item)));
     } catch (caught) {
       notify(caught.message, 'danger');
     }
@@ -75,7 +85,7 @@ export default function SearchView() {
   // Full metadata before editing, so the freeform Object the list omits is not cleared on save.
   const openEdit = async (item) => {
     try {
-      setEditTarget(await client.readObjectMetadata(item.ContainerName, item.Key));
+      setEditTarget(await client.readObjectMetadata(item.ContainerName, objectKeyOf(item)));
     } catch (caught) {
       notify(caught.message, 'danger');
     }
@@ -119,7 +129,7 @@ export default function SearchView() {
       label: t('search.container'),
       render: (item) => <span className="link-text">{item.ContainerName}</span>,
     },
-    { key: 'Key', label: t('objects.key'), render: (item) => <span className="mono">{item.Key}</span> },
+    { key: 'Key', label: t('objects.key'), render: (item) => <KeyLabel item={item} /> },
     { key: 'SizeBytes', label: t('objects.size'), align: 'right', render: (item) => formatters.bytes(item.SizeBytes) },
     {
       key: 'Labels',
@@ -154,9 +164,10 @@ export default function SearchView() {
       render: (item) => (
         <ActionMenu
           items={[
-            { key: 'view', label: t('common.view'), onClick: () => void openDetail(item) },
-            { key: 'edit', label: t('common.edit'), onClick: () => void openEdit(item) },
-            { key: 'json', label: t('common.viewJson'), onClick: () => void openJson(item) },
+            ...(isEmptyKey(objectKeyOf(item)) ? [{ key: 'console', label: t('keys.openConsole'), onClick: () => openConsole(item) }] : []),
+            { key: 'view', label: t('common.view'), onClick: () => void openDetail(item), ...emptyKeyGate(objectKeyOf(item), t) },
+            { key: 'edit', label: t('common.edit'), onClick: () => void openEdit(item), ...emptyKeyGate(objectKeyOf(item), t) },
+            { key: 'json', label: t('common.viewJson'), onClick: () => void openJson(item), ...emptyKeyGate(objectKeyOf(item), t) },
             {
               key: 'open',
               label: t('search.openInContainer'),
@@ -276,7 +287,7 @@ export default function SearchView() {
           loading={loading}
           storageKey="search"
           emptyMessage={t('objects.noMatches')}
-          rowId={(item) => `${item.ContainerName}/${item.Key}`}
+          rowId={(item) => `${item.ContainerName}/${keyId(objectKeyOf(item))}`}
           onRowClick={(item) => void openDetail(item)}
         />
       )}
@@ -285,7 +296,7 @@ export default function SearchView() {
         detail={detail}
         container={detail?.ContainerName}
         onClose={() => setDetail(null)}
-        onExpiryChanged={() => refreshDetail(detail.ContainerName, detail.Key)}
+        onExpiryChanged={() => refreshDetail(detail.ContainerName, objectKeyOf(detail))}
       />
 
       <EditMetadataModal
@@ -302,7 +313,7 @@ export default function SearchView() {
         open={Boolean(jsonTarget)}
         onClose={() => setJsonTarget(null)}
         type={t('common.typeObject')}
-        id={jsonTarget?.Key}
+        id={jsonTarget ? formatKeyRef(objectKeyOf(jsonTarget)).text : undefined}
         value={jsonTarget}
       />
     </div>

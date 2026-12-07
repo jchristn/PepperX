@@ -75,6 +75,13 @@ confirmed), and the backup form (Durable only). For each it checks that focus st
 Tab and Shift+Tab stay inside it, Escape closes it, and focus returns to the control that opened it, and
 it records the Tab order in the report.
 
+Binary and empty keys (M24): load `SET "\xff\x00abc" bin`, `HSET "h:\xff" f v`, and `SET "" empty` over
+RESP into the same container. The sweep opens the binary string and the binary hash through
+`?keyBase64=` (the dialog shows `"\xff\x00abc"` and the "binary" badge, with the same keyboard checks),
+opens the empty key's `?key=` link on the console tab, checks both badges in the listing, and checks that
+the empty key's row disables View and the other object-route actions with a tooltip and offers "Open
+in console".
+
 It also checks the Analytics view selector (four groups, no tab roles, the region labelled by the
 heading; choosing a view keeps the query string and focus, type-ahead works, and the back button
 returns) and, with `PEPPERX_ANALYTICS_MOCK` set, a chart by keyboard (arrow keys move between buckets

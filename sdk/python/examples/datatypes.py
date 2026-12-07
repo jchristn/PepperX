@@ -1,6 +1,7 @@
 """A data-types walkthrough of the PepperX Python SDK. Runs against a node in either mode.
 
-Point it at a node with ``PEPPERX_URL`` and ``PEPPERX_WS_URL``:
+Point it at a node with ``PEPPERX_URL`` and ``PEPPERX_WS_URL``; set ``PEPPERX_M24=1`` on a node with binary
+key support to include the binary-key and empty-key step:
 
     python examples/datatypes.py
 """
@@ -19,10 +20,12 @@ from pepperx import (
     CommandRequest,
     HashValue,
     PepperXClient,
+    PepperXError,
     ServerMode,
     SortedSetValue,
     TransactionRequest,
     TransactionWatch,
+    format_key,
 )
 
 REST_URL = os.environ.get("PEPPERX_URL", "http://127.0.0.1:8000")
@@ -110,6 +113,9 @@ def walkthrough(client: PepperXClient, container: str, mode: ServerMode) -> None
     for match in client.vector_similar(container, "docs", [1.0, 0.0, 0.0], count=2):
         detail(f"{match.element} {match.score:.3f}")
 
+    if os.environ.get("PEPPERX_M24") == "1":
+        binary_keys(client, container)
+
     step("Backups")
     if mode == ServerMode.MEMORY:
         detail("skipped: a Memory-mode node keeps no extent files, so backups are Durable-only")
@@ -125,6 +131,24 @@ def walkthrough(client: PepperXClient, container: str, mode: ServerMode) -> None
     finally:
         client.delete_container(target, force=True)
         client.delete_backup(backup.id)
+
+
+def binary_keys(client: PepperXClient, container: str) -> None:
+    """Binary keys and the empty key (needs a node with M24; set PEPPERX_M24=1)."""
+    step("Binary keys and the empty key")
+    key = b"\xff\x00session"
+    client.write_object(container, key, b"payload")
+    meta = client.read_object_metadata(container, key)
+    if meta is not None:
+        detail(f"wrote {format_key(meta.key_bytes)}: key {meta.key!r}, key_bytes {meta.key_bytes!r}")
+    client.execute_command(container, "", "SET", "value of the empty key")
+    detail(f"GET \"\" -> {client.execute_command(container, '', 'GET').as_string()}")
+    try:
+        client.read_object(container, "")
+    except PepperXError as exc:
+        detail(f"object routes refuse the empty key: {exc.message}")
+    client.delete_object(container, key)
+    client.execute_command(container, "", "DEL")
 
 
 async def websocket_walkthrough(container: str) -> None:

@@ -8,6 +8,7 @@ from enum import Enum
 from typing import Any, Dict, Generic, List, Optional, TypeVar, Union
 
 from .analytics import ANALYTICS_SETTINGS_UPDATE_FIELDS, AnalyticsSettings
+from .keys import key_from_wire
 
 T = TypeVar("T")
 
@@ -240,12 +241,16 @@ class Container:
 class ObjectMetadata:
     """Metadata for a stored object.
 
+    ``key`` is the key as text, or None when the key is not valid UTF-8; ``key_bytes`` always holds
+    the exact bytes (``KeyBase64`` on the wire). Pass ``key_bytes`` back to address the object.
+
     ``metadata_object`` holds the freeform JSON attached to the object. Listings omit it for
     performance; read an object's metadata directly to retrieve it. ``expires_utc`` is None when the
     object never expires.
     """
 
-    key: str = ""
+    key: Optional[str] = ""
+    key_bytes: Optional[bytes] = None
     extent_id: str = ""
     container_id: str = ""
     container_name: Optional[str] = None
@@ -269,8 +274,10 @@ class ObjectMetadata:
     @staticmethod
     def from_wire(data: Dict[str, Any]) -> "ObjectMetadata":
         """Build from the server's JSON representation."""
+        key, key_bytes = key_from_wire(data)
         return ObjectMetadata(
-            key=data.get("Key", ""),
+            key=key,
+            key_bytes=key_bytes,
             extent_id=data.get("ExtentId", ""),
             container_id=data.get("ContainerId", ""),
             container_name=data.get("ContainerName"),
@@ -298,7 +305,8 @@ class ObjectWriteResult:
     """The result of writing (creating or replacing) an object."""
 
     extent_id: str = ""
-    key: str = ""
+    key: Optional[str] = ""
+    key_bytes: Optional[bytes] = None
     container_id: str = ""
     size_bytes: int = 0
     sha256: str = ""
@@ -314,9 +322,11 @@ class ObjectWriteResult:
     @staticmethod
     def from_wire(data: Dict[str, Any]) -> "ObjectWriteResult":
         """Build from the server's JSON representation."""
+        key, key_bytes = key_from_wire(data)
         return ObjectWriteResult(
             extent_id=data.get("ExtentId", ""),
-            key=data.get("Key", ""),
+            key=key,
+            key_bytes=key_bytes,
             container_id=data.get("ContainerId", ""),
             size_bytes=data.get("SizeBytes", 0),
             sha256=data.get("Sha256", ""),
@@ -376,7 +386,8 @@ class ObjectExpiryResult:
     """
 
     container_name: str = ""
-    key: str = ""
+    key: Optional[str] = ""
+    key_bytes: Optional[bytes] = None
     extent_id: str = ""
     applied: bool = False
     previous_expires_utc: Optional[datetime] = None
@@ -385,9 +396,11 @@ class ObjectExpiryResult:
     @staticmethod
     def from_wire(data: Dict[str, Any]) -> "ObjectExpiryResult":
         """Build from the server's JSON representation."""
+        key, key_bytes = key_from_wire(data)
         return ObjectExpiryResult(
             container_name=data.get("ContainerName", ""),
-            key=data.get("Key", ""),
+            key=key,
+            key_bytes=key_bytes,
             extent_id=data.get("ExtentId", ""),
             applied=data.get("Applied", False),
             previous_expires_utc=_parse_optional_datetime(data.get("PreviousExpiresUtc")),
@@ -465,7 +478,8 @@ class ObjectEvent:
     event_type: Union[ObjectEventType, str] = ObjectEventType.WRITTEN
     container_id: str = ""
     container_name: str = ""
-    key: str = ""
+    key: Optional[str] = ""
+    key_bytes: Optional[bytes] = None
     extent_id: Optional[str] = None
     size_bytes: Optional[int] = None
     expires_utc: Optional[datetime] = None
@@ -478,12 +492,14 @@ class ObjectEvent:
     @staticmethod
     def from_wire(data: Dict[str, Any]) -> "ObjectEvent":
         """Build from the server's JSON representation."""
+        key, key_bytes = key_from_wire(data)
         return ObjectEvent(
             event_id=data.get("EventId", ""),
             event_type=_parse_event_type(data.get("EventType")),
             container_id=data.get("ContainerId", ""),
             container_name=data.get("ContainerName", ""),
-            key=data.get("Key", ""),
+            key=key,
+            key_bytes=key_bytes,
             extent_id=data.get("ExtentId"),
             size_bytes=data.get("SizeBytes"),
             expires_utc=_parse_optional_datetime(data.get("ExpiresUtc")),
@@ -762,7 +778,8 @@ class TopKeyEntry:
     """One of the largest keys on a Memory-mode node."""
 
     container_name: str = ""
-    key: str = ""
+    key: Optional[str] = ""
+    key_bytes: Optional[bytes] = None
     value_type: ValueType = ValueType.STRING
     bytes: int = 0
     member_count: int = 0
@@ -772,6 +789,7 @@ class TopKeyEntry:
     @staticmethod
     def from_wire(data: Dict[str, Any]) -> "TopKeyEntry":
         """Build from the server's JSON representation (field names accepted leniently)."""
+        key, key_bytes = key_from_wire(data)
         size = data.get("AccountedBytes")
         if size is None:
             size = data.get("Bytes")
@@ -781,7 +799,8 @@ class TopKeyEntry:
             size = data.get("MemoryBytes", 0)
         return TopKeyEntry(
             container_name=data.get("ContainerName") or data.get("Container") or "",
-            key=data.get("Key", ""),
+            key=key,
+            key_bytes=key_bytes,
             value_type=ValueType.parse(data.get("ValueType")),
             bytes=int(size or 0),
             member_count=data.get("MemberCount", 0),

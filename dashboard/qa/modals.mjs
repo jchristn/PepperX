@@ -20,6 +20,12 @@ const ANALYTICS_MOCK = process.env.PEPPERX_ANALYTICS_MOCK || '';
 // With the mock, the mode its answers are computed in (Durable or Memory); default: the node's mode.
 const ANALYTICS_MOCK_MODE = process.env.PEPPERX_ANALYTICS_MOCK_MODE || '';
 
+// Binary and empty keys (M24): load them over RESP into the same container, for example with
+// redis-cli: SET "\xff\x00abc" bin, HSET "h:\xff" f v, and SET "" empty. Missing keys are reported.
+const BINARY_KEY = '"\\xff\\x00abc"';
+const BINARY_KEY_BASE64 = '/wBhYmM=';
+const BINARY_HASH_BASE64 = 'aDr/';
+
 const VALUE_KEYS = [
   'str:1', 'h:1', 'l:1', 's:1', 'z:1', 'stream:1', 'geo:1', 'hll:1', 'json:1',
   'bf:1', 'cf:1', 'cms:1', 'topk:1', 'td:1', 'ts:1', 'vs:1',
@@ -151,6 +157,55 @@ for (const theme of ['light', 'dark']) {
     } else {
       await page.keyboard.press('Escape');
     }
+  }
+
+  // Binary and empty keys (M24.7): the binary key's viewer through ?keyBase64= shows its redis-cli
+  // quoted form and the "binary" badge; a binary hash opens its viewer; the empty key's link opens the
+  // command console; the listing shows both badges; and the empty key's row disables the actions that
+  // need object routes, with the console offered instead.
+  for (const [label, base64] of [['binary string', BINARY_KEY_BASE64], ['binary hash', BINARY_HASH_BASE64]]) {
+    await page.goto(`${BASE}/containers/${CONTAINER}?keyBase64=${encodeURIComponent(base64)}`, { waitUntil: 'networkidle' });
+    const dialog = await page.waitForSelector('[role="dialog"]', { timeout: 5000 }).catch(() => null);
+    if (!dialog) {
+      problems.push(`[keys ${theme}/${label}] no dialog opened for ?keyBase64=${base64} (key missing?)`);
+      continue;
+    }
+    await page.waitForTimeout(500);
+    const text = await dialog.innerText();
+    if (!/\bbinary\b/.test(text)) problems.push(`[keys ${theme}/${label}] no "binary" badge in the dialog`);
+    if (label === 'binary string' && !text.includes(BINARY_KEY)) problems.push(`[keys ${theme}/${label}] the dialog does not show ${BINARY_KEY}`);
+    await page.screenshot({ path: `${OUT}/${PREFIX}${theme}-keys-${label.replace(' ', '-')}.png` });
+    orders.push([`${theme} ${label}`, await checkDialog(page, `${theme}/${label}`, async () => {})]);
+  }
+
+  await page.goto(`${BASE}/containers/${CONTAINER}?key=`, { waitUntil: 'networkidle' });
+  const emptyDialog = await page.waitForSelector('[role="dialog"]', { timeout: 5000 }).catch(() => null);
+  if (!emptyDialog) {
+    problems.push(`[keys ${theme}/empty] no dialog opened for ?key=`);
+  } else {
+    const consoleTab = await page.locator('#object-tab-console').getAttribute('aria-selected').catch(() => null);
+    if (consoleTab !== 'true') problems.push(`[keys ${theme}/empty] the empty key did not open on the console tab`);
+    await page.screenshot({ path: `${OUT}/${PREFIX}${theme}-keys-empty-console.png` });
+    await page.keyboard.press('Escape');
+  }
+
+  await page.goto(`${BASE}/containers/${CONTAINER}`, { waitUntil: 'networkidle' });
+  await page.waitForTimeout(500);
+  const listing = await page.locator('main').innerText();
+  if (!listing.includes(BINARY_KEY)) problems.push(`[keys ${theme}/listing] ${BINARY_KEY} not listed`);
+  if (!/\bbinary\b/.test(listing)) problems.push(`[keys ${theme}/listing] no "binary" badge`);
+  if (!/empty key/.test(listing)) problems.push(`[keys ${theme}/listing] no "empty key" badge`);
+  const emptyRow = page.locator('tr', { hasText: 'empty key' }).first();
+  if (await emptyRow.count()) {
+    await emptyRow.getByRole('button', { name: 'Actions' }).click();
+    const view = page.getByRole('menuitem', { name: 'View', exact: true });
+    if (!(await view.isDisabled())) problems.push(`[keys ${theme}/listing] View is enabled on the empty key`);
+    if (!/command interface/.test((await view.getAttribute('title')) || '')) problems.push(`[keys ${theme}/listing] no tooltip on the disabled View`);
+    if (!(await page.getByRole('menuitem', { name: 'Open in console' }).count())) problems.push(`[keys ${theme}/listing] no "Open in console" on the empty key`);
+    await page.screenshot({ path: `${OUT}/${PREFIX}${theme}-keys-empty-actions.png` });
+    await page.keyboard.press('Escape');
+  } else {
+    problems.push(`[keys ${theme}/listing] no row for the empty key`);
   }
 
   // Envelope editor, from the New value button.

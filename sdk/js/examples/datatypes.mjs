@@ -15,6 +15,8 @@ import {
   PepperXError,
   PepperXWebsocketClient,
   SortedSetValue,
+  formatKey,
+  keyOf,
 } from '../dist/index.js';
 
 const REST_URL = process.env.PEPPERX_URL ?? 'http://127.0.0.1:8000';
@@ -150,6 +152,30 @@ async function websocket() {
   }
 }
 
+async function binaryKeys(client) {
+  step('Binary keys and the empty key');
+  const raw = new Uint8Array([0xff, 0x00, 0x61]);
+  await client.executeCommand(container, raw, 'SET', 'binary');
+  await client.executeCommand(container, '', 'SET', 'empty');
+  detail(`GET ${formatKey(raw)} -> ${(await client.executeCommand(container, raw, 'GET')).asString()}`);
+  detail(`GET "" -> ${(await client.executeCommand(container, '', 'GET')).asString()}`);
+
+  await client.writeObject(container, new Uint8Array([0x80]), 'object at byte 0x80');
+  const page = await client.enumerateObjects(container, { maxResults: 1000 });
+  for (const o of page.objects.filter((o) => o.key === null || o.key === '')) {
+    detail(`listed ${formatKey(o)} (key ${o.key === null ? 'null, bytes in keyBytes' : '""'})`);
+  }
+
+  try {
+    await client.readObject(container, '');
+  } catch (error) {
+    if (!(error instanceof PepperXError)) throw error;
+    detail(`object route refused the empty key: ${error.message}`);
+  }
+  for (const o of page.objects.filter((o) => o.key === null)) await client.deleteObject(container, keyOf(o));
+  await client.executeCommand(container, '', 'DEL');
+}
+
 async function main() {
   console.log('PepperX JavaScript SDK: data types');
   console.log(`  REST      : ${REST_URL}`);
@@ -172,6 +198,7 @@ async function main() {
       await timeSeries(client);
       await vectors(client);
       await envelopes(client);
+      await binaryKeys(client);
       await backups(client, mode);
       await websocket();
     } finally {

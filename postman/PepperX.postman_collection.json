@@ -172,6 +172,12 @@
       "description": "Set by Redis 8 types and search: the envelope read from the sketch, written back to a copy."
     },
     {
+      "key": "binVersion",
+      "value": "",
+      "type": "string",
+      "description": "Set by Binary and empty keys > Read binary key version, for Watch."
+    },
+    {
       "key": "analyticsFrom",
       "value": "",
       "type": "string",
@@ -16814,6 +16820,2271 @@
                 }
               ],
               "id": "737d2903-811b-5252-b620-8d71cefc3f42"
+            }
+          ]
+        },
+        {
+          "name": "Binary and empty keys",
+          "description": "Keys are byte strings, as in Redis, and `\"\"` is a valid key. JSON carries a key that is not valid UTF-8 as `Key` null plus `KeyBase64` (standard base64); requests may give both `Key` and `KeyBase64` only when they name the same bytes (otherwise `400`). The REST object routes take `?keyBase64=` (standard or URL-safe, padding optional) or `?key=` percent-decoded to octets, and refuse the empty key with `400`; the command interface reaches it with `\"Key\": \"\"`. See REST_API.md, Binary keys and the empty key. The folder deletes the keys it writes.",
+          "item": [
+            {
+              "name": "Create container (when missing)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is one of 201, 409\", function () { pm.expect(pm.response.code).to.be.oneOf([201, 409]); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers"
+                  ]
+                },
+                "description": "Lets this folder run on its own: creates {{container}} (201), or finds it already there (409).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{container}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "0571e03a-9ebc-5a7b-99f1-e315e674c922"
+            },
+            {
+              "name": "SET a binary key (KeyBase64)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Reply is 'OK'\", function () { pm.expect(pm.response.json().Reply).to.eql(\"OK\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "command"
+                  ]
+                },
+                "description": "A key that is not valid UTF-8 travels as `KeyBase64` (standard base64 of the key bytes) instead of `Key`. `Ymsv/w==` is the four bytes `bk/` followed by 0xFF. The value is binary too, so it is sent with `ArgumentEncoding: Base64` (`//4=` is 0xFF 0xFE).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"KeyBase64\": \"Ymsv/w==\",\n  \"Command\": \"SET\",\n  \"Arguments\": [\n    \"//4=\"\n  ],\n  \"ArgumentEncoding\": \"Base64\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Reply\": \"OK\"\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "command"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"KeyBase64\": \"Ymsv/w==\",\n  \"Command\": \"SET\",\n  \"Arguments\": [\n    \"//4=\"\n  ],\n  \"ArgumentEncoding\": \"Base64\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "31333384-a9ea-567c-926c-38e5d166fe1e"
+            },
+            {
+              "name": "GET a binary key (?keyBase64=)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"ReplyEncoding is Base64\", function () { pm.expect(pm.response.json().ReplyEncoding).to.eql(\"Base64\"); });",
+                      "pm.test(\"Reply is the value bytes\", function () { pm.expect(pm.response.json().Reply).to.eql(\"//4=\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command?keyBase64=Ymsv%2Fw%3D%3D",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "command"
+                  ],
+                  "query": [
+                    {
+                      "key": "keyBase64",
+                      "value": "Ymsv%2Fw%3D%3D",
+                      "description": "Base64 of the key bytes, percent-encoded. Standard or URL-safe alphabet, padding optional."
+                    }
+                  ]
+                },
+                "description": "`?keyBase64=` is the query form of `KeyBase64`. The value 0xFF 0xFE is not valid UTF-8, so the reply is base64 and the response says `\"ReplyEncoding\": \"Base64\"`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Command\": \"GET\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Reply\": \"//4=\",\n  \"ReplyEncoding\": \"Base64\"\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command?keyBase64=Ymsv%2Fw%3D%3D",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "command"
+                      ],
+                      "query": [
+                        {
+                          "key": "keyBase64",
+                          "value": "Ymsv%2Fw%3D%3D",
+                          "description": "Base64 of the key bytes, percent-encoded. Standard or URL-safe alphabet, padding optional."
+                        }
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Command\": \"GET\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "5a134af6-6846-5976-adcf-195b6e79b399"
+            },
+            {
+              "name": "KEYS returns the binary key (ReplyEncoding Base64)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"ReplyEncoding is Base64\", function () { pm.expect(pm.response.json().ReplyEncoding).to.eql(\"Base64\"); });",
+                      "pm.test(\"Reply holds the key bytes\", function () { pm.expect(pm.response.json().Reply).to.include(\"Ymsv/w==\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "command"
+                  ]
+                },
+                "description": "A keyless `KEYS` whose reply holds a key that is not valid UTF-8 comes back with every string base64 and `\"ReplyEncoding\": \"Base64\"`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Command\": \"KEYS\",\n  \"Arguments\": [\n    \"bk/*\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Reply\": [\n    \"Ymsv/w==\"\n  ],\n  \"ReplyEncoding\": \"Base64\"\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "command"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Command\": \"KEYS\",\n  \"Arguments\": [\n    \"bk/*\"\n  ]\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "cea3156d-4fc8-5a65-a325-d95f789bc802"
+            },
+            {
+              "name": "Key and KeyBase64 naming different keys (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });",
+                      "pm.test(\"Message says the key sources differ\", function () { pm.expect(pm.response.json().Message).to.include(\"they differ\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "command"
+                  ]
+                },
+                "description": "A request may give both `Key` and `KeyBase64` only when they name the same bytes. Here `Key` is `bk/x` and `KeyBase64` is `bk/\\xff`, so the request is refused with `400`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Key\": \"bk/x\",\n  \"KeyBase64\": \"Ymsv/w==\",\n  \"Command\": \"GET\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "400 Bad Request",
+                  "status": "Bad Request",
+                  "code": 400,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"The request names its key in more than one place (key, keyBase64, Key, KeyBase64) and they differ; send one of them.\",\n  \"StatusCode\": 400\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "command"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Key\": \"bk/x\",\n  \"KeyBase64\": \"Ymsv/w==\",\n  \"Command\": \"GET\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "9bfb00fe-9919-51ed-b100-afbb23dc51a4"
+            },
+            {
+              "name": "Invalid KeyBase64 (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "command"
+                  ]
+                },
+                "description": "`KeyBase64` that is not valid base64 is refused.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"KeyBase64\": \"not base64!\",\n  \"Command\": \"GET\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "400 Bad Request",
+                  "status": "Bad Request",
+                  "code": 400,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"KeyBase64 is not valid base64.\",\n  \"StatusCode\": 400\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "command"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"KeyBase64\": \"not base64!\",\n  \"Command\": \"GET\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "0af5b97a-2fca-5850-bf07-eb089a3a2d0e"
+            },
+            {
+              "name": "SET the empty key (\"Key\": \"\")",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Reply is 'OK'\", function () { pm.expect(pm.response.json().Reply).to.eql(\"OK\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "command"
+                  ]
+                },
+                "description": "`\"Key\": \"\"` is the empty key, a valid key as in Redis. An absent or null `Key` means a keyless command.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Key\": \"\",\n  \"Command\": \"SET\",\n  \"Arguments\": [\n    \"empty-key-value\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Reply\": \"OK\"\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "command"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Key\": \"\",\n  \"Command\": \"SET\",\n  \"Arguments\": [\n    \"empty-key-value\"\n  ]\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "6dc8c521-dba5-576e-b747-2430c517fdca"
+            },
+            {
+              "name": "GET the empty key",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Reply is the value\", function () { pm.expect(pm.response.json().Reply).to.eql(\"empty-key-value\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "command"
+                  ]
+                },
+                "description": "Reads the empty key back through the command interface.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Key\": \"\",\n  \"Command\": \"GET\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Reply\": \"empty-key-value\"\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "command"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Key\": \"\",\n  \"Command\": \"GET\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "a7031c53-e9f9-5dc2-b43b-bba1cf9172c2"
+            },
+            {
+              "name": "Null Key is keyless (DBSIZE)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Counts keys\", function () { pm.expect(pm.response.json().Reply).to.be.at.least(2); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "command"
+                  ]
+                },
+                "description": "`\"Key\": null` is the same as no key: `DBSIZE` runs keyless. The empty key counts.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Key\": null,\n  \"Command\": \"DBSIZE\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Reply\": 14\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "command"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Key\": null,\n  \"Command\": \"DBSIZE\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "d8c3057d-1a9a-5213-91ee-68ff88c0ea2e"
+            },
+            {
+              "name": "Read binary key version",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"x-pepperx-version is present\", function () { pm.expect(Number(pm.response.headers.get(\"x-pepperx-version\"))).to.be.above(0); });",
+                      "pm.collectionVariables.set(\"binVersion\", pm.response.headers.get(\"x-pepperx-version\"));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "HEAD",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?keyBase64=Ymsv%2Fw%3D%3D",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "keyBase64",
+                      "value": "Ymsv%2Fw%3D%3D"
+                    }
+                  ]
+                },
+                "description": "HEAD on the object route with `?keyBase64=` returns `x-pepperx-version`, captured into `binVersion` for the watch below."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "text",
+                  "header": [
+                    {
+                      "key": "x-pepperx-value-type",
+                      "value": "String"
+                    },
+                    {
+                      "key": "x-pepperx-version",
+                      "value": "1"
+                    }
+                  ],
+                  "body": "",
+                  "originalRequest": {
+                    "method": "HEAD",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?keyBase64=Ymsv%2Fw%3D%3D",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "object"
+                      ],
+                      "query": [
+                        {
+                          "key": "keyBase64",
+                          "value": "Ymsv%2Fw%3D%3D"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "a93253a8-3caa-53fb-9d70-0f5dddff82bd"
+            },
+            {
+              "name": "Transaction watching a binary key (commits)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Executed\", function () { pm.expect(pm.response.json().Executed).to.eql(true); });",
+                      "pm.test(\"APPEND returns the new length\", function () { pm.expect(pm.response.json().Replies[0]).to.eql(3); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/transaction",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "transaction"
+                  ]
+                },
+                "description": "`Watch[i].KeyBase64` and `Commands[i].KeyBase64` carry binary keys. The watched version is current, so the commands run. `Watch[i].Key` may also be `\"\"` for the empty key.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Watch\": [\n    {\n      \"KeyBase64\": \"Ymsv/w==\",\n      \"Version\": {{binVersion}}\n    }\n  ],\n  \"Commands\": [\n    {\n      \"KeyBase64\": \"Ymsv/w==\",\n      \"Command\": \"APPEND\",\n      \"Arguments\": [\n        \"x\"\n      ]\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Executed\": true,\n  \"Replies\": [\n    3\n  ]\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/transaction",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "transaction"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Watch\": [\n    {\n      \"KeyBase64\": \"Ymsv/w==\",\n      \"Version\": {{binVersion}}\n    }\n  ],\n  \"Commands\": [\n    {\n      \"KeyBase64\": \"Ymsv/w==\",\n      \"Command\": \"APPEND\",\n      \"Arguments\": [\n        \"x\"\n      ]\n    }\n  ]\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "a3c31f9d-c184-51a8-8cfc-19fd564433c8"
+            },
+            {
+              "name": "Transaction watching a binary key (aborted)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Not executed\", function () { pm.expect(pm.response.json().Executed).to.eql(false); });",
+                      "pm.test(\"Replies is null\", function () { pm.expect(pm.response.json().Replies).to.eql(null); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/transaction",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "transaction"
+                  ]
+                },
+                "description": "Version 0 means the key did not exist. It does, so nothing runs.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Watch\": [\n    {\n      \"KeyBase64\": \"Ymsv/w==\",\n      \"Version\": 0\n    }\n  ],\n  \"Commands\": [\n    {\n      \"KeyBase64\": \"Ymsv/w==\",\n      \"Command\": \"APPEND\",\n      \"Arguments\": [\n        \"y\"\n      ]\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Executed\": false,\n  \"Replies\": null\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/transaction",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "transaction"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Watch\": [\n    {\n      \"KeyBase64\": \"Ymsv/w==\",\n      \"Version\": 0\n    }\n  ],\n  \"Commands\": [\n    {\n      \"KeyBase64\": \"Ymsv/w==\",\n      \"Command\": \"APPEND\",\n      \"Arguments\": [\n        \"y\"\n      ]\n    }\n  ]\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "22c933ab-7219-5e0c-9f98-a54b09e4eae0"
+            },
+            {
+              "name": "Write object with ?keyBase64=",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "pm.test(\"Key is null\", function () { pm.expect(pm.response.json().Key).to.eql(null); });",
+                      "pm.test(\"KeyBase64 is the key bytes\", function () { pm.expect(pm.response.json().KeyBase64).to.eql(\"Ym8v/w==\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?keyBase64=Ym8v%2Fw%3D%3D",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "keyBase64",
+                      "value": "Ym8v%2Fw%3D%3D",
+                      "description": "Base64 of the key bytes. Standard or URL-safe alphabet, padding optional."
+                    }
+                  ]
+                },
+                "description": "Object routes take `?keyBase64=` for keys that are not valid UTF-8. The response carries `Key` null and `KeyBase64`, so a client that ignores `KeyBase64` fails visibly instead of acting on a look-alike key.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "hello",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "201 Created",
+                  "status": "Created",
+                  "code": 201,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"ExtentId\": \"ext_mxbr9msx_bvFj57Gh6Z1\",\n  \"Key\": null,\n  \"KeyBase64\": \"Ym8v/w==\",\n  \"ContainerId\": \"ctr_mxbr9mnv_ghVVXfNirye\",\n  \"SizeBytes\": 5,\n  \"ContentType\": \"text/plain\",\n  \"Replaced\": false,\n  \"ValueType\": \"String\",\n  \"Version\": 1,\n  \"MemberCount\": 0,\n  \"Deleted\": false\n}",
+                  "originalRequest": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "text/plain"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?keyBase64=Ym8v%2Fw%3D%3D",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "object"
+                      ],
+                      "query": [
+                        {
+                          "key": "keyBase64",
+                          "value": "Ym8v%2Fw%3D%3D",
+                          "description": "Base64 of the key bytes. Standard or URL-safe alphabet, padding optional."
+                        }
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "hello",
+                      "options": {
+                        "raw": {
+                          "language": "text"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "29d1b1a9-df59-57c7-9b32-528afdd8595c"
+            },
+            {
+              "name": "Read object with ?keyBase64=",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Payload is hello\", function () { pm.expect(pm.response.text()).to.eql(\"hello\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?keyBase64=Ym8v%2Fw%3D%3D",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "keyBase64",
+                      "value": "Ym8v%2Fw%3D%3D"
+                    }
+                  ]
+                },
+                "description": "Reads the payload written above."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "text",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "text/plain"
+                    },
+                    {
+                      "key": "x-pepperx-value-type",
+                      "value": "String"
+                    }
+                  ],
+                  "body": "hello",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?keyBase64=Ym8v%2Fw%3D%3D",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "object"
+                      ],
+                      "query": [
+                        {
+                          "key": "keyBase64",
+                          "value": "Ym8v%2Fw%3D%3D"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "62da5799-47e5-505d-a43b-760ecdd0bb50"
+            },
+            {
+              "name": "Read object with URL-safe ?keyBase64=",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Payload is hello\", function () { pm.expect(pm.response.text()).to.eql(\"hello\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?keyBase64=Ym8v_w",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "keyBase64",
+                      "value": "Ym8v_w",
+                      "description": "URL-safe alphabet without padding."
+                    }
+                  ]
+                },
+                "description": "The URL-safe alphabet (`-`, `_`) and missing padding are accepted, so the value needs no percent-encoding."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "text",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "text/plain"
+                    },
+                    {
+                      "key": "x-pepperx-value-type",
+                      "value": "String"
+                    }
+                  ],
+                  "body": "hello",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?keyBase64=Ym8v_w",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "object"
+                      ],
+                      "query": [
+                        {
+                          "key": "keyBase64",
+                          "value": "Ym8v_w",
+                          "description": "URL-safe alphabet without padding."
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "9ecae2ec-bbef-5766-9c2c-82d8e7dff9b0"
+            },
+            {
+              "name": "Read object with ?key= octets (%FF)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Payload is hello\", function () { pm.expect(pm.response.text()).to.eql(\"hello\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?key=bo%2F%FF",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "bo%2F%FF",
+                      "description": "Percent-decoded to octets: %FF is byte 0xFF."
+                    }
+                  ]
+                },
+                "description": "`?key=` is percent-decoded to octets, so `bo%2F%FF` addresses the same four bytes as `?keyBase64=Ym8v/w==`. Valid UTF-8 percent-encoding means what it always did."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "text",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "text/plain"
+                    },
+                    {
+                      "key": "x-pepperx-value-type",
+                      "value": "String"
+                    }
+                  ],
+                  "body": "hello",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?key=bo%2F%FF",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "object"
+                      ],
+                      "query": [
+                        {
+                          "key": "key",
+                          "value": "bo%2F%FF",
+                          "description": "Percent-decoded to octets: %FF is byte 0xFF."
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "47d19656-0dc9-56bf-a04f-af2e297af490"
+            },
+            {
+              "name": "Read metadata with ?keyBase64=",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Key is null\", function () { pm.expect(pm.response.json().Key).to.eql(null); });",
+                      "pm.test(\"KeyBase64 is the key bytes\", function () { pm.expect(pm.response.json().KeyBase64).to.eql(\"Ym8v/w==\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object/metadata?keyBase64=Ym8v%2Fw%3D%3D",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "object",
+                    "metadata"
+                  ],
+                  "query": [
+                    {
+                      "key": "keyBase64",
+                      "value": "Ym8v%2Fw%3D%3D"
+                    }
+                  ]
+                },
+                "description": "Metadata of a binary key: `Key` null plus `KeyBase64`."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Key\": null,\n  \"KeyBase64\": \"Ym8v/w==\",\n  \"ExtentId\": \"ext_mxbr9msx_bvFj57Gh6Z1\",\n  \"ContainerName\": \"telemetry\",\n  \"SizeBytes\": 5,\n  \"ContentType\": \"text/plain\",\n  \"ValueType\": \"String\",\n  \"Version\": 1\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object/metadata?keyBase64=Ym8v%2Fw%3D%3D",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "object",
+                        "metadata"
+                      ],
+                      "query": [
+                        {
+                          "key": "keyBase64",
+                          "value": "Ym8v%2Fw%3D%3D"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "3d09a425-630d-53db-8dec-1c5b23668120"
+            },
+            {
+              "name": "key and keyBase64 naming different keys (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });",
+                      "pm.test(\"Message says the key sources differ\", function () { pm.expect(pm.response.json().Message).to.include(\"they differ\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?key=bo%2Fx&keyBase64=Ym8v%2Fw%3D%3D",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "bo%2Fx"
+                    },
+                    {
+                      "key": "keyBase64",
+                      "value": "Ym8v%2Fw%3D%3D"
+                    }
+                  ]
+                },
+                "description": "An object route may take both `key` and `keyBase64` only when they name the same bytes (the same bytes twice is `200`). Here `key` is `bo/x` and `keyBase64` is `bo/\\xff`, so the request is refused with `400`."
+              },
+              "response": [
+                {
+                  "name": "400 Bad Request",
+                  "status": "Bad Request",
+                  "code": 400,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"The request names its key in more than one place (key, keyBase64, Key, KeyBase64) and they differ; send one of them.\",\n  \"StatusCode\": 400\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?key=bo%2Fx&keyBase64=Ym8v%2Fw%3D%3D",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "object"
+                      ],
+                      "query": [
+                        {
+                          "key": "key",
+                          "value": "bo%2Fx"
+                        },
+                        {
+                          "key": "keyBase64",
+                          "value": "Ym8v%2Fw%3D%3D"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "af1c82ad-c381-5856-ad1f-9b40fcb29781"
+            },
+            {
+              "name": "Invalid keyBase64 (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?keyBase64=%21%21%21",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "keyBase64",
+                      "value": "%21%21%21"
+                    }
+                  ]
+                },
+                "description": "A `keyBase64` that is not valid base64 is refused."
+              },
+              "response": [
+                {
+                  "name": "400 Bad Request",
+                  "status": "Bad Request",
+                  "code": 400,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"keyBase64 is not valid base64.\",\n  \"StatusCode\": 400\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?keyBase64=%21%21%21",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "object"
+                      ],
+                      "query": [
+                        {
+                          "key": "keyBase64",
+                          "value": "%21%21%21"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "1ff46182-5530-5383-acba-36acfd9ac9e5"
+            },
+            {
+              "name": "Read the empty key with key= (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });",
+                      "pm.test(\"Points to the command interface\", function () { pm.expect(pm.response.json().Message).to.eql(\"The empty key is reachable only over RESP and the command interface.\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?key=",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": ""
+                    }
+                  ]
+                },
+                "description": "The REST object routes cannot address the empty key: `key=` or `keyBase64=` empty is `400` with a message pointing to the command interface. Use `/command` with `\"Key\": \"\"` instead."
+              },
+              "response": [
+                {
+                  "name": "400 Bad Request",
+                  "status": "Bad Request",
+                  "code": 400,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"The empty key is reachable only over RESP and the command interface.\",\n  \"StatusCode\": 400\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?key=",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "object"
+                      ],
+                      "query": [
+                        {
+                          "key": "key",
+                          "value": ""
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "64e16546-cc8b-5a76-97b2-db1de6c19df0"
+            },
+            {
+              "name": "Write the empty key with keyBase64= (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });",
+                      "pm.test(\"Points to the command interface\", function () { pm.expect(pm.response.json().Message).to.eql(\"The empty key is reachable only over RESP and the command interface.\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?keyBase64=",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "keyBase64",
+                      "value": ""
+                    }
+                  ]
+                },
+                "description": "The REST object routes cannot address the empty key: `key=` or `keyBase64=` empty is `400` with a message pointing to the command interface. Use `/command` with `\"Key\": \"\"` instead.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "hello",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "400 Bad Request",
+                  "status": "Bad Request",
+                  "code": 400,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"The empty key is reachable only over RESP and the command interface.\",\n  \"StatusCode\": 400\n}",
+                  "originalRequest": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "text/plain"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?keyBase64=",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "object"
+                      ],
+                      "query": [
+                        {
+                          "key": "keyBase64",
+                          "value": ""
+                        }
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "hello",
+                      "options": {
+                        "raw": {
+                          "language": "text"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "cb9ea505-5f6d-59b7-b3a0-268fe6b2afb5"
+            },
+            {
+              "name": "Read empty-key metadata (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });",
+                      "pm.test(\"Points to the command interface\", function () { pm.expect(pm.response.json().Message).to.eql(\"The empty key is reachable only over RESP and the command interface.\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object/metadata?key=",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "object",
+                    "metadata"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": ""
+                    }
+                  ]
+                },
+                "description": "The REST object routes cannot address the empty key: `key=` or `keyBase64=` empty is `400` with a message pointing to the command interface. Use `/command` with `\"Key\": \"\"` instead."
+              },
+              "response": [
+                {
+                  "name": "400 Bad Request",
+                  "status": "Bad Request",
+                  "code": 400,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"The empty key is reachable only over RESP and the command interface.\",\n  \"StatusCode\": 400\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object/metadata?key=",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "object",
+                        "metadata"
+                      ],
+                      "query": [
+                        {
+                          "key": "key",
+                          "value": ""
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "7f570382-cd59-5541-a486-fbb40f587936"
+            },
+            {
+              "name": "Delete the empty key (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });",
+                      "pm.test(\"Points to the command interface\", function () { pm.expect(pm.response.json().Message).to.eql(\"The empty key is reachable only over RESP and the command interface.\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?key=",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": ""
+                    }
+                  ]
+                },
+                "description": "The REST object routes cannot address the empty key: `key=` or `keyBase64=` empty is `400` with a message pointing to the command interface. Use `/command` with `\"Key\": \"\"` instead."
+              },
+              "response": [
+                {
+                  "name": "400 Bad Request",
+                  "status": "Bad Request",
+                  "code": 400,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"The empty key is reachable only over RESP and the command interface.\",\n  \"StatusCode\": 400\n}",
+                  "originalRequest": {
+                    "method": "DELETE",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?key=",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "object"
+                      ],
+                      "query": [
+                        {
+                          "key": "key",
+                          "value": ""
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "3fff629d-3af0-52cc-99a5-b02c186c273a"
+            },
+            {
+              "name": "List objects (binary and empty keys)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const objs = pm.response.json().Objects;",
+                      "pm.test(\"Binary key listed with Key null and KeyBase64\", function () { const o = objs.find(function (x) { return x.KeyBase64 === \"Ym8v/w==\"; }); pm.expect(o).to.be.an(\"object\"); pm.expect(o.Key).to.eql(null); });",
+                      "pm.test(\"Empty key listed as Key \\\"\\\"\", function () { const e = objs.find(function (x) { return x.Key === \"\"; }); pm.expect(e).to.be.an(\"object\"); pm.expect(e).to.not.have.property(\"KeyBase64\"); });",
+                      "pm.test(\"Text keys have no KeyBase64\", function () { objs.filter(function (x) { return typeof x.Key === \"string\"; }).forEach(function (x) { pm.expect(x.KeyBase64 === undefined || x.KeyBase64 === null).to.eql(true); }); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/objects?maxResults=1000",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "objects"
+                  ],
+                  "query": [
+                    {
+                      "key": "maxResults",
+                      "value": "1000",
+                      "description": "Page size."
+                    }
+                  ]
+                },
+                "description": "Listings return every key. A key that is not valid UTF-8 has `Key` null and `KeyBase64`; the empty key is `\"Key\": \"\"`. Listings are in unsigned byte order in both modes, so the empty key sorts first."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Success\": true,\n  \"MaxResults\": 1000,\n  \"EndOfResults\": true,\n  \"TotalRecords\": 3,\n  \"RecordsRemaining\": 0,\n  \"Objects\": [\n    {\n      \"Key\": \"\",\n      \"ContainerName\": \"telemetry\",\n      \"SizeBytes\": 15,\n      \"ValueType\": \"String\",\n      \"Version\": 1\n    },\n    {\n      \"Key\": null,\n      \"KeyBase64\": \"Ymsv/w==\",\n      \"ContainerName\": \"telemetry\",\n      \"SizeBytes\": 3,\n      \"ValueType\": \"String\",\n      \"Version\": 2\n    },\n    {\n      \"Key\": null,\n      \"KeyBase64\": \"Ym8v/w==\",\n      \"ContainerName\": \"telemetry\",\n      \"SizeBytes\": 5,\n      \"ValueType\": \"String\",\n      \"Version\": 1\n    }\n  ]\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/objects?maxResults=1000",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "objects"
+                      ],
+                      "query": [
+                        {
+                          "key": "maxResults",
+                          "value": "1000",
+                          "description": "Page size."
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "4700e950-fd70-5b81-8640-9e1a7516f5d1"
+            },
+            {
+              "name": "Delete binary keys (DEL)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Deleted two keys\", function () { pm.expect(pm.response.json().Reply).to.eql(2); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "command"
+                  ]
+                },
+                "description": "Removes the folder's binary keys. The first key is `KeyBase64`; the second is an argument, sent as base64 with `ArgumentEncoding: Base64`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"KeyBase64\": \"Ymsv/w==\",\n  \"Command\": \"DEL\",\n  \"Arguments\": [\n    \"Ym8v/w==\"\n  ],\n  \"ArgumentEncoding\": \"Base64\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Reply\": 2\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "command"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"KeyBase64\": \"Ymsv/w==\",\n  \"Command\": \"DEL\",\n  \"Arguments\": [\n    \"Ym8v/w==\"\n  ],\n  \"ArgumentEncoding\": \"Base64\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "889d124c-ee13-5c71-800f-e3bd4cbc45a6"
+            },
+            {
+              "name": "Delete the empty key (DEL)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Deleted one key\", function () { pm.expect(pm.response.json().Reply).to.eql(1); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "command"
+                  ]
+                },
+                "description": "The empty key is deleted through the command interface, the only HTTP path that can address it.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Key\": \"\",\n  \"Command\": \"DEL\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Reply\": 1\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "command"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Key\": \"\",\n  \"Command\": \"DEL\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "8c29d6ac-a5d0-5e91-aaaf-034ab5de3558"
             }
           ]
         },

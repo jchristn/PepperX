@@ -359,6 +359,85 @@ As in Redis, a command that fails at run time (for example `WRONGTYPE`) does not
 others: its reply has `IsError` set and `ErrorMessage` holds the Redis text. A command that does not
 parse discards the whole transaction with `CommandErrorException` (`EXECABORT`).
 
+## Binary keys and the empty key
+
+A PepperX key is a byte string, as in Redis: any bytes, including NUL and bytes that are not valid
+UTF-8, and `""` is a valid key. These need a server with binary and empty key support (v0.2.0).
+
+Every model that carries a key has three members:
+
+| Member | Meaning |
+|---|---|
+| `Key` | The key as text when its bytes are valid UTF-8 (`""` for the empty key). Null for a binary key. |
+| `KeyBase64` | Standard base64 of the bytes when the key is not valid UTF-8; otherwise null. |
+| `KeyBytes` | The exact bytes, from whichever field is set. Use this when keys may be binary. |
+
+The models are `ObjectMetadata`, `ObjectEvent`, `TopKeyEntry`, `ObjectWriteResponse`,
+`ObjectExpiryResponse`, `ValueReadResult`, `CommandRequest`, and `TransactionWatch`. Time series
+envelopes have `SourceKey`/`SourceKeyBase64`/`SourceKeyBytes` and, on each rule,
+`DestinationKey`/`DestinationKeyBase64`/`DestinationKeyBytes`. `SearchIndexInfo.PrefixBytes` holds
+the index prefixes as exact bytes. Code that reads only `Key` sees null for a binary key, so it fails
+visibly instead of acting on a look-alike key.
+
+**Object routes.** Every object method on both clients has an overload that takes the key as
+`byte[]`. Bytes that are valid UTF-8 are sent as `?key=` (REST) or the envelope `Key` (WebSockets),
+exactly like the `string` overload; other bytes are sent as `?keyBase64=` or the envelope `KeyBase64`.
+
+```csharp
+byte[] key = new byte[] { 0xff, 0x00, 0x61, 0x62, 0x63 };
+await client.WriteObjectAsync("app", key, Encoding.UTF8.GetBytes("payload"));
+ObjectReadResult? read = await client.ReadObjectAsync("app", key);
+ObjectMetadata? meta = await client.ReadObjectMetadataAsync("app", key);
+// meta.Key is null, meta.KeyBase64 is "/wBhYmM=", meta.KeyBytes equals key
+
+EnumerationResult<ObjectMetadata> page = await client.EnumerateObjectsAsync("app");
+foreach (ObjectMetadata item in page.Objects)
+    Console.WriteLine(PepperXKey.Display(item.KeyBytes));   // "\xff\x00abc" in redis-cli form
+```
+
+**Commands and transactions.** `CommandRequest.ForKeyBytes`, `KeyBytes`, and the
+`ExecuteKeyBytesCommandAsync` extension send `KeyBase64` for a binary key. Transactions take
+`AddKeyBytes` and `WatchKey(byte[], version)`. `ReadValueAsync` and `WriteValueAsync` take `byte[]`
+keys on both clients, and every typed helper that takes a key (`IncrementAsync`, `HashSetAsync`,
+`ListPushAsync`, `SortedSetAddAsync`, `StreamAddAsync`, `JsonSetAsync`, `TimeSeriesAddAsync`,
+`VectorAddAsync`, and the rest) has a `byte[]` overload, where an empty array is the empty key. The
+exception is `StreamReadGroupAsync`, whose key travels after `STREAMS`: for a binary stream, send
+`XREADGROUP` with `ArgumentEncoding` `Base64`. Replies that hold keys (`KEYS`, `SCAN`, `FT.SEARCH` ids) come back
+with `ReplyEncoding` `Base64` when any key is binary; `CommandReply.AsBytesList()` returns the exact
+bytes.
+
+```csharp
+byte[] cart = new byte[] { 0x80, 0x01 };
+await client.HashSetAsync("app", cart, new Dictionary<string, string> { { "sku1", "2" } });
+HashValue? items = await client.ReadValueAsync<HashValue>("app", cart);
+
+TransactionRequest tx = new TransactionRequest()
+    .WatchKey(cart, (await client.ReadValueAsync("app", cart))!.Version)
+    .AddKeyBytes(cart, "HINCRBY", "sku1", 1);
+await client.ExecuteTransactionAsync("app", tx);
+
+CommandReply keys = await client.ExecuteCommandAsync("app", null, "KEYS", "*");
+List<byte[]?> exact = keys.AsBytesList();
+```
+
+**The empty key.** On the command interface, `""` is the empty key and null means a keyless command,
+so `ExecuteCommandAsync("app", "", "SET", "v")` sets the empty key and `ExecuteCommandAsync("app",
+null, "DBSIZE")` runs without a key. Both clients send the key in the request body (REST) or the
+envelope and body (WebSockets), so `""` is never dropped. The REST, WebSocket, S3, and MCP object
+operations cannot address the empty key: the server refuses it with a `PepperXException` whose
+message is "The empty key is reachable only over RESP and the command interface." Listings still
+return it as `Key` `""`.
+
+```csharp
+await client.ExecuteCommandAsync("app", "", "SET", "first");
+string? value = (await client.ExecuteCommandAsync("app", "", "GET")).AsString();
+await client.ReadObjectAsync("app", "");   // throws PepperXException (400)
+```
+
+`PepperXKey` has the helpers the clients use: `IsText`, `ToText`, `ToBytes`, `ToBase64`,
+`FromBase64` (standard or URL-safe, padding optional), `FromWire`, `ToWire`, `QueryParameter`, and
+`Display`/`Quote` for redis-cli quoted output.
+
 ## Backups
 
 On a Durable node, a backup records the extents of every object at one point in time, so no payload
@@ -524,11 +603,13 @@ export PEPPERX_WS_URL=ws://localhost:8002/
 dotnet run --project src/Test.Automated     # Touchstone suites
 dotnet run --project src/Sdk.ConsoleApp     # narrated end-to-end walkthrough
 dotnet run --project src/Sdk.ConsoleApp -- datatypes   # data types walkthrough, either mode
+dotnet run --project src/Sdk.ConsoleApp -- keys        # binary keys and the empty key
 ```
 
 The data types walkthrough builds a leaderboard, a session hash with field expiry, a job queue on a
 stream with a consumer group, an atomic transfer, a JSON document, a Bloom filter, a time series,
-vector similarity search, and a backup and restore (skipped on a Memory node). The `SdkUnit` suite
-needs no node. Run the live suites once against a Durable node and once against a Memory node.
+vector similarity search, and a backup and restore (skipped on a Memory node). The `SdkUnit` and
+`SdkKeys` suites need no node. The `SdkKeysLive` suite (binary keys and the empty key) runs only when
+`PEPPERX_M24=1` is set, against a server with binary and empty key support. Run the live suites once against a Durable node and once against a Memory node.
 
 The test suites skip rather than fail when no node is reachable.

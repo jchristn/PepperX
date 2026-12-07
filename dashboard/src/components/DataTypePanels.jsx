@@ -12,6 +12,8 @@ import { useTranslation } from 'react-i18next';
 import useFormatters from '@hooks/useFormatters.js';
 import { VALUE_TYPES, memoryLevel } from '@utils/valueTypes.js';
 import DataTable from './DataTable.jsx';
+import KeyLabel from './KeyLabel.jsx';
+import { keyId, keyQuery, objectKeyOf } from '@utils/keys.js';
 
 /** The translated name of a value type (falls back to the server's name for a type this build does not know). */
 export function useValueTypeLabel() {
@@ -142,9 +144,9 @@ export function TopKeysTable({ keys, loading = false }) {
           render: (item) => (
             <Link
               className="mono link-text"
-              to={`/objects?container=${encodeURIComponent(item.Container)}&key=${encodeURIComponent(item.Key)}`}
+              to={`/objects?container=${encodeURIComponent(item.Container)}&${keyQuery(objectKeyOf(item))}`}
             >
-              {item.Key}
+              <KeyLabel item={item} className="mono link-text" />
             </Link>
           ),
         },
@@ -162,7 +164,7 @@ export function TopKeysTable({ keys, loading = false }) {
       items={keys ?? []}
       loading={loading}
       emptyMessage={t('memory.noKeys')}
-      rowId={(item) => `${item.Container}/${item.Key}`}
+      rowId={(item) => `${item.Container}/${keyId(objectKeyOf(item))}`}
     />
   );
 }

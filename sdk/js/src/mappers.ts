@@ -3,6 +3,7 @@
  */
 
 import { analyticsSettingsUpdateNames, toAnalyticsSettings } from './analytics.js';
+import { readKey } from './keys.js';
 import type {
   Backup,
   BackupRestoreResult,
@@ -60,7 +61,7 @@ export function toContainer(data: Record<string, any>): Container {
 /** Map object metadata. */
 export function toObjectMetadata(data: Record<string, any>): ObjectMetadata {
   return {
-    key: data.Key ?? '',
+    ...readKey(data),
     extentId: data.ExtentId ?? '',
     containerId: data.ContainerId ?? '',
     containerName: data.ContainerName ?? null,
@@ -87,7 +88,7 @@ export function toObjectMetadata(data: Record<string, any>): ObjectMetadata {
 export function toWriteResult(data: Record<string, any>): ObjectWriteResult {
   return {
     extentId: data.ExtentId ?? '',
-    key: data.Key ?? '',
+    ...readKey(data),
     containerId: data.ContainerId ?? '',
     sizeBytes: data.SizeBytes ?? 0,
     sha256: data.Sha256 ?? '',
@@ -106,7 +107,7 @@ export function toWriteResult(data: Record<string, any>): ObjectWriteResult {
 export function toExpiryResult(data: Record<string, any>): ObjectExpiryResult {
   return {
     containerName: data.ContainerName ?? '',
-    key: data.Key ?? '',
+    ...readKey(data),
     extentId: data.ExtentId ?? '',
     applied: data.Applied ?? false,
     previousExpiresUtc: toOptionalDate(data.PreviousExpiresUtc),
@@ -121,7 +122,7 @@ export function toObjectEvent(data: Record<string, any>): ObjectEvent {
     eventType: data.EventType,
     containerId: data.ContainerId ?? '',
     containerName: data.ContainerName ?? '',
-    key: data.Key ?? '',
+    ...readKey(data),
     extentId: data.ExtentId ?? null,
     sizeBytes: data.SizeBytes ?? null,
     expiresUtc: toOptionalDate(data.ExpiresUtc),
@@ -364,7 +365,7 @@ export function toTopKeys(data: unknown): TopKeysResponse {
   const list: Record<string, any>[] = Array.isArray(data) ? data : (record.Keys ?? record.Objects ?? []);
   const keys: TopKeyEntry[] = list.map((k) => ({
     containerName: k.ContainerName ?? k.Container ?? '',
-    key: k.Key ?? '',
+    ...readKey(k),
     valueType: (k.ValueType ?? 'String') as ValueType,
     bytes: k.AccountedBytes ?? k.Bytes ?? k.SizeBytes ?? k.MemoryBytes ?? 0,
     memberCount: k.MemberCount ?? 0,

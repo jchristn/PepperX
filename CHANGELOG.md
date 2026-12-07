@@ -226,6 +226,10 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
 - **Listings ordered by key use unsigned byte order** in both modes (Durable used the database's
   locale order, Memory UTF-16 order), so the two modes list in the same order for the first time.
 - **REST `?key=` is percent-decoded to octets**, so `?key=%FF` addresses byte 0xFF instead of U+FFFD.
+- **SDK models: `Key` is nullable** (a breaking type change within the unreleased 0.2.0). Every
+  response model that carries a key (C# `string?`, Python `Optional[str]`, JavaScript `string | null`)
+  has `Key` null for a key that is not valid UTF-8; read `KeyBytes`, `key_bytes`, or `keyBytes` for the
+  exact bytes. The C# typed helpers (`HashSetAsync` and the rest) gain `byte[]` key overloads.
 - **Durable key length.** `Storage.MaxKeyBytes` is clamped to 1..2048 (default 1024, unchanged),
   counted in bytes, and enforced on every Durable path that creates or renames a key, with
   `ERR key exceeds Storage.MaxKeyBytes (1024 bytes) in Durable mode`. A long key on the Durable string

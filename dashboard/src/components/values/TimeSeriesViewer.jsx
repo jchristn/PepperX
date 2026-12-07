@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import DataTable from '../DataTable.jsx';
+import KeyLabel from '../KeyLabel.jsx';
 import LineChart from './LineChart.jsx';
 import { MISSING_VALUE } from '../../i18n/formatters.js';
 
@@ -28,6 +29,15 @@ function inputToMs(value) {
   if (!value) return '';
   const time = new Date(value).getTime();
   return Number.isFinite(time) ? time : '';
+}
+
+/**
+ * A rule's destination as text (null when the server sent `DestinationKey: null` with
+ * `DestinationKeyBase64` for a binary key, M24.6).
+ */
+function ruleDestination(rule) {
+  if (rule.DestinationKeyBase64) return null;
+  return rule.DestinationKey ?? rule.Destination ?? rule[0] ?? null;
 }
 
 export default function TimeSeriesViewer({ envelope, container, objectKey }) {
@@ -83,10 +93,12 @@ export default function TimeSeriesViewer({ envelope, container, objectKey }) {
             t('common.none')
           )}
         </dd>
-        {envelope.SourceKey ? (
+        {typeof envelope.SourceKey === 'string' || envelope.SourceKeyBase64 ? (
           <>
             <dt>{t('viewer.sourceKey')}</dt>
-            <dd className="mono">{envelope.SourceKey}</dd>
+            <dd>
+              <KeyLabel value={envelope.SourceKey ?? null} keyBase64={envelope.SourceKeyBase64 ?? null} />
+            </dd>
           </>
         ) : null}
       </dl>
@@ -139,7 +151,11 @@ export default function TimeSeriesViewer({ envelope, container, objectKey }) {
       <h3 className="detail-heading">{t('viewer.rules')}</h3>
       <DataTable
         columns={[
-          { key: 'DestinationKey', label: t('viewer.destination'), render: (rule) => <code>{rule.DestinationKey ?? rule.Destination ?? rule[0]}</code> },
+          { key: 'DestinationKey', label: t('viewer.destination'), render: (rule) => (
+            <code>
+              <KeyLabel value={ruleDestination(rule)} keyBase64={rule.DestinationKeyBase64 ?? null} className="" />
+            </code>
+          ) },
           { key: 'Aggregation', label: t('viewer.aggregation'), render: (rule) => rule.Aggregation ?? rule.Aggregator ?? rule[2] ?? MISSING_VALUE },
           {
             key: 'BucketDuration',
@@ -149,7 +165,7 @@ export default function TimeSeriesViewer({ envelope, container, objectKey }) {
           },
         ]}
         items={rules}
-        rowId={(rule) => String(rule.DestinationKey ?? rule.Destination ?? rule[0])}
+        rowId={(rule) => (rule.DestinationKeyBase64 ? `b:${rule.DestinationKeyBase64}` : `t:${ruleDestination(rule)}`)}
         emptyMessage={t('viewer.noRules')}
       />
 

@@ -738,6 +738,15 @@
     "evictedKeys": "Evicted keys",
     "expiredKeys": "Expired keys"
   },
+  "keys": {
+    "binary": "binary",
+    "binaryHint": "This key is not valid UTF-8 text. It is shown in redis-cli quoted form and addressed by its base64 (keyBase64).",
+    "empty": "empty key",
+    "emptyHint": "The empty key \"\" is a valid key, reachable over RESP and the command interface.",
+    "emptyActionHint": "The empty key is reachable only over RESP and the command interface. Use the command console, which sends \"Key\": \"\".",
+    "openConsole": "Open in console",
+    "consoleHint": "Quote keys and arguments as redis-cli does: \"\\xff\\x00\" sends raw bytes and \"\" is the empty key."
+  },
   "console": {
     "title": "Command console",
     "containerMeta": "Commands run against container {{container}}",
