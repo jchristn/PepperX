@@ -2076,7 +2076,7 @@ verify against a server built from B. About 9 agent-days in total, about 4 elaps
   MCP arguments; `Watch[i].KeyBase64`; time series envelope `SourceKeyBase64`/`DestinationKeyBase64`;
   index info `PrefixesBase64`; OpenAPI (`DataTypeOpenApi`, `AdminOpenApi`, object routes) documents
   both fields and the empty-key refusal.
-- [ ] **M24-08** S3: ListObjects (v1 and v2) omits keys that are not valid UTF-8 or not XML 1.0
+- [x] **M24-08** S3: ListObjects (v1 and v2) omits keys that are not valid UTF-8 or not XML 1.0
   representable, with a debug log line; PUT, multipart initiate, and copy refuse keys containing NUL
   (400 `InvalidArgument`).
 - [ ] **M24-09** Dashboard: `formatKey`, badges, `keyBase64` on every object call, empty-key action
