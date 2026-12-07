@@ -99,10 +99,13 @@ is unchanged; the Analytics page turns it off and puts one control in its toolba
 
 ## Analytics
 
-`/analytics/:tab` (`views/AnalyticsView.jsx`), in the Observability group of the sidebar. It reads the
-rollups of Phase M25 from `GET /v1.0/admin/analytics/{series,breakdown,histogram,gauges,live,
-slow-requests,top-keys,catalog}` through `ApiClient.analytics*()` methods, one per route, with the
-field names of the M25.6 contract.
+The Analytics page, `/analytics/:tab` (`views/AnalyticsView.jsx`) in the Observability group of the
+sidebar, charts the node's built-in analytics: requests, errors, latency (time to first byte and
+total), throughput, connections, capacity, keyspace counters, and hot spots, over the last hour, day,
+week, or month. It reads only the rollups of Phase M25 from `GET /v1.0/admin/analytics/{series,
+breakdown,histogram,gauges,live,slow-requests,top-keys,catalog}` through `ApiClient.analytics*()`
+methods, one per route, with the field names of the M25.6 contract; the catalog fills the filters.
+What the numbers mean, per protocol, is in [`ANALYTICS.md`](../ANALYTICS.md).
 
 **Routes.** `/analytics` redirects to `/analytics/protocols`, and an unknown view does too. `/requests`
 redirects to `/analytics/requests`; both keep the query string, so old links land on the same data.
@@ -224,8 +227,11 @@ node qa/modals.mjs ./qa-output-modals    # dialogs, the Analytics view selector,
 node qa/downloads.mjs ./qa-output-dl      # CSV and PNG downloads on every Analytics view, both themes
 ```
 
-Both fail on console errors and horizontal overflow. Review the screenshots even when the report is
-clean: they catch things assertions do not, like colliding axis labels or an unbalanced card header.
+Each script prints the problems it finds, or a CLEAN line. `visual.mjs` reports console errors, page
+errors, and horizontal overflow; `locales.mjs` reports page errors and overflow; `modals.mjs` reports
+console errors, page errors, and focus problems; `downloads.mjs` reports page errors and bad CSV or
+PNG files. Review the screenshots even when the report is clean: they catch things assertions do not,
+like colliding axis labels or an unbalanced card header.
 
 ---
 
@@ -343,19 +349,7 @@ change needs the target mode typed. Value-type helpers (geohash decoding, notifi
 envelope validation, the command tokenizer, reply parsers) live in `utils/valueTypes.js`, with tests
 in `components/__tests__/datatypes*.test.*`.
 
-## Analytics
-
-The Analytics page (OBSERVABILITY group, `/analytics`) charts the node's built-in analytics:
-requests, errors, latency (time to first byte and total), throughput, connections, capacity,
-keyspace counters, and hot spots, over the last hour, day, week, or month. It reads only the
-`/v1.0/admin/analytics/*` routes, and the catalog (`/v1.0/admin/analytics/catalog`) fills its
-filters. Request History is the first view in the page's View selector; the old `/requests` address
-redirects to `/analytics/requests` with its query string. What the numbers mean, per protocol, is in
-[`ANALYTICS.md`](../ANALYTICS.md).
-
 ## Known gaps
 
-- **No focus trap in modals.** Escape closes them and focus moves into the dialog on open, but Tab
-  can still reach the page behind.
 - **Object payload previews are text only.** The value viewer shows the first 64 KiB of a string
   value as text (or base64 when it is binary); it does not render images inline.
