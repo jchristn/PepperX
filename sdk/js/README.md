@@ -428,6 +428,58 @@ subscriptions end when the connection closes. The subscribe reply always arrives
 subscription's first event. Errors thrown by a listener are swallowed so they cannot disrupt the
 connection.
 
+## Analytics
+
+The node's built-in analytics (see [ANALYTICS.md](../../ANALYTICS.md)): request counts, errors,
+throughput, and latency split into time to first byte and total, for every protocol, plus gauges,
+slow requests, and top keys. `PepperXClient` has `analyticsSeries`, `analyticsBreakdown`,
+`analyticsHistogram`, `analyticsGauges`, `analyticsLive`, `analyticsSlowRequests`,
+`analyticsTopKeys`, `analyticsCatalog`, and `resetAnalytics(confirm)`. `PepperXWebsocketClient` has
+the same reads through the `Analytics` operation; reset is REST only.
+
+Each read takes an optional `AnalyticsQuery`: `range` (`'hour'`, `'day'`, `'week'`, `'month'`) or
+`fromUtc` and `toUtc`, `bucketMinutes`, filters (`protocols`, `operations`, `container`, `node`,
+`statusClass`), `groupBy`, `top`, `latency` (`'ttfb'` or `'total'`), and `excludeBlocking`. Every
+windowed response carries `mode`, `fromUtc`, `toUtc`, `bucketMinutes`, `resolution`, `partial`, and
+`nodes`.
+
+Watch your traffic:
+
+```ts
+import { PepperXClient } from '@pepperx/sdk';
+
+const client = new PepperXClient('http://localhost:8000');
+
+// Requests per protocol over the last hour, one point per minute
+const requests = await client.analyticsSeries('requests', { range: 'hour', groupBy: 'protocol' });
+console.log(`${requests.totals.count} requests, peak ${requests.totals.peakRequestsPerSecond}/s`);
+for (const series of requests.series) {
+  console.log(series.name, series.points.reduce((sum, p) => sum + p.count, 0));
+}
+
+// The slowest operations of the day by p99 time to first byte
+const slowest = await client.analyticsBreakdown('operation', { range: 'day' }, 'p99', 5);
+for (const row of slowest.rows) {
+  console.log(row.protocol, row.operation, row.ttfb?.p99Ms, 'ms to first byte');
+}
+
+// Hot keys; applicable is false when Analytics.CaptureKeys is off
+const hot = await client.analyticsTopKeys(undefined, 10);
+for (const key of hot.keys) {
+  console.log(key.containerName, key.key ?? key.keyBase64, key.estimatedCount);
+}
+```
+
+Top keys, slow requests, and the live upload list carry `key` and `keyBase64` (a key that is not
+valid text has `key: null`), and `keyBytes` holds the key's bytes either way. Enum values the SDK
+does not know read as `null`. The settings block is `ServerSettings.analytics`, and
+`updateSettings` takes the flat fields `analyticsEnabled` through `analyticsCaptureClients`:
+
+```ts
+const updated = await client.updateSettings({ analyticsCaptureKeys: false });
+console.log(updated.appliedLive); // ['Analytics.CaptureKeys']
+```
+
 ## Other protocols
 
 PepperX also speaks S3, Redis RESP, and MCP. Those surfaces are best consumed with their standard

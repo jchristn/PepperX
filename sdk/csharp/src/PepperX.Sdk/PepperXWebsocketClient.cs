@@ -20,7 +20,7 @@ namespace PepperX.Sdk
     /// Server-pushed object events for subscriptions created with <see cref="SubscribeAsync"/> are raised
     /// through <see cref="NotificationReceived"/> and <see cref="OverflowReceived"/>.
     /// </summary>
-    public sealed class PepperXWebsocketClient : IAsyncDisposable, IPepperXCommandClient
+    public sealed partial class PepperXWebsocketClient : IAsyncDisposable, IPepperXCommandClient
     {
         #region Public-Members
 

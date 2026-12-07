@@ -1,0 +1,30 @@
+{
+  "Mode": "Durable",
+  "FromUtc": "2026-12-05T11:00:00Z",
+  "ToUtc": "2026-12-06T11:00:00Z",
+  "BucketMinutes": 15,
+  "Resolution": "QuarterHour",
+  "Partial": false,
+  "Nodes": [
+    {
+      "NodeId": "node-a",
+      "LastFlushUtc": "2026-12-06T10:59:00Z",
+      "IsAlive": true
+    },
+    {
+      "NodeId": "node-b",
+      "LastFlushUtc": "2026-12-06T10:59:00Z",
+      "IsAlive": true
+    }
+  ],
+  "Rows": [
+    {
+      "Value": "404",
+      "Count": 42
+    },
+    {
+      "Value": "409",
+      "Count": 3
+    }
+  ]
+}

@@ -1,0 +1,163 @@
+{
+  "RequestId": "r1",
+  "Operation": "Analytics",
+  "Success": true,
+  "StatusCode": 200,
+  "Result": {
+    "Mode": "Durable",
+    "FromUtc": "2026-12-06T10:00:00Z",
+    "ToUtc": "2026-12-06T11:00:00Z",
+    "BucketMinutes": 1,
+    "Resolution": "Minute",
+    "Partial": false,
+    "Nodes": [
+      {
+        "NodeId": "node-a",
+        "LastFlushUtc": "2026-12-06T10:59:00Z",
+        "IsAlive": true
+      },
+      {
+        "NodeId": "node-b",
+        "LastFlushUtc": "2026-12-06T10:59:00Z",
+        "IsAlive": true
+      }
+    ],
+    "Metric": "Requests",
+    "Latency": "Total",
+    "Totals": {
+      "Count": 12345,
+      "ErrorRate": 0.0123,
+      "PeakRequestsPerSecond": 41.5,
+      "PeakBucketStartUtc": "2026-12-06T10:58:00Z",
+      "BytesIn": 1048576,
+      "BytesOut": 8388608,
+      "TtfbAverageMs": 0.42,
+      "TtfbP50Ms": 0.31,
+      "TtfbP95Ms": 1.12,
+      "TtfbP99Ms": 2.4,
+      "TtfbP999Ms": 9.8,
+      "TotalAverageMs": 0.55,
+      "TotalP50Ms": 0.4,
+      "TotalP95Ms": 1.5,
+      "TotalP99Ms": 3.1,
+      "TotalP999Ms": 12.6,
+      "TotalMaxMs": 48.2
+    },
+    "Series": [
+      {
+        "Name": "Resp",
+        "Protocol": "Resp",
+        "Operation": null,
+        "ContainerName": null,
+        "NodeId": null,
+        "StatusClass": null,
+        "Points": [
+          {
+            "BucketStartUtc": "2026-12-06T10:58:00Z",
+            "Count": 2400,
+            "SuccessCount": 2390,
+            "ClientErrorCount": 10,
+            "ServerErrorCount": 0,
+            "ErrorRate": 0.0042,
+            "RequestsPerSecond": 40.0,
+            "BytesIn": 40960,
+            "BytesOut": 163840,
+            "BytesInPerSecond": 682.6667,
+            "BytesOutPerSecond": 2730.6667,
+            "Open": false
+          },
+          {
+            "BucketStartUtc": "2026-12-06T10:59:00Z",
+            "Count": 0,
+            "SuccessCount": 0,
+            "ClientErrorCount": 0,
+            "ServerErrorCount": 0,
+            "ErrorRate": 0.0,
+            "RequestsPerSecond": 0.0,
+            "BytesIn": 0,
+            "BytesOut": 0,
+            "BytesInPerSecond": 0.0,
+            "BytesOutPerSecond": 0.0,
+            "Open": true
+          }
+        ]
+      },
+      {
+        "Name": "Rest",
+        "Protocol": "Rest",
+        "Operation": null,
+        "ContainerName": null,
+        "NodeId": null,
+        "StatusClass": null,
+        "Points": [
+          {
+            "BucketStartUtc": "2026-12-06T10:58:00Z",
+            "Count": 90,
+            "SuccessCount": 85,
+            "ClientErrorCount": 4,
+            "ServerErrorCount": 1,
+            "ErrorRate": 0.0556,
+            "RequestsPerSecond": 1.5,
+            "BytesIn": 9000,
+            "BytesOut": 450000,
+            "BytesInPerSecond": 150.0,
+            "BytesOutPerSecond": 7500.0,
+            "Open": false
+          },
+          {
+            "BucketStartUtc": "2026-12-06T10:59:00Z",
+            "Count": 12,
+            "SuccessCount": 12,
+            "ClientErrorCount": 0,
+            "ServerErrorCount": 0,
+            "ErrorRate": 0.0,
+            "RequestsPerSecond": 0.2,
+            "BytesIn": 1200,
+            "BytesOut": 60000,
+            "BytesInPerSecond": 20.0,
+            "BytesOutPerSecond": 1000.0,
+            "Open": true
+          }
+        ]
+      },
+      {
+        "Name": "(other)",
+        "Protocol": null,
+        "Operation": null,
+        "ContainerName": null,
+        "NodeId": null,
+        "StatusClass": null,
+        "Points": [
+          {
+            "BucketStartUtc": "2026-12-06T10:58:00Z",
+            "Count": 3,
+            "SuccessCount": 3,
+            "ClientErrorCount": 0,
+            "ServerErrorCount": 0,
+            "ErrorRate": 0.0,
+            "RequestsPerSecond": 0.05,
+            "BytesIn": 10,
+            "BytesOut": 20,
+            "BytesInPerSecond": 0.1667,
+            "BytesOutPerSecond": 0.3333,
+            "Open": false
+          },
+          {
+            "BucketStartUtc": "2026-12-06T10:59:00Z",
+            "Count": 0,
+            "SuccessCount": 0,
+            "ClientErrorCount": 0,
+            "ServerErrorCount": 0,
+            "ErrorRate": 0.0,
+            "RequestsPerSecond": 0.0,
+            "BytesIn": 0,
+            "BytesOut": 0,
+            "BytesInPerSecond": 0.0,
+            "BytesOutPerSecond": 0.0,
+            "Open": true
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -4594,3 +4594,12 @@ deviation from this plan (new decisions go into §2 as well).
   questions to settle then: `BucketMinutes` (M25.6 body) or `BucketSeconds` (clarification 5; the
   dashboard reads either), gauges `groupBy=protocol`, keys by type `groupBy=valueType`, and which gauges
   honor the container filter. Merge: no conflicts.
+- **2026-12-06: M25 clients merged (branch `m25-clients`, ahead of the M25 server).** Analytics in the
+  C#, Python, and JavaScript SDKs with models and shared fixtures under `sdk/fixtures/analytics/`, the
+  Postman Analytics folder (19 requests), `ANALYTICS.md`, and the analytics sections of `REST_API.md`,
+  `WEBSOCKETS_API.md`, `TELEMETRY.md`, and the READMEs. Merge: `CHANGELOG.md` (both kept) and
+  `dashboard/README.md` (the branch had converted it to LF; re-merged with normalized line endings, CRLF
+  kept, no real conflict); "first tab" wording for Request History changed to the View selector. Checks
+  without a server: solution and the C# SDK build with zero warnings, JavaScript 57 passed (34 live tests
+  skipped), Python 47 passed (51 live tests skipped). M25-13 to M25-15 stay open until the live SDK tests
+  and Newman run against the M25 server.

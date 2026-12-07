@@ -1,0 +1,89 @@
+{
+  "Mode": "Memory",
+  "FromUtc": "2026-12-05T11:00:00Z",
+  "ToUtc": "2026-12-06T11:00:00Z",
+  "BucketMinutes": 15,
+  "Resolution": "QuarterHour",
+  "Partial": false,
+  "Nodes": [
+    {
+      "NodeId": "node-m",
+      "LastFlushUtc": "2026-12-06T10:59:00Z",
+      "IsAlive": true
+    }
+  ],
+  "Enabled": true,
+  "Protocols": [
+    "Rest",
+    "S3",
+    "Resp",
+    "Websocket",
+    "McpHttp",
+    "McpTcp"
+  ],
+  "Operations": [
+    {
+      "Protocol": "Resp",
+      "Operation": "GET",
+      "Count": 8000
+    },
+    {
+      "Protocol": "Rest",
+      "Operation": "GET /v1.0/admin/stats",
+      "Count": 12
+    }
+  ],
+  "Containers": [
+    "cache",
+    "media"
+  ],
+  "Tiers": [
+    {
+      "BucketMinutes": 1,
+      "RetentionHours": 26,
+      "OldestBucketUtc": "2026-12-05T09:00:00Z"
+    },
+    {
+      "BucketMinutes": 15,
+      "RetentionHours": 192,
+      "OldestBucketUtc": "2026-11-28T11:00:00Z"
+    },
+    {
+      "BucketMinutes": 60,
+      "RetentionHours": 840,
+      "OldestBucketUtc": null
+    },
+    {
+      "BucketMinutes": 360,
+      "RetentionHours": 2160,
+      "OldestBucketUtc": null
+    }
+  ],
+  "StoredBytes": 2097152,
+  "MaxBytes": 67108864,
+  "Series": 48,
+  "OverflowedSeries": 0,
+  "Settings": {
+    "Enabled": true,
+    "FlushIntervalSeconds": 15,
+    "SampleIntervalSeconds": 60,
+    "MinuteRetentionHours": 26,
+    "QuarterHourRetentionDays": 8,
+    "HourRetentionDays": 35,
+    "SixHourRetentionDays": 90,
+    "MemoryMaxBytes": 67108864,
+    "MaxSeries": 2000,
+    "MaxContainers": 500,
+    "RecorderStripes": 0,
+    "ExcludePaths": [
+      "/v1.0/admin/analytics*"
+    ],
+    "SlowRequestThresholdMs": 100,
+    "SlowRequestMaxPerMinute": 60,
+    "SlowRequestRetentionDays": 7,
+    "CaptureKeys": true,
+    "KeySampleRate": 100,
+    "TopKeysPerContainer": 32,
+    "CaptureClients": true
+  }
+}

@@ -6,7 +6,7 @@ data-type commands, as tool calls without anyone writing an integration. Built o
 
 This document describes PepperX 0.2.0, which is alpha software.
 
-Two transports, both serving the same 28 tools:
+Two transports, both serving the same 29 tools:
 
 | Transport | Default | Endpoint |
 |---|---|---|
@@ -24,6 +24,7 @@ Two transports, both serving the same 28 tools:
 - [Commands and transactions](#commands-and-transactions)
 - [Backups](#backups)
 - [Memory mode](#memory-mode)
+- [Analytics](#analytics)
 - [Arguments and results](#arguments-and-results)
 - [Limits](#limits)
 - [Errors](#errors)
@@ -204,11 +205,17 @@ methods answer `-32601` (method not found), as any method outside the declared c
 | `pepperx_memory_top_keys` | | `count` (1 to 1000, default 20), `container`, `valueType`. Largest keys first |
 | `pepperx_memory_update` | | `maxMemoryBytes`, `evictionPolicy`, `evictionSampleSize`. Refused on a Durable node |
 
+### Analytics
+
+| Tool | Required | Notes |
+|---|---|---|
+| `pepperx_analytics` | `view` | Read-only. `view` is `series`, `breakdown`, `histogram`, `gauges`, `live`, `slowRequests`, `topKeys`, or `catalog`; the other arguments mirror the REST query parameters. See [Analytics](#analytics) |
+
 Objects carry `ExpiresUtc` in write results and metadata when they have an expiry, and an expired
 object is reported as not found by every tool at once, as on the other protocols. See
 [`REST_API.md`](REST_API.md#expiry) for the full expiry semantics.
 
-`tools/list` returns exactly these 28 tools. `ping` is an MCP protocol method, not a tool, and answers
+`tools/list` returns exactly these 29 tools. `ping` is an MCP protocol method, not a tool, and answers
 with an empty result (`{}`) on the handshake-era revisions; `2026-07-28` removed `ping`, so a stateless
 `ping` gets `-32601`. Tools are invoked only through `tools/call`; sending a tool name as the
 JSON-RPC method returns `-32601`.
@@ -360,6 +367,40 @@ memory report. The active-expiry settings are not exposed here; change them over
 
 On a Durable node the two reports return `Applicable: false` and `pepperx_memory_update` fails with
 `NotSupportedInMode`. See [`MEMORY_MODE.md`](MEMORY_MODE.md#configuration).
+
+---
+
+## Analytics
+
+`pepperx_analytics` reads the node's built-in analytics: request counts, errors, throughput, latency
+(time to first byte and total), gauges, slow requests, and top keys, for every protocol. Its
+`Result` is the body the matching REST route returns
+(`GET /v1.0/admin/analytics/{view}`); what the fields mean is in [`ANALYTICS.md`](ANALYTICS.md).
+
+| Argument | Views | Notes |
+|---|---|---|
+| `view` | | Required. `series`, `breakdown`, `histogram`, `gauges`, `live`, `slowRequests`, `topKeys`, `catalog` |
+| `range` | windowed views | `hour`, `day` (default), `week`, `month` |
+| `fromUtc`, `toUtc` | windowed views | A custom window instead of `range` |
+| `bucketMinutes` | windowed views | 1, 15, 60, or 360 |
+| `protocol` | windowed views | `Rest`, `S3`, `Resp`, `Websocket`, `McpHttp`, `McpTcp`, comma-separated |
+| `operation`, `container`, `node`, `statusClass` | windowed views | Filters |
+| `groupBy`, `top` | `series`, `breakdown`, `gauges` | Groups past `top` (default 8) merge into `(other)` |
+| `latency`, `excludeBlocking` | `series`, `breakdown` | `ttfb` or `total` (default); blocking RESP commands are left out of latency by default |
+| `metric` | `series`, `gauges` | `requests`, `errors`, `latency`, `throughput`; or gauge names for `gauges` |
+| `orderBy`, `limit` | `breakdown`, `slowRequests`, `topKeys` | `count`, `errors`, `errorRate`, `p99`, `bytes` |
+| `measure` | `histogram` | `ttfb`, `total`, `requestBytes`, `responseBytes` |
+| `maxUploads` | `live` | Default 200 |
+
+```json
+{ "name": "pepperx_analytics", "arguments": { "view": "breakdown", "groupBy": "operation", "orderBy": "p99", "range": "day" } }
+```
+
+The schema has `additionalProperties: false`, and the description explains each view, the ranges,
+what time to first byte means on each protocol, and that keys appear only while
+`Analytics.CaptureKeys` is on, so an agent can use the tool from `tools/list` alone. There is no reset
+tool; clearing analytics is REST only. MCP calls are themselves recorded, as protocol `McpHttp` or
+`McpTcp` with the tool name as the operation.
 
 ---
 

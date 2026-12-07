@@ -2,6 +2,7 @@
  * Typed models mirroring the PepperX wire contracts.
  */
 
+import type { AnalyticsSettings, AnalyticsSettingsUpdate } from './analytics.js';
 import type { ValueType } from './values.js';
 
 /** Machine-readable error classification returned by the server. */
@@ -806,6 +807,8 @@ export interface ServerSettings {
   structuredValues: StructuredValueSettings;
   /** RESP settings that concern data types. */
   respDataTypes: RespDataTypeSettings;
+  /** Analytics recording, retention, bounds, and privacy (the `Analytics` block). */
+  analytics: AnalyticsSettings;
   /** After an update, settings that took effect at once. Empty on a read. */
   appliedLive: string[];
   /** After an update, settings that apply at the next start. Empty on a read. */
@@ -818,7 +821,7 @@ export interface ServerSettings {
  * A partial settings update for `PUT /v1.0/admin/settings`. Only the fields that are set are sent;
  * out-of-range values are refused with 400 naming the field.
  */
-export interface SettingsUpdateRequest {
+export interface SettingsUpdateRequest extends AnalyticsSettingsUpdate {
   logMinimumSeverity?: string;
   verifyChecksumOnRead?: boolean;
   deleteCoordinationMode?: 'Cluster' | 'Local';

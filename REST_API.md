@@ -35,6 +35,7 @@ and so on) looks like when you read or write it is described once, in
 - [Admin](#admin)
 - [Memory (Memory mode)](#memory-memory-mode)
 - [Request history](#request-history)
+- [Analytics](#analytics)
 - [Errors](#errors)
 
 ---
@@ -1635,6 +1636,59 @@ deleted. With no filter, this deletes all retained history.
 
 ---
 
+## Analytics
+
+Request counts, errors, throughput, latency (time to first byte and total), payload sizes, gauges
+(connections, multipart uploads, capacity), and hot spots, for every protocol, from rollups the node
+keeps itself. The full reference, including what time to first byte means on each protocol, tiers and
+retention, percentile accuracy, privacy, and cluster aggregation, is [`ANALYTICS.md`](ANALYTICS.md).
+This section lists the routes.
+
+| Route | Returns |
+|---|---|
+| `GET /v1.0/admin/analytics/series` | Requests, errors, latency, or throughput per bucket (`metric`) |
+| `GET /v1.0/admin/analytics/breakdown` | Totals per group (`groupBy`, `orderBy`, `limit`) |
+| `GET /v1.0/admin/analytics/histogram` | The distribution of `ttfb`, `total`, `requestBytes`, or `responseBytes` (`measure`) |
+| `GET /v1.0/admin/analytics/gauges` | Sampled gauges over time (`metric` is a comma-separated list of gauge names) |
+| `GET /v1.0/admin/analytics/live` | Connections, RESP clients, WebSocket subscriptions, multipart uploads, and capacity, read now (`maxUploads`) |
+| `GET /v1.0/admin/analytics/slow-requests` | Requests over `Analytics.SlowRequestThresholdMs`, newest first (`limit`) |
+| `GET /v1.0/admin/analytics/top-keys` | The most requested keys (`container`, `limit`); `Applicable: false` with `CaptureKeys` off |
+| `GET /v1.0/admin/analytics/catalog` | Whether recording is on, what was seen, tiers, stored bytes, and the settings |
+| `DELETE /v1.0/admin/analytics?confirm=true` | Clears analytics; returns `{ "DeletedRows": n }`. Without `confirm=true`: `400` |
+
+Common parameters: `range` (`hour`, `day`, `week`, `month`; default `day`) or `fromUtc` and `toUtc`
+(not both), `bucketMinutes` (1, 15, 60, 360), `protocol` (`Rest`, `S3`, `Resp`, `Websocket`,
+`McpHttp`, `McpTcp`, comma-separated), `operation`, `container`, `node`, `statusClass`, `groupBy`,
+`top` (default 8, the rest as `(other)`), `latency` (`ttfb` or `total`), and `excludeBlocking`
+(default `true`). A window that would return more than 1,000 points is refused with `400`.
+
+```bash
+curl 'http://localhost:8000/v1.0/admin/analytics/series?metric=latency&range=day&latency=ttfb&groupBy=protocol'
+```
+
+Each windowed response carries `Mode`, `FromUtc`, `ToUtc`, `BucketMinutes`, `Resolution` (`Minute`,
+`QuarterHour`, `Hour`, `SixHour`), `Partial`, and `Nodes` (`NodeId`, `LastFlushUtc`, `IsAlive`). Keys
+in top keys, slow requests, and the live upload list follow the binary key rule: `Key`, or
+`Key: null` with `KeyBase64`.
+
+### Analytics settings
+
+`GET /v1.0/admin/settings` returns an `Analytics` block (`Enabled`, `FlushIntervalSeconds`,
+`SampleIntervalSeconds`, `MinuteRetentionHours`, `QuarterHourRetentionDays`, `HourRetentionDays`,
+`SixHourRetentionDays`, `MemoryMaxBytes`, `MaxSeries`, `MaxContainers`, `RecorderStripes`,
+`ExcludePaths`, `SlowRequestThresholdMs`, `SlowRequestMaxPerMinute`, `SlowRequestRetentionDays`,
+`CaptureKeys`, `KeySampleRate`, `TopKeysPerContainer`, `CaptureClients`). `PUT /v1.0/admin/settings`
+takes the same values as flat fields prefixed with `Analytics` (`AnalyticsEnabled`,
+`AnalyticsCaptureKeys`, ...), and reports them as `Analytics.CaptureKeys` and so on in `AppliedLive`
+and `RestartRequired`. Only `RecorderStripes` needs a restart. Defaults and ranges are in
+[`ANALYTICS.md`](ANALYTICS.md#settings).
+
+On a Memory node, `GET /v1.0/admin/memory` also reports `AnalyticsBytes` and `AnalyticsMaxBytes`.
+Analytics memory is bounded by `Analytics.MemoryMaxBytes` and is not counted against
+`MaxMemoryBytes`.
+
+---
+
 ## Errors
 
 Failures return a typed JSON body:
@@ -1675,6 +1729,7 @@ call for different handling, and `Deleting` (410) is retryable in a way `NotFoun
 - [`DATA_TYPES.md`](DATA_TYPES.md): envelopes, the command interface, and reply mapping
 - [`SEARCH.md`](SEARCH.md): the Query Engine
 - [`MEMORY_MODE.md`](MEMORY_MODE.md): Memory mode, eviction, and sizing
+- [`ANALYTICS.md`](ANALYTICS.md): built-in analytics
 - [`BACKUPS.md`](BACKUPS.md): backups and restore
 - [`S3_API.md`](S3_API.md): S3-compatible surface
 - [`RESP_API.md`](RESP_API.md): Redis wire protocol

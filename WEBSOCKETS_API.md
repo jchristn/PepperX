@@ -30,6 +30,7 @@ handshake (websocat's `--ws-c-uri`).
 - [Object expiry](#object-expiry)
 - [Backups](#backups)
 - [Memory mode](#memory-mode)
+- [Analytics](#analytics)
 - [Notifications](#notifications)
 - [Binary payloads](#binary-payloads)
 - [Examples](#examples)
@@ -145,6 +146,7 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `Memory` | | | | `GET /v1.0/admin/memory` |
 | `MemoryTopKeys` | optional | | `{ Count, Container, ValueType }` | `GET /v1.0/admin/memory/top-keys` |
 | `MemoryUpdate` | | | memory settings (below) | `PUT /v1.0/admin/memory` |
+| `Analytics` | | | `{ View, ... }` (see [Analytics](#analytics)) | `GET /v1.0/admin/analytics/{view}` |
 | `Subscribe` | | | event filter | (WebSocket only) |
 | `Unsubscribe` | | | `{ SubscriptionId }` | (WebSocket only) |
 
@@ -360,6 +362,36 @@ MiB to 1 TiB), `EvictionPolicy` (one of Redis's eight names, such as `allkeys-lr
 
 `Health` reports the node's `Mode` (`Durable` or `Memory`), and `AdminStats` carries `Mode`,
 `KeysByType`, the `Memory` section in Memory mode, and the `Snapshots` and `Backups` sections.
+
+---
+
+## Analytics
+
+One operation, `Analytics`, serves every analytics read. The body names the `View` and carries the
+REST query parameters as PascalCase fields with the same values; the `Result` is the body the REST
+route returns. What the data means is in [`ANALYTICS.md`](ANALYTICS.md).
+
+| `View` | REST route | View-specific fields |
+|---|---|---|
+| `Series` | `GET /v1.0/admin/analytics/series` | `Metric` (`requests`, `errors`, `latency`, `throughput`) |
+| `Breakdown` | `.../breakdown` | `GroupBy`, `OrderBy`, `Limit` |
+| `Histogram` | `.../histogram` | `Measure` (`ttfb`, `total`, `requestBytes`, `responseBytes`) |
+| `Gauges` | `.../gauges` | `Metric` (comma-separated gauge names) |
+| `Live` | `.../live` | `MaxUploads` |
+| `SlowRequests` | `.../slow-requests` | `Limit` |
+| `TopKeys` | `.../top-keys` | `Container`, `Limit` |
+| `Catalog` | `.../catalog` | |
+
+The common fields are `Range`, `FromUtc`, `ToUtc`, `BucketMinutes`, `Protocol`, `Operation`,
+`Container`, `Node`, `StatusClass`, `GroupBy`, `Top`, `Latency`, and `ExcludeBlocking`.
+
+```json
+{ "RequestId": "a1", "Operation": "Analytics",
+  "Body": { "View": "Series", "Metric": "latency", "Range": "day", "Latency": "ttfb", "GroupBy": "protocol" } }
+```
+
+Invalid parameters fail as on REST, with `400 BadRequest` naming the field. Clearing analytics
+(`DELETE /v1.0/admin/analytics?confirm=true`) is REST only.
 
 ---
 

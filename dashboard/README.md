@@ -343,6 +343,16 @@ change needs the target mode typed. Value-type helpers (geohash decoding, notifi
 envelope validation, the command tokenizer, reply parsers) live in `utils/valueTypes.js`, with tests
 in `components/__tests__/datatypes*.test.*`.
 
+## Analytics
+
+The **Analytics** page (OBSERVABILITY group, `/analytics`) charts the node's built-in analytics: requests,
+errors, latency (time to first byte and total), throughput, connections, capacity, keyspace counters,
+and hot spots, over the last hour, day, week, or month. It reads only the
+`/v1.0/admin/analytics/*` routes, and the catalog (`/v1.0/admin/analytics/catalog`) fills its
+filters. Request History is the first view in the page's View selector; the old `/requests` address redirects to
+`/analytics/requests` with its query string. What the numbers mean, per protocol, is in
+[`ANALYTICS.md`](../ANALYTICS.md).
+
 ## Known gaps
 
 - **No focus trap in modals.** Escape closes them and focus moves into the dialog on open, but Tab

@@ -19,7 +19,7 @@ namespace PepperX.Sdk
     /// response body. PepperX is unauthenticated by design, so no credentials are required.
     /// This type is thread-safe and intended to be created once and reused.
     /// </summary>
-    public sealed class PepperXRestClient : IDisposable, IPepperXCommandClient
+    public sealed partial class PepperXRestClient : IDisposable, IPepperXCommandClient
     {
         #region Public-Members
 

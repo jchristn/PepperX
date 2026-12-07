@@ -88,6 +88,9 @@ namespace PepperX.Sdk.Models
         /// <summary>RESP settings that concern data types.</summary>
         public RespDataTypeSettings RespDataTypes { get; set; } = new RespDataTypeSettings();
 
+        /// <summary>Analytics recording, retention, bounds, and privacy (the <c>Analytics</c> block).</summary>
+        public AnalyticsSettings Analytics { get; set; } = new AnalyticsSettings();
+
         /// <summary>After an update, the settings (by settings-file path, for example <c>Storage.Memory.EvictionPolicy</c>) that took effect at once. Empty on a read.</summary>
         public List<string> AppliedLive
         {

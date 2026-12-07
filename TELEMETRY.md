@@ -21,6 +21,8 @@ observability stack, at your own collector, or turn it off entirely.
   - [Traces](#traces)
   - [Logs](#logs)
 - [Connecting to your own stack](#connecting-to-your-own-observability-stack)
+- [Built-in analytics and telemetry](#built-in-analytics-and-telemetry)
+  - [Analytics recorder](#analytics-recorder)
 - [Grafana dashboards](#grafana-dashboards)
 - [Notes for a DevOps / SRE team](#notes-for-a-devops--sre-team)
 - [Troubleshooting](#troubleshooting)
@@ -473,6 +475,60 @@ version`, region, etc., set the standard OpenTelemetry env var, which the collec
 ```bash
 OTEL_RESOURCE_ATTRIBUTES=deployment.environment=prod,service.version=0.2.0,cloud.region=us-east-1
 ```
+
+---
+
+## Built-in analytics and telemetry
+
+PepperX 0.2.0 also keeps its own analytics: per-minute rollups of every request on every protocol,
+stored in four tiers and shown on the dashboard's Analytics page (see [ANALYTICS.md](ANALYTICS.md)).
+Analytics and this telemetry pipeline do different jobs.
+
+- **Telemetry** (this document) is fleet tooling: cumulative instruments scraped every few seconds,
+  retention under Prometheus's control, alerting, and correlation with traces and logs.
+- **Analytics** needs no collector, Prometheus, or Grafana, splits latency into time to first byte and
+  total, and has per-container and per-key views. Those views stay in analytics: Prometheus gains no
+  per-container or per-key labels, and no Grafana dashboard reads analytics data.
+
+**Counts agree.** Analytics counts the requests that `pepperx_http_server_requests`,
+`pepperx_s3_operations`, `pepperx_resp_commands`, `pepperx_ws_operations`, and
+`pepperx_mcp_tool_calls` count, with the same success and error split, except for requests to paths
+in `Analytics.ExcludePaths` (by default the analytics routes themselves) and `OPTIONS` requests.
+
+**Durations differ by definition.** The duration histograms here measure processing time; analytics
+measures from the start of the request to the first byte and to the end:
+
+| Protocol | Telemetry duration | Analytics time to first byte | Analytics total |
+|---|---|---|---|
+| REST | `pepperx_http_server_request_duration`: routing to the end of the handler | Until the status line and headers are on the socket | Until the send returned |
+| S3 | `pepperx_s3_operation_duration`: the operation callback; a GET's body send is not timed | Until headers are on the socket | Including the body send |
+| RESP | `pepperx_resp_command_duration`: command execution | Including queue wait, until the reply is buffered | Until the flush that carried the reply |
+| WebSockets | `pepperx_ws_operation_duration`: dispatch | Including serialization | Including the send |
+| MCP | `pepperx_mcp_tool_duration`: the tool handler | Handler completion | Until the response was sent, when it can be matched |
+
+A telemetry duration is at most the analytics time to first byte for the same request. A large gap
+between the two points at queueing, serialization, or a slow send.
+
+**REST response sizes are now recorded.** `pepperx_http_server_response_body_size` was empty before
+0.2.0 because the response length was not available to the instrument; it is now recorded from the
+length of the response sent.
+
+### Analytics recorder
+
+Instruments about the analytics recorder itself, on the `PepperX` meter. Recording adds no
+per-request instrument, so the request path does not pay twice.
+
+| Metric | Type | Notes |
+|---|---|---|
+| `pepperx_analytics_series` | gauge | Active series in the recorder |
+| `pepperx_analytics_recorder_bytes` | gauge (bytes) | Memory held by the recorder's accumulators |
+| `pepperx_analytics_stored_bytes` | gauge (bytes) | Bytes of stored rollups (in Memory mode, against `Analytics.MemoryMaxBytes`) |
+| `pepperx_analytics_flushes` | counter | Flushes, by outcome |
+| `pepperx_analytics_flush_duration` | histogram (s) | Flush time, with the standard latency bucket advice |
+| `pepperx_analytics_overflow` | counter | Records sent to `(other)` because `Analytics.MaxSeries` or `Analytics.MaxContainers` was reached, by kind (`series`, `container`) |
+
+`PepperX - Overview` has an **Analytics recorder** row for these. A rising overflow count means the
+series limits are too low for the workload; see [ANALYTICS.md](ANALYTICS.md#troubleshooting).
 
 ---
 
