@@ -1,10 +1,10 @@
 # Dashboard QA scripts
 
-Three Playwright sweeps that catch the class of regression unit tests cannot: layout that breaks at a
-particular width, a theme that renders unreadable text, a locale whose longer strings overflow their
-container, and console errors that only appear against a live server.
+Four Playwright sweeps that catch regressions unit tests cannot: layout that breaks at a particular
+width, a theme that renders unreadable text, a locale whose longer strings overflow their container,
+and console errors that only appear against a live server.
 
-Both need a PepperX node and the dev server running:
+All of them need a PepperX node and the dev server running:
 
 ```bash
 # terminal 1, a node with some data in it
@@ -21,7 +21,7 @@ npm install --no-save playwright
 npx playwright install chromium
 ```
 
-Every script reads three environment variables:
+The scripts read these environment variables:
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -71,9 +71,9 @@ problems show up there first.
 
 The dialogs added in v0.2.0, in both themes: the value viewer for every value type, its command
 console, the envelope editor, the restart confirmation, the mode-switch confirmation (cancelled, never
-confirmed), and the backup form (Durable only). For each it checks that focus starts inside the dialog,
-Tab and Shift+Tab stay inside it, Escape closes it, and focus returns to the control that opened it, and
-it records the Tab order in the report.
+confirmed), and the backup form (Durable only). For each it checks that focus starts inside the
+dialog, Tab and Shift+Tab stay inside it, Escape closes it, and focus returns to the control that
+opened it. It records the Tab order in the report.
 
 Binary and empty keys (M24): load `SET "\xff\x00abc" bin`, `HSET "h:\xff" f v`, and `SET "" empty` over
 RESP into the same container. The sweep opens the binary string and the binary hash through
@@ -90,6 +90,15 @@ with a tooltip, Enter sets a custom window shown as a chip, the chip clears it),
 a chip shows the filter), the disk chart's node selector in Durable mode (it writes the shared `node`
 parameter), and the Analytics reset confirmation in Settings.
 
+The value viewers read one key per type from the container `resp0` (RESP database 0; override with
+`PEPPERX_QA_CONTAINER`): `str:1`, `h:1`, `l:1`, `s:1`, `z:1`, `stream:1`, `geo:1`, `hll:1`, `json:1`,
+`bf:1`, `cf:1`, `cms:1`, `topk:1`, `td:1`, `ts:1`, `vs:1`. Write them over RESP first; a missing key is
+reported.
+
+```bash
+node qa/modals.mjs ./qa-output-modals
+```
+
 ## downloads.mjs
 
 On every Analytics view, in both themes, downloads one CSV and one PNG through a chart's share menu
@@ -98,13 +107,8 @@ a safe `pepperx-...` file name; the PNG has the PNG signature, decodes, is at le
 blank. Hot spots has tables only, so it must offer CSV and no PNG. Run it with a loopback base and a
 LAN address in `PEPPERX_DOWNLOAD_BASES` to cover plain http on a non-localhost host.
 
-The value viewers read one key per type from the container `resp0` (RESP database 0; override with
-`PEPPERX_QA_CONTAINER`): `str:1`, `h:1`, `l:1`, `s:1`, `z:1`, `stream:1`, `geo:1`, `hll:1`, `json:1`,
-`bf:1`, `cf:1`, `cms:1`, `topk:1`, `td:1`, `ts:1`, `vs:1`. Write them over RESP first; a missing key is
-reported.
-
 ```bash
-node qa/modals.mjs ./qa-output-modals
+node qa/downloads.mjs ./qa-output-dl
 ```
 
 Every script writes screenshots plus a report into the output directory. Review the screenshots

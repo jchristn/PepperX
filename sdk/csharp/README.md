@@ -169,8 +169,7 @@ await client.SetContainerDefaultTtlAsync("cache", null);   // remove it
 
 ## WebSocket quickstart
 
-Reach for this when you are issuing many operations and want to avoid per-request connection
-overhead. Requests are correlated by identifier, so concurrent calls on one client are safe.
+Use it when you issue many operations and want to avoid per-request connection overhead. Requests are correlated by identifier, so concurrent calls on one client are safe.
 
 ```csharp
 await using (PepperXWebsocketClient client = new PepperXWebsocketClient("ws://localhost:8002/"))
@@ -402,9 +401,9 @@ keys on both clients, and every typed helper that takes a key (`IncrementAsync`,
 `ListPushAsync`, `SortedSetAddAsync`, `StreamAddAsync`, `JsonSetAsync`, `TimeSeriesAddAsync`,
 `VectorAddAsync`, and the rest) has a `byte[]` overload, where an empty array is the empty key. The
 exception is `StreamReadGroupAsync`, whose key travels after `STREAMS`: for a binary stream, send
-`XREADGROUP` with `ArgumentEncoding` `Base64`. Replies that hold keys (`KEYS`, `SCAN`, `FT.SEARCH` ids) come back
-with `ReplyEncoding` `Base64` when any key is binary; `CommandReply.AsBytesList()` returns the exact
-bytes.
+`XREADGROUP` with `ArgumentEncoding` `Base64`. Replies that hold keys (`KEYS`, `SCAN`, `FT.SEARCH`
+ids) come back with `ReplyEncoding` `Base64` when any key is binary; `CommandReply.AsBytesList()`
+returns the exact bytes.
 
 ```csharp
 byte[] cart = new byte[] { 0x80, 0x01 };
@@ -476,10 +475,10 @@ node refuses with `DataLossConfirmationRequiredException` unless `confirmDataLos
 
 `MemoryStatisticsAsync` and `TopKeysAsync` (REST, `GET /v1.0/admin/memory` and
 `GET /v1.0/admin/memory/top-keys`) and the WebSocket `MemoryStatisticsAsync` (the `Memory` operation)
-work on either mode. A Durable node answers without an error: the result has `Applicable` false, zero
-counters, and no keys, because Durable mode has no memory limit. Check `Applicable` before reading the
-numbers. `TopKeysAsync(count, container, valueType)` filters by value type, and the WebSocket client has
-`TopKeysAsync` too (the `MemoryTopKeys` operation).
+work in either mode. A Durable node answers without an error: the result has `Applicable` false,
+zero counters, and no keys, because Durable mode has no memory limit. Check `Applicable` before
+reading the numbers. `TopKeysAsync(count, container, valueType)` filters by value type, and the
+WebSocket client has `TopKeysAsync` too (the `MemoryTopKeys` operation).
 
 `UpdateMemoryAsync` changes a Memory node's limit, eviction policy, or sampling at once, as Redis
 `CONFIG SET` does (REST `PUT /v1.0/admin/memory`, WebSocket `MemoryUpdate`). A Durable node refuses it
@@ -518,7 +517,7 @@ Each of these derives from `PepperXException`, so existing `catch` blocks still 
 | Exception | When |
 |---|---|
 | `CommandErrorException` | The command returned a Redis error. `RedisMessage` is the Redis text verbatim and `ErrorCode` its first word, such as `WRONGTYPE`. |
-| `CommandNotAllowedException` | The command runs only over RESP: blocking, pub/sub, connection, server, scripting, and transaction-control commands. |
+| `CommandNotAllowedException` | The command is refused on the command interface: blocking, pub/sub, connection, server, and transaction-control commands run only over RESP, and scripting is not supported. |
 | `InvalidValueEnvelopeException` | A written envelope is malformed. `JsonPath` points at the offending member, such as `$.Value[0].Score`. |
 | `InsufficientStorageException` | A Memory node reached its memory limit (507). |
 | `NotSupportedInModeException` | The operation does not apply in this node's mode (409): backups or rehydrate on a Memory node, or changing memory settings (`PUT /v1.0/admin/memory`) on a Durable node. |
@@ -610,6 +609,7 @@ The data types walkthrough builds a leaderboard, a session hash with field expir
 stream with a consumer group, an atomic transfer, a JSON document, a Bloom filter, a time series,
 vector similarity search, and a backup and restore (skipped on a Memory node). The `SdkUnit` and
 `SdkKeys` suites need no node. The `SdkKeysLive` suite (binary keys and the empty key) runs only when
-`PEPPERX_M24=1` is set, against a server with binary and empty key support. Run the live suites once against a Durable node and once against a Memory node.
+`PEPPERX_M24=1` is set, against a server with binary and empty key support. Run the live suites once
+against a Durable node and once against a Memory node.
 
 The test suites skip rather than fail when no node is reachable.

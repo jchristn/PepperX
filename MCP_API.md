@@ -136,8 +136,8 @@ Stateless requests must carry `MCP-Protocol-Version`, plus an `Mcp-Method` heade
 (and `Mcp-Name` for `tools/call`), and `params._meta` must name the revision
 (`io.modelcontextprotocol/protocolVersion`) and the client's capabilities
 (`io.modelcontextprotocol/clientCapabilities`); without them the request gets `-32602`. Conforming
-clients, Claude Code among them, send all of these. A missing or mismatched header returns HTTP 400 with error `-32020`.
-An unknown revision returns `-32022` with the list of supported revisions.
+clients, Claude Code among them, send all of these. A missing or mismatched header returns HTTP 400
+with error `-32020`. An unknown revision returns `-32022` with the list of supported revisions.
 
 **Capabilities.** `initialize` and `server/discover` advertise one capability, `tools`, because tools
 are all PepperX serves. The `prompts/*`, `resources/*`, `completion/complete`, and `logging/setLevel`
@@ -433,19 +433,20 @@ tool; clearing analytics is REST only. MCP calls are themselves recorded, as pro
 ### Argument names are camelCase
 
 The published schemas declare camelCase (`dataBase64`, `labelsFilter`, `noOverwrite`, `valueType`)
-and arguments are validated against them. An argument the schema does not declare is rejected before
-the tool runs, with a tool error (`isError: true`) naming the argument (`... has unexpected property
-'labelsFilter'`), so the model can read the message and correct the call. This follows MCP 2025-11-25
-and 2026-07-28, the newest revisions the server negotiates, which list input validation errors among
-tool execution errors; it applies whatever revision a session negotiated (2025-06-18 and earlier
-listed invalid arguments as protocol errors). This covers a typo, the
-wrong casing, or a filter the tool does not support. A missing required argument, a value of the wrong
+and arguments are validated against them. An argument the schema does not declare (a typo, the
+wrong casing, or a filter the tool does not support) is rejected before the tool runs, with a tool
+error (`isError: true`) naming the argument (`... has unexpected property 'labelsFilter'`), so the
+model can read the message and correct the call. A missing required argument, a value of the wrong
 type, and a non-string tag value are rejected the same way. Either way the call fails instead of
 running with part of its input ignored.
 
+This follows MCP 2025-11-25 and 2026-07-28, the newest revisions the server negotiates, which list
+input validation errors among tool execution errors. It applies whatever revision a session
+negotiated (2025-06-18 and earlier listed invalid arguments as protocol errors).
+
 ### Filters are conjunctive
 
-`labelsFilter: ["metric","cpu"]` matches objects carrying **both** labels, and `tagsFilter` requires
+`labelsFilter: ["metric","cpu"]` matches objects carrying both labels, and `tagsFilter` requires
 every listed pair to match. There is no "any of"; issue separate calls and merge if you need it.
 
 ### Paging

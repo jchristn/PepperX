@@ -152,8 +152,8 @@ await client.setContainerDefaultTtl('cache', null);  // clear it
 
 PepperX stores native Redis data types next to plain objects: hashes, lists, sets, sorted sets,
 streams, JSON documents, Bloom and Cuckoo filters, Count-min sketches, Top-K, t-digest, time series,
-and vector sets. Both clients reach them in two ways: as a typed **value envelope** you read and
-write whole, and through the **command interface**, which runs one Redis command at a time.
+and vector sets. Both clients reach them in two ways: as a typed value envelope you read and write
+whole, and through the command interface, which runs one Redis command at a time.
 
 ### Reading and writing values
 
@@ -193,7 +193,7 @@ for await (const page of client.readValuePages('app', 'big-hash', 1000)) {
 }
 ```
 
-Rules worth knowing:
+Notes on the envelope classes:
 
 - When any member is not valid UTF-8, the envelope's `encoding` is `Base64` and every string in it
   is base64; `value.decodeText(text)` returns the bytes.
@@ -223,7 +223,7 @@ for (const [field, value] of reply.asMap()) console.log(field, value.asString())
 `Uint8Array` argument switches the whole command to base64 arguments for you; you can also call
 `executeCommandRequest` with `argumentEncoding: 'Base64'` and base64 strings.
 
-Blocking, pub/sub, connection, server, and transaction-control commands are refused with
+Blocking, pub/sub, connection, server, scripting, and transaction-control commands are refused with
 `CommandNotAllowedError`.
 
 ### Convenience wrappers

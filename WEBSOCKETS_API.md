@@ -11,12 +11,13 @@ Default port: **8002**. Endpoint: `ws://localhost:8002/`.
 
 **Host header.** With `Websocket.Hostname` set to `*` (the shipped setting) the listener binds every
 interface and accepts a handshake whatever its `Host` header names. With a specific hostname it binds
-that address only, and the handshake's `Host` must name it: the listener is built on `HttpListener`
+that address only, and the handshake's `Host` must name it. The listener is built on `HttpListener`
 (through WatsonWebsocket), which matches the `Host` header against its bound names and answers `404`
-otherwise, and neither offers a way to bind one address while accepting any `Host` (with
-`127.0.0.1`, a handshake sent to `localhost` is refused). REST and S3 accept any `Host` in both cases. A client that must connect through another name (a container reaching the host as
-`host.docker.internal`, say) either uses a node with `Hostname` `*` or sends the bound name in its
-handshake (websocat's `--ws-c-uri`).
+otherwise. Neither offers a way to bind one address while accepting any `Host`, so with `127.0.0.1`
+a handshake sent to `localhost` is refused. REST and S3 accept any `Host` in both cases. A client
+that must connect through another name (a container reaching the host as `host.docker.internal`,
+say) either uses a node with `Hostname` `*` or sends the bound name in its handshake (websocat's
+`--ws-c-uri`).
 
 ---
 
@@ -123,7 +124,7 @@ instead of learning a second error vocabulary.
 
 ## Correlation and concurrency
 
-Responses are **not** guaranteed to arrive in request order. A large read issued first may complete
+Responses are not guaranteed to arrive in request order. A large read issued first may complete
 after a small one issued second, and serializing them would defeat the point of the connection.
 
 Match responses to requests by `RequestId`. Generate one per request; the server treats it as an
@@ -308,8 +309,9 @@ table in [`DATA_TYPES.md`](DATA_TYPES.md#reply-mapping).
 
 The result is `{ "Executed": true, "Replies": [6, 12] }`, or `{ "Executed": false, "Replies": null }`
 when a watched key changed and nothing ran. A `Watch` or `Commands` entry takes `KeyBase64` in place
-of `Key` for a key that is not valid UTF-8, and `"Key": ""` for the empty key. A watched `Version` of `0` means the key did not exist. A
-runtime error in one command (for example `WRONGTYPE`) appears in its place as `{ "Error": "..." }`
+of `Key` for a key that is not valid UTF-8, and `"Key": ""` for the empty key. A watched `Version`
+of `0` means the key did not exist. A runtime error in one command (for example `WRONGTYPE`)
+appears in its place as `{ "Error": "..." }`
 and the others still run, as in Redis; a command that does not parse cancels the whole transaction
 with a `CommandError` whose message starts with `EXECABORT`. The number of commands is capped by
 `Resp.MaxTransactionCommands`. See [`DATA_TYPES.md`](DATA_TYPES.md#transactions).
@@ -418,8 +420,8 @@ The common fields are `Range`, `FromUtc`, `ToUtc`, `BucketMinutes`, `Protocol`, 
 Field names match case-insensitively. Values are read as the query string reads them: a number or
 boolean may be sent as JSON or as a string, and a multi-valued filter (`Protocol`, `Operation`,
 `Container`, `Node`, `StatusClass`, `ExcludeStatus`) as a comma-joined string or an array. Fields the
-view does not use are ignored. Invalid parameters fail as on REST, with `400 BadRequest` naming the field. Clearing analytics
-(`DELETE /v1.0/admin/analytics?confirm=true`) is REST only.
+view does not use are ignored. Invalid parameters fail as on REST, with `400 BadRequest` naming the
+field. Clearing analytics (`DELETE /v1.0/admin/analytics?confirm=true`) is REST only.
 
 ---
 

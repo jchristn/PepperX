@@ -5,7 +5,7 @@ SDKs, `s3cmd`, `rclone`) works against it unchanged for the operations it suppor
 S3 compatibility for its own sake; it is that you do not have to write a PepperX client to use PepperX
 from a language that already has an S3 one.
 
-The surface is narrow: **buckets, objects, and tags**. Everything else returns `NotImplemented`. See
+The surface is narrow: buckets, objects, and tags. Everything else returns `NotImplemented`. See
 [what is not implemented](#what-is-not-implemented) for why.
 
 Default port: **8001**. The S3 surface works the same in Durable and Memory mode (see
@@ -72,12 +72,12 @@ of the uploaded bytes and reject the response otherwise. Treat `ETag` as an S3 p
 
 ## Authentication
 
-By default the S3 surface accepts **anonymous** requests (`S3.AllowAnonymous: true`), consistent with
+By default the S3 surface accepts anonymous requests (`S3.AllowAnonymous: true`), consistent with
 PepperX being unauthenticated infrastructure.
 
 Static credentials exist (`S3.StaticAccessKey` / `S3.StaticSecretKey`, both `pepperx` by default) only
 because most S3 clients refuse to send an unsigned request; the AWS SDKs in particular will not
-construct one. They are a client-compatibility affordance, **not** a security control: signatures are
+construct one. They are a client-compatibility affordance, not a security control: signatures are
 accepted rather than verified against a credential store, and anonymous access remains enabled. Do
 not treat configuring them as access control.
 
@@ -251,7 +251,7 @@ The AWS CLI and every AWS SDK switch to multipart automatically once an upload c
 aws --endpoint-url http://localhost:8001 s3 cp ./4gb.bin s3://telemetry/4gb.bin
 ```
 
-Semantics worth knowing:
+Semantics:
 
 - **Always a string.** A multipart upload produces a string, whatever its content type. To write a
   structured value, use a single `PutObject` with the envelope content type.
@@ -291,7 +291,7 @@ the AWS SDKs, and `mc cp`) work byte for byte.
 
 ### A note on ETags
 
-An object's S3 ETag is derived from its **MD5**: a plain MD5 hex for a single-`PutObject` object, and the
+An object's S3 ETag is derived from its MD5: a plain MD5 hex for a single-`PutObject` object, and the
 `…-N` multipart form for a completed multipart object. PepperX also records each object's SHA-256 (its
 native content hash), surfaced over REST as the `md5` and `sha256` fields on object metadata. `GetObject`,
 `HeadObject`, and `ListObjects` all report the same MD5-based ETag for a given object.
@@ -383,7 +383,7 @@ taken from the stored record. `HeadObject` reports the JSON body's length and ET
 ## Object expiry
 
 S3 has no per-object expiry of its own (lifecycle rules are bucket-wide and run on a daily schedule),
-and PepperX does not fake one with lifecycle rules. It uses **user metadata**, which every S3 client
+and PepperX does not fake one with lifecycle rules. It uses user metadata, which every S3 client
 can send and read without anything PepperX-specific:
 
 | User metadata (request header) | Value | Meaning |

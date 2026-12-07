@@ -1543,7 +1543,7 @@ write does.**
   responses, `Modified` events, real `INFO`/`COMMAND`, atomic `INCR` family in Durable mode,
   `Resp.CasRetryCount` obsolete, PXE1 format version 2), Upgrade notes (migration 7 runs at
   startup; upgrade all Durable nodes together), Known issues.
-- [ ] **M22-10** Em-dash check (`grep -rn $'\xe2\x80\x94'` over every changed document returns
+- [x] **M22-10** Em-dash check (`grep -rn $'\xe2\x80\x94'` over every changed document returns
   nothing, including the existing one in README.md's Status paragraph) and a final humanizer pass.
 
 **Gate:** every document matches the shipped behavior; links resolve; no em-dashes.
@@ -4745,3 +4745,17 @@ deviation from this plan (new decisions go into §2 as well).
   The three files under `memory/` (developer notes this release does not change) still contain them.
   Code placeholders such as `'—'` for an empty cell are UI text, not documents, and stay. M22-10 stays
   open for the final humanizer pass. Dashboard vitest 231 of 231 after the locale edits.
+- **2026-12-06: M22-10 humanizer pass merged (branch `docs-pass`).** Final writing pass over the 26
+  documents changed in v0.2.0: emphasis bold removed from running prose, filler and restated sentences
+  cut, comma splices and overlong sentences split, "Memory mode" in the `MEMORY_MODE.md` title, SDK README
+  wording aligned. Drift fixed, each checked against code or the plan: `ANALYTICS.md` Overhead records
+  the allocation result and on-by-default with no throughput claim; the RESP key cap moved to the Durable
+  list in `RESP_API.md`; `CHANGELOG.md` 0.2.0 has one Fixed section in Keep a Changelog order and a
+  `[0.2.0]` link (`[0.1.3]` left: the repository has no tags); `dashboard/README.md` QA sentence per
+  script, its two Analytics sections merged, the stale focus-trap gap removed; `dashboard/qa/README.md`
+  modals text under its heading; SDK refusal lists include scripting; `DOCKERHUB_README.md` dashboard
+  default `http://127.0.0.1:8000`; `dashboard/qa/README.md` counts; `CACHING.md` status (implemented;
+  C8-07, C8-08, C9-04 open); the broken `BACKEND_ARCHITECTURE` link in `MULTIPART.md`. Left as
+  historical record: `MULTIPART.md` and `CACHING.md` decision text. Left in code: `dashboard/public/
+  config.json` says `localhost:8000` where `runtimeConfig.js` defaults to `127.0.0.1`. No em-dashes; 616
+  relative links and anchors resolve; CRLF files unchanged. M22-10 ticked. Merge: no conflicts.

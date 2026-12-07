@@ -7,8 +7,8 @@ write does.
 - Over RESP, the types behave as they do in Redis 8.12.1: same commands, same replies, same errors.
   See [`RESP_API.md`](RESP_API.md).
 - Over REST, S3, WebSockets, and MCP, a structured value is read and written as a JSON document called
-  the **envelope**. REST, WebSockets, and MCP can also run data-type commands directly through the
-  **command interface**.
+  the envelope. REST, WebSockets, and MCP can also run data-type commands directly through the
+  command interface.
 - Every type works in both modes. Memory mode keeps values in process memory
   ([`MEMORY_MODE.md`](MEMORY_MODE.md)); Durable mode keeps them in PostgreSQL member tables and extent
   snapshots, shared by every node.
@@ -67,7 +67,7 @@ extent id, labels, tags, an optional metadata object, created and updated times,
 expiry. A sorted set used as a leaderboard can be labeled, tagged, listed in the dashboard, and found
 by the search API like any other object.
 
-Every value also has a **version**, a number that changes on every write to that key from any
+Every value also has a version, a number that changes on every write to that key from any
 protocol, and on expiry and eviction. It is reported as `Version` in metadata and as the
 `x-pepperx-version` header, and it is what a transaction's `Watch` compares
 ([Transactions](#transactions)).
@@ -114,7 +114,7 @@ The rules that apply to every envelope:
   by timestamp. Two reads of an unchanged value return identical bytes and the same ETag.
 - **Encoding.** For the hash, list, set, sorted set, stream, and vector set envelopes, `Encoding` is
   `Utf8` when every string in the value is valid UTF-8. If any field, value, member, element, stream
-  field, group name, or consumer name is not, `Encoding` is `Base64` and **every** string in the
+  field, group name, or consumer name is not, `Encoding` is `Base64` and every string in the
   envelope is base64, including the keys of `FieldExpiresUtc` and `MemberExpiresUtc`. The sketch
   envelopes always say `Base64`. JSON and time series envelopes have no `Encoding`.
 - **Scores** are JSON numbers in their shortest round-trip form. Infinite scores are the strings
@@ -291,8 +291,8 @@ The other four, with `Value` shortened:
 
 Sketches are opaque. Reading one gives you a copy you can write back to the same or another key, but
 you cannot edit the data meaningfully by hand. On write, Bloom and Cuckoo envelopes need `Header` and
-`Value`, the other three need `Parameters`, `Counters`, and `Value`, and the data length must match
-what the header or parameters describe. The Top-K items themselves are not listed in the envelope; use
+`Value`; the other three need `Parameters`, `Counters`, and `Value`. The data length must match what
+the header or parameters describe. The Top-K items themselves are not listed in the envelope; use
 `TOPK.LIST`.
 
 **Portability with Redis.** PepperX uses RedisBloom's algorithms, hash functions, and layouts, so the
@@ -463,7 +463,7 @@ const session = await client.readValueAs('app', 'session:42', 'Hash');
 ### Rules for writes
 
 - **The content type decides.** Only `application/vnd.pepperx.value+json` writes a structured value.
-  Any other content type, including plain `application/json`, stores the body as a **string**, as
+  Any other content type, including plain `application/json`, stores the body as a string, as
   PepperX always has. An application that stores its own JSON documents as objects is unaffected.
 - `Count`, `Truncated`, `LastId`, `Info`, and the stream groups' `Pending` are ignored on write.
 - `Encoding` is optional and defaults to `Utf8`. With `Base64`, every string in the envelope is
@@ -755,8 +755,8 @@ Both modes run the same commands with the same replies. What differs is where th
 **Atomicity.** In Memory mode a command takes its key's lock stripe (multi-key commands take theirs in
 ascending order, container-wide commands take the container's gate). In Durable mode each command is
 one PostgreSQL transaction holding a transaction-scoped advisory lock per key, taken in ascending
-order, so every command, including `INCR` and the other read-modify-write string commands, is atomic
-across all nodes. A mutation touches only the members it changes.
+order. Every command, including `INCR` and the other read-modify-write string commands, is therefore
+atomic across all nodes. A mutation touches only the members it changes.
 
 **Consistency across nodes (Durable).** A structured value is in PostgreSQL the moment the command
 returns, so the next read on any node sees it. Structured values bypass the per-container cache,
@@ -769,9 +769,9 @@ which caches strings only. See [`CACHING.md`](CACHING.md).
 ## Durability and snapshots in Durable mode
 
 PostgreSQL is the authoritative store for structured values. For disaster recovery, rehydration
-(rebuilding the database from extent files) also needs a copy on disk, so the snapshot writer writes
-a typed **snapshot** of each changed value to an extent file (PXE1 format version 2, a binary encoding
-of the members, not JSON) within `Storage.StructuredSnapshotDelaySeconds` of the change (default 5).
+(rebuilding the database from extent files) also needs a copy on disk. The snapshot writer writes a
+typed snapshot of each changed value to an extent file (PXE1 format version 2, a binary encoding of
+the members, not JSON) within `Storage.StructuredSnapshotDelaySeconds` of the change (default 5).
 `0` writes the snapshot before the command returns, at a latency cost.
 
 - A node that dies before writing a snapshot leaves the value marked dirty in PostgreSQL, and any

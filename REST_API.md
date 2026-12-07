@@ -310,8 +310,8 @@ Returns `200` with the same shape as the `GET` above. An invalid request, for ex
 greater than `MaxObjects`, or a positive `MaxMemoryBytes` smaller than `MaxCacheableObjectBytes`, is
 rejected with `400`; `404` if the container does not exist.
 
-**Semantics.** Reads are cache-first: a hit is validated against the object's current active extent
-and served from memory with no read lease, so it is cheaper than a miss; a miss (or a stale entry)
+**Semantics.** Reads are cache-first. A hit is validated against the object's current active extent
+and served from memory with no read lease, so it is cheaper than a miss. A miss (or a stale entry)
 falls through to storage and, on a full read of a within-ceiling object, hydrates the cache. Writes
 are write-through: the object lands in both storage and cache before the write is acknowledged.
 Deletes evict from the cache first, then tombstone storage. Coherence across nodes is maintained by
@@ -326,7 +326,7 @@ hydrating.
 
 ### `PUT /v1.0/containers/{container}/resp-index`
 
-Assign or clear the container's **RESP (Redis) database index**. A Redis client that issues `SELECT n`
+Assign or clear the container's RESP (Redis) database index. A Redis client that issues `SELECT n`
 with the assigned index addresses this container instead of the default `resp{n}`. This is the one way
 a numeric Redis `SELECT` can reach an arbitrarily named container.
 
@@ -353,7 +353,7 @@ so a full `rehydrate --mode Rebuild` preserves it. See
 
 ### `PUT /v1.0/containers/{container}/multipart-expiry`
 
-Assign or clear the container's **multipart-upload expiry**: the number of days an initiated multipart
+Assign or clear the container's multipart-upload expiry: the number of days an initiated multipart
 upload may sit incomplete before the janitor reclaims it. At initiate time the server stamps each
 upload's expiry using the container's value when set, otherwise the system-wide
 `S3.MultipartUploadExpiryDays`.
@@ -378,7 +378,7 @@ initiated after the change take the new window, because the janitor purges by ea
 
 ### `PUT /v1.0/containers/{container}/default-ttl`
 
-Set or clear the container's **default object time-to-live**. An object written to the container
+Set or clear the container's default object time-to-live. An object written to the container
 without an expiry of its own, over any protocol (a REST `PUT` without expiry headers, an S3 `PutObject`
 without `pepperx-*` metadata, a Redis `SET` without `EX`/`PX`, the first write that creates a hash, and
 so on), expires this many seconds after the write. See [Expiry](#expiry).
@@ -451,7 +451,7 @@ curl -X PUT --data-binary @part1.bin \
 { "PartNumber": 1, "ETag": "9e107d9d...", "SizeBytes": 5242880 }
 ```
 
-To **copy** a part from an existing object instead of sending a body, omit the body and set
+To copy a part from an existing object instead of sending a body, omit the body and set
 `x-pepperx-copy-source: {container}/{key}` (optionally `x-pepperx-copy-source-range: bytes=start-end`):
 
 ```bash
@@ -567,8 +567,8 @@ curl -X DELETE 'http://localhost:8000/v1.0/containers/telemetry?force=true'
 
 ## Objects
 
-Every key holds one value. The value is either a **string** (a binary payload of any size, which is
-what every PepperX object was before 0.2.0) or a **structured value** (a hash, list, set, sorted set,
+Every key holds one value. The value is either a string (a binary payload of any size, which is
+what every PepperX object was before 0.2.0) or a structured value (a hash, list, set, sorted set,
 stream, JSON document, Bloom or Cuckoo filter, Count-min sketch, Top-K, t-digest, time series, or
 vector set). Every value, whatever its type, has a key, labels, tags, a metadata object, created and
 updated times, and an optional expiry.
@@ -766,7 +766,7 @@ cluster to drain before the payload is destroyed. This is why a delete can take 
 and why a read issued before the delete still returns data rather than a truncated stream. If a
 [backup](BACKUPS.md) references the extent, it is kept in state `Retained` instead of destroyed.
 
-A read that begins *after* the tombstone gets `410 Deleting`, not `404`. The distinction tells a
+A read that begins after the tombstone gets `410 Deleting`, not `404`. The distinction tells a
 client the key existed and is going away, rather than never having existed.
 
 Deleting an object that has already expired returns `404`, as it would for any missing key.
@@ -879,8 +879,8 @@ changes the value itself.
 
 String extents are immutable, so for a string this is implemented as a rewrite: a new extent is
 written carrying the same payload and the new metadata, then the key is repointed. The extent ID
-therefore changes. This is worth knowing if you have stored an extent ID somewhere: it identifies a
-version, not a key. A metadata update keeps the object's expiry.
+therefore changes: if you store an extent ID, remember that it identifies a version, not a key. A
+metadata update keeps the object's expiry.
 
 ---
 
@@ -1035,9 +1035,9 @@ no disjunction; run separate queries and union the results if you need one.
 Each object in `Objects` has the [metadata](#get-v10containerscontainerobjectmetadatakeykey) shape,
 including `ValueType`, `Version`, `MemberCount`, `MemberBytes`, and `EncodingHint`, and `Key` null
 plus `KeyBase64` for a key that is not valid UTF-8 ([binary keys](#binary-keys-and-the-empty-key)).
-`TotalRecords`
-counts everything matching the filter, not just this page. Page by following `ContinuationToken` until
-`EndOfResults` is true; that is stable under concurrent writes in a way that `Skip` is not.
+`TotalRecords` counts everything matching the filter, not just this page. Page by following
+`ContinuationToken` until `EndOfResults` is true; that is stable under concurrent writes in a way that
+`Skip` is not.
 
 ### Via query string
 
@@ -1504,7 +1504,7 @@ curl -X POST 'http://localhost:8000/v1.0/admin/restart?confirmDataLoss=true'
 |---|---|---|
 | `confirmDataLoss` | bool | Memory mode: required. Without it the node answers `409 DataLossConfirmationRequired`, naming how many keys and bytes it would discard, and does not restart. Ignored in Durable mode |
 
-This has no effect when the node is not run under a restart policy: a bare `dotnet run` simply stops.
+This has no effect when the node is not run under a restart policy: a bare `dotnet run` stops.
 Paired with `PUT /v1.0/admin/settings`, it is how the dashboard applies a settings change: save, then
 restart.
 

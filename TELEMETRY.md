@@ -1,15 +1,15 @@
 # PepperX Telemetry
 
-PepperX is fully instrumented for observability. Every protocol surface (REST, S3, RESP, WebSockets,
-MCP), every application-layer service, the extent storage layer, the metadata database, and every
-background workflow emit **metrics**, **traces**, and **logs** through the .NET base class library
+Every protocol surface in PepperX (REST, S3, RESP, WebSockets, MCP), every application-layer
+service, the extent storage layer, the metadata database, and every background workflow emit
+metrics, traces, and logs through the .NET base class library
 (`System.Diagnostics.Metrics.Meter`, `System.Diagnostics.ActivitySource`, and
 `Microsoft.Extensions.Logging.ILogger`).
 
-Emit rides the BCL and is a **cheap no-op until a host subscribes**. PepperX hosts the pipeline with
+Emitting through the BCL is a cheap no-op until a host subscribes. PepperX hosts the pipeline with
 the [Radiant](https://www.nuget.org/packages/Radiant) telemetry SDK, which turns the settings below
-into a wired OpenTelemetry pipeline that pushes **OTLP** to a collector. Point it at the bundled
-observability stack, at your own collector, or turn it off entirely.
+into a wired OpenTelemetry pipeline that pushes OTLP to a collector. Point it at the bundled
+observability stack, at your own collector, or turn it off.
 
 - [At a glance](#at-a-glance)
 - [Enabling telemetry](#enabling-telemetry)
@@ -56,7 +56,7 @@ and Loki (logs), all visualized in Grafana.
 
 ## Enabling telemetry
 
-Telemetry is **disabled by default**. A bare process with no collector must not pay for a background
+Telemetry is disabled by default. A bare process with no collector must not pay for a background
 exporter repeatedly failing to reach a dead endpoint, nor stall on shutdown flushing to nowhere. Turn
 it on wherever you have a collector to receive it.
 
@@ -96,7 +96,7 @@ editing the committed node config; see `docker/compose.yaml`.
 
 ## The bundled observability stack
 
-`docker/compose.yaml` ships a complete **LGTM** stack (Loki, Grafana, Tempo, Metrics) plus an
+`docker/compose.yaml` ships a complete LGTM stack (Loki, Grafana, Tempo, Metrics) plus an
 OpenTelemetry Collector. Both PepperX nodes are pre-configured (via environment variables) to push OTLP
 to the collector.
 
@@ -118,8 +118,8 @@ open http://localhost:3001      # login admin / admin
 | **OTel Collector** | `pepperx-otel-collector` | grpc `:4317`, http `:4318` | none | OTLP ingest; fans out to the three backends |
 
 Ports were chosen to avoid every port the data plane already uses (`5442` Postgres; `8000-8004` /
-`6379` node1; `8010-8014` / `6380` node2; `3000` dashboard). **Grafana is on `3001`, not its default
-`3000`, because the PepperX dashboard already owns `3000`.** The same links, with their credentials, are
+`6379` node1; `8010-8014` / `6380` node2; `3000` dashboard). Grafana is on `3001`, not its default
+`3000`, because the PepperX dashboard already owns `3000`. The same links, with their credentials, are
 listed on the dashboard's **Observability** page.
 
 The Memory-mode stack (`docker/compose.memory.yaml`) runs its own copy of these services under the
@@ -128,16 +128,16 @@ The Memory-mode stack (`docker/compose.memory.yaml`) runs its own copy of these 
 start the Memory stack without the profile and point `PEPPERX_MEMORY_OTLP_ENDPOINT` at the Durable
 stack's collector; see [docker/README.md](docker/README.md#running-memory-mode-beside-the-durable-stack).
 
-> **Security:** like the rest of the PepperX docker stack, this observability stack has **no real
-> authentication** and is intended for local or trusted-network use. Change the Grafana credentials and
+> **Security:** like the rest of the PepperX docker stack, this observability stack has no real
+> authentication and is intended for local or trusted-network use. Change the Grafana credentials and
 > put everything behind your own access control before exposing any of it.
 
 ---
 
 ## The `pepperx.mode` attribute
 
-Every node runs in one of two modes: **Durable** (PostgreSQL and extent files, any number of nodes)
-or **Memory** (one node, everything in process memory; see [MEMORY_MODE.md](MEMORY_MODE.md)). The
+Every node runs in one of two modes: Durable mode (PostgreSQL and extent files, any number of nodes)
+or Memory mode (one node, everything in process memory; see [MEMORY_MODE.md](MEMORY_MODE.md)). The
 mode is a resource attribute, `pepperx.mode`, on every metric, span, and log record the node exports.
 Radiant has no setting for extra resource attributes, so the telemetry module appends
 `pepperx.mode=<mode>` to `OTEL_RESOURCE_ATTRIBUTES` while the pipeline starts and then restores the
@@ -158,16 +158,16 @@ The same mode is reported by `GET /v1.0/api/health`, `GET /v1.0/admin/stats`, RE
 ### Metrics
 
 Metrics are recorded on the `PepperX` meter as BCL instruments. Through the collector's Prometheus
-exporter they are exposed with **`add_metric_suffixes: false`**, so the Prometheus name is simply the
-OpenTelemetry instrument name with dots turned into underscores: **counters do *not* get a `_total`
-suffix**, and histograms expose the usual `_bucket` / `_sum` / `_count` series. Instrument tags become
+exporter they are exposed with `add_metric_suffixes: false`, so the Prometheus name is the
+OpenTelemetry instrument name with dots turned into underscores: counters do not get a `_total`
+suffix, and histograms expose the usual `_bucket` / `_sum` / `_count` series. Instrument tags become
 Prometheus labels (dots → underscores). The resource attributes `service_name` and
 `service_instance_id` are attached to every series.
 
-Latency histograms are in **seconds**, with explicit bucket boundaries from 0.5 ms to 5 minutes
+Latency histograms are in seconds, with explicit bucket boundaries from 0.5 ms to 5 minutes
 (0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10, 30,
 60, 300) advised on each instrument; a view in your own pipeline overrides them. Size
-counters/histograms are in **bytes**.
+counters/histograms are in bytes.
 
 #### HTTP / REST (`pepperx_http_*`)
 | Metric | Type | Labels |
@@ -352,7 +352,7 @@ rate by command and status, p95 query latency by command, documents indexed by s
   pool, lock contention, exceptions (`process_runtime_dotnet_*`).
 - **Process** (Radiant): `process_memory_usage`, `process_uptime`, `process_thread_count`.
 - **PostgreSQL** (Npgsql's built-in OTel instrumentation, meter `Npgsql`): connection pool and command
-  metrics (`db_client_*`), plus per-command **spans** in Tempo.
+  metrics (`db_client_*`), plus per-command spans in Tempo.
 - **Protocol libraries** (built-in BCL instrumentation, subscribed by name): S3Server (meter and source
   `S3Server`: requests, pipeline stages, signature validation, callbacks), RedisRespServer
   (`RedisRespServer`: connections, messages, dispatch latency, one `resp.dispatch` span per command), and
@@ -361,9 +361,9 @@ rate by command and status, p95 query latency by command, documents indexed by s
 
 ### Traces
 
-A **server span** is opened at the edge of every protocol surface, tagged with `pepperx.protocol`,
+A server span is opened at the edge of every protocol surface, tagged with `pepperx.protocol`,
 `pepperx.operation`, and (MCP) `pepperx.transport`; exceptions set the span status to error and record
-`exception.*`. Nested under it are **internal spans** for each service call (`object.write`,
+`exception.*`. Nested under it are internal spans for each service call (`object.write`,
 `container.create`, `search.container`, `janitor.run`, …), storage operations (`storage.write`,
 `storage.read`, …), and, through Npgsql, the actual SQL commands. The result is an end-to-end trace from
 the protocol request through the service layer, storage, and database.
@@ -419,7 +419,7 @@ with `{service_name="PepperX"}`.
 
 ## Connecting to your own observability stack
 
-You do **not** need the bundled stack. The node speaks OTLP; point it anywhere.
+You do not need the bundled stack. The node speaks OTLP; point it anywhere.
 
 ### Push to an existing OpenTelemetry Collector
 
@@ -534,8 +534,8 @@ series limits are too low for the workload; see [ANALYTICS.md](ANALYTICS.md#trou
 
 ## Grafana dashboards
 
-Dashboards are **provisioned automatically** into a single top-level Grafana folder named **`PepperX`**
-(no subfolders; dashboards are separated by domain through their titles):
+Dashboards are provisioned automatically into a single top-level Grafana folder named `PepperX` (no
+subfolders; dashboards are separated by domain through their titles):
 
 | Dashboard | Covers |
 |---|---|
@@ -574,7 +574,7 @@ A dashboard variable `instance` filters by `service_instance_id` (node). To add 
 ## Notes for a DevOps / SRE team
 
 - **Cardinality.** Labels are deliberately low-cardinality: `pepperx_operation` is a bounded operation
-  name, `http_route` is templated (container names and keys are *not* in labels; they appear on spans
+  name, `http_route` is templated (container names and keys are not in labels; they appear on spans
   instead). Safe to keep at full resolution in Prometheus.
 - **Sampling.** Metrics and logs are unsampled. Traces are head-sampled by `SamplingRatio` (default
   `1.0`). For high-traffic production, lower it (e.g. `0.05`) or add tail sampling in the collector.

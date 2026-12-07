@@ -11,11 +11,11 @@ Every method returns a dataclass rather than a raw dict. Server errors raise `Pe
 of its subclasses), which carries the server's `ApiError` classification and HTTP status code, so you
 branch on values rather than parsing message text.
 
-Besides strings with rich metadata, the clients cover PepperX's native data types: typed value
+Besides strings with labels, tags, and metadata, the clients cover PepperX's native data types: typed value
 envelopes for every Redis type, the command interface with typed replies and wrappers, transactions,
 and backups. See [Data types](#data-types).
 
-PepperX is unauthenticated by design: it is backend infrastructure, and access control belongs to
+PepperX is unauthenticated by design. It is backend infrastructure, and access control belongs to
 the application in front of it. There are no credentials to configure.
 
 ## Install
@@ -162,11 +162,11 @@ The WebSocket client also offers `update_expiry`, `read_object_result` (payload 
 
 ### Change notifications
 
-A WebSocket connection can subscribe to object events (`Written`, `MetadataUpdated`, `Deleted`,
-`ExpiryChanged`, `Expired`, and `Modified`, raised when a command changes a structured value in place,
-with `event.command` naming it and `event.value_type` and `event.version` set) across the whole
-cluster. Every filter is optional. Delivery is
-at-most-once with no replay, and subscriptions end when the connection closes.
+A WebSocket connection can subscribe to object events across the whole cluster: `Written`,
+`MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, and `Modified`. A command that changes a
+structured value in place raises `Modified`, with `event.command` naming it and `event.value_type`
+and `event.version` set. Every filter is optional. Delivery is at-most-once with no replay, and
+subscriptions end when the connection closes.
 
 ```python
 from pepperx import AsyncPepperXWebsocketClient, ObjectEventType
@@ -428,10 +428,10 @@ if client.server_mode() is ServerMode.MEMORY:
 
 `memory_statistics()` (`GET /v1.0/admin/memory`) and `top_keys(count, container, value_type)`
 (`GET /v1.0/admin/memory/top-keys`), and the WebSocket client's `memory_statistics()` and `top_keys()`
-(the `Memory` and `MemoryTopKeys` operations), work on either mode. A Durable node answers without an error: the result has
-`applicable` False, zero counters, and no keys, because Durable mode has no memory limit; check
-`applicable` before reading the numbers. Restarting a Memory-mode node discards its data, so
-`client.restart()` raises `DataLossConfirmationRequiredError` unless you pass
+(the `Memory` and `MemoryTopKeys` operations), work in either mode. A Durable node answers without
+an error: the result has `applicable` False, zero counters, and no keys, because Durable mode has no
+memory limit. Check `applicable` before reading the numbers. Restarting a Memory-mode node discards
+its data, so `client.restart()` raises `DataLossConfirmationRequiredError` unless you pass
 `confirm_data_loss=True`.
 
 `update_memory()` changes a Memory-mode node's limit, eviction policy, or sampling at once, as Redis
@@ -476,7 +476,7 @@ classifications raise a subclass, so you can catch exactly what you handle:
 | `DataLossConfirmationRequiredError` | `DATA_LOSS_CONFIRMATION_REQUIRED` | 409 | Restarting a Memory-mode node without confirmation |
 | `InvalidValueEnvelopeError` | `INVALID_VALUE_ENVELOPE` | 400 | A malformed envelope; `json_path` names the spot, for example `$.Value[0].Score` |
 | `CommandError` | `COMMAND_ERROR` | 400 | A Redis error from a command; `redis_message` is the Redis text, for example `WRONGTYPE ...` |
-| `CommandNotAllowedError` | `COMMAND_NOT_ALLOWED` | 400 | Blocking, pub/sub, connection, server, or transaction-control commands, which run only over RESP |
+| `CommandNotAllowedError` | `COMMAND_NOT_ALLOWED` | 400 | Blocking, pub/sub, connection, server, scripting, or transaction-control commands; scripting is not supported, and the rest run only over RESP |
 
 ```python
 from pepperx import CommandError, InvalidValueEnvelopeError

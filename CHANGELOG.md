@@ -109,8 +109,9 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   `Storage.VectorExactScanThreshold` (`PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD`),
   `Storage.PendingExtentTimeoutSeconds`, `Resp.NotifyKeyspaceEvents`, `Resp.MaxTransactionCommands`,
   `Resp.MaxSubscriptionsPerConnection`, `Resp.PubSubOutputBufferBytes`, `Resp.StreamNodeMaxEntries`,
-  `Resp.StreamNodeMaxBytes`, and `RequestHistory.MemoryMaxEntries`. `GET /v1.0/admin/settings` gains the `Memory`,
-  `StructuredValues`, and `RespDataTypes` blocks, and `PUT` reports `AppliedLive` and `RestartRequired`.
+  `Resp.StreamNodeMaxBytes`, and `RequestHistory.MemoryMaxEntries`. `GET /v1.0/admin/settings` gains
+  the `Memory`, `StructuredValues`, and `RespDataTypes` blocks, and `PUT` reports `AppliedLive` and
+  `RestartRequired`.
 - **Mode reporting**: `Mode` (`Durable` or `Memory`) in `GET /v1.0/api/health`, the WebSocket `Health`
   reply, `GET /v1.0/admin/stats`, RESP `INFO server`, and the startup banner. The statistics gain
   `KeysByType` and the `Memory`, `Snapshots`, and `Backups` sections.
@@ -163,9 +164,9 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   `slow-requests`, `top-keys`, `catalog`, and `DELETE ?confirm=true`), the WebSocket `Analytics`
   operation, and the MCP tool `pepperx_analytics` (29 tools). Settings block `Analytics` (on by
   default; keys captured by default with `CaptureKeys`), `PEPPERX_ANALYTICS_ENABLED`, and
-  `pepperx.analytics.*` instruments for the recorder. The dashboard gains an **Analytics** page.
+  `pepperx.analytics.*` instruments for the recorder. The dashboard gains an Analytics page.
   The SDKs gain the analytics reads over REST and WebSockets with typed models, the reset over REST,
-  and the `Analytics` settings block; Postman gains an **Analytics** folder. See `ANALYTICS.md`.
+  and the `Analytics` settings block; Postman gains an Analytics folder. See `ANALYTICS.md`.
 - **Binary keys and the empty key.** A key is a byte string, as in Redis, in both modes: keys that
   are not valid UTF-8 round-trip exactly, `"\xff"`, `"\x80"`, and `"\xef\xbf\xbd"` are three keys,
   Durable keys may contain NUL, and `""` is a valid key over RESP and the command interface. `SCAN`
@@ -241,6 +242,13 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   unchanged.
 - **REST response sizes are recorded.** `pepperx.http.server.response.body.size` was always empty; it
   is now recorded from the length of each response sent.
+
+### Removed
+
+- The `net8.0` target framework, everywhere.
+- The compare-and-swap retry loop for `INCR` and the other read-modify-write string commands (see
+  Changed).
+- The janitor's deletion of extent files with no database row (see Changed).
 
 ### Fixed
 
@@ -321,34 +329,6 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
 - Setting `Mode` back to the running mode through `PUT /v1.0/admin/settings` (after an earlier switch)
   returned a data-loss warning that described the wrong mode; the warning is now judged against the
   running mode and is absent when the file returns to it.
-
-### Removed
-
-- The `net8.0` target framework, everywhere.
-- The compare-and-swap retry loop for `INCR` and the other read-modify-write string commands (see
-  Changed).
-- The janitor's deletion of extent files with no database row (see Changed).
-
-### Known issues
-
-- Inline commands (plain text without RESP framing, as `telnet` and `redis-benchmark`'s `PING_INLINE`
-  test send) are not supported; the node does not answer them.
-- With `OtlpProtocol` set to `http`, the OTLP exporter still posts to the endpoint URL without the
-  `/v1/{signal}` path. Use `grpc`.
-- In Durable mode, `PUBSUB` counts and the reply of `PUBLISH` count only the receiving node's
-  subscribers, though delivery reaches every node. Keyspace flags `o`, `c`, and `m` are accepted and
-  produce no events. `INFO keyspace` reports `expires=0`.
-- Search indexes belong to one container, so `FT.*` commands sent from another RESP database do not see
-  the indexes of database 0. `FT.SUG*` is not supported, and Chinese word segmentation is not ported.
-- A structured value restored from a backup loses its metadata object.
-- The `lrm` eviction policies of Redis 8.x are not supported.
-- With a specific `Websocket.Hostname` or `Mcp.Hostname` (not `*`), the WebSocket and MCP HTTP
-  listeners answer `404` to a request whose `Host` header names anything else, because both are built on
-  `HttpListener`, which matches `Host` against the bound name. The shipped `*` accepts any `Host`; REST
-  and S3 accept any `Host` either way.
-
-### Fixed
-
 - **S3 `UploadPartCopy`.** Since the S3Server 8 upgrade it answered 501 `NotImplemented`, because the
   library routes copies to its own `UploadPartCopy` callback, which PepperX had not set. It is wired
   again and now also honors the `x-amz-copy-source-if-*` conditions (412 `PreconditionFailed`), rejects
@@ -371,6 +351,24 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   and Head object check the ETag, and Upload part (copy) no longer accepts a 501 as a known gap.
   `tests/AwsCliTest.bat` runs `copy-object` (with and without `REPLACE`) and
   `tests/MinioClientTest.bat` a server-side `mc cp`.
+
+### Known issues
+
+- Inline commands (plain text without RESP framing, as `telnet` and `redis-benchmark`'s `PING_INLINE`
+  test send) are not supported; the node does not answer them.
+- With `OtlpProtocol` set to `http`, the OTLP exporter still posts to the endpoint URL without the
+  `/v1/{signal}` path. Use `grpc`.
+- In Durable mode, `PUBSUB` counts and the reply of `PUBLISH` count only the receiving node's
+  subscribers, though delivery reaches every node. Keyspace flags `o`, `c`, and `m` are accepted and
+  produce no events. `INFO keyspace` reports `expires=0`.
+- Search indexes belong to one container, so `FT.*` commands sent from another RESP database do not see
+  the indexes of database 0. `FT.SUG*` is not supported, and Chinese word segmentation is not ported.
+- A structured value restored from a backup loses its metadata object.
+- The `lrm` eviction policies of Redis 8.x are not supported.
+- With a specific `Websocket.Hostname` or `Mcp.Hostname` (not `*`), the WebSocket and MCP HTTP
+  listeners answer `404` to a request whose `Host` header names anything else, because both are built on
+  `HttpListener`, which matches `Host` against the bound name. The shipped `*` accepts any `Host`; REST
+  and S3 accept any `Host` either way.
 
 ## [0.1.4] - 2026-12-05
 
@@ -544,8 +542,8 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   returns `-32601`; it used to run the tool and skip argument validation.
 - **MCP tool arguments the schema does not declare are rejected** before the tool runs, with a tool
   error (`isError: true`) naming the argument (`... has unexpected property '<name>'`), so the model
-  can correct the call. Misspelled or unsupported arguments used to be dropped
-  silently. Tag values must be strings.
+  can correct the call. Misspelled or unsupported arguments used to be dropped silently. Tag values
+  must be strings.
 - **`pepperx_container_list` and `pepperx_container_enumerate` publish their own schema** (`prefix`,
   `maxResults`, `continuationToken`). They used to advertise `container`, `labelsFilter`, and
   `tagsFilter` and then ignore them. An agent looking for labelled objects passed those filters and
@@ -578,7 +576,7 @@ format may still change before 1.0.
 
 ### Storage
 
-- Containers holding immutable **extents**. An object is a key, a binary payload, and metadata in
+- Containers holding immutable extents. An object is a key, a binary payload, and metadata in
   three forms: labels (flat list), tags (key-value), and a freeform JSON object.
 - **PXE1 self-describing extent format.** Each file carries its own key, labels, tags, metadata
   object, and SHA-256 checksum in a header ahead of the payload, so raw storage is sufficient to
@@ -643,10 +641,11 @@ All five share one namespace: an object written over any protocol is readable ov
 
 ### Notes
 
-PepperX is **unauthenticated by design**. It is backend infrastructure meant to sit behind a service
+PepperX is unauthenticated by design. It is backend infrastructure meant to sit behind a service
 that performs its own access control. See [Security](README.md#security) before deploying.
 
-[Unreleased]: https://github.com/jchristn/PepperX/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/jchristn/PepperX/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/jchristn/PepperX/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/jchristn/PepperX/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/jchristn/PepperX/compare/v0.1.1...v0.1.3
 [0.1.1]: https://github.com/jchristn/PepperX/compare/v0.1.0...v0.1.1

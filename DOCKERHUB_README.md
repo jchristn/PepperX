@@ -7,7 +7,7 @@
 > **Alpha, v0.2.0.** Interfaces, the database schema, and on-disk formats may change between releases.
 
 A key-value store with native Redis data types and searchable metadata, reachable over five protocols
-at once: **REST**, **S3**, **Redis RESP**, **WebSockets**, and **MCP**. Values are strings or any Redis
+at once: REST, S3, Redis RESP, WebSockets, and MCP. Values are strings or any Redis
 type: hashes, lists, sets, sorted sets, streams, geospatial indexes, HyperLogLog, JSON documents,
 Bloom and Cuckoo filters, Count-min sketches, Top-K, t-digest, time series, and vector sets, plus the
 Query Engine (`FT.*`). RESP adds transactions, pub/sub, keyspace notifications, and blocking commands;
@@ -152,7 +152,7 @@ rehydration are refused.
 
 ## Configuration
 
-The server reads **`pepperx.json`** from its working directory (`/app`). Mount yours:
+The server reads `pepperx.json` from its working directory (`/app`). Mount yours:
 
 ```yaml
 volumes:
@@ -191,15 +191,15 @@ The dashboard image takes one variable:
 
 | Variable | Default | Notes |
 |---|---|---|
-| `PEPPERX_SERVER_URL` | `http://localhost:8000` | Pre-filled on the connect screen |
+| `PEPPERX_SERVER_URL` | `http://127.0.0.1:8000` | Pre-filled on the connect screen |
 
 A static bundle cannot read environment variables, so the container writes this into `config.json`
 in the web root at startup and the app fetches it before rendering. That keeps one image usable
 against any node.
 
-The **browser** resolves this address, not the container, so a compose service name like
-`http://node1:8000` will not work, and it must be the node's REST port (8000), not the RESP port
-(6379) that also appears in `docker ps` for the same container.
+The browser resolves this address, not the container, so a compose service name like
+`http://node1:8000` will not work. The address must also be the node's REST port (8000), not the
+RESP port (6379) that also appears in `docker ps` for the same container.
 
 ---
 
@@ -211,8 +211,8 @@ The **browser** resolves this address, not the container, so a compose service n
 | `/app/pepperx.json` | Settings file, mounted read-only |
 
 In Durable mode, without a volume on `/app/data/extents`, removing the container destroys every object
-while the metadata database keeps describing them. If you run more than one node, **every node must
-mount the same extent storage**: nodes are interchangeable, and any node may be asked to serve any
+while the metadata database keeps describing them. If you run more than one node, every node must
+mount the same extent storage: nodes are interchangeable, and any node may be asked to serve any
 object. Memory mode writes nothing to disk.
 
 ---
@@ -289,7 +289,7 @@ so use `GET /v1.0/admin/stats` when you need to know whether the node's dependen
 There is no authentication anywhere in PepperX. Every endpoint is reachable by anyone who can reach
 the port, including container deletion, `FLUSHALL`, and restores.
 
-The S3 static credentials are **not** a security control: they exist because most S3 clients refuse
+The S3 static credentials are not a security control: they exist because most S3 clients refuse
 to send an unsigned request. Signatures are accepted, not verified.
 
 Bind these ports to a private network and put your own authenticated service in front.

@@ -40,7 +40,7 @@ the command interface), [`RESP_API.md`](RESP_API.md), [`REST_API.md`](REST_API.m
 
 ## Overview
 
-- An index belongs to one **container**. Over RESP, the container is the one the connection's
+- An index belongs to one container. Over RESP, the container is the one the connection's
   database maps to (see [`RESP_API.md`](RESP_API.md)). Over REST, WebSockets, and MCP it is the
   container in the request.
 - An index covers either hashes (`ON HASH`, the default) or JSON documents (`ON JSON`) whose keys
@@ -115,7 +115,7 @@ OK
    2) "Dune"
 ```
 
-Index options worth knowing:
+Common index options:
 
 | Option | Behavior |
 |---|---|
@@ -522,7 +522,7 @@ These are the known differences in 0.2.0. Everything not listed here is intended
 - **`GEOSHAPE`** relations are computed on a plane for both `FLAT` and `SPHERICAL` fields.
 - **`FT.AGGREGATE` `GROUPBY`** returns groups in first-seen order where Redis's order is
   unspecified; add `SORTBY` when order matters.
-- **`FT.INFO`** memory figures are estimates, and **`FT.PROFILE`** timings are PepperX's own.
+- **`FT.INFO`** memory figures are estimates, and `FT.PROFILE` timings are PepperX's own.
 - **`FT.HYBRID`** is best effort; its replies are not covered by the parity suites.
 - **`FT.SUG*`** commands are refused.
 - **Chinese** word segmentation is not ported; `LANGUAGE chinese` is accepted.

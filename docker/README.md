@@ -4,8 +4,8 @@ A complete PepperX deployment: PostgreSQL, two nodes, the dashboard, and an obse
 (OpenTelemetry Collector, Prometheus, Tempo, Loki, Grafana). Which of these start, and every published
 port, is set in [`.env`](.env); see [Deployment shapes](#deployment-shapes).
 
-That stack runs PepperX in **Durable mode**, which keeps everything in PostgreSQL and extent files. A
-second compose file, `compose.memory.yaml`, runs one node in **Memory mode**, which keeps everything in
+That stack runs PepperX in Durable mode, which keeps everything in PostgreSQL and extent files. A
+second compose file, `compose.memory.yaml`, runs one node in Memory mode, which keeps everything in
 process memory and persists nothing; see [Memory mode](#memory-mode) and
 [MEMORY_MODE.md](../MEMORY_MODE.md). Both run every data type ([DATA_TYPES.md](../DATA_TYPES.md)) and the
 Query Engine ([SEARCH.md](../SEARCH.md)).
@@ -41,7 +41,7 @@ docker compose up -d
 
 ## Images
 
-`compose.yaml` **pulls** published images rather than building them:
+`compose.yaml` pulls published images rather than building them:
 
 | Service | Image |
 |---|---|
@@ -53,7 +53,7 @@ stack gets the same bits rather than whatever their local build produced.
 
 ### Building them yourself
 
-From the **repository root**, not from `docker/`:
+From the repository root, not from `docker/`:
 
 ```bat
 build-all.bat v0.2.0          :: both images
@@ -281,8 +281,8 @@ Every series carries a `pepperx_mode` label (`Durable` or `Memory`), and Grafana
 
 ## Upgrading a Durable stack to 0.2.0
 
-Stop every node, then start every node on 0.2.0. **Do not run 0.1.x and 0.2.0 nodes against the same
-database at the same time.** 0.2.0 stores hashes, lists, streams, JSON, and the other new types as
+Stop every node, then start every node on 0.2.0. Do not run 0.1.x and 0.2.0 nodes against the same
+database at the same time. 0.2.0 stores hashes, lists, streams, JSON, and the other new types as
 member rows in new tables and writes their snapshots in a new extent format (version 2). A 0.1.x node
 knows neither, so in a mixed cluster it would serve those keys incorrectly, and a rehydration it ran
 would skip them.
@@ -394,10 +394,10 @@ RedisInsight is checked by hand against both stacks before a release. Connect it
 
 ## Why two nodes
 
-A single-node stack hides the mistakes that only appear with more than one. The important one:
-**both nodes mount the same extent volume**. Nodes are stateless and interchangeable, so any node may
-be asked to serve any object. Point them at separate volumes and reads will intermittently 404
-depending on which node the load balancer picked.
+A single-node stack hides the mistakes that only appear with more than one. The most important
+is that both nodes mount the same extent volume. Nodes are stateless and interchangeable, so any
+node may be asked to serve any object. Point them at separate volumes and reads will intermittently
+404 depending on which node the load balancer picked.
 
 Verify the cluster is really working by writing through one node and reading through the other:
 
@@ -415,10 +415,10 @@ Both nodes appear in `GET /v1.0/admin/nodes` and in the dashboard's Capacity vie
 
 ## Verifying protocol reachability
 
-Worth running after changing any listener configuration, and the reason this section exists: the
-WebSocket and MCP listeners bound loopback when configured with `Hostname: "*"`, which made them
-unreachable from outside a container while REST and S3 on the same node worked. The ports were
-published and nothing was listening on the interface Docker forwards to.
+Run this after changing any listener configuration. This section exists because the WebSocket and
+MCP listeners bound loopback when configured with `Hostname: "*"`, which made them unreachable
+from outside a container while REST and S3 on the same node worked. The ports were published and
+nothing was listening on the interface Docker forwards to.
 
 The in-process test suite cannot catch that: it binds loopback by nature, and on Windows the
 wildcard prefix needs a `urlacl` reservation a test run cannot assume. So this check belongs here:
@@ -465,10 +465,10 @@ protocols on a `+10` offset so both can run on one host:
 | MCP (TCP) | 8004 | 8014 |
 | RESP | 6379 | 6380 |
 
-PostgreSQL is published on **5442**, not 5432. The nodes reach it over the compose network and do not
-need the mapping at all (it exists so you can inspect metadata with `psql`), and using the default
-port would collide with the PostgreSQL most developers already run locally, making the stack refuse
-to start over a mapping nothing depends on.
+PostgreSQL is published on 5442, not 5432. The nodes reach it over the compose network and do not need
+the mapping at all (it exists so you can inspect metadata with `psql`). The default port would
+collide with the PostgreSQL most developers already run locally, and the stack would refuse to
+start over a mapping nothing depends on.
 
 ---
 
@@ -484,7 +484,7 @@ The dashboard is configured by environment variable instead, since it is a stati
 | `PEPPERX_SERVER_URL` | `http://127.0.0.1:8000` | Pre-filled on the connect screen |
 
 The container writes it into `config.json` in the web root at startup and the app reads that before
-rendering. Note that the **browser** resolves the address: a compose service name like
+rendering. The browser resolves the address: a compose service name like
 `http://node1:8000` resolves inside the network and nowhere else. It must also be the REST port
 (8000). `docker ps` shows 6379 on the same container, but that is the Redis RESP listener.
 
@@ -503,7 +503,7 @@ volumes:
 ## Factory reset
 
 [`factory/reset.sh`](factory/) (POSIX) and [`factory/reset.bat`](factory/) (Windows) tear the stack
-down **including its volumes**, bring it back up clean, and seed sample data:
+down including its volumes, bring it back up clean, and seed sample data:
 
 ```bash
 ./factory/reset.sh                    # reset the Durable stack and seed it
@@ -518,7 +518,7 @@ before seeding if the node does not report Memory mode (an image older than 0.2.
 This deletes every object in the deployment. It is for development and demos.
 
 The seed data exists so the dashboard has something to show: a freshly reset node with an empty Home
-view tells you nothing about whether the deployment actually works. It creates four containers, eight
+view tells you nothing about whether the deployment works. It creates four containers, eight
 objects exercising all three metadata forms, and enough traffic (including deliberate 404s) to give
 the activity chart both series.
 
