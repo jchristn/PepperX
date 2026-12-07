@@ -6,7 +6,7 @@
  *
  * @example
  * ```ts
- * import { PepperXClient } from '@pepperx/sdk';
+ * import { PepperXClient } from '@joelchristner/pepperx-sdk';
  *
  * const client = new PepperXClient('http://localhost:8000');
  * await client.createContainer('photos');

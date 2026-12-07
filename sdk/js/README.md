@@ -19,7 +19,7 @@ the application in front of it. There are no credentials to configure.
 ## Install
 
 ```bash
-npm install @pepperx/sdk
+npm install @joelchristner/pepperx-sdk
 ```
 
 Requires Node 18 or newer (for the built-in `fetch`), or any modern browser.
@@ -27,7 +27,7 @@ Requires Node 18 or newer (for the built-in `fetch`), or any modern browser.
 ## Quickstart
 
 ```ts
-import { PepperXClient } from '@pepperx/sdk';
+import { PepperXClient } from '@joelchristner/pepperx-sdk';
 
 const client = new PepperXClient('http://localhost:8000');
 
@@ -90,7 +90,7 @@ straight through to storage.
 ### Handling errors
 
 ```ts
-import { PepperXError } from '@pepperx/sdk';
+import { PepperXError } from '@joelchristner/pepperx-sdk';
 
 try {
   await client.createContainer('photos');
@@ -164,7 +164,7 @@ whole, and through the command interface, which runs one Redis command at a time
 the type for you and throws a `TypeError` when the key holds something else.
 
 ```ts
-import { HashValue, SortedSetValue } from '@pepperx/sdk';
+import { HashValue, SortedSetValue } from '@joelchristner/pepperx-sdk';
 
 await client.writeValue('app', 'session:42', new HashValue({ fields: { user: 'ada', cart: '3' } }), {
   ttlSeconds: 1800,
@@ -435,7 +435,7 @@ Browsers supply a `WebSocket` global; on Node, pass an implementation such as [`
 
 ```ts
 import WebSocket from 'ws';
-import { PepperXWebsocketClient } from '@pepperx/sdk';
+import { PepperXWebsocketClient } from '@joelchristner/pepperx-sdk';
 
 const client = new PepperXWebsocketClient('ws://localhost:8002/', { WebSocketImpl: WebSocket });
 await client.connect();
@@ -504,7 +504,7 @@ windowed response carries `mode`, `fromUtc`, `toUtc`, `bucketMinutes`, `resoluti
 Watch your traffic:
 
 ```ts
-import { PepperXClient } from '@pepperx/sdk';
+import { PepperXClient } from '@joelchristner/pepperx-sdk';
 
 const client = new PepperXClient('http://localhost:8000');
 

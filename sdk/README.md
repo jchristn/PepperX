@@ -8,7 +8,7 @@ including binary payloads, labels, tags, the freeform JSON metadata object, and 
 |---|---|---|---|---|
 | C# | `PepperX.Sdk` | 0.2.0 | `PepperXRestClient`, `PepperXWebsocketClient` | [csharp/](csharp/README.md) |
 | Python | `pepperx` | 0.2.0 | `PepperXClient`, `AsyncPepperXClient`, `AsyncPepperXWebsocketClient` | [python/](python/README.md) |
-| JavaScript | `@pepperx/sdk` | 0.2.0 | `PepperXClient`, `PepperXWebsocketClient` | [js/](js/README.md) |
+| JavaScript | `@joelchristner/pepperx-sdk` | 0.2.0 | `PepperXClient`, `PepperXWebsocketClient` | [js/](js/README.md) |
 
 Shared conventions across all three:
 

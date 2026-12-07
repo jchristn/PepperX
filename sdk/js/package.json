@@ -1,5 +1,5 @@
 {
-  "name": "@pepperx/sdk",
+  "name": "@joelchristner/pepperx-sdk",
   "version": "0.2.0",
   "description": "Client SDK for PepperX, a high-performance key-value store with rich metadata.",
   "license": "MIT",
