@@ -1454,6 +1454,7 @@ net10.0, xUnit, NUnit), three consecutive runs for the concurrency and soak suit
 - [ ] **M21-05** One-hour Memory soak at 90% of the limit under `allkeys-lru`, and one-hour Durable
   soak on a two-node stack with mixed data types: no errors, no accounting drift, stable RSS, no
   growing snapshot lag.
+  Owner decision (2026-12-06): 15-minute soaks instead of one hour, run on the final tree.
 
 M21-04 gaps for the owner (measured under concurrent load, best of 3, 50 connections; to be rerun
 on a quiet machine; results in `src/Test.Performance/results/m21-*.json`):
@@ -1562,6 +1563,8 @@ Every step here happens after M22 is closed.
   and Playwright, SDK suites, Newman, external interop scripts, `ExternalClientSuite` with every real
   client available (D42; the Docker fallback counts, and no T-EXT case is skipped), and the Redis parity
   suites with the pinned Redis present (no parity case skipped).
+  Owner decision (2026-12-06): one full run of the console runner on net10.0 at the end, plus the
+  client checks already run per merge; no xUnit or NUnit full runs.
 - [ ] **M23-04** Fire drill on both compose stacks with telemetry: every type through redis-cli,
   including JSON, each sketch, a time series with a rule, a vector set, and an `FT.SEARCH` over
   hashes written by REST on the other node;
@@ -1571,6 +1574,8 @@ Every step here happens after M22 is closed.
   visible in the dashboard and Grafana; Memory restart with confirmation coming back empty; a
   Durable rehydrate `Verify` and `Rebuild` restoring structured values; an upgrade of a v0.1.4
   Durable volume to v0.2.0. Recorded in the Progress Log.
+  Owner decision (2026-12-06): a smoke test instead: start each compose stack and make one request
+  per protocol.
 - [ ] **M23-05** Version `0.2.0` (no `-alpha`) in `src/Directory.Build.props`, `Constants.cs`, the SDK
   manifests, `dashboard/package.json` and lock (preserving CRLF), `docker/.env`, compose files, build
   scripts, `DOCKERHUB_README.md`, the Postman collection, and the README version badge, with the
@@ -2933,10 +2938,15 @@ from B. About 17 agent-days in total, about 6 elapsed with five agents.
 - [ ] **M25-16** Server suites `AnalyticsHistogramSuite`, `AnalyticsRecorderSuite`,
   `AnalyticsRollupSuite`, `AnalyticsClusterSuite`, `AnalyticsProtocolSuite`, `AnalyticsApiSuite`,
   registered in `PepperXSuites.All` and green on the console runner, xUnit, and NUnit.
+  Owner decision (2026-12-06): under xUnit and NUnit only the six analytics suites run, not the full
+  set.
 - [ ] **M25-17** Performance gate: M21 workloads `get-set-small`, `pipeline-16`, `hash-session`,
   `rest-command`, and `mixed-protocol` with analytics on and off, Memory and Durable (two nodes);
   throughput within 2%, p99 within run-to-run noise, allocated bytes per operation unchanged; Durable
   flush cost recorded. T-ANL-95 to 98. Results in the Progress Log and in `ANALYTICS.md`.
+  Decision (2026-12-06, owner cut the time; owner's silence on this item taken as accepting the
+  recommendation): the allocation rule is met (follow-ups entry); the idle-machine throughput rerun is
+  cut and analytics ships on by default as M25.14 decided.
 - [ ] **M25-18** Key-bearing outputs (top keys, keys on slow requests, keys in the live upload list)
   with `Key`/`KeyBase64` once M24-07 has landed; T-ANL-89 to 94; full regression on net10.0.
 
