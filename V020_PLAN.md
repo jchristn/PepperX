@@ -1576,7 +1576,7 @@ Every step here happens after M22 is closed.
   Durable volume to v0.2.0. Recorded in the Progress Log.
   Owner decision (2026-12-06): a smoke test instead: start each compose stack and make one request
   per protocol.
-- [ ] **M23-05** Version `0.2.0` (no `-alpha`) in `src/Directory.Build.props`, `Constants.cs`, the SDK
+- [x] **M23-05** Version `0.2.0` (no `-alpha`) in `src/Directory.Build.props`, `Constants.cs`, the SDK
   manifests, `dashboard/package.json` and lock (preserving CRLF), `docker/.env`, compose files, build
   scripts, `DOCKERHUB_README.md`, the Postman collection, and the README version badge, with the
   README stating the release is alpha.
@@ -4778,3 +4778,11 @@ deviation from this plan (new decisions go into §2 as well).
   query first. T-ANL-53 (`OperationRowAsync`) and T-ANL-89 now poll for up to 5 s. After the fix: NUnit
   128 passed, 8 skipped, 0 failed in three runs; xUnit 136 of 136; console AnalyticsApi and
   AnalyticsProtocol on both targets 88 cases, 84 passed, 4 skipped. M25-16 ticked.
+- **2026-12-06: M23-05 (version 0.2.0).** `src/Directory.Build.props` and `Constants.ProductVersion`
+  0.2.0; `dashboard/package.json` and its lock (root entries only) 0.2.0; `docker/.env` and the three
+  image defaults in `docker/compose.yaml` `v0.2.0`; the build script usage examples (`.sh` and `.bat`)
+  `v0.2.0`; the three saved Postman response bodies report 0.2.0. Already 0.2.0: the C# SDK, Python and
+  JS manifests, `DOCKERHUB_README.md`, and the README badge, which states the release is alpha. Line
+  endings preserved (byte-level replacement). Not changed: the `Radiant` 0.1.4 package reference (a
+  dependency's own version) and the v0.1.4 upgrade fixtures and their comments. Zero warnings;
+  AdminSurface and RestApi 53 of 53 (the MCP suites compare against `Constants.ProductVersion`).

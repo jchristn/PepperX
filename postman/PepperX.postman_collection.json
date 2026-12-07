@@ -243,7 +243,7 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"Name\": \"PepperX\",\n  \"Version\": \"0.1.4\",\n  \"Mode\": \"Durable\",\n  \"StartTimeUtc\": \"2026-12-06T11:22:14.942672Z\",\n  \"UptimeMs\": 219062.103\n}",
+                  "body": "{\n  \"Name\": \"PepperX\",\n  \"Version\": \"0.2.0\",\n  \"Mode\": \"Durable\",\n  \"StartTimeUtc\": \"2026-12-06T11:22:14.942672Z\",\n  \"UptimeMs\": 219062.103\n}",
                   "originalRequest": {
                     "method": "GET",
                     "header": [],
@@ -333,7 +333,7 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"Status\": \"Healthy\",\n  \"Product\": \"PepperX\",\n  \"Version\": \"0.1.4\",\n  \"Mode\": \"Durable\"\n}",
+                  "body": "{\n  \"Status\": \"Healthy\",\n  \"Product\": \"PepperX\",\n  \"Version\": \"0.2.0\",\n  \"Mode\": \"Durable\"\n}",
                   "originalRequest": {
                     "method": "GET",
                     "header": [],
@@ -19145,7 +19145,7 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"Status\": \"Healthy\",\n  \"Product\": \"PepperX\",\n  \"Version\": \"0.1.4\",\n  \"Mode\": \"Memory\"\n}",
+                  "body": "{\n  \"Status\": \"Healthy\",\n  \"Product\": \"PepperX\",\n  \"Version\": \"0.2.0\",\n  \"Mode\": \"Memory\"\n}",
                   "originalRequest": {
                     "method": "GET",
                     "header": [],
