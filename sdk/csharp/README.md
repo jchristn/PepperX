@@ -517,7 +517,7 @@ Each of these derives from `PepperXException`, so existing `catch` blocks still 
 | Exception | When |
 |---|---|
 | `CommandErrorException` | The command returned a Redis error. `RedisMessage` is the Redis text verbatim and `ErrorCode` its first word, such as `WRONGTYPE`. |
-| `CommandNotAllowedException` | The command runs only over RESP: blocking, pub/sub, connection, server, scripting, and transaction-control commands. |
+| `CommandNotAllowedException` | The command is refused on the command interface: blocking, pub/sub, connection, server, and transaction-control commands run only over RESP, and scripting is not supported. |
 | `InvalidValueEnvelopeException` | A written envelope is malformed. `JsonPath` points at the offending member, such as `$.Value[0].Score`. |
 | `InsufficientStorageException` | A Memory node reached its memory limit (507). |
 | `NotSupportedInModeException` | The operation does not apply in this node's mode (409): backups or rehydrate on a Memory node, or changing memory settings (`PUT /v1.0/admin/memory`) on a Durable node. |

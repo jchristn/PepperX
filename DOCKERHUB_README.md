@@ -191,7 +191,7 @@ The dashboard image takes one variable:
 
 | Variable | Default | Notes |
 |---|---|---|
-| `PEPPERX_SERVER_URL` | `http://localhost:8000` | Pre-filled on the connect screen |
+| `PEPPERX_SERVER_URL` | `http://127.0.0.1:8000` | Pre-filled on the connect screen |
 
 A static bundle cannot read environment variables, so the container writes this into `config.json`
 in the web root at startup and the app fetches it before rendering. That keeps one image usable

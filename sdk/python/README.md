@@ -476,7 +476,7 @@ classifications raise a subclass, so you can catch exactly what you handle:
 | `DataLossConfirmationRequiredError` | `DATA_LOSS_CONFIRMATION_REQUIRED` | 409 | Restarting a Memory-mode node without confirmation |
 | `InvalidValueEnvelopeError` | `INVALID_VALUE_ENVELOPE` | 400 | A malformed envelope; `json_path` names the spot, for example `$.Value[0].Score` |
 | `CommandError` | `COMMAND_ERROR` | 400 | A Redis error from a command; `redis_message` is the Redis text, for example `WRONGTYPE ...` |
-| `CommandNotAllowedError` | `COMMAND_NOT_ALLOWED` | 400 | Blocking, pub/sub, connection, server, or transaction-control commands, which run only over RESP |
+| `CommandNotAllowedError` | `COMMAND_NOT_ALLOWED` | 400 | Blocking, pub/sub, connection, server, scripting, or transaction-control commands; scripting is not supported, and the rest run only over RESP |
 
 ```python
 from pepperx import CommandError, InvalidValueEnvelopeError

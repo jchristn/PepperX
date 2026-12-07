@@ -223,7 +223,7 @@ for (const [field, value] of reply.asMap()) console.log(field, value.asString())
 `Uint8Array` argument switches the whole command to base64 arguments for you; you can also call
 `executeCommandRequest` with `argumentEncoding: 'Base64'` and base64 strings.
 
-Blocking, pub/sub, connection, server, and transaction-control commands are refused with
+Blocking, pub/sub, connection, server, scripting, and transaction-control commands are refused with
 `CommandNotAllowedError`.
 
 ### Convenience wrappers
