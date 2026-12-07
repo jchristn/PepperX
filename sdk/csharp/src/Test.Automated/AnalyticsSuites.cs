@@ -405,9 +405,19 @@ namespace PepperX.Sdk.Test.Automated
                         AnalyticsBreakdownResponse operations = await client.AnalyticsBreakdownAsync(AnalyticsGroupByEnum.Operation, new AnalyticsQuery(AnalyticsRangeEnum.Day), AnalyticsOrderByEnum.Count, 50, ct);
                         double share = 0;
                         foreach (AnalyticsBreakdownRow row in operations.Rows) share += row.SharePercent;
-                        SdkSuites.Assert(operations.Rows.Count == 0 || Math.Abs(share - 100) < 1, "shares sum to 100");
+                        // limit caps the rows with no (other) row (clarification 2): 100 only when it cut none.
+                        SdkSuites.Assert(share < 101, "shares at most 100");
+                        SdkSuites.Assert(operations.Rows.Count == 0 || operations.Rows.Count >= 50 || Math.Abs(share - 100) < 1, "shares sum to 100");
+                        AnalyticsBreakdownResponse slowest = await client.AnalyticsBreakdownAsync(AnalyticsGroupByEnum.Operation, new AnalyticsQuery(AnalyticsRangeEnum.Day), AnalyticsOrderByEnum.P99, 5, ct);
+                        SdkSuites.Assert(slowest.Rows.Count <= 5, "orderBy p99 honors limit");
                         AnalyticsBreakdownResponse codes = await client.AnalyticsBreakdownAsync(AnalyticsGroupByEnum.StatusCode, new AnalyticsQuery(AnalyticsRangeEnum.Day), null, null, ct);
                         foreach (AnalyticsBreakdownRow row in codes.Rows) SdkSuites.Assert(!String.IsNullOrEmpty(row.Value), "status code rows have a value");
+                        AnalyticsBreakdownResponse kinds = await client.AnalyticsBreakdownAsync(AnalyticsGroupByEnum.ErrorKind, new AnalyticsQuery(AnalyticsRangeEnum.Day), null, null, ct);
+                        foreach (AnalyticsBreakdownRow row in kinds.Rows) SdkSuites.Assert(!String.IsNullOrEmpty(row.Value), "error kind rows have a value");
+                        AnalyticsQuery without404 = new AnalyticsQuery(AnalyticsRangeEnum.Day) { ExcludeStatus = new List<int> { 404 } };
+                        AnalyticsSeriesResponse all = await client.AnalyticsSeriesAsync(AnalyticsMetricEnum.Errors, new AnalyticsQuery(AnalyticsRangeEnum.Day), ct);
+                        AnalyticsSeriesResponse rest = await client.AnalyticsSeriesAsync(AnalyticsMetricEnum.Errors, without404, ct);
+                        SdkSuites.Assert(rest.Totals.Count <= all.Totals.Count, "excludeStatus leaves requests out");
                     }
                 }),
 

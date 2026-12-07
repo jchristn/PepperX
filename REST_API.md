@@ -1746,18 +1746,21 @@ This section lists the routes.
 
 Common parameters: `range` (`hour`, `day`, `week`, `month`; default `day`) or `fromUtc` and `toUtc`
 (not both), `bucketMinutes` (1, 15, 60, 360), `protocol` (`Rest`, `S3`, `Resp`, `Websocket`,
-`McpHttp`, `McpTcp`, comma-separated), `operation`, `container`, `node`, `statusClass`, `groupBy`,
-`top` (default 8, the rest as `(other)`), `latency` (`ttfb` or `total`), and `excludeBlocking`
-(default `true`). A window that would return more than 1,000 points is refused with `400`.
+`McpHttp`, `McpTcp`, comma-separated), `operation`, `container`, `node`, `statusClass`,
+`excludeStatus` (status codes to leave out, for example `404`), `groupBy`, `top` (default 8, the rest
+as `(other)`), `latency` (`ttfb` or `total`), and `excludeBlocking` (default `true`). A window that
+would return more than 1,000 points is refused with `400`. The gauges route takes only the `container`
+and `node` filters; `live` takes only `maxUploads` (1 to 100, default 20).
 
 ```bash
 curl 'http://localhost:8000/v1.0/admin/analytics/series?metric=latency&range=day&latency=ttfb&groupBy=protocol'
 ```
 
-Each windowed response carries `Mode`, `FromUtc`, `ToUtc`, `BucketMinutes`, `Resolution` (`Minute`,
-`QuarterHour`, `Hour`, `SixHour`), `Partial`, and `Nodes` (`NodeId`, `LastFlushUtc`, `IsAlive`). Keys
-in top keys, slow requests, and the live upload list follow the binary key rule: `Key`, or
-`Key: null` with `KeyBase64`.
+Each windowed response carries `Mode`, `FromUtc`, `ToUtc`, `BucketSeconds` (and the same width as
+`BucketMinutes`), `Resolution` (`Minute`, `QuarterHour`, `Hour`, `SixHour`), `Partial`, and `Nodes`
+(`Id`, `Name`, `Live`, `LastFlushUtc`); `live` carries `Mode`, `Nodes`, and `AsOfUtc`. Keys in top
+keys, slow requests, and the live upload list follow the binary key rule: `Key`, or `Key: null` with
+`KeyBase64`.
 
 ### Analytics settings
 

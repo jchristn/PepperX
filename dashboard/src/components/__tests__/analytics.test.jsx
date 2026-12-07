@@ -650,6 +650,18 @@ async function chooseProtocol(value) {
   fireEvent.change(select, { target: { value } });
 }
 
+describe('RESP command families', () => {
+  it('labels each family from the row Value, as the server sends it (Operation is null)', async () => {
+    const body = mockAnalyticsResponse('GET', '/v1.0/admin/analytics/breakdown?range=hour&groupBy=commandFamily&protocol=Resp&orderBy=count&limit=20', { mode: 'Durable', now: 1_800_000_000_000 }).body;
+    expect(body.Rows.length).toBeGreaterThan(0);
+    for (const row of body.Rows) expect([row.Operation, typeof row.Value]).toEqual([null, 'string']);
+    renderApp('/analytics/protocols?range=hour');
+    const frame = (await screen.findByText('RESP command families', { selector: 'h3' })).closest('figure');
+    await waitFor(() => expect(within(frame).getAllByText('@string').length).toBeGreaterThan(0));
+    expect(within(frame).queryByText('?')).toBeNull();
+  });
+});
+
 describe('the protocol filter, per view type', () => {
   it('series (Requests by protocol): the request carries protocol and the chart draws only that protocol', async () => {
     const { fetchMock } = renderApp('/analytics/protocols?range=hour');

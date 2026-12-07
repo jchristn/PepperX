@@ -408,7 +408,7 @@ route returns. What the data means is in [`ANALYTICS.md`](ANALYTICS.md).
 | `Catalog` | `.../catalog` | |
 
 The common fields are `Range`, `FromUtc`, `ToUtc`, `BucketMinutes`, `Protocol`, `Operation`,
-`Container`, `Node`, `StatusClass`, `GroupBy`, `Top`, `Latency`, and `ExcludeBlocking`.
+`Container`, `Node`, `StatusClass`, `ExcludeStatus`, `GroupBy`, `Top`, `Latency`, and `ExcludeBlocking`.
 
 ```json
 { "RequestId": "a1", "Operation": "Analytics",

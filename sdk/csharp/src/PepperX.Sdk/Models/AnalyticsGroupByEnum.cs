@@ -1,7 +1,7 @@
 namespace PepperX.Sdk.Models
 {
     /// <summary>
-    /// How analytics results are grouped. Not every route accepts every value: <c>StatusCode</c> and <c>Client</c> apply to the breakdown, <c>ValueType</c> to gauges.
+    /// How analytics results are grouped. Not every route accepts every value: <c>StatusCode</c>, <c>Client</c>, and <c>ErrorKind</c> apply to the breakdown, <c>ValueType</c> to gauges.
     /// </summary>
     public enum AnalyticsGroupByEnum
     {
@@ -26,13 +26,16 @@ namespace PepperX.Sdk.Models
         /// <summary>RESP commands grouped by their data-type ACL category (<c>@string</c>, <c>@hash</c>, ...).</summary>
         CommandFamily,
 
-        /// <summary>Breakdown only: counts per HTTP status code or RESP error kind.</summary>
+        /// <summary>Breakdown only: counts per HTTP status code.</summary>
         StatusCode,
 
         /// <summary>Breakdown only: counts per client name.</summary>
         Client,
 
         /// <summary>Gauges only: one series per value type.</summary>
-        ValueType
+        ValueType,
+
+        /// <summary>Breakdown only: counts per error kind (RESP error prefixes such as <c>WRONGTYPE</c>, and S3 error codes).</summary>
+        ErrorKind
     }
 }

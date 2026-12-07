@@ -465,16 +465,24 @@ def test_live_series_each_metric_and_range(client: PepperXClient) -> None:
         assert hour.resolution == AnalyticsResolution.MINUTE and hour.bucket_minutes == 1
         assert all(len(s.points) >= 60 for s in hour.series)
     assert client.analytics_series("requests", AnalyticsQuery(range="month")).bucket_minutes == 360
-    rest = client.analytics_series("requests", AnalyticsQuery(range="hour", protocols=["Rest"]))
-    assert rest.totals.count >= 1
+    # A reset discards the whole minute it happens in, so a count right after another suite's reset can be 0;
+    # check the filter instead: only REST groups come back.
+    rest = client.analytics_series("requests", AnalyticsQuery(range="hour", protocols=["Rest"], group_by="protocol"))
+    assert all(s.protocol == AnalyticsProtocol.REST for s in rest.series)
 
 
 @requires_analytics
 def test_live_breakdown(client: PepperXClient) -> None:
-    """Breakdown by operation sums to 100%; status-code rows carry a value."""
+    """Breakdown shares sum to 100% unless `limit` cut rows (no `(other)` row); status-code rows carry a value."""
     rows = client.analytics_breakdown("operation", AnalyticsQuery(range="day"), "count", 50).rows
-    assert not rows or abs(sum(r.share_percent for r in rows) - 100) < 1
+    share = sum(r.share_percent for r in rows)
+    assert share < 101
+    assert not rows or len(rows) >= 50 or abs(share - 100) < 1
+    assert len(client.analytics_breakdown("operation", AnalyticsQuery(range="day"), "p99", 5).rows) <= 5
     assert all(r.value for r in client.analytics_breakdown("statusCode", AnalyticsQuery(range="day")).rows)
+    assert all(r.value for r in client.analytics_breakdown("errorKind", AnalyticsQuery(range="day")).rows)
+    every = client.analytics_series("errors", AnalyticsQuery(range="day")).totals.count
+    assert client.analytics_series("errors", AnalyticsQuery(range="day", exclude_status=[404])).totals.count <= every
 
 
 @requires_analytics

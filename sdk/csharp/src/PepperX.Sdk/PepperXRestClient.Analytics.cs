@@ -83,7 +83,7 @@ namespace PepperX.Sdk
         /// <summary>
         /// Read the current state: connections, RESP clients, WebSocket subscriptions, multipart uploads, and capacity (<c>GET /v1.0/admin/analytics/live</c>).
         /// </summary>
-        /// <param name="maxUploads">Most multipart uploads to list, or null for the server default (200).</param>
+        /// <param name="maxUploads">Most multipart uploads to list, 1 to 100, or null for the server default (20).</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The live response.</returns>
         /// <exception cref="PepperXException">A parameter is invalid (400, naming it).</exception>
@@ -186,6 +186,7 @@ namespace PepperX.Sdk
             copy.Top = query.Top;
             copy.Latency = query.Latency;
             copy.ExcludeBlocking = query.ExcludeBlocking;
+            copy.ExcludeStatus = new List<int>(query.ExcludeStatus);
             return copy;
         }
 

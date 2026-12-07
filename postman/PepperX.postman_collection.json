@@ -15679,7 +15679,7 @@
                 "method": "GET",
                 "header": [],
                 "url": {
-                  "raw": "{{baseUrl}}/v1.0/admin/analytics/live?maxUploads=200",
+                  "raw": "{{baseUrl}}/v1.0/admin/analytics/live?maxUploads=100",
                   "host": [
                     "{{baseUrl}}"
                   ],
@@ -15692,8 +15692,8 @@
                   "query": [
                     {
                       "key": "maxUploads",
-                      "value": "200",
-                      "description": "Most uploads listed (default 200)."
+                      "value": "100",
+                      "description": "Most uploads listed, 1 to 100 (default 20); larger values are clamped to 100."
                     }
                   ]
                 },
@@ -15716,7 +15716,7 @@
                     "method": "GET",
                     "header": [],
                     "url": {
-                      "raw": "{{baseUrl}}/v1.0/admin/analytics/live?maxUploads=200",
+                      "raw": "{{baseUrl}}/v1.0/admin/analytics/live?maxUploads=100",
                       "host": [
                         "{{baseUrl}}"
                       ],
@@ -15729,8 +15729,8 @@
                       "query": [
                         {
                           "key": "maxUploads",
-                          "value": "200",
-                          "description": "Most uploads listed (default 200)."
+                          "value": "100",
+                          "description": "Most uploads listed, 1 to 100 (default 20); larger values are clamped to 100."
                         }
                       ]
                     }

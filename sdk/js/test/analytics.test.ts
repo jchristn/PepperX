@@ -384,14 +384,24 @@ describe('analytics against a node (skips until the server supports M25)', () =>
       for (const s of hour.series) expect(s.points.length).toBeGreaterThanOrEqual(60);
     }
     expect((await client.analyticsSeries('requests', { range: 'month' })).bucketMinutes).toBe(360);
-    expect((await client.analyticsSeries('requests', { range: 'hour', protocols: ['Rest'] })).totals.count).toBeGreaterThanOrEqual(1);
+    // A reset discards the whole minute it happens in, so a count right after another suite's reset can be 0;
+    // check the filter instead: only REST groups come back.
+    const rest = await client.analyticsSeries('requests', { range: 'hour', protocols: ['Rest'], groupBy: 'protocol' });
+    for (const s of rest.series) expect(s.protocol).toBe('Rest');
   });
 
   it('breakdown by operation sums to 100 and status-code rows carry a value', async (ctx) => {
     if (!supported) ctx.skip();
     const rows = (await client.analyticsBreakdown('operation', { range: 'day' }, 'count', 50)).rows;
-    if (rows.length > 0) expect(Math.abs(rows.reduce((a, r) => a + r.sharePercent, 0) - 100)).toBeLessThan(1);
+    // `limit` caps the rows with no `(other)` row (clarification 2), so the shares reach 100 only when it cut none.
+    const share = rows.reduce((a, r) => a + r.sharePercent, 0);
+    expect(share).toBeLessThan(101);
+    if (rows.length > 0 && rows.length < 50) expect(Math.abs(share - 100)).toBeLessThan(1);
+    expect((await client.analyticsBreakdown('operation', { range: 'day' }, 'p99', 5)).rows.length).toBeLessThanOrEqual(5);
     for (const r of (await client.analyticsBreakdown('statusCode', { range: 'day' })).rows) expect(r.value).toBeTruthy();
+    for (const r of (await client.analyticsBreakdown('errorKind', { range: 'day' })).rows) expect(r.value).toBeTruthy();
+    const every = (await client.analyticsSeries('errors', { range: 'day' })).totals.count;
+    expect((await client.analyticsSeries('errors', { range: 'day', excludeStatus: [404] })).totals.count).toBeLessThanOrEqual(every);
   });
 
   it('histograms have at most 120 bins and the right unit', async (ctx) => {

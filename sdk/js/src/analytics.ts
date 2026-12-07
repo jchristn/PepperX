@@ -28,7 +28,8 @@ export type AnalyticsGroupBy =
   | 'commandFamily'
   | 'statusCode'
   | 'client'
-  | 'valueType';
+  | 'valueType'
+  | 'errorKind';
 
 /** The outcome class of a request. */
 export type AnalyticsStatusClass = 'Success' | 'ClientError' | 'ServerError';
@@ -133,6 +134,8 @@ export interface AnalyticsQuery {
   latency?: AnalyticsLatencyMeasure;
   /** Whether blocking RESP commands leave latency percentiles (server default true). */
   excludeBlocking?: boolean;
+  /** Status codes left out before aggregation, for example `[404]` (series route). */
+  excludeStatus?: number[];
 }
 
 /** One analytics read: the view, the query, and the view's own parameters. */
@@ -151,7 +154,7 @@ export interface AnalyticsRequest {
   orderBy?: AnalyticsOrderBy;
   /** Breakdown, slow requests, top keys: the most rows. */
   limit?: number;
-  /** Live: the most multipart uploads to list (server default 200). */
+  /** Live: the most multipart uploads to list, 1 to 100 (server default 20). */
   maxUploads?: number;
 }
 
@@ -192,6 +195,7 @@ export function analyticsParams(request: AnalyticsRequest): [string, string][] {
   if (q.top != null) out.push(['top', String(q.top)]);
   if (q.latency) out.push(['latency', q.latency]);
   if (q.excludeBlocking != null) out.push(['excludeBlocking', q.excludeBlocking ? 'true' : 'false']);
+  if (q.excludeStatus && q.excludeStatus.length > 0) out.push(['excludeStatus', q.excludeStatus.join(',')]);
   if (request.orderBy) out.push(['orderBy', request.orderBy]);
   if (request.limit != null) out.push(['limit', String(request.limit)]);
   if (request.maxUploads != null) out.push(['maxUploads', String(request.maxUploads)]);

@@ -71,12 +71,26 @@ namespace PepperX.Sdk.Models
         /// <summary>Whether blocking RESP commands leave latency percentiles (server default true).</summary>
         public bool? ExcludeBlocking { get; set; } = null;
 
+        /// <summary>Status codes left out before aggregation, for example 404 (series route); empty for none.</summary>
+        public List<int> ExcludeStatus
+        {
+            get
+            {
+                return _ExcludeStatus;
+            }
+            set
+            {
+                _ExcludeStatus = value ?? new List<int>();
+            }
+        }
+
         #endregion
 
         #region Private-Members
 
         private List<AnalyticsProtocolEnum> _Protocols = new List<AnalyticsProtocolEnum>();
         private List<string> _Operations = new List<string>();
+        private List<int> _ExcludeStatus = new List<int>();
 
         #endregion
 
