@@ -251,7 +251,7 @@ The AWS CLI and every AWS SDK switch to multipart automatically once an upload c
 aws --endpoint-url http://localhost:8001 s3 cp ./4gb.bin s3://telemetry/4gb.bin
 ```
 
-Semantics worth knowing:
+Semantics:
 
 - **Always a string.** A multipart upload produces a string, whatever its content type. To write a
   structured value, use a single `PutObject` with the envelope content type.

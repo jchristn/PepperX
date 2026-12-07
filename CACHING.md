@@ -778,7 +778,7 @@ new decisions here and in the table above).
     objects, evict 10, 256 MiB cap, 1 MiB per-object ceiling) via
     `ContainerCacheSettings.CreationDefault()`, per the user's request. The model/column default stays
     disabled (governs legacy rows / migration backfill). Applied at `ContainerService.CreateAsync`
-    (C3-05) and reflected in the factory/docker assets (C7-04). Build fix worth noting: the local
+    (C3-05) and reflected in the factory/docker assets (C7-04). One build fix: the local
     `PepperX.Core.Caching` namespace shadows the package's top-level `Caching`, so
     `ContainerCacheResponse` aliases `using CacheStatistics = global::Caching.CacheStatistics;`.
 - **2026-07-25, C2 (Cache manager), complete.** `ContainerCache` wraps a policy-specific

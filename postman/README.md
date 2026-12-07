@@ -3,7 +3,7 @@
 About two hundred requests covering the PepperX REST API and its S3 surface, grouped by concern.
 Every request has `pm.test` assertions, so the whole collection runs clean in
 [Newman](https://github.com/postmanlabs/newman), and every request carries a description of the
-behavior worth knowing: why object keys are a query parameter, why deletes wait, why `null` and
+behavior it shows: why object keys are a query parameter, why deletes wait, why `null` and
 `ClearObject` mean different things, how a structured value differs from a string.
 
 ## Import
