@@ -28,6 +28,9 @@ namespace Test.Shared.Suites
         // DUMP of XADD k i-1 f v{i} for i = 1..12, built under stream-node-max-entries 5 (three nodes) and 100 (one
         // node), from Redis 8.12.1.
         private const string _Dump5 = "1b031000000000000000010000000000000001c34041404e114e0000001e00050100010101816602000102200a0600018276310304200b0001600b0032600b401902827633600b000360170034600b0004600b0035200b00ff1000000000000000060000000000000001c34044404f114f0000001e00050100010101816602000102200a0600018276360304200b0001600b0037600b401902827638600b000360170039600b0004200b0783763130040401ff10000000000000000b00000000000000012c2c0000000f0002010001010181660200010201000100018376313104040102010101000183763132040401ff0c0c01010100000c004064406400000011000af27075df257ead";
+        // DUMP of XADD k i-1 f v{i} for i = 1..12 under stream-node-max-bytes 60 (four nodes), from Redis 8.12.1.
+        private const string _DumpBytes60 = "1b041000000000000000010000000000000001c339404211420000001900040100010101816602000102200a0600018276310304200b0001600b0032600b401902827633600b000360170034200b00ff1000000000000000050000000000000001c339404211420000001900040100010101816602000102200a0600018276350304200b0001600b0036600b401902827637600b000360170038200b00ff10000000000000000900000000000000013838000000140003010001010181660200010201000100018276390304010201010100018376313004040102010201000183763131040401ff10000000000000000c00000000000000011f1f0000000a00010100010101816602000102010001000183763132040401ff0c0c01010100000c00406440640000001100ba98b0de670a4eb6";
+
         private const string _Dump100 = "1b011000000000000000010000000000000001c3407d40a511a500000041000c0100010101816602000102200a0600018276310304200b0001600b0032600b401902827633600b000360170034600b0004600b0035600b0005600b0036600b0006600b0037600b0007600b0038600b0008600b0039600b0009200b048376313004406c000a800c0031600c000b800c0032200c00ff0c0c01010100000c00406440640000001100e3baaea98c6d874d";
 
         #endregion
@@ -130,6 +133,64 @@ namespace Test.Shared.Suites
                 Check.Equal(_Dump100, Convert.ToHexString(hundred).ToLowerInvariant(), "one node, as Redis");
                 Check.Equal("+OK\r\n", await px.CommandAsync(new byte[][] { Bytes("RESTORE"), Bytes("copy"), Bytes("0"), hundred, Bytes("REPLACE") }), "restore replace");
                 Check.Equal(await px.CommandAsync("XRANGE", "hundred", "-", "+"), await px.CommandAsync("XRANGE", "copy", "-", "+"), "same entries again");
+            }));
+
+            cases.Add(Case("T-XSN-06", "CONFIG SET stream-node-max-bytes is live: memory units, range, and refusals as in Redis", async (RestTestServer server, RawResp px, CancellationToken ct) =>
+            {
+                Check.Equal("4096", ConfigValue(await px.CommandAsync("CONFIG", "GET", "stream-node-max-bytes")), "default");
+                Check.Equal("+OK\r\n", await px.CommandAsync("CONFIG", "SET", "stream-node-max-bytes", "1gb"), "memory unit");
+                Check.Equal("1073741824", ConfigValue(await px.CommandAsync("CONFIG", "GET", "stream-node-max-bytes")), "1gb in bytes");
+                Check.Equal(1073741824L, server.Settings!.Resp.StreamNodeMaxBytes, "same setting as the settings API");
+                Check.Equal("+OK\r\n", await px.CommandAsync("CONFIG", "SET", "stream-node-max-bytes", "9223372036854775807"), "the maximum");
+                Check.Equal("+OK\r\n", await px.CommandAsync("CONFIG", "SET", "stream-node-max-bytes", "0"), "0 means no byte limit");
+                Check.Equal("0", ConfigValue(await px.CommandAsync("CONFIG", "GET", "stream-node-max-bytes")), "get 0");
+                string prefix = "-ERR CONFIG SET failed (possibly related to argument 'stream-node-max-bytes') - ";
+                Check.Equal(prefix + "argument must be a memory value\r\n", await px.CommandAsync("CONFIG", "SET", "stream-node-max-bytes", "-1"), "negative");
+                Check.Equal(prefix + "argument must be a memory value\r\n", await px.CommandAsync("CONFIG", "SET", "stream-node-max-bytes", "1.5kb"), "fraction");
+                Check.Equal(prefix + "argument must be between 0 and 9223372036854775807 inclusive\r\n", await px.CommandAsync("CONFIG", "SET", "stream-node-max-bytes", "9223372036854775808"), "above the maximum");
+                Check.Equal(prefix + "argument must be between 0 and 9223372036854775807 inclusive\r\n", await px.CommandAsync("CONFIG", "SET", "stream-node-max-bytes", "20000000000gb"), "overflow with a unit");
+                Check.Equal("0", ConfigValue(await px.CommandAsync("CONFIG", "GET", "stream-node-max-bytes")), "unchanged by refusals");
+
+                // No byte and no entry limit: one node, which an approximate trim cannot remove.
+                Check.Equal("+OK\r\n", await px.CommandAsync("CONFIG", "SET", "stream-node-max-entries", "0"), "entries 0");
+                await AddAsync(px, "z", 300, null).ConfigureAwait(false);
+                string info = await px.CommandAsync("XINFO", "STREAM", "z");
+                Check.Equal(1L, Field(info, "radix-tree-keys"), "one node");
+                Check.Equal(1L, Field(info, "radix-tree-nodes"), "one radix node");
+                Check.Equal(":0\r\n", await px.CommandAsync("XTRIM", "z", "MAXLEN", "~", "10"), "nothing whole to trim");
+                Check.Equal(":300\r\n", await px.CommandAsync("XLEN", "z"), "all kept");
+            }));
+
+            cases.Add(Case("T-XSN-07", "Settings PUT stream-node-max-bytes is live: nodes close at the byte bound for XINFO and trims", async (RestTestServer server, RawResp px, CancellationToken ct) =>
+            {
+                JsonElement after = await PutSettingsAsync(server, "{\"RespStreamNodeMaxBytes\":100}", 200, ct).ConfigureAwait(false);
+                Check.True(Names(after.GetProperty("AppliedLive")).Contains("Resp.StreamNodeMaxBytes"), "applied live");
+                Check.Equal(100L, after.GetProperty("RespDataTypes").GetProperty("StreamNodeMaxBytes").GetInt64(), "reported");
+                Check.Equal("100", ConfigValue(await px.CommandAsync("CONFIG", "GET", "stream-node-max-bytes")), "CONFIG GET sees it");
+
+                await AddAsync(px, "s", 23, null).ConfigureAwait(false);
+                string info = await px.CommandAsync("XINFO", "STREAM", "s");
+                Check.Equal(3L, Field(info, "radix-tree-keys"), "keys");
+                Check.Equal(5L, Field(info, "radix-tree-nodes"), "nodes");
+                Check.Equal("$4\r\n24-1\r\n", await px.CommandAsync("XADD", "s", "MAXLEN", "~", "10", "24-1", "f", "v"), "add");
+                Check.Equal(":16\r\n", await px.CommandAsync("XLEN", "s"), "one byte-bound node goes");
+
+                JsonElement bad = await PutSettingsAsync(server, "{\"RespStreamNodeMaxBytes\":-1}", 400, ct).ConfigureAwait(false);
+                Check.True(bad.GetProperty("Message").GetString()!.Contains("RespStreamNodeMaxBytes", StringComparison.Ordinal), "names the field");
+                Check.Equal("100", ConfigValue(await px.CommandAsync("CONFIG", "GET", "stream-node-max-bytes")), "refused PUT applies nothing");
+            }));
+
+            cases.Add(Case("T-XSN-08", "DUMP lays out nodes under the live stream-node-max-bytes and RESTORE round-trips", async (RestTestServer server, RawResp px, CancellationToken ct) =>
+            {
+                Check.Equal("+OK\r\n", await px.CommandAsync("CONFIG", "SET", "stream-node-max-bytes", "60"), "set 60");
+                await AddNumberedAsync(px, "d", 12).ConfigureAwait(false);
+                Check.Equal(4L, Field(await px.CommandAsync("XINFO", "STREAM", "d"), "radix-tree-keys"), "four nodes");
+                byte[] payload = Payload(await px.CommandAsync("DUMP", "d"));
+                Check.Equal(_DumpBytes60, Convert.ToHexString(payload).ToLowerInvariant(), "four nodes, as Redis");
+                Check.Equal("+OK\r\n", await px.CommandAsync(new byte[][] { Bytes("RESTORE"), Bytes("copy"), Bytes("0"), payload }), "restore");
+                Check.Equal(await px.CommandAsync("XRANGE", "d", "-", "+"), await px.CommandAsync("XRANGE", "copy", "-", "+"), "same entries");
+                Check.Equal("+OK\r\n", await px.CommandAsync("CONFIG", "SET", "stream-node-max-bytes", "4096"), "back to 4096");
+                Check.Equal(1L, Field(await px.CommandAsync("XINFO", "STREAM", "d"), "radix-tree-keys"), "one node again");
             }));
 
             return new TestSuiteDescriptor(SuiteId, "RESP stream node size (T-XSN)", cases);

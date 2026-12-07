@@ -182,6 +182,24 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// Redis <c>stream-node-max-bytes</c>: a stream node closes when its listpack would reach this many bytes
+        /// (0 for no byte limit, then only the 1 GiB listpack limit and <see cref="StreamNodeMaxEntries"/> apply).
+        /// Both engines read it live with <see cref="StreamNodeMaxEntries"/> to lay out stream nodes for approximate
+        /// trims, <c>XINFO STREAM</c>'s <c>radix-tree-keys</c>, and <c>DUMP</c> payloads. Zero or greater. Default 4096.
+        /// </summary>
+        public long StreamNodeMaxBytes
+        {
+            get
+            {
+                return _StreamNodeMaxBytes;
+            }
+            set
+            {
+                _StreamNodeMaxBytes = value < 0 ? 0 : value;
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -196,6 +214,7 @@ namespace PepperX.Core.Settings
         private int _MaxSubscriptionsPerConnection = 10000;
         private long _PubSubOutputBufferBytes = 33554432L;
         private int _StreamNodeMaxEntries = 100;
+        private long _StreamNodeMaxBytes = 4096;
 
         #endregion
 

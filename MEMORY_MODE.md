@@ -368,6 +368,15 @@ two settings and logs a warning for each one it had to change:
 missing on the other, a `WATCH` on one does not see the other, and pub/sub messages do not cross
 between them. Run one Memory node per dataset. If you need several nodes, use Durable mode.
 
+### Embedding the engine
+
+Code that calls the Memory engine in process (`IDataTypeEngine`) gets its own byte arrays both ways: the
+engine copies what a typed call passes in before storing it, and copies what it returns, as it does for
+JSON envelopes (`ValueReadAsync`, `ValueReplaceAsync`). The arrays inside the request are replaced by
+those copies. Only a caller that sets `DataTypeContext.SharesBuffers` skips the copies; the RESP handler
+does, because it parses fresh arguments for every command and serializes each reply at once, so RESP
+traffic allocates nothing extra.
+
 ---
 
 ## Restart, rehydrate, backups, and the cache
@@ -589,10 +598,11 @@ What a Redis user is most likely to meet in Memory mode:
   the point at which eviction starts differs from Redis for the same data.
 - **`HINCRBYFLOAT` and `INCRBYFLOAT`** use 64-bit doubles where Redis uses long double, so results
   can differ in the last digits.
-- **`stream-node-max-entries`** is read live, as in Redis, but changing it also re-lays existing
-  streams for approximate trimming and `XINFO`, where Redis keeps the node boundaries it already has.
-  `stream-node-max-bytes` is fixed at 4096. `CONFIG SET` accepts 0 to 1,000,000 (Redis accepts any
-  non-negative 64-bit value).
+- **`stream-node-max-entries`** and **`stream-node-max-bytes`** are read live, as in Redis, but
+  changing either also re-lays existing streams for approximate trimming, `XINFO`, and `DUMP`, where
+  Redis keeps the node boundaries it already has. `CONFIG SET stream-node-max-entries` accepts 0 to
+  1,000,000 (Redis accepts any non-negative 64-bit value); `stream-node-max-bytes` accepts what Redis
+  does.
 - **`SPOP` and `SRANDMEMBER` with a count** take time proportional to the set's size.
 - **Keyspace notification flags** `o`, `c`, and `m` are accepted but produce no events.
 - **A large JSON write** may briefly overcommit memory while the document settles to its final size.

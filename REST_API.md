@@ -751,7 +751,9 @@ Existence and metadata headers without the body. The cheapest way to check wheth
 type it holds, and how large it is. Every response carries `x-pepperx-extent-id`,
 `x-pepperx-value-type`, `x-pepperx-version`, and `x-pepperx-expires-utc` when the value has an expiry.
 A string adds `x-pepperx-sha256`, `x-pepperx-md5`, and its `Content-Type`. A structured value adds
-`x-pepperx-member-count` and `Content-Type: application/vnd.pepperx.value+json`.
+`x-pepperx-member-count` and `Content-Type: application/vnd.pepperx.value+json`. `Content-Length` is
+what a `GET` would send: the size of a string, or the length of a structured value's JSON envelope (a
+structured value also gets the envelope's `ETag`, so a `HEAD` renders the envelope).
 
 ### `DELETE /v1.0/containers/{container}/object?key={key}`
 
@@ -1383,7 +1385,8 @@ database location, node identity, mode, request-history retention, and the 0.2.0
     "MaxTransactionCommands": 10000,
     "MaxSubscriptionsPerConnection": 10000,
     "PubSubOutputBufferBytes": 33554432,
-    "StreamNodeMaxEntries": 100
+    "StreamNodeMaxEntries": 100,
+    "StreamNodeMaxBytes": 4096
   },
   "RequestHistoryMemoryMaxEntries": 10000,
   "AppliedLive": [],
@@ -1440,6 +1443,7 @@ curl -X PUT http://localhost:8000/v1.0/admin/settings \
 | `RespMaxSubscriptionsPerConnection` | `Resp.MaxSubscriptionsPerConnection` | 1 to 1,000,000 | Restart |
 | `RespPubSubOutputBufferBytes` | `Resp.PubSubOutputBufferBytes` | 1 MiB to 1 GiB | Restart |
 | `RespStreamNodeMaxEntries` | `Resp.StreamNodeMaxEntries` | 0 to 1,000,000 (0: no entry limit per node) | Live |
+| `RespStreamNodeMaxBytes` | `Resp.StreamNodeMaxBytes` | 0 or more (0: no byte limit per node); `stream-node-max-bytes` | Live |
 
 A value out of range is refused with `400` naming the field, for example
 `MemoryEvictionSampleSize: 99 is out of range; use 1 to 64.` An invalid keyspace-event flag gets the

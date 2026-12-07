@@ -45,6 +45,10 @@ Set it to `*` to bind all interfaces:
 The shipped Docker configuration already does this. On Windows, binding all interfaces needs a
 `netsh http add urlacl` reservation or an elevated process, which is why loopback stays the default.
 
+The HTTP listener is built on `HttpListener`, which matches a request's `Host` header against the
+bound name. With `*` any `Host` is accepted; with a specific hostname the `Host` header must name it
+(another name gets `404`), as for the WebSocket listener. The TCP transport has no `Host` header.
+
 ---
 
 ## Connecting
@@ -133,6 +137,10 @@ Stateless requests must carry `MCP-Protocol-Version`, plus an `Mcp-Method` heade
 (`io.modelcontextprotocol/clientCapabilities`); without them the request gets `-32602`. Conforming
 clients, Claude Code among them, send all of these. A missing or mismatched header returns HTTP 400 with error `-32020`.
 An unknown revision returns `-32022` with the list of supported revisions.
+
+**Capabilities.** `initialize` and `server/discover` advertise one capability, `tools`, because tools
+are all PepperX serves. The `prompts/*`, `resources/*`, `completion/complete`, and `logging/setLevel`
+methods answer `-32601` (method not found), as any method outside the declared capabilities does.
 
 ---
 
@@ -386,7 +394,10 @@ On a Durable node the two reports return `Applicable: false` and `pepperx_memory
 The published schemas declare camelCase (`dataBase64`, `labelsFilter`, `noOverwrite`, `valueType`)
 and arguments are validated against them. An argument the schema does not declare is rejected before
 the tool runs, with a tool error (`isError: true`) naming the argument (`... has unexpected property
-'labelsFilter'`), so the model can read the message and correct the call. This covers a typo, the
+'labelsFilter'`), so the model can read the message and correct the call. This follows MCP 2025-11-25
+and 2026-07-28, the newest revisions the server negotiates, which list input validation errors among
+tool execution errors; it applies whatever revision a session negotiated (2025-06-18 and earlier
+listed invalid arguments as protocol errors). This covers a typo, the
 wrong casing, or a filter the tool does not support. A missing required argument, a value of the wrong
 type, and a non-string tag value are rejected the same way. Either way the call fails instead of
 running with part of its input ignored.
@@ -441,8 +452,9 @@ not as JSON-RPC protocol errors:
 ```
 
 An agent should see a failed tool call as something it can react to and retry differently, not as a
-transport fault. Genuine protocol problems (an unknown method, a malformed request, arguments that
-violate the schema) do return JSON-RPC errors.
+transport fault. Genuine protocol problems (an unknown method or tool, or a malformed request such as
+`tools/call` without a `name`) do return JSON-RPC errors. Arguments that violate a tool's schema are
+tool errors, as described under [Argument names are camelCase](#argument-names-are-camelcase).
 
 When the failure carries a PepperX error code, the text starts with it, as `<Error>: <message>`. The
 codes added in 0.2.0:

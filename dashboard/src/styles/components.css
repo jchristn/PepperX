@@ -738,12 +738,13 @@
   max-width: 1200px;
 }
 
-/* Near-fullscreen: 95% of the viewport in both dimensions, for dense detail views. */
+/* Near-fullscreen: 95% of the viewport in both dimensions, for dense detail views. The 100% caps keep
+   it inside the backdrop's padding on viewports under 960px, where 95% plus that padding would overflow. */
 .modal-full {
-  max-width: 95vw;
   width: 95vw;
   height: 95vh;
-  max-height: 95vh;
+  max-width: 100%;
+  max-height: 100%;
 }
 
 .modal-header {

@@ -95,6 +95,7 @@ namespace PepperX.Core.Memory
         private long _CachedNodes = -1;
         private long _CachedNodesVersion = -1;
         private long _CachedNodesMaxEntries = -1;
+        private long _CachedNodesMaxBytes = -1;
         private readonly object _NodeCacheLock = new object();
 
         #endregion
@@ -145,18 +146,20 @@ namespace PepperX.Core.Memory
         /// entries or the setting change, so repeated <c>XINFO STREAM</c> calls do not walk the stream.
         /// </summary>
         /// <param name="maxEntries"><c>stream-node-max-entries</c> (0 for no entry limit).</param>
+        /// <param name="maxBytes"><c>stream-node-max-bytes</c> (0 for no byte limit).</param>
         /// <returns>Nodes.</returns>
-        internal long NodeCount(long maxEntries)
+        internal long NodeCount(long maxEntries, long maxBytes)
         {
             // Readers share the key lock, so the cache has its own.
             lock (_NodeCacheLock)
             {
-                if (_CachedNodesVersion == _EntryVersion && _CachedNodesMaxEntries == maxEntries) return _CachedNodes;
-                PepperX.Core.DataTypes.Rdb.StreamNodeSizer sizer = new PepperX.Core.DataTypes.Rdb.StreamNodeSizer(maxEntries);
+                if (_CachedNodesVersion == _EntryVersion && _CachedNodesMaxEntries == maxEntries && _CachedNodesMaxBytes == maxBytes) return _CachedNodes;
+                PepperX.Core.DataTypes.Rdb.StreamNodeSizer sizer = new PepperX.Core.DataTypes.Rdb.StreamNodeSizer(maxEntries, maxBytes);
                 foreach (MemoryStreamEntry e in _Entries.Range(StreamId.Min, StreamId.Max, false)) sizer.Append(e.Id, e.FieldsAndValues);
                 _CachedNodes = sizer.Nodes;
                 _CachedNodesVersion = _EntryVersion;
                 _CachedNodesMaxEntries = maxEntries;
+                _CachedNodesMaxBytes = maxBytes;
                 return _CachedNodes;
             }
         }

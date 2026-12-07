@@ -5,7 +5,7 @@ namespace PepperX.Core.Services
 
     /// <summary>
     /// A string write whose extent file is on storage but whose database row is not committed yet: the Durable
-    /// engine (M8-02) stages a string with <see cref="ObjectWriteService.StageAsync"/>, inserts the row inside its
+    /// engine (M8-02) stages a string with <see cref="ObjectWriteService.StageAsync(PepperX.Core.Models.Container, string, byte[], string?, System.Collections.Generic.List{string}?, System.Collections.Generic.Dictionary{string, string}?, object?, System.DateTime?, bool, System.Threading.CancellationToken)"/>, inserts the row inside its
     /// own key-locked transaction, and then calls <see cref="ObjectWriteService.CompleteStaged"/> after commit or
     /// <see cref="ObjectWriteService.AbandonStagedAsync"/> after a rollback. Not thread-safe; owned by one command.
     /// </summary>

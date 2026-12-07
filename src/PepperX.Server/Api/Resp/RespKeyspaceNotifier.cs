@@ -138,7 +138,8 @@ namespace PepperX.Server.Api.Resp
                         list.Add(Pair(KeyspaceEventClassEnum.Evicted, "evicted"));
                         return list;
                     }
-                    if (command != null && _Silent.Contains(command)) return list;
+                    // An empty name marks a removal Redis would not notify (lazy set-member expiry by a read).
+                    if (command != null && (command.Length == 0 || _Silent.Contains(command))) return list;
                     if (String.Equals(command, "expired", StringComparison.Ordinal))
                     {
                         list.Add(Pair(KeyspaceEventClassEnum.Expired, "expired"));

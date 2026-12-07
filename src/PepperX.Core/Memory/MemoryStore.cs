@@ -969,13 +969,29 @@ namespace PepperX.Core.Memory
         /// <returns>Members removed.</returns>
         public int ExpireSetMembers(MemoryContainer container, MemoryEntry entry, int limit, out bool keyRemoved)
         {
+            return ExpireSetMembers(container, entry, limit, false, null, out keyRemoved);
+        }
+
+        /// <summary>
+        /// Remove a set entry's expired members, optionally silently (lazy expiry by a command that does not name
+        /// them, which Redis would not notify), returning the removed members.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <param name="limit">Most members to remove.</param>
+        /// <param name="silent">Raise <see cref="SetMembersExpired"/> marked silent.</param>
+        /// <param name="removedMembers">Receives the removed members, or null.</param>
+        /// <param name="keyRemoved">Whether the key was removed because its last member expired.</param>
+        /// <returns>Members removed.</returns>
+        public int ExpireSetMembers(MemoryContainer container, MemoryEntry entry, int limit, bool silent, List<ByteKey>? removedMembers, out bool keyRemoved)
+        {
             if (container == null) throw new ArgumentNullException(nameof(container));
             if (entry == null) throw new ArgumentNullException(nameof(entry));
             keyRemoved = false;
             MemorySetValue? set = entry.Value as MemorySetValue;
             if (entry.Removed || set == null || set.MemberExpiryCount == 0) return 0;
 
-            List<ByteKey> members = new List<ByteKey>();
+            List<ByteKey> members = removedMembers ?? new List<ByteKey>();
             int removed = set.RemoveExpiredMembers(_Clock.UnixTimeMilliseconds, limit, members);
             if (removed == 0) return 0;
 
@@ -995,7 +1011,7 @@ namespace PepperX.Core.Memory
             {
                 try
                 {
-                    handler(this, new MemoryFieldsExpiredEventArgs(entry.ContainerId, entry.Key, entry.ExtentId, members, keyRemoved));
+                    handler(this, new MemoryFieldsExpiredEventArgs(entry.ContainerId, entry.Key, entry.ExtentId, members, keyRemoved, silent));
                 }
                 catch (Exception)
                 {

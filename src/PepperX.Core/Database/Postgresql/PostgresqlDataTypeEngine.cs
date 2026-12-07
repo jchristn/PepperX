@@ -23,7 +23,7 @@ namespace PepperX.Core.Database.Postgresql
     /// The Durable-mode data-type engine (D5, D6, D8): every operation runs in one PostgreSQL transaction holding the
     /// transaction-scoped advisory locks of its keys, taken in ascending lock order. Structured values live in the
     /// member tables of migration 7 and change in place (D11); strings keep their extent files, checksums, cache, and
-    /// read leases, written through <see cref="ObjectWriteService.StageAsync"/> with the row committed in the same
+    /// read leases, written through <see cref="ObjectWriteService.StageAsync(PepperX.Core.Models.Container, string, byte[], string?, System.Collections.Generic.List{string}?, System.Collections.Generic.Dictionary{string, string}?, object?, System.DateTime?, bool, System.Threading.CancellationToken)"/> with the row committed in the same
     /// transaction. Events are published once, after commit (§3.5 P4), and every changed structured value is handed
     /// to the snapshot writer (D7). <see cref="TransactionExecuteAsync"/> runs a whole queue in one transaction (D10).
     /// <para>
@@ -240,6 +240,7 @@ namespace PepperX.Core.Database.Postgresql
                         result = await body(session).ConfigureAwait(false);
                         await session.EndCommandAsync(token).ConfigureAwait(false);
                         session.KeepCommand();
+                        await session.FlushStagedAsync(token).ConfigureAwait(false);
                         if (BeforeCommitHook != null) await BeforeCommitHook(connection, token).ConfigureAwait(false);
                         await tx.CommitAsync(token).ConfigureAwait(false);
                         committed = true;

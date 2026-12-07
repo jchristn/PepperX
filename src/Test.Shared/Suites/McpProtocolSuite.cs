@@ -389,6 +389,42 @@ namespace Test.Shared.Suites
                         }
                     }),
 
+                    new TestCaseDescriptor("McpProtocol", "AdvertisedCapabilities", "initialize and server/discover advertise only tools; prompts, resources, completions, and logging methods are not served", async ct =>
+                    {
+                        string init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"" + HandshakeVersion + "\",\"capabilities\":{},\"clientInfo\":{\"name\":\"touchstone\",\"version\":\"1\"}}}";
+                        HttpClient http = await HttpAsync(ct);
+                        using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, "/mcp"))
+                        {
+                            request.Content = new StringContent(init, Encoding.UTF8, "application/json");
+                            request.Headers.TryAddWithoutValidation("Accept", "application/json, text/event-stream");
+                            using (HttpResponseMessage response = await http.SendAsync(request, ct))
+                            {
+                                JsonObject capabilities = CapabilitiesOf(await response.Content.ReadAsStringAsync(ct), "result");
+                                Check.Equal("tools", String.Join(",", capabilities.Select(p => p.Key)), "HTTP initialize advertises only tools");
+                            }
+                        }
+
+                        string discover = await StatelessAsync("server/discover", "{}", null, ct);
+                        Check.Equal("tools", String.Join(",", CapabilitiesOf(discover, "result").Select(p => p.Key)), "server/discover advertises only tools");
+
+                        foreach (string method in new string[] { "prompts/list", "resources/list", "resources/templates/list", "completion/complete", "logging/setLevel" })
+                        {
+                            string reply = await RpcAsync(method, "{}", ct);
+                            Check.True(reply.Contains("-32601", StringComparison.Ordinal), method + " is method-not-found: " + reply);
+                        }
+
+                        RestTestServer server = await SharedServer.GetAsync(ct);
+                        using (TcpClient tcp = new TcpClient())
+                        {
+                            await tcp.ConnectAsync(IPAddress.Loopback, server.McpTcpPort, ct);
+                            NetworkStream stream = tcp.GetStream();
+                            string tcpInit = await TcpRpcAsync(stream, init, ct);
+                            Check.Equal("tools", String.Join(",", CapabilitiesOf(tcpInit, "result").Select(p => p.Key)), "TCP initialize advertises only tools");
+                            string prompts = await TcpRpcAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"prompts/list\",\"params\":{}}", ct);
+                            Check.True(prompts.Contains("-32601", StringComparison.Ordinal), "TCP prompts/list is method-not-found");
+                        }
+                    }),
+
                     new TestCaseDescriptor("McpProtocol", "TcpTransport", "The TCP transport serves and validates the same tools", async ct =>
                     {
                         RestTestServer server = await SharedServer.GetAsync(ct);
@@ -488,6 +524,22 @@ namespace Test.Shared.Suites
             }
 
             return CachedHttp;
+        }
+
+        private static JsonObject CapabilitiesOf(string body, string member)
+        {
+            // A Streamable HTTP reply can be an SSE stream; take its data line.
+            string json = body.Trim();
+            int data = json.IndexOf("data:", StringComparison.Ordinal);
+            if (!json.StartsWith("{", StringComparison.Ordinal) && data >= 0)
+            {
+                json = json.Substring(data + 5);
+                int end = json.IndexOf('\n');
+                if (end >= 0) json = json.Substring(0, end);
+            }
+
+            JsonObject root = JsonNode.Parse(json)!.AsObject();
+            return root[member]!["capabilities"]!.AsObject();
         }
 
         private static async Task InitializeAsync(CancellationToken ct)

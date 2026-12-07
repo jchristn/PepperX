@@ -3,6 +3,7 @@ namespace Test.Shared.Suites.Search
     using System;
     using System.Collections.Generic;
     using System.Globalization;
+    using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Database;
@@ -43,6 +44,7 @@ namespace Test.Shared.Suites.Search
             Both(cases, "T-FTS-E09", "200 concurrent writers and searchers: a written document is found whole by both of its fields at once", ConcurrentAsync);
             Both(cases, "T-FTS-E13", "RESTORE into the prefix indexes the document; RESTORE REPLACE reindexes it; a type change by RESTORE removes it", RestoreAsync);
             Both(cases, "T-FTS-E14", "FT.INFO field flags in Redis 8.12.1's order: inline in RESP2, a flags array in each RESP3 attribute map", InfoFlagsAsync);
+            Both(cases, "T-FTS-E15", "FT.AGGREGATE over 1,500 matches loads the GROUPBY, reducer, and LOAD fields of every document (Durable loads them in parallel chunks) and returns the stored values", AggregateLoadAsync);
             cases.Add(MemoryOnly("T-FTS-E10-Memory", "Eviction removes evicted documents from the index (allkeys-lru)", EvictionAsync));
             cases.Add(DurableOnly("T-FTS-E11-Durable", "Two nodes: definitions, aliases, synonyms, and dictionaries made on one node apply on the other", TwoNodeCatalogAsync));
             cases.Add(DurableOnly("T-FTS-E12-Durable", "Two nodes: a write on one node is searchable on the other as soon as it commits; deletes and updates too", TwoNodeWritesAsync));
@@ -69,6 +71,47 @@ namespace Test.Shared.Suites.Search
             Check.Equal((long)count, FtsKit.Total(await env.OkAsync(token, "FT.SEARCH", "bgi", "common", "LIMIT", "0", "0").ConfigureAwait(false)), "every key searchable");
             Check.Equal((long)(count / 10), FtsKit.Total(await env.OkAsync(token, "FT.SEARCH", "bgi", "word3", "LIMIT", "0", "0").ConfigureAwait(false)), "one tenth");
             Check.Equal("bg:7", String.Join(",", FtsKit.Keys(await env.OkAsync(token, "FT.SEARCH", "bgi", "@n:[7 7]", "NOCONTENT").ConfigureAwait(false))), "numeric");
+        }
+
+        private static async Task AggregateLoadAsync(FtsEnv env, CancellationToken token)
+        {
+            const int count = 1500;
+            await env.OkAsync(token, "FT.CREATE", "agl", "PREFIX", "1", "agl:", "SCHEMA", "t", "TEXT", "n", "NUMERIC", "g", "TAG").ConfigureAwait(false);
+            await env.BulkAsync(count, i => new string[] { "HSET", "agl:" + I(i), "t", "common", "n", I(i), "g", "Tag" + I(i % 7), "pad", "unused" }, token).ConfigureAwait(false);
+
+            // GROUPBY on a non-sortable tag with COUNT and SUM: the original (not lowercased) tag values, from
+            // the documents.
+            StringBuilder expected = new StringBuilder("*8\r\n:7\r\n");
+            for (int k = 0; k < 7; k++)
+            {
+                int members = 0;
+                int sum = 0;
+                for (int i = k; i < count; i += 7)
+                {
+                    members++;
+                    sum += i;
+                }
+                expected.Append("*6\r\n$1\r\ng\r\n$4\r\nTag" + I(k) + "\r\n$1\r\nc\r\n$" + I(members).Length + "\r\n" + I(members) + "\r\n$1\r\ns\r\n$" + I(sum).Length + "\r\n" + I(sum) + "\r\n");
+            }
+            string grouped = await env.OkAsync(token, "FT.AGGREGATE", "agl", "common", "GROUPBY", "1", "@g", "REDUCE", "COUNT", "0", "AS", "c", "REDUCE", "SUM", "1", "@n", "AS", "s", "SORTBY", "2", "@g", "ASC").ConfigureAwait(false);
+            Check.Equal(expected.ToString(), grouped, "groups of 1,500 documents");
+
+            // LOAD of one field for every match: each row has the document's value and nothing else.
+            string loaded = await env.OkAsync(token, "FT.AGGREGATE", "agl", "common", "LOAD", "1", "@g", "LIMIT", "0", I(count)).ConfigureAwait(false);
+            Check.True(loaded.StartsWith("*1501\r\n:1500\r\n", StringComparison.Ordinal), "1,500 rows");
+            for (int k = 0; k < 7; k++)
+            {
+                int rows = 0;
+                int at = 0;
+                string row = "*2\r\n$1\r\ng\r\n$4\r\nTag" + I(k) + "\r\n";
+                while ((at = loaded.IndexOf(row, at, StringComparison.Ordinal)) >= 0)
+                {
+                    rows++;
+                    at += row.Length;
+                }
+                Check.Equal(k < 2 ? 215 : 214, rows, "rows loading Tag" + I(k));
+            }
+            Check.False(loaded.Contains("unused", StringComparison.Ordinal), "LOAD reads only the named field");
         }
 
         private static async Task HashWritesAsync(FtsEnv env, CancellationToken token)
