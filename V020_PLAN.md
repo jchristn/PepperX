@@ -2948,19 +2948,19 @@ from B. About 17 agent-days in total, about 6 elapsed with five agents.
   (camelCase schema, descriptive text), both answering with the REST body for each view.
 - [x] **M25-09** Telemetry per M25.9: REST response sizes recorded, the six recorder instruments,
   the overview dashboard row. T-TEL-31 to 37.
-- [ ] **M25-10** Dashboard foundation: `TimeRangeControl` extracted (Home unchanged),
+- [x] **M25-10** Dashboard foundation: `TimeRangeControl` extracted (Home unchanged),
   `AnalyticsView`, the grouped view selector, `AnalyticsToolbar`, `useAnalyticsParams`,
   routes and the `/requests` redirect, sidebar entry, `ChartFrame`, `StackedBarChart`,
   `MultiLineChart`, `HistogramChart`, `StackedAreaChart`, chart colors 5 to 8 in both themes, `api.js`
   functions for every route.
-- [ ] **M25-11** Dashboard views per M25.10 (eleven panels, request history embedded with the shared
+- [x] **M25-11** Dashboard views per M25.10 (eleven panels, request history embedded with the shared
   range; filters on every chart; node selectors with All; the CSV and PNG share menu), formatters, empty, loading, error, and gap states, and an Analytics section in Settings.
-- [ ] **M25-12** i18n for every new string in all six locales with key parity and plural forms; vitest
+- [x] **M25-12** i18n for every new string in all six locales with key parity and plural forms; vitest
   cases T-DSH-101 to 130; `qa/visual.mjs`, `qa/locales.mjs`, and `qa/modals.mjs` cover every tab; sweeps
   in both modes, both themes, six locales, screenshots reviewed.
-- [ ] **M25-13** SDKs per M25.11 in C#, Python, and JavaScript, with settings models, README examples,
+- [x] **M25-13** SDKs per M25.11 in C#, Python, and JavaScript, with settings models, README examples,
   and tests against both modes. T-SDK-CS/PY/JS-61 to 72.
-- [ ] **M25-14** Postman **Analytics** folder per M25.11 with saved examples and `pm.test` assertions.
+- [x] **M25-14** Postman **Analytics** folder per M25.11 with saved examples and `pm.test` assertions.
   T-PST-07, T-PST-08.
 - [ ] **M25-15** Documentation per M25.11: `ANALYTICS.md` and the listed updates, §4 settings rows, §8
   file list, humanizer pass, no em-dashes.
