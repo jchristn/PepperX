@@ -15,7 +15,7 @@ The same commands run in both [modes](#modes), with the same replies. Where a mo
 the family's section says so, and [Differences from Redis](#differences-from-redis) collects every
 known difference in one place.
 
-Default port: **6379**.
+Default port: 6379.
 
 ---
 
@@ -93,7 +93,7 @@ Redis addresses databases by integer only, so a client such as RedisInsight can 
 container name. By default an index resolves to `{prefix}{index}`, and a container named `foo` is
 unreachable over RESP.
 
-To make an index reach a named container, assign the container a **RESP database index**. A client
+To make an index reach a named container, assign the container a RESP database index. A client
 that issues `SELECT n` with that index then addresses that container; every index no container has
 claimed still resolves to `resp{index}`.
 
@@ -163,7 +163,7 @@ RedisValue next = await db.ListLeftPopAsync("jobs");
 - **RESP2 and RESP3.** A connection starts in RESP2; `HELLO 3` switches it to RESP3. Replies use the
   RESP3 types (maps, sets, doubles, verbatim strings, push frames) exactly where Redis does.
 - **Requests must be RESP arrays of bulk strings** (multibulk), which is what every client library
-  and `redis-cli` send. **Inline commands are not supported yet**: a plain-text line such as `PING`
+  and `redis-cli` send. Inline commands are not supported yet: a plain-text line such as `PING`
   typed over `telnet` or `nc`, or `redis-benchmark`'s `PING_INLINE` test, gets no reply. The fix
   belongs in the RESP server library PepperX uses and is planned.
 - **No authentication.** `AUTH` answers as a Redis server with no password configured. Run PepperX
@@ -233,12 +233,13 @@ lists the top-level commands PepperX answers; subcommands are in parentheses. `C
   `denyoom` check, so what `COMMAND` reports is what PepperX runs.
 - **`INFO`** has Redis's sections and field names with real values: `server`, `clients`, `memory`,
   `persistence`, `stats`, `replication`, `cpu`, `modules`, `commandstats`, `errorstats`, `cluster`,
-  and `keyspace`. PepperX adds `pepperx_version`, `pepperx_mode`, and `pepperx_node_id` to `server`,
-  `pepperx_memory_keys` and `pepperx_memory_oom_rejections` to `memory` (Memory mode), and
+  and `keyspace`. PepperX adds `pepperx_version`, `pepperx_mode`, and `pepperx_node_id` to `server`;
+  `pepperx_memory_keys` and `pepperx_memory_oom_rejections` to `memory` (Memory mode);
   `pepperx_persistence`, `pepperx_structured_snapshots`, and `pepperx_snapshot_delay_seconds` to
-  `persistence`, and `pepperx_evicted_bytes` to `stats`. In Memory mode `used_memory` is PepperX's accounted total (see
-  [`MEMORY_MODE.md`](MEMORY_MODE.md)); in Durable mode it is the process's managed heap. In Durable
-  mode `INFO keyspace` reports `keys` but always `expires=0` and `avg_ttl=0`.
+  `persistence`; and `pepperx_evicted_bytes` to `stats`. In Memory mode `used_memory` is PepperX's
+  accounted total (see [`MEMORY_MODE.md`](MEMORY_MODE.md)); in Durable mode it is the process's
+  managed heap. In Durable mode `INFO keyspace` reports `keys` but always `expires=0` and
+  `avg_ttl=0`.
 - **`CONFIG SET`** changes the running node only. It is not written to the settings file and, in
   Durable mode, does not reach other nodes. To change a setting durably, use
   `PUT /v1.0/admin/settings` ([`REST_API.md`](REST_API.md)). Parameters that change behavior:
@@ -251,7 +252,7 @@ lists the top-level commands PepperX answers; subcommands are in parentheses. `C
   encoding thresholds, and others) reply `can't set immutable config`.
 - **`MEMORY USAGE`** is the only `MEMORY` subcommand. In Memory mode it is the accounted size of the
   key; in Durable mode it is an estimate.
-- **`FLUSHDB [ASYNC|SYNC]`** deletes every key in the current container. **`FLUSHALL [ASYNC|SYNC]`**
+- **`FLUSHDB [ASYNC|SYNC]`** deletes every key in the current container. `FLUSHALL [ASYNC|SYNC]`
   deletes every key in every container that maps to a RESP database. Both drop the container's search
   indexes too, as Redis does. In Durable mode this is a real delete through the usual delete path, so
   it takes time proportional to the number of keys; `ASYNC` is accepted and the flush still finishes
@@ -573,7 +574,7 @@ data between Redis and PepperX; see [`MEMORY_MODE.md`](MEMORY_MODE.md#moving-a-w
 - `CLIENT UNBLOCK` wakes a client blocked on the same node.
 - **Durable mode:** a client blocked on node B is woken by a push on node A: the push publishes a
   small wake-up message through PostgreSQL, and node B retries the pop inside its own key lock.
-  **Fairness is per node**: clients blocked on the same node are served in arrival order, but there
+  Fairness is per node: clients blocked on the same node are served in arrival order, but there
   is no global order across nodes, so a client that blocked earlier on another node may be served
   later.
 - Blocking commands are RESP only. The REST, WebSocket, and MCP command interfaces refuse them
@@ -616,7 +617,7 @@ data between Redis and PepperX; see [`MEMORY_MODE.md`](MEMORY_MODE.md#moving-a-w
   disconnected, like Redis's `client-output-buffer-limit pubsub`.
 - **Memory mode:** an in-process broker.
 - **Durable mode:** messages fan out to every node through PostgreSQL `LISTEN`/`NOTIFY`. PostgreSQL
-  caps a notification at 8,000 bytes, so **a message over 7,900 bytes is refused** with
+  caps a notification at 8,000 bytes, so a message over 7,900 bytes is refused with
   `ERR message exceeds 7900 bytes in Durable mode`. Delivery to other nodes is best effort and at most
   once, as Redis pub/sub is; messages from one node arrive in the order they were published.
   `PUBLISH`'s reply and the `PUBSUB` counts cover the node that answers, not the cluster.

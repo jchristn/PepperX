@@ -1,4 +1,4 @@
-# PepperX Memory Mode
+# PepperX Memory mode
 
 Memory mode runs a single PepperX node that keeps every container, object, and data-type value in
 process memory. It needs no PostgreSQL and no extent volume, it enforces a memory limit with Redis's
@@ -61,7 +61,7 @@ attribute `pepperx.mode`, and by a banner in the dashboard.
 
 ## Choosing a mode, or Redis
 
-Use **Memory mode** when:
+Use Memory mode when:
 
 - the data can be rebuilt or lost (caches, sessions, rate-limit counters, job queues you can
   replay, leaderboards recomputed from a source of record);
@@ -69,13 +69,13 @@ Use **Memory mode** when:
   same keys, and labels, tags, and metadata search over them;
 - one node is enough.
 
-Use **Durable mode** when:
+Use Durable mode when:
 
 - the data has to survive a restart, a crash, or a lost database (extent files can rebuild it);
 - you need more than one node, or backups;
 - values are large (gigabytes per object) or the total is larger than memory.
 
-Use **Redis** when you need anything on the [not supported](#differences-from-redis) list: Lua
+Use Redis when you need anything on the [not supported](#differences-from-redis) list: Lua
 scripting, modules beyond the types PepperX implements, replication, Redis Cluster, persistence
 (RDB or AOF) for an in-memory dataset, or the lowest possible latency under deep pipelining.
 
@@ -204,7 +204,7 @@ are accepted and ignored.
 
 ## Memory accounting
 
-The memory limit is enforced against an **accounted** byte count, not against the process's real
+The memory limit is enforced against an accounted byte count, not against the process's real
 memory. Every entry has an estimate computed from a fixed formula, so the same data always counts the
 same and tests can assert it exactly.
 
@@ -234,7 +234,7 @@ vector set  = per element: element length + quantized vector bytes + attribute b
 Lengths of members, fields, and values are in bytes. `MEMORY USAGE <key>` and `JSON.DEBUG MEMORY`
 report this estimate for one key, and `GET /v1.0/admin/memory/top-keys` lists the largest keys by it.
 
-Used bytes also include **staged** bytes: payloads no live entry owns yet, such as a string write in
+Used bytes also include staged bytes: payloads no live entry owns yet, such as a string write in
 progress, multipart parts, and the payload of a deleted key that a reader still holds. Admission
 reserves bytes atomically against the limit, so concurrent writers cannot push used bytes past it
 together.
@@ -371,12 +371,12 @@ between them. Run one Memory node per dataset. If you need several nodes, use Du
 
 ### Embedding the engine
 
-Code that calls the Memory engine in process (`IDataTypeEngine`) gets its own byte arrays both ways: the
-engine copies what a typed call passes in before storing it, and copies what it returns, as it does for
-JSON envelopes (`ValueReadAsync`, `ValueReplaceAsync`). The arrays inside the request are replaced by
-those copies. Only a caller that sets `DataTypeContext.SharesBuffers` skips the copies; the RESP handler
-does, because it parses fresh arguments for every command and serializes each reply at once, so RESP
-traffic allocates nothing extra.
+Code that calls the Memory engine in process (`IDataTypeEngine`) gets its own byte arrays both
+ways: the engine copies what a typed call passes in before storing it, and copies what it returns,
+as it does for JSON envelopes (`ValueReadAsync`, `ValueReplaceAsync`). The arrays inside the request
+are replaced by those copies. Only a caller that sets `DataTypeContext.SharesBuffers` skips the
+copies. The RESP handler sets it: it parses fresh arguments for every command and serializes each
+reply at once, so RESP traffic allocates nothing extra.
 
 ---
 
@@ -531,9 +531,9 @@ with `PUT /v1.0/admin/settings` (`AnalyticsEnabled`), or start it with
 
 1. **Leave headroom between the limit and the machine.** The limit covers accounted bytes only. The
    runtime, garbage collector, connection buffers, request history, and search indexes need memory
-   too. With `MaxMemoryBytes: 0` the node takes 75% of what the .NET runtime may use, and in a
-   container the runtime itself is capped at 75% of the cgroup limit, so a `2g` container gets a data
-   limit of about 1.1 GiB. If you set an exact limit, keep it well below the container's memory limit,
+   too. With `MaxMemoryBytes: 0` the node takes 75% of what the .NET runtime may use. In a container
+   the runtime itself is capped at 75% of the cgroup limit, so a `2g` container gets a data limit of
+   about 1.1 GiB. If you set an exact limit, keep it well below the container's memory limit,
    or the kernel can kill the process before the node evicts.
 2. **Compare `used_memory` and `used_memory_rss` under real load.** The accounting is an estimate.
    If `mem_fragmentation_ratio` stays high, lower the limit.

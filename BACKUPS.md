@@ -36,7 +36,7 @@ This document covers PepperX v0.2.0, which is alpha software. The design is deci
 
 A backup recovers from mistakes: a deleted container, an overwritten or deleted key, a bad bulk
 update, a flushed database. It lives on the same extent volume and the same PostgreSQL database as the
-data it protects, so it does **not** protect against losing that volume or that database. For those,
+data it protects, so it does not protect against losing that volume or that database. For those,
 copy the volumes as described in [`docker/README.md`](docker/README.md).
 
 ---
@@ -303,7 +303,7 @@ curl -X POST http://localhost:8000/v1.0/admin/rehydrate \
 The response is the restore result above instead of a rehydration report.
 
 `rehydrate --mode Rebuild` (rebuilding the database from extent files alone) restores live objects
-only. It does **not** bring back objects whose extents are `Retained`; use `--from-backup` for those.
+only. It does not bring back objects whose extents are `Retained`; use `--from-backup` for those.
 
 ---
 
@@ -370,9 +370,9 @@ The janitor runs every `Cluster.JanitorIntervalSeconds` on each node. For backup
 - publishes the reference figures for the statistics and gauges.
 
 Once an hour it also lists extent files that no row names and that are older than an hour. These
-**unreferenced files** are logged at Warn and counted in the `pepperx.storage.unreferenced_files` and
-`pepperx.storage.unreferenced_bytes` gauges, and **never deleted**: the database may be an older copy
-that does not know them. `rehydrate --mode Verify` lists them, and `rehydrate --mode Repair` adopts
+unreferenced files are logged at Warn and counted in the `pepperx.storage.unreferenced_files` and
+`pepperx.storage.unreferenced_bytes` gauges. They are never deleted, because the database may be an
+older copy that does not know them. `rehydrate --mode Verify` lists them, and `rehydrate --mode Repair` adopts
 them. This replaces the orphan-file deletion of earlier v0.2.0 builds.
 
 ---
