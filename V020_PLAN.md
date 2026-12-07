@@ -1554,7 +1554,7 @@ write does.**
 
 Every step here happens after M22 is closed.
 
-- [ ] **M23-01** Conformance sweep across `src/` and `sdk/csharp/` (the scripted greps from
+- [x] **M23-01** Conformance sweep across `src/` and `sdk/csharp/` (the scripted greps from
   CACHING.md C9-07) and the backend, test, frontend, and i18n requirement documents; findings fixed
   or filed in the Progress Log.
 - [ ] **M23-02** Release build with zero warnings on net10.0; dashboard lint, test, and
