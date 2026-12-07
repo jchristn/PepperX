@@ -485,14 +485,18 @@ Measured during development, on one machine, with 1,000,000 hash documents (the
 
 | | Memory | Durable |
 |---|---|---|
-| Index build | 20.9 s | 55.7 s |
-| p99 text query | 1.6 ms | 6.2 ms |
-| p99 numeric range | 0.63 ms | 3.2 ms |
-| p99 tag query | 7.4 ms | 13.6 ms |
-| p99 aggregate | 3.75 ms | 34.4 ms |
+| Index build (existing keys) | 16.2 s | 17.8 s |
+| p99 text query | 1.2 ms | 4.8 ms |
+| p99 numeric range | 0.53 ms | 2.2 ms |
+| p99 tag query | 6.0 ms | 8.6 ms |
+| p99 aggregate | 3.0 ms | 26.5 ms |
 
-The Durable aggregate figure is high because `GROUPBY` on a tag field that is not `SORTABLE` loads
-every matched document from PostgreSQL.
+The aggregate query matches 1,000 documents and groups them by a tag field that is not `SORTABLE`, so
+every match is read from its document. Durable mode reads only the fields the pipeline uses
+(`GROUPBY`, reducer, `LOAD`, and `SORTBY` properties), in up to 8 parallel chunks: about 4.5 ms on
+average, with the slowest queries the first ones after the build, before the pages are in
+PostgreSQL's shared buffers. Making a field `SORTABLE` keeps its value in the index and avoids the
+read.
 
 ---
 

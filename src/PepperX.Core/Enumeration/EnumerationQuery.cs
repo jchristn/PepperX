@@ -105,6 +105,19 @@ namespace PepperX.Core.Enumeration
         /// </summary>
         public List<ValueTypeEnum>? ValueTypes { get; set; } = null;
 
+        /// <summary>
+        /// Exclusive lower bound on the key: only keys that sort after this value are returned. Keys compare by
+        /// code point (byte order of their UTF-8 form). Null means no bound. Meant for key-ordered enumerations.
+        /// </summary>
+        public string? KeyAfter { get; set; } = null;
+
+        /// <summary>
+        /// Inclusive lower bound on the key: only keys equal to or sorting after this value are returned. Keys
+        /// compare by code point (byte order of their UTF-8 form). Null means no bound. Meant for key-ordered
+        /// enumerations.
+        /// </summary>
+        public string? KeyAtOrAfter { get; set; } = null;
+
         #endregion
 
         #region Private-Members

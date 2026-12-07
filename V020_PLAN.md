@@ -450,7 +450,8 @@ reports cross-field errors so `PUT /v1.0/admin/settings` can return `400`.
     "MaxTransactionCommands": 10000,
     "MaxSubscriptionsPerConnection": 10000,
     "PubSubOutputBufferBytes": 33554432,
-    "StreamNodeMaxEntries": 100
+    "StreamNodeMaxEntries": 100,
+    "StreamNodeMaxBytes": 4096
   },
   "RequestHistory": { "MemoryMaxEntries": 10000 }
 }
@@ -475,10 +476,11 @@ reports cross-field errors so `PUT /v1.0/admin/settings` can return `400`.
 | `Resp.MaxSubscriptionsPerConnection` | 1 to 1,000,000 | |
 | `Resp.PubSubOutputBufferBytes` | 1 MiB to 1 GiB | A subscriber past this is disconnected, like Redis's pubsub output buffer limit |
 | `Resp.StreamNodeMaxEntries` | 0 to 1,000,000 | Exposed as `stream-node-max-entries` (`CONFIG GET`/`SET`); `0` means no entry limit (nodes close at 4096 bytes only). Both engines read it live for approximate trims (`~`, default `LIMIT` 100 times it), `XINFO STREAM` node counts, and `DUMP` |
+| `Resp.StreamNodeMaxBytes` | 0 or more | Exposed as `stream-node-max-bytes` (`CONFIG GET`/`SET`, memory units); `0` means no byte limit. Read live with `StreamNodeMaxEntries` for node layout |
 | `RequestHistory.MemoryMaxEntries` | 0 to 1,000,000 | Memory mode only; `0` disables capture |
 
 **Live changes without restart:** eviction policy, memory limit (lowering it evicts immediately or,
-under `noeviction`, refuses growth), sample size, keyspace notification flags, `stream-node-max-entries`, active-expiry knobs,
+under `noeviction`, refuses growth), sample size, keyspace notification flags, `stream-node-max-entries`, `stream-node-max-bytes`, active-expiry knobs,
 snapshot delay. They change through `PUT /v1.0/admin/settings` and RESP `CONFIG SET`; `CONFIG GET`
 reflects them. Changes that need a restart say so in the response and the dashboard, and a change
 of mode in either direction carries a data-loss warning.
@@ -4546,3 +4548,34 @@ deviation from this plan (new decisions go into §2 as well).
   non-ASCII rows before upgrading); there was no settings document for `MaxKeyBytes` (documented in
   `REST_API.md` and `RESP_API.md`). Open: T-BIN-75 (Memory eviction and top keys with binary keys) is
   not written; it belongs to M24-13.
+- **2026-12-06: open items merged (branch `open-items`).** S3 `ListObjects` and `ListObjectsV2` follow
+  Amazon S3 (delimiter and `CommonPrefixes`, v2 continuation tokens and `start-after`, v1 `marker` and
+  `NextMarker`, a correct `KeyCount`, echoed fields, `encoding-type=url`), plus `NoSuchTagSet`, Amazon's
+  self-copy message, and REST `HEAD` length on structured values. MCP `initialize` and `server/discover`
+  advertise only tools and the unserved methods answer `-32601`; a schema violation stays a tool error
+  (`isError`), as the MCP spec says, and `MCP_API.md` now says so; the WebSocket listener's Host limit
+  (HttpListener) is documented. `stream-node-max-bytes` is read live in both engines and `DUMP`.
+  Set-member lazy expiry notifies as Redis 8.12.1 does in both engines (T-KSN-46). Typed Memory calls copy
+  byte arrays at the boundary; RESP sets `DataTypeContext.SharesBuffers` and skips the copies. Durable
+  `FT.AGGREGATE` loads documents in up to 8 parallel chunks (1M-document p99 46.5 ms to 26.5 ms; the
+  remaining tail is a cold PostgreSQL cache). T-TXN-24's slow EXEC was the transaction's own serial
+  fsyncs (about 4 ms per string file), not reader contention: string files are now flushed together
+  before commit and held locks are not taken again (a 1,000-`SET` EXEC 6.6 to 9.5 s down to 3.1 to 5.0 s
+  on a quiet host). T-TXN-24 now compares EXEC under readers with EXEC alone (fails above 4 times plus
+  5 s) with 120 s reply limits; T-TXN-16 uses PX 1000. Merge: conflicts in `CHANGELOG.md` (both kept),
+  `MEMORY_MODE.md` (open-items stream wording; the stale "Keys are text" bullet stays out),
+  `McpProtocolHandler.cs` (the branch had converted it to LF; re-merged with normalized line endings,
+  CRLF kept, no real conflict), and `S3ProtocolHandler.cs` (the rewritten listing loop, with M24-03's
+  empty-key skip moved into it). The merged tree failed 34 affected cases: open-items ordered and paged
+  Durable listings with `object_key COLLATE "C"`, which M24-04 had just made bytea, so every key-ordered
+  or paged Durable listing returned `InternalError` (S3, REST enumeration, backup restore, the aws and mc
+  clients). Fixed in the merge: no `COLLATE` (bytea compares bytes) and the `KeyAfter`/`KeyAtOrAfter`
+  bounds bound as key bytes; Memory's new bounds compared UTF-16 order while its listing sorts by
+  `RedisKeyComparer`, so they now use the comparer too. Affected suites on the merged tree (no full run,
+  per the owner's rule): S3, MCP, transactions, binary and empty keys, sets, streams, keyspace,
+  notifications, search, structured values, protocol surface, and ExternalClient on both targets, 1621
+  cases with 34 failures before the fix; the failing suites rerun after it (S3Protocol, S3Multipart,
+  BinaryKeys, EmptyKeys, ExternalClient on both targets and BinaryKeyStorage): 362 cases, 357 passed,
+  0 failed, 5 skipped. Open, not fixed: hash lazy-expiry notifications differ from Redis (Memory emits
+  `hexpired` on whole-hash reads; Durable misses it on `HGET`-style reads), `StreamNodeMaxBytes` is not
+  in the SDKs or dashboard, and the Durable aggregate cold-cache tail.

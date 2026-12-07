@@ -36,6 +36,12 @@ namespace PepperX.Core.Memory
         /// </summary>
         public bool KeyRemoved { get; }
 
+        /// <summary>
+        /// Whether the removal was a silent lazy one: Redis would not have removed or notified these members yet
+        /// (a read that did not name them), so subscribers publish no Redis keyspace event for it.
+        /// </summary>
+        public bool Silent { get; }
+
         #endregion
 
         #region Constructors-and-Factories
@@ -49,12 +55,27 @@ namespace PepperX.Core.Memory
         /// <param name="fields">Fields removed.</param>
         /// <param name="keyRemoved">Whether the key was removed.</param>
         public MemoryFieldsExpiredEventArgs(string containerId, string key, string extentId, IReadOnlyList<ByteKey> fields, bool keyRemoved)
+            : this(containerId, key, extentId, fields, keyRemoved, false)
+        {
+        }
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="fields">Fields or members removed.</param>
+        /// <param name="keyRemoved">Whether the key was removed.</param>
+        /// <param name="silent">Whether the removal publishes no Redis keyspace event.</param>
+        public MemoryFieldsExpiredEventArgs(string containerId, string key, string extentId, IReadOnlyList<ByteKey> fields, bool keyRemoved, bool silent)
         {
             ContainerId = containerId ?? throw new ArgumentNullException(nameof(containerId));
             Key = key ?? throw new ArgumentNullException(nameof(key));
             ExtentId = extentId ?? throw new ArgumentNullException(nameof(extentId));
             Fields = fields ?? throw new ArgumentNullException(nameof(fields));
             KeyRemoved = keyRemoved;
+            Silent = silent;
         }
 
         #endregion

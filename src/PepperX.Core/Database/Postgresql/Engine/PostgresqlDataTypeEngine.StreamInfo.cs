@@ -155,7 +155,7 @@ namespace PepperX.Core.Database.Postgresql
         private async Task<long> StreamNodeCountAsync(PostgresqlEngineSession s, Extent extent, long length, CancellationToken token)
         {
             if (length <= 0) return 0;
-            StreamNodeSizer sizer = new StreamNodeSizer(_Settings.Resp.StreamNodeMaxEntries);
+            StreamNodeSizer sizer = new StreamNodeSizer(_Settings.Resp.StreamNodeMaxEntries, _Settings.Resp.StreamNodeMaxBytes);
             long sample = Math.Min(length, _StreamInfoNodeSampleEntries);
             List<StreamEntry> head = await Pg.Streams.RangeAsync(s.Connection, s.Transaction, extent.Id, StreamId.Min, StreamId.Max, sample, false, token).ConfigureAwait(false);
             foreach (StreamEntry e in head) sizer.Append(e.Id, e.Fields);

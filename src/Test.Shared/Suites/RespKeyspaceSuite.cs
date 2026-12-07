@@ -539,6 +539,108 @@ namespace Test.Shared.Suites
                 Check.Equal("sexpired del sadd", KeyEvents(seen, "s2"), "SADD over a set whose members all expired: " + String.Join(", ", seen));
                 Check.Equal(seen.Count, 2 * (KeyEvents(seen, "h1") + " " + KeyEvents(seen, "h2") + " " + KeyEvents(seen, "s1") + " " + KeyEvents(seen, "s2")).Split(' ').Length, "keyspace and keyevent pairs only: " + String.Join(", ", seen));
             }));
+            cases.Add(new TestCaseDescriptor(SuiteId, "T-KSN-46", "T-KSN-46: Lazily expired set members notify only when a command names them or works on the whole set; reads stay silent (as Redis 8.12.1)", async ct =>
+            {
+                if (TestTarget.Current == TestTargetEnum.Durable && !PostgresTestFixture.IsAvailable()) return;
+                // Active expiry (Memory) and the sweeper (Durable) would remove the members first and notify; this
+                // server leaves expired members to the commands, as Redis with active expiry off does.
+                await using (RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, s =>
+                {
+                    s.Storage.Memory.ActiveExpiryIntervalMs = 10000;
+                    s.Expiry.SweeperEnabled = false;
+                }, ct).ConfigureAwait(false))
+                await using (KeyspaceProbe p = await KeyspaceProbe.StartAsync(server.RespPort, Db, "KEA", ct).ConfigureAwait(false))
+                {
+                    // Expected keyevent names per key, captured from Redis 8.12.1 (DEBUG SET-ACTIVE-EXPIRE 0). "Partly"
+                    // is s = {m, n, o} with m and o expired, u = {m, n}; "all" is s = {m, o} with both expired; "one" is
+                    // s = {m} with m expired.
+                    string[][] script = new string[][]
+                    {
+                        new[] { "partly", "SISMEMBER s n", "s=" },
+                        new[] { "partly", "SISMEMBER s m", "s=sexpired" },
+                        new[] { "partly", "SMISMEMBER s m o", "s=sexpired sexpired" },
+                        new[] { "partly", "SMISMEMBER s m m", "s=sexpired" },
+                        new[] { "partly", "SMEMBERS s", "s=" },
+                        new[] { "partly", "SCARD s", "s=" },
+                        new[] { "partly", "SSCAN s 0", "s=" },
+                        new[] { "partly", "SINTER s u", "s=" },
+                        new[] { "partly", "SUNION s u", "s=" },
+                        new[] { "partly", "SDIFF s u", "s=" },
+                        new[] { "partly", "SINTERCARD 2 s u", "s=" },
+                        new[] { "partly", "EXISTS s", "s=" },
+                        new[] { "partly", "TYPE s", "s=" },
+                        new[] { "partly", "STTL s MEMBERS 1 m", "s=" },
+                        new[] { "partly", "SPERSIST s MEMBERS 1 m", "s=" },
+                        new[] { "partly", "SRANDMEMBER s", "s=sexpired" },
+                        new[] { "partly", "SRANDMEMBER s -5", "s=sexpired" },
+                        new[] { "partly", "SPOP s 5", "s=sexpired spop del" },
+                        new[] { "partly", "SADD s m o", "s=sexpired sadd" },
+                        new[] { "partly", "SADD s n", "s=sexpired" },
+                        new[] { "partly", "SREM s m o", "s=srem" },
+                        new[] { "partly", "SREM s m n", "s=srem" },
+                        new[] { "partly", "SMOVE s t m", "s=sexpired", "t=" },
+                        new[] { "partly", "SMOVE s t n", "s=srem", "t=sadd" },
+                        new[] { "partly", "SINTERSTORE d s u", "s=sexpired", "d=sinterstore" },
+                        new[] { "all", "SISMEMBER s m", "s=sexpired" },
+                        new[] { "all", "SMISMEMBER s m o", "s=sexpired del" },
+                        new[] { "all", "SCARD s", "s=" },
+                        new[] { "all", "SMEMBERS s", "s=" },
+                        new[] { "all", "SADD s m o", "s=sexpired del sadd" },
+                        new[] { "all", "SREM s m o", "s=srem del" },
+                        new[] { "all", "SREM s m", "s=srem" },
+                        new[] { "all", "SMOVE s t m", "s=sexpired", "t=" },
+                        new[] { "all", "SRANDMEMBER s -3", "s=sexpired del" },
+                        new[] { "all", "SPOP s 1", "s=sexpired del" },
+                        new[] { "all", "SUNIONSTORE d s", "s=sexpired del", "d=" },
+                        new[] { "one", "SISMEMBER s m", "s=del" },
+                        new[] { "one", "SMOVE s t m", "s=del", "t=" },
+                        new[] { "one", "SCARD s", "s=" },
+                    };
+
+                    List<string> failures = new List<string>();
+                    foreach (string[] step in script)
+                    {
+                        await p.Commands.CommandAsync("DEL", "s", "t", "d", "u").ConfigureAwait(false);
+                        if (step[0] == "partly")
+                        {
+                            await p.Commands.CommandAsync("SADD", "s", "m", "n", "o").ConfigureAwait(false);
+                            await p.Commands.CommandAsync("SADD", "u", "m", "n").ConfigureAwait(false);
+                            await p.Commands.CommandAsync("SPEXPIRE", "s", "40", "MEMBERS", "2", "m", "o").ConfigureAwait(false);
+                        }
+                        else if (step[0] == "all")
+                        {
+                            await p.Commands.CommandAsync("SADD", "s", "m", "o").ConfigureAwait(false);
+                            await p.Commands.CommandAsync("SPEXPIRE", "s", "40", "MEMBERS", "2", "m", "o").ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await p.Commands.CommandAsync("SADD", "s", "m").ConfigureAwait(false);
+                            await p.Commands.CommandAsync("SPEXPIRE", "s", "40", "MEMBERS", "1", "m").ConfigureAwait(false);
+                        }
+
+                        await p.EventsAsync().ConfigureAwait(false);
+                        await TestWait.UntilUtcAsync(DateTime.UtcNow.AddMilliseconds(100), ct).ConfigureAwait(false);
+                        List<string> seen = await p.RunAsync(step[1].Split(' ')).ConfigureAwait(false);
+                        for (int i = 2; i < step.Length; i++)
+                        {
+                            string key = step[i].Substring(0, step[i].IndexOf('='));
+                            string expected = step[i].Substring(key.Length + 1);
+                            string actual = KeyEvents(seen, key);
+                            if (actual != expected) failures.Add(step[0] + " " + step[1] + " on " + key + ": expected [" + expected + "], got [" + actual + "]");
+                        }
+                    }
+
+                    Check.True(failures.Count == 0, String.Join("; ", failures));
+
+                    // SREM counts expired members it names, as Redis does.
+                    await p.Commands.CommandAsync("DEL", "s").ConfigureAwait(false);
+                    await p.Commands.CommandAsync("SADD", "s", "m", "n", "o").ConfigureAwait(false);
+                    await p.Commands.CommandAsync("SPEXPIRE", "s", "40", "MEMBERS", "2", "m", "o").ConfigureAwait(false);
+                    await TestWait.UntilUtcAsync(DateTime.UtcNow.AddMilliseconds(100), ct).ConfigureAwait(false);
+                    Check.Equal(":2\r\n", await p.Commands.CommandAsync("SREM", "s", "m", "n", "z").ConfigureAwait(false), "SREM of an expired and a live member");
+                }
+            }));
+
             return new TestSuiteDescriptor(SuiteId, "RESP keyspace notifications (T-KSN)", cases);
         }
 

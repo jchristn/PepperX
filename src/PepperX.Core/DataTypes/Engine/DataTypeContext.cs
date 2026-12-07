@@ -79,6 +79,14 @@ namespace PepperX.Core.DataTypes.Engine
         /// </summary>
         public IDataTypeContainerResolver? ContainerResolver { get; set; } = null;
 
+        /// <summary>
+        /// The caller neither keeps nor changes the byte arrays it passes in or gets back (the RESP handler, which
+        /// parses fresh arguments for each command and serializes each reply at once), so the Memory engine may
+        /// store and return them without copying. Default false: every other caller (REST, WebSockets, MCP, and
+        /// code calling the engine in process) gets its own copies both ways, as with envelopes.
+        /// </summary>
+        public bool SharesBuffers { get; set; } = false;
+
         #endregion
 
         #region Private-Members
@@ -117,6 +125,7 @@ namespace PepperX.Core.DataTypes.Engine
             copy.CanBlock = CanBlock;
             copy.BlockTimedOut = BlockTimedOut;
             copy.ContainerResolver = ContainerResolver;
+            copy.SharesBuffers = SharesBuffers;
             return copy;
         }
 

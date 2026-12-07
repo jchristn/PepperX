@@ -245,6 +245,21 @@ namespace PepperX.Server.Api.Resp
                 (string v) => IntegerInRange(v, 0, 1000000),
                 (string v) => _Handler.Settings.Resp.StreamNodeMaxEntries = Int32.Parse(v, CultureInfo.InvariantCulture));
 
+            Add("stream-node-max-bytes", () => _Handler.Settings.Resp.StreamNodeMaxBytes.ToString(CultureInfo.InvariantCulture),
+                (string v) =>
+                {
+                    long bytes;
+                    if (TryParseMemory(v, out bytes)) return null;
+                    // Redis parses an unsigned 64-bit value and then checks the range.
+                    return IsUnsignedMemory(v) ? "argument must be between 0 and 9223372036854775807 inclusive" : "argument must be a memory value";
+                },
+                (string v) =>
+                {
+                    long bytes;
+                    TryParseMemory(v, out bytes);
+                    _Handler.Settings.Resp.StreamNodeMaxBytes = bytes;
+                });
+
             Add("proto-max-bulk-len", () => _Handler.Settings.Resp.MaxValueBytes.ToString(CultureInfo.InvariantCulture),
                 (string v) =>
                 {
@@ -281,7 +296,30 @@ namespace PepperX.Server.Api.Resp
             ReadOnly("zset-max-listpack-value", () => "64", "zset-max-ziplist-value");
             ReadOnly("list-max-listpack-size", () => "-2", "list-max-ziplist-size");
             ReadOnly("list-compress-depth", () => "0");
-            ReadOnly("stream-node-max-bytes", () => "4096");
+        }
+
+        private static bool IsUnsignedMemory(string text)
+        {
+            // Digits with an optional unit, too large for a signed 64-bit value (Redis answers these with the range
+            // message, whatever the overflow).
+            if (String.IsNullOrEmpty(text)) return false;
+            string lower = text.ToLowerInvariant();
+            string[] suffixes = new string[] { "kb", "mb", "gb", "k", "m", "g", "b" };
+            string digits = lower;
+            for (int i = 0; i < suffixes.Length; i++)
+            {
+                if (lower.EndsWith(suffixes[i], StringComparison.Ordinal))
+                {
+                    digits = lower.Substring(0, lower.Length - suffixes[i].Length);
+                    break;
+                }
+            }
+            if (digits.Length == 0) return false;
+            foreach (char c in digits)
+            {
+                if (c < '0' || c > '9') return false;
+            }
+            return true;
         }
 
         private static string? IntegerInRange(string v, long min, long max)

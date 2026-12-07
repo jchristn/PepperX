@@ -338,6 +338,7 @@ namespace PepperX.Server.Api.Resp
             context.ReplyProtocol = state.Resp3 ? ReplyProtocolEnum.Resp3 : ReplyProtocolEnum.Resp2;
             context.NoTouch = state.NoTouch;
             context.ContainerResolver = _Resolver;
+            context.SharesBuffers = true;
             return context;
         }
 
@@ -430,6 +431,7 @@ namespace PepperX.Server.Api.Resp
             context.ReplyProtocol = state.Resp3 ? ReplyProtocolEnum.Resp3 : ReplyProtocolEnum.Resp2;
             context.NoTouch = state.NoTouch;
             context.ContainerResolver = _Resolver;
+            context.SharesBuffers = true;
             return context;
         }
 

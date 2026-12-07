@@ -326,6 +326,16 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 where.Append(" AND e.object_key LIKE @suffix");
                 parameters.Add(PostgresqlKeys.Bytes("suffix", PostgresqlKeys.SuffixPattern(query.Suffix)));
             }
+            if (query.KeyAfter != null)
+            {
+                where.Append(" AND e.object_key > @kafter");
+                parameters.Add(PostgresqlKeys.Param("kafter", query.KeyAfter));
+            }
+            if (query.KeyAtOrAfter != null)
+            {
+                where.Append(" AND e.object_key >= @kfrom");
+                parameters.Add(PostgresqlKeys.Param("kfrom", query.KeyAtOrAfter));
+            }
             if (query.CreatedAfterUtc.HasValue)
             {
                 where.Append(" AND e.created_utc > @after");
