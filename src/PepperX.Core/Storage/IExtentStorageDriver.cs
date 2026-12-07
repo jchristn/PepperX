@@ -49,6 +49,33 @@ namespace PepperX.Core.Storage
         Task<ExtentWriteResult> WriteAsync(ExtentHeader header, System.IO.Stream payload, CancellationToken token = default);
 
         /// <summary>
+        /// Persist an extent, optionally leaving its flush to stable storage to a later <see cref="FlushAsync"/>, so
+        /// that a caller writing many extents in one database transaction can flush them together, in parallel,
+        /// before it commits. A driver with nothing to flush ignores <paramref name="deferFlush"/>.
+        /// </summary>
+        /// <param name="header">Header to persist; its size and checksum fields are populated by the driver.</param>
+        /// <param name="payload">Payload source stream, read to end.</param>
+        /// <param name="deferFlush">Leave the flush to <see cref="FlushAsync"/>; the caller must call it before it
+        /// makes the extent reachable (commits the row that points at it).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The write result.</returns>
+        Task<ExtentWriteResult> WriteAsync(ExtentHeader header, System.IO.Stream payload, bool deferFlush, CancellationToken token = default)
+        {
+            return WriteAsync(header, payload, token);
+        }
+
+        /// <summary>
+        /// Flush to stable storage extents written with a deferred flush.
+        /// </summary>
+        /// <param name="locations">Driver-relative locations.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task FlushAsync(IReadOnlyList<string> locations, CancellationToken token = default)
+        {
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
         /// Read only the header of a stored extent.
         /// </summary>
         /// <param name="location">Driver-relative location.</param>
@@ -123,7 +150,7 @@ namespace PepperX.Core.Storage
         }
 
         /// <summary>
-        /// The location <see cref="WriteAsync"/> will use for an extent, known before the file is written so an
+        /// The location <see cref="WriteAsync(ExtentHeader, System.IO.Stream, bool, CancellationToken)"/> will use for an extent, known before the file is written so an
         /// intent row can name it (D37). The default returns null (unknown), which skips the intent row. Added in
         /// v0.2.0 with a default implementation.
         /// </summary>

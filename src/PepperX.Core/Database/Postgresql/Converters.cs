@@ -170,7 +170,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 Id = reader.GetString(reader.GetOrdinal("id")),
                 ContainerId = reader.GetString(reader.GetOrdinal("container_id")),
-                Key = reader.GetString(reader.GetOrdinal("object_key")),
+                Key = PostgresqlKeys.Read(reader, reader.GetOrdinal("object_key")),
                 State = Enum.Parse<ExtentStateEnum>(reader.GetString(reader.GetOrdinal("state"))),
                 SizeBytes = reader.GetInt64(reader.GetOrdinal("size_bytes")),
                 Sha256 = reader.GetString(reader.GetOrdinal("sha256")),

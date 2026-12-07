@@ -25,6 +25,7 @@ This document covers PepperX v0.2.0, which is alpha software.
 - [Single node only](#single-node-only)
 - [Restart, rehydrate, backups, and the cache](#restart-rehydrate-backups-and-the-cache)
 - [Observing a Memory node](#observing-a-memory-node)
+- [Analytics in Memory mode](#analytics-in-memory-mode)
 - [Sizing and operating](#sizing-and-operating)
 - [Running it in Docker](#running-it-in-docker)
 - [Moving a workload from Redis](#moving-a-workload-from-redis)
@@ -368,6 +369,15 @@ two settings and logs a warning for each one it had to change:
 missing on the other, a `WATCH` on one does not see the other, and pub/sub messages do not cross
 between them. Run one Memory node per dataset. If you need several nodes, use Durable mode.
 
+### Embedding the engine
+
+Code that calls the Memory engine in process (`IDataTypeEngine`) gets its own byte arrays both ways: the
+engine copies what a typed call passes in before storing it, and copies what it returns, as it does for
+JSON envelopes (`ValueReadAsync`, `ValueReplaceAsync`). The arrays inside the request are replaced by
+those copies. Only a caller that sets `DataTypeContext.SharesBuffers` skips the copies; the RESP handler
+does, because it parses fresh arguments for every command and serializes each reply at once, so RESP
+traffic allocates nothing extra.
+
 ---
 
 ## Restart, rehydrate, backups, and the cache
@@ -491,6 +501,32 @@ pressure and OOM refusals also produce rate-limited log lines. See [`TELEMETRY.m
 
 ---
 
+## Analytics in Memory mode
+
+A Memory node records analytics like a Durable node (request counts, latency, throughput, gauges,
+slow requests, and top keys for every protocol; see [ANALYTICS.md](ANALYTICS.md)), but keeps the
+rollups in process memory instead of PostgreSQL.
+
+- **Separate from the memory limit.** Analytics memory is bounded by `Analytics.MemoryMaxBytes`
+  (default 64 MiB, 1 MiB to 4 GiB) and is not counted against `Storage.Memory.MaxMemoryBytes`, the
+  same rule as request history. Recording analytics can never evict a key or cause an `OOM` refusal.
+- **Reported separately.** `GET /v1.0/admin/memory` shows `AnalyticsBytes` and `AnalyticsMaxBytes`
+  beside the request-history counts, and the analytics catalog
+  (`GET /v1.0/admin/analytics/catalog`) shows `StoredBytes` and `MaxBytes`.
+- **When the bound is reached**, the oldest 1-minute buckets are dropped first, then 15-minute, hour,
+  and six-hour buckets, so the long ranges survive longest. Slow requests are kept to at most 1,000
+  entries.
+- **Lost on restart**, like the data. A restarted node starts with empty charts.
+- **Mode-specific gauges.** A Memory node samples `MemoryLimitBytes`, `MemoryUsedBytes`,
+  `MemoryRssBytes`, and the keyspace counters (hits, misses, evictions, expirations, `OOM`
+  rejections); the disk, database, and cache gauges belong to Durable mode and stay empty.
+
+To turn analytics off on a Memory node, set `Analytics.Enabled` to `false` in the settings file or
+with `PUT /v1.0/admin/settings` (`AnalyticsEnabled`), or start it with
+`PEPPERX_ANALYTICS_ENABLED=false`.
+
+---
+
 ## Sizing and operating
 
 1. **Leave headroom between the limit and the machine.** The limit covers accounted bytes only. The
@@ -589,13 +625,11 @@ What a Redis user is most likely to meet in Memory mode:
   the point at which eviction starts differs from Redis for the same data.
 - **`HINCRBYFLOAT` and `INCRBYFLOAT`** use 64-bit doubles where Redis uses long double, so results
   can differ in the last digits.
-- **Keys are text.** Keys are decoded as UTF-8. Invalid UTF-8 bytes are replaced with U+FFFD, so such
-  a key does not round-trip and two different invalid keys can name the same value. The empty key is
-  refused. Values and members are binary-safe.
-- **`stream-node-max-entries`** is read live, as in Redis, but changing it also re-lays existing
-  streams for approximate trimming and `XINFO`, where Redis keeps the node boundaries it already has.
-  `stream-node-max-bytes` is fixed at 4096. `CONFIG SET` accepts 0 to 1,000,000 (Redis accepts any
-  non-negative 64-bit value).
+- **`stream-node-max-entries`** and **`stream-node-max-bytes`** are read live, as in Redis, but
+  changing either also re-lays existing streams for approximate trimming, `XINFO`, and `DUMP`, where
+  Redis keeps the node boundaries it already has. `CONFIG SET stream-node-max-entries` accepts 0 to
+  1,000,000 (Redis accepts any non-negative 64-bit value); `stream-node-max-bytes` accepts what Redis
+  does.
 - **`SPOP` and `SRANDMEMBER` with a count** take time proportional to the set's size.
 - **Keyspace notification flags** `o`, `c`, and `m` are accepted but produce no events.
 - **A large JSON write** may briefly overcommit memory while the document settles to its final size.

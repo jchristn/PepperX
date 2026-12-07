@@ -1,12 +1,14 @@
 namespace PepperX.Core.Responses
 {
     using System;
+    using System.Text.Json.Serialization;
+    using PepperX.Core.Serialization;
     using PepperX.Core.Enums;
 
     /// <summary>
     /// Result of writing (creating or replacing) an object.
     /// </summary>
-    public class ObjectWriteResponse
+    public class ObjectWriteResponse : IJsonOnDeserialized
     {
         #region Public-Members
 
@@ -16,9 +18,27 @@ namespace PepperX.Core.Responses
         public string ExtentId { get; set; } = String.Empty;
 
         /// <summary>
-        /// Object key.
+        /// Object key; <c>""</c> is the empty key (D40). Written as JSON null for a key that is not valid UTF-8, whose
+        /// bytes are then in <see cref="KeyBase64"/> (M24.6).
         /// </summary>
+        [JsonConverter(typeof(RedisKeyJsonConverter))]
         public string Key { get; set; } = String.Empty;
+
+        /// <summary>
+        /// The key's bytes in standard base64 when the key is not valid UTF-8; absent for a text key (M24.6).
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? KeyBase64
+        {
+            get
+            {
+                return _KeyBase64 ?? RedisKeyJsonConverter.GetKeyBase64(Key);
+            }
+            set
+            {
+                _KeyBase64 = value;
+            }
+        }
 
         /// <summary>
         /// Owning container identifier.
@@ -79,6 +99,12 @@ namespace PepperX.Core.Responses
 
         #endregion
 
+        #region Private-Members
+
+        private string? _KeyBase64 = null;
+
+        #endregion
+
         #region Constructors-and-Factories
 
         /// <summary>
@@ -86,6 +112,19 @@ namespace PepperX.Core.Responses
         /// </summary>
         public ObjectWriteResponse()
         {
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Apply <see cref="KeyBase64"/> in preference to <see cref="Key"/> once the object is read (M24.6).
+        /// </summary>
+        void IJsonOnDeserialized.OnDeserialized()
+        {
+            Key = RedisKeyJsonConverter.ResolveKey(Key, _KeyBase64) ?? String.Empty;
+            _KeyBase64 = null;
         }
 
         #endregion

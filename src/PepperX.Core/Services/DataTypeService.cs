@@ -16,6 +16,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
@@ -173,9 +174,10 @@ namespace PepperX.Core.Services
                 for (int i = 0; i < request.Watch.Count; i++)
                 {
                     TransactionWatch? watch = request.Watch[i];
-                    if (watch == null || String.IsNullOrEmpty(watch.Key)) throw new ArgumentException("Watch[" + i + "] needs a Key.");
+                    string? watchKey = watch == null ? null : RequestKeys.Resolve(watch.Key, watch.KeyBase64, "Watch[" + i + "].");
+                    if (watch == null || watchKey == null) throw new ArgumentException("Watch[" + i + "] needs a Key or KeyBase64 (\"\" is the empty key).");
                     KeyVersionResult expected = new KeyVersionResult { Exists = watch.Version > 0, Version = watch.Version };
-                    transaction.Watches.Add(new DataTypeWatch(context.Container, watch.Key, expected, false));
+                    transaction.Watches.Add(new DataTypeWatch(context.Container, watchKey, expected, false));
                 }
             }
 
@@ -220,11 +222,11 @@ namespace PepperX.Core.Services
                 for (int i = 0; i < request.Arguments.Count; i++) rest.Add(ArgumentBytes(request.Arguments[i], base64, where, i));
             }
 
-            if (request.Key != null)
+            string? key = RequestKeys.Resolve(request.Key, request.KeyBase64, where);
+            if (key != null)
             {
-                if (request.Key.Length == 0) throw new ArgumentException(where + "Key must not be empty; omit it for a keyless command.");
                 if (IsKeyless(name, spec)) throw new ArgumentException(where + name + " takes no key; send it without one and put any names it needs in Arguments.");
-                rest.Insert(KeyIndex(name, spec, rest), Encoding.UTF8.GetBytes(request.Key));
+                rest.Insert(KeyIndex(name, spec, rest), RedisKeyCodec.Encode(key));
             }
 
             List<ReadOnlyMemory<byte>> args = new List<ReadOnlyMemory<byte>>(rest.Count + 1);
@@ -252,7 +254,7 @@ namespace PepperX.Core.Services
         /// <exception cref="ArgumentException">A negative offset or count.</exception>
         public async Task<StructuredValueRead?> ReadValueAsync(string containerName, string key, long offset, long? count, CommandSourceEnum source, CancellationToken token = default)
         {
-            if (String.IsNullOrEmpty(key)) throw new ArgumentException("Object key must not be empty.", nameof(key));
+            if (key == null) throw new ArgumentNullException(nameof(key));
             if (offset < 0) throw new ArgumentException("offset must be zero or greater.");
             if (count.HasValue && count.Value < 0) throw new ArgumentException("count must be zero or greater.");
 

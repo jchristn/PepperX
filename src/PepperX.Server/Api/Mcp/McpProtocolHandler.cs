@@ -12,6 +12,7 @@ namespace PepperX.Server.Api.Mcp
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
@@ -160,6 +161,10 @@ namespace PepperX.Server.Api.Mcp
             _Http.ServerVersion = Constants.ProductVersion;
             _Tcp.ServerVersion = Constants.ProductVersion;
 
+            // Advertise only what PepperX serves (tools): no prompts, resources, completions, or logging.
+            if (!McpCapabilityFilter.Apply(_Http) || !McpCapabilityFilter.Apply(_Tcp))
+                _Logging?.Warn(_Header + "could not restrict the advertised MCP capabilities to tools; initialize may list prompts, resources, completions, and logging");
+
             RegisterTools();
             RegisterBackupTools();
             RegisterMemoryTools();
@@ -225,7 +230,7 @@ namespace PepperX.Server.Api.Mcp
                     ObjectExpiry structuredExpiry = ObjectExpiry.FromRequest(a.TtlSeconds, a.ExpiresUtc, a.NoExpiry);
                     using (MemoryStream es = new MemoryStream(DataTypeService.EnvelopeJson(a.ValueType, a.Value), false))
                     {
-                        return Ok(await dataTypes.WriteValueAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, es, a.Labels, a.Tags, a.Object, a.NoOverwrite, structuredExpiry, CommandSourceEnum.Mcp, ct).ConfigureAwait(false));
+                        return Ok(await dataTypes.WriteValueAsync(a.Container ?? string.Empty, ObjectKey(a), es, a.Labels, a.Tags, a.Object, a.NoOverwrite, structuredExpiry, CommandSourceEnum.Mcp, ct).ConfigureAwait(false));
                     }
                 }
 
@@ -233,7 +238,7 @@ namespace PepperX.Server.Api.Mcp
                 ObjectExpiry expiry = ObjectExpiry.FromRequest(a.TtlSeconds, a.ExpiresUtc, a.NoExpiry);
                 using (MemoryStream ms = new MemoryStream(payload))
                 {
-                    return Ok(await _Writes.WriteAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, ms, a.ContentType, a.Labels, a.Tags, a.Object, a.NoOverwrite, ct, null, expiry).ConfigureAwait(false));
+                    return Ok(await _Writes.WriteAsync(a.Container ?? string.Empty, ObjectKey(a), ms, a.ContentType, a.Labels, a.Tags, a.Object, a.NoOverwrite, ct, null, expiry).ConfigureAwait(false));
                 }
             });
 
@@ -243,13 +248,13 @@ namespace PepperX.Server.Api.Mcp
                 if (!string.IsNullOrEmpty(a.Condition) && !Enum.TryParse(a.Condition, true, out condition))
                     return Err("Unknown condition '" + a.Condition + "'. Use Always, IfNoExpiry, IfHasExpiry, IfGreater, or IfLess.");
                 UpdateExpiryRequest req = new UpdateExpiryRequest { ExpiresUtc = a.ExpiresUtc, TtlSeconds = a.TtlSeconds, Condition = condition };
-                return Ok(await _Expiry.UpdateAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, req, ct).ConfigureAwait(false));
+                return Ok(await _Expiry.UpdateAsync(a.Container ?? string.Empty, ObjectKey(a), req, ct).ConfigureAwait(false));
             });
 
             Reg("pepperx_object_read", "Read an object. A string returns its bytes as dataBase64 (size-capped) with valueType String. A structured value (hash, list, set, sorted set, stream) returns valueType and value, its JSON envelope: {\"Type\",\"Encoding\",\"Count\",\"Value\",...}, members in a stable order, Count the total even when paged. Page a large value with offset and count. Encoding Base64 means every string in Value is base64. Send the same envelope back with pepperx_object_write to replace the value.", SchemaObjectRead(), async (a, ct) =>
             {
                 string container = a.Container ?? string.Empty;
-                string key = a.Key ?? string.Empty;
+                string key = ObjectKey(a);
                 await using (ObjectReadHandle? handle = await _Reads.ReadAsync(container, key, null, null, ct).ConfigureAwait(false))
                 {
                     if (handle == null) return Err("Object not found.");
@@ -262,9 +267,9 @@ namespace PepperX.Server.Api.Mcp
                         if (value.Body == null) return Err("The value changed type during the read; retry.");
                         if (value.Body.LongLength > _Settings.MaxInlineBytes)
                             return Err("The value's envelope is " + value.Body.LongLength + " bytes, over the MCP inline limit of " + _Settings.MaxInlineBytes + "; page it with offset and count (it has " + value.MemberCount + " members).");
-                        return Ok(new
+                        return Ok(KeyJson.WithKey(new
                         {
-                            Key = key,
+                            Key = KeyJson.Text(key),
                             value.ExtentId,
                             ValueType = value.ValueType.ToString(),
                             value.Version,
@@ -273,34 +278,34 @@ namespace PepperX.Server.Api.Mcp
                             value.ExpiresUtc,
                             ContentType = PepperX.Core.Constants.ValueEnvelopeContentType,
                             Value = DataTypeService.ToElement(value.Body)
-                        });
+                        }, key));
                     }
                     if (handle.Extent.SizeBytes > _Settings.MaxInlineBytes) return Err("Object exceeds the MCP inline limit; read it via the REST API.");
                     using (MemoryStream ms = new MemoryStream())
                     {
                         await handle.Payload.CopyToAsync(ms, ct).ConfigureAwait(false);
-                        return Ok(new { handle.Extent.Key, ExtentId = handle.Extent.Id, handle.Extent.SizeBytes, handle.Extent.Sha256, handle.Extent.ContentType, ValueType = ValueTypeEnum.String.ToString(), handle.Extent.Version, DataBase64 = Convert.ToBase64String(ms.ToArray()) });
+                        return Ok(KeyJson.WithKey(new { Key = KeyJson.Text(handle.Extent.Key), ExtentId = handle.Extent.Id, handle.Extent.SizeBytes, handle.Extent.Sha256, handle.Extent.ContentType, ValueType = ValueTypeEnum.String.ToString(), handle.Extent.Version, DataBase64 = Convert.ToBase64String(ms.ToArray()) }, handle.Extent.Key));
                     }
                 }
             });
 
             Reg("pepperx_object_read_metadata", "Read an object's metadata.", SchemaObject(), async (a, ct) =>
             {
-                ObjectMetadata? meta = await _Reads.ReadMetadataAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, ct).ConfigureAwait(false);
+                ObjectMetadata? meta = await _Reads.ReadMetadataAsync(a.Container ?? string.Empty, ObjectKey(a), ct).ConfigureAwait(false);
                 return meta == null ? Err("Object not found.") : Ok(meta);
             });
 
             Reg("pepperx_object_update_metadata", "Update an object's metadata.", SchemaObjectMetadata(), async (a, ct) =>
-                Ok(await _Writes.UpdateMetadataAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, new UpdateMetadataRequest { Labels = a.Labels, Tags = a.Tags, Object = a.Object }, ct).ConfigureAwait(false)));
+                Ok(await _Writes.UpdateMetadataAsync(a.Container ?? string.Empty, ObjectKey(a), new UpdateMetadataRequest { Labels = a.Labels, Tags = a.Tags, Object = a.Object }, ct).ConfigureAwait(false)));
 
             Reg("pepperx_object_delete", "Delete an object.", SchemaObject(), async (a, ct) =>
             {
-                bool deleted = await _Deletes.DeleteAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, ct).ConfigureAwait(false);
+                bool deleted = await _Deletes.DeleteAsync(a.Container ?? string.Empty, ObjectKey(a), ct).ConfigureAwait(false);
                 return deleted ? Ok(new { Deleted = true }) : Err("Object not found.");
             });
 
             Reg("pepperx_object_exists", "Check object existence.", SchemaObject(), async (a, ct) =>
-                Ok(new { Exists = await _Reads.ExistsAsync(a.Container ?? string.Empty, a.Key ?? string.Empty, ct).ConfigureAwait(false) }));
+                Ok(new { Exists = await _Reads.ExistsAsync(a.Container ?? string.Empty, ObjectKey(a), ct).ConfigureAwait(false) }));
 
             Reg("pepperx_object_enumerate", "Search objects in a container by labels, tags, and prefix.", SchemaObjectEnumerate(), async (a, ct) =>
                 Ok(await _Search.EnumerateContainerAsync(a.Container ?? string.Empty, BuildQuery(a), ct).ConfigureAwait(false)));
@@ -316,7 +321,7 @@ namespace PepperX.Server.Api.Mcp
 
                 Reg("pepperx_command", "Run one Redis data-type command against one key, atomically, and get its reply as JSON. PepperX stores native Redis types (strings, hashes, lists, sets, sorted sets, streams, geospatial indexes, HyperLogLog, bitmaps) and runs the same commands Redis does, for example HSET, HGETALL, HINCRBY, LPUSH, LRANGE, SADD, SMEMBERS, ZADD, ZRANGE, XADD, XRANGE, INCR, GET, SET, EXPIRE, TTL, TYPE, DEL. Give the key in key and the remaining arguments in arguments, in Redis order (for HSET user:1 name Ada: key \"user:1\", command \"HSET\", arguments [\"name\",\"Ada\"]). Extra keys of multi-key commands (SMOVE, LMOVE, RENAME, ZUNIONSTORE) are arguments in the same container. Keyless commands (KEYS, SCAN, DBSIZE, FT.*, TS.MRANGE) omit key. Replies: strings, numbers, null, arrays, and objects (maps); a Redis error is returned as an error with the Redis text, for example WRONGTYPE. Blocking (BLPOP), pub/sub, connection, and MULTI/EXEC commands are refused; use pepperx_transaction for atomic groups. The container is created if it does not exist. " + mode, SchemaCommand(), async (a, ct) =>
                 {
-                    CommandRequest request = new CommandRequest { Key = string.IsNullOrEmpty(a.Key) ? null : a.Key, Command = a.Command, Arguments = a.Arguments, ArgumentEncoding = a.ArgumentEncoding };
+                    CommandRequest request = new CommandRequest { Key = a.Key, KeyBase64 = a.KeyBase64, Command = a.Command, Arguments = a.Arguments, ArgumentEncoding = a.ArgumentEncoding };
                     CommandReply reply = await _DataTypes.ExecuteAsync(a.Container ?? string.Empty, request, CommandSourceEnum.Mcp, ct).ConfigureAwait(false);
                     return Ok(DataTypeService.ToElement(CommandReplyJsonMapper.ToResponseJson(reply)));
                 });
@@ -448,9 +453,30 @@ namespace PepperX.Server.Api.Mcp
          * "additionalProperties": { "type": "string" }, so a non-string tag value is refused the same way.
          */
 
+        private static string ObjectKey(McpToolArgs a)
+        {
+            // key or keyBase64 (M24.6); the object tools cannot address the empty key (D40), pepperx_command and
+            // pepperx_transaction can.
+            string? key = RequestKeys.Resolve(a.Key, a.KeyBase64);
+            if (key == null) throw new ArgumentException("key or keyBase64 is required.");
+            if (key.Length == 0) throw new ArgumentException(ObjectWriteService.EmptyKeyMessage);
+            return key;
+        }
+
         private static object Prop(string type, string description)
         {
             return new { type, description };
+        }
+
+        // M24.6 and clarification 9: key is optional and may be null; keyBase64 names a key that is not valid UTF-8.
+        private static object KeyProp(string description)
+        {
+            return new { type = new[] { "string", "null" }, description };
+        }
+
+        private static object KeyBase64Prop()
+        {
+            return new { type = new[] { "string", "null" }, description = "The key bytes in standard or URL-safe base64, in place of key, for a key that is not valid UTF-8. With key as well, both must name the same bytes." };
         }
 
         private static object StringArray(string description)
@@ -529,9 +555,10 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = Prop("string", "Object key. May contain slashes and any other character.")
+                    key = KeyProp("Object key (or keyBase64). May contain slashes and any other character. The empty key is refused; use pepperx_command for it."),
+                    keyBase64 = KeyBase64Prop()
                 },
-                "container", "key");
+                "container");
         }
 
         private static object SchemaObjectWrite()
@@ -540,7 +567,8 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = Prop("string", "Object key. May contain slashes and any other character."),
+                    key = KeyProp("Object key (or keyBase64). May contain slashes and any other character. The empty key is refused; use pepperx_command for it."),
+                    keyBase64 = KeyBase64Prop(),
                     dataBase64 = Prop("string", "Payload, base64-encoded. Omit for an empty object."),
                     contentType = Prop("string", "MIME type of the payload, for example application/json."),
                     labels = StringArray("Flat list of labels to attach. Searchable."),
@@ -553,7 +581,7 @@ namespace PepperX.Server.Api.Mcp
                     valueType = new { type = "string", @enum = new[] { "Hash", "List", "Set", "SortedSet", "Stream", "Json" }, description = "Structured value type. With value, makes value the envelope's inner Value. Omit when value is the whole envelope." },
                     value = new { description = "Structured value: the whole envelope as pepperx_object_read returns it, or with valueType only its inner value (Hash: object of field to string; List and Set: array of strings; SortedSet: array of {Member, Score}; Stream: array of {Id, Fields}). Replaces dataBase64." }
                 },
-                "container", "key");
+                "container");
         }
 
         private static object SchemaObjectRead()
@@ -562,11 +590,12 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = Prop("string", "Object key. May contain slashes and any other character."),
+                    key = KeyProp("Object key (or keyBase64). May contain slashes and any other character. The empty key is refused; use pepperx_command for it."),
+                    keyBase64 = KeyBase64Prop(),
                     offset = new { type = "integer", minimum = 0, description = "Structured values: members to skip. Ignored for strings." },
                     count = new { type = "integer", minimum = 0, description = "Structured values: members to return. Ignored for strings." }
                 },
-                "container", "key");
+                "container");
         }
 
         private static object CommandArgumentsSchema()
@@ -585,7 +614,8 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name (created if it does not exist). Keys of one container are one Redis database."),
-                    key = Prop("string", "The key the command addresses. Omit for keyless commands (KEYS, SCAN, DBSIZE, RANDOMKEY, FLUSHDB, FT.*, TS.MGET, TS.MRANGE, TS.MREVRANGE, TS.QUERYINDEX)."),
+                    key = KeyProp("The key the command addresses; \"\" is the empty key. Omit (or null) for keyless commands (KEYS, SCAN, DBSIZE, RANDOMKEY, FLUSHDB, FT.*, TS.MGET, TS.MRANGE, TS.MREVRANGE, TS.QUERYINDEX)."),
+                    keyBase64 = KeyBase64Prop(),
                     command = Prop("string", "Redis command name, for example HSET, ZADD, XADD, INCR, or \"XGROUP CREATE\" for a subcommand."),
                     arguments = CommandArgumentsSchema(),
                     argumentEncoding = ArgumentEncodingSchema()
@@ -600,7 +630,8 @@ namespace PepperX.Server.Api.Mcp
                 type = "object",
                 properties = new
                 {
-                    key = Prop("string", "The key the command addresses; omit for a keyless command."),
+                    key = KeyProp("The key the command addresses; \"\" is the empty key; omit or null for a keyless command."),
+                    keyBase64 = KeyBase64Prop(),
                     command = Prop("string", "Redis command name."),
                     arguments = CommandArgumentsSchema(),
                     argumentEncoding = ArgumentEncodingSchema()
@@ -613,10 +644,11 @@ namespace PepperX.Server.Api.Mcp
                 type = "object",
                 properties = new
                 {
-                    key = Prop("string", "Watched key."),
+                    key = KeyProp("Watched key; \"\" is the empty key. Give key or keyBase64."),
+                    keyBase64 = KeyBase64Prop(),
                     version = new { type = "integer", minimum = 0, description = "The key's version when it was read (version from pepperx_object_read or pepperx_object_read_metadata); 0 when it did not exist." }
                 },
-                required = new[] { "key", "version" },
+                required = new[] { "version" },
                 additionalProperties = false
             };
             return Schema(
@@ -635,12 +667,13 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = Prop("string", "Object key."),
+                    key = KeyProp("Object key (or keyBase64). The empty key is refused; use pepperx_command for it."),
+                    keyBase64 = KeyBase64Prop(),
                     ttlSeconds = Prop("integer", "Expire the object this many seconds from now. Zero or less expires it immediately."),
                     expiresUtc = Prop("string", "Expire the object at this ISO 8601 UTC time. A past time expires it immediately."),
                     condition = Prop("string", "Always (default), IfNoExpiry, IfHasExpiry, IfGreater, or IfLess.")
                 },
-                "container", "key");
+                "container");
         }
 
         private static object SchemaObjectMetadata()
@@ -649,12 +682,13 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = Prop("string", "Object key."),
+                    key = KeyProp("Object key (or keyBase64). The empty key is refused; use pepperx_command for it."),
+                    keyBase64 = KeyBase64Prop(),
                     labels = StringArray("Complete replacement label list. Omit to leave labels unchanged."),
                     tags = StringMap("Complete replacement tag map. Omit to leave tags unchanged."),
                     @object = new { description = "Replacement freeform JSON metadata. Omit to leave it unchanged." }
                 },
-                "container", "key");
+                "container");
         }
 
         /*
@@ -726,7 +760,7 @@ namespace PepperX.Server.Api.Mcp
                 {
                     ok = false;
                     PepperXTelemetry.RecordException(activity, ex);
-                    return Err(ex is PepperXException typed ? typed.ErrorType + ": " + typed.Message : ex.Message);
+                    return Err(ex is PepperXException typed ? typed.ErrorType + ": " + typed.Message : ClientErrorText.Of(ex));
                 }
                 finally
                 {

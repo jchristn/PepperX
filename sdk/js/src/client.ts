@@ -4,6 +4,42 @@
  * PepperX is unauthenticated by design, so there are no credentials to configure.
  */
 
+import {
+  breakdownRequest,
+  catalogRequest,
+  gaugesRequest,
+  histogramRequest,
+  liveRequest,
+  analyticsPath,
+  seriesRequest,
+  slowRequestsRequest,
+  toAnalyticsBreakdown,
+  toAnalyticsCatalog,
+  toAnalyticsGauges,
+  toAnalyticsHistogram,
+  toAnalyticsLive,
+  toAnalyticsReset,
+  toAnalyticsSeries,
+  toAnalyticsSlowRequests,
+  toAnalyticsTopKeys,
+  topKeysRequest,
+  type AnalyticsBreakdownResponse,
+  type AnalyticsCatalog,
+  type AnalyticsGauge,
+  type AnalyticsGaugeResponse,
+  type AnalyticsGroupBy,
+  type AnalyticsHistogramMeasure,
+  type AnalyticsHistogramResponse,
+  type AnalyticsLiveResponse,
+  type AnalyticsMetric,
+  type AnalyticsOrderBy,
+  type AnalyticsQuery,
+  type AnalyticsRequest,
+  type AnalyticsResetResult,
+  type AnalyticsSeriesResponse,
+  type AnalyticsSlowRequestPage,
+  type AnalyticsTopKeysResponse,
+} from './analytics.js';
 import { PepperXDataTypeClient } from './datatypes.js';
 import { createPepperXError } from './errors.js';
 import { keyToBytes, keyToQuery, type ObjectKey } from './keys.js';
@@ -627,6 +663,72 @@ export class PepperXClient extends PepperXDataTypeClient {
   async restart(confirmDataLoss = false): Promise<void> {
     const response = await this.send('POST', '/v1.0/admin/restart' + (confirmDataLoss ? '?confirmDataLoss=true' : ''));
     await this.throwIfError(response);
+  }
+
+  // ------------------------------------------------------------------ analytics (M25)
+
+  /** Read a time series of requests, errors, latency, or throughput (`GET /v1.0/admin/analytics/series`). */
+  async analyticsSeries(metric: AnalyticsMetric, query?: AnalyticsQuery): Promise<AnalyticsSeriesResponse> {
+    return toAnalyticsSeries(await this.analyticsGet(seriesRequest(metric, query)));
+  }
+
+  /** Read totals per group (`GET /v1.0/admin/analytics/breakdown`); `groupBy` overrides `query.groupBy`. */
+  async analyticsBreakdown(
+    groupBy: AnalyticsGroupBy,
+    query?: AnalyticsQuery,
+    orderBy?: AnalyticsOrderBy,
+    limit?: number,
+  ): Promise<AnalyticsBreakdownResponse> {
+    return toAnalyticsBreakdown(await this.analyticsGet(breakdownRequest(groupBy, query, orderBy, limit)));
+  }
+
+  /** Read a latency or size distribution, at most 120 bins (`GET /v1.0/admin/analytics/histogram`). */
+  async analyticsHistogram(measure: AnalyticsHistogramMeasure, query?: AnalyticsQuery): Promise<AnalyticsHistogramResponse> {
+    return toAnalyticsHistogram(await this.analyticsGet(histogramRequest(measure, query)));
+  }
+
+  /** Read sampled gauges over time (`GET /v1.0/admin/analytics/gauges`). */
+  async analyticsGauges(metrics: AnalyticsGauge | AnalyticsGauge[], query?: AnalyticsQuery): Promise<AnalyticsGaugeResponse> {
+    return toAnalyticsGauges(await this.analyticsGet(gaugesRequest(metrics, query)));
+  }
+
+  /** Read connections, RESP clients, subscriptions, uploads, and capacity now (`GET /v1.0/admin/analytics/live`). */
+  async analyticsLive(maxUploads?: number): Promise<AnalyticsLiveResponse> {
+    return toAnalyticsLive(await this.analyticsGet(liveRequest(maxUploads)));
+  }
+
+  /** Read recent slow requests, newest first (`GET /v1.0/admin/analytics/slow-requests`). */
+  async analyticsSlowRequests(limit?: number, query?: AnalyticsQuery): Promise<AnalyticsSlowRequestPage> {
+    return toAnalyticsSlowRequests(await this.analyticsGet(slowRequestsRequest(limit, query)));
+  }
+
+  /**
+   * Read the most requested keys (`GET /v1.0/admin/analytics/top-keys`). While `Analytics.CaptureKeys`
+   * is off the response has `applicable` false and no keys.
+   */
+  async analyticsTopKeys(container?: string, limit?: number, query?: AnalyticsQuery): Promise<AnalyticsTopKeysResponse> {
+    return toAnalyticsTopKeys(await this.analyticsGet(topKeysRequest(container, limit, query)));
+  }
+
+  /** Read protocols, operations, containers, nodes, tiers, stored bytes, and settings (`GET /v1.0/admin/analytics/catalog`). */
+  async analyticsCatalog(query?: AnalyticsQuery): Promise<AnalyticsCatalog> {
+    return toAnalyticsCatalog(await this.analyticsGet(catalogRequest(query)));
+  }
+
+  /**
+   * Clear stored analytics (`DELETE /v1.0/admin/analytics?confirm=true`): every node in Durable mode,
+   * this node in Memory mode. Without `confirm` the server refuses with 400.
+   */
+  async resetAnalytics(confirm: boolean): Promise<AnalyticsResetResult> {
+    const response = await this.send('DELETE', '/v1.0/admin/analytics' + (confirm ? '?confirm=true' : ''));
+    await this.throwIfError(response);
+    return toAnalyticsReset(await response.json());
+  }
+
+  private async analyticsGet(request: AnalyticsRequest): Promise<Record<string, any>> {
+    const response = await this.send('GET', analyticsPath(request));
+    await this.throwIfError(response);
+    return (await response.json()) ?? {};
   }
 
   // -------------------------------------------------------------------- private

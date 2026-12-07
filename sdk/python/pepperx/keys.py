@@ -107,13 +107,15 @@ def key_from_wire(
 ) -> Tuple[Optional[str], Optional[bytes]]:
     """Read a key from a JSON object: returns ``(text, key_bytes)``.
 
-    ``KeyBase64`` (``name + "Base64"``) wins when present, in which case ``text`` is None. Otherwise
-    ``text`` is ``data[name]`` and ``key_bytes`` its UTF-8; when neither field is present ``text`` is
-    ``default`` and ``key_bytes`` is None.
+    ``KeyBase64`` (``name + "Base64"``) wins when present for ``key_bytes``; ``text`` is then None, or
+    ``data[name]`` when that is a string as well (both may be present when they name the same bytes,
+    M24.6 clarification 3). Otherwise ``text`` is ``data[name]`` and ``key_bytes`` its UTF-8; when
+    neither field is present ``text`` is ``default`` and ``key_bytes`` is None.
     """
     encoded = data.get(name + "Base64")
     if isinstance(encoded, str):
-        return None, key_from_base64(encoded)
+        text = data.get(name)
+        return (text if isinstance(text, str) else None), key_from_base64(encoded)
     if name in data:
         text = data.get(name)
         if text is None:

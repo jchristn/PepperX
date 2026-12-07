@@ -1,6 +1,8 @@
 namespace PepperX.Server.Api.Websockets
 {
     using System;
+    using System.Text.Json.Serialization;
+    using PepperX.Core.Serialization;
 
     /// <summary>
     /// A request envelope over the WebSocket protocol. Multiple requests may be in flight on one connection;
@@ -26,9 +28,18 @@ namespace PepperX.Server.Api.Websockets
         public string? Container { get; set; } = null;
 
         /// <summary>
-        /// Object key, when the operation targets an object.
+        /// Object key, when the operation targets an object (or the backup id of the <c>Backup*</c> operations).
+        /// <c>""</c> is the empty key, which only <c>Command</c> and <c>Transaction</c> accept (D40).
         /// </summary>
+        [JsonConverter(typeof(RedisKeyJsonConverter))]
         public string? Key { get; set; } = null;
+
+        /// <summary>
+        /// The object key's bytes in standard or URL-safe base64, in place of <see cref="Key"/>, for a key that is not
+        /// valid UTF-8 (M24.6). When both are given they must name the same bytes.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? KeyBase64 { get; set; } = null;
 
         /// <summary>
         /// Operation-specific request body (bound to the operation's request type).

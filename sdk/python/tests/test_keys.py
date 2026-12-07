@@ -126,7 +126,8 @@ def test_key_from_wire_cases() -> None:
     assert key_from_wire({"Key": "k"}) == ("k", b"k")
     assert key_from_wire({"Key": ""}) == ("", b"")
     assert key_from_wire({"Key": None, "KeyBase64": "gA=="}) == (None, b"\x80")
-    assert key_from_wire({"KeyBase64": "gA==", "Key": "ignored"}) == (None, b"\x80")
+    # Both fields may be present when they name the same bytes (M24.6 clarification 3).
+    assert key_from_wire({"KeyBase64": "aw==", "Key": "k"}) == ("k", b"k")
     assert key_from_wire({}) == ("", None)
     assert key_from_wire({"Key": None}) == (None, None)
 

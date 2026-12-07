@@ -487,6 +487,62 @@ except CommandError as exc:
     print(exc.redis_message)          # WRONGTYPE Operation against a key holding the wrong kind of value
 ```
 
+## Analytics
+
+The node's built-in analytics (see [ANALYTICS.md](../../ANALYTICS.md)): request counts, errors,
+throughput, and latency split into time to first byte and total, for every protocol, plus gauges,
+slow requests, and top keys. `PepperXClient` and `AsyncPepperXClient` have `analytics_series`,
+`analytics_breakdown`, `analytics_histogram`, `analytics_gauges`, `analytics_live`,
+`analytics_slow_requests`, `analytics_top_keys`, `analytics_catalog`, and `reset_analytics(confirm)`.
+`AsyncPepperXWebsocketClient` has the same reads through the `Analytics` operation; reset is REST
+only.
+
+Each read takes an optional `AnalyticsQuery`: `range` (`AnalyticsRange.HOUR`, `DAY`, `WEEK`, `MONTH`)
+or `from_utc` and `to_utc`, `bucket_minutes`, filters (`protocols`, `operations`, `container`, `node`,
+`status_class`), `group_by`, `top`, `latency` (`TTFB` or `TOTAL`), and `exclude_blocking`. Enum
+arguments also accept their wire strings (`"hour"`, `"p99"`). Every windowed response carries `mode`,
+`from_utc`, `to_utc`, `bucket_minutes`, `resolution`, `partial`, and `nodes`.
+
+Watch your traffic:
+
+```python
+from pepperx import (
+    AnalyticsGroupBy, AnalyticsMetric, AnalyticsOrderBy, AnalyticsQuery, AnalyticsRange, PepperXClient,
+)
+
+with PepperXClient("http://localhost:8000") as client:
+    # Requests per protocol over the last hour, one point per minute
+    requests = client.analytics_series(
+        AnalyticsMetric.REQUESTS, AnalyticsQuery(range=AnalyticsRange.HOUR, group_by=AnalyticsGroupBy.PROTOCOL)
+    )
+    print(requests.totals.count, "requests, peak", requests.totals.peak_requests_per_second, "/s")
+    for series in requests.series:
+        print(series.name, sum(p.count for p in series.points))
+
+    # The slowest operations of the day by p99 time to first byte
+    slowest = client.analytics_breakdown(
+        AnalyticsGroupBy.OPERATION, AnalyticsQuery(range="day"), order_by=AnalyticsOrderBy.P99, limit=5
+    )
+    for row in slowest.rows:
+        print(row.protocol, row.operation, row.ttfb.p99_ms if row.ttfb else None, "ms to first byte")
+
+    # Hot keys; applicable is False when Analytics.CaptureKeys is off
+    hot = client.analytics_top_keys(limit=10)
+    for key in hot.keys:
+        print(key.container_name, key.key if key.key is not None else key.key_bytes, key.estimated_count)
+```
+
+Top keys, slow requests, and the live upload list carry `key` and `key_base64` (a key that is not
+valid text has `key` None), and `key_bytes` returns the key's bytes either way. Enum values the SDK
+does not know read as None instead of failing. The settings block is `ServerSettings.analytics`
+(`AnalyticsSettings`), and `SettingsUpdateRequest` has the flat fields `analytics_enabled` through
+`analytics_capture_clients`:
+
+```python
+updated = client.update_settings(SettingsUpdateRequest(analytics_capture_keys=False))
+print(updated.applied_live)          # ['Analytics.CaptureKeys']
+```
+
 ## Other protocols
 
 PepperX also speaks S3, Redis RESP, and MCP. Those surfaces are best consumed with their standard

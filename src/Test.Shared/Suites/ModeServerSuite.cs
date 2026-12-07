@@ -511,6 +511,11 @@ namespace Test.Shared.Suites
                         PepperXSettings settings = new PepperXSettings();
                         settings.SetMode(ServerModeEnum.Memory);
                         settings.Rest.Enabled = false;
+                        // Only the log lines matter: no listener on a fixed default port another process may hold.
+                        settings.S3.Enabled = false;
+                        settings.Websocket.Enabled = false;
+                        settings.Resp.Enabled = false;
+                        settings.Mcp.Enabled = false;
                         PepperXServer server = new PepperXServer(settings, logging);
                         try
                         {

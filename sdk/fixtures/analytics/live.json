@@ -1,0 +1,75 @@
+{
+  "Mode": "Durable",
+  "Nodes": [
+    {
+      "NodeId": "node-a",
+      "LastFlushUtc": "2026-12-06T10:59:00Z",
+      "IsAlive": true
+    },
+    {
+      "NodeId": "node-b",
+      "LastFlushUtc": "2026-12-06T10:59:00Z",
+      "IsAlive": true
+    }
+  ],
+  "Connections": [
+    {
+      "Protocol": "Resp",
+      "NodeId": "node-a",
+      "Current": 12,
+      "PeakLastHour": 20
+    },
+    {
+      "Protocol": "Websocket",
+      "NodeId": "node-b",
+      "Current": 1,
+      "PeakLastHour": 2
+    }
+  ],
+  "WebsocketSubscriptions": 3,
+  "RespClients": [
+    {
+      "Client": "redis-py",
+      "Connections": 8,
+      "CommandsPerSecond": 120.5
+    },
+    {
+      "Client": "unknown",
+      "Connections": 4,
+      "CommandsPerSecond": 0.0
+    }
+  ],
+  "MultipartUploads": [
+    {
+      "UploadId": "upl_1",
+      "ContainerName": "media",
+      "Key": "videos/a.mp4",
+      "KeyBase64": null,
+      "InitiatedUtc": "2026-12-06T09:00:00Z",
+      "ExpiresUtc": "2026-12-07T09:00:00Z",
+      "PartCount": 3,
+      "StagedBytes": 15728640
+    },
+    {
+      "UploadId": "upl_2",
+      "ContainerName": "media",
+      "Key": null,
+      "KeyBase64": "/wBhYg==",
+      "InitiatedUtc": "2026-12-06T09:30:00Z",
+      "ExpiresUtc": null,
+      "PartCount": 0,
+      "StagedBytes": 0
+    }
+  ],
+  "MultipartUploadCount": 2,
+  "Capacity": {
+    "DiskTotalBytes": 1099511627776,
+    "DiskFreeBytes": 549755813888,
+    "DatabaseBytes": 536870912,
+    "MemoryLimitBytes": null,
+    "MemoryUsedBytes": null,
+    "LogicalBytes": 10737418240,
+    "ContainerCount": 4,
+    "ObjectCount": 120000
+  }
+}

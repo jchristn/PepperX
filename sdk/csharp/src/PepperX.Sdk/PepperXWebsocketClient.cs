@@ -20,7 +20,7 @@ namespace PepperX.Sdk
     /// Server-pushed object events for subscriptions created with <see cref="SubscribeAsync"/> are raised
     /// through <see cref="NotificationReceived"/> and <see cref="OverflowReceived"/>.
     /// </summary>
-    public sealed class PepperXWebsocketClient : IAsyncDisposable, IPepperXCommandClient
+    public sealed partial class PepperXWebsocketClient : IAsyncDisposable, IPepperXCommandClient
     {
         #region Public-Members
 
@@ -669,8 +669,6 @@ namespace PepperX.Sdk
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             if (String.IsNullOrEmpty(request.Command)) throw new ArgumentException("A command is required.", nameof(request));
-
-            if (request.Key != null && request.KeyBase64 != null) throw new ArgumentException("Set Key or KeyBase64, not both.", nameof(request));
 
             // "" is the empty key and is sent as is; a null Key (and no KeyBase64) is a keyless command.
             object body = new { request.Key, request.KeyBase64, request.Command, request.Arguments, request.ArgumentEncoding };

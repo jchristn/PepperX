@@ -86,7 +86,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public async Task<Extent?> ReadActiveAsync(string containerId, string key, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
-            if (String.IsNullOrEmpty(key)) throw new ArgumentNullException(nameof(key));
+            if (key == null) throw new ArgumentNullException(nameof(key));
 
             Extent? extent = null;
             bool expired = false;
@@ -94,7 +94,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 "SELECT " + Columns + ", " + _ExpiredFlag + " FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' LIMIT 1;"))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
-                cmd.Parameters.AddWithValue("key", key);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     if (await reader.ReadAsync(token).ConfigureAwait(false))
@@ -140,13 +140,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public async Task<bool> ExistsActiveAsync(string containerId, string key, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
-            if (String.IsNullOrEmpty(key)) throw new ArgumentNullException(nameof(key));
+            if (key == null) throw new ArgumentNullException(nameof(key));
 
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
                 "SELECT " + _ExpiredFlag + " FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' LIMIT 1;"))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
-                cmd.Parameters.AddWithValue("key", key);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
                 object? result = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
                 if (result == null || result == DBNull.Value) return false;
                 if (result is bool expired && expired)
@@ -168,7 +168,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public async Task<Extent?> MarkDeletingAsync(string containerId, string key, bool liveOnly, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
-            if (String.IsNullOrEmpty(key)) throw new ArgumentNullException(nameof(key));
+            if (key == null) throw new ArgumentNullException(nameof(key));
 
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
@@ -180,7 +180,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     connection, tx))
                 {
                     cmd.Parameters.AddWithValue("cid", containerId);
-                    cmd.Parameters.AddWithValue("key", key);
+                    cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
                     await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
                         if (await reader.ReadAsync(token).ConfigureAwait(false)) extent = Converters.ReadExtent(reader);
@@ -213,10 +213,10 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     // writers collide on the partial unique index and an unconditional overwrite could fail
                     // even though last-writer-wins is the expected semantic for PUT and SET.
                     await using (NpgsqlCommand advisory = new NpgsqlCommand(
-                        "SELECT pg_advisory_xact_lock(hashtext(@cid || E'\\n' || @key));", connection, tx))
+                        "SELECT pg_advisory_xact_lock(hashtext(@cid || E'\\n' || encode(@key, 'escape')));", connection, tx))
                     {
                         advisory.Parameters.AddWithValue("cid", newExtent.ContainerId);
-                        advisory.Parameters.AddWithValue("key", newExtent.Key);
+                        advisory.Parameters.Add(PostgresqlKeys.Param("key", newExtent.Key));
                         await advisory.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                     }
 
@@ -229,7 +229,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         connection, tx))
                     {
                         tombstone.Parameters.AddWithValue("cid", newExtent.ContainerId);
-                        tombstone.Parameters.AddWithValue("key", newExtent.Key);
+                        tombstone.Parameters.Add(PostgresqlKeys.Param("key", newExtent.Key));
                         await using (NpgsqlDataReader reader = await tombstone.ExecuteReaderAsync(token).ConfigureAwait(false))
                         {
                             if (await reader.ReadAsync(token).ConfigureAwait(false))
@@ -258,7 +258,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     // one retry signal the write path already understands so last-writer-wins holds without
                     // leaking a raw database error to the caller.
                     await tx.RollbackAsync(token).ConfigureAwait(false);
-                    throw new ConcurrentModificationException("A concurrent write to key '" + newExtent.Key + "' occurred; retry the operation.");
+                    throw new ConcurrentModificationException("A concurrent write to key '" + PepperX.Core.DataTypes.RedisKeyCodec.Display(newExtent.Key) + "' occurred; retry the operation.");
                 }
             }
         }
@@ -315,13 +315,26 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
             if (!String.IsNullOrEmpty(query.Prefix))
             {
-                where.Append(" AND e.object_key LIKE @prefix ESCAPE '\\'");
-                parameters.Add(new NpgsqlParameter("prefix", Converters.EscapeLike(query.Prefix) + "%"));
+                // A byte range the key index serves: keys at or after the prefix and before its byte successor
+                // (no upper bound when the prefix is all 0xFF).
+                where.Append(" AND e.object_key >= @prefixlo AND (@prefixhi IS NULL OR e.object_key < @prefixhi)");
+                PostgresqlKeys.AddPrefixRange(parameters, "prefixlo", "prefixhi", query.Prefix);
             }
             if (!String.IsNullOrEmpty(query.Suffix))
             {
-                where.Append(" AND e.object_key LIKE @suffix ESCAPE '\\'");
-                parameters.Add(new NpgsqlParameter("suffix", "%" + Converters.EscapeLike(query.Suffix)));
+                // bytea LIKE with the default backslash escape.
+                where.Append(" AND e.object_key LIKE @suffix");
+                parameters.Add(PostgresqlKeys.Bytes("suffix", PostgresqlKeys.SuffixPattern(query.Suffix)));
+            }
+            if (query.KeyAfter != null)
+            {
+                where.Append(" AND e.object_key > @kafter");
+                parameters.Add(PostgresqlKeys.Param("kafter", query.KeyAfter));
+            }
+            if (query.KeyAtOrAfter != null)
+            {
+                where.Append(" AND e.object_key >= @kfrom");
+                parameters.Add(PostgresqlKeys.Param("kfrom", query.KeyAtOrAfter));
             }
             if (query.CreatedAfterUtc.HasValue)
             {
@@ -428,7 +441,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public async Task<ExpiryUpdateResult> UpdateExpiryAsync(string containerId, string key, DateTime? expiresUtc, ExpiryConditionEnum condition, Func<Extent, DateTime?, CancellationToken, Task>? beforeCommit, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
-            if (String.IsNullOrEmpty(key)) throw new ArgumentNullException(nameof(key));
+            if (key == null) throw new ArgumentNullException(nameof(key));
 
             ExpiryUpdateResult result = new ExpiryUpdateResult();
 
@@ -439,10 +452,10 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 // of the same key are serialized, so the change lands on exactly one extent and the sidecar
                 // written in beforeCommit matches the committed row.
                 await using (NpgsqlCommand advisory = new NpgsqlCommand(
-                    "SELECT pg_advisory_xact_lock(hashtext(@cid || E'\\n' || @key));", connection, tx))
+                    "SELECT pg_advisory_xact_lock(hashtext(@cid || E'\\n' || encode(@key, 'escape')));", connection, tx))
                 {
                     advisory.Parameters.AddWithValue("cid", containerId);
-                    advisory.Parameters.AddWithValue("key", key);
+                    advisory.Parameters.Add(PostgresqlKeys.Param("key", key));
                     await advisory.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                 }
 
@@ -452,7 +465,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     connection, tx))
                 {
                     select.Parameters.AddWithValue("cid", containerId);
-                    select.Parameters.AddWithValue("key", key);
+                    select.Parameters.Add(PostgresqlKeys.Param("key", key));
                     await using (NpgsqlDataReader reader = await select.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
                         if (await reader.ReadAsync(token).ConfigureAwait(false)) extent = Converters.ReadExtent(reader);
@@ -557,7 +570,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             {
                 cmd.Parameters.AddWithValue("id", pending.Id);
                 cmd.Parameters.AddWithValue("cid", pending.ContainerId);
-                cmd.Parameters.AddWithValue("key", pending.Key);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", pending.Key));
                 cmd.Parameters.AddWithValue("driver", pending.StorageDriver.ToString());
                 cmd.Parameters.AddWithValue("loc", pending.StorageLocation);
                 cmd.Parameters.AddWithValue("vt", (short)pending.ValueType);
@@ -642,7 +655,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 "AND expires_utc IS NOT NULL AND expires_utc <= now() RETURNING size_bytes, version;", connection, tx))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
-                cmd.Parameters.AddWithValue("key", key);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     if (await reader.ReadAsync(token).ConfigureAwait(false))
@@ -695,7 +708,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             {
                 cmd.Parameters.AddWithValue("id", extent.Id);
                 cmd.Parameters.AddWithValue("cid", extent.ContainerId);
-                cmd.Parameters.AddWithValue("key", extent.Key);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", extent.Key));
                 cmd.Parameters.AddWithValue("state", state.ToString());
                 cmd.Parameters.AddWithValue("size", extent.SizeBytes);
                 cmd.Parameters.AddWithValue("sha", extent.Sha256);
@@ -809,7 +822,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT COUNT(*) FROM extents e" + where + ";"))
             {
-                foreach (NpgsqlParameter p in parameters) cmd.Parameters.Add(new NpgsqlParameter(p.ParameterName, p.Value));
+                foreach (NpgsqlParameter p in parameters) cmd.Parameters.Add(p.Clone());
                 object? result = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
                 return result == null || result == DBNull.Value ? 0 : Convert.ToInt64(result);
             }

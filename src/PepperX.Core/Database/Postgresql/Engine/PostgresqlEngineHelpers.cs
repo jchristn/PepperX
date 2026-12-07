@@ -2,6 +2,7 @@ namespace PepperX.Core.Database.Postgresql
 {
     using System;
     using System.Text;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -72,13 +73,13 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// UTF-8 bytes of a key (keys are strings in PepperX; patterns match their bytes).
+        /// The bytes of a key string (<see cref="RedisKeyCodec"/>; patterns match these bytes).
         /// </summary>
         /// <param name="key">Key.</param>
         /// <returns>Bytes.</returns>
         internal static byte[] KeyBytes(string key)
         {
-            return Encoding.UTF8.GetBytes(key);
+            return RedisKeyCodec.Encode(key);
         }
 
         /// <summary>
@@ -88,7 +89,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>Key.</returns>
         internal static string KeyFromBytes(byte[] bytes)
         {
-            return Encoding.UTF8.GetString(bytes);
+            return RedisKeyCodec.Decode(bytes);
         }
 
         #endregion

@@ -13,25 +13,11 @@ import { useTranslation } from 'react-i18next';
 
 import useFormatters from '@hooks/useFormatters.js';
 import AutoRefresh from './AutoRefresh.jsx';
+import TimeRangeControl, { TIME_RANGES, getTimeRange, rangeWindow } from './TimeRangeControl.jsx';
 import { RefreshIcon } from './Icons.jsx';
 
-/** Selectable windows, with the bucket width each one asks the server for. */
-export const TIME_RANGES = [
-  { value: 'hour', labelKey: 'range.hour', hours: 1, stepMs: 60_000, bucketMinutes: 1 },
-  { value: 'day', labelKey: 'range.day', hours: 24, stepMs: 900_000, bucketMinutes: 15 },
-  { value: 'week', labelKey: 'range.week', hours: 168, stepMs: 3_600_000, bucketMinutes: 60 },
-  { value: 'month', labelKey: 'range.month', hours: 720, stepMs: 21_600_000, bucketMinutes: 360 },
-];
-
-export function getTimeRange(value) {
-  return TIME_RANGES.find((range) => range.value === value) ?? TIME_RANGES[1];
-}
-
-/** Start and end of a range, relative to now. */
-export function rangeWindow(rangeId, now = Date.now()) {
-  const range = getTimeRange(rangeId);
-  return { from: new Date(now - range.hours * 3_600_000), to: new Date(now), range };
-}
+// The range list and helpers moved to TimeRangeControl (M25.10); re-exported so existing imports work.
+export { TIME_RANGES, getTimeRange, rangeWindow };
 
 const WIDTH = 1000;
 const HEIGHT = 220;
@@ -103,20 +89,27 @@ export default function ActivityChart({
   loading = false,
   title = null,
   showStats = true,
+  showRangeControl = true,
+  window: customWindow = null,
 }) {
   const { t } = useTranslation();
   const formatters = useFormatters();
   const [hovered, setHovered] = useState(null);
 
   const range = getTimeRange(rangeId);
+  // A custom window (Analytics' request history tab) overrides the range: `{ fromMs, toMs, stepMs }`.
+  const windowFrom = customWindow?.fromMs ?? null;
+  const windowTo = customWindow?.toMs ?? null;
+  const stepMs = customWindow?.stepMs ?? range.stepMs;
+  const spanHours = windowFrom !== null && windowTo !== null ? (windowTo - windowFrom) / 3_600_000 : range.hours;
 
   const buckets = useMemo(() => {
-    const end = Date.now();
-    const start = end - range.hours * 3_600_000;
-    const skeleton = generateBuckets(start, end, range.stepMs);
+    const end = windowTo ?? Date.now();
+    const start = windowFrom ?? end - range.hours * 3_600_000;
+    const skeleton = generateBuckets(start, end, stepMs);
     const serverBuckets = summary?.Buckets ?? summary?.buckets ?? [];
-    return mergeBuckets(skeleton, serverBuckets, range.stepMs);
-  }, [summary, range.hours, range.stepMs]);
+    return mergeBuckets(skeleton, serverBuckets, stepMs);
+  }, [summary, range.hours, stepMs, windowFrom, windowTo]);
 
   const totals = useMemo(() => {
     let success = 0;
@@ -149,7 +142,7 @@ export default function ActivityChart({
   const barWidth = Math.min(40, Math.max(2, groupWidth * 0.7));
 
   // Windows longer than two days need a date as well as a time, which roughly doubles label width.
-  const compoundLabels = range.hours > 48;
+  const compoundLabels = spanHours > 48;
   const axisLabel = (bucket) => {
     const date = new Date(bucket.startMs);
     return compoundLabels
@@ -172,22 +165,13 @@ export default function ActivityChart({
 
   return (
     <div className="activity-chart">
+      {title || showRangeControl || onRefresh ? (
       <div className="activity-chart-header">
         {title ? <h2 className="card-title">{title}</h2> : <span />}
         <div className="row">
-          <div className="segmented" role="group" aria-label={t('home.activity')}>
-            {TIME_RANGES.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                className={option.value === rangeId ? 'is-active' : undefined}
-                onClick={() => onRangeChange?.(option.value)}
-                aria-pressed={option.value === rangeId}
-              >
-                {t(option.labelKey)}
-              </button>
-            ))}
-          </div>
+          {showRangeControl ? (
+            <TimeRangeControl value={rangeId} onChange={onRangeChange} label={t('home.activity')} />
+          ) : null}
           {onRefresh ? (
             <AutoRefresh onRefresh={onRefresh} storageKey={autoRefreshKey} disabled={loading} />
           ) : null}
@@ -205,6 +189,7 @@ export default function ActivityChart({
           ) : null}
         </div>
       </div>
+      ) : null}
 
       {showStats ? (
         <div className="activity-chart-stats">

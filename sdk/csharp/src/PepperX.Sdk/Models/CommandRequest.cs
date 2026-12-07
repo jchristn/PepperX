@@ -20,8 +20,8 @@ namespace PepperX.Sdk.Models
         /// a binary key carried in <see cref="KeyBase64"/>.</summary>
         public string? Key { get; set; } = null;
 
-        /// <summary>Standard base64 of the key bytes, for a key that is not valid UTF-8; otherwise null. Never set
-        /// together with <see cref="Key"/>.</summary>
+        /// <summary>Standard base64 of the key bytes, for a key that is not valid UTF-8; otherwise null. When set
+        /// together with <see cref="Key"/>, both must name the same bytes or the server refuses the request (400).</summary>
         public string? KeyBase64 { get; set; } = null;
 
         /// <summary>

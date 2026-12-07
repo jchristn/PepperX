@@ -51,6 +51,10 @@ namespace PepperX.Core.Database.Postgresql
 
         #region Private-Members
 
+        // Most connections one document load uses at once, and the fewest keys worth a connection of their own.
+        private const int _LoadParallelism = 8;
+        private const int _LoadChunkKeys = 100;
+
         private readonly PostgresqlDataTypeEngine _Engine;
         private readonly ConcurrentDictionary<string, SearchContainerState> _States = new ConcurrentDictionary<string, SearchContainerState>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, long> _Versions = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
@@ -172,11 +176,52 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <inheritdoc/>
-        protected override async Task<Dictionary<string, SearchLoadedDocument>> LoadAsync(DataTypeContext context, IReadOnlyList<string> keys, CancellationToken token)
+        protected override Task<Dictionary<string, SearchLoadedDocument>> LoadAsync(DataTypeContext context, IReadOnlyList<string> keys, CancellationToken token)
+        {
+            return LoadChunkedAsync(context.Container.Id, keys, null, token);
+        }
+
+        /// <inheritdoc/>
+        protected override Task<Dictionary<string, SearchLoadedDocument>> LoadAsync(DataTypeContext context, IReadOnlyList<string> keys, HashSet<string>? hashFields, CancellationToken token)
+        {
+            return LoadChunkedAsync(context.Container.Id, keys, hashFields, token);
+        }
+
+        /// <summary>
+        /// Load documents, splitting a large set of keys over up to <see cref="_LoadParallelism"/> connections. Each
+        /// document costs PostgreSQL a few random index and heap pages whichever way it is read (1,000 documents of
+        /// a 1,000,000-document index took about 12 ms warm in two statements on one connection, more when the pages
+        /// are not in shared buffers), so the chunks run at once to cut the latency of an aggregate or a large page.
+        /// </summary>
+        private async Task<Dictionary<string, SearchLoadedDocument>> LoadChunkedAsync(string containerId, IReadOnlyList<string> keys, HashSet<string>? hashFields, CancellationToken token)
+        {
+            int chunks = Math.Min(_LoadParallelism, (keys.Count + _LoadChunkKeys - 1) / _LoadChunkKeys);
+            if (chunks <= 1) return await LoadOnConnectionAsync(containerId, keys, hashFields, token).ConfigureAwait(false);
+
+            int per = (keys.Count + chunks - 1) / chunks;
+            List<Task<Dictionary<string, SearchLoadedDocument>>> tasks = new List<Task<Dictionary<string, SearchLoadedDocument>>>(chunks);
+            for (int start = 0; start < keys.Count; start += per)
+            {
+                int count = Math.Min(per, keys.Count - start);
+                List<string> slice = new List<string>(count);
+                for (int i = start; i < start + count; i++) slice.Add(keys[i]);
+                tasks.Add(LoadOnConnectionAsync(containerId, slice, hashFields, token));
+            }
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+
+            Dictionary<string, SearchLoadedDocument> docs = new Dictionary<string, SearchLoadedDocument>(keys.Count, StringComparer.Ordinal);
+            foreach (Task<Dictionary<string, SearchLoadedDocument>> task in tasks)
+            {
+                foreach (KeyValuePair<string, SearchLoadedDocument> pair in task.Result) docs[pair.Key] = pair.Value;
+            }
+            return docs;
+        }
+
+        private async Task<Dictionary<string, SearchLoadedDocument>> LoadOnConnectionAsync(string containerId, IReadOnlyList<string> keys, HashSet<string>? hashFields, CancellationToken token)
         {
             await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
-                return await LoadRowsAsync(conn, null, context.Container.Id, keys, token).ConfigureAwait(false);
+                return await LoadRowsAsync(conn, null, containerId, keys, token, hashFields).ConfigureAwait(false);
             }
         }
 
@@ -647,12 +692,14 @@ namespace PepperX.Core.Database.Postgresql
                         {
                             cmd.Parameters.AddWithValue("c", cid);
                             cmd.Parameters.AddWithValue("t", (short)type);
-                            cmd.Parameters.AddWithValue("p", EscapeLike(prefix) + "%");
+                            byte[] low = PostgresqlKeys.PrefixLow(prefix);
+                            cmd.Parameters.Add(PostgresqlKeys.Bytes("lo", low));
+                            cmd.Parameters.Add(PostgresqlKeys.Bytes("hi", PostgresqlKeys.PrefixHigh(low)));
                             await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                             {
                                 while (await r.ReadAsync(token).ConfigureAwait(false))
                                 {
-                                    string key = r.GetString(1);
+                                    string key = PostgresqlKeys.Read(r, 1);
                                     if (seen.Add(key)) keys.Add(key);
                                 }
                             }
@@ -751,7 +798,7 @@ namespace PepperX.Core.Database.Postgresql
                         {
                             while (await r.ReadAsync(token).ConfigureAwait(false))
                             {
-                                string key = r.GetString(0);
+                                string key = PostgresqlKeys.Read(r, 0);
                                 if (handle.CoversKey(key)) changed.Add(key);
                             }
                         }
@@ -812,30 +859,23 @@ namespace PepperX.Core.Database.Postgresql
             }
         }
 
-        private static string EscapeLike(string s)
-        {
-            return s.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
-        }
-
-        private static async Task<Dictionary<string, SearchLoadedDocument>> LoadRowsAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, string cid, IReadOnlyList<string> keys, CancellationToken token)
+        private static async Task<Dictionary<string, SearchLoadedDocument>> LoadRowsAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, string cid, IReadOnlyList<string> keys, CancellationToken token, HashSet<string>? hashFields = null)
         {
             Dictionary<string, SearchLoadedDocument> docs = new Dictionary<string, SearchLoadedDocument>(StringComparer.Ordinal);
             if (keys.Count == 0) return docs;
             Dictionary<string, SearchLoadedDocument> byId = new Dictionary<string, SearchLoadedDocument>(StringComparer.Ordinal);
             List<string> hashIds = new List<string>();
             List<string> jsonIds = new List<string>();
-            string[] keyArray = new string[keys.Count];
-            for (int i = 0; i < keys.Count; i++) keyArray[i] = keys[i];
             await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.RowsForKeys, conn, tx))
             {
                 cmd.Parameters.AddWithValue("c", cid);
-                cmd.Parameters.AddWithValue("keys", keyArray);
+                cmd.Parameters.Add(PostgresqlKeys.Array("keys", keys));
                 await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     while (await r.ReadAsync(token).ConfigureAwait(false))
                     {
                         string id = r.GetString(0);
-                        string key = r.GetString(1);
+                        string key = PostgresqlKeys.Read(r, 1);
                         ValueTypeEnum type = (ValueTypeEnum)r.GetInt16(2);
                         if (type != ValueTypeEnum.Hash && type != ValueTypeEnum.Json) continue;
                         SearchLoadedDocument doc = new SearchLoadedDocument(key, type);
@@ -849,9 +889,16 @@ namespace PepperX.Core.Database.Postgresql
             }
             if (hashIds.Count > 0)
             {
-                await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.HashFields, conn, tx))
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(hashFields != null ? SearchQueries.HashFieldSubset : SearchQueries.HashFields, conn, tx))
                 {
                     cmd.Parameters.AddWithValue("ids", hashIds.ToArray());
+                    if (hashFields != null)
+                    {
+                        byte[][] names = new byte[hashFields.Count][];
+                        int n = 0;
+                        foreach (string f in hashFields) names[n++] = System.Text.Encoding.UTF8.GetBytes(f);
+                        cmd.Parameters.AddWithValue("fields", names);
+                    }
                     await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
                         while (await r.ReadAsync(token).ConfigureAwait(false))

@@ -1,0 +1,5 @@
+{
+  "Error": "BadRequest",
+  "Message": "Pass either range or fromUtc and toUtc, not both.",
+  "StatusCode": 400
+}

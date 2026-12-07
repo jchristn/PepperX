@@ -28,6 +28,9 @@ Every script reads three environment variables:
 | `PEPPERX_DASHBOARD` | `http://localhost:3000` | The dev server |
 | `PEPPERX_ENDPOINT` | `http://localhost:8100` | The node's REST endpoint |
 | `PEPPERX_QA_PREFIX` | none | Prefix for screenshot and report names, so a Durable and a Memory sweep can share one directory |
+| `PEPPERX_ANALYTICS_MOCK_MODE` | none | With the mock, answer as `Durable` (three nodes, one not live) or `Memory`, whatever the node's mode |
+| `PEPPERX_DOWNLOAD_BASES` | `PEPPERX_DASHBOARD=PEPPERX_ENDPOINT` | `downloads.mjs` only: space-separated `dashboard=endpoint` pairs, for example a loopback and a LAN address, so an insecure non-localhost origin is covered |
+| `PEPPERX_ANALYTICS_MOCK` | none | Turns on the dashboard's dev-only analytics mock (`data`, `empty`, `disabled`, `partial`, `nokeys`) so the Analytics tabs have data on a node without `/v1.0/admin/analytics`. Needs the dev server, not a production build |
 
 Run each sweep once against a Durable node and once against a Memory node: several views and dialogs
 differ by mode.
@@ -40,7 +43,12 @@ PEPPERX_ENDPOINT=http://localhost:8100 PEPPERX_QA_PREFIX=memory node qa/visual.m
 ## visual.mjs
 
 Every route at 1280 / 768 / 390 px in both light and dark themes. Fails on any console error,
-uncaught exception, or horizontal page overflow.
+uncaught exception, or horizontal page overflow. The routes include every Analytics tab
+(`/analytics/<tab>?range=day`), a deep link with filters, a custom window, and the `/requests`
+redirect. Without the mock, a node that lacks the analytics routes answers them with 404 and the views
+show their "not available on this node" state; those 404s are counted in the report, not failed. On
+the Analytics routes it also fails on any element that scrolls sideways, at every width; a data table
+wider than the viewport scrolls inside its frame and is listed in the report as a note.
 
 ```bash
 node qa/visual.mjs ./qa-output
@@ -49,8 +57,8 @@ node qa/visual.mjs ./qa-output
 ## locales.mjs
 
 Every supported locale (en, es, fr, de, zh, ja, read from `src/i18n/localeRegistry.js`) across the
-main routes. Checks that
-`document.documentElement` carries the right `lang` and `dir`, and that nothing overflows.
+main routes and every Analytics tab. Checks that `document.documentElement` carries the right `lang`
+and `dir`, that nothing overflows, and that no raw `analytics.*` translation key is printed.
 
 ```bash
 node qa/locales.mjs ./qa-output-locales
@@ -66,6 +74,22 @@ console, the envelope editor, the restart confirmation, the mode-switch confirma
 confirmed), and the backup form (Durable only). For each it checks that focus starts inside the dialog,
 Tab and Shift+Tab stay inside it, Escape closes it, and focus returns to the control that opened it, and
 it records the Tab order in the report.
+
+It also checks the Analytics view selector (four groups, no tab roles, the region labelled by the
+heading; choosing a view keeps the query string and focus, type-ahead works, and the back button
+returns) and, with `PEPPERX_ANALYTICS_MOCK` set, a chart by keyboard (arrow keys move between buckets
+with a tooltip, Enter sets a custom window shown as a chip, the chip clears it), the protocol filter
+(after choosing REST the data table of "Requests by protocol" has the bucket and REST columns only, and
+a chip shows the filter), the disk chart's node selector in Durable mode (it writes the shared `node`
+parameter), and the Analytics reset confirmation in Settings.
+
+## downloads.mjs
+
+On every Analytics view, in both themes, downloads one CSV and one PNG through a chart's share menu
+(Playwright's download event) and checks them: the CSV has a UTF-8 byte order mark, a header row, and
+a safe `pepperx-...` file name; the PNG has the PNG signature, decodes, is at least 2x, and is not
+blank. Hot spots has tables only, so it must offer CSV and no PNG. Run it with a loopback base and a
+LAN address in `PEPPERX_DOWNLOAD_BASES` to cover plain http on a non-localhost host.
 
 The value viewers read one key per type from the container `resp0` (RESP database 0; override with
 `PEPPERX_QA_CONTAINER`): `str:1`, `h:1`, `l:1`, `s:1`, `z:1`, `stream:1`, `geo:1`, `hll:1`, `json:1`,

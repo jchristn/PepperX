@@ -35,13 +35,16 @@ namespace PepperX.Core.Helpers
             // K-sortable ids order by millisecond, then by a random tail, so two ids from the same millisecond can
             // sort backwards. Extent ids order enumeration ("newest first" and keyset paging), and a Memory-mode
             // node creates many per millisecond, so ids from this process are kept strictly increasing: a draw
-            // that does not sort after the last one is redrawn (bounded; the clock moves on within a millisecond).
+            // that does not sort after the last one becomes the last one's successor instead. (Redrawing until one
+            // sorted higher, as before M21, took thousands of draws under the lock once the last tail was high,
+            // and capped a Memory node at a few thousand new keys per second.)
+            string drawn = _Generator.GenerateKSortable(Constants.ExtentIdPrefix, Constants.IdLength);
             lock (_ExtentSync)
             {
-                string id = _Generator.GenerateKSortable(Constants.ExtentIdPrefix, Constants.IdLength);
-                for (int i = 0; i < 4096 && System.String.CompareOrdinal(id, _LastExtentId) <= 0; i++)
+                string id = drawn;
+                if (System.String.CompareOrdinal(id, _LastExtentId) <= 0)
                 {
-                    id = _Generator.GenerateKSortable(Constants.ExtentIdPrefix, Constants.IdLength);
+                    id = Successor(_LastExtentId) ?? RedrawAfter(_LastExtentId);
                 }
 
                 _LastExtentId = id;
@@ -121,6 +124,47 @@ namespace PepperX.Core.Helpers
         public static string GenerateSubscriptionId()
         {
             return _Generator.GenerateKSortable(Constants.SubscriptionIdPrefix, Constants.IdLength);
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private const string _Alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+        /// <summary>
+        /// The next id after <paramref name="last"/> in ordinal order, with the same prefix and timestamp: the
+        /// random tail (after the last underscore) incremented as a base-62 number. Null when the tail is all
+        /// maximal or not alphanumeric.
+        /// </summary>
+        private static string? Successor(string last)
+        {
+            if (System.String.IsNullOrEmpty(last)) return null;
+            int tail = last.LastIndexOf('_') + 1;
+            if (tail <= 0 || tail >= last.Length) return null;
+            char[] chars = last.ToCharArray();
+            for (int i = chars.Length - 1; i >= tail; i--)
+            {
+                int digit = _Alphabet.IndexOf(chars[i]);
+                if (digit < 0) return null;
+                if (digit < _Alphabet.Length - 1)
+                {
+                    chars[i] = _Alphabet[digit + 1];
+                    return new string(chars);
+                }
+                chars[i] = _Alphabet[0];
+            }
+            return null;
+        }
+
+        private static string RedrawAfter(string last)
+        {
+            string id = _Generator.GenerateKSortable(Constants.ExtentIdPrefix, Constants.IdLength);
+            for (int i = 0; i < 4096 && System.String.CompareOrdinal(id, last) <= 0; i++)
+            {
+                id = _Generator.GenerateKSortable(Constants.ExtentIdPrefix, Constants.IdLength);
+            }
+            return id;
         }
 
         #endregion

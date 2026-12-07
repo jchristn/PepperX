@@ -66,7 +66,7 @@ export default function ObjectValueModal({
       subtitle={
         formatKeyRef(objectKey).kind === 'text' ? <CopyableId value={detail.Key} /> : <KeyLabel item={objectKey} />
       }
-      size="large"
+      size="full"
       footer={
         <>
           {structured && onEditValue && loaded?.kind === 'envelope' ? (

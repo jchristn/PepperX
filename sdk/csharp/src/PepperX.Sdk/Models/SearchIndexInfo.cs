@@ -47,7 +47,7 @@ namespace PepperX.Sdk.Models
 
         /// <summary>
         /// The key prefixes as exact bytes, in the order of <see cref="Prefixes"/>. Taken from
-        /// <c>PrefixesBase64</c> where the server sends it (for prefixes that are not valid UTF-8), from the
+        /// the top-level <c>PrefixesBase64</c> where the server sends it (for prefixes that are not valid UTF-8), from the
         /// base64 reply of the command interface, and otherwise from the UTF-8 bytes of <see cref="Prefixes"/>.
         /// </summary>
         public List<byte[]> PrefixBytes
@@ -171,7 +171,7 @@ namespace PepperX.Sdk.Models
                 Dictionary<string, CommandReply> def = definition.AsMap();
                 info.KeyType = Text(def, "key_type") ?? String.Empty;
                 info.Prefixes = Strings(Get(def, "prefixes"));
-                info.PrefixBytes = PrefixByteList(Get(def, "prefixes"), Get(def, "PrefixesBase64") ?? Get(info.Fields, "PrefixesBase64"));
+                info.PrefixBytes = PrefixByteList(Get(def, "prefixes"), Get(info.Fields, "PrefixesBase64"));
                 info.Filter = Text(def, "filter");
                 info.DefaultLanguage = Text(def, "default_language");
                 info.DefaultScore = Double(def, "default_score") ?? 1;

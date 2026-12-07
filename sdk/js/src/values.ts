@@ -1038,8 +1038,8 @@ function replyStrings(reply: CommandReply | undefined): string[] {
 }
 
 /**
- * Read the prefixes of an index definition. `PrefixesBase64` (beside `prefixes`, inside the
- * definition or at the top level) is parallel to the text list: a string at a position holds that
+ * Read the prefixes of an index definition. `PrefixesBase64` (a top-level field of the response,
+ * M24.6 clarification 4) is parallel to the text list: a string at a position holds that
  * prefix's bytes, and a null leaves the text prefix in force. A base64 reply (`ReplyEncoding:
  * "Base64"`) decodes each prefix to its exact bytes.
  */
@@ -1048,8 +1048,7 @@ function readPrefixes(
   fields: Map<string, CommandReply>,
 ): { key: string | null; keyBytes: Uint8Array | null }[] {
   const textReply = definition.get('prefixes') ?? definition.get('Prefixes');
-  const base64Reply =
-    definition.get('PrefixesBase64') ?? definition.get('prefixes_base64') ?? fields.get('PrefixesBase64') ?? fields.get('prefixes_base64');
+  const base64Reply = fields.get('PrefixesBase64');
   const texts: CommandReply[] = textReply && Array.isArray(textReply.raw) ? textReply.asArray() : textReply && textReply.raw !== null ? [textReply] : [];
   const encoded: unknown[] = base64Reply && Array.isArray(base64Reply.raw) ? (base64Reply.raw as unknown[]) : [];
   const length = Math.max(texts.length, encoded.length);

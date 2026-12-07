@@ -17,6 +17,7 @@ from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Set, Type
 
 import websockets
 
+from .analytics import AnalyticsWebsocketMethods
 from .datatypes import DataTypeCommands
 from .errors import PepperXError, create_error
 from .keys import KeyLike, key_fields, key_text, key_to_bytes
@@ -73,7 +74,7 @@ NotificationCallback = Callable[[ObjectNotification], Any]
 OverflowCallback = Callable[[OverflowNotification], Any]
 
 
-class AsyncPepperXWebsocketClient(DataTypeCommands):
+class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
     """Asynchronous client for the PepperX WebSocket surface.
 
     Call :meth:`connect` before issuing operations, then :meth:`close` when finished, or use the

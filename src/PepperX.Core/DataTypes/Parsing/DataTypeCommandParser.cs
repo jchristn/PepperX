@@ -45,6 +45,8 @@ namespace PepperX.Core.DataTypes.Parsing
 
         private static readonly List<DataTypeCommandSpec> _Specs = BuildSpecs();
         private static readonly Dictionary<string, DataTypeCommandSpec> _ByName = BuildIndex(_Specs);
+        private static readonly Dictionary<string, DataTypeCommandSpec>.AlternateLookup<ReadOnlySpan<char>> _ByNameLookup = _ByName.GetAlternateLookup<ReadOnlySpan<char>>();
+        private static readonly int _MaxStackNameLength = 64;
 
         #endregion
 
@@ -64,15 +66,34 @@ namespace PepperX.Core.DataTypes.Parsing
         }
 
         /// <summary>
+        /// Find a command by its name's bytes, ignoring case, without allocating for an ASCII name.
+        /// </summary>
+        /// <param name="name">Command name bytes.</param>
+        /// <param name="spec">Its table entry.</param>
+        /// <returns>True when the command is a data-type command.</returns>
+        public static bool TryGetSpec(ReadOnlySpan<byte> name, out DataTypeCommandSpec? spec)
+        {
+            spec = null;
+            if (name.Length == 0) return false;
+            if (name.Length > _MaxStackNameLength) return TryGetSpec(Encoding.UTF8.GetString(name), out spec);
+            Span<char> chars = stackalloc char[name.Length];
+            for (int i = 0; i < name.Length; i++)
+            {
+                if (name[i] >= 0x80) return TryGetSpec(Encoding.UTF8.GetString(name), out spec);
+                chars[i] = (char)name[i];
+            }
+            return _ByNameLookup.TryGetValue(chars, out spec);
+        }
+
+        /// <summary>
         /// Parse a command.
         /// </summary>
         /// <param name="args">Arguments, index 0 being the command name.</param>
-        /// <param name="keyEncoding">Key encoding, or null for UTF-8.</param>
         /// <returns>The parsed command.</returns>
         /// <exception cref="CommandException">Unknown command, wrong arity, or invalid arguments, with Redis's text.</exception>
-        public static DataTypeCommand Parse(IReadOnlyList<ReadOnlyMemory<byte>> args, Encoding? keyEncoding = null)
+        public static DataTypeCommand Parse(IReadOnlyList<ReadOnlyMemory<byte>> args)
         {
-            return Parse(new CommandArguments(args, keyEncoding));
+            return Parse(new CommandArguments(args));
         }
 
         /// <summary>
@@ -95,7 +116,7 @@ namespace PepperX.Core.DataTypes.Parsing
             if (args == null) throw new ArgumentNullException(nameof(args));
             if (args.Count == 0) throw new ArgumentException("A command needs a name.", nameof(args));
             DataTypeCommandSpec? spec;
-            if (!TryGetSpec(args.Text(0), out spec) || spec == null)
+            if (!TryGetSpec(args.Span(0), out spec) || spec == null)
             {
                 List<string> rest = new List<string>();
                 for (int i = 1; i < args.Count; i++) rest.Add(args.Text(i));

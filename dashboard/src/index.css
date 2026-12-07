@@ -39,6 +39,10 @@
   --color-chart-2: #1a7f47;
   --color-chart-3: #a86a00;
   --color-chart-4: #7a4bbd;
+  --color-chart-5: #c2410c;
+  --color-chart-6: #0f766e;
+  --color-chart-7: #a3236a;
+  --color-chart-8: #55730f;
   --color-chart-grid: #e4e8ee;
 
   /* Typography */
@@ -105,6 +109,10 @@
   --color-chart-2: #4ac585;
   --color-chart-3: #e0a34a;
   --color-chart-4: #b48ae8;
+  --color-chart-5: #f59a5b;
+  --color-chart-6: #3cc9b4;
+  --color-chart-7: #ee7fb9;
+  --color-chart-8: #a7d94c;
   --color-chart-grid: #253040;
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);

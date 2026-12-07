@@ -12,20 +12,20 @@ namespace PepperX.Core.DataTypes.Search.Engine
     {
         #region Internal-Methods
 
-        /// <summary>A simple string.</summary>
-        /// <param name="text">Text.</param>
+        /// <summary>A simple string (text or a key string, such as an <c>FT.INFO</c> prefix).</summary>
+        /// <param name="text">Text or key string; a key's escaped bytes become those bytes (<see cref="RedisKeyCodec"/>).</param>
         /// <returns>Value.</returns>
         internal static SearchValue Simple(string text)
         {
-            return new SearchValue { Kind = SearchValueKindEnum.Simple, Bytes = Encoding.UTF8.GetBytes(text) };
+            return new SearchValue { Kind = SearchValueKindEnum.Simple, Bytes = RedisKeyCodec.Encode(text) };
         }
 
-        /// <summary>A bulk string.</summary>
-        /// <param name="text">Text.</param>
+        /// <summary>A bulk string (text or a key string, such as a document id).</summary>
+        /// <param name="text">Text or key string; a key's escaped bytes become those bytes (<see cref="RedisKeyCodec"/>).</param>
         /// <returns>Value.</returns>
         internal static SearchValue Bulk(string text)
         {
-            return new SearchValue { Kind = SearchValueKindEnum.Bulk, Bytes = Encoding.UTF8.GetBytes(text) };
+            return new SearchValue { Kind = SearchValueKindEnum.Bulk, Bytes = RedisKeyCodec.Encode(text) };
         }
 
         /// <summary>A bulk string of bytes.</summary>

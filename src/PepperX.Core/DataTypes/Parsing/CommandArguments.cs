@@ -29,11 +29,6 @@ namespace PepperX.Core.DataTypes.Parsing
         public ReadOnlyMemory<byte> this[int index] => _Args[index];
 
         /// <summary>
-        /// Encoding used to turn key bytes into PepperX object keys (UTF-8 unless the caller chose otherwise).
-        /// </summary>
-        public Encoding KeyEncoding { get; }
-
-        /// <summary>
         /// The command name in upper case.
         /// </summary>
         public string Name => Text(0).ToUpperInvariant();
@@ -52,15 +47,14 @@ namespace PepperX.Core.DataTypes.Parsing
         /// Instantiate over raw arguments (not copied).
         /// </summary>
         /// <param name="args">Arguments, index 0 being the command name.</param>
-        /// <param name="keyEncoding">Key encoding, or null for UTF-8.</param>
-        public CommandArguments(IReadOnlyList<ReadOnlyMemory<byte>> args, Encoding? keyEncoding = null)
+        public CommandArguments(IReadOnlyList<ReadOnlyMemory<byte>> args)
         {
             _Args = args ?? throw new ArgumentNullException(nameof(args));
-            KeyEncoding = keyEncoding ?? new UTF8Encoding(false);
         }
 
         /// <summary>
-        /// Instantiate from text arguments, each encoded as UTF-8 (tests and JSON callers).
+        /// Instantiate from text arguments, each converted to bytes through <see cref="RedisKeyCodec"/> (tests and
+        /// JSON callers): text becomes its UTF-8, and a key string holding escaped bytes becomes those bytes.
         /// </summary>
         /// <param name="args">Arguments, index 0 being the command name.</param>
         /// <returns>Arguments.</returns>
@@ -68,7 +62,7 @@ namespace PepperX.Core.DataTypes.Parsing
         {
             if (args == null) throw new ArgumentNullException(nameof(args));
             List<ReadOnlyMemory<byte>> list = new List<ReadOnlyMemory<byte>>(args.Length);
-            foreach (string a in args) list.Add(Encoding.UTF8.GetBytes(a ?? ""));
+            foreach (string a in args) list.Add(RedisKeyCodec.Encode(a ?? ""));
             return new CommandArguments(list);
         }
 
@@ -120,13 +114,14 @@ namespace PepperX.Core.DataTypes.Parsing
         }
 
         /// <summary>
-        /// The argument as a key.
+        /// The argument as a key string (<see cref="RedisKeyCodec.Decode"/>: every byte string, including the
+        /// empty one, has its own key string).
         /// </summary>
         /// <param name="index">Index.</param>
         /// <returns>Key.</returns>
         public string Key(int index)
         {
-            return KeyEncoding.GetString(_Args[index].Span);
+            return RedisKeyCodec.Decode(_Args[index].Span);
         }
 
         /// <summary>

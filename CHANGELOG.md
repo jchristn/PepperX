@@ -109,7 +109,7 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   `Storage.VectorExactScanThreshold` (`PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD`),
   `Storage.PendingExtentTimeoutSeconds`, `Resp.NotifyKeyspaceEvents`, `Resp.MaxTransactionCommands`,
   `Resp.MaxSubscriptionsPerConnection`, `Resp.PubSubOutputBufferBytes`, `Resp.StreamNodeMaxEntries`,
-  and `RequestHistory.MemoryMaxEntries`. `GET /v1.0/admin/settings` gains the `Memory`,
+  `Resp.StreamNodeMaxBytes`, and `RequestHistory.MemoryMaxEntries`. `GET /v1.0/admin/settings` gains the `Memory`,
   `StructuredValues`, and `RespDataTypes` blocks, and `PUT` reports `AppliedLive` and `RestartRequired`.
 - **Mode reporting**: `Mode` (`Durable` or `Memory`) in `GET /v1.0/api/health`, the WebSocket `Health`
   reply, `GET /v1.0/admin/stats`, RESP `INFO server`, and the startup banner. The statistics gain
@@ -150,6 +150,22 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   blocking, two-node cases for every cross-node behavior, a differential fuzz suite, and the
   `tests/redis-py/interop.py`, `tests/ioredis/interop.mjs`, `tests/RedisBenchmark.sh`, and
   `tests/newman.sh` scripts (with `.bat` versions where applicable). 5,384 cases on the console runner.
+- **Analytics** (D41). Every request on every protocol (REST, S3, RESP per command, WebSockets, MCP
+  over HTTP and TCP) is recorded into per-minute rollups: counts, errors by status class, bytes in and
+  out, and latency split into time to first byte and total time (p50, p95, p99, p99.9 within 3.2%,
+  exact average and maximum), plus request and response size distributions. Rollups are kept in four
+  tiers (1, 15, 60, and 360 minutes, retained 26 hours, 8, 35, and 90 days by default), with sampled
+  gauges for connections, multipart uploads, capacity, container and object counts, and keyspace and
+  cache counters, plus slow requests, top keys, and client names. Durable mode stores them in
+  PostgreSQL per node and merges every node at query time; Memory mode keeps them in memory under
+  `Analytics.MemoryMaxBytes` (64 MiB), not counted against `MaxMemoryBytes` and lost on restart.
+  Routes under `/v1.0/admin/analytics` (`series`, `breakdown`, `histogram`, `gauges`, `live`,
+  `slow-requests`, `top-keys`, `catalog`, and `DELETE ?confirm=true`), the WebSocket `Analytics`
+  operation, and the MCP tool `pepperx_analytics` (29 tools). Settings block `Analytics` (on by
+  default; keys captured by default with `CaptureKeys`), `PEPPERX_ANALYTICS_ENABLED`, and
+  `pepperx.analytics.*` instruments for the recorder. The dashboard gains an **Analytics** page.
+  The SDKs gain the analytics reads over REST and WebSockets with typed models, the reset over REST,
+  and the `Analytics` settings block; Postman gains an **Analytics** folder. See `ANALYTICS.md`.
 - **Binary keys and the empty key.** A key is a byte string, as in Redis, in both modes: keys that
   are not valid UTF-8 round-trip exactly, `"\xff"`, `"\x80"`, and `"\xef\xbf\xbd"` are three keys,
   Durable keys may contain NUL, and `""` is a valid key over RESP and the command interface. `SCAN`
@@ -163,7 +179,7 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   XML 1.0 cannot carry, and S3 refuses a key containing NUL. The dashboard shows such keys in quoted
   form with a badge, and the SDKs accept byte keys and expose `KeyBytes`, `key_bytes`, and `keyBytes`.
   See `RESP_API.md` and `REST_API.md`.
-- New documents: `DATA_TYPES.md`, `SEARCH.md`, `MEMORY_MODE.md`, and `BACKUPS.md`.
+- New documents: `DATA_TYPES.md`, `SEARCH.md`, `MEMORY_MODE.md`, `BACKUPS.md`, and `ANALYTICS.md`.
 
 ### Changed
 
@@ -214,13 +230,65 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   counted in bytes, and enforced on every Durable path that creates or renames a key, with
   `ERR key exceeds Storage.MaxKeyBytes (1024 bytes) in Durable mode`. A long key on the Durable string
   path no longer reports `StringTooLong`, and structured values no longer fail inside PostgreSQL. Memory
-  mode has no key limit over RESP, as in Redis.
+  mode has no key limit over RESP, as in Redis. `GET /v1.0/admin/settings` reports it as `MaxKeyBytes`.
+- **Request History moved into Analytics.** In the dashboard, Request History is the first view of the
+  Analytics page and leaves the sidebar; the old `/requests` address redirects to
+  `/analytics/requests` with its query string. Its routes, storage, and REST-only capture are
+  unchanged.
+- **REST response sizes are recorded.** `pepperx.http.server.response.body.size` was always empty; it
+  is now recorded from the length of each response sent.
 
 ### Fixed
 
 - Keys with invalid UTF-8 bytes collided: every invalid sequence decoded to U+FFFD, so `SET "\xff" a`
   then `SET "\x80" b` made `GET "\xff"` return `b`. The empty key failed in Memory mode with the
   internal message `Value cannot be null. (Parameter 'Key')`.
+- S3 `ListObjects` and `ListObjectsV2` ignored `delimiter` (no `CommonPrefixes`), sent `IsTruncated`
+  without `NextContinuationToken`, ignored an incoming `continuation-token`, `start-after`, and
+  `marker`, and reported `KeyCount` 0, so `aws s3 ls` of a prefix listed nested keys and clients could
+  not page past `max-keys`. Listing now follows Amazon S3: common prefixes, v2 tokens and v1
+  `NextMarker`, a correct `KeyCount`, and UTF-8 byte order in both modes (Durable listed keys in the
+  database collation's order).
+- S3 `GetBucketTagging` on a bucket without tags returned an empty `TagSet`; it now fails with
+  `404 NoSuchTagSet`, as Amazon S3 does.
+- The S3 error for a copy onto itself without `REPLACE` now carries Amazon S3's message.
+- A Durable `EXEC` of 1,000 `SET`s took 7 to 12 s and could pass a client's 30 s timeout while another
+  node read the same keys (T-TXN-24). The time was the transaction itself, not lock contention: each
+  string file was flushed to disk (about 4 ms) one after another, and every queued command took its
+  key's lock again. String files a command or transaction writes are now flushed together, in parallel,
+  just before it commits, and locks the transaction already holds are not taken again: 3.1 to 4.8 s per
+  `EXEC` run alone and 6.0 to 7.1 s inside a full suite run, with or without readers.
+- Durable `FT.AGGREGATE` over many matches read their documents on one connection: 1,000 documents of
+  a 1,000,000-document index took 15 ms on average (p99 46.5 ms for a `GROUPBY` on a non-sortable
+  tag). Document loads of more than 100 keys now run in up to 8 parallel chunks: 4.5 ms on average, p99
+  26.5 ms.
+- Typed Memory engine calls stored the caller's byte arrays and returned the stored ones, so code calling
+  the engine in process (and REST, WebSockets, and MCP) could change a stored value by changing an array
+  it passed in or got back. Every typed call now copies both ways, as envelopes already did; the RESP
+  handler sets the new `DataTypeContext.SharesBuffers` and skips the copies.
+- Lazily expired set members notified `sexpired` (and `del`) on every command that read the set, in both
+  modes, where Redis notifies only commands that name the member (`SISMEMBER`, `SMISMEMBER`, `SMOVE`) or
+  work on the whole set (`SADD`, `SPOP`, `SRANDMEMBER`, the `STORE` forms of set algebra). Reads such as
+  `SMEMBERS`, `SCARD`, `SSCAN`, `SINTER`, and `EXISTS` are now silent, and `SREM` counts expired members it
+  names and notifies `srem`, as Redis 8.12.1 does.
+- `stream-node-max-bytes` was fixed at 4096 (`CONFIG SET` refused it). It is now `Resp.StreamNodeMaxBytes`,
+  settable live through `CONFIG SET` (memory units, Redis's range and errors) and
+  `PUT /v1.0/admin/settings` (`RespStreamNodeMaxBytes`), and both engines and `DUMP` lay out stream
+  nodes with it.
+- MCP `initialize` and `server/discover` advertised the prompts, resources, completions, and logging
+  capabilities, which PepperX does not serve; they now advertise only tools, and the methods behind the
+  others answer `-32601`. `MCP_API.md` no longer says a schema violation is a JSON-RPC error: it is a
+  tool error (`isError: true`), as MCP 2025-11-25 and later specify.
+- REST `HEAD` on a structured value sent no `Content-Length`; it now sends the length of the JSON
+  envelope a `GET` returns, and its `ETag`.
+- S3 `GetObject` with a suffix range (`Range: bytes=-N`, which `aws s3api get-object --range` and the SDKs
+  send) failed with `InternalError`; it now returns the last N bytes with `206` and `Content-Range`.
+- REST `HEAD` on a string object sent `Content-Length: 0`; it now sends the object's size, as a `GET`
+  would.
+- `GET /v1.0/containers/{container}/indexes/{name}` did not decode the index name, so a client that
+  percent-encoded `idx:users` got `404`.
+- A `Written` event for a string written over REST, S3, WebSockets, or MCP always carried
+  `Created: false` and no `Version`; it now reports both.
 - A read that missed the per-container cache cached the object's metadata without its labels and
   tags.
 - `Local` delete coordination released its lock on another thread after an `await`; it now uses an
@@ -263,6 +331,10 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   the indexes of database 0. `FT.SUG*` is not supported, and Chinese word segmentation is not ported.
 - A structured value restored from a backup loses its metadata object.
 - The `lrm` eviction policies of Redis 8.x are not supported.
+- With a specific `Websocket.Hostname` or `Mcp.Hostname` (not `*`), the WebSocket and MCP HTTP
+  listeners answer `404` to a request whose `Host` header names anything else, because both are built on
+  `HttpListener`, which matches `Host` against the bound name. The shipped `*` accepts any `Host`; REST
+  and S3 accept any `Host` either way.
 
 ### Fixed
 

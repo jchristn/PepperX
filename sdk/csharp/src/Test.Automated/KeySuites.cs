@@ -247,7 +247,7 @@ namespace PepperX.Sdk.Test.Automated
                         AssertBytes(new byte[] { 0x61 }, keys[2], "text key from KEYS");
                     }
 
-                    using (JsonDocument doc = JsonDocument.Parse("{\"index_name\":\"i\",\"index_definition\":{\"key_type\":\"HASH\",\"prefixes\":[null,\"doc:\"],\"PrefixesBase64\":[\"/w==\",null]}}"))
+                    using (JsonDocument doc = JsonDocument.Parse("{\"index_name\":\"i\",\"index_definition\":{\"key_type\":\"HASH\",\"prefixes\":[null,\"doc:\"]},\"PrefixesBase64\":[\"/w==\",null]}"))
                     {
                         SearchIndexInfo info = SearchIndexInfo.Parse(doc.RootElement);
                         AssertBytes(new byte[] { 0xff }, info.PrefixBytes[0], "binary prefix from PrefixesBase64");

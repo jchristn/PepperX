@@ -180,7 +180,7 @@ export function ObjectDetailModal({ detail, container, onClose, onDelete = null,
       onClose={onClose}
       title={t('objects.detailTitle')}
       subtitle={formatKeyRef(objectKey).kind === 'text' ? <CopyableId value={detail.Key} /> : <KeyLabel item={objectKey} />}
-      size="large"
+      size="full"
       footer={
         <>
           {gate.disabled ? (

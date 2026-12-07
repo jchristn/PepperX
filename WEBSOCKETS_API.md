@@ -9,6 +9,15 @@ This document describes PepperX 0.2.0, which is alpha software.
 
 Default port: **8002**. Endpoint: `ws://localhost:8002/`.
 
+**Host header.** With `Websocket.Hostname` set to `*` (the shipped setting) the listener binds every
+interface and accepts a handshake whatever its `Host` header names. With a specific hostname it binds
+that address only, and the handshake's `Host` must name it: the listener is built on `HttpListener`
+(through WatsonWebsocket), which matches the `Host` header against its bound names and answers `404`
+otherwise, and neither offers a way to bind one address while accepting any `Host` (with
+`127.0.0.1`, a handshake sent to `localhost` is refused). REST and S3 accept any `Host` in both cases. A client that must connect through another name (a container reaching the host as
+`host.docker.internal`, say) either uses a node with `Hostname` `*` or sends the bound name in its
+handshake (websocat's `--ws-c-uri`).
+
 ---
 
 ## Contents
@@ -21,6 +30,7 @@ Default port: **8002**. Endpoint: `ws://localhost:8002/`.
 - [Object expiry](#object-expiry)
 - [Backups](#backups)
 - [Memory mode](#memory-mode)
+- [Analytics](#analytics)
 - [Notifications](#notifications)
 - [Binary payloads](#binary-payloads)
 - [Examples](#examples)
@@ -57,7 +67,7 @@ envelopes.
 | `Operation` | enum | See [operations](#operations) |
 | `Container` | string | Container name, when the operation needs one |
 | `Key` | string | Object key (or backup id for the `Backup*` operations), when the operation needs one |
-| `KeyBase64` | string | The key bytes in standard base64, in place of `Key`, for a key that is not valid UTF-8. Never together with `Key` |
+| `KeyBase64` | string | The key bytes in base64 (standard or URL-safe alphabet), in place of `Key`, for a key that is not valid UTF-8. With `Key` as well, both must name the same bytes |
 | `Body` | object | Operation-specific payload |
 
 ### Binary keys and the empty key
@@ -67,8 +77,10 @@ Keys are byte strings, as in Redis. The rules are the REST ones
 
 - A key that is not valid UTF-8 goes in `KeyBase64` instead of `Key`. Every result that carries a key
   (metadata, listings, write and expiry results, top keys, events) has `Key` null and `KeyBase64` for
-  such a key, and `Key` alone for a text key. Sending `Key` and `KeyBase64` together, or `KeyBase64`
-  that is not valid base64, is `400 BadRequest`.
+  such a key, and `Key` alone for a text key. Every key source given (the envelope's `Key` and
+  `KeyBase64`, and for `Command` the body's) must name the same bytes; sources that differ, or
+  `KeyBase64` that is not valid base64, are `400 BadRequest`. For the `Backup*` operations `Key` is the
+  backup id.
 - The object operations (`ObjectWrite`, `ObjectRead`, `ObjectExists`, `ObjectReadMetadata`,
   `ObjectUpdateMetadata`, `ObjectDelete`, `ObjectUpdateExpiry`) cannot address the empty key `""`.
   They refuse it with `400 BadRequest` and a message pointing to the `Command` operation.
@@ -157,6 +169,7 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `Memory` | | | | `GET /v1.0/admin/memory` |
 | `MemoryTopKeys` | optional | | `{ Count, Container, ValueType }` | `GET /v1.0/admin/memory/top-keys` |
 | `MemoryUpdate` | | | memory settings (below) | `PUT /v1.0/admin/memory` |
+| `Analytics` | | | `{ View, ... }` (see [Analytics](#analytics)) | `GET /v1.0/admin/analytics/{view}` |
 | `Subscribe` | | | event filter | (WebSocket only) |
 | `Unsubscribe` | | | `{ SubscriptionId }` | (WebSocket only) |
 
@@ -374,6 +387,36 @@ MiB to 1 TiB), `EvictionPolicy` (one of Redis's eight names, such as `allkeys-lr
 
 `Health` reports the node's `Mode` (`Durable` or `Memory`), and `AdminStats` carries `Mode`,
 `KeysByType`, the `Memory` section in Memory mode, and the `Snapshots` and `Backups` sections.
+
+---
+
+## Analytics
+
+One operation, `Analytics`, serves every analytics read. The body names the `View` and carries the
+REST query parameters as PascalCase fields with the same values; the `Result` is the body the REST
+route returns. What the data means is in [`ANALYTICS.md`](ANALYTICS.md).
+
+| `View` | REST route | View-specific fields |
+|---|---|---|
+| `Series` | `GET /v1.0/admin/analytics/series` | `Metric` (`requests`, `errors`, `latency`, `throughput`) |
+| `Breakdown` | `.../breakdown` | `GroupBy`, `OrderBy`, `Limit` |
+| `Histogram` | `.../histogram` | `Measure` (`ttfb`, `total`, `requestBytes`, `responseBytes`) |
+| `Gauges` | `.../gauges` | `Metric` (comma-separated gauge names) |
+| `Live` | `.../live` | `MaxUploads` |
+| `SlowRequests` | `.../slow-requests` | `Limit` |
+| `TopKeys` | `.../top-keys` | `Container`, `Limit` |
+| `Catalog` | `.../catalog` | |
+
+The common fields are `Range`, `FromUtc`, `ToUtc`, `BucketMinutes`, `Protocol`, `Operation`,
+`Container`, `Node`, `StatusClass`, `GroupBy`, `Top`, `Latency`, and `ExcludeBlocking`.
+
+```json
+{ "RequestId": "a1", "Operation": "Analytics",
+  "Body": { "View": "Series", "Metric": "latency", "Range": "day", "Latency": "ttfb", "GroupBy": "protocol" } }
+```
+
+Invalid parameters fail as on REST, with `400 BadRequest` naming the field. Clearing analytics
+(`DELETE /v1.0/admin/analytics?confirm=true`) is REST only.
 
 ---
 
@@ -611,7 +654,7 @@ A failed operation returns a response envelope, not a closed connection:
 | `InsufficientStorage` | 507 | Memory mode: the write would exceed `Storage.Memory.MaxMemoryBytes` and nothing can be evicted |
 | `NotSupportedInMode` | 409 | A backup operation on a Memory-mode node, or `MemoryUpdate` on a Durable node |
 
-An object operation on the empty key, `Key` and `KeyBase64` together, and invalid `KeyBase64` are
+An object operation on the empty key, key sources that name different keys, and invalid `KeyBase64` are
 `400 BadRequest`.
 
 Malformed JSON, or an envelope the server cannot parse, also produces an error response (`400`

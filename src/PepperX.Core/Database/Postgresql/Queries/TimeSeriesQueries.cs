@@ -58,13 +58,13 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "SELECT @id, @cid, t.n, t.v, (t.p - 1)::integer FROM unnest(@names::text[], @values::text[]) WITH ORDINALITY AS t(n, v, p) ON CONFLICT (extent_id, name) DO NOTHING;";
 
         /// <summary>
-        /// Replace the rules. Parameters <c>@dests</c> text[], <c>@aggs</c> text[], <c>@buckets</c> bigint[],
+        /// Replace the rules. Parameters <c>@dests</c> bytea[], <c>@aggs</c> text[], <c>@buckets</c> bigint[],
         /// <c>@aligns</c> bigint[], <c>@states</c> bytea[].
         /// </summary>
         internal const string ReplaceRules =
             "DELETE FROM ts_rules WHERE source_extent_id = @id; " +
             "INSERT INTO ts_rules (source_extent_id, destination_key, aggregator, bucket_duration_ms, alignment_ms, state, position) " +
-            "SELECT @id, t.d, t.a, t.b, t.l, t.s, (t.p - 1)::integer FROM unnest(@dests::text[], @aggs::text[], @buckets::bigint[], @aligns::bigint[], @states::bytea[]) WITH ORDINALITY AS t(d, a, b, l, s, p) " +
+            "SELECT @id, t.d, t.a, t.b, t.l, t.s, (t.p - 1)::integer FROM unnest(@dests::bytea[], @aggs::text[], @buckets::bigint[], @aligns::bigint[], @states::bytea[]) WITH ORDINALITY AS t(d, a, b, l, s, p) " +
             "ON CONFLICT (source_extent_id, destination_key) DO NOTHING;";
 
         /// <summary>

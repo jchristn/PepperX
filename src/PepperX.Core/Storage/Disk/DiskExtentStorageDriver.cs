@@ -41,6 +41,7 @@ namespace PepperX.Core.Storage.Disk
 
         private static readonly PepperXSerializer _Serializer = new PepperXSerializer();
         private const string _ExtentExtension = ".pxe";
+        private const int _FlushParallelism = 16;
         private const string _PartExtension = ".part";
         private const string _ExpiryExtension = ".expiry";
         private const string _ManifestFile = "container.json";
@@ -116,7 +117,21 @@ namespace PepperX.Core.Storage.Disk
         /// <param name="token">Cancellation token.</param>
         /// <returns>The write result.</returns>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public async Task<ExtentWriteResult> WriteAsync(ExtentHeader header, Stream payload, CancellationToken token = default)
+        public Task<ExtentWriteResult> WriteAsync(ExtentHeader header, Stream payload, CancellationToken token = default)
+        {
+            return WriteAsync(header, payload, false, token);
+        }
+
+        /// <summary>
+        /// Persist an extent, flushing it to disk now or leaving that to <see cref="FlushAsync"/>.
+        /// </summary>
+        /// <param name="header">Header to persist; size and checksum are populated by the driver.</param>
+        /// <param name="payload">Payload source stream.</param>
+        /// <param name="deferFlush">Leave the flush to disk to <see cref="FlushAsync"/>.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The write result.</returns>
+        /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        public async Task<ExtentWriteResult> WriteAsync(ExtentHeader header, Stream payload, bool deferFlush, CancellationToken token = default)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("storage.write", ActivityKind.Internal);
@@ -131,13 +146,18 @@ namespace PepperX.Core.Storage.Disk
                 Directory.CreateDirectory(Path.GetDirectoryName(finalPath)!);
                 Directory.CreateDirectory(_TempDir);
 
-                string payloadTemp = Path.Combine(_TempDir, header.ExtentId + ".payload.tmp");
-                string extentTemp = Path.Combine(_TempDir, header.ExtentId + _ExtentExtension + ".tmp");
+                // Each write gets its own temp names, and both files are opened shared rather than exclusive: on Unix
+                // FileShare is emulated with flock, and an asynchronous FileStream can release its handle (and the
+                // lock) a moment after the last write completes, so exclusive locks failed under load as "used by
+                // another process" (M21). The files are private to this call, so the lock protects nothing.
+                string unique = "." + Guid.NewGuid().ToString("N");
+                string payloadTemp = Path.Combine(_TempDir, header.ExtentId + unique + ".payload.tmp");
+                string extentTemp = Path.Combine(_TempDir, header.ExtentId + unique + _ExtentExtension + ".tmp");
 
                 try
                 {
                     HashResult hash;
-                    using (FileStream payloadOut = new FileStream(payloadTemp, FileMode.Create, FileAccess.Write, FileShare.None, _CopyBufferBytes, FileOptions.Asynchronous))
+                    using (FileStream payloadOut = new FileStream(payloadTemp, FileMode.Create, FileAccess.Write, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous))
                     {
                         hash = await HashHelper.CopyAndHashAsync(payload, payloadOut, token).ConfigureAwait(false);
                     }
@@ -147,11 +167,11 @@ namespace PepperX.Core.Storage.Disk
                     header.Md5 = hash.Md5;
 
                     using (FileStream payloadIn = new FileStream(payloadTemp, FileMode.Open, FileAccess.Read, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous))
-                    using (FileStream extentOut = new FileStream(extentTemp, FileMode.Create, FileAccess.Write, FileShare.None, _CopyBufferBytes, FileOptions.Asynchronous))
+                    using (FileStream extentOut = new FileStream(extentTemp, FileMode.Create, FileAccess.Write, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous))
                     {
                         await ExtentFormatWriter.WriteAsync(extentOut, header, payloadIn, token).ConfigureAwait(false);
                         await extentOut.FlushAsync(token).ConfigureAwait(false);
-                        extentOut.Flush(true);
+                        if (!deferFlush) extentOut.Flush(true);
                     }
 
                     File.Move(extentTemp, finalPath, true);
@@ -174,6 +194,30 @@ namespace PepperX.Core.Storage.Disk
             {
                 PepperXTelemetry.RecordStorage("write", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
             }
+        }
+
+        /// <summary>
+        /// Flush to disk extents written with a deferred flush, several at once: one fsync costs about 4 ms on a
+        /// laptop SSD, and a transaction of 1,000 string writes spent most of its time waiting on them one by one.
+        /// </summary>
+        /// <param name="locations">Driver-relative locations.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public async Task FlushAsync(IReadOnlyList<string> locations, CancellationToken token = default)
+        {
+            if (locations == null || locations.Count == 0) return;
+            if (locations.Count == 1)
+            {
+                FlushFile(Resolve(locations[0]));
+                return;
+            }
+
+            ParallelOptions options = new ParallelOptions { MaxDegreeOfParallelism = _FlushParallelism, CancellationToken = token };
+            await Parallel.ForEachAsync(locations, options, (location, ct) =>
+            {
+                FlushFile(Resolve(location));
+                return ValueTask.CompletedTask;
+            }).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -373,7 +417,7 @@ namespace PepperX.Core.Storage.Disk
         }
 
         /// <summary>
-        /// The location <see cref="WriteAsync"/> uses for an extent: <c>{container}/{fanout}/{extent}.pxe</c>.
+        /// The location <see cref="WriteAsync(ExtentHeader, Stream, bool, CancellationToken)"/> uses for an extent: <c>{container}/{fanout}/{extent}.pxe</c>.
         /// </summary>
         /// <param name="containerId">Container identifier.</param>
         /// <param name="extentId">Extent identifier.</param>
@@ -942,6 +986,14 @@ namespace PepperX.Core.Storage.Disk
         {
             string directory = Path.GetDirectoryName(extentPath) ?? String.Empty;
             return Path.Combine(directory, Path.GetFileNameWithoutExtension(extentPath) + _ExpiryExtension);
+        }
+
+        private static void FlushFile(string path)
+        {
+            using (FileStream file = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, 1, FileOptions.None))
+            {
+                file.Flush(true);
+            }
         }
 
         private static void TryDelete(string path)

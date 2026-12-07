@@ -203,15 +203,16 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="spec">Trim specification.</param>
         /// <param name="policy">Reference policy for the trimmed entries.</param>
         /// <param name="nodeMaxEntries">The live <c>stream-node-max-entries</c> (0 for no entry limit).</param>
+        /// <param name="nodeMaxBytes">The live <c>stream-node-max-bytes</c> (0 for no byte limit).</param>
         /// <returns>Entries removed.</returns>
-        internal static long Trim(MemoryStreamValue stream, StreamTrimSpec spec, StreamReferencePolicyEnum policy, long nodeMaxEntries)
+        internal static long Trim(MemoryStreamValue stream, StreamTrimSpec spec, StreamReferencePolicyEnum policy, long nodeMaxEntries, long nodeMaxBytes)
         {
             long length = stream.Entries.Count;
             if (length == 0 || spec.Strategy == StreamTrimStrategyEnum.None) return 0;
 
             bool byMinId = spec.Strategy == StreamTrimStrategyEnum.MinId;
             long max = spec.MaxLength < 0 ? 0 : spec.MaxLength;
-            if (spec.Approximate) return TrimNodes(stream, spec, policy, byMinId, max, nodeMaxEntries);
+            if (spec.Approximate) return TrimNodes(stream, spec, policy, byMinId, max, nodeMaxEntries, nodeMaxBytes);
 
             long target;
             if (byMinId)
@@ -253,7 +254,7 @@ namespace PepperX.Core.Memory.Engine
         /// below <c>MINID</c>) and the work stays within <c>LIMIT</c> (0 for none); the first node that cannot go
         /// whole stops it. Only <c>KEEPREF</c> removes whole nodes, so the other policies trim nothing this way.
         /// </summary>
-        private static long TrimNodes(MemoryStreamValue stream, StreamTrimSpec spec, StreamReferencePolicyEnum policy, bool byMinId, long max, long nodeMaxEntries)
+        private static long TrimNodes(MemoryStreamValue stream, StreamTrimSpec spec, StreamReferencePolicyEnum policy, bool byMinId, long max, long nodeMaxEntries, long nodeMaxBytes)
         {
             if (policy != StreamReferencePolicyEnum.KeepRef) return 0;
             if (!byMinId && stream.Entries.Count <= max) return 0;
@@ -261,7 +262,7 @@ namespace PepperX.Core.Memory.Engine
             long remaining = stream.Entries.Count;
             List<StreamId> remove = new List<StreamId>();
             List<StreamId> node = new List<StreamId>();
-            StreamNodeSizer sizer = new StreamNodeSizer(nodeMaxEntries);
+            StreamNodeSizer sizer = new StreamNodeSizer(nodeMaxEntries, nodeMaxBytes);
             bool stopped = false;
             foreach (MemoryStreamEntry e in stream.Entries.Range(StreamId.Min, StreamId.Max, false))
             {

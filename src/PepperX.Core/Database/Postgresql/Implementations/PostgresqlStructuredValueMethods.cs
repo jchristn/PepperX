@@ -102,7 +102,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT " + PostgresqlExtentMethods.Columns + StructuredValueQueries.ReadActiveForUpdateWhere, connection, transaction))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
-                cmd.Parameters.AddWithValue("key", key);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     if (!await reader.ReadAsync(token).ConfigureAwait(false)) return null;
@@ -448,13 +448,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     await using (NpgsqlCommand lockKey = new NpgsqlCommand(Queries.ExtentReferenceQueries.LockKey, connection, tx))
                     {
                         lockKey.Parameters.AddWithValue("cid", extent.ContainerId);
-                        lockKey.Parameters.AddWithValue("key", extent.Key);
+                        lockKey.Parameters.Add(PostgresqlKeys.Param("key", extent.Key));
                         await lockKey.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                     }
                     await using (NpgsqlCommand tomb = new NpgsqlCommand(Queries.ExtentReferenceQueries.TombstoneKeyReturning + PostgresqlExtentMethods.Columns + ";", connection, tx))
                     {
                         tomb.Parameters.AddWithValue("cid", extent.ContainerId);
-                        tomb.Parameters.AddWithValue("key", extent.Key);
+                        tomb.Parameters.Add(PostgresqlKeys.Param("key", extent.Key));
                         await using (NpgsqlDataReader reader = await tomb.ExecuteReaderAsync(token).ConfigureAwait(false))
                         {
                             while (await reader.ReadAsync(token).ConfigureAwait(false)) tombstoned.Add(Converters.ReadExtent(reader));

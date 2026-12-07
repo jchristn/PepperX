@@ -10,6 +10,14 @@ const OUT = process.argv[2];
 const BASE = process.env.PEPPERX_DASHBOARD || 'http://localhost:3000';
 const ENDPOINT = process.env.PEPPERX_ENDPOINT || 'http://localhost:8100';
 const PREFIX = process.env.PEPPERX_QA_PREFIX ? `${process.env.PEPPERX_QA_PREFIX}-` : '';
+// The dev-only analytics mock scenario (see visual.mjs); unset, the Analytics tabs talk to the node.
+const ANALYTICS_MOCK = process.env.PEPPERX_ANALYTICS_MOCK || '';
+// With the mock, the mode its answers are computed in (Durable or Memory); default: the node's mode.
+const ANALYTICS_MOCK_MODE = process.env.PEPPERX_ANALYTICS_MOCK_MODE || '';
+const ANALYTICS_TABS = [
+  'requests', 'protocols', 'latency', 'errors', 'throughput', 'connections',
+  'uploads', 'capacity', 'inventory', 'keyspace', 'hotspots',
+];
 
 const LOCALES = LOCALE_CODES;
 const ROUTES = [
@@ -18,10 +26,10 @@ const ROUTES = [
   ['objects-selected', '/objects?container=telemetry'],
   ['search', '/search'],
   ['capacity', '/capacity'],
-  ['requests', '/requests'],
   ['observability', '/observability'],
   ['backups', '/backups'],
   ['settings', '/settings'],
+  ...ANALYTICS_TABS.map((tab) => [`analytics-${tab}`, `/analytics/${tab}?range=day`]),
 ];
 
 fs.mkdirSync(OUT, { recursive: true });
@@ -31,12 +39,16 @@ const browser = await chromium.launch();
 for (const locale of LOCALES) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await context.addInitScript(
-    ([endpoint, localeValue]) => {
+    ([endpoint, localeValue, mock, mockMode]) => {
       window.localStorage.setItem('pepperx.endpoint', endpoint);
       window.localStorage.setItem('pepperx.locale', localeValue);
       window.localStorage.setItem('pepperx.setupDismissed', 'true');
+      if (mock) window.localStorage.setItem('pepperx.analyticsMock', mock);
+      else window.localStorage.removeItem('pepperx.analyticsMock');
+      if (mockMode) window.localStorage.setItem('pepperx.analyticsMockMode', mockMode);
+      else window.localStorage.removeItem('pepperx.analyticsMockMode');
     },
-    [ENDPOINT, locale],
+    [ENDPOINT, locale, ANALYTICS_MOCK, ANALYTICS_MOCK_MODE],
   );
 
   const page = await context.newPage();
@@ -53,6 +65,9 @@ for (const locale of LOCALES) {
     }));
 
     if (state.overflow > 1) problems.push(`[overflow ${locale}/${name}] ${state.overflow}px`);
+    // A translation key printed instead of its text (analytics.metrics.p99 and the like).
+    const rawKey = await page.evaluate(() => (document.querySelector('main, .app-content')?.innerText || '').match(/\banalytics\.[a-zA-Z]+\.[a-zA-Z0-9_]+\b/)?.[0] ?? null);
+    if (rawKey) problems.push(`[i18n ${locale}/${name}] raw translation key: ${rawKey}`);
     if (state.lang !== locale) problems.push(`[lang ${locale}/${name}] document.lang is "${state.lang}"`);
 
     const expectedDir = directionFor(locale);

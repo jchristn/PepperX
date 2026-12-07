@@ -14,7 +14,8 @@ namespace PepperX.Core.DataTypes.TimeSeries
     /// JSON (after <c>"Type":"TimeSeries"</c>): <c>Retention</c>, <c>ChunkSize</c>, <c>ChunkEncoding</c>
     /// (<c>"Compressed"</c> or <c>"Uncompressed"</c>), <c>DuplicatePolicy</c> (upper-case name or null),
     /// <c>IgnoreMaxTimeDiff</c>, <c>IgnoreMaxValDiff</c>, <c>Labels</c> (object of name to value), <c>SourceKey</c>
-    /// (string or null), <c>Rules</c> (array of <c>DestinationKey</c>, <c>Aggregation</c>, <c>BucketDuration</c>,
+    /// (string or null; null plus <c>SourceKeyBase64</c> for a key that is not valid UTF-8, M24.6), <c>Rules</c> (array
+    /// of <c>DestinationKey</c>, with <c>DestinationKeyBase64</c> the same way, <c>Aggregation</c>, <c>BucketDuration</c>,
     /// <c>AlignTimestamp</c>, and the bucket <c>State</c> in base64), <c>Count</c>, and <c>Value</c>, an array of
     /// <c>[timestamp, value]</c> pairs oldest first. Values that JSON cannot hold are written as the strings
     /// <c>"nan"</c>, <c>"inf"</c>, and <c>"-inf"</c>.
@@ -99,13 +100,12 @@ namespace PepperX.Core.DataTypes.TimeSeries
                 else w.WriteString(l.Name, l.Value);
             }
             w.WriteEndObject();
-            if (m.SourceKey == null) w.WriteNull("SourceKey");
-            else w.WriteString("SourceKey", m.SourceKey);
+            WriteKey(w, "SourceKey", m.SourceKey);
             w.WriteStartArray("Rules");
             foreach (CompactionRule r in m.Rules)
             {
                 w.WriteStartObject();
-                w.WriteString("DestinationKey", r.DestinationKey);
+                WriteKey(w, "DestinationKey", r.DestinationKey);
                 w.WriteString("Aggregation", TimeSeriesAggregator.UpperName(r.Aggregation));
                 w.WriteNumber("BucketDuration", r.BucketDurationMs);
                 w.WriteNumber("AlignTimestamp", r.AlignmentMs);
@@ -187,11 +187,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
                         m.Labels.Add(new TimeSeriesLabel(lp.Name, lp.Value.GetString()));
                     }
                 }
-                if (root.TryGetProperty("SourceKey", out p) && p.ValueKind != JsonValueKind.Null)
-                {
-                    if (p.ValueKind != JsonValueKind.String) throw new InvalidValueEnvelopeException("$.SourceKey", "SourceKey must be a string.");
-                    m.SourceKey = p.GetString();
-                }
+                m.SourceKey = ReadKey(root, "$", "SourceKey", false);
                 if (root.TryGetProperty("Rules", out p) && p.ValueKind != JsonValueKind.Null)
                 {
                     if (p.ValueKind != JsonValueKind.Array) throw new InvalidValueEnvelopeException("$.Rules", "Rules must be an array.");
@@ -249,11 +245,11 @@ namespace PepperX.Core.DataTypes.TimeSeries
                 WriteString(w, l.Value ?? String.Empty);
             }
             w.Write(m.SourceKey != null);
-            if (m.SourceKey != null) WriteString(w, m.SourceKey);
+            if (m.SourceKey != null) WriteKeyBytes(w, m.SourceKey);
             w.Write7BitEncodedInt64(m.Rules.Count);
             foreach (CompactionRule r in m.Rules)
             {
-                WriteString(w, r.DestinationKey);
+                WriteKeyBytes(w, r.DestinationKey);
                 w.Write((byte)r.Aggregation);
                 w.Write(r.BucketDurationMs);
                 w.Write(r.AlignmentMs);
@@ -295,11 +291,11 @@ namespace PepperX.Core.DataTypes.TimeSeries
             m.IgnoreMaxValDiff = r.ReadDouble();
             long labels = r.Read7BitEncodedInt64();
             for (long i = 0; i < labels; i++) m.Labels.Add(new TimeSeriesLabel(ReadString(r), ReadString(r)));
-            if (r.ReadBoolean()) m.SourceKey = ReadString(r);
+            if (r.ReadBoolean()) m.SourceKey = ReadKeyBytes(r);
             long rules = r.Read7BitEncodedInt64();
             for (long i = 0; i < rules; i++)
             {
-                string dest = ReadString(r);
+                string dest = ReadKeyBytes(r);
                 byte agg = r.ReadByte();
                 if (!Enum.IsDefined(typeof(TimeSeriesAggregationEnum), (int)agg)) throw new ExtentCorruptException("Invalid aggregation in time series snapshot.");
                 CompactionRule rule = new CompactionRule(dest, (TimeSeriesAggregationEnum)agg, r.ReadInt64(), r.ReadInt64());
@@ -367,8 +363,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
         {
             if (e.ValueKind != JsonValueKind.Object) throw new InvalidValueEnvelopeException(path, "A rule must be an object.");
             JsonElement p;
-            if (!e.TryGetProperty("DestinationKey", out p) || p.ValueKind != JsonValueKind.String) throw new InvalidValueEnvelopeException(path + ".DestinationKey", "DestinationKey is required.");
-            string dest = p.GetString() ?? String.Empty;
+            string dest = ReadKey(e, path, "DestinationKey", true)!;
             TimeSeriesAggregationEnum agg;
             if (!e.TryGetProperty("Aggregation", out p) || p.ValueKind != JsonValueKind.String || !TimeSeriesAggregator.TryParse(p.GetString() ?? String.Empty, out agg))
             {
@@ -393,6 +388,41 @@ namespace PepperX.Core.DataTypes.TimeSeries
             return rule;
         }
 
+        private static void WriteKey(Utf8JsonWriter w, string name, string? key)
+        {
+            // M24.6: a key that is not valid UTF-8 is written as null with its bytes in <name>Base64.
+            if (key == null || !RedisKeyCodec.IsText(key))
+            {
+                w.WriteNull(name);
+                if (key != null) w.WriteString(name + "Base64", RedisKeyCodec.ToBase64(key));
+                return;
+            }
+            w.WriteString(name, key);
+        }
+
+        private static string? ReadKey(JsonElement e, string path, string name, bool required)
+        {
+            string? text = null;
+            string? base64 = null;
+            JsonElement p;
+            if (e.TryGetProperty(name, out p) && p.ValueKind != JsonValueKind.Null)
+            {
+                if (p.ValueKind != JsonValueKind.String) throw new InvalidValueEnvelopeException(path + "." + name, name + " must be a string.");
+                text = p.GetString();
+                if (text != null && !RedisKeyCodec.IsText(text)) throw new InvalidValueEnvelopeException(path + "." + name, name + " holds a lone surrogate; send the key bytes in " + name + "Base64.");
+            }
+            if (e.TryGetProperty(name + "Base64", out p) && p.ValueKind != JsonValueKind.Null)
+            {
+                if (p.ValueKind != JsonValueKind.String || !RedisKeyCodec.TryFromBase64(p.GetString(), out base64))
+                    throw new InvalidValueEnvelopeException(path + "." + name + "Base64", name + "Base64 must be base64 of the key bytes.");
+            }
+            if (text != null && base64 != null && !String.Equals(text, base64, StringComparison.Ordinal))
+                throw new InvalidValueEnvelopeException(path + "." + name, name + " and " + name + "Base64 name different keys; send one of them.");
+            string? key = base64 ?? text;
+            if (key == null && required) throw new InvalidValueEnvelopeException(path + "." + name, name + " or " + name + "Base64 is required.");
+            return key;
+        }
+
         private static void WriteString(BinaryWriter w, string s)
         {
             byte[] b = Encoding.UTF8.GetBytes(s);
@@ -407,6 +437,25 @@ namespace PepperX.Core.DataTypes.TimeSeries
             byte[] b = r.ReadBytes((int)len);
             if (b.Length != len) throw new EndOfStreamException();
             return Encoding.UTF8.GetString(b);
+        }
+
+        // Keys in a snapshot (SourceKey and each rule's DestinationKey) are their codec bytes, length-prefixed as
+        // before: a text key writes the same UTF-8 bytes as WriteString, so the layout and the snapshot version are
+        // unchanged, and a binary key keeps its exact bytes (M24-06).
+        private static void WriteKeyBytes(BinaryWriter w, string key)
+        {
+            byte[] b = RedisKeyCodec.Encode(key);
+            w.Write7BitEncodedInt64(b.Length);
+            w.Write(b);
+        }
+
+        private static string ReadKeyBytes(BinaryReader r)
+        {
+            long len = r.Read7BitEncodedInt64();
+            if (len < 0 || len > Int32.MaxValue) throw new ExtentCorruptException("Invalid key length in time series snapshot.");
+            byte[] b = r.ReadBytes((int)len);
+            if (b.Length != len) throw new EndOfStreamException();
+            return RedisKeyCodec.Decode(b);
         }
 
         #endregion

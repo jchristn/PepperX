@@ -147,6 +147,7 @@ access control and business logic.
 | **Change notifications** | WebSocket clients subscribe to writes, in-place modifications, metadata updates, deletes, expiry changes, expirations, and backup events, filtered by container, key prefix, event type, and value type, from every node in the cluster. |
 | **Checksums** | SHA-256 on every string payload, returned on every read, optionally verified on read. |
 | **Observability** | OpenTelemetry metrics, traces, and logs with provisioned Grafana dashboards, including Memory and Data Types dashboards. See [TELEMETRY.md](TELEMETRY.md). Every request is also captured with timing, headers, and bodies. |
+| **Analytics** | Built in, with no telemetry stack needed: request counts, errors, throughput, and latency split into time to first byte and total (p50 to p99.9) for every protocol and operation, plus connections, multipart uploads, capacity, slow requests, and top keys, over the last hour, day, week, or month. Merged across nodes in Durable mode, bounded in memory in Memory mode. See [ANALYTICS.md](ANALYTICS.md). |
 | **Admin dashboard** | React console in six languages (English, Spanish, French, German, Chinese, Japanese), with light and dark themes, a viewer and editor for every data type, a command console, a Query Engine view, and backups. |
 
 ---
@@ -375,6 +376,7 @@ The one thing PepperX does protect is credentials in its own configuration:
 | [Memory mode](MEMORY_MODE.md) | Choosing a mode, memory limits and eviction, sizing, and moving from Redis |
 | [Backups](BACKUPS.md) | Backups, restores, and extent references in Durable mode |
 | [Telemetry](TELEMETRY.md) | Metrics, traces, logs, and the Grafana dashboards |
+| [Analytics](ANALYTICS.md) | Built-in request, latency, and capacity analytics: what is measured, tiers, privacy, and the routes |
 | [Caching](CACHING.md) · [Multipart](MULTIPART.md) | Per-container caching and S3 multipart design |
 | [`sdk/`](sdk/) | C#, Python, and JavaScript clients |
 | [`docker/`](docker/) | Compose stacks, images, upgrades, factory reset |

@@ -1,0 +1,93 @@
+{
+  "Mode": "Durable",
+  "FromUtc": "2026-12-05T11:00:00Z",
+  "ToUtc": "2026-12-06T11:00:00Z",
+  "BucketMinutes": 15,
+  "Resolution": "QuarterHour",
+  "Partial": false,
+  "Nodes": [
+    {
+      "NodeId": "node-a",
+      "LastFlushUtc": "2026-12-06T10:59:00Z",
+      "IsAlive": true
+    },
+    {
+      "NodeId": "node-b",
+      "LastFlushUtc": "2026-12-06T10:59:00Z",
+      "IsAlive": true
+    }
+  ],
+  "Metric": "Latency",
+  "Latency": "Ttfb",
+  "Totals": {
+    "Count": 12345,
+    "ErrorRate": 0.0123,
+    "PeakRequestsPerSecond": 41.5,
+    "PeakBucketStartUtc": "2026-12-06T10:58:00Z",
+    "BytesIn": 1048576,
+    "BytesOut": 8388608,
+    "TtfbAverageMs": 0.42,
+    "TtfbP50Ms": 0.31,
+    "TtfbP95Ms": 1.12,
+    "TtfbP99Ms": 2.4,
+    "TtfbP999Ms": 9.8,
+    "TotalAverageMs": 0.55,
+    "TotalP50Ms": 0.4,
+    "TotalP95Ms": 1.5,
+    "TotalP99Ms": 3.1,
+    "TotalP999Ms": 12.6,
+    "TotalMaxMs": 48.2
+  },
+  "Series": [
+    {
+      "Name": "All",
+      "Protocol": null,
+      "Operation": null,
+      "ContainerName": null,
+      "NodeId": null,
+      "StatusClass": null,
+      "Points": [
+        {
+          "BucketStartUtc": "2026-12-06T10:30:00Z",
+          "Count": 9000,
+          "SuccessCount": 8990,
+          "ClientErrorCount": 10,
+          "ServerErrorCount": 0,
+          "ErrorRate": 0.0011,
+          "RequestsPerSecond": 150.0,
+          "BytesIn": 1000,
+          "BytesOut": 2000,
+          "BytesInPerSecond": 16.6667,
+          "BytesOutPerSecond": 33.3333,
+          "Open": false,
+          "AverageMs": 0.4,
+          "P50Ms": 0.3,
+          "P95Ms": 1.1,
+          "P99Ms": 2.4,
+          "P999Ms": 9.8,
+          "MaxMs": 40.0
+        },
+        {
+          "BucketStartUtc": "2026-12-06T10:45:00Z",
+          "Count": 0,
+          "SuccessCount": 0,
+          "ClientErrorCount": 0,
+          "ServerErrorCount": 0,
+          "ErrorRate": 0.0,
+          "RequestsPerSecond": 0.0,
+          "BytesIn": 0,
+          "BytesOut": 0,
+          "BytesInPerSecond": 0.0,
+          "BytesOutPerSecond": 0.0,
+          "Open": true,
+          "AverageMs": null,
+          "P50Ms": null,
+          "P95Ms": null,
+          "P99Ms": null,
+          "P999Ms": null,
+          "MaxMs": null
+        }
+      ]
+    }
+  ]
+}

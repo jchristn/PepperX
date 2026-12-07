@@ -19,7 +19,7 @@ namespace PepperX.Sdk
     /// response body. PepperX is unauthenticated by design, so no credentials are required.
     /// This type is thread-safe and intended to be created once and reused.
     /// </summary>
-    public sealed class PepperXRestClient : IDisposable, IPepperXCommandClient
+    public sealed partial class PepperXRestClient : IDisposable, IPepperXCommandClient
     {
         #region Public-Members
 
@@ -940,8 +940,6 @@ namespace PepperX.Sdk
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             if (String.IsNullOrEmpty(request.Command)) throw new ArgumentException("A command is required.", nameof(request));
-
-            if (request.Key != null && request.KeyBase64 != null) throw new ArgumentException("Set Key or KeyBase64, not both.", nameof(request));
 
             // The key travels in the body, where "" is the empty key; an absent Key means a keyless command.
             string path = Path("/v1.0/containers/" + Escape(container) + "/command");

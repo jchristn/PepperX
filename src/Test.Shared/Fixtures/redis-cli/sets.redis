@@ -1,0 +1,19 @@
+FLUSHDB
+SADD s a b c
+SADD s a
+SCARD s
+SISMEMBER s b
+SMISMEMBER s a z
+SREM s c
+SADD t b d
+SINTER s t
+SINTERCARD 2 s t
+SUNIONSTORE u s t
+SCARD u
+SDIFF s t
+SMOVE t s d
+SISMEMBER s d
+SADD n 3 1 2
+SMEMBERS n
+SPOP nothing
+SMEMBERS nothing

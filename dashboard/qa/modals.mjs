@@ -14,6 +14,11 @@ const BASE = process.env.PEPPERX_DASHBOARD || 'http://localhost:3000';
 const ENDPOINT = process.env.PEPPERX_ENDPOINT || 'http://localhost:8100';
 const PREFIX = process.env.PEPPERX_QA_PREFIX ? `${process.env.PEPPERX_QA_PREFIX}-` : '';
 const CONTAINER = process.env.PEPPERX_QA_CONTAINER || 'resp0';
+// The dev-only analytics mock scenario (see visual.mjs). The Analytics checks need it until the node
+// serves /v1.0/admin/analytics: without it the tabs show the "not available" state and have no charts.
+const ANALYTICS_MOCK = process.env.PEPPERX_ANALYTICS_MOCK || '';
+// With the mock, the mode its answers are computed in (Durable or Memory); default: the node's mode.
+const ANALYTICS_MOCK_MODE = process.env.PEPPERX_ANALYTICS_MOCK_MODE || '';
 
 const VALUE_KEYS = [
   'str:1', 'h:1', 'l:1', 's:1', 'z:1', 'stream:1', 'geo:1', 'hll:1', 'json:1',
@@ -92,18 +97,25 @@ const orders = [];
 for (const theme of ['light', 'dark']) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await context.addInitScript(
-    ([endpoint, themeValue]) => {
+    ([endpoint, themeValue, mock, mockMode]) => {
       window.localStorage.setItem('pepperx.endpoint', endpoint);
       window.localStorage.setItem('pepperx.theme', themeValue);
       window.localStorage.setItem('pepperx.locale', 'en');
       window.localStorage.setItem('pepperx.setupDismissed', 'true');
+      if (mock) window.localStorage.setItem('pepperx.analyticsMock', mock);
+      else window.localStorage.removeItem('pepperx.analyticsMock');
+      if (mockMode) window.localStorage.setItem('pepperx.analyticsMockMode', mockMode);
+      else window.localStorage.removeItem('pepperx.analyticsMockMode');
     },
-    [ENDPOINT, theme],
+    [ENDPOINT, theme, ANALYTICS_MOCK, ANALYTICS_MOCK_MODE],
   );
   const page = await context.newPage();
   page.on('pageerror', (error) => problems.push(`[pageerror ${theme}] ${error.message}`));
   page.on('console', (message) => {
-    if (message.type() === 'error') problems.push(`[console ${theme}] ${message.text()}`);
+    if (message.type() !== 'error') return;
+    // A 404 from an analytics route is the "not available on this node" state, not a page error.
+    if (/status of 404/.test(message.text()) && /\/v1\.0\/admin\/analytics/.test(message.location()?.url || '')) return;
+    problems.push(`[console ${theme}] ${message.text()}`);
   });
 
   // Value viewer for every type, opened through the ?key= link (the same path the top-keys table uses).
@@ -167,6 +179,110 @@ for (const theme of ['light', 'dark']) {
     await checkDialog(page, `${theme}/mode-switch`, () => save.click(), { trigger: save, screenshot: `${OUT}/${PREFIX}${theme}-mode-switch.png` }),
   ]);
   await modeSelect.selectOption(current);
+
+  // Analytics view selector (M25.10, owner decision): a labelled native select with four groups, no tab
+  // roles. Choosing a view navigates, keeps the query string, leaves focus on the select, and the back
+  // button returns to the previous view.
+  await page.goto(`${BASE}/analytics/latency?range=week&protocol=Resp`, { waitUntil: 'networkidle' });
+  const viewSelect = page.getByLabel('View', { exact: true });
+  const shape = await page.evaluate(() => {
+    const select = document.getElementById('analytics-view');
+    return {
+      groups: select ? [...select.querySelectorAll('optgroup')].map((group) => `${group.label}:${group.querySelectorAll('option').length}`) : [],
+      tabs: document.querySelectorAll('[role="tab"], [role="tablist"], [role="tabpanel"]').length,
+      region: document.getElementById('analytics-panel')?.getAttribute('aria-labelledby'),
+      heading: document.getElementById('analytics-view-heading')?.textContent,
+    };
+  });
+  if (shape.groups.join(',') !== 'Traffic:3,Performance:2,Resources:4,Insights:2') problems.push(`[views ${theme}] groups ${shape.groups.join(',')}`);
+  if (shape.tabs) problems.push(`[views ${theme}] ${shape.tabs} tab roles left`);
+  if (shape.region !== 'analytics-view-heading' || shape.heading !== 'Latency') problems.push(`[views ${theme}] region labelled by ${shape.region}, heading ${shape.heading}`);
+  // Focus the select first, as a keyboard or pointer user would; the change must not move it.
+  for (const view of ['errors', 'hotspots', 'requests']) {
+    await viewSelect.focus();
+    await viewSelect.selectOption(view);
+    await page.waitForTimeout(400);
+    const state = await page.evaluate(() => ({ path: location.pathname, search: location.search, focused: document.activeElement?.id }));
+    if (state.path !== `/analytics/${view}`) problems.push(`[views ${theme}] at ${state.path}, expected /analytics/${view}`);
+    if (!state.search.includes('range=week') || !state.search.includes('protocol=Resp')) problems.push(`[views ${theme}] query string lost (${state.search})`);
+    if (state.focused !== 'analytics-view') problems.push(`[views ${theme}] focus moved to ${state.focused}`);
+  }
+  // Keyboard: focus the select and type the first letters of a view (a native select's type-ahead).
+  await viewSelect.focus();
+  await page.keyboard.type('Lat');
+  await page.waitForTimeout(400);
+  const typed = await page.evaluate(() => location.pathname);
+  if (typed !== '/analytics/latency') problems.push(`[views ${theme}] type-ahead went to ${typed}`);
+  await page.goBack();
+  await page.waitForTimeout(400);
+  const back = await page.evaluate(() => ({ path: location.pathname, value: document.getElementById('analytics-view')?.value }));
+  if (back.path !== '/analytics/requests' || back.value !== 'requests') problems.push(`[views ${theme}] back went to ${back.path} (${back.value})`);
+
+  // The protocol filter narrows what a chart draws: after choosing REST, the data table of "Requests by
+  // protocol" has the bucket column and REST only, and the filter shows as a chip.
+  if (ANALYTICS_MOCK) {
+    await page.goto(`${BASE}/analytics/protocols?range=hour`, { waitUntil: 'networkidle' });
+    await page.getByLabel('Protocol', { exact: true }).selectOption('Rest');
+    await page.waitForTimeout(800);
+    const frame = page.locator('figure', { has: page.locator('h3', { hasText: /^Requests by protocol$/ }) });
+    await frame.getByRole('button', { name: 'Show data table' }).click();
+    const headers = await frame.locator('th').allTextContents(); // text, not the CSS uppercase rendering
+    if (headers.map((text) => text.trim()).join('|') !== 'Bucket|REST') problems.push(`[filter ${theme}] table columns ${headers.join('|')}`);
+    const chip = await page.getByRole('group', { name: 'Active filters' }).innerText().catch(() => '');
+    if (!chip.includes('Protocol: REST')) problems.push(`[filter ${theme}] no protocol chip (${chip})`);
+    await page.screenshot({ path: `${OUT}/${PREFIX}${theme}-analytics-protocol-filter.png` });
+
+    // The disk chart's node selector writes the shared `node` parameter (Durable only).
+    await page.goto(`${BASE}/analytics/capacity?range=day`, { waitUntil: 'networkidle' });
+    const diskNode = page.locator('#analytics-disk-node');
+    if (ANALYTICS_MOCK_MODE === 'Durable') {
+      const options = await diskNode.locator('option').allInnerTexts();
+      if (options[0] !== 'All nodes' || options.length < 3) problems.push(`[disk ${theme}] options ${options.join('|')}`);
+      await diskNode.selectOption('node-b');
+      await page.waitForTimeout(600);
+      const disk = await page.evaluate(() => ({ search: location.search, toolbar: document.getElementById('analytics-node')?.value, title: [...document.querySelectorAll('h3')].map((h) => h.textContent).find((text) => text.startsWith('Disk used')) }));
+      if (!disk.search.includes('node=node-b') || disk.toolbar !== 'node-b' || !/pepperx-b/.test(disk.title || '')) problems.push(`[disk ${theme}] ${JSON.stringify(disk)}`);
+      await page.screenshot({ path: `${OUT}/${PREFIX}${theme}-analytics-disk-node.png` });
+    } else if (await diskNode.count()) {
+      problems.push(`[disk ${theme}] a node selector in Memory mode`);
+    }
+  }
+
+  // A chart's buckets by keyboard: Tab reaches one bucket, arrows move, the tooltip follows, Enter narrows
+  // the window to that bucket (a removable chip), and the chip's button clears it.
+  if (ANALYTICS_MOCK) {
+    await page.goto(`${BASE}/analytics/protocols?range=hour`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(500);
+    const column = page.locator('.analytics-chart-column[tabindex="0"]').first();
+    await column.focus();
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowLeft');
+    const tooltip = await page.locator('[role="tooltip"]').count();
+    if (!tooltip) problems.push(`[chart ${theme}] no tooltip after moving with the arrow keys`);
+    await page.screenshot({ path: `${OUT}/${PREFIX}${theme}-analytics-chart-keyboard.png` });
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(300);
+    if (!/from=.*&to=/.test(await page.evaluate(() => window.location.search))) problems.push(`[chart ${theme}] Enter did not set a custom window`);
+    const chip = page.getByRole('button', { name: 'Remove the custom window' });
+    if (!(await chip.count())) problems.push(`[chart ${theme}] no custom window chip`);
+    else {
+      await chip.click();
+      await page.waitForTimeout(200);
+      if (/from=/.test(await page.evaluate(() => window.location.search))) problems.push(`[chart ${theme}] the chip did not clear the window`);
+    }
+
+    // The Analytics reset confirmation in Settings.
+    await page.goto(`${BASE}/settings`, { waitUntil: 'networkidle' });
+    const reset = page.getByRole('button', { name: 'Reset analytics' });
+    if (await reset.count()) {
+      orders.push([
+        `${theme} analytics reset`,
+        await checkDialog(page, `${theme}/analytics-reset`, () => reset.click(), { trigger: reset, screenshot: `${OUT}/${PREFIX}${theme}-analytics-reset.png` }),
+      ]);
+    } else {
+      problems.push(`[settings ${theme}] no Reset analytics button`);
+    }
+  }
 
   // Backup form. A Memory-mode node has no backups, so the page shows an explanation and no button.
   await page.goto(`${BASE}/backups`, { waitUntil: 'networkidle' });

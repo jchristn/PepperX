@@ -356,7 +356,8 @@ namespace PepperX.Core.DataTypes.Search
                 case SearchValueKindEnum.Bulk:
                     return CommandReply.Bulk(value.Bytes ?? Array.Empty<byte>());
                 case SearchValueKindEnum.Simple:
-                    return CommandReply.Simple(Encoding.UTF8.GetString(value.Bytes ?? Array.Empty<byte>()));
+                    // Through the key codec so a simple string holding key bytes (an FT.INFO prefix) keeps them exactly.
+                    return CommandReply.Simple(RedisKeyCodec.Decode(value.Bytes ?? Array.Empty<byte>()));
                 case SearchValueKindEnum.Error:
                     return CommandReply.Error(Encoding.UTF8.GetString(value.Bytes ?? Array.Empty<byte>()));
                 case SearchValueKindEnum.Integer:

@@ -198,6 +198,7 @@ namespace PepperX.Core.Database.Postgresql
         private static List<string> NativeDataTypesWithBackups()
         {
             List<string> statements = NativeDataTypes();
+            statements.AddRange(BinaryKeyColumns());
             statements.AddRange(BackupsAndReferences());
             statements.AddRange(QueryEngineChangeLog());
             return statements;
@@ -218,7 +219,7 @@ namespace PepperX.Core.Database.Postgresql
                 );",
                 @"CREATE TABLE IF NOT EXISTS search_changes (
                     container_id varchar(64) NOT NULL,
-                    object_key varchar(1024) NOT NULL,
+                    object_key bytea NOT NULL,
                     xid xid8 NOT NULL,
                     changed_utc timestamptz NOT NULL DEFAULT now(),
                     PRIMARY KEY (container_id, object_key)
@@ -250,6 +251,32 @@ namespace PepperX.Core.Database.Postgresql
                     WHEN (OLD.value_type IN (1, 6)) EXECUTE FUNCTION pepperx_search_log();",
                 @"CREATE OR REPLACE TRIGGER trg_extents_search_update AFTER UPDATE OF state, version, object_key, container_id, expires_utc, value_type ON extents FOR EACH ROW
                     WHEN (OLD.value_type IN (1, 6) OR NEW.value_type IN (1, 6)) EXECUTE FUNCTION pepperx_search_log();"
+            };
+        }
+
+        private static List<string> BinaryKeyColumns()
+        {
+            // D39 (M24-04). Keys are byte strings: extents.object_key becomes bytea (search_changes.object_key and
+            // ts_rules.destination_key are created as bytea). v0.1.4 keys keep their exact bytes through
+            // convert_to(..., 'UTF8'). The two indexes that cannot take bytea (text_pattern_ops, hashtext(text)) are
+            // dropped first and recreated over bytea. This runs before QueryEngineChangeLog: PostgreSQL refuses to
+            // change the type of a column named in a trigger's column list. The ALTER rewrites extents under an
+            // exclusive lock on upgrade. Every statement is idempotent.
+            return new List<string>
+            {
+                @"DROP INDEX IF EXISTS ix_extents_container_state_key;",
+                @"DROP INDEX IF EXISTS ix_extents_scan;",
+                @"DO $$ BEGIN
+                    IF (SELECT data_type FROM information_schema.columns
+                        WHERE table_schema = current_schema() AND table_name = 'extents' AND column_name = 'object_key') <> 'bytea' THEN
+                        ALTER TABLE extents ALTER COLUMN object_key TYPE bytea USING convert_to(object_key, 'UTF8');
+                    END IF;
+                END $$;",
+                // Listing, prefix ranges, and ORDER BY object_key (unsigned byte order).
+                @"CREATE INDEX IF NOT EXISTS ix_extents_container_state_key ON extents (container_id, state, object_key);",
+                // Key-space SCAN and RANDOMKEY: the cursor is a 32-bit hash of the key's bytes, so a page is an index
+                // range read rather than a pass over the container. The expression must match EngineQueries exactly.
+                @"CREATE INDEX IF NOT EXISTS ix_extents_scan ON extents (container_id, ((hashtext(encode(object_key, 'hex'))::bigint & 4294967295)), object_key) WHERE state = 'Active';"
             };
         }
 
@@ -330,9 +357,7 @@ namespace PepperX.Core.Database.Postgresql
                 // Snapshot pickup: live structured values whose snapshot is missing or older than their last
                 // change. Proportional to the dirty set, not to the table.
                 @"CREATE INDEX IF NOT EXISTS ix_extents_snapshot_stale ON extents (last_update_utc) WHERE state = 'Active' AND value_type <> 0 AND (snapshot_utc IS NULL OR snapshot_utc < last_update_utc);",
-                // Key-space SCAN and RANDOMKEY: the cursor is a key's 32-bit hashtext, so a page is an index range
-                // read rather than a pass over the container.
-                @"CREATE INDEX IF NOT EXISTS ix_extents_scan ON extents (container_id, ((hashtext(object_key)::bigint & 4294967295)), object_key) WHERE state = 'Active';",
+                // The key-space SCAN index (ix_extents_scan) is created in BinaryKeyColumns, once object_key is bytea.
 
                 // Core Redis types. Member values are bytea and binary-safe; every table is keyed by the
                 // extent id of the value's extents row and cascades from it, so purging the row purges the value.
@@ -472,7 +497,7 @@ namespace PepperX.Core.Database.Postgresql
                 @"CREATE INDEX IF NOT EXISTS ix_ts_labels_lookup ON ts_labels (container_id, name, value, extent_id);",
                 @"CREATE TABLE IF NOT EXISTS ts_rules (
                     source_extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
-                    destination_key varchar(1024) NOT NULL,
+                    destination_key bytea NOT NULL,
                     aggregator varchar(16) NOT NULL,
                     bucket_duration_ms bigint NOT NULL,
                     alignment_ms bigint NOT NULL DEFAULT 0,

@@ -86,7 +86,7 @@ namespace PepperX.Core.DataTypes
         {
             if (text == null) throw new ArgumentNullException(nameof(text));
             if (text.IndexOfAny(new[] { '\r', '\n' }) >= 0) throw new ArgumentException("A simple string cannot contain CR or LF.", nameof(text));
-            return new CommandReply(CommandReplyKindEnum.SimpleString, Encoding.UTF8.GetBytes(text));
+            return new CommandReply(CommandReplyKindEnum.SimpleString, TextBytes(text));
         }
 
         /// <summary>A bulk string.</summary>
@@ -97,12 +97,13 @@ namespace PepperX.Core.DataTypes
             return new CommandReply(CommandReplyKindEnum.BulkString, bytes ?? throw new ArgumentNullException(nameof(bytes)));
         }
 
-        /// <summary>A bulk string from UTF-8 text.</summary>
-        /// <param name="text">Text.</param>
+        /// <summary>A bulk string from text or a key string: text becomes its UTF-8, and a key string's escaped
+        /// bytes (<see cref="RedisKeyCodec"/>) become those bytes.</summary>
+        /// <param name="text">Text or key string.</param>
         /// <returns>Reply.</returns>
         public static CommandReply Bulk(string text)
         {
-            return Bulk(Encoding.UTF8.GetBytes(text ?? throw new ArgumentNullException(nameof(text))));
+            return Bulk(TextBytes(text ?? throw new ArgumentNullException(nameof(text))));
         }
 
         /// <summary>A bulk string, or a bulk null when <paramref name="bytes"/> is null.</summary>
@@ -202,7 +203,19 @@ namespace PepperX.Core.DataTypes
         public static CommandReply Verbatim(string format, string text)
         {
             if (format == null || format.Length != 3) throw new ArgumentException("A verbatim format has three characters.", nameof(format));
-            return new CommandReply(CommandReplyKindEnum.Verbatim, Encoding.UTF8.GetBytes(text ?? throw new ArgumentNullException(nameof(text)))) { VerbatimFormat = format };
+            return new CommandReply(CommandReplyKindEnum.Verbatim, TextBytes(text ?? throw new ArgumentNullException(nameof(text)))) { VerbatimFormat = format };
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        // Text (the common case, checked in one vectorized pass) keeps Encoding.UTF8's exact bytes; a key string
+        // holding escaped bytes goes through the codec so a binary key replies with its own bytes (M24 R1).
+        private static byte[] TextBytes(string text)
+        {
+            if (text.AsSpan().IndexOfAnyInRange(RedisKeyCodec.EscapeFirst, RedisKeyCodec.EscapeLast) < 0) return Encoding.UTF8.GetBytes(text);
+            return RedisKeyCodec.Encode(text);
         }
 
         #endregion

@@ -313,8 +313,9 @@ describe('ApiClient key addressing', () => {
 });
 
 describe('index prefixes', () => {
-  it('reads PrefixesBase64 at the positions where Prefixes is null', () => {
-    expect(indexPrefixes({ Prefixes: ['doc:', null, ''], PrefixesBase64: [null, B64, null] })).toEqual(['doc:', '"\\xff\\x00abc"', '""']);
+  it('reads the top-level PrefixesBase64 at the positions where prefixes is null', () => {
+    expect(indexPrefixes({ prefixes: ['doc:', null, ''] }, { PrefixesBase64: [null, B64, null] })).toEqual(['doc:', '"\\xff\\x00abc"', '""']);
+    expect(indexPrefixes({ prefixes: ['doc:'], PrefixesBase64: [B64] })).toEqual(['doc:']);
     expect(indexPrefixes({ prefixes: ['a'] })).toEqual(['a']);
     expect(indexPrefixes({}, { PrefixesBase64: [B64] })).toEqual(['"\\xff\\x00abc"']);
   });

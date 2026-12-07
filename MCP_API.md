@@ -6,7 +6,7 @@ data-type commands, as tool calls without anyone writing an integration. Built o
 
 This document describes PepperX 0.2.0, which is alpha software.
 
-Two transports, both serving the same 28 tools:
+Two transports, both serving the same 29 tools:
 
 | Transport | Default | Endpoint |
 |---|---|---|
@@ -24,6 +24,7 @@ Two transports, both serving the same 28 tools:
 - [Commands and transactions](#commands-and-transactions)
 - [Backups](#backups)
 - [Memory mode](#memory-mode)
+- [Analytics](#analytics)
 - [Arguments and results](#arguments-and-results)
 - [Limits](#limits)
 - [Errors](#errors)
@@ -44,6 +45,10 @@ Set it to `*` to bind all interfaces:
 
 The shipped Docker configuration already does this. On Windows, binding all interfaces needs a
 `netsh http add urlacl` reservation or an elevated process, which is why loopback stays the default.
+
+The HTTP listener is built on `HttpListener`, which matches a request's `Host` header against the
+bound name. With `*` any `Host` is accepted; with a specific hostname the `Host` header must name it
+(another name gets `404`), as for the WebSocket listener. The TCP transport has no `Host` header.
 
 ---
 
@@ -134,6 +139,10 @@ Stateless requests must carry `MCP-Protocol-Version`, plus an `Mcp-Method` heade
 clients, Claude Code among them, send all of these. A missing or mismatched header returns HTTP 400 with error `-32020`.
 An unknown revision returns `-32022` with the list of supported revisions.
 
+**Capabilities.** `initialize` and `server/discover` advertise one capability, `tools`, because tools
+are all PepperX serves. The `prompts/*`, `resources/*`, `completion/complete`, and `logging/setLevel`
+methods answer `-32601` (method not found), as any method outside the declared capabilities does.
+
 ---
 
 ## Tools
@@ -164,8 +173,9 @@ An unknown revision returns `-32022` with the list of supported revisions.
 | `pepperx_object_enumerate` | `container` | `prefix`, `labelsFilter`, `tagsFilter`, `maxResults`, `continuationToken` |
 
 Every object tool that takes `key` also takes `keyBase64`, the key bytes in standard base64, for a key
-that is not valid UTF-8; give one or the other, not both. The object tools cannot address the empty
-key `""` and refuse it with a tool error pointing to `pepperx_command`; see
+that is not valid UTF-8; with both, they must name the same bytes. `key` is optional and may be `null`
+in every schema. The object tools cannot address the empty key `""` and refuse it with a tool error
+pointing to `pepperx_command`; see
 [binary keys and the empty key](#binary-keys-and-the-empty-key).
 
 ### Data types
@@ -201,11 +211,17 @@ key `""` and refuse it with a tool error pointing to `pepperx_command`; see
 | `pepperx_memory_top_keys` | | `count` (1 to 1000, default 20), `container`, `valueType`. Largest keys first |
 | `pepperx_memory_update` | | `maxMemoryBytes`, `evictionPolicy`, `evictionSampleSize`. Refused on a Durable node |
 
+### Analytics
+
+| Tool | Required | Notes |
+|---|---|---|
+| `pepperx_analytics` | `view` | Read-only. `view` is `series`, `breakdown`, `histogram`, `gauges`, `live`, `slowRequests`, `topKeys`, or `catalog`; the other arguments mirror the REST query parameters. See [Analytics](#analytics) |
+
 Objects carry `ExpiresUtc` in write results and metadata when they have an expiry, and an expired
 object is reported as not found by every tool at once, as on the other protocols. See
 [`REST_API.md`](REST_API.md#expiry) for the full expiry semantics.
 
-`tools/list` returns exactly these 28 tools. `ping` is an MCP protocol method, not a tool, and answers
+`tools/list` returns exactly these 29 tools. `ping` is an MCP protocol method, not a tool, and answers
 with an empty result (`{}`) on the handshake-era revisions; `2026-07-28` removed `ping`, so a stateless
 `ping` gets `-32601`. Tools are invoked only through `tools/call`; sending a tool name as the
 JSON-RPC method returns `-32601`.
@@ -324,7 +340,7 @@ Keys are byte strings, as in Redis, and follow the REST rules
 
 - A key that is not valid UTF-8 goes in `keyBase64` instead of `key`, on the object tools, on
   `pepperx_command`, and in each `watch` and `commands` entry of `pepperx_transaction`. `key` and
-  `keyBase64` together, or `keyBase64` that is not valid base64, fail with a tool error.
+  `keyBase64` that name different keys, or `keyBase64` that is not valid base64, fail with a tool error.
 - Results that carry such a key have `Key` null and `KeyBase64` with its bytes.
 - `pepperx_command` and `pepperx_transaction` accept the empty key as `"key": ""`; an absent or null
   `key` means a keyless command. The object tools refuse `""` with a tool error that points to
@@ -378,6 +394,40 @@ On a Durable node the two reports return `Applicable: false` and `pepperx_memory
 
 ---
 
+## Analytics
+
+`pepperx_analytics` reads the node's built-in analytics: request counts, errors, throughput, latency
+(time to first byte and total), gauges, slow requests, and top keys, for every protocol. Its
+`Result` is the body the matching REST route returns
+(`GET /v1.0/admin/analytics/{view}`); what the fields mean is in [`ANALYTICS.md`](ANALYTICS.md).
+
+| Argument | Views | Notes |
+|---|---|---|
+| `view` | | Required. `series`, `breakdown`, `histogram`, `gauges`, `live`, `slowRequests`, `topKeys`, `catalog` |
+| `range` | windowed views | `hour`, `day` (default), `week`, `month` |
+| `fromUtc`, `toUtc` | windowed views | A custom window instead of `range` |
+| `bucketMinutes` | windowed views | 1, 15, 60, or 360 |
+| `protocol` | windowed views | `Rest`, `S3`, `Resp`, `Websocket`, `McpHttp`, `McpTcp`, comma-separated |
+| `operation`, `container`, `node`, `statusClass` | windowed views | Filters |
+| `groupBy`, `top` | `series`, `breakdown`, `gauges` | Groups past `top` (default 8) merge into `(other)` |
+| `latency`, `excludeBlocking` | `series`, `breakdown` | `ttfb` or `total` (default); blocking RESP commands are left out of latency by default |
+| `metric` | `series`, `gauges` | `requests`, `errors`, `latency`, `throughput`; or gauge names for `gauges` |
+| `orderBy`, `limit` | `breakdown`, `slowRequests`, `topKeys` | `count`, `errors`, `errorRate`, `p99`, `bytes` |
+| `measure` | `histogram` | `ttfb`, `total`, `requestBytes`, `responseBytes` |
+| `maxUploads` | `live` | Default 200 |
+
+```json
+{ "name": "pepperx_analytics", "arguments": { "view": "breakdown", "groupBy": "operation", "orderBy": "p99", "range": "day" } }
+```
+
+The schema has `additionalProperties: false`, and the description explains each view, the ranges,
+what time to first byte means on each protocol, and that keys appear only while
+`Analytics.CaptureKeys` is on, so an agent can use the tool from `tools/list` alone. There is no reset
+tool; clearing analytics is REST only. MCP calls are themselves recorded, as protocol `McpHttp` or
+`McpTcp` with the tool name as the operation.
+
+---
+
 ## Arguments and results
 
 ### Argument names are camelCase
@@ -385,7 +435,10 @@ On a Durable node the two reports return `Applicable: false` and `pepperx_memory
 The published schemas declare camelCase (`dataBase64`, `labelsFilter`, `noOverwrite`, `valueType`)
 and arguments are validated against them. An argument the schema does not declare is rejected before
 the tool runs, with a tool error (`isError: true`) naming the argument (`... has unexpected property
-'labelsFilter'`), so the model can read the message and correct the call. This covers a typo, the
+'labelsFilter'`), so the model can read the message and correct the call. This follows MCP 2025-11-25
+and 2026-07-28, the newest revisions the server negotiates, which list input validation errors among
+tool execution errors; it applies whatever revision a session negotiated (2025-06-18 and earlier
+listed invalid arguments as protocol errors). This covers a typo, the
 wrong casing, or a filter the tool does not support. A missing required argument, a value of the wrong
 type, and a non-string tag value are rejected the same way. Either way the call fails instead of
 running with part of its input ignored.
@@ -440,8 +493,9 @@ not as JSON-RPC protocol errors:
 ```
 
 An agent should see a failed tool call as something it can react to and retry differently, not as a
-transport fault. Genuine protocol problems (an unknown method, a malformed request, arguments that
-violate the schema) do return JSON-RPC errors.
+transport fault. Genuine protocol problems (an unknown method or tool, or a malformed request such as
+`tools/call` without a `name`) do return JSON-RPC errors. Arguments that violate a tool's schema are
+tool errors, as described under [Argument names are camelCase](#argument-names-are-camelcase).
 
 When the failure carries a PepperX error code, the text starts with it, as `<Error>: <message>`. The
 codes added in 0.2.0:
@@ -455,7 +509,7 @@ codes added in 0.2.0:
 | `NotSupportedInMode` | A backup tool on a Memory-mode node, or `pepperx_memory_update` on a Durable node |
 
 An envelope larger than `Storage.MaxStructuredWriteBytes` fails with `TooLarge`. The empty key on an
-object tool, `key` and `keyBase64` together, and invalid `keyBase64` fail with `BadRequest`.
+object tool, `key` and `keyBase64` naming different keys, and invalid `keyBase64` fail with `BadRequest`.
 
 ---
 

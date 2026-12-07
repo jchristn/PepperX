@@ -104,7 +104,7 @@ namespace PepperX.Core.Caching
         public bool TryGet(string key, out CachedObject? value)
         {
             value = null;
-            if (String.IsNullOrEmpty(key)) return false;
+            if (key == null) return false;
             if (!Enter()) return false;
 
             try
@@ -156,7 +156,7 @@ namespace PepperX.Core.Caching
         /// <param name="key">Object key.</param>
         public void Remove(string key)
         {
-            if (String.IsNullOrEmpty(key)) return;
+            if (key == null) return;
             if (!Enter()) return;
 
             try

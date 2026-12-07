@@ -858,9 +858,9 @@ namespace PepperX.Core.DataTypes.TimeSeries
                 for (int i = 0; i < n; i++)
                 {
                     if (i > firstAgg && i < firstAgg + keys) continue;
-                    reduced.Add(Encoding.UTF8.GetBytes(args.Text(i)));
+                    reduced.Add(args[i]);
                 }
-                error = ParseRangeOptions(new CommandArguments(reduced, null), rangeStart, spec.Name, out o);
+                error = ParseRangeOptions(new CommandArguments(reduced), rangeStart, spec.Name, out o);
                 if (error != null) throw new CommandException(error);
             }
             else

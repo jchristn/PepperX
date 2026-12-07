@@ -77,6 +77,7 @@ describe('key encoding', () => {
   it('reads Key and KeyBase64 back, preferring KeyBase64', () => {
     expect(readKey({ Key: 'k' })).toEqual({ key: 'k', keyBytes: encoder.encode('k') });
     expect(readKey({ Key: '' })).toEqual({ key: '', keyBytes: new Uint8Array() });
+    expect(readKey({ Key: 'k', KeyBase64: 'aw==' })).toEqual({ key: 'k', keyBytes: encoder.encode('k') });
     expect(readKey({ Key: null, KeyBase64: '/w==' })).toEqual({ key: null, keyBytes: FF });
     expect(readKey({ KeyBase64: '/w==', Key: 'ignored' })).toEqual({ key: null, keyBytes: FF });
     expect(readKey({})).toEqual({ key: null, keyBytes: null });
@@ -191,7 +192,8 @@ describe('models with key bytes', () => {
   it('reads PrefixesBase64 parallel to the text prefixes', () => {
     const info = SearchIndexInfo.fromReply({
       index_name: 'idx',
-      index_definition: { key_type: 'HASH', prefixes: ['doc:', null, ''], PrefixesBase64: [null, '/w==', null] },
+      index_definition: { key_type: 'HASH', prefixes: ['doc:', null, ''] },
+      PrefixesBase64: [null, '/w==', null],
     });
     expect(info.prefixes).toEqual(['doc:', null, '']);
     expect(info.prefixBytes).toEqual([encoder.encode('doc:'), FF, new Uint8Array()]);

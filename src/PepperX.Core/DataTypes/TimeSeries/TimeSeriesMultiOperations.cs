@@ -59,7 +59,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
                 {
                     TimeSeriesHandle h = await ks.OpenAsync(key, token).ConfigureAwait(false);
                     if (!h.IsSeries) continue;
-                    List<TimeSeriesRow> rows = await TimeSeriesOperations.QuerySeriesAsync(ks, h, request.Options, request.Reverse, token).ConfigureAwait(false);
+                    List<TimeSeriesRow> rows = await TimeSeriesOperations.QuerySeriesAsync(ks, h, request.Options, request.Reverse, request.Options.Count, token).ConfigureAwait(false);
                     if (request.ExcludeEmpty && rows.Count == 0) continue;
                     TimeSeriesMultiEntry entry = new TimeSeriesMultiEntry { Key = key };
                     entry.Labels = ReplyLabels(h.RequireMeta().Labels, request.WithLabels, request.SelectedLabels);

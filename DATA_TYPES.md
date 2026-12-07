@@ -324,7 +324,7 @@ directions, and `DUMP`/`RESTORE` works for all five types.
   nothing feeds the new one, as when Redis replaces a series.
 - A source or destination key that is not valid UTF-8 is `null` in `SourceKey` or `DestinationKey`,
   and its bytes are in `SourceKeyBase64` or `DestinationKeyBase64` (standard base64). On write, a rule
-  may name its destination with either field, not both.
+  may name its destination with either field, or with both when they name the same bytes.
 - Only `Value` is required on write. Paging and truncation apply to samples.
 
 ### VectorSet
@@ -528,7 +528,7 @@ arguments, errors, and replies are Redis's.
 |---|---|
 | `Command` | The command name, case-insensitive. A command with a subcommand may name both: `"XGROUP CREATE"`, `"XINFO GROUPS"`, `"OBJECT ENCODING"`. |
 | `Key` | The key (REST: the `key` query parameter; WebSockets: the envelope's `Key`; MCP: `key`). Never repeated in `Arguments`. `""` is the empty key; absent or null means a keyless command. |
-| `KeyBase64` | The key bytes in standard base64, in place of `Key`, for a key that is not valid UTF-8 (REST: also `?keyBase64=`; MCP: `keyBase64`). Never together with `Key`. |
+| `KeyBase64` | The key bytes in standard base64, in place of `Key`, for a key that is not valid UTF-8 (REST: also `?keyBase64=`; MCP: `keyBase64`). With `Key` as well, both must name the same bytes. |
 | `Arguments` | The command's remaining arguments, as JSON strings or numbers. |
 | `ArgumentEncoding` | Optional. `Base64` decodes every string argument from base64, for binary values. |
 
@@ -784,6 +784,11 @@ of the members, not JSON) within `Storage.StructuredSnapshotDelaySeconds` of the
   `pepperx.snapshot.lag_seconds` and `pepperx.snapshot.dirty` metrics.
 - Strings are unchanged: their extent file is the value, and they still write PXE1 version 1.
 - Nodes older than 0.2.0 skip version 2 files, so upgrade every Durable node together.
+- Every extent file's JSON header names its key. A key that is valid UTF-8 is written as `Key`; any
+  other key is written as `"Key": null` plus `KeyBase64` (the key's bytes in base64), and readers
+  prefer `KeyBase64`. A time series snapshot stores its rule destinations and source key as their
+  exact bytes. So rehydration restores binary keys exactly; headers written before 0.2.0 carry only
+  `Key` and still read.
 
 ---
 

@@ -5,6 +5,7 @@ namespace PepperX.Core.Database.Memory.Implementations
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Database.Interfaces;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
@@ -81,7 +82,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         public async Task<Extent?> ReadActiveAsync(string containerId, string key, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
-            if (String.IsNullOrEmpty(key)) throw new ArgumentNullException(nameof(key));
+            if (key == null) throw new ArgumentNullException(nameof(key));
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return null;
             MemoryEntry? entry = await _Store.GetLiveEntryAsync(container, key, token).ConfigureAwait(false);
@@ -114,7 +115,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         public async Task<bool> ExistsActiveAsync(string containerId, string key, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
-            if (String.IsNullOrEmpty(key)) throw new ArgumentNullException(nameof(key));
+            if (key == null) throw new ArgumentNullException(nameof(key));
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return false;
             MemoryEntry? entry = await _Store.GetLiveEntryAsync(container, key, token).ConfigureAwait(false);
@@ -146,7 +147,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         public async Task<Extent?> MarkDeletingAsync(string containerId, string key, bool liveOnly, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
-            if (String.IsNullOrEmpty(key)) throw new ArgumentNullException(nameof(key));
+            if (key == null) throw new ArgumentNullException(nameof(key));
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return null;
 
@@ -302,7 +303,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         public async Task<ExpiryUpdateResult> UpdateExpiryAsync(string containerId, string key, DateTime? expiresUtc, ExpiryConditionEnum condition, Func<Extent, DateTime?, CancellationToken, Task>? beforeCommit, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
-            if (String.IsNullOrEmpty(key)) throw new ArgumentNullException(nameof(key));
+            if (key == null) throw new ArgumentNullException(nameof(key));
             ExpiryUpdateResult result = new ExpiryUpdateResult();
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return result;
@@ -593,13 +594,13 @@ namespace PepperX.Core.Database.Memory.Implementations
                 case EnumerationOrderEnum.KeyAscending:
                     return (a, b) =>
                     {
-                        int c = String.CompareOrdinal(a.Key, b.Key);
+                        int c = RedisKeyComparer.Instance.Compare(a.Key, b.Key);
                         return c != 0 ? c : String.CompareOrdinal(a.ExtentId, b.ExtentId);
                     };
                 case EnumerationOrderEnum.KeyDescending:
                     return (a, b) =>
                     {
-                        int c = String.CompareOrdinal(b.Key, a.Key);
+                        int c = RedisKeyComparer.Instance.Compare(b.Key, a.Key);
                         return c != 0 ? c : String.CompareOrdinal(b.ExtentId, a.ExtentId);
                     };
                 default:
@@ -682,6 +683,8 @@ namespace PepperX.Core.Database.Memory.Implementations
                 Extent m = entry.Metadata;
                 if (!String.IsNullOrEmpty(_Query.Prefix) && !entry.Key.StartsWith(_Query.Prefix, StringComparison.Ordinal)) return false;
                 if (!String.IsNullOrEmpty(_Query.Suffix) && !entry.Key.EndsWith(_Query.Suffix, StringComparison.Ordinal)) return false;
+                if (_Query.KeyAfter != null && RedisKeyComparer.Instance.Compare(entry.Key, _Query.KeyAfter) <= 0) return false;
+                if (_Query.KeyAtOrAfter != null && RedisKeyComparer.Instance.Compare(entry.Key, _Query.KeyAtOrAfter) < 0) return false;
                 if (_Query.CreatedAfterUtc.HasValue && !(m.CreatedUtc > _Query.CreatedAfterUtc.Value)) return false;
                 if (_Query.CreatedBeforeUtc.HasValue && !(m.CreatedUtc < _Query.CreatedBeforeUtc.Value)) return false;
                 if (_Types != null && !_Types.Contains(entry.ValueType)) return false;

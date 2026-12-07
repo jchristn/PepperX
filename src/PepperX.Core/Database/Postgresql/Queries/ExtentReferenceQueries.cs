@@ -151,7 +151,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// Serialize writers of one key for the rest of the transaction (the same lock a replace takes).
         /// Parameters <c>@cid</c>, <c>@key</c>.
         /// </summary>
-        internal const string LockKey = "SELECT pg_advisory_xact_lock(hashtext(@cid || E'\\n' || @key));";
+        internal const string LockKey = "SELECT pg_advisory_xact_lock(hashtext(@cid || E'\\n' || encode(@key, 'escape')));";
 
         /// <summary>
         /// Tombstone the live value at a key (a restore replacing it); the column list is appended by the caller.

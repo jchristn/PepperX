@@ -130,6 +130,29 @@ namespace PepperX.Core.DataTypes.Search
         #region Public-Methods
 
         /// <summary>
+        /// Whether a key falls under the index's prefixes (every key when there are none). Prefixes match the key's
+        /// bytes (M24 R4), so a prefix ending inside a multi-byte character (<c>caf\xc3</c>) covers <c>café</c>.
+        /// </summary>
+        /// <param name="key">Key string.</param>
+        /// <returns>True when covered.</returns>
+        public bool CoversKey(string key)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            List<string> prefixes = Prefixes;
+            if (prefixes.Count == 0) return true;
+            for (int i = 0; i < prefixes.Count; i++)
+            {
+                string p = prefixes[i];
+                if (key.StartsWith(p, StringComparison.Ordinal)) return true;
+
+                // A key string and a text prefix agree with byte order (UTF-8 is self-synchronizing); only a prefix
+                // that holds an escaped byte can match bytes inside one of the key's characters.
+                if (p.AsSpan().IndexOfAnyInRange(RedisKeyCodec.EscapeFirst, RedisKeyCodec.EscapeLast) >= 0 && RedisKeyCodec.StartsWith(key, p)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// A deep copy (fields and lists copied).
         /// </summary>
         /// <returns>Copy.</returns>

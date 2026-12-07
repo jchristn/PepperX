@@ -2,6 +2,8 @@ namespace PepperX.Server.Api.Mcp
 {
     using System;
     using System.Collections.Generic;
+    using System.Text.Json.Serialization;
+    using PepperX.Core.Serialization;
 
     /// <summary>
     /// Flexible, typed argument bag bound from an MCP tool call's input. Each tool reads the fields relevant
@@ -14,8 +16,12 @@ namespace PepperX.Server.Api.Mcp
         /// <summary>Container name.</summary>
         public string? Container { get; set; } = null;
 
-        /// <summary>Object key.</summary>
+        /// <summary>Object key; <c>""</c> is the empty key, which only the command tools accept (D40).</summary>
+        [JsonConverter(typeof(RedisKeyJsonConverter))]
         public string? Key { get; set; } = null;
+
+        /// <summary>Object key bytes in standard or URL-safe base64, for a key that is not valid UTF-8 (M24.6).</summary>
+        public string? KeyBase64 { get; set; } = null;
 
         /// <summary>New container name (for create).</summary>
         public string? Name { get; set; } = null;

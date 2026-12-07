@@ -7,6 +7,40 @@
  * passed via options.
  */
 
+import {
+  analyticsWebsocketBody,
+  breakdownRequest,
+  catalogRequest,
+  gaugesRequest,
+  histogramRequest,
+  liveRequest,
+  seriesRequest,
+  slowRequestsRequest,
+  toAnalyticsBreakdown,
+  toAnalyticsCatalog,
+  toAnalyticsGauges,
+  toAnalyticsHistogram,
+  toAnalyticsLive,
+  toAnalyticsSeries,
+  toAnalyticsSlowRequests,
+  toAnalyticsTopKeys,
+  topKeysRequest,
+  type AnalyticsBreakdownResponse,
+  type AnalyticsCatalog,
+  type AnalyticsGauge,
+  type AnalyticsGaugeResponse,
+  type AnalyticsGroupBy,
+  type AnalyticsHistogramMeasure,
+  type AnalyticsHistogramResponse,
+  type AnalyticsLiveResponse,
+  type AnalyticsMetric,
+  type AnalyticsOrderBy,
+  type AnalyticsQuery,
+  type AnalyticsRequest,
+  type AnalyticsSeriesResponse,
+  type AnalyticsSlowRequestPage,
+  type AnalyticsTopKeysResponse,
+} from './analytics.js';
 import { PepperXDataTypeClient } from './datatypes.js';
 import { PepperXError, createPepperXError } from './errors.js';
 import { keyToBytes, keyToWire, readKey, type ObjectKey } from './keys.js';
@@ -523,6 +557,58 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
     return () => {
       this.overflowListeners.delete(listener);
     };
+  }
+
+  // ------------------------------------------------------------------ analytics (M25)
+  // The Analytics operation answers with the REST body of each view. Reset is REST only.
+
+  /** Read a time series (view `Series`). */
+  async analyticsSeries(metric: AnalyticsMetric, query?: AnalyticsQuery): Promise<AnalyticsSeriesResponse> {
+    return toAnalyticsSeries(await this.analytics(seriesRequest(metric, query)));
+  }
+
+  /** Read totals per group (view `Breakdown`). */
+  async analyticsBreakdown(
+    groupBy: AnalyticsGroupBy,
+    query?: AnalyticsQuery,
+    orderBy?: AnalyticsOrderBy,
+    limit?: number,
+  ): Promise<AnalyticsBreakdownResponse> {
+    return toAnalyticsBreakdown(await this.analytics(breakdownRequest(groupBy, query, orderBy, limit)));
+  }
+
+  /** Read a distribution (view `Histogram`). */
+  async analyticsHistogram(measure: AnalyticsHistogramMeasure, query?: AnalyticsQuery): Promise<AnalyticsHistogramResponse> {
+    return toAnalyticsHistogram(await this.analytics(histogramRequest(measure, query)));
+  }
+
+  /** Read sampled gauges (view `Gauges`). */
+  async analyticsGauges(metrics: AnalyticsGauge | AnalyticsGauge[], query?: AnalyticsQuery): Promise<AnalyticsGaugeResponse> {
+    return toAnalyticsGauges(await this.analytics(gaugesRequest(metrics, query)));
+  }
+
+  /** Read the current state (view `Live`). */
+  async analyticsLive(maxUploads?: number): Promise<AnalyticsLiveResponse> {
+    return toAnalyticsLive(await this.analytics(liveRequest(maxUploads)));
+  }
+
+  /** Read recent slow requests (view `SlowRequests`). */
+  async analyticsSlowRequests(limit?: number, query?: AnalyticsQuery): Promise<AnalyticsSlowRequestPage> {
+    return toAnalyticsSlowRequests(await this.analytics(slowRequestsRequest(limit, query)));
+  }
+
+  /** Read the most requested keys (view `TopKeys`). */
+  async analyticsTopKeys(container?: string, limit?: number, query?: AnalyticsQuery): Promise<AnalyticsTopKeysResponse> {
+    return toAnalyticsTopKeys(await this.analytics(topKeysRequest(container, limit, query)));
+  }
+
+  /** Read the catalog (view `Catalog`). */
+  async analyticsCatalog(query?: AnalyticsQuery): Promise<AnalyticsCatalog> {
+    return toAnalyticsCatalog(await this.analytics(catalogRequest(query)));
+  }
+
+  private async analytics(request: AnalyticsRequest): Promise<Record<string, any>> {
+    return this.require(await this.send('Analytics', { body: analyticsWebsocketBody(request) }));
   }
 
   // -------------------------------------------------------------------- private

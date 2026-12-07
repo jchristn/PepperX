@@ -97,9 +97,10 @@ namespace PepperX.Server.Api.Rest
                 Mode = "Memory",
                 StorageDriver = "Memory",
                 DatabaseType = "Memory",
+                MaxKeyBytes = 1024,
                 Memory = new { MaxMemoryBytes = 2147483648L, EvictionPolicy = "allkeys-lfu", EvictionSampleSize = 5, MaxObjectBytes = 536870912L, ActiveExpiryIntervalMs = 100, ActiveExpirySampleSize = 20, LockStripes = 4096 },
                 StructuredValues = new { StructuredSnapshotDelaySeconds = 5, MaxStructuredWriteBytes = 67108864L, MaxRenderMembers = 100000, MaxJsonDocumentBytes = 67108864L, VectorExactScanThreshold = 1000 },
-                RespDataTypes = new { NotifyKeyspaceEvents = "KEA", MaxTransactionCommands = 10000, MaxSubscriptionsPerConnection = 10000, PubSubOutputBufferBytes = 33554432L, StreamNodeMaxEntries = 100 },
+                RespDataTypes = new { NotifyKeyspaceEvents = "KEA", MaxTransactionCommands = 10000, MaxSubscriptionsPerConnection = 10000, PubSubOutputBufferBytes = 33554432L, StreamNodeMaxEntries = 100, StreamNodeMaxBytes = 4096L },
                 RequestHistoryMemoryMaxEntries = 10000,
                 AppliedLive = new string[] { "Storage.Memory.EvictionPolicy", "Storage.Memory.MaxMemoryBytes" },
                 RestartRequired = new string[] { "Storage.Memory.LockStripes" },
@@ -164,10 +165,22 @@ namespace PepperX.Server.Api.Rest
             foreach (PropertyInfo p in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
             {
                 if (!p.CanRead || p.GetIndexParameters().Length > 0) continue;
-                if (p.GetCustomAttribute<System.Text.Json.Serialization.JsonIgnoreAttribute>() != null) continue;
+                System.Text.Json.Serialization.JsonIgnoreAttribute? ignore = p.GetCustomAttribute<System.Text.Json.Serialization.JsonIgnoreAttribute>();
+                if (ignore != null && ignore.Condition == System.Text.Json.Serialization.JsonIgnoreCondition.Always) continue;
                 OpenApiSchemaMetadata property = PropertySchema(schemas, p.PropertyType, visiting);
                 NullabilityInfo nullability = _Nullability.Create(p);
                 if (nullability.ReadState == NullabilityState.Nullable || Nullable.GetUnderlyingType(p.PropertyType) != null) property.Nullable = true;
+                // M24.6: a key written through RedisKeyJsonConverter is null when it is not valid UTF-8.
+                System.Text.Json.Serialization.JsonConverterAttribute? converter = p.GetCustomAttribute<System.Text.Json.Serialization.JsonConverterAttribute>();
+                if (converter != null && converter.ConverterType == typeof(PepperX.Core.Serialization.RedisKeyJsonConverter))
+                {
+                    property.Nullable = true;
+                    property.Description = "Key; null when the key is not valid UTF-8, and then " + p.Name + "Base64 holds its bytes";
+                }
+                else if (p.Name.EndsWith("Base64", StringComparison.Ordinal) && type.GetProperty(p.Name.Substring(0, p.Name.Length - 6)) != null)
+                {
+                    property.Description = "The key bytes in standard base64; present only when the key is not valid UTF-8";
+                }
                 schema.Properties[p.Name] = property;
             }
             visiting.Remove(type);

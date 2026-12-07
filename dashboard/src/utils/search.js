@@ -232,12 +232,13 @@ export function indexSummary(info) {
 
 /**
  * An index's key prefixes for display. Prefixes are keys, so one that is not valid UTF-8 arrives as null
- * in `Prefixes` with its bytes at the same position in `PrefixesBase64` (M24.6); it is shown in
+ * in the definition's prefixes with its bytes at the same position in the response's top-level
+ * `PrefixesBase64` (M24.6, clarification 4); it is shown in
  * redis-cli's quoted form, and the empty prefix as `""`.
  */
 export function indexPrefixes(definition = {}, object = {}) {
   const texts = definition.prefixes ?? definition.Prefixes ?? object.Prefixes ?? null;
-  const base64 = definition.PrefixesBase64 ?? object.PrefixesBase64 ?? null;
+  const base64 = object.PrefixesBase64 ?? null;
   const length = Math.max(Array.isArray(texts) ? texts.length : 0, Array.isArray(base64) ? base64.length : 0);
   const result = [];
   for (let index = 0; index < length; index += 1) {

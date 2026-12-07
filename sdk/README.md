@@ -53,6 +53,28 @@ The C# SDK targets `net10.0`, the Python SDK needs Python 3.9 or newer, and the 
 Node 18 or newer or a modern browser. See [DATA_TYPES.md](../DATA_TYPES.md) for the envelope of each
 type and the command interface, and [BACKUPS.md](../BACKUPS.md) for backups.
 
+## Analytics
+
+Since 0.2.0 every SDK reads the node's built-in analytics (see [ANALYTICS.md](../ANALYTICS.md)) over
+REST and WebSockets, with the same names adjusted to each language:
+
+| View | C# | Python | JavaScript |
+|---|---|---|---|
+| Series (requests, errors, latency, throughput) | `AnalyticsSeriesAsync` | `analytics_series` | `analyticsSeries` |
+| Breakdown per group | `AnalyticsBreakdownAsync` | `analytics_breakdown` | `analyticsBreakdown` |
+| Histogram | `AnalyticsHistogramAsync` | `analytics_histogram` | `analyticsHistogram` |
+| Gauges | `AnalyticsGaugesAsync` | `analytics_gauges` | `analyticsGauges` |
+| Live | `AnalyticsLiveAsync` | `analytics_live` | `analyticsLive` |
+| Slow requests | `AnalyticsSlowRequestsAsync` | `analytics_slow_requests` | `analyticsSlowRequests` |
+| Top keys | `AnalyticsTopKeysAsync` | `analytics_top_keys` | `analyticsTopKeys` |
+| Catalog | `AnalyticsCatalogAsync` | `analytics_catalog` | `analyticsCatalog` |
+| Reset (REST only) | `ResetAnalyticsAsync` | `reset_analytics` | `resetAnalytics` |
+
+Each takes a query object (range or window, bucket, filters, grouping, top, latency measure, and
+blocking), keys in analytics results expose their bytes (`KeyBytes`, `key_bytes`, `keyBytes`), and
+the settings models carry the `Analytics` block and its flat update fields. The offline tests in each
+SDK share the contract fixtures in [`fixtures/analytics/`](fixtures/analytics/).
+
 ## Which client to use
 
 Reach for the **REST client** by default. Reach for the **WebSocket client** when you are issuing

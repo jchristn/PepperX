@@ -1019,12 +1019,10 @@ class SearchIndexInfo:
     def _apply_prefixes_base64(self, raw: Any) -> None:
         """Apply ``PrefixesBase64`` from the REST body: a list parallel to ``prefixes`` whose non-null
         entries are the base64 bytes of a prefix that is not valid UTF-8 (``prefixes`` holds null there).
-        Accepted at the top level or inside ``index_definition``."""
+        It is a top-level field of the response (M24.6 clarification 4)."""
         if not isinstance(raw, dict):
             return
         encoded = raw.get("PrefixesBase64")
-        if encoded is None and isinstance(raw.get("index_definition"), dict):
-            encoded = raw["index_definition"].get("PrefixesBase64")
         if not isinstance(encoded, list):
             return
         text = list(self.prefixes) + [None] * max(0, len(encoded) - len(self.prefixes))

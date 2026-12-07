@@ -35,6 +35,7 @@ and so on) looks like when you read or write it is described once, in
 - [Admin](#admin)
 - [Memory (Memory mode)](#memory-memory-mode)
 - [Request history](#request-history)
+- [Analytics](#analytics)
 - [Errors](#errors)
 
 ---
@@ -76,10 +77,13 @@ is `null` and `KeyBase64` holds the key bytes in standard base64:
 ```
 
 `Key` is `null` on purpose: a client that ignores `KeyBase64` fails visibly instead of acting on a
-look-alike string that may name a different, real key. Request bodies accept `Key` or `KeyBase64`,
-never both (`400 BadRequest`), and refuse `KeyBase64` that is not valid base64 (`400`). The same rule
-applies to other key fields: `SourceKey`/`SourceKeyBase64` and `DestinationKey`/`DestinationKeyBase64`
-in the time series envelope, and `PrefixesBase64` alongside the prefixes of a search index.
+look-alike string that may name a different, real key. A request may name its key in several places
+(`?key=`, `?keyBase64=`, a body's `Key` and `KeyBase64`, a WebSocket envelope's `Key` and `KeyBase64`);
+`null` counts as absent, and every source given must name the same bytes, otherwise the request is
+`400 BadRequest`. `KeyBase64` that is not valid base64 is `400` too. `""` in `KeyBase64` is the empty
+key, since zero bytes encode to the empty string. The same convention applies to other key fields:
+`SourceKey`/`SourceKeyBase64` and `DestinationKey`/`DestinationKeyBase64` in the time series envelope
+(ignored on writes, like `SourceKey`), and `PrefixesBase64` alongside the prefixes of a search index.
 
 **On the object routes, `?key=` or `?keyBase64=`.** `?keyBase64=` takes the key bytes in base64,
 standard or URL-safe alphabet, with or without padding:
@@ -89,8 +93,12 @@ GET /v1.0/containers/telemetry/object?keyBase64=dXNlcjr_AA
 ```
 
 `?key=` is percent-decoded to octets from the raw query string, so `?key=caf%C3%A9` is `café` as
-before, and `?key=%FF` addresses the single byte 0xFF. Sending both parameters is `400 BadRequest`.
-Every object route takes either form: write, read, head, delete, metadata, and expiry.
+before, and `?key=%FF` addresses the single byte 0xFF. A `+` in `?key=` is a space, as before (send
+`%2B` for a plus sign); in `?keyBase64=` a `+` is the base64 character. Both parameters may be sent
+only when they name the same bytes; otherwise the request is `400 BadRequest`. A `%` not followed by two
+hexadecimal digits is `400`. Every object route takes either form: write, read, head, delete, metadata,
+and expiry. REST multipart uploads (`multipart-uploads?key=`) take text keys only, because they share
+S3's text object key: a key that is not valid UTF-8, contains NUL, or is empty is `400`.
 
 **The empty key is not addressable on the object routes.** `?key=` or `?keyBase64=` with an empty
 value returns:
@@ -744,7 +752,9 @@ Existence and metadata headers without the body. The cheapest way to check wheth
 type it holds, and how large it is. Every response carries `x-pepperx-extent-id`,
 `x-pepperx-value-type`, `x-pepperx-version`, and `x-pepperx-expires-utc` when the value has an expiry.
 A string adds `x-pepperx-sha256`, `x-pepperx-md5`, and its `Content-Type`. A structured value adds
-`x-pepperx-member-count` and `Content-Type: application/vnd.pepperx.value+json`.
+`x-pepperx-member-count` and `Content-Type: application/vnd.pepperx.value+json`. `Content-Length` is
+what a `GET` would send: the size of a string, or the length of a structured value's JSON envelope (a
+structured value also gets the envelope's `ETag`, so a `HEAD` renders the envelope).
 
 ### `DELETE /v1.0/containers/{container}/object?key={key}`
 
@@ -1065,8 +1075,11 @@ curl -X POST 'http://localhost:8000/v1.0/containers/users/command?key=user:42' \
 | `Command` | string | Command name, case-insensitive. A subcommand may be included (`"XGROUP CREATE"`) or sent as the first argument |
 | `Arguments` | array | The command's remaining arguments after the key, as JSON strings or numbers. A number reaches the command as its JSON text (`1.5` is `"1.5"`) |
 | `ArgumentEncoding` | string | `Utf8` (default) or `Base64`. With `Base64`, every string argument is base64 of the bytes to send, for binary members and values, and for extra keys of multi-key commands that are not text. Numbers are unaffected |
-| `Key` | string | The key, as an alternative to `?key=`. The query parameter wins when both are given. `""` is the empty key; an absent or `null` `Key` means a keyless command |
-| `KeyBase64` | string | The key bytes in standard base64, for a key that is not valid UTF-8, as an alternative to `?keyBase64=`. Never together with `Key` |
+| `Key` | string | The key, as an alternative to `?key=`. `""` is the empty key; an absent or `null` `Key` means a keyless command |
+| `KeyBase64` | string | The key bytes in base64 (standard or URL-safe alphabet, padding optional), for a key that is not valid UTF-8, as an alternative to `?keyBase64=`. `""` is the empty key |
+
+Every key source given (`?key=`, `?keyBase64=`, `Key`, `KeyBase64`) must name the same bytes; `null` counts as
+absent. Sources that differ, or `KeyBase64` that is not valid base64, are a `400 BadRequest`.
 
 **Where the key goes.** The key is never in `Arguments`. The server inserts it where Redis expects
 the command's first key: after the subcommand for `XGROUP`, `XINFO`, `OBJECT`, and `MEMORY`; after the
@@ -1076,8 +1089,9 @@ multi-key commands (`SMOVE`, `ZUNIONSTORE`, `LMOVE`, `RENAME`) are ordinary argu
 the same container.
 
 **Binary keys and the empty key.** A key that is not valid UTF-8 goes in `KeyBase64` or
-`?keyBase64=`. The empty key is `"Key": ""`, which the command interface accepts, unlike the object
-routes:
+`?keyBase64=`. The empty key is `"Key": ""` (or `"KeyBase64": ""`, or an empty `?keyBase64=`), which the
+command interface accepts, unlike the object routes. An empty `?key=` means no key, so it never names
+the empty key:
 
 ```bash
 curl -X POST 'http://localhost:8000/v1.0/containers/users/command' \
@@ -1096,6 +1110,12 @@ UTF-8 does.
 **Keyless commands.** `FT.*`, `TS.MGET`, `TS.MRANGE`, `TS.MREVRANGE`, `TS.QUERYINDEX`, and the
 container-wide `KEYS`, `SCAN`, `DBSIZE`, `RANDOMKEY`, and `FLUSHDB` take no key: omit `?key=`, and
 `Arguments` is the whole argument list. Sending a key with one of them is a `400`.
+
+**The empty key.** Send it in the body as `"Key": ""`; an empty `?key=` means no key. The empty
+key is reachable only over RESP and the command interface (`/command`, `/transaction`, and their
+WebSocket and MCP equivalents): the object routes refuse `key=` with an empty value with `400`
+`BadRequest` and "The empty key is reachable only over RESP and the command interface."; object
+listings show it as `"Key": ""`.
 
 ```bash
 curl -X POST 'http://localhost:8000/v1.0/containers/users/command' \
@@ -1216,9 +1236,10 @@ One index or alias: the `FT.INFO` reply (RESP3 shape) as a JSON object, with Red
 }
 ```
 
-A prefix that is not valid UTF-8 is `null` in `prefixes`, and `index_definition` adds
-`PrefixesBase64`, a parallel list holding the base64 of every prefix that is not text (`null` for the
-text ones).
+A prefix that is not valid UTF-8 is `null` in `index_definition.prefixes`, and the response gains a
+top-level `PrefixesBase64`, a list parallel to the prefixes holding the base64 of every prefix that is
+not text (`null` for the text ones). `PrefixesBase64` is present only when at least one prefix is not
+text.
 
 `404 NotFound` when no index or alias has that name. Indexes are per container, which is the RESP
 database the container maps to.
@@ -1339,6 +1360,7 @@ database location, node identity, mode, request-history retention, and the 0.2.0
   "Protocols": [ { "Name": "REST", "Enabled": true, "Hostname": "*", "Port": 8000, "Scheme": "http" } ],
   "StorageDriver": "Memory",
   "DatabaseType": "Memory",
+  "MaxKeyBytes": 1024,
   "NodeId": "nod_...",
   "Mode": "Memory",
   "MemoryMaxMemoryBytes": 0,
@@ -1364,7 +1386,8 @@ database location, node identity, mode, request-history retention, and the 0.2.0
     "MaxTransactionCommands": 10000,
     "MaxSubscriptionsPerConnection": 10000,
     "PubSubOutputBufferBytes": 33554432,
-    "StreamNodeMaxEntries": 100
+    "StreamNodeMaxEntries": 100,
+    "StreamNodeMaxBytes": 4096
   },
   "RequestHistoryMemoryMaxEntries": 10000,
   "AppliedLive": [],
@@ -1372,6 +1395,11 @@ database location, node identity, mode, request-history retention, and the 0.2.0
   "Warnings": []
 }
 ```
+
+`MaxKeyBytes` is `Storage.MaxKeyBytes` (default 1024, clamped to 1..2048), the longest key in bytes.
+Object writes check it in both modes; in Durable mode every command that creates or renames a key
+checks it too, and a longer key fails with `ERR key exceeds Storage.MaxKeyBytes (1024 bytes) in
+Durable mode`. It is set in the settings file and applies after a restart.
 
 The example omits the fields that predate 0.2.0. The database password and the S3 static keys are
 deliberately absent. This endpoint is unauthenticated like everything else, and serving credentials
@@ -1416,6 +1444,7 @@ curl -X PUT http://localhost:8000/v1.0/admin/settings \
 | `RespMaxSubscriptionsPerConnection` | `Resp.MaxSubscriptionsPerConnection` | 1 to 1,000,000 | Restart |
 | `RespPubSubOutputBufferBytes` | `Resp.PubSubOutputBufferBytes` | 1 MiB to 1 GiB | Restart |
 | `RespStreamNodeMaxEntries` | `Resp.StreamNodeMaxEntries` | 0 to 1,000,000 (0: no entry limit per node) | Live |
+| `RespStreamNodeMaxBytes` | `Resp.StreamNodeMaxBytes` | 0 or more (0: no byte limit per node); `stream-node-max-bytes` | Live |
 
 A value out of range is refused with `400` naming the field, for example
 `MemoryEvictionSampleSize: 99 is out of range; use 1 to 64.` An invalid keyspace-event flag gets the
@@ -1695,6 +1724,59 @@ deleted. With no filter, this deletes all retained history.
 
 ---
 
+## Analytics
+
+Request counts, errors, throughput, latency (time to first byte and total), payload sizes, gauges
+(connections, multipart uploads, capacity), and hot spots, for every protocol, from rollups the node
+keeps itself. The full reference, including what time to first byte means on each protocol, tiers and
+retention, percentile accuracy, privacy, and cluster aggregation, is [`ANALYTICS.md`](ANALYTICS.md).
+This section lists the routes.
+
+| Route | Returns |
+|---|---|
+| `GET /v1.0/admin/analytics/series` | Requests, errors, latency, or throughput per bucket (`metric`) |
+| `GET /v1.0/admin/analytics/breakdown` | Totals per group (`groupBy`, `orderBy`, `limit`) |
+| `GET /v1.0/admin/analytics/histogram` | The distribution of `ttfb`, `total`, `requestBytes`, or `responseBytes` (`measure`) |
+| `GET /v1.0/admin/analytics/gauges` | Sampled gauges over time (`metric` is a comma-separated list of gauge names) |
+| `GET /v1.0/admin/analytics/live` | Connections, RESP clients, WebSocket subscriptions, multipart uploads, and capacity, read now (`maxUploads`) |
+| `GET /v1.0/admin/analytics/slow-requests` | Requests over `Analytics.SlowRequestThresholdMs`, newest first (`limit`) |
+| `GET /v1.0/admin/analytics/top-keys` | The most requested keys (`container`, `limit`); `Applicable: false` with `CaptureKeys` off |
+| `GET /v1.0/admin/analytics/catalog` | Whether recording is on, what was seen, tiers, stored bytes, and the settings |
+| `DELETE /v1.0/admin/analytics?confirm=true` | Clears analytics; returns `{ "DeletedRows": n }`. Without `confirm=true`: `400` |
+
+Common parameters: `range` (`hour`, `day`, `week`, `month`; default `day`) or `fromUtc` and `toUtc`
+(not both), `bucketMinutes` (1, 15, 60, 360), `protocol` (`Rest`, `S3`, `Resp`, `Websocket`,
+`McpHttp`, `McpTcp`, comma-separated), `operation`, `container`, `node`, `statusClass`, `groupBy`,
+`top` (default 8, the rest as `(other)`), `latency` (`ttfb` or `total`), and `excludeBlocking`
+(default `true`). A window that would return more than 1,000 points is refused with `400`.
+
+```bash
+curl 'http://localhost:8000/v1.0/admin/analytics/series?metric=latency&range=day&latency=ttfb&groupBy=protocol'
+```
+
+Each windowed response carries `Mode`, `FromUtc`, `ToUtc`, `BucketMinutes`, `Resolution` (`Minute`,
+`QuarterHour`, `Hour`, `SixHour`), `Partial`, and `Nodes` (`NodeId`, `LastFlushUtc`, `IsAlive`). Keys
+in top keys, slow requests, and the live upload list follow the binary key rule: `Key`, or
+`Key: null` with `KeyBase64`.
+
+### Analytics settings
+
+`GET /v1.0/admin/settings` returns an `Analytics` block (`Enabled`, `FlushIntervalSeconds`,
+`SampleIntervalSeconds`, `MinuteRetentionHours`, `QuarterHourRetentionDays`, `HourRetentionDays`,
+`SixHourRetentionDays`, `MemoryMaxBytes`, `MaxSeries`, `MaxContainers`, `RecorderStripes`,
+`ExcludePaths`, `SlowRequestThresholdMs`, `SlowRequestMaxPerMinute`, `SlowRequestRetentionDays`,
+`CaptureKeys`, `KeySampleRate`, `TopKeysPerContainer`, `CaptureClients`). `PUT /v1.0/admin/settings`
+takes the same values as flat fields prefixed with `Analytics` (`AnalyticsEnabled`,
+`AnalyticsCaptureKeys`, ...), and reports them as `Analytics.CaptureKeys` and so on in `AppliedLive`
+and `RestartRequired`. Only `RecorderStripes` needs a restart. Defaults and ranges are in
+[`ANALYTICS.md`](ANALYTICS.md#settings).
+
+On a Memory node, `GET /v1.0/admin/memory` also reports `AnalyticsBytes` and `AnalyticsMaxBytes`.
+Analytics memory is bounded by `Analytics.MemoryMaxBytes` and is not counted against
+`MaxMemoryBytes`.
+
+---
+
 ## Errors
 
 Failures return a typed JSON body:
@@ -1709,7 +1791,7 @@ Failures return a typed JSON body:
 
 | `Error` | HTTP | Meaning |
 |---|---|---|
-| `BadRequest` | 400 | Malformed request or failed validation, including `key` and `keyBase64` together, invalid base64, and the empty key on an object route ("The empty key is reachable only over RESP and the command interface.") |
+| `BadRequest` | 400 | Malformed request or failed validation, including key sources that name different keys, invalid base64, and the empty key on an object route ("The empty key is reachable only over RESP and the command interface.") |
 | `InvalidValueEnvelope` | 400 | A structured-value envelope is malformed: bad JSON, an unknown `Type`, duplicate hash fields or set members, decreasing stream ids, bad base64, a non-numeric score. The message names the problem and the JSON path |
 | `CommandError` | 400 | A command on the command interface returned a Redis error; the message is the Redis text verbatim (`WRONGTYPE ...`, `ERR syntax error`, `EXECABORT ...`) |
 | `CommandNotAllowed` | 400 | The command does not run on the command interface (blocking, pub/sub, connection, server, scripting, or transaction control) |
@@ -1735,6 +1817,7 @@ call for different handling, and `Deleting` (410) is retryable in a way `NotFoun
 - [`DATA_TYPES.md`](DATA_TYPES.md): envelopes, the command interface, and reply mapping
 - [`SEARCH.md`](SEARCH.md): the Query Engine
 - [`MEMORY_MODE.md`](MEMORY_MODE.md): Memory mode, eviction, and sizing
+- [`ANALYTICS.md`](ANALYTICS.md): built-in analytics
 - [`BACKUPS.md`](BACKUPS.md): backups and restore
 - [`S3_API.md`](S3_API.md): S3-compatible surface
 - [`RESP_API.md`](RESP_API.md): Redis wire protocol

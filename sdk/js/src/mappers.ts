@@ -2,6 +2,7 @@
  * Wire-to-model mapping shared by the REST and WebSocket clients.
  */
 
+import { analyticsSettingsUpdateNames, toAnalyticsSettings } from './analytics.js';
 import { readKey } from './keys.js';
 import type {
   Backup,
@@ -295,6 +296,7 @@ export function toServerSettings(d: Record<string, any>): ServerSettings {
       pubSubOutputBufferBytes: r.PubSubOutputBufferBytes ?? 0,
       streamNodeMaxEntries: r.StreamNodeMaxEntries ?? 0,
     },
+    analytics: toAnalyticsSettings(d.Analytics),
     appliedLive: d.AppliedLive ?? [],
     restartRequired: d.RestartRequired ?? [],
     warnings: d.Warnings ?? [],
@@ -329,6 +331,7 @@ const settingsUpdateNames: Record<keyof SettingsUpdateRequest, string> = {
   respMaxSubscriptionsPerConnection: 'RespMaxSubscriptionsPerConnection',
   respPubSubOutputBufferBytes: 'RespPubSubOutputBufferBytes',
   respStreamNodeMaxEntries: 'RespStreamNodeMaxEntries',
+  ...analyticsSettingsUpdateNames,
 };
 
 /** Serialize a settings update: only the fields that are set. */

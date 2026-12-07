@@ -40,9 +40,9 @@ function persistAutoRefresh(storageKey, value) {
   }
 }
 
-export default function AutoRefresh({ onRefresh, storageKey = null, disabled = false }) {
+export default function AutoRefresh({ onRefresh, storageKey = null, disabled = false, busy = false, defaultSeconds = DEFAULT_SECONDS }) {
   const { t } = useTranslation();
-  const [seconds, setSeconds] = useState(() => persistedAutoRefresh(storageKey));
+  const [seconds, setSeconds] = useState(() => persistedAutoRefresh(storageKey, defaultSeconds));
 
   // Hold the newest onRefresh so the interval always calls the latest closure without resetting.
   const onRefreshRef = useRef(onRefresh);
@@ -50,10 +50,31 @@ export default function AutoRefresh({ onRefresh, storageKey = null, disabled = f
     onRefreshRef.current = onRefresh;
   }, [onRefresh]);
 
+  // A tick is skipped while the previous refresh is still running (Pneuma's AutoRefreshControl
+  // `busyRef`): either the caller says so through `busy`, or `onRefresh` returned a promise that has
+  // not settled yet. A slow node then never accumulates overlapping loads.
+  const busyRef = useRef(false);
+  const externalBusyRef = useRef(busy);
+  useEffect(() => {
+    externalBusyRef.current = busy;
+  }, [busy]);
+
   useEffect(() => {
     if (seconds <= 0) return undefined;
     const id = window.setInterval(() => {
-      onRefreshRef.current?.();
+      if (busyRef.current || externalBusyRef.current) return;
+      const result = onRefreshRef.current?.();
+      if (result && typeof result.then === 'function') {
+        busyRef.current = true;
+        result.then(
+          () => {
+            busyRef.current = false;
+          },
+          () => {
+            busyRef.current = false;
+          },
+        );
+      }
     }, seconds * 1000);
     return () => window.clearInterval(id);
   }, [seconds]);
