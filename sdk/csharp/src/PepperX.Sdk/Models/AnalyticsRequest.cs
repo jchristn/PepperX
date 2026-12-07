@@ -134,6 +134,7 @@ namespace PepperX.Sdk.Models
             if (Query.Top.HasValue) Add(result, "top", Query.Top.Value.ToString(CultureInfo.InvariantCulture));
             if (Query.Latency.HasValue) Add(result, "latency", Camel(Query.Latency.Value.ToString()));
             if (Query.ExcludeBlocking.HasValue) Add(result, "excludeBlocking", Query.ExcludeBlocking.Value ? "true" : "false");
+            if (Query.ExcludeStatus.Count > 0) Add(result, "excludeStatus", String.Join(",", Query.ExcludeStatus.ConvertAll(code => code.ToString(CultureInfo.InvariantCulture))));
             if (OrderBy.HasValue) Add(result, "orderBy", Camel(OrderBy.Value.ToString()));
             if (Limit.HasValue) Add(result, "limit", Limit.Value.ToString(CultureInfo.InvariantCulture));
             if (MaxUploads.HasValue) Add(result, "maxUploads", MaxUploads.Value.ToString(CultureInfo.InvariantCulture));

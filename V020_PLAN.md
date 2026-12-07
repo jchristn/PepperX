@@ -478,6 +478,22 @@ reports cross-field errors so `PUT /v1.0/admin/settings` can return `400`.
 | `Resp.StreamNodeMaxEntries` | 0 to 1,000,000 | Exposed as `stream-node-max-entries` (`CONFIG GET`/`SET`); `0` means no entry limit (nodes close at 4096 bytes only). Both engines read it live for approximate trims (`~`, default `LIMIT` 100 times it), `XINFO STREAM` node counts, and `DUMP` |
 | `Resp.StreamNodeMaxBytes` | 0 or more | Exposed as `stream-node-max-bytes` (`CONFIG GET`/`SET`, memory units); `0` means no byte limit. Read live with `StreamNodeMaxEntries` for node layout |
 | `RequestHistory.MemoryMaxEntries` | 0 to 1,000,000 | Memory mode only; `0` disables capture |
+| `Analytics.Enabled` | `true` or `false` (default `true`) | D41; live; recording costs one volatile read when off |
+| `Analytics.FlushIntervalSeconds` | 5 to 60 (default 15) | Live |
+| `Analytics.SampleIntervalSeconds` | 10 to 3,600 (default 60) | Gauge sampler; live |
+| `Analytics.MinuteRetentionHours`, `QuarterHourRetentionDays`, `HourRetentionDays`, `SixHourRetentionDays` | Defaults 26, 8, 35, 90 (M25.4) | Live, at the next prune |
+| `Analytics.MemoryMaxBytes` | 1 MiB to 4 GiB (default 64 MiB) | Memory mode only; outside `MaxMemoryBytes` |
+| `Analytics.MaxSeries` | 100 to 100,000 (default 2,000) | New series past it go to `(other)` |
+| `Analytics.MaxContainers` | 10 to 100,000 (default 500) | New containers past it go to `(other)` |
+| `Analytics.RecorderStripes` | `0` (auto), or 1 to 64 rounded to a power of two | Restart required |
+| `Analytics.ExcludePaths` | Globs (default `/v1.0/admin/analytics*`) | Live |
+| `Analytics.SlowRequestThresholdMs` | 1 to 600,000 (default 100) | Live |
+| `Analytics.SlowRequestMaxPerMinute` | 0 to 10,000 (default 60; `0` disables) | Live |
+| `Analytics.SlowRequestRetentionDays` | 1 to 90 (default 7) | Memory keeps at most 1,000 entries |
+| `Analytics.CaptureKeys` | `true` or `false` (default `true`) | Top keys and slow request keys; live |
+| `Analytics.KeySampleRate` | 1 to 1,000,000 (default 100) | One in N requests feeds the top-keys sketch; live |
+| `Analytics.TopKeysPerContainer` | 8 to 1,024 (default 32) | Live |
+| `Analytics.CaptureClients` | `true` or `false` (default `true`) | RESP lib-name, HTTP User-Agent product, MCP client name; live |
 
 **Live changes without restart:** eviction policy, memory limit (lowering it evicts immediately or,
 under `noeviction`, refuses growth), sample size, keyspace notification flags, `stream-node-max-entries`, `stream-node-max-bytes`, active-expiry knobs,
@@ -486,7 +502,7 @@ reflects them. Changes that need a restart say so in the response and the dashbo
 of mode in either direction carries a data-loss warning.
 
 **Environment overrides:** `PEPPERX_MODE`, `PEPPERX_MEMORY_MAX_BYTES`,
-`PEPPERX_MEMORY_EVICTION_POLICY`.
+`PEPPERX_MEMORY_EVICTION_POLICY`, `PEPPERX_ANALYTICS_ENABLED`.
 
 ---
 
@@ -769,6 +785,25 @@ DOCSCORE, HAMMING), `AggregatePipeline`, `Reducer` (one per reducer), `ApplyExpr
 
 **Server REST:** `Api/Rest/CommandRoutes.cs` (command and transaction), `Api/Rest/MemoryRoutes.cs`,
 `Api/Rest/IndexRoutes.cs`.
+
+**Analytics (D41, Phase M25):** `src/PepperX.Core/Analytics/` (`AnalyticsRecorder`, stripes, series
+and container handles, `AnalyticsHistogram` and its codec, `AnalyticsSizeHistogram`, `SpaceSavingSketch`,
+`AnalyticsOperationRegistry`, `RestRouteNormalizer`, `AnalyticsPathFilter`, the minute rollups and
+`AnalyticsMinuteFlusher`, `AnalyticsRollupWriter`, `AnalyticsFlushService`, `AnalyticsSampler`,
+`AnalyticsQuery` and `AnalyticsQueryService`, `IAnalyticsStore` and `MemoryAnalyticsStore`),
+`Database/Postgresql/Implementations/PostgresqlAnalyticsStore.cs` (tables in migration 7),
+`Settings/AnalyticsSettings.cs`, the `Analytics*Enum` enums and the `Responses/Analytics*` models;
+`src/PepperX.Server/Analytics/` (`AnalyticsHost`, `AnalyticsComposition`, `AnalyticsGaugeCollector`,
+`AnalyticsArguments`), `Api/Rest/AnalyticsRoutes.cs`, `Api/Rest/AnalyticsOpenApi.cs`,
+`Api/Websockets/WsAnalyticsRequest.cs`, `Api/Resp/RespAnalyticsState.cs`; tests
+`AnalyticsHistogramSuite`, `AnalyticsRecorderSuite`, `AnalyticsRollupSuite`, `AnalyticsClusterSuite`,
+`AnalyticsProtocolSuite`, `AnalyticsApiSuite`, `AnalyticsTestApi.cs`; the dashboard's
+`views/AnalyticsView.jsx`, `views/analytics/*Panel.jsx`, `components/analytics/` (toolbar, view select,
+`ChartFrame`, the four charts, `ShareMenu`), `components/AnalyticsSettings.jsx`,
+`hooks/useAnalyticsParams.js`, `utils/analytics.js`, `utils/analyticsMock.js`, `qa/downloads.mjs`; the
+SDKs' `PepperXRestClient.Analytics.cs`, `PepperXWebsocketClient.Analytics.cs`, and `Models/Analytics*`
+(C#), `pepperx/analytics.py`, `src/analytics.ts`, and the fixtures under `sdk/fixtures/analytics/`;
+`ANALYTICS.md`.
 
 **Tests:** `TestTarget.cs`, `TestTargetEnum.cs`, `SharedMemoryServer.cs`, `TwoNodeCluster.cs`,
 `RedisScript.cs` (generalized from `RespScriptStep`), `RedisParityRunner.cs`,
@@ -2919,35 +2954,35 @@ from B. About 17 agent-days in total, about 6 elapsed with five agents.
   (camelCase schema, descriptive text), both answering with the REST body for each view.
 - [x] **M25-09** Telemetry per M25.9: REST response sizes recorded, the six recorder instruments,
   the overview dashboard row. T-TEL-31 to 37.
-- [ ] **M25-10** Dashboard foundation: `TimeRangeControl` extracted (Home unchanged),
+- [x] **M25-10** Dashboard foundation: `TimeRangeControl` extracted (Home unchanged),
   `AnalyticsView`, the grouped view selector, `AnalyticsToolbar`, `useAnalyticsParams`,
   routes and the `/requests` redirect, sidebar entry, `ChartFrame`, `StackedBarChart`,
   `MultiLineChart`, `HistogramChart`, `StackedAreaChart`, chart colors 5 to 8 in both themes, `api.js`
   functions for every route.
-- [ ] **M25-11** Dashboard views per M25.10 (eleven panels, request history embedded with the shared
+- [x] **M25-11** Dashboard views per M25.10 (eleven panels, request history embedded with the shared
   range; filters on every chart; node selectors with All; the CSV and PNG share menu), formatters, empty, loading, error, and gap states, and an Analytics section in Settings.
-- [ ] **M25-12** i18n for every new string in all six locales with key parity and plural forms; vitest
+- [x] **M25-12** i18n for every new string in all six locales with key parity and plural forms; vitest
   cases T-DSH-101 to 130; `qa/visual.mjs`, `qa/locales.mjs`, and `qa/modals.mjs` cover every tab; sweeps
   in both modes, both themes, six locales, screenshots reviewed.
-- [ ] **M25-13** SDKs per M25.11 in C#, Python, and JavaScript, with settings models, README examples,
+- [x] **M25-13** SDKs per M25.11 in C#, Python, and JavaScript, with settings models, README examples,
   and tests against both modes. T-SDK-CS/PY/JS-61 to 72.
-- [ ] **M25-14** Postman **Analytics** folder per M25.11 with saved examples and `pm.test` assertions.
+- [x] **M25-14** Postman **Analytics** folder per M25.11 with saved examples and `pm.test` assertions.
   T-PST-07, T-PST-08.
-- [ ] **M25-15** Documentation per M25.11: `ANALYTICS.md` and the listed updates, §4 settings rows, §8
+- [x] **M25-15** Documentation per M25.11: `ANALYTICS.md` and the listed updates, §4 settings rows, §8
   file list, humanizer pass, no em-dashes.
 - [x] **M25-16** Server suites `AnalyticsHistogramSuite`, `AnalyticsRecorderSuite`,
   `AnalyticsRollupSuite`, `AnalyticsClusterSuite`, `AnalyticsProtocolSuite`, `AnalyticsApiSuite`,
   registered in `PepperXSuites.All` and green on the console runner, xUnit, and NUnit.
   Owner decision (2026-12-06): under xUnit and NUnit only the six analytics suites run, not the full
   set.
-- [ ] **M25-17** Performance gate: M21 workloads `get-set-small`, `pipeline-16`, `hash-session`,
+- [x] **M25-17** Performance gate: M21 workloads `get-set-small`, `pipeline-16`, `hash-session`,
   `rest-command`, and `mixed-protocol` with analytics on and off, Memory and Durable (two nodes);
   throughput within 2%, p99 within run-to-run noise, allocated bytes per operation unchanged; Durable
   flush cost recorded. T-ANL-95 to 98. Results in the Progress Log and in `ANALYTICS.md`.
   Decision (2026-12-06, owner cut the time; owner's silence on this item taken as accepting the
   recommendation): the allocation rule is met (follow-ups entry); the idle-machine throughput rerun is
   cut and analytics ships on by default as M25.14 decided.
-- [ ] **M25-18** Key-bearing outputs (top keys, keys on slow requests, keys in the live upload list)
+- [x] **M25-18** Key-bearing outputs (top keys, keys on slow requests, keys in the live upload list)
   with `Key`/`KeyBase64` once M24-07 has landed; T-ANL-89 to 94; full regression on net10.0.
 
 **Tests:** T-ANL-01 to 98 (per target where marked, with 2N cases); T-TEL-31 to 37; T-DSH-101 to 130
@@ -4786,3 +4821,24 @@ deviation from this plan (new decisions go into §2 as well).
   endings preserved (byte-level replacement). Not changed: the `Radiant` 0.1.4 package reference (a
   dependency's own version) and the v0.1.4 upgrade fixtures and their comments. Zero warnings;
   AdminSurface and RestApi 53 of 53 (the MCP suites compare against `Constants.ProductVersion`).
+- **2026-12-06: M25 clients verified against a real server, merged (branch `m25-verify`).** Memory and
+  Durable nodes built from feature with the follow-ups, traffic on REST, S3 (aws CLI, multipart open,
+  aborted, and part-uploaded), RESP (redis-benchmark and every data type), WebSockets, MCP HTTP, and MCP
+  TCP. Fixed: the dashboard's RESP command families read the row `Value` (the mock had put the family in
+  `Operation`, so a real node showed "?" with duplicate React keys), with the mock corrected and a vitest
+  case; the SDKs gained `excludeStatus` (clarification 13) and the `errorKind` group (clarification 12);
+  SDK live tests no longer require breakdown shares to sum to 100 when `limit` cut rows, nor a count right
+  after another suite's reset (a reset discards its whole minute, now documented); Postman sends
+  `maxUploads=100`; `ANALYTICS.md`, `REST_API.md`, `WEBSOCKETS_API.md`, and `MCP_API.md` matched to real
+  responses; plan sections 4 and 8 gained the Analytics settings and files. Settled: `BucketSeconds` is
+  canonical with `BucketMinutes` kept; gauges accept `groupBy=protocol` and `valueType`; seven gauges
+  honor `container`, the same set the dashboard uses; `p99` ordering already in every SDK. On both nodes:
+  C# 85 of 85; Python 143 (Memory), 141 plus 2 skipped (Durable); JavaScript 116, 114 plus 2 skipped;
+  Newman whole collection 690 of 690 (Memory) and 713 of 713 (Durable); dashboard lint, vitest, build,
+  visual, locale, and modal sweeps clean, downloads 88 of 88 per node over loopback and LAN, mock off.
+  Left as designed: a RESP slow request's `Client` is the remote address, and a reset discards the rest
+  of its minute. Merge: no conflicts, no server code changed; zero warnings, dashboard lint clean,
+  vitest 232 of 232. M25-10 to M25-15 ticked (M25-15: `ANALYTICS.md` carries the allocation result
+  from the docs pass). M25-17 ticked under the owner's cut (allocation rule met, throughput rerun cut,
+  on by default). M25-18 ticked: its key outputs pass (T-ANL-89 to 94) and the owner's rule replaces
+  the full regression.

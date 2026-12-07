@@ -414,7 +414,7 @@ On a Durable node the two reports return `Applicable: false` and `pepperx_memory
 | `metric` | `series`, `gauges` | `requests`, `errors`, `latency`, `throughput`; or gauge names for `gauges` |
 | `orderBy`, `limit` | `breakdown`, `slowRequests`, `topKeys` | `count`, `errors`, `errorRate`, `p99`, `bytes` |
 | `measure` | `histogram` | `ttfb`, `total`, `requestBytes`, `responseBytes` |
-| `maxUploads` | `live` | Default 200 |
+| `maxUploads` | `live` | 1 to 100, default 20 |
 
 ```json
 { "name": "pepperx_analytics", "arguments": { "view": "breakdown", "groupBy": "operation", "orderBy": "p99", "range": "day" } }

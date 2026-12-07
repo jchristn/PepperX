@@ -81,7 +81,11 @@ export default function ProtocolsPanel() {
     { key: 'ErrorRate', label: t('analytics.columns.errorRate'), unit: 'ratio', align: 'right', render: (row) => formatters.percentOne(row.ErrorRate) },
   ];
 
-  const familyRows = (families.data?.Rows ?? []).map((row) => ({ key: row.Operation ?? '?', label: row.Operation ?? '?', value: row.Count }));
+  // The family is the row's Value (contract clarification 1); Operation is null when grouped by family.
+  const familyRows = (families.data?.Rows ?? []).map((row) => {
+    const family = row.Value ?? row.Operation ?? '?';
+    return { key: family, label: family, value: row.Count };
+  });
 
   return (
     <>

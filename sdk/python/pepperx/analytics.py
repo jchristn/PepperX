@@ -47,7 +47,7 @@ class AnalyticsMetric(str, Enum):
 
 
 class AnalyticsGroupBy(str, Enum):
-    """How results are grouped. ``STATUS_CODE`` and ``CLIENT`` apply to the breakdown, ``VALUE_TYPE`` to gauges."""
+    """How results are grouped. ``STATUS_CODE``, ``CLIENT``, and ``ERROR_KIND`` apply to the breakdown, ``VALUE_TYPE`` to gauges."""
 
     NONE = "none"
     PROTOCOL = "protocol"
@@ -59,6 +59,7 @@ class AnalyticsGroupBy(str, Enum):
     STATUS_CODE = "statusCode"
     CLIENT = "client"
     VALUE_TYPE = "valueType"
+    ERROR_KIND = "errorKind"
 
 
 class AnalyticsStatusClass(str, Enum):
@@ -243,6 +244,7 @@ class AnalyticsQuery:
     top: Optional[int] = None
     latency: Optional[Union[AnalyticsLatencyMeasure, str]] = None
     exclude_blocking: Optional[bool] = None
+    exclude_status: List[int] = field(default_factory=list)
 
     def copy(self) -> "AnalyticsQuery":
         """A copy whose lists can be changed without touching this query."""
@@ -260,6 +262,7 @@ class AnalyticsQuery:
             top=self.top,
             latency=self.latency,
             exclude_blocking=self.exclude_blocking,
+            exclude_status=list(self.exclude_status),
         )
 
 
@@ -335,6 +338,8 @@ class AnalyticsRequest:
             out.append(("latency", _coerce(AnalyticsLatencyMeasure, q.latency).value))
         if q.exclude_blocking is not None:
             out.append(("excludeBlocking", "true" if q.exclude_blocking else "false"))
+        if q.exclude_status:
+            out.append(("excludeStatus", ",".join(str(code) for code in q.exclude_status)))
         if self.order_by is not None:
             out.append(("orderBy", _coerce(AnalyticsOrderBy, self.order_by).value))
         if self.limit is not None:

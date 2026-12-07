@@ -252,8 +252,9 @@ function groupKey(cell, groupBy, statusClass) {
 function seriesFields(groupBy, name) {
   return {
     Name: name || 'all',
+    Value: name || null,
     Protocol: groupBy === 'protocol' ? name : null,
-    Operation: groupBy === 'operation' || groupBy === 'commandFamily' ? name : null,
+    Operation: groupBy === 'operation' ? name : null,
     ContainerName: groupBy === 'container' ? name : null,
     NodeId: groupBy === 'node' ? name : null,
     StatusClass: groupBy === 'statusClass' ? name : null,
@@ -461,8 +462,9 @@ function breakdownResponse(params, mode, scenario, now) {
     const protocol = parts[0]?.protocol ?? 'Rest';
     const isMcp = protocol === 'McpHttp' || protocol === 'McpTcp';
     return {
+      Value: name,
       Protocol: params.groupBy === 'protocol' || params.groupBy === 'operation' || params.groupBy === 'commandFamily' ? protocol : null,
-      Operation: params.groupBy === 'operation' || params.groupBy === 'commandFamily' ? name : null,
+      Operation: params.groupBy === 'operation' ? name : null,
       ContainerName: params.groupBy === 'container' ? name : null,
       NodeId: params.groupBy === 'node' ? name : null,
       StatusClass: params.groupBy === 'statusClass' ? name : null,

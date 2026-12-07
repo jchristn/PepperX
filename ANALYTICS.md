@@ -350,10 +350,15 @@ everything else in PepperX, there is no authentication.
 | `container` | Container name | |
 | `node` | Node id | Durable mode |
 | `statusClass` | `Success`, `ClientError`, `ServerError` | |
-| `groupBy` | `none`, `protocol`, `operation`, `container`, `node`, `statusClass`, `commandFamily` | `commandFamily` groups RESP commands by data type (`@string`, `@hash`, ...) |
+| `excludeStatus` | Status codes from 400 to 599, comma-separated | Left out before aggregation, so charts and totals agree; for example `excludeStatus=404` |
+| `groupBy` | `none`, `protocol`, `operation`, `container`, `node`, `statusClass`, `commandFamily`, `statusCode`, `client`, `errorKind` | `commandFamily` groups RESP commands by data type (`@string`, `@hash`, ...); `errorKind` groups by RESP error prefix (`WRONGTYPE`) and S3 error code (`NoSuchKey`). Gauges take their own set (see below) |
 | `top` | 1 to 50, default 8 | Groups past `top` (by request count) merge into `(other)`, so groups always add up to the total |
 | `latency` | `ttfb`, `total` | Default `total` |
 | `excludeBlocking` | `true`, `false` | Default `true` |
+
+The `slow-requests` and `top-keys` routes take the `protocol`, `operation`, `container`, and `node`
+filters. The `gauges` route takes only `container` and `node`; `protocol` or `operation` there is a
+`400` (group by protocol instead).
 
 Every response from the windowed routes (`series`, `breakdown`, `histogram`, `gauges`,
 `slow-requests`, `top-keys`, `catalog`) also carries:
@@ -363,12 +368,20 @@ Every response from the windowed routes (`series`, `breakdown`, `histogram`, `ga
   "Mode": "Durable",
   "FromUtc": "2026-12-05T11:00:00Z",
   "ToUtc": "2026-12-06T11:00:00Z",
+  "BucketSeconds": 900,
   "BucketMinutes": 15,
   "Resolution": "QuarterHour",
   "Partial": false,
-  "Nodes": [ { "NodeId": "node-a", "LastFlushUtc": "2026-12-06T10:59:00Z", "IsAlive": true } ]
+  "Nodes": [
+    { "Id": "node-a", "NodeId": "node-a", "Name": "host-a", "LastFlushUtc": "2026-12-06T10:59:00Z",
+      "Live": true, "IsAlive": true }
+  ]
 }
 ```
+
+`BucketSeconds` is the bucket width; `BucketMinutes` is the same width in minutes, kept for clients
+written against the first draft. In `Nodes`, `Id` and `NodeId` are the same value, as are `Live` and
+`IsAlive`. The `live` route is not windowed: it carries `Mode`, `Nodes`, and `AsOfUtc` instead.
 
 ### `GET /v1.0/admin/analytics/series`
 
@@ -389,6 +402,7 @@ curl 'http://localhost:8000/v1.0/admin/analytics/series?metric=errors&fromUtc=20
 {
   "Metric": "Requests",
   "Latency": "Total",
+  "GroupBy": "Protocol",
   "Totals": {
     "Count": 12345, "ErrorRate": 0.0123, "PeakRequestsPerSecond": 41.5,
     "PeakBucketStartUtc": "2026-12-06T10:58:00Z", "BytesIn": 1048576, "BytesOut": 8388608,
@@ -398,8 +412,9 @@ curl 'http://localhost:8000/v1.0/admin/analytics/series?metric=errors&fromUtc=20
   },
   "Series": [
     {
-      "Name": "Resp", "Protocol": "Resp", "Operation": null, "ContainerName": null, "NodeId": null,
-      "StatusClass": null,
+      "Name": "Resp", "Value": "Resp", "Protocol": "Resp", "Operation": null, "ContainerId": null,
+      "ContainerName": null, "NodeId": null, "StatusClass": null,
+      "TotalMeasured": true, "BytesMeasured": true,
       "Points": [
         { "BucketStartUtc": "2026-12-06T10:58:00Z", "Count": 2400, "SuccessCount": 2390,
           "ClientErrorCount": 10, "ServerErrorCount": 0, "ErrorRate": 0.0042, "RequestsPerSecond": 40,
@@ -411,13 +426,16 @@ curl 'http://localhost:8000/v1.0/admin/analytics/series?metric=errors&fromUtc=20
 }
 ```
 
-Fields of a series are set only when the request grouped by them. With `metric=latency` every point
-also has `AverageMs`, `P50Ms`, `P95Ms`, `P99Ms`, `P999Ms`, and `MaxMs` (null when `Count` is 0).
+Fields of a series are set only when the request grouped by them; `Value` is the group's value as
+text. Every point has `AverageMs`, `P50Ms`, `P95Ms`, `P99Ms`, `P999Ms`, and `MaxMs`; they are filled
+with `metric=latency` (null when `Count` is 0) and null otherwise. The last point has `Open: true`
+while its bucket is still filling.
 
 ### `GET /v1.0/admin/analytics/breakdown`
 
-Totals per group. `groupBy` is required; `orderBy` is `count` (default), `errors`, `errorRate`, `p99`,
-or `bytes`; `limit` caps the rows (default 50).
+Totals per group. `groupBy` defaults to `operation`; `orderBy` is `count` (default), `errors`,
+`errorRate`, `p99`, or `bytes`; `limit` caps the rows (default 50). Rows past `limit` are dropped, not
+merged into `(other)`, so `SharePercent` (of `TotalCount`) adds up to 100 only when no row was cut.
 
 ```bash
 # The slowest operations of the day
@@ -429,10 +447,15 @@ curl 'http://localhost:8000/v1.0/admin/analytics/breakdown?groupBy=statusCode&ra
 
 ```json
 {
+  "GroupBy": "Operation",
+  "OrderBy": "P99",
+  "TotalCount": 12345,
   "Rows": [
     {
-      "Protocol": "Resp", "Operation": "GET", "ContainerName": null, "NodeId": null, "StatusClass": null,
-      "Count": 8000, "SharePercent": 64.8, "ClientErrorCount": 0, "ServerErrorCount": 0, "ErrorRate": 0,
+      "Value": "GET", "Protocol": "Resp", "Operation": "GET", "ContainerId": null, "ContainerName": null,
+      "NodeId": null, "StatusClass": null,
+      "Count": 8000, "SharePercent": 64.8, "SuccessCount": 8000, "ClientErrorCount": 0,
+      "ServerErrorCount": 0, "ErrorRate": 0,
       "BytesIn": 120000, "BytesOut": 900000,
       "RequestBytesAverage": 15, "RequestBytesP95": 16, "ResponseBytesAverage": 112.5, "ResponseBytesP95": 256,
       "Ttfb": { "AverageMs": 0.21, "P50Ms": 0.18, "P95Ms": 0.5, "P99Ms": 0.9, "P999Ms": 2.0, "MaxMs": 7.5 },
@@ -443,8 +466,10 @@ curl 'http://localhost:8000/v1.0/admin/analytics/breakdown?groupBy=statusCode&ra
 }
 ```
 
-`groupBy=statusCode` (HTTP status codes and RESP error kinds such as `WRONGTYPE`) and `groupBy=client`
-return rows with only `Value` and `Count`, at most 64 status values and 32 clients per bucket.
+`groupBy=statusCode` (HTTP status codes), `groupBy=errorKind` (RESP error prefixes such as
+`WRONGTYPE` and S3 error codes such as `NoSuchKey`), and `groupBy=client` fill `Value`, `Count`,
+`SharePercent`, and the success and error counts; the byte and latency fields are zero or null. They
+keep at most 64 status values and 32 clients per bucket.
 
 ### `GET /v1.0/admin/analytics/histogram`
 
@@ -468,8 +493,12 @@ curl 'http://localhost:8000/v1.0/admin/analytics/histogram?measure=total&protoco
 
 ### `GET /v1.0/admin/analytics/gauges`
 
-`metric` is one or more gauge names, comma-separated (see [Gauges](#gauges)); `groupBy` is `none`,
-`protocol`, `container`, `node`, or `valueType`.
+`metric` is one or more gauge names, comma-separated and matched case-insensitively (see
+[Gauges](#gauges)); `groupBy` is `none`, `protocol`, `container`, `node`, or `valueType`. The
+`container` filter narrows only the gauges with a container dimension (`MultipartUploadsActive`,
+`MultipartStagedBytes`, `ContainerObjects`, `ContainerBytes`, `CacheHits`, `CacheMisses`,
+`CacheEvictions`); the others ignore it. `DiskTotalBytes` and `DiskFreeBytes` are always one series
+per node.
 
 ```bash
 # Connections per protocol over the last hour
@@ -483,20 +512,29 @@ curl 'http://localhost:8000/v1.0/admin/analytics/gauges?metric=DatabaseBytes&ran
 {
   "Series": [
     {
-      "Metric": "DatabaseBytes", "Dimension": "", "NodeId": null,
+      "Metric": "DatabaseBytes", "Dimension": "", "ContainerId": null, "ContainerName": null,
+      "NodeId": null,
+      "Projection": { "Metric": "DatabaseBytes", "GrowthBytesPerDay": 10485760.5,
+        "ProjectedFullUtc": "2027-03-01T00:00:00Z", "Confidence": 0.93 },
       "Points": [
         { "BucketStartUtc": "2026-12-06T00:00:00Z", "Last": 536870912, "Min": 530000000,
-          "Max": 536870912, "Average": 533000000, "SampleCount": 360 }
-      ],
-      "Projection": { "GrowthBytesPerDay": 10485760.5, "ProjectedFullUtc": "2027-03-01T00:00:00Z" }
+          "Max": 536870912, "Average": 533000000, "Sum": 191880000000, "SampleCount": 360 }
+      ]
     }
-  ]
+  ],
+  "Projection": { "Metric": "DatabaseBytes", "GrowthBytesPerDay": 10485760.5,
+    "ProjectedFullUtc": "2027-03-01T00:00:00Z", "Confidence": 0.93 }
 }
 ```
 
+`Sum` is the total of the readings in the bucket, which is what a counter gauge (the ones stored as the
+change per interval) adds up to. The projection is one object for the response (`Confidence` is the
+fit, 0 to 1), repeated on the capacity series. A series with a container dimension carries
+`ContainerId` and `ContainerName`, and `Dimension` is the container name.
+
 ### `GET /v1.0/admin/analytics/live`
 
-The present, read now rather than from rollups. `maxUploads` caps the upload list (default 200).
+The present, read now rather than from rollups. `maxUploads` caps the upload list: 1 to 100, default 20; a larger value is clamped to 100.
 
 ```bash
 curl 'http://localhost:8000/v1.0/admin/analytics/live'
@@ -504,11 +542,14 @@ curl 'http://localhost:8000/v1.0/admin/analytics/live'
 
 ```json
 {
+  "Mode": "Durable",
+  "Nodes": [ { "Id": "node-a", "NodeId": "node-a", "Name": "host-a", "LastFlushUtc": "2026-12-06T10:59:00Z", "Live": true, "IsAlive": true } ],
+  "AsOfUtc": "2026-12-06T11:00:12.345Z",
   "Connections": [ { "Protocol": "Resp", "NodeId": "node-a", "Current": 12, "PeakLastHour": 20 } ],
   "WebsocketSubscriptions": 3,
   "RespClients": [ { "Client": "redis-py", "Connections": 8, "CommandsPerSecond": 120.5 } ],
   "MultipartUploads": [
-    { "UploadId": "upl_1", "ContainerName": "media", "Key": "videos/a.mp4", "KeyBase64": null,
+    { "UploadId": "upl_1", "ContainerName": "media", "Key": "videos/a.mp4",
       "InitiatedUtc": "2026-12-06T09:00:00Z", "ExpiresUtc": "2026-12-07T09:00:00Z",
       "PartCount": 3, "StagedBytes": 15728640 }
   ],
@@ -517,12 +558,15 @@ curl 'http://localhost:8000/v1.0/admin/analytics/live'
     "DiskTotalBytes": 1099511627776, "DiskFreeBytes": 549755813888, "DatabaseBytes": 536870912,
     "MemoryLimitBytes": null, "MemoryUsedBytes": null,
     "LogicalBytes": 10737418240, "ContainerCount": 4, "ObjectCount": 120000
-  }
+  },
+  "RequestHistoryBytes": null,
+  "AnalyticsBytes": null
 }
 ```
 
-The disk and database fields are null on a Memory node, and the memory fields are null on a Durable
-node. A RESP client that never sent `CLIENT SETINFO lib-name` is grouped as `unknown`.
+The disk and database fields are null on a Memory node, and the memory fields, `RequestHistoryBytes`,
+and `AnalyticsBytes` are null on a Durable node. `Connections` lists every protocol, including those
+with no connection. A RESP client that never sent `CLIENT SETINFO lib-name` is grouped as `unknown`.
 
 ### `GET /v1.0/admin/analytics/slow-requests`
 
@@ -535,10 +579,11 @@ curl 'http://localhost:8000/v1.0/admin/analytics/slow-requests?limit=20'
 
 ```json
 {
+  "ThresholdMs": 100,
   "Entries": [
     { "Id": "slw_1", "NodeId": "node-a", "CreatedUtc": "2026-12-06T10:15:02.123Z", "Protocol": "Rest",
-      "Operation": "GET /v1.0/containers/{container}/object", "ContainerName": "media",
-      "Key": "videos/a.mp4", "KeyBase64": null, "StatusClass": "Success", "StatusCode": 200,
+      "Operation": "GET /v1.0/containers/{container}/object", "ContainerId": "ctr_1",
+      "ContainerName": "media", "Key": "videos/a.mp4", "StatusClass": "Success", "StatusCode": 200,
       "TtfbMs": 3.2, "TotalMs": 412.7, "BytesIn": 0, "BytesOut": 15728640, "Client": "curl" }
   ]
 }
@@ -557,13 +602,14 @@ curl 'http://localhost:8000/v1.0/admin/analytics/top-keys?container=cache&range=
   "Applicable": true,
   "SampleRate": 100,
   "Keys": [
-    { "ContainerName": "cache", "Key": "session:42", "KeyBase64": null, "EstimatedCount": 5300, "ErrorBound": 100 },
-    { "ContainerName": "cache", "Key": null, "KeyBase64": "/wA=", "EstimatedCount": 1200, "ErrorBound": 100 }
+    { "ContainerId": "ctr_2", "ContainerName": "cache", "Key": "session:42", "EstimatedCount": 5300, "ErrorBound": 100 },
+    { "ContainerId": "ctr_2", "ContainerName": "cache", "Key": null, "KeyBase64": "/wA=", "EstimatedCount": 1200, "ErrorBound": 100 }
   ]
 }
 ```
 
-With `CaptureKeys` off: `{ "Applicable": false, "SampleRate": 100, "Keys": [] }`.
+With `CaptureKeys` off: `{ "Applicable": false, "SampleRate": 100, "Keys": [] }`. Here and in the
+`live` and `slow-requests` routes, `KeyBase64` appears only for a key that is not valid text.
 
 ### `GET /v1.0/admin/analytics/catalog`
 
@@ -579,29 +625,34 @@ curl 'http://localhost:8000/v1.0/admin/analytics/catalog?range=day'
 ```json
 {
   "Enabled": true,
+  "CaptureKeys": true,
   "Protocols": [ "Rest", "S3", "Resp", "Websocket", "McpHttp", "McpTcp" ],
-  "Operations": [ { "Protocol": "Resp", "Operation": "GET", "Count": 8000 } ],
-  "Containers": [ "cache", "media" ],
+  "Operations": [ { "Protocol": "Resp", "Operation": "GET", "Count": 8000, "Blocking": false, "CommandFamily": "@string" } ],
+  "Containers": [ { "Id": "ctr_2", "Name": "cache" }, { "Id": "ctr_1", "Name": "media" } ],
   "Tiers": [
-    { "BucketMinutes": 1, "RetentionHours": 26, "OldestBucketUtc": "2026-12-05T09:00:00Z" },
-    { "BucketMinutes": 15, "RetentionHours": 192, "OldestBucketUtc": "2026-11-28T11:00:00Z" },
-    { "BucketMinutes": 60, "RetentionHours": 840, "OldestBucketUtc": null },
-    { "BucketMinutes": 360, "RetentionHours": 2160, "OldestBucketUtc": null }
+    { "BucketMinutes": 1, "BucketSeconds": 60, "Resolution": "Minute", "RetentionHours": 26, "OldestBucketUtc": "2026-12-05T09:00:00Z" },
+    { "BucketMinutes": 15, "BucketSeconds": 900, "Resolution": "QuarterHour", "RetentionHours": 192, "OldestBucketUtc": "2026-11-28T11:00:00Z" },
+    { "BucketMinutes": 60, "BucketSeconds": 3600, "Resolution": "Hour", "RetentionHours": 840, "OldestBucketUtc": null },
+    { "BucketMinutes": 360, "BucketSeconds": 21600, "Resolution": "SixHour", "RetentionHours": 2160, "OldestBucketUtc": null }
   ],
   "StoredBytes": 2097152,
   "MaxBytes": 67108864,
+  "SeriesCount": 48,
   "Series": 48,
   "OverflowedSeries": 0,
   "Settings": { "Enabled": true, "CaptureKeys": true, "CaptureClients": true, "MemoryMaxBytes": 67108864 }
 }
 ```
 
-(`Settings` is the whole `Analytics` block; the example shows four of its fields.)
+(`Settings` is the whole `Analytics` block; the example shows four of its fields. `Series` repeats
+`SeriesCount` for clients written against the first draft. The window fields are present too.)
 
 ### `DELETE /v1.0/admin/analytics?confirm=true`
 
 Clears every tier, slow request, and top key: on every node in Durable mode, on this node in Memory
-mode. Without `confirm=true` the server answers `400` and deletes nothing.
+mode. The minute in progress is discarded as well, including requests that arrive after the reset in
+that same minute; counting starts again at the next minute. Without `confirm=true` the server answers
+`400` (`"Error": "BadRequest"`) and deletes nothing.
 
 ```bash
 curl -X DELETE 'http://localhost:8000/v1.0/admin/analytics?confirm=true'
@@ -620,6 +671,10 @@ parameter at fault:
 - a window and bucket that would return more than 1,000 points;
 - an unknown `metric`, `measure`, `groupBy`, `orderBy`, protocol, status class, or gauge name;
 - `bucketMinutes` that is not 1, 15, 60, or 360, or that the window and retention cannot serve;
+- `top` outside 1 to 50, or an `excludeStatus` code outside 400 to 599;
+- a `container` that does not exist;
+- `protocol` or `operation` on the `gauges` route, or a `groupBy` the route does not take (`valueType`
+  outside `gauges`);
 - `DELETE` without `confirm=true`.
 
 ---
@@ -638,8 +693,8 @@ REST only.
 
 **MCP:** one read-only tool, `pepperx_analytics`, with `view` and the same arguments in camelCase
 (`range`, `fromUtc`, `toUtc`, `bucketMinutes`, `protocol`, `operation`, `container`, `node`,
-`statusClass`, `groupBy`, `top`, `latency`, `excludeBlocking`, `metric`, `orderBy`, `limit`, `measure`,
-`maxUploads`). Its description explains each view, the ranges, what time to first byte means per
+`statusClass`, `excludeStatus`, `groupBy`, `top`, `latency`, `excludeBlocking`, `metric`, `orderBy`,
+`limit`, `measure`, `maxUploads`). Its description explains each view, the ranges, what time to first byte means per
 protocol, and that keys appear only with `CaptureKeys`, so an agent can use it from `tools/list`
 alone. There is no reset tool.
 
@@ -666,7 +721,8 @@ See [`WEBSOCKETS_API.md`](WEBSOCKETS_API.md#analytics) and [`MCP_API.md`](MCP_AP
 | Reset (REST only) | `ResetAnalyticsAsync(confirm)` | `reset_analytics(confirm)` | `resetAnalytics(confirm)` |
 
 The reads exist on both the REST and the WebSocket clients. Each takes an optional query (range or
-window, bucket, filters, grouping, top, latency measure, blocking) plus the view's own parameters.
+window, bucket, filters, excluded status codes, grouping, top, latency measure, blocking) plus the
+view's own parameters.
 Key-bearing models expose the key as bytes (`KeyBytes`, `key_bytes`, `keyBytes`). See the SDK READMEs
 under [`sdk/`](sdk/README.md).
 
