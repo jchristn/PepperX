@@ -1,7 +1,7 @@
 # Node configuration
 
 `node1.json` and `node2.json` are mounted read-only into the two nodes in `compose.yaml`. They are
-identical except that neither pins a `Cluster.NodeId` — a node generates one at startup and registers
+identical except that neither pins a `Cluster.NodeId`: a node generates one at startup and registers
 it in the database, so two nodes from the same file still appear as two distinct cluster members.
 
 Both differ from the repository's root `pepperx.json` in two ways:
@@ -22,7 +22,7 @@ Settings are read once at startup. The dashboard's Settings page can edit a cura
 level, checksum verification, delete-coordination mode, request-history options) and persist it here
 via `PUT /v1.0/admin/settings`; its **Restart node** button then exits the process so the container's
 `restart: unless-stopped` policy brings it back up on the new file. For that write to succeed the
-config file is bind-mounted **read-write** in `compose.yaml` — saving settings therefore modifies the
+config file is bind-mounted **read-write** in `compose.yaml`, so saving settings modifies the
 committed `config/nodeN.json` in place. Ports, hostnames, and database details are intentionally not
 editable from the console: a wrong value would leave the node unable to start after the restart.
 

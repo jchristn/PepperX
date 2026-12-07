@@ -4729,3 +4729,9 @@ deviation from this plan (new decisions go into §2 as well).
   skipped. Open: analytics records REST `?key=%FF` as U+FFFD (`AnalyticsHost` reads the decoded query;
   on T-BIN-91's exception list); stream group names with invalid bytes show U+FFFD in `NOGROUP` (group
   names are not keys).
+- **2026-12-06: M22-10 em-dash check (part).** `grep -rn $'\xe2\x80\x94'` over every tracked document:
+  two in `docker/config/README.md` and user-facing dashboard strings (three in `en.json`, two in
+  `de.json`, three in `zh.json`) reworded without them; README.md's Status paragraph already had none.
+  The three files under `memory/` (developer notes this release does not change) still contain them.
+  Code placeholders such as `'—'` for an empty cell are UI text, not documents, and stay. M22-10 stays
+  open for the final humanizer pass. Dashboard vitest 231 of 231 after the locale edits.
