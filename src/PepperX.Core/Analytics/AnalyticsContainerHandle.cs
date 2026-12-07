@@ -5,7 +5,7 @@ namespace PepperX.Core.Analytics
     /// <summary>
     /// A recorder container accumulator: one container and protocol, holding a count, an error count, bytes in
     /// and out, and a total-time histogram. Smaller than a series and not striped. Resolved through
-    /// <see cref="AnalyticsRecorder.GetContainer"/> (RESP caches it per connection) and valid for the life of its
+    /// <see cref="AnalyticsRecorder.GetContainer(string, AnalyticsProtocolEnum)"/> (RESP caches it per connection) and valid for the life of its
     /// recorder.
     /// </summary>
     public sealed class AnalyticsContainerHandle

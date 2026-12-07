@@ -35,24 +35,28 @@ namespace Test.Shared.Suites
                 displayName: "Durable hash field expiry (lazy expiry, sweeper)",
                 cases: new List<TestCaseDescriptor>
                 {
-                    DbTest.StackCase(SuiteId, "T-DHF-01", "An expired field is absent to reads and counted by HLEN until a write or the sweeper removes it", async (stack, ct) =>
+                    DbTest.StackCase(SuiteId, "T-DHF-01", "An expired field is absent to reads and counted by HLEN until a command names it, a write meets it, or the sweeper removes it", async (stack, ct) =>
                     {
                         DataTypeContext context = await ContextAsync(stack, ct);
                         using (PostgresqlDataTypeEngine engine = stack.CreateEngine())
                         {
-                            await ExpectAsync(engine, context, ":3\r\n", ct, "HSET", "h", "a", "1", "b", "2", "c", "3");
-                            await ExpireSoonAsync(engine, context, "*2\r\n:1\r\n:1\r\n", ct, "h", "a", "b");
+                            await ExpectAsync(engine, context, ":4\r\n", ct, "HSET", "h", "a", "1", "b", "2", "c", "3", "d", "4");
+                            await ExpireSoonAsync(engine, context, "*3\r\n:1\r\n:1\r\n:1\r\n", ct, "h", "a", "b", "d");
                             await WaitExpiredAsync(engine, context, "h", "a", ct);
-                            await ExpectAsync(engine, context, "_\r\n", ct, "HGET", "h", "a");
-                            await ExpectAsync(engine, context, ":0\r\n", ct, "HEXISTS", "h", "b");
                             await ExpectAsync(engine, context, "%1\r\n$1\r\nc\r\n$1\r\n3\r\n", ct, "HGETALL", "h");
-                            await ExpectAsync(engine, context, ":3\r\n", ct, "HLEN", "h");
+                            await ExpectAsync(engine, context, ":4\r\n", ct, "HLEN", "h");
 
-                            // Overwriting an expired field replies as new and reuses the row; deleting one is not counted.
+                            // A command that names an expired field removes it, as Redis does.
+                            await ExpectAsync(engine, context, "_\r\n", ct, "HGET", "h", "a");
+                            await ExpectAsync(engine, context, ":3\r\n", ct, "HLEN", "h");
+                            await ExpectAsync(engine, context, ":0\r\n", ct, "HEXISTS", "h", "b");
+                            await ExpectAsync(engine, context, ":2\r\n", ct, "HLEN", "h");
+
+                            // Overwriting a removed field replies as new; HDEL counts an expired field it names.
                             await ExpectAsync(engine, context, ":1\r\n", ct, "HSET", "h", "a", "9");
                             await ExpectAsync(engine, context, ":3\r\n", ct, "HLEN", "h");
                             await ExpectAsync(engine, context, "*1\r\n:-1\r\n", ct, "HTTL", "h", "FIELDS", "1", "a");
-                            await ExpectAsync(engine, context, ":0\r\n", ct, "HDEL", "h", "b");
+                            await ExpectAsync(engine, context, ":1\r\n", ct, "HDEL", "h", "d");
                             await ExpectAsync(engine, context, ":2\r\n", ct, "HLEN", "h");
                             await ExpectAsync(engine, context, ":1\r\n", ct, "HINCRBY", "h", "n", "1");
                             await ExpectAsync(engine, context, ":3\r\n", ct, "HLEN", "h");
@@ -213,7 +217,9 @@ namespace Test.Shared.Suites
         /// </summary>
         private static async Task WaitExpiredAsync(PostgresqlDataTypeEngine engine, DataTypeContext context, string key, string field, CancellationToken token)
         {
-            bool expired = await TestWait.UntilAsync(async () => await EngineScript.ExecuteAsync(engine, context, new[] { "HEXISTS", key, field }, token).ConfigureAwait(false) == ":0\r\n", token).ConfigureAwait(false);
+            // HTTL reports -2 for an expired field without removing it (HEXISTS names the field, so it would remove it, as
+            // Redis does).
+            bool expired = await TestWait.UntilAsync(async () => await EngineScript.ExecuteAsync(engine, context, new[] { "HTTL", key, "FIELDS", "1", field }, token).ConfigureAwait(false) == "*1\r\n:-2\r\n", token).ConfigureAwait(false);
             Check.True(expired, key + " field " + field + " expired");
         }
 

@@ -21,8 +21,10 @@ namespace PepperX.Core.Database.Postgresql
 
     /// <summary>
     /// Hash operations of the Durable engine. Fields are rows of <c>hash_fields</c>; a field whose expiry is at or
-    /// before the command clock is absent to every command (lazy expiry) until a write meets it or the expiry
-    /// sweeper removes it.
+    /// before the command clock is absent to every command (lazy expiry) until a command that names it, a write
+    /// that meets it, or the expiry sweeper removes it. Commands that name a field remove it and notify as Redis
+    /// 8.12.1 does (<see cref="HashExpireNamedAsync"/>); whole-hash reads leave expired rows in place and notify
+    /// nothing.
     /// <para>
     /// Accounting: the value's <c>member_count</c> and <c>member_bytes</c> count every stored row, expired or
     /// not, so <c>HLEN</c> may count expired fields not yet swept, as Redis's does. A write that meets an expired
@@ -63,6 +65,7 @@ namespace PepperX.Core.Database.Postgresql
 
                 if (request.OnlyIfNew)
                 {
+                    extent = await HashExpireNamedAsync(s, context.Container, extent, rows, HashFieldsOf(wanted), token).ConfigureAwait(false);
                     List<HashFieldEntry> fresh = new List<HashFieldEntry>();
                     foreach (HashFieldEntry e in wanted)
                     {
@@ -92,6 +95,7 @@ namespace PepperX.Core.Database.Postgresql
                     ? new Dictionary<byte[], HashFieldEntry>(ByteOrder.Instance)
                     : await s.Pg.Hashes.ReadRowsAsync(s.Connection, s.Transaction, extent.Id, request.Fields, token).ConfigureAwait(false);
                 foreach (byte[] field in request.Fields) result.Values.Add(HashLiveValue(s, rows, field));
+                await HashExpireNamedAsync(s, context.Container, extent, rows, request.Fields, token).ConfigureAwait(false);
                 return result;
             }, token);
         }
@@ -119,7 +123,8 @@ namespace PepperX.Core.Database.Postgresql
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
                 if (extent == null) return new CountResult { Count = 0 };
                 Dictionary<byte[], HashFieldEntry> rows = await s.Pg.Hashes.ReadRowsAsync(s.Connection, s.Transaction, extent.Id, request.Fields, token).ConfigureAwait(false);
-                long deleted = await HashDeleteRowsAsync(s, context.Container, extent, new List<HashFieldEntry>(rows.Values), "hdel", token).ConfigureAwait(false);
+                // Redis deletes a named expired field as an ordinary one: counted in the reply and notified as hdel.
+                long deleted = await HashDeleteRowsAsync(s, context.Container, extent, new List<HashFieldEntry>(rows.Values), "hdel", token, true).ConfigureAwait(false);
                 return new CountResult { Count = deleted };
             }, token);
         }
@@ -165,7 +170,12 @@ namespace PepperX.Core.Database.Postgresql
             {
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
                 HashFieldEntry? row = await HashReadRowAsync(s, extent, request.Field, token).ConfigureAwait(false);
-                bool live = row != null && HashIsLive(s, row);
+                if (row != null && !HashIsLive(s, row))
+                {
+                    extent = await HashExpireNamedAsync(s, context.Container, extent, HashRowMap(row), new byte[][] { request.Field }, token).ConfigureAwait(false);
+                    row = null;
+                }
+                bool live = row != null;
                 long current = 0;
                 if (live && !CommandArguments.TryParseLong(row!.Value, out current)) throw new CommandException(RedisErrors.HashValueNotInteger);
                 if ((request.Delta < 0 && current < 0 && request.Delta < Int64.MinValue - current)
@@ -189,7 +199,12 @@ namespace PepperX.Core.Database.Postgresql
             {
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
                 HashFieldEntry? row = await HashReadRowAsync(s, extent, request.Field, token).ConfigureAwait(false);
-                bool live = row != null && HashIsLive(s, row);
+                if (row != null && !HashIsLive(s, row))
+                {
+                    extent = await HashExpireNamedAsync(s, context.Container, extent, HashRowMap(row), new byte[][] { request.Field }, token).ConfigureAwait(false);
+                    row = null;
+                }
+                bool live = row != null;
                 double current = 0;
                 if (live && !RedisDouble.TryParseStrict(row!.Value, out current)) throw new CommandException(RedisErrors.HashValueNotFloat);
 
@@ -277,7 +292,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 HashValuesResult result = new HashValuesResult();
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
-                if (extent != null) extent = await s.ExpireHashFieldsAsync(context.Container, extent, token).ConfigureAwait(false);
+                extent = await HashExpireNamedOnceAsync(s, context.Container, extent, request.Fields, token).ConfigureAwait(false);
                 if (extent == null)
                 {
                     foreach (byte[] f in request.Fields) result.Values.Add(null);
@@ -358,7 +373,82 @@ namespace PepperX.Core.Database.Postgresql
         {
             Extent? extent = await s.GetTypedAsync(context.Container, key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
             HashFieldEntry? row = await HashReadRowAsync(s, extent, field, token).ConfigureAwait(false);
-            return row != null && HashIsLive(s, row) ? row.Value : null;
+            if (row == null) return null;
+            if (HashIsLive(s, row)) return row.Value;
+            await HashExpireNamedAsync(s, context.Container, extent, HashRowMap(row), new byte[][] { field }, token).ConfigureAwait(false);
+            return null;
+        }
+
+        private static Dictionary<byte[], HashFieldEntry> HashRowMap(HashFieldEntry row)
+        {
+            Dictionary<byte[], HashFieldEntry> rows = new Dictionary<byte[], HashFieldEntry>(ByteOrder.Instance);
+            rows[row.Field] = row;
+            return rows;
+        }
+
+        /// <summary>
+        /// Lazy expiry of the fields a single-field command names (<c>HGET</c>, <c>HMGET</c>, <c>HEXISTS</c>,
+        /// <c>HSTRLEN</c>, <c>HINCRBY</c>, <c>HINCRBYFLOAT</c>, <c>HSETNX</c>), as Redis 8.12.1 does: each named field
+        /// whose row has expired is deleted in turn; the one that leaves the hash with no row deletes the hash and
+        /// publishes <c>del</c>, and the others publish one <c>hexpired</c> for the command (before the command's
+        /// own event). Deleted rows leave <paramref name="rows"/>.
+        /// </summary>
+        /// <returns>The row of the hash, or null when it was deleted (or was missing).</returns>
+        private static async Task<Extent?> HashExpireNamedAsync(PostgresqlEngineSession s, DataTypeContainer container, Extent? extent, Dictionary<byte[], HashFieldEntry> rows, IEnumerable<byte[]> fields, CancellationToken token)
+        {
+            if (extent == null || rows.Count == 0) return extent;
+            bool expiredNoted = false;
+            foreach (byte[] field in fields)
+            {
+                HashFieldEntry? row;
+                if (!rows.TryGetValue(field, out row) || HashIsLive(s, row)) continue;
+                rows.Remove(field);
+                int gone = await s.Pg.Hashes.DeleteManyAsync(s.Connection, s.Transaction, extent.Id, new List<byte[]> { row.Field }, token).ConfigureAwait(false);
+                if (gone == 0) continue;
+                s.Changed(container, extent, -gone, -PostgresqlMemberBytes.HashField(row.Field, row.Value), null);
+                if (s.PendingCount(extent) <= 0)
+                {
+                    if (expiredNoted) s.QueueEvent(ObjectEventTypeEnum.Modified, container, extent, "hexpired");
+                    await s.DeleteAsync(container, extent, true, "del", token).ConfigureAwait(false);
+                    return null;
+                }
+
+                if (!expiredNoted)
+                {
+                    s.Changed(container, extent, 0, 0, "hexpired");
+                    expiredNoted = true;
+                }
+            }
+
+            return extent;
+        }
+
+        /// <summary>
+        /// Lazy expiry of the fields an <c>HGETDEL</c> or <c>HGETEX</c> names, as Redis 8.12.1 does: every named
+        /// field whose row has expired is deleted, publishing one <c>hexpired</c>; when that leaves the hash with no
+        /// row, the hash is deleted (<c>hexpired</c> then <c>del</c>). Expired fields the command does not name stay.
+        /// </summary>
+        /// <returns>The row of the hash, or null when it was deleted (or was missing).</returns>
+        internal static async Task<Extent?> HashExpireNamedOnceAsync(PostgresqlEngineSession s, DataTypeContainer container, Extent? extent, List<byte[]> fields, CancellationToken token)
+        {
+            if (extent == null) return null;
+            Dictionary<byte[], HashFieldEntry> rows = await s.Pg.Hashes.ReadRowsAsync(s.Connection, s.Transaction, extent.Id, fields, token).ConfigureAwait(false);
+            List<byte[]> expired = new List<byte[]>();
+            long bytes = 0;
+            foreach (HashFieldEntry row in rows.Values)
+            {
+                if (HashIsLive(s, row)) continue;
+                expired.Add(row.Field);
+                bytes += PostgresqlMemberBytes.HashField(row.Field, row.Value);
+            }
+
+            if (expired.Count == 0) return extent;
+            int gone = await s.Pg.Hashes.DeleteManyAsync(s.Connection, s.Transaction, extent.Id, expired, token).ConfigureAwait(false);
+            s.Changed(container, extent, -gone, -bytes, "hexpired");
+            if (s.PendingCount(extent) > 0) return extent;
+            s.QueueEvent(ObjectEventTypeEnum.Modified, container, extent, "hexpired");
+            await s.DeleteAsync(container, extent, true, "del", token).ConfigureAwait(false);
+            return null;
         }
 
         /// <summary>
@@ -386,10 +476,11 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// Delete stored rows (live or expired), record the change, and return how many were live. The event
-        /// is raised only when a live field went.
+        /// Delete stored rows (live or expired), record the change, and return how many were live (or how many went,
+        /// with <paramref name="countExpired"/>, as <c>HDEL</c> counts them). The event is raised only when a counted
+        /// field went.
         /// </summary>
-        private static async Task<long> HashDeleteRowsAsync(PostgresqlEngineSession s, DataTypeContainer container, Extent extent, List<HashFieldEntry> rows, string command, CancellationToken token)
+        private static async Task<long> HashDeleteRowsAsync(PostgresqlEngineSession s, DataTypeContainer container, Extent extent, List<HashFieldEntry> rows, string command, CancellationToken token, bool countExpired = false)
         {
             if (rows.Count == 0) return 0;
             long live = 0;
@@ -397,7 +488,7 @@ namespace PepperX.Core.Database.Postgresql
             List<byte[]> fields = new List<byte[]>(rows.Count);
             foreach (HashFieldEntry row in rows)
             {
-                if (HashIsLive(s, row)) live++;
+                if (countExpired || HashIsLive(s, row)) live++;
                 bytes += PostgresqlMemberBytes.HashField(row.Field, row.Value);
                 fields.Add(row.Field);
             }

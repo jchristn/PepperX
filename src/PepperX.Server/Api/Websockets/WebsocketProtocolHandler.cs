@@ -454,7 +454,7 @@ namespace PepperX.Server.Api.Websockets
                 case WsOperationEnum.Analytics:
                 {
                     if (_Analytics == null) return Fail(request.RequestId, ApiErrorEnum.NotImplemented, 501, "Analytics is not available on this node.");
-                    return Ok(request, await _Analytics.Query.QueryAsync(AnalyticsArguments.ToQuery(request.Body), ct).ConfigureAwait(false));
+                    return Ok(request, await _Analytics.Query.QueryAsync(WsAnalyticsRequest.FromBody(request.Body).ToQuery(), ct).ConfigureAwait(false));
                 }
 
                 default:

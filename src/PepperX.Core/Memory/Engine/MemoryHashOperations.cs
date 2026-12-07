@@ -56,7 +56,9 @@ namespace PepperX.Core.Memory.Engine
             {
                 MemoryContainer container = held.Container!;
                 MemoryEntry? entry;
-                MemoryHashValue? hash = _Core.Lookup<MemoryHashValue>(container, request.Key, out entry);
+                MemorySetExpiryPurge? purge;
+                MemoryHashValue? hash = _Core.LookupHash(container, request.Key, out entry, out purge);
+                if (request.OnlyIfNew) _Core.NotifyHashExpiryTouched(purge, FieldNames(request.Fields));
                 if (hash == null)
                 {
                     MemoryHashValue created = new MemoryHashValue();
@@ -109,7 +111,9 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryHashValue? hash = _Core.Lookup<MemoryHashValue>(held.Container, request.Key, out entry);
+                MemorySetExpiryPurge? purge;
+                MemoryHashValue? hash = _Core.LookupHash(held.Container, request.Key, out entry, out purge);
+                _Core.NotifyHashExpiryTouched(purge, request.Fields);
                 _Core.Accessed(context, entry);
                 for (int i = 0; i < request.Fields.Count; i++)
                 {
@@ -158,13 +162,30 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryHashValue? hash = _Core.Lookup<MemoryHashValue>(held.Container, request.Key, out entry);
-                if (hash == null) return result;
+                MemorySetExpiryPurge? purge;
+                MemoryHashValue? hash = _Core.LookupHash(held.Container, request.Key, out entry, out purge);
+                // Redis deletes a named expired field as an ordinary one: counted in the reply and notified as hdel
+                // (then del when the hash is left with no field), with no hexpired.
+                bool emptied;
+                int expired = _Core.SetExpiryRemoved(purge, request.Fields, out emptied);
+                if (hash == null)
+                {
+                    if (expired > 0)
+                    {
+                        result.Count = expired;
+                        _Core.PublishSetExpiry(purge!, "hdel");
+                        if (emptied) _Core.PublishSetExpiry(purge!, "del");
+                    }
+
+                    return result;
+                }
+
                 for (int i = 0; i < request.Fields.Count; i++)
                 {
                     if (hash.Remove(new ByteKey(request.Fields[i]))) result.Count++;
                 }
 
+                result.Count += expired;
                 if (result.Count > 0) Finish(held.Container!, entry!, 0, "hdel");
             }
 
@@ -184,7 +205,9 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryHashValue? hash = _Core.Lookup<MemoryHashValue>(held.Container, request.Key, out entry);
+                MemorySetExpiryPurge? purge;
+                MemoryHashValue? hash = _Core.LookupHash(held.Container, request.Key, out entry, out purge);
+                _Core.NotifyHashExpiryTouched(purge, new byte[][] { request.Field });
                 _Core.Accessed(context, entry);
                 result.Value = hash != null && hash.Fields.ContainsKey(new ByteKey(request.Field));
             }
@@ -226,7 +249,9 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryHashValue? hash = _Core.Lookup<MemoryHashValue>(held.Container, request.Key, out entry);
+                MemorySetExpiryPurge? purge;
+                MemoryHashValue? hash = _Core.LookupHash(held.Container, request.Key, out entry, out purge);
+                _Core.NotifyHashExpiryTouched(purge, new byte[][] { request.Field });
                 _Core.Accessed(context, entry);
                 byte[] value;
                 if (hash != null && hash.TryGet(new ByteKey(request.Field), out value)) result.Count = value.Length;
@@ -249,7 +274,9 @@ namespace PepperX.Core.Memory.Engine
             {
                 MemoryContainer container = held.Container!;
                 MemoryEntry? entry;
-                MemoryHashValue? hash = _Core.Lookup<MemoryHashValue>(container, request.Key, out entry);
+                MemorySetExpiryPurge? purge;
+                MemoryHashValue? hash = _Core.LookupHash(container, request.Key, out entry, out purge);
+                _Core.NotifyHashExpiryTouched(purge, new byte[][] { request.Field });
                 ByteKey field = new ByteKey(request.Field);
                 long current = 0;
                 byte[] existing;
@@ -284,7 +311,9 @@ namespace PepperX.Core.Memory.Engine
             {
                 MemoryContainer container = held.Container!;
                 MemoryEntry? entry;
-                MemoryHashValue? hash = _Core.Lookup<MemoryHashValue>(container, request.Key, out entry);
+                MemorySetExpiryPurge? purge;
+                MemoryHashValue? hash = _Core.LookupHash(container, request.Key, out entry, out purge);
+                _Core.NotifyHashExpiryTouched(purge, new byte[][] { request.Field });
                 ByteKey field = new ByteKey(request.Field);
                 double current = 0;
                 byte[] existing;
@@ -317,7 +346,9 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryHashValue? hash = _Core.Lookup<MemoryHashValue>(held.Container, request.Key, out entry);
+                MemorySetExpiryPurge? purge;
+                MemoryHashValue? hash = _Core.LookupHash(held.Container, request.Key, out entry, out purge);
+                _Core.NotifySetExpiryAll(purge);
                 _Core.Accessed(context, entry);
                 if (hash == null || hash.Fields.Count == 0) return result;
 
@@ -404,7 +435,9 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryHashValue? hash = _Core.Lookup<MemoryHashValue>(held.Container, request.Key, out entry);
+                MemorySetExpiryPurge? purge;
+                MemoryHashValue? hash = _Core.LookupHash(held.Container, request.Key, out entry, out purge);
+                _Core.NotifyHashExpiryNamed(purge, request.Fields);
                 _Core.Accessed(context, entry);
                 bool changed = false;
                 for (int i = 0; i < request.Fields.Count; i++)
@@ -442,7 +475,9 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryHashValue? hash = _Core.Lookup<MemoryHashValue>(held.Container, request.Key, out entry);
+                MemorySetExpiryPurge? purge;
+                MemoryHashValue? hash = _Core.LookupHash(held.Container, request.Key, out entry, out purge);
+                _Core.NotifyHashExpiryNamed(purge, request.Fields);
                 _Core.Accessed(context, entry);
                 long nowMs = _Core.NowMs(context);
                 ExpirationSpec expiration = request.Expiration;
@@ -767,6 +802,11 @@ namespace PepperX.Core.Memory.Engine
             long reserved = _Core.Reserve(MemoryAccountant.HashFieldBytes(field.Length, value.Length));
             hash.Set(field, value);
             Finish(container, entry!, reserved, command);
+        }
+
+        private static IEnumerable<byte[]> FieldNames(List<HashFieldEntry> fields)
+        {
+            for (int i = 0; i < fields.Count; i++) yield return fields[i].Field;
         }
 
         private static byte[] FormatLong(long value)
