@@ -1543,7 +1543,7 @@ write does.**
   responses, `Modified` events, real `INFO`/`COMMAND`, atomic `INCR` family in Durable mode,
   `Resp.CasRetryCount` obsolete, PXE1 format version 2), Upgrade notes (migration 7 runs at
   startup; upgrade all Durable nodes together), Known issues.
-- [ ] **M22-10** Em-dash check (`grep -rn $'\xe2\x80\x94'` over every changed document returns
+- [x] **M22-10** Em-dash check (`grep -rn $'\xe2\x80\x94'` over every changed document returns
   nothing, including the existing one in README.md's Status paragraph) and a final humanizer pass.
 
 **Gate:** every document matches the shipped behavior; links resolve; no em-dashes.
