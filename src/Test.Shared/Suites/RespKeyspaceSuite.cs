@@ -749,6 +749,93 @@ namespace Test.Shared.Suites
                 }
             }));
 
+            cases.Add(new TestCaseDescriptor(SuiteId, "T-KSN-48", "T-KSN-48: HSET and the HEXPIRE family treat an expired field not yet removed as present: replies, events, and the field afterwards, in RESP2 and RESP3 (as Redis 8.12.1)", async ct =>
+            {
+                if (TestTarget.Current == TestTargetEnum.Durable && !PostgresTestFixture.IsAvailable()) return;
+                await using (RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, s =>
+                {
+                    s.Storage.Memory.ActiveExpiryIntervalMs = 10000;
+                    s.Expiry.SweeperEnabled = false;
+                }, ct).ConfigureAwait(false))
+                await using (KeyspaceProbe p = await KeyspaceProbe.StartAsync(server.RespPort, Db, "KEA", ct).ConfigureAwait(false))
+                {
+                    // Captured from Redis 8.12.1 (DEBUG SET-ACTIVE-EXPIRE 0): shape, command, reply, keyevent names,
+                    // then HGET h a afterwards (null when the field is gone or still expired). "Partly" is
+                    // h = {a, b, c} with a and c expired; "one" is h = {a} with a expired. HSET overwrites an expired
+                    // field without counting it as new; the HEXPIRE family revives it (1), deletes it (2), or compares
+                    // its past expiry (NX and LT reply 0); HPERSIST and HTTL see it as missing (-2).
+                    string[][] script = new string[][]
+                    {
+                        new[] { "partly", "HSET h a 9", ":0", "hset", "9" },
+                        new[] { "partly", "HSET h a 9 d 1", ":1", "hset", "9" },
+                        new[] { "partly", "HSET h a 9 c 8", ":0", "hset", "9" },
+                        new[] { "partly", "HSET h a 8 a 9", ":0", "hset", "9" },
+                        new[] { "partly", "HMSET h a 9", "+OK", "hset", "9" },
+                        new[] { "one", "HSET h a 9", ":0", "hset", "9" },
+                        new[] { "one", "HSET h a 9 d 1", ":1", "hset", "9" },
+                        new[] { "partly", "HEXPIRE h 100 FIELDS 1 a", "*1 :1", "hexpire", "1" },
+                        new[] { "partly", "HEXPIRE h 100 FIELDS 2 a c", "*2 :1 :1", "hexpire", "1" },
+                        new[] { "partly", "HEXPIRE h 100 FIELDS 2 a z", "*2 :1 :-2", "hexpire", "1" },
+                        new[] { "partly", "HEXPIRE h 100 NX FIELDS 1 a", "*1 :0", "", null! },
+                        new[] { "partly", "HEXPIRE h 100 XX FIELDS 1 a", "*1 :1", "hexpire", "1" },
+                        new[] { "partly", "HEXPIRE h 100 GT FIELDS 1 a", "*1 :1", "hexpire", "1" },
+                        new[] { "partly", "HEXPIRE h 100 LT FIELDS 1 a", "*1 :0", "", null! },
+                        new[] { "partly", "HPEXPIRE h 100000 FIELDS 1 a", "*1 :1", "hexpire", "1" },
+                        new[] { "partly", "HEXPIREAT h 9999999999 FIELDS 1 a", "*1 :1", "hexpire", "1" },
+                        new[] { "partly", "HPEXPIREAT h 9999999999000 FIELDS 1 a", "*1 :1", "hexpire", "1" },
+                        new[] { "partly", "HEXPIRE h 0 FIELDS 1 a", "*1 :2", "hdel", null! },
+                        new[] { "partly", "HEXPIRE h 0 FIELDS 2 a c", "*2 :2 :2", "hdel", null! },
+                        new[] { "partly", "HEXPIREAT h 1 FIELDS 1 a", "*1 :2", "hdel", null! },
+                        new[] { "partly", "HPERSIST h FIELDS 1 a", "*1 :-2", "", null! },
+                        new[] { "partly", "HTTL h FIELDS 1 a", "*1 :-2", "", null! },
+                        new[] { "partly", "HPTTL h FIELDS 1 a", "*1 :-2", "", null! },
+                        new[] { "partly", "HEXPIRETIME h FIELDS 1 a", "*1 :-2", "", null! },
+                        new[] { "partly", "HPEXPIRETIME h FIELDS 1 a", "*1 :-2", "", null! },
+                        new[] { "one", "HEXPIRE h 100 FIELDS 1 a", "*1 :1", "hexpire", "1" },
+                        new[] { "one", "HEXPIRE h 100 FIELDS 2 a z", "*2 :1 :-2", "hexpire", "1" },
+                        new[] { "one", "HEXPIRE h 100 LT FIELDS 1 a", "*1 :0", "", null! },
+                        new[] { "one", "HEXPIRE h 0 FIELDS 1 a", "*1 :2", "hdel del", null! },
+                        new[] { "one", "HPERSIST h FIELDS 1 a", "*1 :-2", "", null! },
+                    };
+
+                    List<string> failures = new List<string>();
+                    foreach (int protocol in new[] { 2, 3 })
+                    {
+                        await p.Commands.CommandAsync("HELLO", protocol.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+                        foreach (string[] step in script)
+                        {
+                            await p.Commands.CommandAsync("DEL", "h").ConfigureAwait(false);
+                            if (step[0] == "partly")
+                            {
+                                await p.Commands.CommandAsync("HSET", "h", "a", "1", "b", "2", "c", "3").ConfigureAwait(false);
+                                await p.Commands.CommandAsync("HPEXPIRE", "h", "40", "FIELDS", "2", "a", "c").ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                await p.Commands.CommandAsync("HSET", "h", "a", "1").ConfigureAwait(false);
+                                await p.Commands.CommandAsync("HPEXPIRE", "h", "40", "FIELDS", "1", "a").ConfigureAwait(false);
+                            }
+
+                            await p.EventsAsync().ConfigureAwait(false);
+                            await TestWait.UntilUtcAsync(DateTime.UtcNow.AddMilliseconds(100), ct).ConfigureAwait(false);
+                            string label = "RESP" + protocol + " " + step[0] + " " + step[1];
+                            string reply = await p.Commands.CommandAsync(step[1].Split(' ')).ConfigureAwait(false);
+                            string expectedReply = step[2].Replace(" ", "\r\n", StringComparison.Ordinal) + "\r\n";
+                            if (reply != expectedReply) failures.Add(label + ": reply " + reply.Replace("\r\n", " ", StringComparison.Ordinal).Trim() + ", expected " + step[2]);
+                            string events = KeyEvents(await p.EventsAsync().ConfigureAwait(false), "h");
+                            if (events != step[3]) failures.Add(label + ": events [" + events + "], expected [" + step[3] + "]");
+                            string value = await p.Commands.CommandAsync("HGET", "h", "a").ConfigureAwait(false);
+                            string expectedValue = step[4] == null
+                                ? (protocol == 3 ? "_\r\n" : "$-1\r\n")
+                                : "$" + step[4].Length.ToString(CultureInfo.InvariantCulture) + "\r\n" + step[4] + "\r\n";
+                            if (value != expectedValue) failures.Add(label + ": HGET h a " + value.Replace("\r\n", " ", StringComparison.Ordinal).Trim() + ", expected " + (step[4] ?? "null"));
+                        }
+                    }
+
+                    Check.True(failures.Count == 0, String.Join("; ", failures));
+                }
+            }));
+
             return new TestSuiteDescriptor(SuiteId, "RESP keyspace notifications (T-KSN)", cases);
         }
 

@@ -363,8 +363,16 @@ Hash field expiry: `HEXPIRE`, `HPEXPIRE`, `HEXPIREAT`, `HPEXPIREAT`, `HTTL`, `HP
   for every expired field. `HDEL` counts expired fields it names and publishes `hdel`. Reads that do not
   name the field (`HGETALL`, `HKEYS`, `HVALS`, `HLEN`, `HSCAN`, `HTTL`, `EXISTS`, `TYPE`) and `HSET`
   over an expired field publish no `hexpired`.
-- **Memory mode** removes a hash's expired fields as soon as any command reads the hash, so they are
-  never counted, and a field already removed by a read is not notified again.
+- A field whose expiry has passed but that no command has removed yet still exists for `HSET` and the
+  `HEXPIRE` family, as in Redis 8.12.1. `HSET` and `HMSET` overwrite it without counting it as new
+  (`HSET` replies 0 for it) and clear its expiry. `HEXPIRE`, `HPEXPIRE`, `HEXPIREAT`, and `HPEXPIREAT`
+  with a future time revive it with its old value (reply 1, `hexpire`); with a past time they delete it
+  (reply 2, `hdel`); `NX` and `LT` reply 0 and `XX` and `GT` apply, because the field has an expiry in
+  the past. `HPERSIST`, `HTTL`, `HPTTL`, `HEXPIRETIME`, and `HPEXPIRETIME` reply -2 for it and notify
+  nothing. `HSETNX` treats it as absent.
+- **Memory mode** removes a hash's expired fields as soon as any command other than the `HEXPIRE`
+  family reads the hash, so they are never counted, and a field already removed by a read is not
+  notified again.
 - **Durable mode:** one row per field. `HLEN` and the reported member count include expired fields
   until the sweeper removes them.
 

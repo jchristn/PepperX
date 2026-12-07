@@ -282,6 +282,14 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   once for the named expired fields, or `del` when the field removed was the hash's last; `HGETDEL` and
   `HGETEX` publish `hexpired` for the fields they name only; reads that do not name the field are silent;
   and `HDEL` counts expired fields it names and publishes `hdel`.
+- `HSET` over a hash field whose expiry had passed but that no command had removed yet replied 1 (a new
+  field) in both modes; Redis 8.12.1 replies 0, because the field still exists until it is removed.
+  `HSET` now counts such a field as existing (`HSETNX` still treats it as absent, as Redis does). The
+  `HEXPIRE` family (`HEXPIRE`, `HPEXPIRE`, `HEXPIREAT`, `HPEXPIREAT`) replied -2 for such a field;
+  Redis treats it as present, so a future time revives it with its old value (reply 1, `hexpire`), a
+  past time deletes it (reply 2, `hdel`, then `del` when the hash empties), and `NX` and `LT` reply 0
+  because the field has an expiry earlier than the new one. Both modes now do the same. `HPERSIST` and
+  the `HTTL` family already replied -2, as Redis does.
 - `stream-node-max-bytes` was fixed at 4096 (`CONFIG SET` refused it). It is now `Resp.StreamNodeMaxBytes`,
   settable live through `CONFIG SET` (memory units, Redis's range and errors) and
   `PUT /v1.0/admin/settings` (`RespStreamNodeMaxBytes`), and both engines and `DUMP` lay out stream
@@ -342,6 +350,9 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   the indexes of database 0. `FT.SUG*` is not supported, and Chinese word segmentation is not ported.
 - A structured value restored from a backup loses its metadata object.
 - The `lrm` eviction policies of Redis 8.x are not supported.
+- `HSETEX` over a hash field whose expiry has passed but that no command has removed yet differs from
+  Redis 8.12.1: with `FNX` or `FXX` PepperX publishes no `hexpired` (Redis does), and with `KEEPTTL` it
+  sets the field with no expiry, where Redis keeps the past expiry so the field stays expired.
 - With a specific `Websocket.Hostname` or `Mcp.Hostname` (not `*`), the WebSocket and MCP HTTP
   listeners answer `404` to a request whose `Host` header names anything else, because both are built on
   `HttpListener`, which matches `Host` against the bound name. The shipped `*` accepts any `Host`; REST

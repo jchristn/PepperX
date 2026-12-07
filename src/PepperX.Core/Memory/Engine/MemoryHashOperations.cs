@@ -59,13 +59,17 @@ namespace PepperX.Core.Memory.Engine
                 MemorySetExpiryPurge? purge;
                 MemoryHashValue? hash = _Core.LookupHash(container, request.Key, out entry, out purge);
                 if (request.OnlyIfNew) _Core.NotifyHashExpiryTouched(purge, FieldNames(request.Fields));
+                // HSET and HMSET overwrite a field whose expiry has passed as Redis 8.12.1 does: the field still
+                // exists there until a command removes it, so it is not counted as new (HSETNX treats it as absent).
+                HashSet<ByteKey>? expired = request.OnlyIfNew || purge == null ? null : purge.Pending;
                 if (hash == null)
                 {
                     MemoryHashValue created = new MemoryHashValue();
                     for (int i = 0; i < request.Fields.Count; i++)
                     {
                         HashFieldEntry field = request.Fields[i];
-                        if (created.Set(new ByteKey(field.Field), field.Value)) result.Count++;
+                        ByteKey name = new ByteKey(field.Field);
+                        if (created.Set(name, field.Value) && (expired == null || !expired.Contains(name))) result.Count++;
                     }
 
                     MemoryEntry inserted = _Core.Insert(container, request.Key, created, _Core.DefaultExpiry(container));
@@ -88,7 +92,10 @@ namespace PepperX.Core.Memory.Engine
                 {
                     HashFieldEntry field = request.Fields[i];
                     ByteKey name = new ByteKey(field.Field);
-                    if (hash.Set(name, field.Value)) result.Count++;
+                    if (hash.Set(name, field.Value))
+                    {
+                        if (expired == null || !expired.Contains(name)) result.Count++;
+                    }
                     else hash.ClearFieldExpiry(name);
                 }
 
@@ -607,7 +614,9 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryHashValue? hash = _Core.Lookup<MemoryHashValue>(held.Container, request.Key, out entry);
+                // Expired fields are kept for this lookup: Redis 8.12.1's HEXPIRE family treats a field whose expiry
+                // has passed (not yet removed) as present, so it can be given a new expiry (reviving it) or deleted.
+                MemoryHashValue? hash = _Core.LookupHashKeepingExpiredFields(held.Container, request.Key, out entry);
                 long nowMs = _Core.NowMs(context);
                 string name = request.Expiration.Kind == ExpirationKindEnum.Seconds ? "hexpire"
                     : request.Expiration.Kind == ExpirationKindEnum.Milliseconds ? "hpexpire"
