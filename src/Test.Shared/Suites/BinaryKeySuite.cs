@@ -15,6 +15,7 @@ namespace Test.Shared.Suites
     /// bytes from the "nasty key set" (NUL, lone continuation bytes, <c>\xff</c>, the U+FFFD encoding, an overlong
     /// and a surrogate encoding, a truncated sequence, valid two- to four-byte characters, and whitespace).
     /// Memory mode is binary-correct after M24-02; Durable mode after M24-04, which stores keys as <c>bytea</c>.
+    /// T-BIN-94 (M24-13) runs the differential fuzzer with its binary key alphabet over every fixed seed.
     /// </summary>
     public static class BinaryKeySuite
     {
@@ -60,7 +61,7 @@ namespace Test.Shared.Suites
         public static TestSuiteDescriptor Build(TestTargetEnum target)
         {
             List<TestCaseDescriptor> cases = Cases(target);
-            return TestTarget.Retarget(new TestSuiteDescriptor(_BaseId, "Binary keys (T-BIN-11 to T-BIN-60)", cases), target);
+            return TestTarget.Retarget(new TestSuiteDescriptor(_BaseId, "Binary keys (T-BIN-11 to T-BIN-60, T-BIN-94)", cases), target);
         }
 
         #endregion
@@ -478,6 +479,16 @@ XINFO GROUPS ""{p}\xe2\x82\xacb""
 @mask=seen-time,active-time,idle,inactive XINFO CONSUMERS ""{p}\xe2\x82\xacb"" grp
 XGROUP DESTROY ""{p}\xfe"" grp
 "));
+            cases.Add(P("T-BIN-45B", "Streams: NOGROUP errors name a binary key as Redis does (raw bytes, up to the first NUL)", @"
+XREADGROUP GROUP g c STREAMS ""{p}\x00s"" >
+XREADGROUP GROUP g c STREAMS ""{p}\xff\x80"" >
+XPENDING ""{p}k\x00k"" g
+XPENDING ""{p}\xc3\xa9\xed\xa0\x80"" g
+XADD ""{p}\xff\x80"" 1-1 f v
+XGROUP CREATECONSUMER ""{p}\xff\x80"" nog c
+XINFO CONSUMERS ""{p}\xff\x80"" nog
+XREADGROUP GROUP ""g\x00x"" c STREAMS ""{p}\xff\x80"" >
+"));
             cases.Add(P("T-BIN-46", "JSON on binary keys: JSON.SET, JSON.GET, JSON.MSET, JSON.MGET, JSON.TYPE, JSON.NUMINCRBY", @"
 JSON.SET ""{p}\xff\x00j1"" $ ""{\""a\"":1,\""b\"":[1,2]}""
 JSON.SET ""{p}\x80\x00j2"" $ ""{\""a\"":2}""
@@ -664,7 +675,30 @@ COMMAND GETKEYS SORT ""{p}\xff"" STORE ""{p}\x80""
 COMMAND GETKEYSANDFLAGS LMOVE ""{p}\xc3"" ""{p}\xc3\xa9"" LEFT RIGHT
 "));
 
+            // T-BIN-94: the differential fuzzer with the binary key alphabet (M24-13, M24-14).
+            cases.Add(Fuzz());
+
             return cases;
+        }
+
+        private static TestCaseDescriptor Fuzz()
+        {
+            string id = "T-BIN-94";
+            int commands = RespDifferentialFuzzSuite.CommandsPerSeed();
+            IReadOnlyList<int> seeds = RespDifferentialFuzzSuite.Seeds();
+            string name = id + ": Differential fuzz with the binary key alphabet: " + commands.ToString(CultureInfo.InvariantCulture) + " commands per seed over "
+                + seeds.Count.ToString(CultureInfo.InvariantCulture) + " seeds, RESP2 and RESP3, match Redis (PEPPERX_FUZZ_COMMANDS sets the count)";
+            if (!RedisReference.IsAvailable()) return new TestCaseDescriptor(_BaseId, id, name, _ => Task.CompletedTask, skipReason: RedisReference.SkipReason);
+            // Built for the Durable target; TestTarget.Retarget lifts this skip for the Memory target.
+            if (!PostgresTestFixture.IsAvailable()) return new TestCaseDescriptor(_BaseId, id, name, _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable");
+            return new TestCaseDescriptor(_BaseId, id, name, async ct =>
+            {
+                for (int i = 0; i < seeds.Count; i++)
+                {
+                    int protocol = i % 2 == 0 ? 2 : 3;
+                    await RespDifferentialFuzzSuite.RunSeedAsync(seeds[i], protocol, commands, true, ct).ConfigureAwait(false);
+                }
+            });
         }
 
         private static TestCaseDescriptor P(string id, string name, string script)

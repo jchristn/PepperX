@@ -27,7 +27,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-EMK-01 to T-EMK-38 (V020_PLAN.md Appendix A, M24-03, D40): the empty key. Over RESP it is compared with Redis
+    /// T-EMK-01 to T-EMK-41 (V020_PLAN.md Appendix A, M24-03 and M24-13, D40): the empty key. Over RESP it is compared with Redis
     /// 8.12.1 in RESP2 and RESP3; every script that names it runs in database 13 (database 0 where RedisTimeSeries
     /// or RediSearch need it) under the parity runner's cross-run lock, because the empty key cannot carry a run's
     /// prefix. The command interface addresses it as <c>"Key": ""</c>; the object routes refuse it with the
@@ -61,7 +61,7 @@ namespace Test.Shared.Suites
         /// <returns>Suite descriptor.</returns>
         public static TestSuiteDescriptor Build(TestTargetEnum target)
         {
-            TestSuiteDescriptor suite = new TestSuiteDescriptor(_BaseId, "The empty key (T-EMK-01 to T-EMK-38)", Cases(target));
+            TestSuiteDescriptor suite = new TestSuiteDescriptor(_BaseId, "The empty key (T-EMK-01 to T-EMK-41)", Cases(target));
             return TestTarget.Retarget(suite, target);
         }
 
@@ -570,6 +570,64 @@ LRANGE """" 0 -1
                     Check.Equal(String.Empty, key.GetString(), "Key is \"\"");
                 }
             }));
+            // T-EMK-39 to T-EMK-41 (M24-13): the families T-EMK-02 to 16 leave out, and the empty key next to binary keys
+            // in multi-key commands. T-EMK-38 stays last.
+            cases.Add(P("T-EMK-39", "Bits at the empty key: SETBIT, BITCOUNT, BITPOS, BITFIELD, and BITOP into, from, and over it", @"
+SETBIT """" 7 1
+GETBIT """" 7
+BITCOUNT """"
+BITPOS """" 1
+BITFIELD """" SET u8 8 255 GET u8 8
+BITFIELD_RO """" GET u8 8
+SET {p}b abc
+BITOP AND """" """" {p}b
+GET """"
+BITOP NOT {p}nb """"
+GET {p}nb
+BITOP OR {p}nb2 """" {p}b
+GET {p}nb2
+DEL """"
+BITOP XOR """" {p}missing
+EXISTS """"
+"));
+            cases.Add(P("T-EMK-40", "HyperLogLog at the empty key: PFADD, PFCOUNT over it and another key, PFMERGE into and from it", @"
+PFADD """" a b c
+PFCOUNT """"
+PFADD {p}h c d
+PFCOUNT """" {p}h
+PFMERGE """" {p}h
+PFCOUNT """"
+PFMERGE {p}m """"
+PFCOUNT {p}m
+TYPE """"
+DEL """"
+PFCOUNT """"
+"));
+            cases.Add(P("T-EMK-41", "The empty key next to binary keys: LCS, SINTERSTORE, ZUNIONSTORE, RENAME, XREAD, and COMMAND GETKEYS", @"
+SET """" abcdef
+SET ""{p}\xff"" abxdef
+LCS """" ""{p}\xff""
+LCS """" ""{p}\xff"" LEN
+SADD ""{p}\x80"" a b
+SADD {p}s2 b c
+SINTERSTORE """" ""{p}\x80"" {p}s2
+SMEMBERS """"
+ZADD ""{p}\x00z"" 1 a 2 b
+ZUNIONSTORE """" 2 ""{p}\x00z"" """"
+ZRANGE """" 0 -1 WITHSCORES
+RENAME """" ""{p}\xc3""
+EXISTS """"
+RENAME ""{p}\xc3"" """"
+TYPE """"
+COMMAND GETKEYS ZUNIONSTORE """" 2 ""{p}\x00z"" """"
+COMMAND GETKEYS LMOVE """" ""{p}\xff"" LEFT RIGHT
+DEL """"
+XADD """" 1-1 f v
+XADD ""{p}\xfe"" 1-1 f w
+XREAD STREAMS """" ""{p}\xfe"" 0 0
+DEL """"
+"));
+
             cases.Add(Direct("T-EMK-38", "Empty-key scripts leave database 13 empty on both servers", async (redis, pepperx, ct) =>
             {
                 await RedisParityRunner.WithEmptyKeyLockAsync(async () =>

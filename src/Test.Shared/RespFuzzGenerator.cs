@@ -76,6 +76,21 @@ namespace Test.Shared
         private readonly string _Label;
         private readonly IReadOnlyList<string> _ArityCommands;
         private readonly Dictionary<string, long> _Counters = new Dictionary<string, long>(StringComparer.Ordinal);
+        private readonly bool _BinaryKeys;
+
+        // The binary key alphabet (M24-13, PEPPERX_FUZZ_KEYS=binary). Each char stands for one byte (0x00 to 0xFF):
+        // NUL, lone and invalid bytes, an overlong form, an encoded surrogate, a truncated sequence, valid two- and
+        // three-byte characters, and CR LF TAB. A pool slot always maps to the same suffix, so the pool keeps its size
+        // and commands still meet each other's keys.
+        private static readonly string[] _BinarySlots = new string[]
+        {
+            "\u0000", "\u00ff\u0080", "\u00c3\u00a9\u00ed\u00a0\u0080"
+        };
+
+        private static readonly string[] _BinaryMissing = new string[]
+        {
+            "\u00c0\u0080", "\r\n\t \u00e2\u0082"
+        };
 
         #endregion
 
@@ -91,6 +106,12 @@ namespace Test.Shared
         /// </summary>
         public double ArityShare { get; set; } = 0.04;
 
+        /// <summary>
+        /// True when keys use the binary alphabet. Every key then holds bytes that are not valid UTF-8 (or NUL, CR, LF),
+        /// each char of a key standing for one byte: send the arguments with <see cref="Encode"/>.
+        /// </summary>
+        public bool BinaryKeys => _BinaryKeys;
+
         #endregion
 
         #region Constructors-and-Factories
@@ -101,8 +122,21 @@ namespace Test.Shared
         /// <param name="seed">Seed.</param>
         /// <param name="prefix">Key prefix (letters, digits, colon); every key generated starts with it.</param>
         /// <param name="arityCommands">Commands that need at least one argument, sorted, sent bare for arity errors.</param>
-        public RespFuzzGenerator(int seed, string prefix, IReadOnlyList<string> arityCommands)
+        public RespFuzzGenerator(int seed, string prefix, IReadOnlyList<string> arityCommands) : this(seed, prefix, arityCommands, false)
         {
+        }
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="seed">Seed.</param>
+        /// <param name="prefix">Key prefix (letters, digits, colon); every key generated starts with it.</param>
+        /// <param name="arityCommands">Commands that need at least one argument, sorted, sent bare for arity errors.</param>
+        /// <param name="binaryKeys">Use the binary key alphabet. The command sequence for a seed is the same as with text
+        /// keys; only the keys' suffixes differ.</param>
+        public RespFuzzGenerator(int seed, string prefix, IReadOnlyList<string> arityCommands, bool binaryKeys)
+        {
+            _BinaryKeys = binaryKeys;
             Seed = seed;
             _Random = new Random(seed);
             _Prefix = prefix ?? throw new ArgumentNullException(nameof(prefix));
@@ -149,6 +183,21 @@ namespace Test.Shared
                 case "ts": return TimeSeries();
                 default: return VectorSets();
             }
+        }
+
+        /// <summary>
+        /// The bytes of a command's arguments: Latin-1 (one byte per char) with the binary key alphabet, UTF-8 otherwise.
+        /// Every argument other than a key is ASCII, so both agree on them.
+        /// </summary>
+        /// <param name="args">Arguments.</param>
+        /// <param name="binaryKeys">True for the binary key alphabet.</param>
+        /// <returns>The arguments as bytes.</returns>
+        public static byte[][] Encode(IReadOnlyList<string> args, bool binaryKeys)
+        {
+            if (args == null) throw new ArgumentNullException(nameof(args));
+            byte[][] bytes = new byte[args.Count][];
+            for (int i = 0; i < args.Count; i++) bytes[i] = binaryKeys ? System.Text.Encoding.Latin1.GetBytes(args[i]) : System.Text.Encoding.UTF8.GetBytes(args[i]);
+            return bytes;
         }
 
         #endregion
@@ -597,11 +646,23 @@ namespace Test.Shared
             // Time series and lex-ordered sorted sets keep to their own keys: Redis's label index goes stale when RENAME
             // overwrites a key (a Redis bug PepperX does not copy), and lex ranges are defined only when every score is
             // equal.
-            if (Isolated(family)) return _Prefix + family + _Random.Next(3);
+            if (Isolated(family)) return Slot(family, _Random.Next(3));
             double roll = _Random.NextDouble();
-            if (roll < 0.06) return _Prefix + "nx" + _Random.Next(2);
+            if (roll < 0.06) return Missing(_Random.Next(2));
             if (roll < 0.14) family = SharedFamily();
-            return _Prefix + family + _Random.Next(3);
+            return Slot(family, _Random.Next(3));
+        }
+
+        private string Slot(string family, int slot)
+        {
+            if (_BinaryKeys) return _Prefix + family + _BinarySlots[slot] + slot.ToString(CultureInfo.InvariantCulture);
+            return _Prefix + family + slot.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private string Missing(int slot)
+        {
+            if (_BinaryKeys) return _Prefix + "nx" + _BinaryMissing[slot] + slot.ToString(CultureInfo.InvariantCulture);
+            return _Prefix + "nx" + slot.ToString(CultureInfo.InvariantCulture);
         }
 
         private string SharedFamily()

@@ -16,7 +16,9 @@ namespace Test.Shared.Suites
     /// <see cref="TestTarget.Retarget"/> runs it on Memory.
     /// <para>The default run is short: <see cref="DefaultCommands"/> commands per seed. Set
     /// <c>PEPPERX_FUZZ_COMMANDS</c> for long runs (the catalog's 10,000 per seed), and <c>PEPPERX_FUZZ_SEED</c> (with
-    /// <c>PEPPERX_FUZZ_PROTOCOL</c>, 2 or 3) to add a case for one more seed, for example to reproduce a failure.</para>
+    /// <c>PEPPERX_FUZZ_PROTOCOL</c>, 2 or 3) to add a case for one more seed, for example to reproduce a failure.
+    /// <c>PEPPERX_FUZZ_KEYS=binary</c> switches every case to the binary key alphabet (M24-13): keys hold NUL, CR LF,
+    /// and bytes that are not valid UTF-8, and arguments travel as raw bytes.</para>
     /// </summary>
     public static class RespDifferentialFuzzSuite
     {
@@ -60,12 +62,14 @@ namespace Test.Shared.Suites
         {
             List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
             int commands = CommandsPerSeed();
+            bool binary = BinaryKeysRequested();
+            string keys = binary ? " with binary keys" : String.Empty;
             for (int i = 1; i <= FixedSeeds; i++)
             {
                 int seed = SeedBase + i;
                 int protocol = i % 2 == 1 ? 2 : 3;
                 string id = "T-FUZ-" + i.ToString("00", CultureInfo.InvariantCulture);
-                cases.Add(Case(id, "Seed " + seed + ": " + commands + " random commands match Redis (RESP" + protocol + ")", seed, protocol, commands));
+                cases.Add(Case(id, "Seed " + seed + ": " + commands + " random commands" + keys + " match Redis (RESP" + protocol + ")", seed, protocol, commands, binary));
             }
 
             string? extra = Environment.GetEnvironmentVariable("PEPPERX_FUZZ_SEED");
@@ -74,17 +78,43 @@ namespace Test.Shared.Suites
             {
                 string? protocolText = Environment.GetEnvironmentVariable("PEPPERX_FUZZ_PROTOCOL");
                 int extraProtocol = protocolText != null && protocolText.Trim() == "3" ? 3 : 2;
-                cases.Add(Case("T-FUZ-SEED", "Seed " + extraSeed + " from PEPPERX_FUZZ_SEED: " + commands + " random commands match Redis (RESP" + extraProtocol + ")", extraSeed, extraProtocol, commands));
+                cases.Add(Case("T-FUZ-SEED", "Seed " + extraSeed + " from PEPPERX_FUZZ_SEED: " + commands + " random commands" + keys + " match Redis (RESP" + extraProtocol + ")", extraSeed, extraProtocol, commands, binary));
             }
 
             return new TestSuiteDescriptor(Suite, "RESP differential fuzzing against Redis", cases);
         }
 
-        #endregion
+        /// <summary>
+        /// The fixed seeds of the suite, in case order (odd cases RESP2, even RESP3).
+        /// </summary>
+        /// <returns>Seeds.</returns>
+        public static IReadOnlyList<int> Seeds()
+        {
+            List<int> seeds = new List<int>();
+            for (int i = 1; i <= FixedSeeds; i++) seeds.Add(SeedBase + i);
+            return seeds;
+        }
 
-        #region Private-Methods
+        /// <summary>
+        /// Run one seed against the pinned Redis and the current target's shared server, failing at the first reply
+        /// that differs.
+        /// </summary>
+        /// <param name="seed">Seed.</param>
+        /// <param name="protocol">2 or 3.</param>
+        /// <param name="commands">Commands to send.</param>
+        /// <param name="binaryKeys">Use the binary key alphabet.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public static Task RunSeedAsync(int seed, int protocol, int commands, bool binaryKeys, CancellationToken token)
+        {
+            return RunAsync(seed, protocol, commands, binaryKeys, token);
+        }
 
-        private static int CommandsPerSeed()
+        /// <summary>
+        /// Commands per seed: <c>PEPPERX_FUZZ_COMMANDS</c>, else <see cref="DefaultCommands"/>.
+        /// </summary>
+        /// <returns>Commands per seed.</returns>
+        public static int CommandsPerSeed()
         {
             string? text = Environment.GetEnvironmentVariable("PEPPERX_FUZZ_COMMANDS");
             int value;
@@ -92,24 +122,34 @@ namespace Test.Shared.Suites
             return DefaultCommands;
         }
 
-        private static TestCaseDescriptor Case(string id, string name, int seed, int protocol, int commands)
+        #endregion
+
+        #region Private-Methods
+
+        private static bool BinaryKeysRequested()
+        {
+            string? text = Environment.GetEnvironmentVariable("PEPPERX_FUZZ_KEYS");
+            return text != null && String.Equals(text.Trim(), "binary", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static TestCaseDescriptor Case(string id, string name, int seed, int protocol, int commands, bool binaryKeys)
         {
             if (!RedisReference.IsAvailable()) return new TestCaseDescriptor(Suite, id, name, _ => Task.CompletedTask, skipReason: RedisReference.SkipReason);
             // Built for the Durable target; TestTarget.Retarget lifts this skip for the Memory target.
             if (!PostgresTestFixture.IsAvailable()) return new TestCaseDescriptor(Suite, id, name, _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable");
             return new TestCaseDescriptor(Suite, id, name, async ct =>
             {
-                await RunAsync(seed, protocol, commands, ct).ConfigureAwait(false);
+                await RunAsync(seed, protocol, commands, binaryKeys, ct).ConfigureAwait(false);
             });
         }
 
-        private static async Task RunAsync(int seed, int protocol, int commands, CancellationToken token)
+        private static async Task RunAsync(int seed, int protocol, int commands, bool binaryKeys, CancellationToken token)
         {
             RestTestServer server = await SharedServer.GetAsync(token).ConfigureAwait(false);
             string pepperxEndpoint = "127.0.0.1:" + server.RespPort;
             string prefix = "fz" + Guid.NewGuid().ToString("N").Substring(0, 10) + ":";
             List<string> arity = await ArityCommandsAsync(pepperxEndpoint, token).ConfigureAwait(false);
-            RespFuzzGenerator generator = new RespFuzzGenerator(seed, prefix, arity);
+            RespFuzzGenerator generator = new RespFuzzGenerator(seed, prefix, arity, binaryKeys);
             List<RespFuzzCommand> history = new List<RespFuzzCommand>();
 
             try
@@ -122,13 +162,14 @@ namespace Test.Shared.Suites
                         token.ThrowIfCancellationRequested();
                         RespFuzzCommand command = generator.Next();
                         history.Add(command);
-                        Task<string> redisReply = Task.Run(() => redis.CommandAsync(command.Args), token);
-                        Task<string> pepperxReply = Task.Run(() => pepperx.CommandAsync(command.Args), token);
+                        byte[][] args = RespFuzzGenerator.Encode(command.Args, binaryKeys);
+                        Task<string> redisReply = Task.Run(() => redis.CommandAsync(args), token);
+                        Task<string> pepperxReply = Task.Run(() => pepperx.CommandAsync(args), token);
                         string expected = await redisReply.ConfigureAwait(false);
                         string actual = await pepperxReply.ConfigureAwait(false);
                         if (!Matches(command, expected, actual))
                         {
-                            throw new Exception(Describe(seed, protocol, i, history, expected, actual));
+                            throw new Exception(Describe(seed, protocol, i, history, expected, actual, binaryKeys));
                         }
                     }
                 }
@@ -148,18 +189,32 @@ namespace Test.Shared.Suites
             return client;
         }
 
-        private static string Describe(int seed, int protocol, int index, List<RespFuzzCommand> history, string expected, string actual)
+        private static string Describe(int seed, int protocol, int index, List<RespFuzzCommand> history, string expected, string actual, bool binaryKeys)
         {
             StringBuilder sb = new StringBuilder();
-            sb.Append("Assertion failed: seed ").Append(seed).Append(" RESP").Append(protocol).Append(" command ").Append(index + 1)
-                .Append(" [").Append(history[index]).Append("]: Redis ").Append(RedisParityRunner.Escape(expected))
+            sb.Append("Assertion failed: seed ").Append(seed).Append(" RESP").Append(protocol).Append(binaryKeys ? " binary keys" : String.Empty).Append(" command ").Append(index + 1)
+                .Append(" [").Append(Show(history[index])).Append("]: Redis ").Append(RedisParityRunner.Escape(expected))
                 .Append(" PepperX ").Append(RedisParityRunner.Escape(actual));
             sb.Append(" | before it:");
             // PEPPERX_FUZZ_TRACE=1 lists every command before the divergence instead of the last six.
             bool trace = !String.IsNullOrEmpty(Environment.GetEnvironmentVariable("PEPPERX_FUZZ_TRACE"));
-            for (int j = trace ? 0 : Math.Max(0, index - 6); j < index; j++) sb.Append(" (").Append(j + 1).Append(") ").Append(history[j]).Append(';');
+            for (int j = trace ? 0 : Math.Max(0, index - 6); j < index; j++) sb.Append(" (").Append(j + 1).Append(") ").Append(Show(history[j])).Append(';');
             sb.Append(" | reproduce with PEPPERX_FUZZ_SEED=").Append(seed).Append(" PEPPERX_FUZZ_PROTOCOL=").Append(protocol)
                 .Append(" PEPPERX_FUZZ_COMMANDS=").Append(index + 1);
+            if (binaryKeys) sb.Append(" PEPPERX_FUZZ_KEYS=binary");
+            return sb.ToString();
+        }
+
+        private static string Show(RespFuzzCommand command)
+        {
+            // Bytes outside printable ASCII as \xHH, as redis-cli shows them.
+            string text = command.ToString();
+            StringBuilder sb = new StringBuilder(text.Length);
+            foreach (char c in text)
+            {
+                if (c >= 0x20 && c < 0x7F) sb.Append(c);
+                else sb.Append("\\x").Append(((int)c).ToString("x2", CultureInfo.InvariantCulture));
+            }
             return sb.ToString();
         }
 
@@ -276,9 +331,12 @@ namespace Test.Shared.Suites
                         RespWireNode keys = page.Children[1];
                         if (keys.Children.Count > 0)
                         {
-                            List<string> del = new List<string> { "DEL" };
-                            foreach (RespWireNode key in keys.Children) del.Add(key.Text);
-                            await client.CommandAsync(del.ToArray()).ConfigureAwait(false);
+                            // Replies are read as Latin-1, so each char is one key byte: send the keys back as those
+                            // bytes (binary keys included).
+                            byte[][] del = new byte[keys.Children.Count + 1][];
+                            del[0] = Encoding.ASCII.GetBytes("DEL");
+                            for (int i = 0; i < keys.Children.Count; i++) del[i + 1] = Encoding.Latin1.GetBytes(keys.Children[i].Text);
+                            await client.CommandAsync(del).ConfigureAwait(false);
                         }
                     }
                     while (cursor != "0");
