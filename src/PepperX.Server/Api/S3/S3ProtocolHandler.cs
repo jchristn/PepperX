@@ -359,6 +359,7 @@ namespace PepperX.Server.Api.S3
                 }
 
                 int count = 0;
+                int hidden = 0;
                 string? lastEntry = null;
                 string? skipGroup = null;
                 string? lowerExclusive = resume;
@@ -383,9 +384,16 @@ namespace PepperX.Server.Api.S3
                     foreach (PepperX.Core.Models.ObjectMetadata meta in page.Objects)
                     {
                         string key = meta.Key;
-                        // S3 cannot address the empty key (D40), so listings leave it out.
-                        if (key.Length == 0) continue;
                         lastSeen = key;
+
+                        // S3 carries keys as text in XML: a listing leaves out the empty key (D40), keys that are not
+                        // UTF-8, and keys XML 1.0 cannot hold (M24-08). They still advance lastSeen, so a page of only
+                        // hidden keys moves the scan on, and they neither open nor close a CommonPrefixes group.
+                        if (!S3KeyRules.IsListable(key))
+                        {
+                            hidden++;
+                            continue;
+                        }
                         if (skipGroup != null && key.StartsWith(skipGroup, StringComparison.Ordinal)) continue;
                         skipGroup = null;
 
@@ -451,6 +459,7 @@ namespace PepperX.Server.Api.S3
                     else if (delimiter != null) result.NextMarker = lastEntry;
                 }
 
+                if (hidden > 0) _Logging?.Debug("[S3] listing of " + ctx.Request.Bucket + " left out " + hidden + " key(s) S3 cannot carry (not UTF-8, XML-invalid characters, or empty)");
                 return result;
             }
             catch (Exception ex)
@@ -582,6 +591,7 @@ namespace PepperX.Server.Api.S3
         {
             try
             {
+                S3KeyRules.RequireWritable(ctx.Request.Key);
                 Dictionary<string, string>? tags = ParseAmzTagging(ctx);
                 Stream payload = ctx.Request.Data ?? Stream.Null;
 
@@ -825,6 +835,7 @@ namespace PepperX.Server.Api.S3
             {
                 if (String.IsNullOrEmpty(sourceBucket) || String.IsNullOrEmpty(sourceKey))
                     throw new S3Exception(new Error(ErrorCode.InvalidArgument, key));
+                S3KeyRules.RequireWritable(key);
 
                 // PepperX keeps no object versions: only the "null" version can be named (see UploadPartCopy).
                 string? versionId = ctx.Request.CopySourceVersionId;
@@ -989,6 +1000,7 @@ namespace PepperX.Server.Api.S3
         {
             try
             {
+                S3KeyRules.RequireWritable(ctx.Request.Key);
                 Dictionary<string, string>? tags = ParseAmzTagging(ctx);
                 long? ttl = null;
                 string? ttlText = Header(ctx, PepperX.Core.Constants.S3TtlSecondsMetadata, PepperX.Core.Constants.TtlSecondsHeader);

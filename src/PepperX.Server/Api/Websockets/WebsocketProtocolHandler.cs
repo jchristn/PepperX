@@ -352,10 +352,10 @@ namespace PepperX.Server.Api.Websockets
                 case WsOperationEnum.Command:
                 {
                     CommandRequest command = Bind<CommandRequest>(request.Body) ?? new CommandRequest();
-                    // The envelope key and the body's Key may both be given ("" is the empty key, D40); they must agree.
-                    if (command.Key != null && request.Key != null && !String.Equals(command.Key, request.Key, StringComparison.Ordinal))
-                        throw new ArgumentException("The envelope Key and the command's Key name different keys; send one of them.");
-                    if (command.Key == null) command.Key = request.Key;
+                    // The envelope's Key or KeyBase64 and the body's may all be given ("" is the empty key, D40); every
+                    // source given must name the same bytes (M24.6).
+                    command.Key = RequestKeys.Merge(RequestKeys.Resolve(request.Key, request.KeyBase64), RequestKeys.Resolve(command.Key, command.KeyBase64));
+                    command.KeyBase64 = null;
                     CommandReply reply = await RequireDataTypes().ExecuteAsync(RequireContainer(request), command, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false);
                     return Ok(request, DataTypeService.ToElement(CommandReplyJsonMapper.ToResponseJson(reply)));
                 }
@@ -382,14 +382,14 @@ namespace PepperX.Server.Api.Websockets
                 }
 
                 case WsOperationEnum.BackupRead:
-                    return Ok(request, await RequireBackups().ReadAsync(RequireKey(request), ct).ConfigureAwait(false));
+                    return Ok(request, await RequireBackups().ReadAsync(RequireBackupId(request), ct).ConfigureAwait(false));
 
                 case WsOperationEnum.BackupDelete:
-                    await RequireBackups().DeleteAsync(RequireKey(request), ct).ConfigureAwait(false);
+                    await RequireBackups().DeleteAsync(RequireBackupId(request), ct).ConfigureAwait(false);
                     return Ok(request, new { Deleted = true }, 204);
 
                 case WsOperationEnum.BackupRestore:
-                    return Ok(request, await RequireBackups().RestoreAsync(RequireKey(request), Bind<BackupRestoreRequest>(request.Body) ?? new BackupRestoreRequest(), ct).ConfigureAwait(false));
+                    return Ok(request, await RequireBackups().RestoreAsync(RequireBackupId(request), Bind<BackupRestoreRequest>(request.Body) ?? new BackupRestoreRequest(), ct).ConfigureAwait(false));
 
                 case WsOperationEnum.Memory:
                     return Ok(request, RequireMemory().GetMemory());
@@ -452,9 +452,9 @@ namespace PepperX.Server.Api.Websockets
                     StructuredValueRead? value = await RequireDataTypes().ReadValueAsync(container, key, paging.Offset ?? 0, paging.Count, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false);
                     if (value == null) return Fail(request.RequestId, ApiErrorEnum.NotFound, 404, "Object not found.");
                     if (value.Body == null) return Fail(request.RequestId, ApiErrorEnum.Conflict, 409, "The value changed type during the read; retry.");
-                    return Ok(request, new
+                    return Ok(request, KeyJson.WithKey(new
                     {
-                        Key = key,
+                        Key = KeyJson.Text(key),
                         value.ExtentId,
                         ValueType = value.ValueType.ToString(),
                         value.Version,
@@ -463,15 +463,15 @@ namespace PepperX.Server.Api.Websockets
                         value.ExpiresUtc,
                         ContentType = Constants.ValueEnvelopeContentType,
                         Value = DataTypeService.ToElement(value.Body)
-                    });
+                    }, key));
                 }
 
                 using (MemoryStream ms = new MemoryStream())
                 {
                     await handle.Payload.CopyToAsync(ms, ct).ConfigureAwait(false);
-                    WsResponseEnvelope response = Ok(request, new
+                    WsResponseEnvelope response = Ok(request, KeyJson.WithKey(new
                     {
-                        handle.Extent.Key,
+                        Key = KeyJson.Text(handle.Extent.Key),
                         ExtentId = handle.Extent.Id,
                         handle.Extent.SizeBytes,
                         handle.Extent.Sha256,
@@ -479,7 +479,7 @@ namespace PepperX.Server.Api.Websockets
                         handle.Extent.ExpiresUtc,
                         ValueType = ValueTypeEnum.String.ToString(),
                         handle.Extent.Version
-                    });
+                    }, handle.Extent.Key));
                     response.DataBase64 = Convert.ToBase64String(ms.ToArray());
                     return response;
                 }
@@ -642,8 +642,16 @@ namespace PepperX.Server.Api.Websockets
 
         private static string RequireKey(WsRequestEnvelope request)
         {
-            if (request.Key == null) throw new ArgumentException("Key is required.");
-            if (request.Key.Length == 0) throw new ArgumentException(ObjectWriteService.EmptyKeyMessage);
+            // Key or KeyBase64 (M24.6); the object operations cannot address the empty key (D40).
+            string? key = RequestKeys.Resolve(request.Key, request.KeyBase64);
+            if (key == null) throw new ArgumentException("Key or KeyBase64 is required.");
+            if (key.Length == 0) throw new ArgumentException(ObjectWriteService.EmptyKeyMessage);
+            return key;
+        }
+
+        private static string RequireBackupId(WsRequestEnvelope request)
+        {
+            if (String.IsNullOrEmpty(request.Key)) throw new ArgumentException("Key (the backup id) is required.");
             return request.Key;
         }
 

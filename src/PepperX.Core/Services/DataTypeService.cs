@@ -16,6 +16,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
@@ -173,9 +174,10 @@ namespace PepperX.Core.Services
                 for (int i = 0; i < request.Watch.Count; i++)
                 {
                     TransactionWatch? watch = request.Watch[i];
-                    if (watch == null || watch.Key == null) throw new ArgumentException("Watch[" + i + "] needs a Key (\"\" is the empty key).");
+                    string? watchKey = watch == null ? null : RequestKeys.Resolve(watch.Key, watch.KeyBase64, "Watch[" + i + "].");
+                    if (watch == null || watchKey == null) throw new ArgumentException("Watch[" + i + "] needs a Key or KeyBase64 (\"\" is the empty key).");
                     KeyVersionResult expected = new KeyVersionResult { Exists = watch.Version > 0, Version = watch.Version };
-                    transaction.Watches.Add(new DataTypeWatch(context.Container, watch.Key, expected, false));
+                    transaction.Watches.Add(new DataTypeWatch(context.Container, watchKey, expected, false));
                 }
             }
 
@@ -220,10 +222,11 @@ namespace PepperX.Core.Services
                 for (int i = 0; i < request.Arguments.Count; i++) rest.Add(ArgumentBytes(request.Arguments[i], base64, where, i));
             }
 
-            if (request.Key != null)
+            string? key = RequestKeys.Resolve(request.Key, request.KeyBase64, where);
+            if (key != null)
             {
                 if (IsKeyless(name, spec)) throw new ArgumentException(where + name + " takes no key; send it without one and put any names it needs in Arguments.");
-                rest.Insert(KeyIndex(name, spec, rest), RedisKeyCodec.Encode(request.Key));
+                rest.Insert(KeyIndex(name, spec, rest), RedisKeyCodec.Encode(key));
             }
 
             List<ReadOnlyMemory<byte>> args = new List<ReadOnlyMemory<byte>>(rest.Count + 1);

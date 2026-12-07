@@ -1866,8 +1866,8 @@ column is a PostgreSQL type error, so the Durable regression finds every one.
 client that ignores `KeyBase64` fails visibly instead of acting on a lossy look-alike that may be a
 different, real key. Lists of plain strings follow the same rule with a parallel field (FT
 `Prefixes`/`PrefixesBase64`); time series envelopes use `SourceKey`/`SourceKeyBase64` and
-`DestinationKey`/`DestinationKeyBase64`. Requests accept either field, never both (400), and refuse
-invalid base64 (400).
+`DestinationKey`/`DestinationKeyBase64`. Requests accept either field, or both when they name the same
+bytes (clarification 3); fields that name different bytes are refused (400), as is invalid base64 (400).
 
 Models that gain `KeyBase64`: `Models/ObjectMetadata`, `Models/Extent` (where serialized),
 `Models/BackupObjectRecord`, `Storage/Format/ExtentHeader`, `Events/ObjectEvent`,
@@ -2071,12 +2071,12 @@ verify against a server built from B. About 9 agent-days in total, about 4 elaps
   time series snapshot keys as codec bytes, `BackupObjectRecord.KeyBase64` (export, restore,
   `rehydrate --from-backup`), `ObjectEvent` JSON (cluster fan-out), blocking wake-up payloads. Two-node
   cases for notifications and wake-ups with binary keys.
-- [ ] **M24-07** JSON models and protocols per M24.6: `KeyBase64` on every listed model with the
+- [x] **M24-07** JSON models and protocols per M24.6: `KeyBase64` on every listed model with the
   converter; REST `keyBase64` and octet `key` on every object route and `/command`; WebSocket envelope and
   MCP arguments; `Watch[i].KeyBase64`; time series envelope `SourceKeyBase64`/`DestinationKeyBase64`;
   index info `PrefixesBase64`; OpenAPI (`DataTypeOpenApi`, `AdminOpenApi`, object routes) documents
   both fields and the empty-key refusal.
-- [ ] **M24-08** S3: ListObjects (v1 and v2) omits keys that are not valid UTF-8 or not XML 1.0
+- [x] **M24-08** S3: ListObjects (v1 and v2) omits keys that are not valid UTF-8 or not XML 1.0
   representable, with a debug log line; PUT, multipart initiate, and copy refuse keys containing NUL
   (400 `InvalidArgument`).
 - [ ] **M24-09** Dashboard: `formatKey`, badges, `keyBase64` on every object call, empty-key action
@@ -3497,7 +3497,7 @@ request has a `pm.test`.
 
 ### T-EXT: Real clients (per target) (`ExternalClientSuite`, D42)
 
-T-EXT-01 to T-EXT-54, each per target, against a server with every listener enabled (S3 keys random per
+T-EXT-01 to T-EXT-58, each per target, against a server with every listener enabled (S3 keys random per
 run, passed to the clients only through their environment). A tool comes from `PEPPERX_CLIENT_<TOOL>`
 (`<path>`, `docker`, or `off`), then the `PATH`, then its pinned image in `tests/clients.env`; a case
 whose tool is unavailable is skipped with a reason that names the tool. AWS CLI (9): `s3 mb`,
@@ -3522,7 +3522,13 @@ the memory routes in each mode; backups in each mode; MCP `initialize` with the 
 write made with cURL. Interop scripts (3): redis-py (`tests/redis-py/interop.py`, strict), ioredis
 (`tests/ioredis/interop.mjs`, strict), and the Postman collection with Newman. The same scenarios, as
 far as a script can check them, are in `tests/*.sh` and `tests/*.bat`, run together by
-`tests/clients.sh` and `tests/clients.bat`.
+`tests/clients.sh` and `tests/clients.bat`. Binary keys and the empty key (4, M24-07/08): cURL with jq writes a binary key through `KeyBase64` and reads it through
+`?keyBase64=` in both alphabets and octet `?key=`, with `Key` null plus `KeyBase64` in metadata, listing,
+and write results; cURL gets the empty-key refusal on the object routes, 400 for disagreeing key sources,
+invalid base64, and a malformed `%` escape, and `/command` with `"Key": ""`, an empty `?keyBase64=`, and
+an empty `?key=` (no key); the AWS CLI (`list-objects-v2`, `list-objects`, `s3 ls`) and `mc ls
+--recursive` list around keys S3 cannot carry (not UTF-8, NUL, a C0 control, U+FFFE, `""`). The CLIs
+cannot send NUL in a key, so the NUL refusal is T-BIN-88 (SDK).
 
 ### T-BIN and T-EMK: Binary keys and the empty key (per target, with 2N cases) (`BinaryKeySuite`, `EmptyKeySuite`, `KeyCodecSuite`)
 
@@ -3581,7 +3587,8 @@ the backup export holds `KeyBase64` (1, Durable); `Memory`-mode eviction and top
 (1, Memory).
 
 T-BIN-76 to T-BIN-90 (protocols): `/command` with `KeyBase64` writes and reads back the bytes (1);
-`Key` plus `KeyBase64` together, and invalid base64, are 400 (1); a `SCAN` reply holding binary keys
+key sources that name different bytes, invalid base64, and a lone surrogate in `Key` are 400, and
+agreeing sources are accepted (1); a `SCAN` reply holding binary keys
 comes back with `ReplyEncoding: Base64` (1); a transaction watching a `KeyBase64` key aborts after a
 RESP write (1); REST object routes (write, read, head, metadata, expiry, delete) with `keyBase64` (1);
 REST `?key=%FF` addresses byte 0xFF (1); an envelope read of a binary-keyed hash (1); `/objects` and
@@ -4603,3 +4610,21 @@ deviation from this plan (new decisions go into §2 as well).
   without a server: solution and the C# SDK build with zero warnings, JavaScript 57 passed (34 live tests
   skipped), Python 47 passed (51 live tests skipped). M25-13 to M25-15 stay open until the live SDK tests
   and Newman run against the M25 server.
+- **2026-12-06: M24-07 and M24-08 merged (branch `m24-protocols`).** `Key` null plus `KeyBase64` on the
+  command, watch, metadata, write, expiry, and memory-usage models, the WebSocket envelope, MCP arguments
+  and object results, and the time series envelope (`SourceKeyBase64`, `DestinationKeyBase64`); REST
+  `?key=` is percent-decoded to octets and `?keyBase64=` accepts either alphabet, padding optional; key
+  sources that name different bytes are a 400 (the same bytes twice is allowed, clarification 3, and
+  M24.6 now says so); object routes refuse the empty key and `/command` accepts it; `PrefixesBase64` is
+  a top-level field of `/indexes/{name}`; MCP tool schemas accept `"key": null`. S3: listings leave out
+  keys that are not UTF-8, that XML 1.0 cannot carry, or that are empty, inside the open-items listing
+  loop, and paging moves past them (hidden keys never count against `max-keys`, form a common prefix,
+  or become a token or marker); PUT, multipart initiate, and copy refuse NUL keys (400
+  `InvalidArgument`). Tests: T-BIN-76 to 90 and T-EXT-55 to 58 on both targets. Affected suites on the
+  branch after merging feature at 6060975 (S3Protocol, S3Multipart, BinaryKeyProtocols, BinaryKeys,
+  EmptyKeys, ExternalClient on both targets): 386 cases, 381 passed, 0 failed, 5 skipped. Merge:
+  `CHANGELOG.md` (both Added entries kept, one "New documents" line); no server or test code differs
+  from the tested tree. Differences with `m24-clients`, fixed when it merges: its Postman "key and
+  keyBase64 together" request expects 400 for the same bytes twice (now 200), its `REST_API.md` says
+  the query parameter wins on `/command` (now 400 when sources differ), and it reads `PrefixesBase64`
+  inside `index_definition` (the server puts it at the top level; the C# SDK reads either).

@@ -55,6 +55,7 @@ namespace Test.Shared.Suites
             AddHttpCases(Add);
             AddWebsocketCases(Add);
             AddInteropCases(Add);
+            AddKeyCases(Add);
 
             return new TestSuiteDescriptor(suite, TestTarget.DisplayName("External clients (D42, T-EXT)", target), cases, null, async ct =>
             {

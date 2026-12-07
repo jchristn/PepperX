@@ -115,9 +115,10 @@ namespace PepperX.Server.Api.Rest
                 OneOf = new List<OpenApiSchemaMetadata> { Str("String argument"), Num("Numeric argument, passed as its JSON text") }
             };
 
-            s["CommandRequest"] = Obj("One data-type command. The key is in the key query parameter (REST) or Key (transaction entries); Arguments are the remaining arguments. Keyless commands (FT.*, TS.MGET, TS.MRANGE, TS.MREVRANGE, TS.QUERYINDEX, KEYS, SCAN, DBSIZE, RANDOMKEY, FLUSHDB) have no key.",
+            s["CommandRequest"] = Obj("One data-type command. The key is in Key or KeyBase64 (or, on REST /command, the key or keyBase64 query parameter); every source given must name the same bytes, otherwise 400. \"Key\": \"\" is the empty key; an absent or null Key means a keyless command. Arguments are the remaining arguments. Keyless commands (FT.*, TS.MGET, TS.MRANGE, TS.MREVRANGE, TS.QUERYINDEX, KEYS, SCAN, DBSIZE, RANDOMKEY, FLUSHDB) have no key; sending one is 400.",
                 new string[] { "Command" },
-                P("Key", Str("Key (transaction entries); REST /command uses the key query parameter")),
+                P("Key", NullableStr("The key; \"\" is the empty key; null or absent for a keyless command")),
+                P("KeyBase64", NullableStr("The key bytes in standard or URL-safe base64, for a key that is not valid UTF-8; \"\" is the empty key. Invalid base64 is 400")),
                 P("Command", Str("Command name, case-insensitive. \"XGROUP CREATE\" names a subcommand.")),
                 P("Arguments", Arr(argument, "Remaining arguments, strings or numbers")),
                 P("ArgumentEncoding", Enum("Utf8", "Base64")));
@@ -140,10 +141,12 @@ namespace PepperX.Server.Api.Rest
                 P("attributes", Arr(Any("One attribute: identifier, attribute, type, and its options"), "Schema attributes")),
                 P("num_docs", Int("Indexed documents")),
                 P("indexing", Int("1 while existing keys are being indexed in the background")),
-                P("percent_indexed", Num("Background indexing progress, 0 to 1")));
+                P("percent_indexed", Num("Background indexing progress, 0 to 1")),
+                P("PrefixesBase64", Arr(NullableStr("Base64 of a prefix that is not valid UTF-8; null for a text prefix"), "Present only when a prefix in index_definition.prefixes is not valid UTF-8 (that prefix is null there): a list parallel to the prefixes")));
 
-            s["TransactionWatch"] = Obj("A watched key: the transaction runs only if the key still has this version.", new string[] { "Key", "Version" },
-                P("Key", Str("Key")),
+            s["TransactionWatch"] = Obj("A watched key: the transaction runs only if the key still has this version. Give Key or KeyBase64 (both only when they name the same bytes).", new string[] { "Version" },
+                P("Key", NullableStr("Key; \"\" is the empty key")),
+                P("KeyBase64", NullableStr("The key bytes in standard or URL-safe base64, for a key that is not valid UTF-8")),
                 P("Version", Int("Version from x-pepperx-version or metadata; 0 when the key did not exist")));
 
             s["TransactionRequest"] = Obj("Commands that run atomically, as MULTI/EXEC. A command that does not parse discards the transaction (400 CommandError, EXECABORT); runtime errors are returned in place and later commands still run.",
@@ -169,7 +172,8 @@ namespace PepperX.Server.Api.Rest
 
             s["ObjectWriteResponse"] = Obj("Result of a write.", new string[] { "ExtentId", "Key", "ValueType", "Version" },
                 P("ExtentId", Str("Extent id")),
-                P("Key", Str("Key")),
+                P("Key", NullableStr("Key; null when the key is not valid UTF-8, and then KeyBase64 holds its bytes")),
+                P("KeyBase64", Str("The key bytes in standard base64; present only when the key is not valid UTF-8")),
                 P("ContainerId", Str("Container id")),
                 P("SizeBytes", Int("Payload bytes; for a structured value, the member byte total")),
                 P("Sha256", Str("SHA-256 of a string payload")),
@@ -330,6 +334,11 @@ namespace PepperX.Server.Api.Rest
         private static OpenApiSchemaMetadata Str(string description)
         {
             return new OpenApiSchemaMetadata { Type = "string", Description = description };
+        }
+
+        private static OpenApiSchemaMetadata NullableStr(string description)
+        {
+            return new OpenApiSchemaMetadata { Type = "string", Nullable = true, Description = description };
         }
 
         private static OpenApiSchemaMetadata Int(string description)

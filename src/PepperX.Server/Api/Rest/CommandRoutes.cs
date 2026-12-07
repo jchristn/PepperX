@@ -9,6 +9,7 @@ namespace PepperX.Server.Api.Rest
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Requests;
     using PepperX.Core.Services;
     using WatsonWebserver;
@@ -59,12 +60,13 @@ namespace PepperX.Server.Api.Rest
 
             server.Post("/v1.0/containers/{container}/command", CommandAsync, openApi => openApi
                 .WithTag(DataTypeOpenApi.Tag)
-                .WithDescription("Run one data-type command against one key. The key is the key query parameter and Arguments are the command's remaining arguments (strings or numbers); commands with more keys (SMOVE, ZUNIONSTORE, LMOVE, RENAME) take them as arguments, in the same container. Keyless commands (FT.*, TS.MGET, TS.MRANGE, TS.MREVRANGE, TS.QUERYINDEX, KEYS, SCAN, DBSIZE, RANDOMKEY, FLUSHDB) omit the key. Every string, bit, HyperLogLog, key, hash, list, set, sorted set, geo, and stream command is allowed; blocking, pub/sub, connection, server, scripting, and transaction-control commands are refused with 400 CommandNotAllowed. The reply is typed JSON; a Redis error is 400 CommandError with the Redis text verbatim. The container is created if it does not exist.")
+                .WithDescription("Run one data-type command against one key. The key is the key or keyBase64 query parameter, or Key or KeyBase64 in the body (\"Key\": \"\" is the empty key; absent or null is keyless; a key that is not valid UTF-8 goes in KeyBase64), and Arguments are the command's remaining arguments (strings or numbers); commands with more keys (SMOVE, ZUNIONSTORE, LMOVE, RENAME) take them as arguments, in the same container. Keyless commands (FT.*, TS.MGET, TS.MRANGE, TS.MREVRANGE, TS.QUERYINDEX, KEYS, SCAN, DBSIZE, RANDOMKEY, FLUSHDB) omit the key. Every string, bit, HyperLogLog, key, hash, list, set, sorted set, geo, and stream command is allowed; blocking, pub/sub, connection, server, scripting, and transaction-control commands are refused with 400 CommandNotAllowed. The reply is typed JSON; a Redis error is 400 CommandError with the Redis text verbatim. The container is created if it does not exist.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
-                .WithParameter(OpenApiParameterMetadata.Query("key", "The key the command addresses; omit for a keyless command", false))
+                .WithParameter(OpenApiParameterMetadata.Query("key", "The key the command addresses, percent-decoded to octets (%FF is the byte 0xFF); omit for a keyless command. An empty key= means no key: send the empty key as \"Key\": \"\" in the body", false))
+                .WithParameter(OpenApiParameterMetadata.Query("keyBase64", "The key bytes in base64 (standard or URL-safe alphabet, padding optional), for a key that is not valid UTF-8. An empty value is the empty key. Every key source given (key, keyBase64, Key, KeyBase64) must name the same bytes, otherwise 400", false))
                 .WithRequestBody(DataTypeOpenApi.CommandRequestBody())
                 .WithResponse(200, DataTypeOpenApi.Json("The reply", "CommandResponse"))
-                .WithResponse(400, DataTypeOpenApi.Error("CommandError (the Redis error text, for example WRONGTYPE or ERR syntax error), CommandNotAllowed, or BadRequest"))
+                .WithResponse(400, DataTypeOpenApi.Error("CommandError (the Redis error text, for example WRONGTYPE or ERR syntax error), CommandNotAllowed, or BadRequest (key sources that name different keys, invalid base64 in KeyBase64 or keyBase64, a key sent with a keyless command)"))
                 .WithResponse(501, DataTypeOpenApi.Error("The node has no data-type engine"))
                 .WithResponse(507, DataTypeOpenApi.Error("Memory mode: the memory limit is reached and nothing can be evicted (InsufficientStorage)")));
 
@@ -74,7 +76,7 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithRequestBody(DataTypeOpenApi.TransactionRequestBody())
                 .WithResponse(200, DataTypeOpenApi.Json("Executed and the replies, or Executed false when a watched key changed", "TransactionResponse"))
-                .WithResponse(400, DataTypeOpenApi.Error("EXECABORT (CommandError), CommandNotAllowed, or BadRequest (no commands, too many commands)"))
+                .WithResponse(400, DataTypeOpenApi.Error("EXECABORT (CommandError), CommandNotAllowed, or BadRequest (no commands, too many commands, a Watch entry without Key or KeyBase64, Key and KeyBase64 that name different keys, invalid base64)"))
                 .WithResponse(501, DataTypeOpenApi.Error("The node has no data-type engine"))
                 .WithResponse(507, DataTypeOpenApi.Error("Memory mode: the memory limit is reached and nothing can be evicted (InsufficientStorage)")));
         }
@@ -90,11 +92,11 @@ namespace PepperX.Server.Api.Rest
                 DataTypeService dataTypes = RequireDataTypes();
                 string container = RouteHelpers.Container(request);
                 CommandRequest body = Body<CommandRequest>(request);
-                // An empty ?key= means no key; the empty key is sent in the body as "Key": "" (D40).
-                string? key = RouteHelpers.OptionalQuery(request, "key");
-                if (key != null && body.Key != null && !String.Equals(key, body.Key, StringComparison.Ordinal))
-                    throw new ArgumentException("The key query parameter and the body's Key name different keys; send one of them.");
-                if (key != null) body.Key = key;
+                // An empty ?key= means no key; the empty key is sent in the body as "Key": "" or "KeyBase64": "" (D40).
+                // Every source given (?key=, ?keyBase64=, Key, KeyBase64) must name the same bytes (M24.6).
+                string? key = RequestKeys.Merge(RouteHelpers.QueryKey(request, true), RequestKeys.Resolve(body.Key, body.KeyBase64));
+                body.Key = key;
+                body.KeyBase64 = null;
 
                 CommandReply reply = await dataTypes.ExecuteAsync(container, body, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
                 return await SendJsonAsync(request, CommandReplyJsonMapper.ToResponseJson(reply)).ConfigureAwait(false);

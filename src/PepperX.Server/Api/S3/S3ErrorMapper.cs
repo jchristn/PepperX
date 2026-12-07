@@ -51,7 +51,7 @@ namespace PepperX.Server.Api.S3
             }
             else if (ex is ArgumentException) code = ErrorCode.InvalidArgument;
 
-            return new S3Exception(new Error(code, key));
+            return new S3Exception(new Error(code, S3KeyRules.XmlSafe(key)));
         }
     }
 }

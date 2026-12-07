@@ -1,8 +1,11 @@
 namespace PepperX.Server.Api.Rest
 {
     using System;
+    using System.Collections.Generic;
     using System.IO;
+    using System.Text;
     using System.Text.Json;
+    using System.Text.Unicode;
     using System.Threading.Tasks;
     using PepperX.Core;
     using PepperX.Core.DataTypes;
@@ -105,8 +108,69 @@ namespace PepperX.Server.Api.Rest
                 {
                     throw new PepperXException(ApiErrorEnum.NotFound, 404, "Index '" + name + "' was not found.");
                 }
-                return await SendAsync(request, null, reply).ConfigureAwait(false);
+                return await SendAsync(request, null, WithPrefixesBase64(reply)).ConfigureAwait(false);
             });
+        }
+
+        /// <summary>
+        /// M24.6 for the index prefixes: a prefix that is not valid UTF-8 becomes null in
+        /// <c>index_definition.prefixes</c>, and a top-level <c>PrefixesBase64</c> list, parallel to the prefixes,
+        /// holds its base64 (null for each text prefix). The list is added only when at least one prefix is not
+        /// text, so an all-text index reads exactly as before.
+        /// </summary>
+        private static CommandReply WithPrefixesBase64(CommandReply reply)
+        {
+            if (reply.Kind != CommandReplyKindEnum.Map || reply.Entries == null) return reply;
+            List<KeyValuePair<CommandReply, CommandReply>> entries = new List<KeyValuePair<CommandReply, CommandReply>>(reply.Entries.Count + 1);
+            List<CommandReply>? base64 = null;
+            foreach (KeyValuePair<CommandReply, CommandReply> e in reply.Entries)
+            {
+                if (IsName(e.Key, "index_definition") && e.Value.Kind == CommandReplyKindEnum.Map && e.Value.Entries != null)
+                {
+                    List<KeyValuePair<CommandReply, CommandReply>> definition = new List<KeyValuePair<CommandReply, CommandReply>>(e.Value.Entries.Count);
+                    foreach (KeyValuePair<CommandReply, CommandReply> d in e.Value.Entries)
+                    {
+                        if (IsName(d.Key, "prefixes") && d.Value.Items != null)
+                        {
+                            List<CommandReply> prefixes = new List<CommandReply>(d.Value.Items.Count);
+                            List<CommandReply> encoded = new List<CommandReply>(d.Value.Items.Count);
+                            bool any = false;
+                            foreach (CommandReply prefix in d.Value.Items)
+                            {
+                                if (prefix.Bytes != null && !Utf8.IsValid(prefix.Bytes))
+                                {
+                                    any = true;
+                                    prefixes.Add(CommandReply.Nil);
+                                    encoded.Add(CommandReply.Bulk(Encoding.ASCII.GetBytes(Convert.ToBase64String(prefix.Bytes))));
+                                }
+                                else
+                                {
+                                    prefixes.Add(prefix);
+                                    encoded.Add(CommandReply.Nil);
+                                }
+                            }
+                            if (any)
+                            {
+                                base64 = encoded;
+                                definition.Add(new KeyValuePair<CommandReply, CommandReply>(d.Key, CommandReply.Arr(prefixes)));
+                                continue;
+                            }
+                        }
+                        definition.Add(d);
+                    }
+                    entries.Add(new KeyValuePair<CommandReply, CommandReply>(e.Key, CommandReply.MapOf(definition)));
+                    continue;
+                }
+                entries.Add(e);
+            }
+            if (base64 == null) return reply;
+            entries.Add(new KeyValuePair<CommandReply, CommandReply>(CommandReply.Bulk(Encoding.ASCII.GetBytes("PrefixesBase64")), CommandReply.Arr(base64)));
+            return CommandReply.MapOf(entries);
+        }
+
+        private static bool IsName(CommandReply reply, string name)
+        {
+            return reply.Bytes != null && reply.Bytes.AsSpan().SequenceEqual(Encoding.ASCII.GetBytes(name));
         }
 
         private DataTypeService RequireDataTypes()

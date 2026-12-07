@@ -140,7 +140,7 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   keys by type and snapshot counters in statistics, mode on health, restart with confirmation,
   typed errors for the new error codes, and a data-types walkthrough console app in each language.
 - **Postman**: a `memoryBaseUrl` variable and the folders Data types, Redis 8 types and search, Memory
-  mode, and Backups, with saved responses and `pm.test` assertions on every request.
+  mode, Backups, and Binary and empty keys, with saved responses and `pm.test` assertions on every request.
 - **Docker**: `docker/compose.memory.yaml` (one Memory node and its dashboard, optional telemetry, no
   PostgreSQL, `mem_limit` from `PEPPERX_MEMORY_LIMIT`), `docker/config/memory.json`,
   `pepperx.memory.json`, the `PEPPERX_MEMORY_*` variables in `docker/.env`, and `--memory` for the
@@ -166,6 +166,19 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   `pepperx.analytics.*` instruments for the recorder. The dashboard gains an **Analytics** page.
   The SDKs gain the analytics reads over REST and WebSockets with typed models, the reset over REST,
   and the `Analytics` settings block; Postman gains an **Analytics** folder. See `ANALYTICS.md`.
+- **Binary keys and the empty key.** A key is a byte string, as in Redis, in both modes: keys that
+  are not valid UTF-8 round-trip exactly, `"\xff"`, `"\x80"`, and `"\xef\xbf\xbd"` are three keys,
+  Durable keys may contain NUL, and `""` is a valid key over RESP and the command interface. `SCAN`
+  and `KEYS` patterns match bytes, and keyspace notifications, blocking wake-ups, extent headers,
+  backups, and events keep the exact bytes. JSON carries a key that is not valid UTF-8 as `Key` null
+  plus `KeyBase64` (also `SourceKeyBase64`, `DestinationKeyBase64`, and `PrefixesBase64`); REST object
+  routes take `?keyBase64=`, the command interface `KeyBase64` (and `Watch[i].KeyBase64`), WebSocket
+  envelopes `KeyBase64`, and MCP tools `keyBase64`. The REST, S3, WebSocket, and MCP object operations
+  refuse the empty key with `400` "The empty key is reachable only over RESP and the command
+  interface."; listings show it as `"Key": ""`. S3 listings omit keys that are not valid UTF-8 or that
+  XML 1.0 cannot carry, and S3 refuses a key containing NUL. The dashboard shows such keys in quoted
+  form with a badge, and the SDKs accept byte keys and expose `KeyBytes`, `key_bytes`, and `keyBytes`.
+  See `RESP_API.md` and `REST_API.md`.
 - New documents: `DATA_TYPES.md`, `SEARCH.md`, `MEMORY_MODE.md`, `BACKUPS.md`, and `ANALYTICS.md`.
 
 ### Changed
@@ -212,6 +225,7 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   transaction endpoint's `Watch` compare.
 - **Listings ordered by key use unsigned byte order** in both modes (Durable used the database's
   locale order, Memory UTF-16 order), so the two modes list in the same order for the first time.
+- **REST `?key=` is percent-decoded to octets**, so `?key=%FF` addresses byte 0xFF instead of U+FFFD.
 - **Durable key length.** `Storage.MaxKeyBytes` is clamped to 1..2048 (default 1024, unchanged),
   counted in bytes, and enforced on every Durable path that creates or renames a key, with
   `ERR key exceeds Storage.MaxKeyBytes (1024 bytes) in Durable mode`. A long key on the Durable string
@@ -226,6 +240,9 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
 
 ### Fixed
 
+- Keys with invalid UTF-8 bytes collided: every invalid sequence decoded to U+FFFD, so `SET "\xff" a`
+  then `SET "\x80" b` made `GET "\xff"` return `b`. The empty key failed in Memory mode with the
+  internal message `Value cannot be null. (Parameter 'Key')`.
 - S3 `ListObjects` and `ListObjectsV2` ignored `delimiter` (no `CommonPrefixes`), sent `IsTruncated`
   without `NextContinuationToken`, ignored an incoming `continuation-token`, `start-after`, and
   `marker`, and reported `KeyCount` 0, so `aws s3 ls` of a prefix listed nested keys and clients could

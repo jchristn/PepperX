@@ -1,6 +1,8 @@
 namespace PepperX.Core.Models
 {
     using System;
+    using System.Text.Json.Serialization;
+    using PepperX.Core.Serialization;
     using PepperX.Core.Enums;
     using System.Collections.Generic;
 
@@ -9,14 +11,32 @@ namespace PepperX.Core.Models
     /// type, labels, tags, and the freeform JSON metadata object. The <see cref="Object"/> property is the
     /// single intentionally schemaless surface in PepperX.
     /// </summary>
-    public class ObjectMetadata
+    public class ObjectMetadata : IJsonOnDeserialized
     {
         #region Public-Members
 
         /// <summary>
-        /// Object key.
+        /// Object key; <c>""</c> is the empty key (D40). Written as JSON null for a key that is not valid UTF-8, whose
+        /// bytes are then in <see cref="KeyBase64"/> (M24.6).
         /// </summary>
+        [JsonConverter(typeof(RedisKeyJsonConverter))]
         public string Key { get; set; } = String.Empty;
+
+        /// <summary>
+        /// The key's bytes in standard base64 when the key is not valid UTF-8; absent for a text key (M24.6).
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? KeyBase64
+        {
+            get
+            {
+                return _KeyBase64 ?? RedisKeyJsonConverter.GetKeyBase64(Key);
+            }
+            set
+            {
+                _KeyBase64 = value;
+            }
+        }
 
         /// <summary>
         /// Backing extent identifier.
@@ -142,6 +162,7 @@ namespace PepperX.Core.Models
 
         #region Private-Members
 
+        private string? _KeyBase64 = null;
         private List<string> _Labels = new List<string>();
         private Dictionary<string, string> _Tags = new Dictionary<string, string>();
 
@@ -154,6 +175,19 @@ namespace PepperX.Core.Models
         /// </summary>
         public ObjectMetadata()
         {
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Apply <see cref="KeyBase64"/> in preference to <see cref="Key"/> once the object is read (M24.6).
+        /// </summary>
+        void IJsonOnDeserialized.OnDeserialized()
+        {
+            Key = RedisKeyJsonConverter.ResolveKey(Key, _KeyBase64) ?? String.Empty;
+            _KeyBase64 = null;
         }
 
         #endregion
