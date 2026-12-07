@@ -310,9 +310,18 @@ namespace Test.Shared.Suites
                         await resp.CommandAsync("BLPOP", "q", "0.05");
                         for (int i = 0; i < 5; i++) await resp.CommandAsync("BLPOP", "q", "0.2");
                     }
-                    JsonElement page = await AnalyticsTestApi.ViewAsync(server, "slow-requests?range=hour&limit=100", ct);
+                    // RESP records a command after its reply is flushed, so the last replies can reach the client before
+                    // their records land: poll until all five slow commands are kept or counted as dropped.
+                    JsonElement page = default;
+                    JsonElement entries = default;
+                    for (int attempt = 0; attempt < 50; attempt++)
+                    {
+                        if (attempt > 0) await Task.Delay(100, ct);
+                        page = await AnalyticsTestApi.ViewAsync(server, "slow-requests?range=hour&limit=100", ct);
+                        entries = page.GetProperty("Entries");
+                        if (entries.GetArrayLength() + server.Server.Analytics.Recorder.DroppedSlowRequests - droppedBefore >= 5) break;
+                    }
                     Check.Equal(150, page.GetProperty("ThresholdMs").GetInt32(), "threshold reported");
-                    JsonElement entries = page.GetProperty("Entries");
                     bool sameMinute = true;
                     foreach (JsonElement e in entries.EnumerateArray())
                     {

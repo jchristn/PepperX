@@ -2935,7 +2935,7 @@ from B. About 17 agent-days in total, about 6 elapsed with five agents.
   T-PST-07, T-PST-08.
 - [ ] **M25-15** Documentation per M25.11: `ANALYTICS.md` and the listed updates, §4 settings rows, §8
   file list, humanizer pass, no em-dashes.
-- [ ] **M25-16** Server suites `AnalyticsHistogramSuite`, `AnalyticsRecorderSuite`,
+- [x] **M25-16** Server suites `AnalyticsHistogramSuite`, `AnalyticsRecorderSuite`,
   `AnalyticsRollupSuite`, `AnalyticsClusterSuite`, `AnalyticsProtocolSuite`, `AnalyticsApiSuite`,
   registered in `PepperXSuites.All` and green on the console runner, xUnit, and NUnit.
   Owner decision (2026-12-06): under xUnit and NUnit only the six analytics suites run, not the full
@@ -4772,3 +4772,9 @@ deviation from this plan (new decisions go into §2 as well).
   `CHANGELOG.md` conflict against the docs pass's section reorder (the reordered sections kept, the
   `HSETEX` known issue added). On the merged tree: RespKeyspace, RespHash on both targets and
   DurableHashFieldExpiry, 241 cases, 240 passed, 0 failed, 1 skipped.
+- **2026-12-06: M25-16 (analytics suites under xUnit and NUnit, cut down by the owner).** Only the T-ANL
+  cases (136) ran under the two runners. NUnit exposed two races in the tests, not the product: REST, S3,
+  and RESP record a request after its last byte is sent, so a client that has just read that byte can
+  query first. T-ANL-53 (`OperationRowAsync`) and T-ANL-89 now poll for up to 5 s. After the fix: NUnit
+  128 passed, 8 skipped, 0 failed in three runs; xUnit 136 of 136; console AnalyticsApi and
+  AnalyticsProtocol on both targets 88 cases, 84 passed, 4 skipped. M25-16 ticked.

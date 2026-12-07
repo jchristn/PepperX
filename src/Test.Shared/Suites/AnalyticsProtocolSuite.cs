@@ -639,8 +639,15 @@ namespace Test.Shared.Suites
 
         private static async Task<JsonElement> OperationRowAsync(RestTestServer server, string protocol, string operation, CancellationToken ct)
         {
-            JsonElement b = await AnalyticsTestApi.ViewAsync(server, "breakdown?range=hour&limit=1000&protocol=" + protocol, ct);
-            JsonElement? row = AnalyticsTestApi.Row(b, operation);
+            // REST and S3 record a request after its last byte is sent, so a client that has just read the last
+            // byte can query before the record lands: poll briefly instead of reading once.
+            JsonElement? row = null;
+            for (int attempt = 0; attempt < 50 && !row.HasValue; attempt++)
+            {
+                if (attempt > 0) await Task.Delay(100, ct);
+                JsonElement b = await AnalyticsTestApi.ViewAsync(server, "breakdown?range=hour&limit=1000&protocol=" + protocol, ct);
+                row = AnalyticsTestApi.Row(b, operation);
+            }
             Check.True(row.HasValue, protocol + " " + operation + " recorded");
             return row!.Value;
         }
