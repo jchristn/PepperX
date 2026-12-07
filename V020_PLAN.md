@@ -2069,7 +2069,7 @@ verify against a server built from B. About 9 agent-days in total, about 4 elaps
   time series snapshot keys as codec bytes, `BackupObjectRecord.KeyBase64` (export, restore,
   `rehydrate --from-backup`), `ObjectEvent` JSON (cluster fan-out), blocking wake-up payloads. Two-node
   cases for notifications and wake-ups with binary keys.
-- [ ] **M24-07** JSON models and protocols per M24.6: `KeyBase64` on every listed model with the
+- [x] **M24-07** JSON models and protocols per M24.6: `KeyBase64` on every listed model with the
   converter; REST `keyBase64` and octet `key` on every object route and `/command`; WebSocket envelope and
   MCP arguments; `Watch[i].KeyBase64`; time series envelope `SourceKeyBase64`/`DestinationKeyBase64`;
   index info `PrefixesBase64`; OpenAPI (`DataTypeOpenApi`, `AdminOpenApi`, object routes) documents
