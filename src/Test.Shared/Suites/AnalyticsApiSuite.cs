@@ -337,7 +337,7 @@ namespace Test.Shared.Suites
                     if (store is MemoryAnalyticsStore memory)
                     {
                         List<AnalyticsSlowRequest> many = new List<AnalyticsSlowRequest>();
-                        for (int i = 0; i < memory.MaxSlowRequests + 25; i++) many.Add(Slow(node, "op" + i, DateTime.UtcNow.AddSeconds(-1000 + i)));
+                        for (int i = 0; i < memory.MaxSlowRequests + 25; i++) many.Add(Slow(node, "op" + i, DateTime.UtcNow.AddSeconds(-2000 + i)));
                         await store.WriteSlowRequestsAsync(many, ct);
                         JsonElement page = await AnalyticsTestApi.ViewAsync(server, "slow-requests?range=hour&limit=1000", ct);
                         Check.Equal(Math.Min(1000, memory.MaxSlowRequests), page.GetProperty("Entries").GetArrayLength(), "the ring holds its size");

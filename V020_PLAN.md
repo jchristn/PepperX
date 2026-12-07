@@ -2878,40 +2878,40 @@ from B. About 17 agent-days in total, about 6 elapsed with five agents.
 
 ---
 
-- [ ] **M25-01** `AnalyticsHistogram` (log-linear, 16 sub-buckets per octave, 560 buckets, midpoint
+- [x] **M25-01** `AnalyticsHistogram` (log-linear, 16 sub-buckets per octave, 560 buckets, midpoint
   percentiles, exact sum and max, merge), `AnalyticsSizeHistogram`, `AnalyticsHistogramCodec` (sparse
   varint, refuses corrupt input), `SpaceSavingSketch` (top keys, mergeable), the enums of M25.6, and
   `AnalyticsSettings` with clamped setters, `Validate`, `Clone`, and `PepperXSettings.Analytics`.
   T-ANL-01 to 12.
-- [ ] **M25-02** `AnalyticsRecorder` (series handles, status-class slots, lazy stripes, `Interlocked`
+- [x] **M25-02** `AnalyticsRecorder` (series handles, status-class slots, lazy stripes, `Interlocked`
   updates, container accumulators with cap, connection counters, a disabled fast path),
   `AnalyticsOperationRegistry` (REST templates through `RestRouteNormalizer`, S3, WebSocket, MCP names;
   an `AnalyticsOperationId` on `RespCommandSpec`), `AnalyticsFlushService` (drain, four open tiers,
   cube rows), `IAnalyticsStore`, and `MemoryAnalyticsStore` with `MemoryMaxBytes` and oldest-finest-first
   dropping. T-ANL-13 to 22, T-ANL-35 to 39 on the Memory target.
-- [ ] **M25-03** Protocol hooks per M25.2: REST and S3 on Watson `ResponseStarting` and
+- [x] **M25-03** Protocol hooks per M25.2: REST and S3 on Watson `ResponseStarting` and
   `ResponseCompleted` (S3 through `S3Server.Webserver`), with the spike recorded in the Progress Log
   and the documented fallbacks; RESP on M21's pump (start in `Enqueue`, reply-ready, flush end;
   `@blocking` flagged; status classes); WebSockets around serialization and `SendAsync`; MCP on the
   wrapper plus Voltaic events with `TotalMeasured` and `BytesMeasured`; connection open and close
   counters on all four; multipart counters; `ExcludePaths`; slow request capture with the per-minute
   limit; client names. T-ANL-51 to 61.
-- [ ] **M25-04** Durable store: the migration 7 tables of M25.4 in `AnalyticsTables()`,
+- [x] **M25-04** Durable store: the migration 7 tables of M25.4 in `AnalyticsTables()`,
   `Queries/AnalyticsQueries.cs`, `PostgresqlAnalyticsStore` (unnest upserts, read-back of open buckets
   on start, node flush times), cluster-scope sampler election from `nodes`, per-tier pruning and slow
   request pruning in `JanitorService`. T-ANL-23 to 39 on the Durable target, T-ANL-43 to 50 (2N).
-- [ ] **M25-05** `AnalyticsSampler` and the gauges of M25.5, including `ListActiveUploadsAsync` (default
+- [x] **M25-05** `AnalyticsSampler` and the gauges of M25.5, including `ListActiveUploadsAsync` (default
   implementation, Progress Log note) and the new read-only counters on `ExpirySweeperService` and
   `ObjectReadService`. T-ANL-63 to 72.
-- [ ] **M25-06** `AnalyticsQueryService`: tier and bucket choice, alignment, empty-bucket fill, open
+- [x] **M25-06** `AnalyticsQueryService`: tier and bucket choice, alignment, empty-bucket fill, open
   bucket from local accumulators, filters, groupBy (including `commandFamily`), top-N with `(other)`,
   histogram merges and percentiles, node merge, `Partial`, `Nodes[]`, and the capacity projection.
-- [ ] **M25-07** REST routes and `AnalyticsOpenApi` per M25.6 (tag **Analytics**, schemas, examples, the
+- [x] **M25-07** REST routes and `AnalyticsOpenApi` per M25.6 (tag **Analytics**, schemas, examples, the
   `400` cases); settings fields and block view with `AppliedLive`/`RestartRequired` and the environment
   override; `AnalyticsBytes`/`AnalyticsMaxBytes` in Memory statistics. T-ANL-73 to 88.
 - [ ] **M25-08** WebSocket `Analytics` operation (`WsAnalyticsRequest`) and MCP `pepperx_analytics`
   (camelCase schema, descriptive text), both answering with the REST body for each view.
-- [ ] **M25-09** Telemetry per M25.9: REST response sizes recorded, the six recorder instruments,
+- [x] **M25-09** Telemetry per M25.9: REST response sizes recorded, the six recorder instruments,
   the overview dashboard row. T-TEL-31 to 37.
 - [ ] **M25-10** Dashboard foundation: `TimeRangeControl` extracted (Home unchanged),
   `AnalyticsView`, the grouped view selector, `AnalyticsToolbar`, `useAnalyticsParams`,
