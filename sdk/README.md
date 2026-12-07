@@ -77,8 +77,8 @@ SDK share the contract fixtures in [`fixtures/analytics/`](fixtures/analytics/).
 
 ## Which client to use
 
-Reach for the **REST client** by default. Reach for the **WebSocket client** when you are issuing
-many operations and want to avoid per-request connection overhead. Requests are correlated by
+Use the REST client by default. Use the WebSocket client when you are issuing many operations and
+want to avoid per-request connection overhead. Requests are correlated by
 identifier, so many can be in flight on one connection, and the connection also delivers change
 notifications.
 

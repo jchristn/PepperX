@@ -26,10 +26,10 @@ the database schema, and the on-disk extent format may change before 1.0. Pin yo
 
 ## What it is
 
-PepperX is a key-value store. A value is either **arbitrary bytes** (a string) or one of the
-**Redis data types**: hash, list, set, sorted set, stream, JSON document, Bloom filter, Cuckoo filter,
-Count-min sketch, Top-K, t-digest, time series, or vector set. Every key, whatever its type, carries
-**metadata** you can search on and extend, in three forms: a flat list of labels, key/value tags, and a
+PepperX is a key-value store. A value is either arbitrary bytes (a string) or one of the Redis data
+types: hash, list, set, sorted set, stream, JSON document, Bloom filter, Cuckoo filter, Count-min
+sketch, Top-K, t-digest, time series, or vector set. Every key, whatever its type, carries metadata
+you can search on and extend, in three forms: a flat list of labels, key/value tags, and a
 freeform JSON object. Labels and tags give you fine-grained filtering; the JSON object holds whatever
 else your application needs, without a schema change.
 
@@ -39,9 +39,9 @@ else your application needs, without a schema change.
 | **Tags** | `{"customer": "acme", "region": "us-west"}` | yes |
 | **Object** | any JSON, arbitrarily nested | stored and returned |
 
-Objects live in **containers**, which map one-to-one onto S3 buckets and onto RESP databases. The same
-data is reachable over five protocols at once, against one namespace with no synchronization between
-them, so every protocol sees the same copy of the data.
+Objects live in containers, which map one-to-one onto S3 buckets and onto RESP databases. The same
+data is reachable over five protocols at once, against one namespace: every protocol sees the same
+copy, so there is nothing to synchronize.
 
 | Protocol | Port | Use it for |
 |---|---|---|
@@ -64,9 +64,9 @@ Every node runs in one of two modes, chosen at startup. See [MEMORY_MODE.md](MEM
 | Backups | Yes ([BACKUPS.md](BACKUPS.md)) | Refused |
 | Use it for | Data you need to keep, shared by several nodes | A cache, session store, rate limiter, queue, or leaderboard on one node, at lower latency |
 
-Both modes run the same data types, commands, and protocols with the same replies. **Two Memory-mode
-nodes behind a load balancer are two unrelated datasets**: a Memory node shares nothing with any other
-node.
+Both modes run the same data types, commands, and protocols with the same replies. A Memory node
+shares nothing with any other node, so two Memory-mode nodes behind a load balancer are two unrelated
+datasets.
 
 ---
 
@@ -166,7 +166,7 @@ cd PepperX/docker
 docker compose up -d
 ```
 
-That brings up PostgreSQL, **two** PepperX nodes, the dashboard, and an OpenTelemetry stack (collector,
+That brings up PostgreSQL, two PepperX nodes, the dashboard, and an OpenTelemetry stack (collector,
 Prometheus, Tempo, Loki, Grafana). Two nodes are the default because a single-node stack hides the
 mistakes that only appear in a cluster.
 
@@ -321,8 +321,8 @@ single-architecture image locally.
 
 ## Using the dashboard
 
-Open **http://localhost:3000** (or 3010 for the Memory stack) and enter a node's REST endpoint. There is
-no login: PepperX is unauthenticated, so the connect screen only establishes *which node* you are
+Open http://localhost:3000 (or 3010 for the Memory stack) and enter a node's REST endpoint. There is
+no login: PepperX is unauthenticated, so the connect screen only establishes which node you are
 operating. That address and the node's mode stay visible in the header, because with several
 interchangeable nodes it is the only thing telling you where a destructive action will land.
 
@@ -354,7 +354,7 @@ inside a trusted network behind a service that performs its own access control.
 
 - Every endpoint is reachable by anyone who can reach the port, including container deletion,
   `FLUSHALL`, backups, restores, and rehydration.
-- The S3 static credentials are **not** a security control. They exist because most S3 clients refuse
+- The S3 static credentials are not a security control. They exist because most S3 clients refuse
   to send an unsigned request; signatures are accepted, not verified.
 - RESP `AUTH` is not supported; a Redis client configured with a password gets an error.
 - **Do not publish these ports to the internet.** Bind them to a private network and put your own
