@@ -28,8 +28,9 @@ namespace PepperX.Core.Database.Postgresql
     /// <para>
     /// Accounting: the value's <c>member_count</c> and <c>member_bytes</c> count every stored row, expired or
     /// not, so <c>HLEN</c> may count expired fields not yet swept, as Redis's does. A write that meets an expired
-    /// row replies as if the field were new but leaves the count unchanged (the row is reused); a delete of an
-    /// expired row (by a write or by the sweeper) decrements it. A value whose count reaches 0 is deleted.
+    /// row reuses it and leaves the count unchanged; <c>HSET</c> does not count it as new, as Redis 8.12.1 does
+    /// (<c>HSETNX</c> removes it first and so counts it); a delete of an expired row (by a write or by the
+    /// sweeper) decrements it. A value whose count reaches 0 is deleted.
     /// </para>
     /// </summary>
     public sealed partial class PostgresqlDataTypeEngine
@@ -453,7 +454,8 @@ namespace PepperX.Core.Database.Postgresql
 
         /// <summary>
         /// Write distinct entries (with the expiries they carry) over the stored rows, record the change, and
-        /// return how many fields were new (absent or expired before).
+        /// return how many fields were new (no stored row). A row whose expiry has passed is not new: Redis 8.12.1's
+        /// <c>HSET</c> overwrites such a field and replies 0 for it.
         /// </summary>
         private static async Task<long> HashWriteFieldsAsync(PostgresqlEngineSession s, DataTypeContainer container, Extent extent, List<HashFieldEntry> entries, Dictionary<byte[], HashFieldEntry> rows, string command, CancellationToken token)
         {
@@ -464,8 +466,11 @@ namespace PepperX.Core.Database.Postgresql
             {
                 HashFieldEntry? row;
                 bool stored = rows.TryGetValue(e.Field, out row);
-                if (!stored || !HashIsLive(s, row!)) added++;
-                if (!stored) countDelta++;
+                if (!stored)
+                {
+                    added++;
+                    countDelta++;
+                }
                 bytesDelta += PostgresqlMemberBytes.HashField(e.Field, e.Value);
                 if (stored) bytesDelta -= PostgresqlMemberBytes.HashField(row!.Field, row.Value);
             }

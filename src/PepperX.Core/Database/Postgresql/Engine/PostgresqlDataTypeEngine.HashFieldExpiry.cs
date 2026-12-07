@@ -135,8 +135,9 @@ namespace PepperX.Core.Database.Postgresql
                 }
 
                 Dictionary<byte[], HashFieldEntry> rows = await s.Pg.Hashes.ReadRowsAsync(s.Connection, s.Transaction, extent.Id, request.Fields, token).ConfigureAwait(false);
-                Dictionary<byte[], HashFieldEntry> state = new Dictionary<byte[], HashFieldEntry>(ByteOrder.Instance);
-                foreach (HashFieldEntry row in HashLiveRows(s, rows)) state[row.Field] = row;
+                // Rows whose expiry has passed count as present, as in Redis 8.12.1: the HEXPIRE family can give
+                // such a field a new expiry (reviving it) or delete it, and NX, XX, GT, LT compare its past expiry.
+                Dictionary<byte[], HashFieldEntry> state = new Dictionary<byte[], HashFieldEntry>(rows, ByteOrder.Instance);
 
                 bool past = ms <= s.NowMs;
                 DateTime at = HashFromUnixMs(ms);
@@ -174,7 +175,7 @@ namespace PepperX.Core.Database.Postgresql
 
                 if (deleteRows.Count > 0)
                 {
-                    await HashDeleteRowsAsync(s, context.Container, extent, deleteRows, "hdel", token).ConfigureAwait(false);
+                    await HashDeleteRowsAsync(s, context.Container, extent, deleteRows, "hdel", token, true).ConfigureAwait(false);
                 }
                 if (setFields.Count > 0)
                 {

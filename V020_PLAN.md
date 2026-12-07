@@ -4759,3 +4759,16 @@ deviation from this plan (new decisions go into §2 as well).
   historical record: `MULTIPART.md` and `CACHING.md` decision text. Left in code: `dashboard/public/
   config.json` says `localhost:8000` where `runtimeConfig.js` defaults to `127.0.0.1`. No em-dashes; 616
   relative links and anchors resolve; CRLF files unchanged. M22-10 ticked. Merge: no conflicts.
+- **2026-12-06: expired hash field replies merged (branch `hset-expired`, owner kept for 0.2.0).** Checked
+  against a private Redis 8.12.1 with active expiry off: `HSET` over an expired field not yet removed
+  replies 0 (it was 1 in both modes); the `HEXPIRE` family treats such a field as present (a future time
+  brings it back with its old value and replies 1 with `hexpire`, a past time deletes it and replies 2
+  with `hdel`, then `del` when the hash empties, `NX` and `LT` reply 0, `XX` and `GT` apply). Memory:
+  `HSET` no longer counts fields its lookup cleared, and the `HEXPIRE` family uses a lookup that keeps
+  expired fields. Durable: a write counts only fields with no stored row, and `HEXPIRE` sees expired
+  rows and counts the ones it deletes. T-KSN-48 (30 steps, RESP2 and RESP3, reply, notifications, and
+  the field afterwards) on both targets. Known issue recorded: `HSETEX` with `FNX`/`FXX` publishes no
+  `hexpired`, and `HSETEX KEEPTTL` brings the field back where Redis keeps it expired. Merge: one
+  `CHANGELOG.md` conflict against the docs pass's section reorder (the reordered sections kept, the
+  `HSETEX` known issue added). On the merged tree: RespKeyspace, RespHash on both targets and
+  DurableHashFieldExpiry, 241 cases, 240 passed, 0 failed, 1 skipped.

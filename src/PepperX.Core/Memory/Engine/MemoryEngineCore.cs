@@ -462,6 +462,24 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
+        /// The value of a hash key with a type check, keeping fields whose expiry has passed (no lazy removal and no
+        /// notification), for the <c>HEXPIRE</c> family: Redis 8.12.1 treats such a field as present there.
+        /// </summary>
+        /// <param name="container">Container, or null.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="entry">The entry, or null when missing.</param>
+        /// <returns>The hash, or null when the key is missing.</returns>
+        /// <exception cref="CommandException">The key holds another type (<c>WRONGTYPE</c>).</exception>
+        internal MemoryHashValue? LookupHashKeepingExpiredFields(MemoryContainer? container, string key, out MemoryEntry? entry)
+        {
+            entry = container == null ? null : Store.GetEntryForWrite(container, key);
+            if (entry == null) return null;
+            MemoryHashValue? value = entry.Value as MemoryHashValue;
+            if (value == null) throw new CommandException(RedisErrors.WrongType);
+            return value;
+        }
+
+        /// <summary>
         /// Notify the expired fields a single-field command named (<c>HGET</c>, <c>HMGET</c>, <c>HEXISTS</c>,
         /// <c>HSTRLEN</c>, <c>HINCRBY</c>, <c>HINCRBYFLOAT</c>, <c>HSETNX</c>), as Redis 8.12.1 does: each named
         /// expired field is removed in turn; the one that leaves the hash with no field publishes <c>del</c>, and
