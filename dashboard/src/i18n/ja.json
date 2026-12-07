@@ -392,6 +392,8 @@
     "storageTotal": "ボリュームサイズ",
     "databaseSize": "メタデータデータベース",
     "byContainer": "コンテナー別の使用量",
+    "objectsCount_one": "{{count, number}} 件のオブジェクト",
+    "objectsCount_other": "{{count, number}} 件のオブジェクト",
     "clusterNodes": "クラスターノード",
     "lastHeartbeat": "最終ハートビート",
     "alive": "稼働中",

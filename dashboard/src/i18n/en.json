@@ -392,6 +392,8 @@
     "storageTotal": "Volume size",
     "databaseSize": "Metadata database",
     "byContainer": "Usage by container",
+    "objectsCount_one": "{{count, number}} object",
+    "objectsCount_other": "{{count, number}} objects",
     "clusterNodes": "Cluster nodes",
     "lastHeartbeat": "Last heartbeat",
     "alive": "Alive",

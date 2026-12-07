@@ -392,6 +392,8 @@
     "storageTotal": "Volume-Größe",
     "databaseSize": "Metadatenbank",
     "byContainer": "Belegung nach Container",
+    "objectsCount_one": "{{count, number}} Objekt",
+    "objectsCount_other": "{{count, number}} Objekte",
     "clusterNodes": "Cluster-Knoten",
     "lastHeartbeat": "Letztes Lebenszeichen",
     "alive": "Aktiv",

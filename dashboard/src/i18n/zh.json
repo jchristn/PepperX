@@ -392,6 +392,8 @@
     "storageTotal": "卷大小",
     "databaseSize": "元数据数据库",
     "byContainer": "按容器统计使用量",
+    "objectsCount_one": "{{count, number}} 个对象",
+    "objectsCount_other": "{{count, number}} 个对象",
     "clusterNodes": "集群节点",
     "lastHeartbeat": "最近心跳",
     "alive": "存活",

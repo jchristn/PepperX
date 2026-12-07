@@ -392,6 +392,8 @@
     "storageTotal": "Tamaño del volumen",
     "databaseSize": "Base de datos de metadatos",
     "byContainer": "Uso por contenedor",
+    "objectsCount_one": "{{count, number}} objeto",
+    "objectsCount_other": "{{count, number}} objetos",
     "clusterNodes": "Nodos del clúster",
     "lastHeartbeat": "Última señal de vida",
     "alive": "Activo",

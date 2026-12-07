@@ -180,7 +180,7 @@ export default function CapacityView() {
                   <span className="usage-name">{entry.Name}</span>
                   <span className="usage-value">
                     {formatters.bytes(entry.TotalBytes)}
-                    <span className="muted"> · {formatters.number(entry.ObjectCount)}</span>
+                    <span className="muted"> · {t('capacity.objectsCount', { count: entry.ObjectCount })}</span>
                   </span>
                 </div>
                 {/* Bars are scaled to the largest container, not the volume: relative size is the
