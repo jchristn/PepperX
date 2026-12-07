@@ -398,15 +398,17 @@ foreach (ObjectMetadata item in page.Objects)
 **Commands and transactions.** `CommandRequest.ForKeyBytes`, `KeyBytes`, and the
 `ExecuteKeyBytesCommandAsync` extension send `KeyBase64` for a binary key. Transactions take
 `AddKeyBytes` and `WatchKey(byte[], version)`. `ReadValueAsync` and `WriteValueAsync` take `byte[]`
-keys on both clients, and `ReadValueAsync<T>` and `KeyTypeAsync` have `byte[]` overloads. The other
-typed helpers (`HashSetAsync`, `ListPushAsync`, and so on) take text keys; for a binary key, use
-`ExecuteKeyBytesCommandAsync`. Replies that hold keys (`KEYS`, `SCAN`, `FT.SEARCH` ids) come back
+keys on both clients, and every typed helper that takes a key (`IncrementAsync`, `HashSetAsync`,
+`ListPushAsync`, `SortedSetAddAsync`, `StreamAddAsync`, `JsonSetAsync`, `TimeSeriesAddAsync`,
+`VectorAddAsync`, and the rest) has a `byte[]` overload, where an empty array is the empty key. The
+exception is `StreamReadGroupAsync`, whose key travels after `STREAMS`: for a binary stream, send
+`XREADGROUP` with `ArgumentEncoding` `Base64`. Replies that hold keys (`KEYS`, `SCAN`, `FT.SEARCH` ids) come back
 with `ReplyEncoding` `Base64` when any key is binary; `CommandReply.AsBytesList()` returns the exact
 bytes.
 
 ```csharp
 byte[] cart = new byte[] { 0x80, 0x01 };
-await client.ExecuteKeyBytesCommandAsync("app", cart, "HSET", "sku1", "2");
+await client.HashSetAsync("app", cart, new Dictionary<string, string> { { "sku1", "2" } });
 HashValue? items = await client.ReadValueAsync<HashValue>("app", cart);
 
 TransactionRequest tx = new TransactionRequest()

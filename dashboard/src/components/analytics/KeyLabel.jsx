@@ -1,23 +1,15 @@
 /**
- * An object key as M24 displays it: text when printable, a "binary" badge over the base64 form when
- * not, and an "empty key" badge for a zero-length key. A null key (keys not captured) is a dash.
+ * An object key in the Analytics tables, displayed as everywhere else in the dashboard (M24.7): text
+ * as it is, a key that is not valid UTF-8 in redis-cli quoted form with a "binary" badge, and the empty
+ * key as `""` with an "empty key" badge. A null key (keys not captured) is a dash.
  */
 
 import React from 'react';
-import { useTranslation } from 'react-i18next';
 
-import { Badge } from '@components/Badges.jsx';
+import ObjectKeyLabel from '@components/KeyLabel.jsx';
 import { formatKey } from '@utils/analytics.js';
 
 export default function KeyLabel({ value, base64 = null }) {
-  const { t } = useTranslation();
-  const key = formatKey(value, base64);
-  if (!key) return <span className="muted">{'\u2014'}</span>;
-  if (key.empty) return <Badge tone="neutral">{t('analytics.keys.empty')}</Badge>;
-  return (
-    <span className="key-label">
-      {key.binary ? <Badge tone="warning">{t('analytics.keys.binary')}</Badge> : null}
-      <span className="mono break-all">{key.text}</span>
-    </span>
-  );
+  if (!formatKey(value, base64)) return <span className="muted">{'—'}</span>;
+  return <ObjectKeyLabel value={value ?? null} keyBase64={base64} className="mono break-all" />;
 }

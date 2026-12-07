@@ -434,6 +434,38 @@ namespace PepperX.Sdk.Test.Automated
                     }
                 }),
 
+                Live("TypedHelpers", "The typed helpers take byte[] keys, including the empty key (clarification 13)", async ct =>
+                {
+                    using (PepperXRestClient client = new PepperXRestClient(SdkSuites.RestUrl))
+                    {
+                        string container = SdkSuites.NewContainerName();
+                        await client.CreateContainerAsync(container, null, ct);
+                        try
+                        {
+                            byte[] hash = new byte[] { 0x68, 0x3a, 0xff };
+                            SdkSuites.AssertEqual(1L, await client.HashSetAsync(container, hash, new Dictionary<string, string> { { "f", "v" } }, ct), "HSET on a binary key");
+                            SdkSuites.AssertEqual<string?>("v", await client.HashGetAsync(container, hash, "f", ct), "HGET on a binary key");
+                            SdkSuites.AssertEqual("hash", await client.KeyTypeAsync(container, hash, ct), "TYPE of the binary hash");
+
+                            byte[] list = new byte[] { 0x00, 0x80 };
+                            SdkSuites.AssertEqual(2L, await client.ListPushAsync(container, list, new[] { "a", "b" }, false, ct), "RPUSH on a binary key");
+                            SdkSuites.AssertEqual(2L, await client.ListLengthAsync(container, list, ct), "LLEN on a binary key");
+
+                            SdkSuites.AssertEqual(5L, await client.IncrementAsync(container, Array.Empty<byte>(), 5, ct), "INCRBY on the empty key");
+                            SdkSuites.AssertEqual(1L, await client.SetAddAsync(container, new byte[] { 0xfe }, new[] { "m" }, ct), "SADD on a binary key");
+                            SdkSuites.Assert(await client.SetIsMemberAsync(container, new byte[] { 0xfe }, "m", ct), "SISMEMBER on a binary key");
+
+                            CommandReply keys = await client.ExecuteCommandAsync(container, null, "KEYS", "*");
+                            SdkSuites.AssertEqual(4, keys.AsBytesList().Count, "four keys, byte-exact");
+                        }
+                        finally
+                        {
+                            await client.ExecuteCommandAsync(container, "", "DEL");
+                            await client.DeleteContainerAsync(container, true, ct);
+                        }
+                    }
+                }),
+
                 Live("CommandInterface", "Commands and transactions address binary keys with KeyBase64", async ct =>
                 {
                     using (PepperXRestClient client = new PepperXRestClient(SdkSuites.RestUrl))
