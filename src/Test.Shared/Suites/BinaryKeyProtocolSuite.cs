@@ -50,6 +50,8 @@ namespace Test.Shared.Suites
         // Bytes whose standard base64 has '+' and '/' (literal in a query string): "+/+/".
         private static readonly byte[] _PlusSlash = new byte[] { 0xFB, 0xFF, 0xBF };
 
+        private static readonly string _EvictionName = "Memory top keys under memory pressure report a binary key as Key null plus KeyBase64, and its eviction notifies the exact bytes";
+
         #endregion
 
         #region Public-Methods
@@ -78,8 +80,11 @@ namespace Test.Shared.Suites
             cases.Add(Case("T-BIN-88", "S3 PutObject, CreateMultipartUpload, and CopyObject refuse a key containing NUL with 400 InvalidArgument", null, S3NulAsync));
             cases.Add(Case("T-BIN-89", "Parity rows P4, P9, and P13 with a binary key written over REST and read through the engine, and the reverse", null, ParityRowsAsync));
             cases.Add(Case("T-BIN-90", "/indexes/{name} reports PrefixesBase64 for a prefix that is not valid UTF-8", null, IndexPrefixesAsync));
+            cases.Add(target == TestTargetEnum.Memory
+                ? new TestCaseDescriptor(_BaseId, "T-BIN-75", "T-BIN-75: " + _EvictionName, EvictionAndTopKeysAsync)
+                : new TestCaseDescriptor(_BaseId, "T-BIN-75", "T-BIN-75: " + _EvictionName, _ => Task.CompletedTask, skipReason: "Memory only"));
 
-            return TestTarget.Retarget(new TestSuiteDescriptor(_BaseId, "Binary keys on the text protocols (T-BIN-76 to T-BIN-90)", cases), target);
+            return TestTarget.Retarget(new TestSuiteDescriptor(_BaseId, "Binary keys on the text protocols (T-BIN-75 to T-BIN-90)", cases), target);
         }
 
         #endregion
@@ -332,6 +337,72 @@ namespace Test.Shared.Suites
                 WsResponseEnvelope delete = await WebsocketProtocolSuite.SendReceiveAsync(ws, new { RequestId = "9", Operation = "ObjectDelete", Container = c, KeyBase64 = B64(obj) }, ct);
                 Check.True(delete.Success, "ObjectDelete");
                 Check.Equal(0L, (await DataTypeApi.EngineAsync(c, ct, "EXISTS", obj)).Integer, "deleted at the key bytes");
+            }
+        }
+
+        private static async Task EvictionAndTopKeysAsync(CancellationToken ct)
+        {
+            // A 16 MiB Memory node with allkeys-lru: the binary key holds the largest value, so it heads the top keys,
+            // and it is the least recently used when text keys fill the node.
+            await using (RestTestServer server = await MemoryRespServer.StartAsync(16L * 1024 * 1024, "allkeys-lru", ct).ConfigureAwait(false))
+            await using (KeyspaceProbe p = await KeyspaceProbe.StartAsync(server.RespPort, 13, "KEe", ct).ConfigureAwait(false))
+            {
+                byte[] big = new byte[2 * 1024 * 1024];
+                Array.Fill(big, (byte)'b');
+                Check.Equal("+OK\r\n", await p.Commands.CommandAsync(new byte[][] { Encoding.ASCII.GetBytes("SET"), _Key, big }).ConfigureAwait(false), "SET of the binary key");
+                Check.Equal("+OK\r\n", await p.Commands.CommandAsync("SET", "small", "v").ConfigureAwait(false), "SET of a text key");
+
+                using (HttpResponseMessage response = await server.Client.GetAsync("/v1.0/admin/memory/top-keys?count=5", ct).ConfigureAwait(false))
+                {
+                    string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                    Check.Equal(200, (int)response.StatusCode, "top keys: " + body);
+                    using (JsonDocument doc = JsonDocument.Parse(body))
+                    {
+                        JsonElement keys = doc.RootElement.GetProperty("Keys");
+                        Check.True(keys.GetArrayLength() >= 2, "both keys listed: " + body);
+                        JsonElement first = keys[0];
+                        Check.Equal(JsonValueKind.Null, first.GetProperty("Key").ValueKind, "the binary key's Key is null: " + body);
+                        Check.Equal(B64(_Key), first.GetProperty("KeyBase64").GetString(), "the binary key's KeyBase64: " + body);
+                        Check.True(first.GetProperty("AccountedBytes").GetInt64() >= big.Length, "the binary key is the largest: " + body);
+                        bool text = false;
+                        foreach (JsonElement k in keys.EnumerateArray())
+                        {
+                            if (k.GetProperty("Key").ValueKind == JsonValueKind.String && k.GetProperty("Key").GetString() == "small") text = true;
+                        }
+                        Check.True(text, "the text key keeps Key: " + body);
+                    }
+                }
+
+                // The probe decodes channels as UTF-8, so the exact bytes are read from raw frames: the keyevent message
+                // and the keyspace channel name both hold the key's bulk string.
+                using (RespPushClient raw = await RespPushClient.ConnectAsync(server.RespPort, ct).ConfigureAwait(false))
+                {
+                    await raw.CommandAsync("SUBSCRIBE", "__keyevent@13__:evicted").ConfigureAwait(false);
+                    await raw.CommandAsync(new byte[][] { Encoding.ASCII.GetBytes("SUBSCRIBE"), Concat(Encoding.ASCII.GetBytes("__keyspace@13__:"), _Key) }).ConfigureAwait(false);
+                    string mb = new string('x', 1024 * 1024);
+                    for (int i = 0; i < 30; i++) await p.Commands.CommandAsync("SET", "k" + i.ToString(System.Globalization.CultureInfo.InvariantCulture), mb).ConfigureAwait(false);
+
+                    string bulk = "$" + _Key.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\r\n" + Encoding.Latin1.GetString(_Key) + "\r\n";
+                    string channel = "$" + (16 + _Key.Length).ToString(System.Globalization.CultureInfo.InvariantCulture) + "\r\n__keyspace@13__:" + Encoding.Latin1.GetString(_Key) + "\r\n";
+                    bool keyevent = false;
+                    bool keyspace = false;
+                    List<string> frames = new List<string>();
+                    DateTime until = DateTime.UtcNow.AddSeconds(30);
+                    while ((!keyevent || !keyspace) && DateTime.UtcNow < until)
+                    {
+                        string frame = await raw.ReadAsync(until - DateTime.UtcNow, ct).ConfigureAwait(false);
+                        if (frame == RespPushClient.Nothing || frame == RespPushClient.Closed) break;
+                        frames.Add(frame);
+                        if (frame.Contains("__keyevent@13__:evicted\r\n" + bulk, StringComparison.Ordinal)) keyevent = true;
+                        if (frame.Contains(channel + "$7\r\nevicted\r\n", StringComparison.Ordinal)) keyspace = true;
+                    }
+
+                    Check.True(keyevent, "the evicted keyevent message carries the exact key bytes: " + frames.Count + " frames");
+                    Check.True(keyspace, "the keyspace channel carries the exact key bytes: " + frames.Count + " frames");
+                }
+
+                Check.Equal(":0\r\n", await p.Commands.CommandAsync(new byte[][] { Encoding.ASCII.GetBytes("EXISTS"), _Key }).ConfigureAwait(false), "the binary key was evicted");
+                Check.True(MemoryRespServer.Store(server).Statistics.EvictedKeys >= 1, "evictions counted");
             }
         }
 

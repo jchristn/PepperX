@@ -2944,7 +2944,7 @@ from B. About 17 agent-days in total, about 6 elapsed with five agents.
 - [x] **M25-07** REST routes and `AnalyticsOpenApi` per M25.6 (tag **Analytics**, schemas, examples, the
   `400` cases); settings fields and block view with `AppliedLive`/`RestartRequired` and the environment
   override; `AnalyticsBytes`/`AnalyticsMaxBytes` in Memory statistics. T-ANL-73 to 88.
-- [ ] **M25-08** WebSocket `Analytics` operation (`WsAnalyticsRequest`) and MCP `pepperx_analytics`
+- [x] **M25-08** WebSocket `Analytics` operation (`WsAnalyticsRequest`) and MCP `pepperx_analytics`
   (camelCase schema, descriptive text), both answering with the REST body for each view.
 - [x] **M25-09** Telemetry per M25.9: REST response sizes recorded, the six recorder instruments,
   the overview dashboard row. T-TEL-31 to 37.
@@ -4721,3 +4721,21 @@ deviation from this plan (new decisions go into §2 as well).
   with Newman over the whole Postman collection green on both targets, the Analytics folder included
   (the branch's only failures were that folder before the M25 server merged), so M24-11 is fully met.
   The SDK analytics live tests (M25-13) still need a run against a node with the analytics routes.
+- **2026-12-06: follow-ups merged (branch `followups`).** Analytics recording adds no allocation per
+  operation (the M25-17 prerequisite): RESP's `RespAnalyticsState.TakeArrival` called
+  `ConcurrentQueue.TryPeek`, which stops the queue reusing its segment's slots, so it kept allocating
+  segments (now `TryDequeue` only); REST boxed `HttpMethod.ToString()` and cut the container name with
+  `Substring` per request (now a switch and a span lookup), and User-Agent client names are cached.
+  Allocated bytes per operation, Memory, analytics off/on, before then after: get-set-small 3,320/3,366
+  then 3,319/3,320; pipeline-16 6,972/7,018 then 6,972/6,973; hash-session 3,572/3,618 then
+  3,571/3,560; rest-command 54,941/54,991 then 54,941/54,955. M25-17 stays open for the idle-machine
+  rerun. M25-08 ticked: `WsAnalyticsRequest` binds the WebSocket `Analytics` body with unchanged
+  behavior. Hash lazy-expiry notifications match Redis 8.12.1 in both modes (a named expired field
+  publishes `hexpired`, or `del` when it was the last; `HGETDEL`/`HGETEX` handle only the fields they
+  name; `HDEL` counts expired fields; whole-hash reads are silent; Durable now removes a named expired
+  field), T-KSN-47 (46 steps checked against Redis), T-DHF-01, 02, and 04 updated. T-BIN-75: top keys
+  report `Key` null plus `KeyBase64`, and eviction notifies the exact key bytes. Not fixed: `HSET` over
+  an expired field replies 1 where Redis replies 0, and Redis's `HEXPIRE` on an expired field returns 1.
+  Merge: no conflicts. Affected suites on the merged tree (AnalyticsProtocol, AnalyticsApi,
+  WebsocketProtocol, RespKeyspace, RespHash, SetMemberExpiry, BinaryKeyProtocols on both targets,
+  AnalyticsRecorder, DurableHashFieldExpiry, MemoryExpiry): 484 cases, 476 passed, 0 failed, 8 skipped.

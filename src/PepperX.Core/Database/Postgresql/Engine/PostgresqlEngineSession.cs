@@ -554,8 +554,8 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// Lazy field expiry for the commands that expire fields themselves in Redis (<c>HGETDEL</c>, <c>HGETEX</c>,
-        /// <c>HRANDFIELD</c>): remove a hash's fields whose expiry is at or before the command clock and record the
+        /// Lazy field expiry for <c>HRANDFIELD</c>, which expires every field of the hash in Redis (commands that name
+        /// fields expire only those, in the engine's hash operations): remove a hash's fields whose expiry is at or before the command clock and record the
         /// change (<c>hexpired</c>). A hash left with no field is deleted now (<c>hexpired</c> then <c>del</c>, as
         /// Redis notifies) and reported missing.
         /// </summary>

@@ -30,7 +30,7 @@ namespace PepperX.Core.Database.Postgresql
                 long? ms = request.Expiration.HasTime ? HashFieldExpiryMs(request.Expiration, s.NowMs, "hgetex") : null;
                 HashValuesResult result = new HashValuesResult();
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Hash, token).ConfigureAwait(false);
-                if (extent != null) extent = await s.ExpireHashFieldsAsync(context.Container, extent, token).ConfigureAwait(false);
+                extent = await HashExpireNamedOnceAsync(s, context.Container, extent, request.Fields, token).ConfigureAwait(false);
                 if (extent == null)
                 {
                     foreach (byte[] f in request.Fields) result.Values.Add(null);

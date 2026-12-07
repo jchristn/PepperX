@@ -404,8 +404,11 @@ namespace PepperX.Core.Memory.Engine
             MemoryHashValue? hash = entry.Value as MemoryHashValue;
             if (hash != null && hash.FieldExpiryCount > 0 && hash.EarliestFieldExpiry() <= Store.Clock.UnixTimeMilliseconds)
             {
+                // Removed silently, as for sets: Redis notifies hexpired only when a command names the field.
                 bool keyRemoved;
-                Store.ExpireHashFields(container, entry, Int32.MaxValue, out keyRemoved);
+                List<ByteKey> removed = new List<ByteKey>();
+                Store.ExpireHashFields(container, entry, Int32.MaxValue, true, removed, out keyRemoved);
+                if (removed.Count > 0) purge = new MemorySetExpiryPurge(container, entry, removed, keyRemoved || entry.Removed, ValueTypeEnum.Hash);
                 if (keyRemoved || entry.Removed) return null;
             }
 
@@ -441,6 +444,75 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
+        /// The live value of a hash key with a type check, with the fields its lookup removed silently.
+        /// </summary>
+        /// <param name="container">Container, or null.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="entry">The entry, or null when missing.</param>
+        /// <param name="purge">Hash fields removed by this lookup, or null.</param>
+        /// <returns>The hash, or null when the key is missing.</returns>
+        /// <exception cref="CommandException">The key holds another type (<c>WRONGTYPE</c>).</exception>
+        internal MemoryHashValue? LookupHash(MemoryContainer? container, string key, out MemoryEntry? entry, out MemorySetExpiryPurge? purge)
+        {
+            entry = Lookup(container, key, out purge);
+            if (entry == null) return null;
+            MemoryHashValue? value = entry.Value as MemoryHashValue;
+            if (value == null) throw new CommandException(RedisErrors.WrongType);
+            return value;
+        }
+
+        /// <summary>
+        /// Notify the expired fields a single-field command named (<c>HGET</c>, <c>HMGET</c>, <c>HEXISTS</c>,
+        /// <c>HSTRLEN</c>, <c>HINCRBY</c>, <c>HINCRBYFLOAT</c>, <c>HSETNX</c>), as Redis 8.12.1 does: each named
+        /// expired field is removed in turn; the one that leaves the hash with no field publishes <c>del</c>, and
+        /// the others publish one <c>hexpired</c> for the command.
+        /// </summary>
+        /// <param name="purge">Purge record, or null.</param>
+        /// <param name="fields">Fields the command names, in order.</param>
+        internal void NotifyHashExpiryTouched(MemorySetExpiryPurge? purge, IEnumerable<byte[]> fields)
+        {
+            if (purge == null || purge.Pending.Count == 0) return;
+            bool expiredSent = false;
+            foreach (byte[] field in fields)
+            {
+                if (!purge.Pending.Remove(new ByteKey(field))) continue;
+                if (purge.Emptied && purge.Pending.Count == 0)
+                {
+                    PublishSetExpiry(purge, "del");
+                    return;
+                }
+
+                if (!expiredSent)
+                {
+                    PublishSetExpiry(purge, "hexpired");
+                    expiredSent = true;
+                }
+
+                if (purge.Pending.Count == 0) return;
+            }
+        }
+
+        /// <summary>
+        /// Notify the expired fields an <c>HGETDEL</c> or <c>HGETEX</c> named, as Redis 8.12.1 does: one
+        /// <c>hexpired</c> when any named field had expired, then <c>del</c> when that left the hash with no field.
+        /// </summary>
+        /// <param name="purge">Purge record, or null.</param>
+        /// <param name="fields">Fields the command names.</param>
+        internal void NotifyHashExpiryNamed(MemorySetExpiryPurge? purge, IEnumerable<byte[]> fields)
+        {
+            if (purge == null || purge.Pending.Count == 0) return;
+            bool any = false;
+            foreach (byte[] field in fields)
+            {
+                if (purge.Pending.Remove(new ByteKey(field))) any = true;
+            }
+
+            if (!any) return;
+            PublishSetExpiry(purge, "hexpired");
+            if (purge.Emptied && purge.Pending.Count == 0) PublishSetExpiry(purge, "del");
+        }
+
+        /// <summary>
         /// Notify the expired members a whole-set command removed (<c>SADD</c>, <c>SPOP</c>, <c>SRANDMEMBER</c>, and
         /// the sources of <c>SINTERSTORE</c>, <c>SUNIONSTORE</c>, <c>SDIFFSTORE</c>): <c>sexpired</c> once, then
         /// <c>del</c> when the set emptied, as Redis does.
@@ -450,7 +522,7 @@ namespace PepperX.Core.Memory.Engine
         {
             if (purge == null || purge.Pending.Count == 0) return;
             purge.Pending.Clear();
-            PublishSetExpiry(purge, "sexpired");
+            PublishSetExpiry(purge, purge.ValueType == ValueTypeEnum.Hash ? "hexpired" : "sexpired");
             if (purge.Emptied) PublishSetExpiry(purge, "del");
         }
 
@@ -503,7 +575,7 @@ namespace PepperX.Core.Memory.Engine
         {
             if (!EventsEnabled) return;
             ObjectEventTypeEnum type = String.Equals(command, "del", StringComparison.Ordinal) ? ObjectEventTypeEnum.Deleted : ObjectEventTypeEnum.Modified;
-            Publish(type, purge.Container, purge.Entry.Key, purge.Entry.ExtentId, null, ValueTypeEnum.Set, command, null, null, null);
+            Publish(type, purge.Container, purge.Entry.Key, purge.Entry.ExtentId, null, purge.ValueType, command, null, null, null);
         }
 
         /// <summary>

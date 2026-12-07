@@ -355,7 +355,16 @@ Hash field expiry: `HEXPIRE`, `HPEXPIRE`, `HEXPIREAT`, `HPEXPIREAT`, `HTTL`, `HP
 
 - `HINCRBYFLOAT` uses 64-bit doubles, as `INCRBYFLOAT` does.
 - When active expiry removes a hash's last field, PepperX publishes `hexpired` then `del`, as Redis
-  does. `HGETDEL`, `HGETEX`, and `HRANDFIELD` purge expired fields first.
+  does.
+- Lazily expired fields notify only what Redis 8.12.1 does. A command that names an expired field
+  (`HGET`, `HMGET`, `HEXISTS`, `HSTRLEN`, `HINCRBY`, `HINCRBYFLOAT`, `HSETNX`) publishes one `hexpired`,
+  or `del` when the field it removes was the hash's last. `HGETDEL` and `HGETEX` publish `hexpired` once
+  for the expired fields they name, then `del` when the hash is left empty; `HRANDFIELD` does the same
+  for every expired field. `HDEL` counts expired fields it names and publishes `hdel`. Reads that do not
+  name the field (`HGETALL`, `HKEYS`, `HVALS`, `HLEN`, `HSCAN`, `HTTL`, `EXISTS`, `TYPE`) and `HSET`
+  over an expired field publish no `hexpired`.
+- **Memory mode** removes a hash's expired fields as soon as any command reads the hash, so they are
+  never counted, and a field already removed by a read is not notified again.
 - **Durable mode:** one row per field. `HLEN` and the reported member count include expired fields
   until the sweeper removes them.
 

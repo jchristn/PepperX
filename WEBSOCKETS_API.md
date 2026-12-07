@@ -415,7 +415,10 @@ The common fields are `Range`, `FromUtc`, `ToUtc`, `BucketMinutes`, `Protocol`, 
   "Body": { "View": "Series", "Metric": "latency", "Range": "day", "Latency": "ttfb", "GroupBy": "protocol" } }
 ```
 
-Invalid parameters fail as on REST, with `400 BadRequest` naming the field. Clearing analytics
+Field names match case-insensitively. Values are read as the query string reads them: a number or
+boolean may be sent as JSON or as a string, and a multi-valued filter (`Protocol`, `Operation`,
+`Container`, `Node`, `StatusClass`, `ExcludeStatus`) as a comma-joined string or an array. Fields the
+view does not use are ignored. Invalid parameters fail as on REST, with `400 BadRequest` naming the field. Clearing analytics
 (`DELETE /v1.0/admin/analytics?confirm=true`) is REST only.
 
 ---

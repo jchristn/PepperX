@@ -1,6 +1,7 @@
 namespace PepperX.Server.Analytics
 {
     using System;
+    using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.Text;
@@ -76,6 +77,8 @@ namespace PepperX.Server.Analytics
         #region Private-Members
 
         private readonly string _Header = "[AnalyticsHost] ";
+        private readonly int _MaxCachedClientNames = 256;
+        private readonly ConcurrentDictionary<string, string> _ClientNames = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         private readonly AnalyticsSettings _Settings;
         private readonly bool _Durable;
         private readonly LoggingModule? _Logging;
@@ -216,7 +219,7 @@ namespace PepperX.Server.Analytics
             if (route is ParameterRoute parameterRoute) template = parameterRoute.Path;
             else if (route is StaticRoute staticRoute) template = staticRoute.Path;
             else if (route is ContentRoute contentRoute) template = contentRoute.Path;
-            AnalyticsSeriesHandle series = Registry.Rest(context.Request.Method.ToString(), template != null ? route : null, template, path);
+            AnalyticsSeriesHandle series = Registry.Rest(MethodName(context.Request.Method), template != null ? route : null, template, path);
 
             int status = context.Response.StatusCode;
             AnalyticsStatusClassEnum cls = AnalyticsStatusClassMapper.FromHttpStatus(status);
@@ -224,18 +227,36 @@ namespace PepperX.Server.Analytics
             long bytesOut = Math.Max(0, context.Response.ContentLength);
             Recorder.Record(series, cls, startTicks, firstTicks, endTicks, bytesIn, bytesOut);
             Recorder.RecordStatusCode(series, status);
-            if (Recorder.CaptureClients) Recorder.RecordDimension(AnalyticsDimensionKindEnum.Client, AnalyticsProtocolEnum.Rest, ClientName(context.Request.Useragent));
+            if (Recorder.CaptureClients) Recorder.RecordDimension(AnalyticsDimensionKindEnum.Client, AnalyticsProtocolEnum.Rest, CachedClientName(context.Request.Useragent));
 
-            string? container = ContainerFromPath(path);
-            if (container != null) Recorder.RecordContainer(container, AnalyticsProtocolEnum.Rest, cls, startTicks, endTicks, bytesIn, bytesOut);
+            // The container is sliced out of the path and looked up without building a string (M25-17: no added
+            // allocation per request); the name is built only for a sampled key or a slow request, or when it is
+            // percent-encoded.
+            ReadOnlySpan<char> containerSpan = ContainerSpanFromPath(path);
+            bool hasContainer = !containerSpan.IsEmpty;
+            string? container = null;
+            if (hasContainer)
+            {
+                if (containerSpan.IndexOf('%') >= 0)
+                {
+                    container = ContainerFromPath(path);
+                    hasContainer = container != null;
+                    if (container != null) Recorder.RecordContainer(container, AnalyticsProtocolEnum.Rest, cls, startTicks, endTicks, bytesIn, bytesOut);
+                }
+                else
+                {
+                    Recorder.RecordContainer(Recorder.GetContainer(containerSpan, AnalyticsProtocolEnum.Rest), cls, startTicks, endTicks, bytesIn, bytesOut);
+                }
+            }
 
             byte[]? key = null;
-            if (container != null && Recorder.CaptureKeys)
+            if (hasContainer && Recorder.CaptureKeys)
             {
                 bool slow = Recorder.IsSlow(startTicks, endTicks);
                 bool sample = Recorder.ShouldSampleKey();
                 if (slow || sample)
                 {
+                    container ??= ContainerFromPath(path);
                     key = KeyFromQuery(context);
                     if (key != null && sample) Recorder.RecordKey(container, key);
                 }
@@ -243,6 +264,7 @@ namespace PepperX.Server.Analytics
 
             if (Recorder.IsSlow(startTicks, endTicks))
             {
+                if (hasContainer) container ??= ContainerFromPath(path);
                 Recorder.AddSlowRequest(new AnalyticsSlowRequest
                 {
                     NodeId = NodeId,
@@ -288,7 +310,7 @@ namespace PepperX.Server.Analytics
             Recorder.Record(series, cls, startTicks, firstTicks, endTicks, bytesIn, bytesOut);
             Recorder.RecordStatusCode(series, status);
             if (!String.IsNullOrEmpty(errorCode)) Recorder.RecordDimension(AnalyticsDimensionKindEnum.RespErrorKind, AnalyticsProtocolEnum.S3, errorCode);
-            if (Recorder.CaptureClients) Recorder.RecordDimension(AnalyticsDimensionKindEnum.Client, AnalyticsProtocolEnum.S3, ClientName(http.Request.Useragent));
+            if (Recorder.CaptureClients) Recorder.RecordDimension(AnalyticsDimensionKindEnum.Client, AnalyticsProtocolEnum.S3, CachedClientName(http.Request.Useragent));
 
             if (!String.IsNullOrEmpty(bucket)) Recorder.RecordContainer(bucket, AnalyticsProtocolEnum.S3, cls, startTicks, endTicks, bytesIn, bytesOut);
             bool slow = Recorder.IsSlow(startTicks, endTicks);
@@ -418,6 +440,61 @@ namespace PepperX.Server.Analytics
             string name = end < 0 ? path.Substring(start) : path.Substring(start, end - start);
             if (name.Length == 0) return null;
             return Uri.UnescapeDataString(name);
+        }
+
+        /// <summary>
+        /// The container segment of a REST path (<c>/v1.0/containers/{name}/...</c>) as characters, still
+        /// percent-encoded, or empty.
+        /// </summary>
+        /// <param name="path">Path.</param>
+        /// <returns>Container segment, or empty.</returns>
+        public static ReadOnlySpan<char> ContainerSpanFromPath(string path)
+        {
+            if (String.IsNullOrEmpty(path)) return ReadOnlySpan<char>.Empty;
+            const string marker = "/containers/";
+            int index = path.IndexOf(marker, StringComparison.Ordinal);
+            if (index < 0) return ReadOnlySpan<char>.Empty;
+            int start = index + marker.Length;
+            int end = path.IndexOf('/', start);
+            return end < 0 ? path.AsSpan(start) : path.AsSpan(start, end - start);
+        }
+
+        /// <summary>
+        /// <see cref="ClientName"/>, cached by User-Agent string so a repeated User-Agent allocates nothing. The
+        /// cache holds at most 256 User-Agents; past that, names are computed per request.
+        /// </summary>
+        /// <param name="userAgent">User-Agent.</param>
+        /// <returns>Client name.</returns>
+        public string CachedClientName(string? userAgent)
+        {
+            if (String.IsNullOrWhiteSpace(userAgent)) return "unknown";
+            string? name;
+            if (_ClientNames.TryGetValue(userAgent, out name)) return name;
+            name = ClientName(userAgent);
+            if (_ClientNames.Count < _MaxCachedClientNames) _ClientNames.TryAdd(userAgent, name);
+            return name;
+        }
+
+        /// <summary>
+        /// The name of an HTTP method without boxing it: <c>Enum.ToString</c> boxes the value (24 B per request).
+        /// </summary>
+        /// <param name="method">Method.</param>
+        /// <returns>Upper-case method name.</returns>
+        public static string MethodName(HttpMethod method)
+        {
+            switch (method)
+            {
+                case HttpMethod.GET: return "GET";
+                case HttpMethod.HEAD: return "HEAD";
+                case HttpMethod.PUT: return "PUT";
+                case HttpMethod.POST: return "POST";
+                case HttpMethod.DELETE: return "DELETE";
+                case HttpMethod.PATCH: return "PATCH";
+                case HttpMethod.CONNECT: return "CONNECT";
+                case HttpMethod.OPTIONS: return "OPTIONS";
+                case HttpMethod.TRACE: return "TRACE";
+                default: return method.ToString();
+            }
         }
 
         /// <summary>

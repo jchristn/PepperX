@@ -275,6 +275,13 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
   work on the whole set (`SADD`, `SPOP`, `SRANDMEMBER`, the `STORE` forms of set algebra). Reads such as
   `SMEMBERS`, `SCARD`, `SSCAN`, `SINTER`, and `EXISTS` are now silent, and `SREM` counts expired members it
   names and notifies `srem`, as Redis 8.12.1 does.
+- Lazily expired hash fields notified differently from Redis 8.12.1: Memory mode published `hexpired`
+  on every command that read the hash, including `HGETALL`, `HKEYS`, `HLEN`, `HSCAN`, and `EXISTS`, and
+  Durable mode published nothing when `HGET`, `HMGET`, `HEXISTS`, `HSTRLEN`, `HINCRBY`,
+  `HINCRBYFLOAT`, or `HSETNX` met an expired field. Both modes now publish what Redis does: `hexpired`
+  once for the named expired fields, or `del` when the field removed was the hash's last; `HGETDEL` and
+  `HGETEX` publish `hexpired` for the fields they name only; reads that do not name the field are silent;
+  and `HDEL` counts expired fields it names and publishes `hdel`.
 - `stream-node-max-bytes` was fixed at 4096 (`CONFIG SET` refused it). It is now `Resp.StreamNodeMaxBytes`,
   settable live through `CONFIG SET` (memory units, Redis's range and errors) and
   `PUT /v1.0/admin/settings` (`RespStreamNodeMaxBytes`), and both engines and `DUMP` lay out stream

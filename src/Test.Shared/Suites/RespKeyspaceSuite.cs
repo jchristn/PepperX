@@ -641,6 +641,114 @@ namespace Test.Shared.Suites
                 }
             }));
 
+            cases.Add(new TestCaseDescriptor(SuiteId, "T-KSN-47", "T-KSN-47: Lazily expired hash fields notify only when a command names them; whole-hash reads stay silent (as Redis 8.12.1)", async ct =>
+            {
+                if (TestTarget.Current == TestTargetEnum.Durable && !PostgresTestFixture.IsAvailable()) return;
+                // Active expiry (Memory) and the sweeper (Durable) would remove the fields first and notify; this
+                // server leaves expired fields to the commands, as Redis with active expiry off does.
+                await using (RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, s =>
+                {
+                    s.Storage.Memory.ActiveExpiryIntervalMs = 10000;
+                    s.Expiry.SweeperEnabled = false;
+                }, ct).ConfigureAwait(false))
+                await using (KeyspaceProbe p = await KeyspaceProbe.StartAsync(server.RespPort, Db, "KEA", ct).ConfigureAwait(false))
+                {
+                    // Expected keyevent names per key, captured from Redis 8.12.1 (DEBUG SET-ACTIVE-EXPIRE 0). "Partly"
+                    // is h = {a, b, c} with a and c expired; "all" is h = {a, c} with both expired; "one" is h = {a}
+                    // with a expired.
+                    string[][] script = new string[][]
+                    {
+                        new[] { "partly", "HGET h b", "h=" },
+                        new[] { "partly", "HGET h a", "h=hexpired" },
+                        new[] { "partly", "HMGET h a c", "h=hexpired" },
+                        new[] { "partly", "HEXISTS h a", "h=hexpired" },
+                        new[] { "partly", "HSTRLEN h a", "h=hexpired" },
+                        new[] { "partly", "HGETALL h", "h=" },
+                        new[] { "partly", "HKEYS h", "h=" },
+                        new[] { "partly", "HVALS h", "h=" },
+                        new[] { "partly", "HLEN h", "h=" },
+                        new[] { "partly", "HSCAN h 0", "h=" },
+                        new[] { "partly", "HTTL h FIELDS 1 a", "h=" },
+                        new[] { "partly", "EXISTS h", "h=" },
+                        new[] { "partly", "TYPE h", "h=" },
+                        new[] { "partly", "HRANDFIELD h", "h=hexpired" },
+                        new[] { "partly", "HGETDEL h FIELDS 2 a c", "h=hexpired" },
+                        new[] { "partly", "HGETDEL h FIELDS 1 a", "h=hexpired" },
+                        new[] { "partly", "HGETEX h FIELDS 2 a c", "h=hexpired" },
+                        new[] { "partly", "HINCRBY h a 1", "h=hexpired hincrby" },
+                        new[] { "partly", "HINCRBYFLOAT h a 1", "h=hexpired hincrbyfloat" },
+                        new[] { "partly", "HSETNX h a 5", "h=hexpired hset" },
+                        new[] { "partly", "HSET h a 9", "h=hset" },
+                        new[] { "partly", "HDEL h a", "h=hdel" },
+                        new[] { "partly", "HDEL h a c", "h=hdel" },
+                        new[] { "partly", "HGETDEL h FIELDS 3 a b c", "h=hexpired hdel del" },
+                        new[] { "all", "HGET h a", "h=hexpired" },
+                        new[] { "all", "HMGET h a c", "h=hexpired del" },
+                        new[] { "all", "HGETALL h", "h=" },
+                        new[] { "all", "HLEN h", "h=" },
+                        new[] { "all", "HGETDEL h FIELDS 2 a c", "h=hexpired del" },
+                        new[] { "all", "HGETDEL h FIELDS 1 a", "h=hexpired" },
+                        new[] { "all", "HGETEX h FIELDS 2 a c", "h=hexpired del" },
+                        new[] { "all", "HRANDFIELD h", "h=hexpired del" },
+                        new[] { "all", "HDEL h a", "h=hdel" },
+                        new[] { "all", "HDEL h a c", "h=hdel del" },
+                        new[] { "all", "HINCRBY h a 1", "h=hexpired hincrby" },
+                        new[] { "all", "HSET h a 9", "h=hset" },
+                        new[] { "one", "HGET h a", "h=del" },
+                        new[] { "one", "HMGET h a", "h=del" },
+                        new[] { "one", "HEXISTS h a", "h=del" },
+                        new[] { "one", "HSTRLEN h a", "h=del" },
+                        new[] { "one", "HINCRBY h a 1", "h=del hincrby" },
+                        new[] { "one", "HSETNX h a 5", "h=del hset" },
+                        new[] { "one", "HGETDEL h FIELDS 1 a", "h=hexpired del" },
+                        new[] { "one", "HGETEX h FIELDS 1 a", "h=hexpired del" },
+                        new[] { "one", "HGETALL h", "h=" },
+                        new[] { "one", "HSET h a 5", "h=hset" },
+                    };
+
+                    List<string> failures = new List<string>();
+                    foreach (string[] step in script)
+                    {
+                        await p.Commands.CommandAsync("DEL", "h").ConfigureAwait(false);
+                        if (step[0] == "partly")
+                        {
+                            await p.Commands.CommandAsync("HSET", "h", "a", "1", "b", "2", "c", "3").ConfigureAwait(false);
+                            await p.Commands.CommandAsync("HPEXPIRE", "h", "40", "FIELDS", "2", "a", "c").ConfigureAwait(false);
+                        }
+                        else if (step[0] == "all")
+                        {
+                            await p.Commands.CommandAsync("HSET", "h", "a", "1", "c", "3").ConfigureAwait(false);
+                            await p.Commands.CommandAsync("HPEXPIRE", "h", "40", "FIELDS", "2", "a", "c").ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await p.Commands.CommandAsync("HSET", "h", "a", "1").ConfigureAwait(false);
+                            await p.Commands.CommandAsync("HPEXPIRE", "h", "40", "FIELDS", "1", "a").ConfigureAwait(false);
+                        }
+
+                        await p.EventsAsync().ConfigureAwait(false);
+                        await TestWait.UntilUtcAsync(DateTime.UtcNow.AddMilliseconds(100), ct).ConfigureAwait(false);
+                        List<string> seen = await p.RunAsync(step[1].Split(' ')).ConfigureAwait(false);
+                        for (int i = 2; i < step.Length; i++)
+                        {
+                            string key = step[i].Substring(0, step[i].IndexOf('='));
+                            string expected = step[i].Substring(key.Length + 1);
+                            string actual = KeyEvents(seen, key);
+                            if (actual != expected) failures.Add(step[0] + " " + step[1] + " on " + key + ": expected [" + expected + "], got [" + actual + "]");
+                        }
+                    }
+
+                    Check.True(failures.Count == 0, String.Join("; ", failures));
+
+                    // HDEL counts expired fields it names, as Redis does.
+                    await p.Commands.CommandAsync("DEL", "h").ConfigureAwait(false);
+                    await p.Commands.CommandAsync("HSET", "h", "a", "1", "b", "2", "c", "3").ConfigureAwait(false);
+                    await p.Commands.CommandAsync("HPEXPIRE", "h", "40", "FIELDS", "2", "a", "c").ConfigureAwait(false);
+                    await TestWait.UntilUtcAsync(DateTime.UtcNow.AddMilliseconds(100), ct).ConfigureAwait(false);
+                    Check.Equal(":2\r\n", await p.Commands.CommandAsync("HDEL", "h", "a", "b", "z").ConfigureAwait(false), "HDEL of an expired and a live field");
+                }
+            }));
+
             return new TestSuiteDescriptor(SuiteId, "RESP keyspace notifications (T-KSN)", cases);
         }
 
