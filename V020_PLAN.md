@@ -478,6 +478,22 @@ reports cross-field errors so `PUT /v1.0/admin/settings` can return `400`.
 | `Resp.StreamNodeMaxEntries` | 0 to 1,000,000 | Exposed as `stream-node-max-entries` (`CONFIG GET`/`SET`); `0` means no entry limit (nodes close at 4096 bytes only). Both engines read it live for approximate trims (`~`, default `LIMIT` 100 times it), `XINFO STREAM` node counts, and `DUMP` |
 | `Resp.StreamNodeMaxBytes` | 0 or more | Exposed as `stream-node-max-bytes` (`CONFIG GET`/`SET`, memory units); `0` means no byte limit. Read live with `StreamNodeMaxEntries` for node layout |
 | `RequestHistory.MemoryMaxEntries` | 0 to 1,000,000 | Memory mode only; `0` disables capture |
+| `Analytics.Enabled` | `true` or `false` (default `true`) | D41; live; recording costs one volatile read when off |
+| `Analytics.FlushIntervalSeconds` | 5 to 60 (default 15) | Live |
+| `Analytics.SampleIntervalSeconds` | 10 to 3,600 (default 60) | Gauge sampler; live |
+| `Analytics.MinuteRetentionHours`, `QuarterHourRetentionDays`, `HourRetentionDays`, `SixHourRetentionDays` | Defaults 26, 8, 35, 90 (M25.4) | Live, at the next prune |
+| `Analytics.MemoryMaxBytes` | 1 MiB to 4 GiB (default 64 MiB) | Memory mode only; outside `MaxMemoryBytes` |
+| `Analytics.MaxSeries` | 100 to 100,000 (default 2,000) | New series past it go to `(other)` |
+| `Analytics.MaxContainers` | 10 to 100,000 (default 500) | New containers past it go to `(other)` |
+| `Analytics.RecorderStripes` | `0` (auto), or 1 to 64 rounded to a power of two | Restart required |
+| `Analytics.ExcludePaths` | Globs (default `/v1.0/admin/analytics*`) | Live |
+| `Analytics.SlowRequestThresholdMs` | 1 to 600,000 (default 100) | Live |
+| `Analytics.SlowRequestMaxPerMinute` | 0 to 10,000 (default 60; `0` disables) | Live |
+| `Analytics.SlowRequestRetentionDays` | 1 to 90 (default 7) | Memory keeps at most 1,000 entries |
+| `Analytics.CaptureKeys` | `true` or `false` (default `true`) | Top keys and slow request keys; live |
+| `Analytics.KeySampleRate` | 1 to 1,000,000 (default 100) | One in N requests feeds the top-keys sketch; live |
+| `Analytics.TopKeysPerContainer` | 8 to 1,024 (default 32) | Live |
+| `Analytics.CaptureClients` | `true` or `false` (default `true`) | RESP lib-name, HTTP User-Agent product, MCP client name; live |
 
 **Live changes without restart:** eviction policy, memory limit (lowering it evicts immediately or,
 under `noeviction`, refuses growth), sample size, keyspace notification flags, `stream-node-max-entries`, `stream-node-max-bytes`, active-expiry knobs,
@@ -486,7 +502,7 @@ reflects them. Changes that need a restart say so in the response and the dashbo
 of mode in either direction carries a data-loss warning.
 
 **Environment overrides:** `PEPPERX_MODE`, `PEPPERX_MEMORY_MAX_BYTES`,
-`PEPPERX_MEMORY_EVICTION_POLICY`.
+`PEPPERX_MEMORY_EVICTION_POLICY`, `PEPPERX_ANALYTICS_ENABLED`.
 
 ---
 
@@ -769,6 +785,25 @@ DOCSCORE, HAMMING), `AggregatePipeline`, `Reducer` (one per reducer), `ApplyExpr
 
 **Server REST:** `Api/Rest/CommandRoutes.cs` (command and transaction), `Api/Rest/MemoryRoutes.cs`,
 `Api/Rest/IndexRoutes.cs`.
+
+**Analytics (D41, Phase M25):** `src/PepperX.Core/Analytics/` (`AnalyticsRecorder`, stripes, series
+and container handles, `AnalyticsHistogram` and its codec, `AnalyticsSizeHistogram`, `SpaceSavingSketch`,
+`AnalyticsOperationRegistry`, `RestRouteNormalizer`, `AnalyticsPathFilter`, the minute rollups and
+`AnalyticsMinuteFlusher`, `AnalyticsRollupWriter`, `AnalyticsFlushService`, `AnalyticsSampler`,
+`AnalyticsQuery` and `AnalyticsQueryService`, `IAnalyticsStore` and `MemoryAnalyticsStore`),
+`Database/Postgresql/Implementations/PostgresqlAnalyticsStore.cs` (tables in migration 7),
+`Settings/AnalyticsSettings.cs`, the `Analytics*Enum` enums and the `Responses/Analytics*` models;
+`src/PepperX.Server/Analytics/` (`AnalyticsHost`, `AnalyticsComposition`, `AnalyticsGaugeCollector`,
+`AnalyticsArguments`), `Api/Rest/AnalyticsRoutes.cs`, `Api/Rest/AnalyticsOpenApi.cs`,
+`Api/Websockets/WsAnalyticsRequest.cs`, `Api/Resp/RespAnalyticsState.cs`; tests
+`AnalyticsHistogramSuite`, `AnalyticsRecorderSuite`, `AnalyticsRollupSuite`, `AnalyticsClusterSuite`,
+`AnalyticsProtocolSuite`, `AnalyticsApiSuite`, `AnalyticsTestApi.cs`; the dashboard's
+`views/AnalyticsView.jsx`, `views/analytics/*Panel.jsx`, `components/analytics/` (toolbar, view select,
+`ChartFrame`, the four charts, `ShareMenu`), `components/AnalyticsSettings.jsx`,
+`hooks/useAnalyticsParams.js`, `utils/analytics.js`, `utils/analyticsMock.js`, `qa/downloads.mjs`; the
+SDKs' `PepperXRestClient.Analytics.cs`, `PepperXWebsocketClient.Analytics.cs`, and `Models/Analytics*`
+(C#), `pepperx/analytics.py`, `src/analytics.ts`, and the fixtures under `sdk/fixtures/analytics/`;
+`ANALYTICS.md`.
 
 **Tests:** `TestTarget.cs`, `TestTargetEnum.cs`, `SharedMemoryServer.cs`, `TwoNodeCluster.cs`,
 `RedisScript.cs` (generalized from `RespScriptStep`), `RedisParityRunner.cs`,
