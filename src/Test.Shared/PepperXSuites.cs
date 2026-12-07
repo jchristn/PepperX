@@ -151,6 +151,7 @@ namespace Test.Shared
                     BinaryKeyProtocolSuite.Build(TestTargetEnum.Durable),
                     BinaryKeyProtocolSuite.Build(TestTargetEnum.Memory),
                     BinaryKeyStorageSuite.Build(),
+                    BinaryKeyGuardSuite.Build(),
                     RespBitSuite.Build(),
                     TestTarget.Retarget(RespBitSuite.Build(), TestTargetEnum.Memory),
                     RespHyperLogLogSuite.Build(),

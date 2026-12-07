@@ -198,7 +198,7 @@ namespace PepperX.Core.DataTypes.Engine
         /// <returns>Message.</returns>
         public static string NoGroupForRead(string key, string group)
         {
-            return "NOGROUP No such key '" + key + "' or consumer group '" + group + "' in XREADGROUP with GROUP option";
+            return "NOGROUP No such key '" + CString(key) + "' or consumer group '" + CString(group) + "' in XREADGROUP with GROUP option";
         }
 
         /// <summary>
@@ -209,7 +209,7 @@ namespace PepperX.Core.DataTypes.Engine
         /// <returns>Message.</returns>
         public static string NoGroupOrKey(string key, string group)
         {
-            return "NOGROUP No such key '" + key + "' or consumer group '" + group + "'";
+            return "NOGROUP No such key '" + CString(key) + "' or consumer group '" + CString(group) + "'";
         }
 
         /// <summary>
@@ -220,7 +220,19 @@ namespace PepperX.Core.DataTypes.Engine
         /// <returns>Message.</returns>
         public static string NoGroupForKey(string key, string group)
         {
-            return "NOGROUP No such consumer group '" + group + "' for key name '" + key + "'";
+            return "NOGROUP No such consumer group '" + CString(group) + "' for key name '" + CString(key) + "'";
+        }
+
+        /// <summary>
+        /// A name as Redis formats it with <c>%s</c>: up to its first NUL.
+        /// </summary>
+        /// <param name="name">Name (a key or a group).</param>
+        /// <returns>The name up to its first NUL.</returns>
+        public static string CString(string name)
+        {
+            if (name == null) return String.Empty;
+            int nul = name.IndexOf('\0', StringComparison.Ordinal);
+            return nul < 0 ? name : name.Substring(0, nul);
         }
 
         #endregion

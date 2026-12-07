@@ -2086,14 +2086,15 @@ verify against a server built from B. About 9 agent-days in total, about 4 elaps
 - [x] **M24-11** Postman "Binary and empty keys" folder with saved examples and `pm.test` assertions;
   Newman green.
 - [x] **M24-12** Documentation per M24.7, humanizer pass, no em-dashes.
-- [ ] **M24-13** Tests: T-BIN and T-EMK parity scripts for every family in RESP2 and RESP3 against
+- [x] **M24-13** Tests: T-BIN and T-EMK parity scripts for every family in RESP2 and RESP3 against
   Redis 8.12.1 on both targets; `RedisParityRunner.CleanAsync` and the fuzz cleanup send raw bytes
   (`RawResp.CommandAsync(byte[][])`); `RedisScript.Database` 13 plus a cross-run lock for empty-key
   scripts; the fuzz generator gains a binary key alphabet (`PEPPERX_FUZZ_KEYS=binary`).
-- [ ] **M24-14** Guards and performance: T-BIN-91 source guard; the generic key-position test
+- [x] **M24-14** Guards and performance: T-BIN-91 source guard; the generic key-position test
   (T-BIN-93); 10,000-command binary-key fuzz per seed clean; M21 workloads `get-set-small`,
   `pipeline-16`, and `hash-session` show no change in allocated bytes per op and no latency regression
-  beyond noise; full regression on net10.0.
+  beyond noise; full regression on net10.0 (replaced by the owner's rule: only the affected suites
+  run, no full regression).
 
 **Tests:** T-BIN-01 to 95 and T-EMK-01 to 38, per target, with 2N cases; additions to T-DSH,
 T-SDK, T-PST, and T-EXT (D42): `redis-cli` with escaped binary keys (`"\xff\x00"`) and `""` across every
@@ -3624,6 +3625,12 @@ second empty key in another container is independent (1, Durable); backup, resto
 Memory); `INFO keyspace` and `DBSIZE` count it (1); events for `""` over WebSocket carry `"Key": ""` (1);
 the scripts run in database 13 under the cross-run lock and leave it empty (1).
 
+Added in M24-13: T-BIN-45B, `NOGROUP` errors name a binary key as Redis does, its raw bytes up to the first
+NUL (1); T-EMK-39, bits at the empty key, `BITOP` into, from, and over it (1); T-EMK-40, HyperLogLog at the
+empty key, `PFMERGE` into and from it (1); T-EMK-41, the empty key beside binary keys in `LCS`,
+`SINTERSTORE`, `ZUNIONSTORE`, `RENAME`, `XREAD`, and `COMMAND GETKEYS` (1). T-BIN-91 and T-BIN-93 run once
+in `BinaryKeyGuardSuite`; T-BIN-94 runs per target in `BinaryKeySuite`.
+
 Additions elsewhere: T-DSH binary and empty key display, `keyBase64` calls, and action gating (4);
 T-SDK binary and empty keys in each SDK against both modes (3 per SDK); T-PST the new folder (1).
 
@@ -4704,3 +4711,21 @@ deviation from this plan (new decisions go into §2 as well).
   Merge: no conflicts. Affected suites on the merged tree (AnalyticsProtocol, AnalyticsApi,
   WebsocketProtocol, RespKeyspace, RespHash, SetMemberExpiry, BinaryKeyProtocols on both targets,
   AnalyticsRecorder, DurableHashFieldExpiry, MemoryExpiry): 484 cases, 476 passed, 0 failed, 8 skipped.
+- **2026-12-06: M24-13 and M24-14 merged (branch `m24-tests`).** The fuzz generator gains a binary key
+  alphabet (`PEPPERX_FUZZ_KEYS=binary`: NUL, CR LF, `\xff\x80`, an overlong form, an encoded surrogate,
+  a truncated sequence, valid multi-byte characters) sent as raw bytes with each seed's command sequence
+  kept, and the fuzz cleanup sends keys back as raw bytes; T-BIN-94 runs it per target. The fuzz found
+  that `NOGROUP` errors wrote a binary key as U+FFFD (and NUL as a space): `RedisErrors` now formats key
+  and group as Redis does (up to the first NUL) and `CommandReply.Error` sends codec escapes back as the
+  key's bytes (T-BIN-45B). New empty-key scripts T-EMK-39 (bits), 40 (HyperLogLog), and 41 (the empty
+  key beside binary keys in multi-key commands). `BinaryKeyGuardSuite`: T-BIN-91, a source guard over
+  Core and Server with a reasoned exception list; T-BIN-93, nasty-set keys at the key-spec positions of
+  the parity fixture commands (6,411 commands over 297 names checked, cross-checked with `COMMAND
+  GETKEYS`). Binary-key fuzz at 10,000 commands per seed: 20 of 20 seeds clean on Memory and Durable.
+  Allocation per op unchanged (get-set-small 3,366, pipeline-16 7,019, hash-session 3,618 to 3,619;
+  latency within noise). M24-13 and M24-14 ticked, with affected suites in place of a full regression
+  (owner's rule). Merge: no conflicts. On the merged tree (BinaryKeyGuards, BinaryKeys, EmptyKeys,
+  RespStreamGroup on both targets where they apply, KeyCodec): 301 cases, 295 passed, 0 failed, 6
+  skipped. Open: analytics records REST `?key=%FF` as U+FFFD (`AnalyticsHost` reads the decoded query;
+  on T-BIN-91's exception list); stream group names with invalid bytes show U+FFFD in `NOGROUP` (group
+  names are not keys).

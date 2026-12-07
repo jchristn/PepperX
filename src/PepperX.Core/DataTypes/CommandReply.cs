@@ -121,7 +121,26 @@ namespace PepperX.Core.DataTypes
         {
             if (message == null) throw new ArgumentNullException(nameof(message));
             string clean = message.Replace('\r', ' ').Replace('\n', ' ');
-            return new CommandReply(CommandReplyKindEnum.Error, Encoding.UTF8.GetBytes(clean));
+            return new CommandReply(CommandReplyKindEnum.Error, MessageBytes(clean));
+        }
+
+        /// <summary>
+        /// The bytes of an error message. A key that is not valid UTF-8 appears in a message as codec escapes
+        /// (U+DC80..U+DCFF); Redis writes the key's own bytes, so the escapes go back to those bytes.
+        /// </summary>
+        /// <param name="message">Message.</param>
+        /// <returns>Bytes.</returns>
+        private static byte[] MessageBytes(string message)
+        {
+            if (message.AsSpan().IndexOfAnyInRange('\uD800', '\uDFFF') < 0) return Encoding.UTF8.GetBytes(message);
+            try
+            {
+                return RedisKeyCodec.Encode(message);
+            }
+            catch (ArgumentException)
+            {
+                return Encoding.UTF8.GetBytes(message);
+            }
         }
 
         /// <summary>An integer.</summary>

@@ -1,6 +1,7 @@
 namespace Test.Shared
 {
     using System;
+    using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Globalization;
     using System.Text;
@@ -45,10 +46,17 @@ namespace Test.Shared
         /// </summary>
         public bool EmptyKey { get; set; } = false;
 
+        /// <summary>
+        /// Every script created in this process, in creation order: the parity fixtures the generic key-position test
+        /// (T-BIN-93) reads its commands from.
+        /// </summary>
+        public static IReadOnlyCollection<RedisScript> Created => _Created.ToArray();
+
         #endregion
 
         #region Private-Members
 
+        private static readonly ConcurrentQueue<RedisScript> _Created = new ConcurrentQueue<RedisScript>();
         private readonly List<RedisScriptStep> _Steps = new List<RedisScriptStep>();
 
         #endregion
@@ -62,6 +70,7 @@ namespace Test.Shared
         public RedisScript(string name)
         {
             Name = name ?? String.Empty;
+            _Created.Enqueue(this);
         }
 
         /// <summary>
