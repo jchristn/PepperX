@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import base64
 import json
-from typing import Any, Callable, Dict, List, Optional, Sequence, TypeVar, Union
+from collections.abc import Sequence
+from typing import Any, Callable, TypeVar
 
 from .keys import KeyLike, key_text, key_to_bytes
 from .values import (
@@ -37,7 +38,7 @@ def _int(reply: CommandReply) -> int:
     return reply.as_integer() or 0
 
 
-def _opt_int(reply: CommandReply) -> Optional[int]:
+def _opt_int(reply: CommandReply) -> int | None:
     return reply.as_integer()
 
 
@@ -45,11 +46,11 @@ def _bool(reply: CommandReply) -> bool:
     return bool(reply.as_boolean())
 
 
-def _str(reply: CommandReply) -> Optional[str]:
+def _str(reply: CommandReply) -> str | None:
     return reply.as_string()
 
 
-def _strs(reply: CommandReply) -> List[str]:
+def _strs(reply: CommandReply) -> list[str]:
     return reply.as_string_list()
 
 
@@ -57,11 +58,11 @@ def _double(reply: CommandReply) -> float:
     return reply.as_double() or 0.0
 
 
-def _opt_double(reply: CommandReply) -> Optional[float]:
+def _opt_double(reply: CommandReply) -> float | None:
     return reply.as_double()
 
 
-def _map(reply: CommandReply) -> Dict[str, str]:
+def _map(reply: CommandReply) -> dict[str, str]:
     return {k: v.as_string() or "" for k, v in reply.as_map().items()}
 
 
@@ -70,8 +71,8 @@ def _json(reply: CommandReply) -> Any:
     return None if text is None else json.loads(text)
 
 
-def _samples(reply: CommandReply) -> List[TimeSeriesSample]:
-    result: List[TimeSeriesSample] = []
+def _samples(reply: CommandReply) -> list[TimeSeriesSample]:
+    result: list[TimeSeriesSample] = []
     for item in reply.as_array():
         pair = item.as_array()
         if len(pair) == 2:
@@ -79,11 +80,11 @@ def _samples(reply: CommandReply) -> List[TimeSeriesSample]:
     return result
 
 
-def _matches(reply: CommandReply) -> List[VectorMatch]:
+def _matches(reply: CommandReply) -> list[VectorMatch]:
     return [VectorMatch(element=k, score=v.as_double() or 0.0) for k, v in reply.as_map().items()]
 
 
-def _stream_for_key(streams: Dict[str, CommandReply], key: KeyLike) -> Optional[CommandReply]:
+def _stream_for_key(streams: dict[str, CommandReply], key: KeyLike) -> CommandReply | None:
     """Find one stream's entries in an ``XREAD``/``XREADGROUP`` map reply, whose names are text or,
     in a base64 reply, base64 text."""
     text = key_text(key)
@@ -107,7 +108,7 @@ class DataTypeCommands:
     def _cmd(
         self,
         container: str,
-        key: Optional[KeyLike],
+        key: KeyLike | None,
         command: str,
         arguments: Sequence[Argument],
         convert: Callable[[CommandReply], T],
@@ -126,7 +127,7 @@ class DataTypeCommands:
 
     # ------------------------------------------------------------------------- hashes
 
-    def hash_set(self, container: str, key: KeyLike, fields: Dict[str, Argument]) -> Any:
+    def hash_set(self, container: str, key: KeyLike, fields: dict[str, Argument]) -> Any:
         """``HSET``: set fields and return how many were new (int)."""
         return self._cmd(container, key, "HSET", _flatten_fields(fields), _int)
 
@@ -184,9 +185,9 @@ class DataTypeCommands:
 
     # -------------------------------------------------------------------- sorted sets
 
-    def sorted_set_add(self, container: str, key: KeyLike, members: Dict[str, float]) -> Any:
+    def sorted_set_add(self, container: str, key: KeyLike, members: dict[str, float]) -> Any:
         """``ZADD``: add or update members with scores and return how many were new (int)."""
-        arguments: List[Argument] = []
+        arguments: list[Argument] = []
         for member, score in members.items():
             arguments.append(score)
             arguments.append(member)
@@ -204,7 +205,7 @@ class DataTypeCommands:
         self, container: str, key: KeyLike, start: int = 0, stop: int = -1, descending: bool = False
     ) -> Any:
         """``ZRANGE ... WITHSCORES``: members and scores by rank (List[SortedSetEntry])."""
-        arguments: List[Argument] = [start, stop]
+        arguments: list[Argument] = [start, stop]
         if descending:
             arguments.append("REV")
         arguments.append("WITHSCORES")
@@ -220,17 +221,17 @@ class DataTypeCommands:
         self,
         container: str,
         key: KeyLike,
-        fields: Union[Dict[str, Argument], Sequence[Argument]],
+        fields: dict[str, Argument] | Sequence[Argument],
         id: str = "*",
     ) -> Any:
         """``XADD``: append an entry and return its id (str)."""
         return self._cmd(container, key, "XADD", [id, *_flatten_fields(fields)], lambda r: r.as_string() or "")
 
     def stream_range(
-        self, container: str, key: KeyLike, start: str = "-", end: str = "+", count: Optional[int] = None
+        self, container: str, key: KeyLike, start: str = "-", end: str = "+", count: int | None = None
     ) -> Any:
         """``XRANGE``: entries between two ids (List[StreamEntry])."""
-        arguments: List[Argument] = [start, end]
+        arguments: list[Argument] = [start, end]
         if count is not None:
             arguments += ["COUNT", count]
         return self._cmd(container, key, "XRANGE", arguments, _stream_entries)
@@ -243,7 +244,7 @@ class DataTypeCommands:
         self, container: str, key: KeyLike, group: str, id: str = "$", mk_stream: bool = True
     ) -> Any:
         """``XGROUP CREATE``: create a consumer group starting after ``id`` (None)."""
-        arguments: List[Argument] = ["CREATE", group, id]
+        arguments: list[Argument] = ["CREATE", group, id]
         if mk_stream:
             arguments.append("MKSTREAM")
         return self._cmd(container, key, "XGROUP", arguments, _none)
@@ -253,9 +254,9 @@ class DataTypeCommands:
     ) -> Any:
         """``XREADGROUP``: read entries for a consumer; ``>`` reads new ones (List[StreamEntry])."""
         stream_key: Argument = key if isinstance(key, str) else key_to_bytes(key)
-        arguments: List[Argument] = ["GROUP", group, consumer, "COUNT", count, "STREAMS", stream_key, id]
+        arguments: list[Argument] = ["GROUP", group, consumer, "COUNT", count, "STREAMS", stream_key, id]
 
-        def convert(reply: CommandReply) -> List[StreamEntry]:
+        def convert(reply: CommandReply) -> list[StreamEntry]:
             if reply.is_null:
                 return []
             streams = reply.as_map()
@@ -274,7 +275,7 @@ class DataTypeCommands:
         """``JSON.SET``: set the document (or the part at ``path``) to ``value`` (bool)."""
         return self._cmd(container, key, "JSON.SET", [path, json.dumps(value)], lambda r: r.as_string() == "OK")
 
-    def json_get(self, container: str, key: KeyLike, path: Optional[str] = None) -> Any:
+    def json_get(self, container: str, key: KeyLike, path: str | None = None) -> Any:
         """``JSON.GET``: the document, or with a ``$`` path the array of matches, or None (Any)."""
         return self._cmd(container, key, "JSON.GET", [path] if path else [], _json)
 
@@ -298,11 +299,11 @@ class DataTypeCommands:
         self,
         container: str,
         key: KeyLike,
-        retention_ms: Optional[int] = None,
-        labels: Optional[Dict[str, str]] = None,
+        retention_ms: int | None = None,
+        labels: dict[str, str] | None = None,
     ) -> Any:
         """``TS.CREATE``: create a series with optional retention and labels (None)."""
-        arguments: List[Argument] = []
+        arguments: list[Argument] = []
         if retention_ms is not None:
             arguments += ["RETENTION", retention_ms]
         if labels:
@@ -310,7 +311,7 @@ class DataTypeCommands:
             arguments += _flatten_fields(dict(labels))
         return self._cmd(container, key, "TS.CREATE", arguments, _none)
 
-    def time_series_add(self, container: str, key: KeyLike, value: float, timestamp: Union[int, str] = "*") -> Any:
+    def time_series_add(self, container: str, key: KeyLike, value: float, timestamp: int | str = "*") -> Any:
         """``TS.ADD``: add a sample (``*`` is now) and return its timestamp in ms (int)."""
         return self._cmd(container, key, "TS.ADD", [timestamp, value], _int)
 
@@ -318,13 +319,13 @@ class DataTypeCommands:
         self,
         container: str,
         key: KeyLike,
-        from_timestamp: Union[int, str] = "-",
-        to_timestamp: Union[int, str] = "+",
-        aggregation: Optional[str] = None,
-        bucket_ms: Optional[int] = None,
+        from_timestamp: int | str = "-",
+        to_timestamp: int | str = "+",
+        aggregation: str | None = None,
+        bucket_ms: int | None = None,
     ) -> Any:
         """``TS.RANGE``: samples between two timestamps, optionally aggregated (List[TimeSeriesSample])."""
-        arguments: List[Argument] = [from_timestamp, to_timestamp]
+        arguments: list[Argument] = [from_timestamp, to_timestamp]
         if aggregation:
             arguments += ["AGGREGATION", aggregation, bucket_ms if bucket_ms is not None else 1000]
         return self._cmd(container, key, "TS.RANGE", arguments, _samples)
@@ -337,19 +338,19 @@ class DataTypeCommands:
         key: KeyLike,
         element: str,
         vector: Sequence[float],
-        attributes: Optional[Any] = None,
+        attributes: Any | None = None,
     ) -> Any:
         """``VADD``: add or update an element with its vector and JSON attributes (bool: added)."""
-        arguments: List[Argument] = ["VALUES", len(vector), *[float(v) for v in vector], element]
+        arguments: list[Argument] = ["VALUES", len(vector), *[float(v) for v in vector], element]
         if attributes is not None:
             arguments += ["SETATTR", json.dumps(attributes)]
         return self._cmd(container, key, "VADD", arguments, _bool)
 
     def vector_similar(
-        self, container: str, key: KeyLike, query: Union[Sequence[float], str], count: int = 10
+        self, container: str, key: KeyLike, query: Sequence[float] | str, count: int = 10
     ) -> Any:
         """``VSIM``: the elements most similar to a vector or to an element (List[VectorMatch])."""
-        arguments: List[Argument]
+        arguments: list[Argument]
         if isinstance(query, str):
             arguments = ["ELE", query]
         else:

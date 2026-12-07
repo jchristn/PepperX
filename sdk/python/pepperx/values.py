@@ -13,9 +13,10 @@ import base64
 import binascii
 import json
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, ClassVar, Dict, List, Optional, Sequence, Type, Union
+from typing import Any, ClassVar, Union
 
 from .keys import KeyLike, key_fields, key_from_base64, key_from_wire, key_text, key_to_bytes
 from .models import ValueType, _parse_optional_datetime, format_expiry
@@ -48,7 +49,7 @@ def _score_from_wire(value: Any) -> float:
     raise ValueError(f"Not a score: {value!r}")
 
 
-def _score_to_wire(value: float) -> Union[float, int, str]:
+def _score_to_wire(value: float) -> float | int | str:
     """Render a score for the wire, using strings for infinities."""
     if math.isinf(value):
         return "inf" if value > 0 else "-inf"
@@ -75,10 +76,10 @@ class ValueEnvelope:
 
     TYPE: ClassVar[ValueType] = ValueType.STRING
 
-    encoding: Optional[str] = None
+    encoding: str | None = None
     count: int = 0
     truncated: bool = False
-    raw: Optional[Dict[str, Any]] = field(default=None, repr=False, compare=False)
+    raw: dict[str, Any] | None = field(default=None, repr=False, compare=False)
 
     @property
     def type(self) -> ValueType:
@@ -94,9 +95,9 @@ class ValueEnvelope:
         """Return the bytes of a string taken from this envelope, decoding base64 when it applies."""
         return base64.b64decode(text) if self.is_base64 else text.encode("utf-8")
 
-    def to_wire(self) -> Dict[str, Any]:
+    def to_wire(self) -> dict[str, Any]:
         """Serialize to the envelope JSON object the server accepts on write."""
-        body: Dict[str, Any] = {"Type": self.type.value}
+        body: dict[str, Any] = {"Type": self.type.value}
         if self.encoding:
             body["Encoding"] = self.encoding
         self._write_body(body)
@@ -106,16 +107,16 @@ class ValueEnvelope:
         """Serialize to envelope JSON text."""
         return json.dumps(self.to_wire())
 
-    def _write_body(self, body: Dict[str, Any]) -> None:
+    def _write_body(self, body: dict[str, Any]) -> None:
         """Add the type-specific members to ``body``."""
         raise NotImplementedError
 
-    def _read_body(self, data: Dict[str, Any]) -> None:
+    def _read_body(self, data: dict[str, Any]) -> None:
         """Populate the type-specific members from ``data``."""
         raise NotImplementedError
 
     @staticmethod
-    def parse(data: Union[str, bytes, Dict[str, Any]]) -> "ValueEnvelope":
+    def parse(data: str | bytes | dict[str, Any]) -> ValueEnvelope:
         """Parse an envelope (JSON text or a decoded object) into its typed subclass."""
         if isinstance(data, (str, bytes)):
             data = json.loads(data)
@@ -140,17 +141,17 @@ class HashValue(ValueEnvelope):
 
     TYPE: ClassVar[ValueType] = ValueType.HASH
 
-    fields: Dict[str, str] = field(default_factory=dict)
-    field_expires_utc: Dict[str, datetime] = field(default_factory=dict)
+    fields: dict[str, str] = field(default_factory=dict)
+    field_expires_utc: dict[str, datetime] = field(default_factory=dict)
 
-    def _write_body(self, body: Dict[str, Any]) -> None:
+    def _write_body(self, body: dict[str, Any]) -> None:
         body["Value"] = dict(self.fields)
         if self.field_expires_utc:
             body["FieldExpiresUtc"] = {k: format_expiry(v) for k, v in self.field_expires_utc.items()}
 
-    def _read_body(self, data: Dict[str, Any]) -> None:
+    def _read_body(self, data: dict[str, Any]) -> None:
         self.fields = dict(data.get("Value") or {})
-        expires: Dict[str, datetime] = {}
+        expires: dict[str, datetime] = {}
         for name, text in (data.get("FieldExpiresUtc") or {}).items():
             parsed = _parse_optional_datetime(text)
             if parsed is not None:
@@ -164,12 +165,12 @@ class ListValue(ValueEnvelope):
 
     TYPE: ClassVar[ValueType] = ValueType.LIST
 
-    items: List[str] = field(default_factory=list)
+    items: list[str] = field(default_factory=list)
 
-    def _write_body(self, body: Dict[str, Any]) -> None:
+    def _write_body(self, body: dict[str, Any]) -> None:
         body["Value"] = list(self.items)
 
-    def _read_body(self, data: Dict[str, Any]) -> None:
+    def _read_body(self, data: dict[str, Any]) -> None:
         self.items = list(data.get("Value") or [])
 
 
@@ -179,12 +180,12 @@ class SetValue(ValueEnvelope):
 
     TYPE: ClassVar[ValueType] = ValueType.SET
 
-    members: List[str] = field(default_factory=list)
+    members: list[str] = field(default_factory=list)
 
-    def _write_body(self, body: Dict[str, Any]) -> None:
+    def _write_body(self, body: dict[str, Any]) -> None:
         body["Value"] = list(self.members)
 
-    def _read_body(self, data: Dict[str, Any]) -> None:
+    def _read_body(self, data: dict[str, Any]) -> None:
         self.members = list(data.get("Value") or [])
 
 
@@ -202,12 +203,12 @@ class SortedSetValue(ValueEnvelope):
 
     TYPE: ClassVar[ValueType] = ValueType.SORTED_SET
 
-    entries: List[SortedSetEntry] = field(default_factory=list)
+    entries: list[SortedSetEntry] = field(default_factory=list)
 
-    def _write_body(self, body: Dict[str, Any]) -> None:
+    def _write_body(self, body: dict[str, Any]) -> None:
         body["Value"] = [{"Member": e.member, "Score": _score_to_wire(e.score)} for e in self.entries]
 
-    def _read_body(self, data: Dict[str, Any]) -> None:
+    def _read_body(self, data: dict[str, Any]) -> None:
         self.entries = [
             SortedSetEntry(member=e.get("Member", ""), score=_score_from_wire(e.get("Score", 0)))
             for e in (data.get("Value") or [])
@@ -219,9 +220,9 @@ class StreamEntry:
     """A stream entry. ``fields`` is a flat list of field, value pairs (names may repeat)."""
 
     id: str = ""
-    fields: List[str] = field(default_factory=list)
+    fields: list[str] = field(default_factory=list)
 
-    def field_map(self) -> Dict[str, str]:
+    def field_map(self) -> dict[str, str]:
         """Return the fields as a dictionary; a repeated name keeps its last value."""
         return {self.fields[i]: self.fields[i + 1] for i in range(0, len(self.fields) - 1, 2)}
 
@@ -232,8 +233,8 @@ class StreamGroup:
 
     name: str = ""
     last_delivered_id: str = "0-0"
-    entries_read: Optional[int] = None
-    consumers: List[str] = field(default_factory=list)
+    entries_read: int | None = None
+    consumers: list[str] = field(default_factory=list)
     pending: int = 0
 
 
@@ -243,22 +244,22 @@ class StreamValue(ValueEnvelope):
 
     TYPE: ClassVar[ValueType] = ValueType.STREAM
 
-    last_id: Optional[str] = None
-    entries: List[StreamEntry] = field(default_factory=list)
-    groups: List[StreamGroup] = field(default_factory=list)
+    last_id: str | None = None
+    entries: list[StreamEntry] = field(default_factory=list)
+    groups: list[StreamGroup] = field(default_factory=list)
 
-    def _write_body(self, body: Dict[str, Any]) -> None:
+    def _write_body(self, body: dict[str, Any]) -> None:
         body["Value"] = [{"Id": e.id, "Fields": list(e.fields)} for e in self.entries]
         if self.groups:
-            groups: List[Dict[str, Any]] = []
+            groups: list[dict[str, Any]] = []
             for g in self.groups:
-                item: Dict[str, Any] = {"Name": g.name, "LastDeliveredId": g.last_delivered_id}
+                item: dict[str, Any] = {"Name": g.name, "LastDeliveredId": g.last_delivered_id}
                 if g.entries_read is not None:
                     item["EntriesRead"] = g.entries_read
                 groups.append(item)
             body["Groups"] = groups
 
-    def _read_body(self, data: Dict[str, Any]) -> None:
+    def _read_body(self, data: dict[str, Any]) -> None:
         self.last_id = data.get("LastId")
         self.entries = [
             StreamEntry(id=e.get("Id", ""), fields=list(e.get("Fields") or [])) for e in (data.get("Value") or [])
@@ -283,10 +284,10 @@ class JsonValue(ValueEnvelope):
 
     document: Any = None
 
-    def _write_body(self, body: Dict[str, Any]) -> None:
+    def _write_body(self, body: dict[str, Any]) -> None:
         body["Value"] = self.document
 
-    def _read_body(self, data: Dict[str, Any]) -> None:
+    def _read_body(self, data: dict[str, Any]) -> None:
         self.document = data.get("Value")
 
 
@@ -294,12 +295,12 @@ class JsonValue(ValueEnvelope):
 class TimeSeriesRule:
     """A compaction rule from a time series into a destination series."""
 
-    destination_key: Optional[KeyLike] = ""
+    destination_key: KeyLike | None = ""
     aggregation: str = "avg"
     bucket_duration: int = 0
     align_timestamp: int = 0
-    state: Optional[str] = None
-    destination_key_bytes: Optional[bytes] = None
+    state: str | None = None
+    destination_key_bytes: bytes | None = None
     """The destination key's exact bytes when read from the server (``DestinationKeyBase64`` for a
     key that is not valid UTF-8, in which case ``destination_key`` is None)."""
 
@@ -322,18 +323,18 @@ class TimeSeriesValue(ValueEnvelope):
     TYPE: ClassVar[ValueType] = ValueType.TIME_SERIES
 
     retention: int = 0
-    chunk_size: Optional[int] = None
-    chunk_encoding: Optional[str] = None
-    duplicate_policy: Optional[str] = None
-    ignore_max_time_diff: Optional[int] = None
-    ignore_max_val_diff: Optional[float] = None
-    labels: Dict[str, str] = field(default_factory=dict)
-    source_key: Optional[KeyLike] = None
-    source_key_bytes: Optional[bytes] = None
-    rules: List[TimeSeriesRule] = field(default_factory=list)
-    samples: List[TimeSeriesSample] = field(default_factory=list)
+    chunk_size: int | None = None
+    chunk_encoding: str | None = None
+    duplicate_policy: str | None = None
+    ignore_max_time_diff: int | None = None
+    ignore_max_val_diff: float | None = None
+    labels: dict[str, str] = field(default_factory=dict)
+    source_key: KeyLike | None = None
+    source_key_bytes: bytes | None = None
+    rules: list[TimeSeriesRule] = field(default_factory=list)
+    samples: list[TimeSeriesSample] = field(default_factory=list)
 
-    def _write_body(self, body: Dict[str, Any]) -> None:
+    def _write_body(self, body: dict[str, Any]) -> None:
         body["Retention"] = self.retention
         optional = {
             "ChunkSize": self.chunk_size,
@@ -348,10 +349,10 @@ class TimeSeriesValue(ValueEnvelope):
         source = self.source_key if self.source_key is not None else self.source_key_bytes
         body.update(key_fields(source, "SourceKey"))
         body["Labels"] = dict(self.labels)
-        rules: List[Dict[str, Any]] = []
+        rules: list[dict[str, Any]] = []
         for rule in self.rules:
             destination = rule.destination_key if rule.destination_key is not None else rule.destination_key_bytes
-            item: Dict[str, Any] = key_fields(destination if destination is not None else "", "DestinationKey")
+            item: dict[str, Any] = key_fields(destination if destination is not None else "", "DestinationKey")
             item.update({
                 "Aggregation": rule.aggregation,
                 "BucketDuration": rule.bucket_duration,
@@ -363,7 +364,7 @@ class TimeSeriesValue(ValueEnvelope):
         body["Rules"] = rules
         body["Value"] = [[s.timestamp, _score_to_wire(s.value)] for s in self.samples]
 
-    def _read_body(self, data: Dict[str, Any]) -> None:
+    def _read_body(self, data: dict[str, Any]) -> None:
         self.retention = int(data.get("Retention") or 0)
         self.chunk_size = data.get("ChunkSize")
         self.chunk_encoding = data.get("ChunkEncoding")
@@ -398,7 +399,7 @@ class VectorElement:
     """
 
     element: str = ""
-    vector: List[float] = field(default_factory=list)
+    vector: list[float] = field(default_factory=list)
     attributes: Any = None
 
 
@@ -409,25 +410,25 @@ class VectorSetValue(ValueEnvelope):
     TYPE: ClassVar[ValueType] = ValueType.VECTOR_SET
 
     dimensions: int = 0
-    quantization: Optional[str] = None
-    m: Optional[int] = None
-    elements: List[VectorElement] = field(default_factory=list)
+    quantization: str | None = None
+    m: int | None = None
+    elements: list[VectorElement] = field(default_factory=list)
 
-    def _write_body(self, body: Dict[str, Any]) -> None:
+    def _write_body(self, body: dict[str, Any]) -> None:
         body["Dimensions"] = self.dimensions
         if self.quantization is not None:
             body["Quantization"] = self.quantization
         if self.m is not None:
             body["M"] = self.m
-        items: List[Dict[str, Any]] = []
+        items: list[dict[str, Any]] = []
         for e in self.elements:
-            item: Dict[str, Any] = {"Element": e.element, "Vector": list(e.vector)}
+            item: dict[str, Any] = {"Element": e.element, "Vector": list(e.vector)}
             if e.attributes is not None:
                 item["Attributes"] = e.attributes
             items.append(item)
         body["Value"] = items
 
-    def _read_body(self, data: Dict[str, Any]) -> None:
+    def _read_body(self, data: dict[str, Any]) -> None:
         self.dimensions = int(data.get("Dimensions") or 0)
         self.quantization = data.get("Quantization")
         self.m = data.get("M")
@@ -450,18 +451,18 @@ class SketchValue(ValueEnvelope):
     copy of one that was read: :meth:`to_wire` returns the envelope as received.
     """
 
-    parameters: Dict[str, Any] = field(default_factory=dict)
+    parameters: dict[str, Any] = field(default_factory=dict)
     counters: Any = None
-    info: Dict[str, Any] = field(default_factory=dict)
-    header: Optional[str] = None
+    info: dict[str, Any] = field(default_factory=dict)
+    header: str | None = None
     data: str = ""
 
-    def to_wire(self) -> Dict[str, Any]:
+    def to_wire(self) -> dict[str, Any]:
         if self.raw is not None:
             return dict(self.raw)
         return super().to_wire()
 
-    def _write_body(self, body: Dict[str, Any]) -> None:
+    def _write_body(self, body: dict[str, Any]) -> None:
         body["Count"] = self.count
         body["Parameters"] = dict(self.parameters)
         if self.counters is not None:
@@ -470,7 +471,7 @@ class SketchValue(ValueEnvelope):
             body["Header"] = self.header
         body["Value"] = self.data
 
-    def _read_body(self, data: Dict[str, Any]) -> None:
+    def _read_body(self, data: dict[str, Any]) -> None:
         self.parameters = dict(data.get("Parameters") or {})
         self.counters = data.get("Counters")
         self.info = dict(data.get("Info") or {})
@@ -485,12 +486,12 @@ class BloomFilterValue(SketchValue):
     TYPE: ClassVar[ValueType] = ValueType.BLOOM_FILTER
 
     @property
-    def capacity(self) -> Optional[int]:
+    def capacity(self) -> int | None:
         """Configured capacity, from ``Info``."""
         return self.info.get("Capacity")
 
     @property
-    def items_inserted(self) -> Optional[int]:
+    def items_inserted(self) -> int | None:
         """Items inserted so far, from ``Info``."""
         return self.info.get("Number of items inserted")
 
@@ -502,7 +503,7 @@ class CuckooFilterValue(SketchValue):
     TYPE: ClassVar[ValueType] = ValueType.CUCKOO_FILTER
 
     @property
-    def items_inserted(self) -> Optional[int]:
+    def items_inserted(self) -> int | None:
         """Items currently inserted, from ``Counters``."""
         return self.counters.get("NumItems") if isinstance(self.counters, dict) else None
 
@@ -514,12 +515,12 @@ class CountMinSketchValue(SketchValue):
     TYPE: ClassVar[ValueType] = ValueType.COUNT_MIN_SKETCH
 
     @property
-    def width(self) -> Optional[int]:
+    def width(self) -> int | None:
         """Counters per row."""
         return self.parameters.get("Width")
 
     @property
-    def depth(self) -> Optional[int]:
+    def depth(self) -> int | None:
         """Number of rows."""
         return self.parameters.get("Depth")
 
@@ -531,22 +532,22 @@ class TopKValue(SketchValue):
     TYPE: ClassVar[ValueType] = ValueType.TOP_K
 
     @property
-    def k(self) -> Optional[int]:
+    def k(self) -> int | None:
         """Number of top items kept."""
         return self.parameters.get("K")
 
     @property
-    def width(self) -> Optional[int]:
+    def width(self) -> int | None:
         """Counters per array."""
         return self.parameters.get("Width")
 
     @property
-    def depth(self) -> Optional[int]:
+    def depth(self) -> int | None:
         """Number of arrays."""
         return self.parameters.get("Depth")
 
     @property
-    def decay(self) -> Optional[float]:
+    def decay(self) -> float | None:
         """Decay probability."""
         return self.parameters.get("Decay")
 
@@ -558,12 +559,12 @@ class TDigestValue(SketchValue):
     TYPE: ClassVar[ValueType] = ValueType.T_DIGEST
 
     @property
-    def compression(self) -> Optional[int]:
+    def compression(self) -> int | None:
         """Compression parameter."""
         return self.parameters.get("Compression")
 
 
-_ENVELOPE_TYPES: Dict[str, Type[ValueEnvelope]] = {
+_ENVELOPE_TYPES: dict[str, type[ValueEnvelope]] = {
     cls.TYPE.value: cls
     for cls in (
         HashValue,
@@ -591,16 +592,16 @@ class ValueReadResult:
     ``data``. ``version`` changes on every write and is the version a transaction can watch.
     """
 
-    key: Optional[str] = ""
+    key: str | None = ""
     value_type: ValueType = ValueType.STRING
     version: int = 0
     member_count: int = 0
     truncated: bool = False
-    expires_utc: Optional[datetime] = None
-    extent_id: Optional[str] = None
-    value: Optional[ValueEnvelope] = None
-    data: Optional[bytes] = None
-    key_bytes: Optional[bytes] = None
+    expires_utc: datetime | None = None
+    extent_id: str | None = None
+    value: ValueEnvelope | None = None
+    data: bytes | None = None
+    key_bytes: bytes | None = None
     """The key's exact bytes; ``key`` is None when they are not valid UTF-8."""
 
 
@@ -619,21 +620,21 @@ class CommandRequest:
     """
 
     command: str = ""
-    arguments: List[Argument] = field(default_factory=list)
-    key: Optional[KeyLike] = None
-    argument_encoding: Optional[str] = None
+    arguments: list[Argument] = field(default_factory=list)
+    key: KeyLike | None = None
+    argument_encoding: str | None = None
 
-    def to_wire(self) -> Dict[str, Any]:
+    def to_wire(self) -> dict[str, Any]:
         """Serialize to the JSON shape the server expects."""
         encoding, arguments = _wire_arguments(self.arguments, self.argument_encoding)
-        body: Dict[str, Any] = {"Command": self.command, "Arguments": arguments}
+        body: dict[str, Any] = {"Command": self.command, "Arguments": arguments}
         body.update(key_fields(self.key))
         if encoding:
             body["ArgumentEncoding"] = encoding
         return body
 
 
-def _wire_arguments(arguments: Sequence[Argument], encoding: Optional[str]) -> "tuple[Optional[str], List[Any]]":
+def _wire_arguments(arguments: Sequence[Argument], encoding: str | None) -> tuple[str | None, list[Any]]:
     """Render arguments for the wire, switching to base64 when a bytes argument is not valid UTF-8.
 
     With ``Base64`` (set by the caller or chosen here) strings are base64 text: the caller's strings
@@ -643,7 +644,7 @@ def _wire_arguments(arguments: Sequence[Argument], encoding: Optional[str]) -> "
     base64_requested = (encoding or "").lower() == BASE64.lower()
     needs_base64 = any(isinstance(a, (str, bytes, bytearray, memoryview)) and key_text(a) is None for a in arguments)
     if base64_requested or needs_base64:
-        rendered: List[Any] = []
+        rendered: list[Any] = []
         for a in arguments:
             if isinstance(a, (bytes, bytearray, memoryview)):
                 rendered.append(base64.b64encode(bytes(a)).decode("ascii"))
@@ -665,7 +666,7 @@ class CommandReply:
     ``{"Error": "..."}`` (see :attr:`is_error`).
     """
 
-    def __init__(self, raw: Any, reply_encoding: Optional[str] = None) -> None:
+    def __init__(self, raw: Any, reply_encoding: str | None = None) -> None:
         self.raw = raw
         self.reply_encoding = reply_encoding
 
@@ -678,7 +679,7 @@ class CommandReply:
         return NotImplemented
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "CommandReply":
+    def from_wire(data: dict[str, Any]) -> CommandReply:
         """Build from a ``{"Reply": ..., "ReplyEncoding": ...}`` body."""
         return CommandReply(data.get("Reply"), data.get("ReplyEncoding"))
 
@@ -698,7 +699,7 @@ class CommandReply:
         return isinstance(self.raw, dict) and len(self.raw) == 1 and isinstance(self.raw.get("Error"), str)
 
     @property
-    def error_message(self) -> Optional[str]:
+    def error_message(self) -> str | None:
         """The Redis error text of an in-place error, or None."""
         return str(self.raw["Error"]) if self.is_error else None
 
@@ -710,7 +711,7 @@ class CommandReply:
         except (binascii.Error, ValueError):
             return value
 
-    def as_string(self) -> Optional[str]:
+    def as_string(self) -> str | None:
         """The reply as text; numbers render as text and nil is None."""
         value = self.raw
         if value is None:
@@ -723,7 +724,7 @@ class CommandReply:
             return json.dumps(value)
         return json.dumps(value)
 
-    def as_bytes(self) -> Optional[bytes]:
+    def as_bytes(self) -> bytes | None:
         """The reply as bytes, decoding base64 when the reply is encoded."""
         value = self.raw
         if value is None:
@@ -733,7 +734,7 @@ class CommandReply:
         text = self.as_string()
         return text.encode("utf-8") if text is not None else None
 
-    def as_integer(self) -> Optional[int]:
+    def as_integer(self) -> int | None:
         """The reply as an integer (a number or a numeric string); nil is None."""
         value = self.raw
         if value is None:
@@ -748,7 +749,7 @@ class CommandReply:
             return int(self._text(value))
         raise TypeError(f"The reply is not an integer: {value!r}")
 
-    def as_double(self) -> Optional[float]:
+    def as_double(self) -> float | None:
         """The reply as a float (a number, a numeric string, ``inf``, ``-inf``, or ``nan``)."""
         value = self.raw
         if value is None:
@@ -759,7 +760,7 @@ class CommandReply:
             return float(value)
         raise TypeError(f"The reply is not a number: {value!r}")
 
-    def as_boolean(self) -> Optional[bool]:
+    def as_boolean(self) -> bool | None:
         """The reply as a boolean (a boolean or the integers 0 and 1)."""
         value = self.raw
         if value is None:
@@ -772,7 +773,7 @@ class CommandReply:
             return self._text(value).upper() in ("OK", "1", "TRUE")
         raise TypeError(f"The reply is not a boolean: {value!r}")
 
-    def as_array(self) -> List["CommandReply"]:
+    def as_array(self) -> list[CommandReply]:
         """The reply as a list of replies; nil is an empty list."""
         value = self.raw
         if value is None:
@@ -783,7 +784,7 @@ class CommandReply:
             return [CommandReply([k, v], self.reply_encoding) for k, v in value.items()]
         raise TypeError(f"The reply is not an array: {value!r}")
 
-    def as_map(self) -> Dict[str, "CommandReply"]:
+    def as_map(self) -> dict[str, CommandReply]:
         """The reply as a map.
 
         Accepts a JSON object, an array of ``[key, value]`` pairs, or a flat array of alternating keys
@@ -807,7 +808,7 @@ class CommandReply:
                 }
         raise TypeError(f"The reply is not a map: {value!r}")
 
-    def as_string_list(self) -> List[str]:
+    def as_string_list(self) -> list[str]:
         """The reply as a list of strings (nil items become empty strings)."""
         return [item.as_string() or "" for item in self.as_array()]
 
@@ -823,7 +824,7 @@ def _reply_text(reply: CommandReply) -> str:
     return reply.as_string() or ""
 
 
-def _reply_float(reply: Optional[CommandReply]) -> Optional[float]:
+def _reply_float(reply: CommandReply | None) -> float | None:
     if reply is None or reply.is_null or isinstance(reply.raw, (list, dict)):
         return None
     if isinstance(reply.raw, bool):
@@ -834,14 +835,14 @@ def _reply_float(reply: Optional[CommandReply]) -> Optional[float]:
         return None
 
 
-def _reply_int(reply: Optional[CommandReply]) -> Optional[int]:
+def _reply_int(reply: CommandReply | None) -> int | None:
     value = _reply_float(reply)
     if value is None or math.isnan(value) or math.isinf(value):
         return None
     return int(value)
 
 
-def _reply_strings(reply: Optional[CommandReply]) -> List[str]:
+def _reply_strings(reply: CommandReply | None) -> list[str]:
     if reply is None or reply.is_null:
         return []
     if isinstance(reply.raw, list):
@@ -849,7 +850,7 @@ def _reply_strings(reply: Optional[CommandReply]) -> List[str]:
     return [_reply_text(reply)]
 
 
-def _prefix_bytes(reply: Optional[CommandReply]) -> List[bytes]:
+def _prefix_bytes(reply: CommandReply | None) -> list[bytes]:
     """The exact bytes of each index prefix (base64-decoded when the reply is base64)."""
     if reply is None or reply.is_null:
         return []
@@ -870,8 +871,8 @@ class SearchIndexAttribute:
     identifier: str = ""
     attribute: str = ""
     type: str = ""
-    flags: List[str] = field(default_factory=list)
-    options: Dict[str, str] = field(default_factory=dict)
+    flags: list[str] = field(default_factory=list)
+    options: dict[str, str] = field(default_factory=dict)
 
     @property
     def sortable(self) -> bool:
@@ -882,7 +883,7 @@ class SearchIndexAttribute:
         """Whether the attribute carries ``flag``, ignoring case."""
         return flag.upper() in self.flags
 
-    def option(self, name: str) -> Optional[str]:
+    def option(self, name: str) -> str | None:
         """A keyed option, ignoring case, or None."""
         for key, value in self.options.items():
             if key.lower() == name.lower():
@@ -901,7 +902,7 @@ class SearchIndexAttribute:
             self.options[name] = value
 
     @staticmethod
-    def from_reply(reply: CommandReply) -> "SearchIndexAttribute":
+    def from_reply(reply: CommandReply) -> SearchIndexAttribute:
         """Parse one attribute: a flat array (PepperX, and Redis over RESP2) with value-less flags
         between the keyed options, or a map (Redis over RESP3) with the flags under ``flags``."""
         attribute = SearchIndexAttribute()
@@ -940,14 +941,14 @@ class SearchIndexInfo:
     """
 
     index_name: str = ""
-    index_options: List[str] = field(default_factory=list)
+    index_options: list[str] = field(default_factory=list)
     key_type: str = ""
-    prefixes: List[Optional[str]] = field(default_factory=list)
-    prefixes_bytes: List[bytes] = field(default_factory=list)
-    filter: Optional[str] = None
-    default_language: Optional[str] = None
+    prefixes: list[str | None] = field(default_factory=list)
+    prefixes_bytes: list[bytes] = field(default_factory=list)
+    filter: str | None = None
+    default_language: str | None = None
     default_score: float = 1.0
-    attributes: List[SearchIndexAttribute] = field(default_factory=list)
+    attributes: list[SearchIndexAttribute] = field(default_factory=list)
     num_docs: int = 0
     max_doc_id: int = 0
     num_terms: int = 0
@@ -958,9 +959,9 @@ class SearchIndexInfo:
     total_indexing_time_ms: float = 0.0
     total_index_memory_mb: float = 0.0
     number_of_uses: int = 0
-    fields: Dict[str, CommandReply] = field(default_factory=dict)
+    fields: dict[str, CommandReply] = field(default_factory=dict)
 
-    def attribute(self, name: str) -> Optional[SearchIndexAttribute]:
+    def attribute(self, name: str) -> SearchIndexAttribute | None:
         """An attribute by attribute name or identifier, ignoring case, or None."""
         for attribute in self.attributes:
             if name.lower() in (attribute.attribute.lower(), attribute.identifier.lower()):
@@ -968,7 +969,7 @@ class SearchIndexInfo:
         return None
 
     @staticmethod
-    def from_reply(reply: Union[CommandReply, Any]) -> "SearchIndexInfo":
+    def from_reply(reply: CommandReply | Any) -> SearchIndexInfo:
         """Parse an ``FT.INFO`` reply: a map (a JSON object, as PepperX sends and Redis sends over
         RESP3) or a flat array of alternating names and values (Redis's RESP2 shape). A plain JSON
         value (for example the REST route's body) is accepted too. Numbers may be JSON numbers or text.
@@ -1026,8 +1027,8 @@ class SearchIndexInfo:
         if not isinstance(encoded, list):
             return
         text = list(self.prefixes) + [None] * max(0, len(encoded) - len(self.prefixes))
-        prefixes: List[Optional[str]] = []
-        prefixes_bytes: List[bytes] = []
+        prefixes: list[str | None] = []
+        prefixes_bytes: list[bytes] = []
         for i, item in enumerate(encoded):
             if isinstance(item, str):
                 prefixes.append(None)
@@ -1046,9 +1047,9 @@ class TransactionWatch:
     key: KeyLike = ""
     version: int = 0
 
-    def to_wire(self) -> Dict[str, Any]:
+    def to_wire(self) -> dict[str, Any]:
         """Serialize to ``{"Key": ..., "Version": ...}``, or ``KeyBase64`` for a key that is not text."""
-        body: Dict[str, Any] = key_fields(self.key)
+        body: dict[str, Any] = key_fields(self.key)
         body["Version"] = self.version
         return body
 
@@ -1057,12 +1058,12 @@ class TransactionWatch:
 class TransactionRequest:
     """Commands to run atomically, as ``MULTI``/``EXEC``, optionally guarded by watched versions."""
 
-    commands: List[CommandRequest] = field(default_factory=list)
-    watch: Optional[List[TransactionWatch]] = None
+    commands: list[CommandRequest] = field(default_factory=list)
+    watch: list[TransactionWatch] | None = None
 
-    def to_wire(self) -> Dict[str, Any]:
+    def to_wire(self) -> dict[str, Any]:
         """Serialize to the JSON shape the server expects."""
-        body: Dict[str, Any] = {"Commands": [c.to_wire() for c in self.commands]}
+        body: dict[str, Any] = {"Commands": [c.to_wire() for c in self.commands]}
         if self.watch:
             body["Watch"] = [w.to_wire() for w in self.watch]
         return body
@@ -1077,10 +1078,10 @@ class TransactionResult:
     """
 
     executed: bool = False
-    replies: Optional[List[CommandReply]] = None
+    replies: list[CommandReply] | None = None
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "TransactionResult":
+    def from_wire(data: dict[str, Any]) -> TransactionResult:
         """Build from the server's JSON representation."""
         encoding = data.get("ReplyEncoding")
         replies = data.get("Replies")
@@ -1098,7 +1099,7 @@ class VectorMatch:
     score: float = 0.0
 
 
-def _entries_from_pairs(reply: CommandReply) -> List[SortedSetEntry]:
+def _entries_from_pairs(reply: CommandReply) -> list[SortedSetEntry]:
     """Parse a WITHSCORES reply in RESP3 pair form or RESP2 flat form."""
     items = reply.as_array()
     if all(isinstance(i.raw, list) and len(i.raw) == 2 for i in items):
@@ -1110,9 +1111,9 @@ def _entries_from_pairs(reply: CommandReply) -> List[SortedSetEntry]:
     ]
 
 
-def _stream_entries(reply: CommandReply) -> List[StreamEntry]:
+def _stream_entries(reply: CommandReply) -> list[StreamEntry]:
     """Parse an ``XRANGE`` style reply: ``[[id, [field, value, ...]], ...]``."""
-    result: List[StreamEntry] = []
+    result: list[StreamEntry] = []
     for item in reply.as_array():
         parts = item.as_array()
         if len(parts) < 2:
@@ -1121,10 +1122,10 @@ def _stream_entries(reply: CommandReply) -> List[StreamEntry]:
     return result
 
 
-def _flatten_fields(fields: Union[Dict[str, Argument], Sequence[Argument]]) -> List[Argument]:
+def _flatten_fields(fields: dict[str, Argument] | Sequence[Argument]) -> list[Argument]:
     """Turn a field map or a flat sequence into a flat argument list."""
     if isinstance(fields, dict):
-        flat: List[Argument] = []
+        flat: list[Argument] = []
         for name, value in fields.items():
             flat.append(name)
             flat.append(value)

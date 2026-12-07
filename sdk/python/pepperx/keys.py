@@ -19,7 +19,8 @@ from __future__ import annotations
 
 import base64
 import binascii
-from typing import Any, Dict, Mapping, Optional, Tuple, Union
+from collections.abc import Mapping
+from typing import Any, Union
 from urllib.parse import quote
 
 KeyLike = Union[str, bytes, bytearray, memoryview]
@@ -46,7 +47,7 @@ def key_to_bytes(key: KeyLike) -> bytes:
     raise TypeError(f"A key is str or bytes, not {type(key).__name__}.")
 
 
-def key_text(key: KeyLike) -> Optional[str]:
+def key_text(key: KeyLike) -> str | None:
     """The key as text when its bytes are valid UTF-8, otherwise None."""
     if isinstance(key, str):
         try:
@@ -80,7 +81,7 @@ def key_from_base64(text: str) -> bytes:
         raise ValueError(f"Not valid base64: {text!r}") from exc
 
 
-def key_fields(key: Optional[KeyLike], name: str = "Key") -> Dict[str, str]:
+def key_fields(key: KeyLike | None, name: str = "Key") -> dict[str, str]:
     """The JSON fields that carry a key: ``{name: text}`` or ``{name + "Base64": base64}``.
 
     ``None`` gives no fields (a keyless command); ``""`` gives ``{name: ""}`` (the empty key).
@@ -103,8 +104,8 @@ def key_query(key: KeyLike) -> str:
 
 
 def key_from_wire(
-    data: Mapping[str, Any], name: str = "Key", default: Optional[str] = ""
-) -> Tuple[Optional[str], Optional[bytes]]:
+    data: Mapping[str, Any], name: str = "Key", default: str | None = ""
+) -> tuple[str | None, bytes | None]:
     """Read a key from a JSON object: returns ``(text, key_bytes)``.
 
     ``KeyBase64`` (``name + "Base64"``) wins when present for ``key_bytes``; ``text`` is then None, or
@@ -124,7 +125,7 @@ def key_from_wire(
     return default, None
 
 
-def format_key(key: Optional[KeyLike]) -> str:
+def format_key(key: KeyLike | None) -> str:
     """A display form: text keys as they are, ``""`` for the empty key, and other keys in redis-cli
     quoted form, for example ``"\\xff\\x00abc"``."""
     if key is None:

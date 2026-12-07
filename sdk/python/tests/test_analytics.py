@@ -13,7 +13,7 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import httpx
 import pytest
@@ -84,7 +84,7 @@ def fixture(name: str) -> Any:
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
 
 
-def fixture_handler(seen: List[str]) -> Any:
+def fixture_handler(seen: list[str]) -> Any:
     """A MockTransport handler that answers every analytics route from the fixtures."""
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -184,7 +184,7 @@ def test_websocket_body_uses_pascal_case_and_typed_values() -> None:
 
 def test_rest_routes_and_reset() -> None:
     """Every REST read and the reset hit their routes and parse the fixtures."""
-    seen: List[str] = []
+    seen: list[str] = []
     client = PepperXClient("http://test")
     client._http = httpx.Client(base_url="http://test", transport=httpx.MockTransport(fixture_handler(seen)))
 
@@ -234,7 +234,7 @@ def test_rest_routes_and_reset() -> None:
 
 async def test_async_rest_routes() -> None:
     """The asynchronous REST client has the same surface."""
-    seen: List[str] = []
+    seen: list[str] = []
     client = AsyncPepperXClient("http://test")
     client._http = httpx.AsyncClient(base_url="http://test", transport=httpx.MockTransport(fixture_handler(seen)))
     assert (await client.analytics_series("latency")).metric == AnalyticsMetric.REQUESTS
@@ -390,7 +390,7 @@ def test_lenient_enums() -> None:
 
 async def test_websocket_analytics_operation() -> None:
     """The WebSocket client sends the Analytics operation and parses each view's result."""
-    received: List[Dict[str, Any]] = []
+    received: list[dict[str, Any]] = []
 
     async def serve(socket: Any) -> None:
         async for message in socket:
@@ -432,7 +432,7 @@ async def test_websocket_analytics_operation() -> None:
 # ------------------------------------------------------------------------------- live
 
 
-def _analytics_supported() -> Optional[ServerMode]:
+def _analytics_supported() -> ServerMode | None:
     """The node's mode when it serves the analytics routes, else None."""
     try:
         with PepperXClient(REST_URL, timeout=3.0) as client:

@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import base64
 import json
+from collections.abc import AsyncIterator, Iterator, Sequence
 from datetime import datetime
-from typing import Any, AsyncIterator, Callable, Dict, Iterator, List, Optional, Sequence, Type, TypeVar, Union
+from typing import Any, Callable, TypeVar
 from urllib.parse import quote, urlencode
 
 import httpx
@@ -87,10 +88,10 @@ def _index_path(container: str, name: str) -> str:
 
 
 def _container_create_body(
-    name: str, tags: Optional[Dict[str, str]], default_ttl_seconds: Optional[int]
-) -> Dict[str, Any]:
+    name: str, tags: dict[str, str] | None, default_ttl_seconds: int | None
+) -> dict[str, Any]:
     """Build the container-create request body."""
-    body: Dict[str, Any] = {"Name": name}
+    body: dict[str, Any] = {"Name": name}
     if tags:
         body["Tags"] = tags
     if default_ttl_seconds is not None:
@@ -99,16 +100,16 @@ def _container_create_body(
 
 
 def _write_headers(
-    content_type: Optional[str],
-    labels: Optional[List[str]],
-    tags: Optional[Dict[str, str]],
-    metadata_object: Optional[Any],
-    ttl_seconds: Optional[int] = None,
-    expires_utc: Optional[Union[datetime, str]] = None,
+    content_type: str | None,
+    labels: list[str] | None,
+    tags: dict[str, str] | None,
+    metadata_object: Any | None,
+    ttl_seconds: int | None = None,
+    expires_utc: datetime | str | None = None,
     no_expiry: bool = False,
-) -> Dict[str, str]:
+) -> dict[str, str]:
     """Build the x-pepperx-* headers that carry metadata and expiry alongside a raw payload."""
-    headers: Dict[str, str] = {}
+    headers: dict[str, str] = {}
     headers["Content-Type"] = content_type or "application/octet-stream"
     if labels:
         headers["x-pepperx-labels"] = ",".join(labels)
@@ -159,7 +160,7 @@ def _read_result(response: httpx.Response, data: bytes) -> ObjectReadResult:
     )
 
 
-def _containers_page(payload: Dict[str, Any]) -> EnumerationResult[Container]:
+def _containers_page(payload: dict[str, Any]) -> EnumerationResult[Container]:
     """Build a container page from the server's JSON."""
     return EnumerationResult(
         success=payload.get("Success", True),
@@ -172,7 +173,7 @@ def _containers_page(payload: Dict[str, Any]) -> EnumerationResult[Container]:
     )
 
 
-def _objects_page(payload: Dict[str, Any]) -> EnumerationResult[ObjectMetadata]:
+def _objects_page(payload: dict[str, Any]) -> EnumerationResult[ObjectMetadata]:
     """Build an object page from the server's JSON."""
     return EnumerationResult(
         success=payload.get("Success", True),
@@ -185,7 +186,7 @@ def _objects_page(payload: Dict[str, Any]) -> EnumerationResult[ObjectMetadata]:
     )
 
 
-def _value_path(container: str, key: KeyLike, offset: Optional[int], count: Optional[int]) -> str:
+def _value_path(container: str, key: KeyLike, offset: int | None, count: int | None) -> str:
     """Build the object path with optional member paging."""
     path = _object_path(container, key)
     if offset is not None:
@@ -221,7 +222,7 @@ def _value_result(key: KeyLike, response: httpx.Response) -> ValueReadResult:
     return result
 
 
-def _typed(result: Optional[ValueReadResult], cls: Type[E]) -> Optional[E]:
+def _typed(result: ValueReadResult | None, cls: type[E]) -> E | None:
     """Narrow a read result to an envelope class, raising TypeError when the key holds another type."""
     if result is None:
         return None
@@ -230,7 +231,7 @@ def _typed(result: Optional[ValueReadResult], cls: Type[E]) -> Optional[E]:
     return result.value
 
 
-def _command_path(container: str, key: Optional[KeyLike]) -> str:
+def _command_path(container: str, key: KeyLike | None) -> str:
     """Build the command path. A non-empty key travels in the query string (``?key=`` or
     ``?keyBase64=``); the empty key travels in the body as ``"Key": ""`` (see :func:`_command_body`)."""
     path = f"/v1.0/containers/{quote(container, safe='')}/command"
@@ -240,7 +241,7 @@ def _command_path(container: str, key: Optional[KeyLike]) -> str:
 
 
 def _command_request(
-    key: Optional[KeyLike], command: Union[str, CommandRequest], arguments: Sequence[Argument], encoding: Optional[str]
+    key: KeyLike | None, command: str | CommandRequest, arguments: Sequence[Argument], encoding: str | None
 ) -> CommandRequest:
     """Normalize the arguments of ``execute_command`` into a request."""
     if isinstance(command, CommandRequest):
@@ -250,7 +251,7 @@ def _command_request(
     return CommandRequest(command=command, arguments=list(arguments), key=key, argument_encoding=encoding)
 
 
-def _command_body(request: CommandRequest) -> Dict[str, Any]:
+def _command_body(request: CommandRequest) -> dict[str, Any]:
     """The command body. A non-empty key travels in the query string, so it is removed here; the
     empty key stays in the body as ``"Key": ""``, which is how the command interface addresses it."""
     body = request.to_wire()
@@ -260,7 +261,7 @@ def _command_body(request: CommandRequest) -> Dict[str, Any]:
     return body
 
 
-def _backups_page(payload: Dict[str, Any]) -> EnumerationResult[Backup]:
+def _backups_page(payload: dict[str, Any]) -> EnumerationResult[Backup]:
     """Build a backup page from the server's JSON."""
     return EnumerationResult(
         success=payload.get("Success", True),
@@ -274,10 +275,10 @@ def _backups_page(payload: Dict[str, Any]) -> EnumerationResult[Backup]:
 
 
 def _backup_list_params(
-    max_results: int, continuation_token: Optional[str], container: Optional[str]
-) -> Dict[str, Any]:
+    max_results: int, continuation_token: str | None, container: str | None
+) -> dict[str, Any]:
     """Query parameters for listing backups."""
-    params: Dict[str, Any] = {"maxResults": max_results}
+    params: dict[str, Any] = {"maxResults": max_results}
     if continuation_token:
         params["continuationToken"] = continuation_token
     if container:
@@ -286,10 +287,10 @@ def _backup_list_params(
 
 
 def _top_keys_params(
-    count: Optional[int], container: Optional[str], value_type: Optional[Union[ValueType, str]] = None
-) -> Dict[str, Any]:
+    count: int | None, container: str | None, value_type: ValueType | str | None = None
+) -> dict[str, Any]:
     """Query parameters for the top-keys route."""
-    params: Dict[str, Any] = {}
+    params: dict[str, Any] = {}
     if count is not None:
         params["count"] = count
     if container:
@@ -311,7 +312,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         self.base_url = base_url.rstrip("/")
         self._http = httpx.Client(base_url=self.base_url, timeout=timeout)
 
-    def __enter__(self) -> "PepperXClient":
+    def __enter__(self) -> PepperXClient:
         return self
 
     def __exit__(self, *args: Any) -> None:
@@ -335,8 +336,8 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
     def create_container(
         self,
         name: str,
-        tags: Optional[Dict[str, str]] = None,
-        default_ttl_seconds: Optional[int] = None,
+        tags: dict[str, str] | None = None,
+        default_ttl_seconds: int | None = None,
     ) -> Container:
         """Create a container. Raises :class:`PepperXError` when the name is taken.
 
@@ -346,7 +347,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         _raise_for_status(response)
         return Container.from_wire(response.json())
 
-    def read_container(self, name: str) -> Optional[Container]:
+    def read_container(self, name: str) -> Container | None:
         """Read a container, or return None when it does not exist."""
         response = self._http.get(f"/v1.0/containers/{quote(name, safe='')}")
         if response.status_code == 404:
@@ -358,19 +359,19 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         """Return True when the container exists."""
         return self._http.head(f"/v1.0/containers/{quote(name, safe='')}").status_code != 404
 
-    def enumerate_containers(self, query: Optional[EnumerationQuery] = None) -> EnumerationResult[Container]:
+    def enumerate_containers(self, query: EnumerationQuery | None = None) -> EnumerationResult[Container]:
         """Enumerate containers."""
         response = self._http.post("/v1.0/containers/enumerate", json=(query or EnumerationQuery()).to_wire())
         _raise_for_status(response)
         return _containers_page(response.json())
 
-    def update_container_tags(self, name: str, tags: Dict[str, str]) -> Container:
+    def update_container_tags(self, name: str, tags: dict[str, str]) -> Container:
         """Replace a container's tags."""
         response = self._http.put(f"/v1.0/containers/{quote(name, safe='')}/tags", json=tags or {})
         _raise_for_status(response)
         return Container.from_wire(response.json())
 
-    def set_container_default_ttl(self, name: str, seconds: Optional[int]) -> Container:
+    def set_container_default_ttl(self, name: str, seconds: int | None) -> Container:
         """Set the TTL applied to objects written without an explicit expiry.
 
         Pass None or 0 to clear it. Existing objects keep their current expiry.
@@ -395,13 +396,13 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         container: str,
         key: KeyLike,
         data: bytes,
-        content_type: Optional[str] = None,
-        labels: Optional[List[str]] = None,
-        tags: Optional[Dict[str, str]] = None,
-        metadata_object: Optional[Any] = None,
+        content_type: str | None = None,
+        labels: list[str] | None = None,
+        tags: dict[str, str] | None = None,
+        metadata_object: Any | None = None,
         no_overwrite: bool = False,
-        ttl_seconds: Optional[int] = None,
-        expires_utc: Optional[Union[datetime, str]] = None,
+        ttl_seconds: int | None = None,
+        expires_utc: datetime | str | None = None,
         no_expiry: bool = False,
     ) -> ObjectWriteResult:
         """Write an object. A key is ``str`` or ``bytes`` and may hold any bytes, including slashes;
@@ -430,13 +431,13 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         container: str,
         key: KeyLike,
         stream: Iterator[bytes],
-        content_type: Optional[str] = None,
-        labels: Optional[List[str]] = None,
-        tags: Optional[Dict[str, str]] = None,
-        metadata_object: Optional[Any] = None,
+        content_type: str | None = None,
+        labels: list[str] | None = None,
+        tags: dict[str, str] | None = None,
+        metadata_object: Any | None = None,
         no_overwrite: bool = False,
-        ttl_seconds: Optional[int] = None,
-        expires_utc: Optional[Union[datetime, str]] = None,
+        ttl_seconds: int | None = None,
+        expires_utc: datetime | str | None = None,
         no_expiry: bool = False,
     ) -> ObjectWriteResult:
         """Write an object from an iterator of byte chunks, without buffering it in memory.
@@ -456,7 +457,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         _raise_for_status(response)
         return ObjectWriteResult.from_wire(response.json())
 
-    def read_object(self, container: str, key: KeyLike) -> Optional[ObjectReadResult]:
+    def read_object(self, container: str, key: KeyLike) -> ObjectReadResult | None:
         """Read an object into memory, or return None when it does not exist."""
         response = self._http.get(_object_path(container, key))
         if response.status_code == 404:
@@ -464,7 +465,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         _raise_for_status(response)
         return _read_result(response, response.content)
 
-    def read_object_metadata(self, container: str, key: KeyLike) -> Optional[ObjectMetadata]:
+    def read_object_metadata(self, container: str, key: KeyLike) -> ObjectMetadata | None:
         """Read an object's metadata, or return None when it does not exist."""
         response = self._http.get(_object_metadata_path(container, key))
         if response.status_code == 404:
@@ -476,13 +477,13 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         self,
         container: str,
         key: KeyLike,
-        labels: Optional[List[str]] = None,
-        tags: Optional[Dict[str, str]] = None,
-        metadata_object: Optional[Any] = None,
+        labels: list[str] | None = None,
+        tags: dict[str, str] | None = None,
+        metadata_object: Any | None = None,
         clear_object: bool = False,
     ) -> ObjectWriteResult:
         """Update an object's metadata, preserving its payload."""
-        body: Dict[str, Any] = {"ClearObject": clear_object}
+        body: dict[str, Any] = {"ClearObject": clear_object}
         if labels is not None:
             body["Labels"] = labels
         if tags is not None:
@@ -497,10 +498,10 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         self,
         container: str,
         key: KeyLike,
-        ttl_seconds: Optional[int] = None,
-        expires_utc: Optional[Union[datetime, str]] = None,
+        ttl_seconds: int | None = None,
+        expires_utc: datetime | str | None = None,
         condition: ExpiryCondition = ExpiryCondition.ALWAYS,
-    ) -> Optional[ObjectExpiryResult]:
+    ) -> ObjectExpiryResult | None:
         """Set, change, or clear an object's expiry, or return None when it does not exist.
 
         Pass ``ttl_seconds`` or ``expires_utc`` (not both); pass neither to clear the expiry so the
@@ -528,7 +529,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         return True
 
     def enumerate_objects(
-        self, container: str, query: Optional[EnumerationQuery] = None
+        self, container: str, query: EnumerationQuery | None = None
     ) -> EnumerationResult[ObjectMetadata]:
         """Enumerate or search objects within a container."""
         response = self._http.post(
@@ -538,7 +539,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         _raise_for_status(response)
         return _objects_page(response.json())
 
-    def search(self, query: Optional[EnumerationQuery] = None) -> EnumerationResult[ObjectMetadata]:
+    def search(self, query: EnumerationQuery | None = None) -> EnumerationResult[ObjectMetadata]:
         """Search objects across containers."""
         response = self._http.post("/v1.0/objects/enumerate", json=(query or EnumerationQuery()).to_wire())
         _raise_for_status(response)
@@ -552,7 +553,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         _raise_for_status(response)
         return Statistics.from_wire(response.json())
 
-    def nodes(self) -> List[Node]:
+    def nodes(self) -> list[Node]:
         """List cluster nodes."""
         response = self._http.get("/v1.0/admin/nodes")
         _raise_for_status(response)
@@ -583,9 +584,9 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
 
     def top_keys(
         self,
-        count: Optional[int] = None,
-        container: Optional[str] = None,
-        value_type: Optional[Union[ValueType, str]] = None,
+        count: int | None = None,
+        container: str | None = None,
+        value_type: ValueType | str | None = None,
     ) -> TopKeysResponse:
         """List the largest keys on a Memory-mode node, optionally of one value type.
 
@@ -624,7 +625,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         _raise_for_status(response)
         return ServerSettings.from_wire(response.json())
 
-    def read_index_info(self, container: str, name: str) -> Optional[SearchIndexInfo]:
+    def read_index_info(self, container: str, name: str) -> SearchIndexInfo | None:
         """Read a search index's definition and statistics through the REST index route
         (``GET /v1.0/containers/{container}/indexes/{name}``, the ``FT.INFO`` fields as JSON).
         Returns None when the container or the index does not exist."""
@@ -643,8 +644,8 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
     # -------------------------------------------------------------- structured values
 
     def read_value(
-        self, container: str, key: KeyLike, offset: Optional[int] = None, count: Optional[int] = None
-    ) -> Optional[ValueReadResult]:
+        self, container: str, key: KeyLike, offset: int | None = None, count: int | None = None
+    ) -> ValueReadResult | None:
         """Read a key as a value, or return None when it does not exist.
 
         A structured value arrives as its typed envelope in ``value``, paged by ``offset`` and
@@ -657,8 +658,8 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         return _value_result(key, response)
 
     def read_value_as(
-        self, container: str, key: KeyLike, cls: Type[E], offset: Optional[int] = None, count: Optional[int] = None
-    ) -> Optional[E]:
+        self, container: str, key: KeyLike, cls: type[E], offset: int | None = None, count: int | None = None
+    ) -> E | None:
         """Read a key as a specific envelope class (for example :class:`HashValue`).
 
         Returns None when the key does not exist and raises TypeError when it holds another type.
@@ -682,12 +683,12 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         container: str,
         key: KeyLike,
         value: ValueEnvelope,
-        labels: Optional[List[str]] = None,
-        tags: Optional[Dict[str, str]] = None,
-        metadata_object: Optional[Any] = None,
+        labels: list[str] | None = None,
+        tags: dict[str, str] | None = None,
+        metadata_object: Any | None = None,
         no_overwrite: bool = False,
-        ttl_seconds: Optional[int] = None,
-        expires_utc: Optional[Union[datetime, str]] = None,
+        ttl_seconds: int | None = None,
+        expires_utc: datetime | str | None = None,
         no_expiry: bool = False,
     ) -> ObjectWriteResult:
         """Create or replace a key with a structured value, whatever the key held before.
@@ -708,10 +709,10 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
     def execute_command(
         self,
         container: str,
-        key: Optional[KeyLike],
-        command: Union[str, CommandRequest],
+        key: KeyLike | None,
+        command: str | CommandRequest,
         *arguments: Argument,
-        argument_encoding: Optional[str] = None,
+        argument_encoding: str | None = None,
     ) -> CommandReply:
         """Run one data-type command against one key: ``str`` or ``bytes``, ``""`` for the empty key, and
         None for keyless commands.
@@ -737,7 +738,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
 
     # ------------------------------------------------------------------------ backups
 
-    def create_backup(self, request: Optional[BackupCreateRequest] = None, run_async: bool = False) -> Backup:
+    def create_backup(self, request: BackupCreateRequest | None = None, run_async: bool = False) -> Backup:
         """Back up one container or the whole node. With ``run_async`` the call returns at once with
         the record in state ``CREATING``; read it to follow progress. Memory mode raises
         :class:`~pepperx.NotSupportedInModeError`."""
@@ -747,7 +748,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         return Backup.from_wire(response.json())
 
     def list_backups(
-        self, max_results: int = 100, continuation_token: Optional[str] = None, container: Optional[str] = None
+        self, max_results: int = 100, continuation_token: str | None = None, container: str | None = None
     ) -> EnumerationResult[Backup]:
         """List backups, newest first."""
         response = self._http.get(
@@ -756,7 +757,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         _raise_for_status(response)
         return _backups_page(response.json())
 
-    def read_backup(self, backup_id: str) -> Optional[Backup]:
+    def read_backup(self, backup_id: str) -> Backup | None:
         """Read a backup, or return None when it does not exist."""
         response = self._http.get(f"/v1.0/backups/{quote(backup_id, safe='')}")
         if response.status_code == 404:
@@ -772,7 +773,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         _raise_for_status(response)
         return True
 
-    def restore_backup(self, backup_id: str, request: Optional[BackupRestoreRequest] = None) -> BackupRestoreResult:
+    def restore_backup(self, backup_id: str, request: BackupRestoreRequest | None = None) -> BackupRestoreResult:
         """Restore a backup into its containers or into ``request.target_container``."""
         response = self._http.post(
             f"/v1.0/backups/{quote(backup_id, safe='')}/restore", json=(request or BackupRestoreRequest()).to_wire()
@@ -793,7 +794,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         self.base_url = base_url.rstrip("/")
         self._http = httpx.AsyncClient(base_url=self.base_url, timeout=timeout)
 
-    async def __aenter__(self) -> "AsyncPepperXClient":
+    async def __aenter__(self) -> AsyncPepperXClient:
         return self
 
     async def __aexit__(self, *args: Any) -> None:
@@ -814,8 +815,8 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
     async def create_container(
         self,
         name: str,
-        tags: Optional[Dict[str, str]] = None,
-        default_ttl_seconds: Optional[int] = None,
+        tags: dict[str, str] | None = None,
+        default_ttl_seconds: int | None = None,
     ) -> Container:
         """Create a container, optionally with a default TTL for objects written into it."""
         response = await self._http.put(
@@ -824,7 +825,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         _raise_for_status(response)
         return Container.from_wire(response.json())
 
-    async def read_container(self, name: str) -> Optional[Container]:
+    async def read_container(self, name: str) -> Container | None:
         """Read a container, or return None when it does not exist."""
         response = await self._http.get(f"/v1.0/containers/{quote(name, safe='')}")
         if response.status_code == 404:
@@ -832,7 +833,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         _raise_for_status(response)
         return Container.from_wire(response.json())
 
-    async def set_container_default_ttl(self, name: str, seconds: Optional[int]) -> Container:
+    async def set_container_default_ttl(self, name: str, seconds: int | None) -> Container:
         """Set the TTL applied to objects written without an explicit expiry. None or 0 clears it."""
         response = await self._http.put(
             f"/v1.0/containers/{quote(name, safe='')}/default-ttl", json={"Seconds": seconds or None}
@@ -852,13 +853,13 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         container: str,
         key: KeyLike,
         data: bytes,
-        content_type: Optional[str] = None,
-        labels: Optional[List[str]] = None,
-        tags: Optional[Dict[str, str]] = None,
-        metadata_object: Optional[Any] = None,
+        content_type: str | None = None,
+        labels: list[str] | None = None,
+        tags: dict[str, str] | None = None,
+        metadata_object: Any | None = None,
         no_overwrite: bool = False,
-        ttl_seconds: Optional[int] = None,
-        expires_utc: Optional[Union[datetime, str]] = None,
+        ttl_seconds: int | None = None,
+        expires_utc: datetime | str | None = None,
         no_expiry: bool = False,
     ) -> ObjectWriteResult:
         """Write an object. Expiry options behave as in :meth:`PepperXClient.write_object`."""
@@ -875,7 +876,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         _raise_for_status(response)
         return ObjectWriteResult.from_wire(response.json())
 
-    async def read_object(self, container: str, key: KeyLike) -> Optional[ObjectReadResult]:
+    async def read_object(self, container: str, key: KeyLike) -> ObjectReadResult | None:
         """Read an object into memory, or return None when it does not exist."""
         response = await self._http.get(_object_path(container, key))
         if response.status_code == 404:
@@ -883,7 +884,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         _raise_for_status(response)
         return _read_result(response, response.content)
 
-    async def read_object_metadata(self, container: str, key: KeyLike) -> Optional[ObjectMetadata]:
+    async def read_object_metadata(self, container: str, key: KeyLike) -> ObjectMetadata | None:
         """Read an object's metadata, or return None when it does not exist."""
         response = await self._http.get(_object_metadata_path(container, key))
         if response.status_code == 404:
@@ -895,10 +896,10 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         self,
         container: str,
         key: KeyLike,
-        ttl_seconds: Optional[int] = None,
-        expires_utc: Optional[Union[datetime, str]] = None,
+        ttl_seconds: int | None = None,
+        expires_utc: datetime | str | None = None,
         condition: ExpiryCondition = ExpiryCondition.ALWAYS,
-    ) -> Optional[ObjectExpiryResult]:
+    ) -> ObjectExpiryResult | None:
         """Set, change, or clear an object's expiry, or return None when it does not exist.
 
         Behaves as :meth:`PepperXClient.update_expiry`.
@@ -919,7 +920,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         return True
 
     async def enumerate_objects(
-        self, container: str, query: Optional[EnumerationQuery] = None
+        self, container: str, query: EnumerationQuery | None = None
     ) -> EnumerationResult[ObjectMetadata]:
         """Enumerate or search objects within a container."""
         response = await self._http.post(
@@ -929,7 +930,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         _raise_for_status(response)
         return _objects_page(response.json())
 
-    async def search(self, query: Optional[EnumerationQuery] = None) -> EnumerationResult[ObjectMetadata]:
+    async def search(self, query: EnumerationQuery | None = None) -> EnumerationResult[ObjectMetadata]:
         """Search objects across containers."""
         response = await self._http.post("/v1.0/objects/enumerate", json=(query or EnumerationQuery()).to_wire())
         _raise_for_status(response)
@@ -965,9 +966,9 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
 
     async def top_keys(
         self,
-        count: Optional[int] = None,
-        container: Optional[str] = None,
-        value_type: Optional[Union[ValueType, str]] = None,
+        count: int | None = None,
+        container: str | None = None,
+        value_type: ValueType | str | None = None,
     ) -> TopKeysResponse:
         """List the largest keys on a Memory-mode node, optionally of one value type.
 
@@ -1006,7 +1007,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         _raise_for_status(response)
         return ServerSettings.from_wire(response.json())
 
-    async def read_index_info(self, container: str, name: str) -> Optional[SearchIndexInfo]:
+    async def read_index_info(self, container: str, name: str) -> SearchIndexInfo | None:
         """Read a search index's definition and statistics through the REST index route
         (``GET /v1.0/containers/{container}/indexes/{name}``, the ``FT.INFO`` fields as JSON).
         Returns None when the container or the index does not exist."""
@@ -1025,8 +1026,8 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
     # -------------------------------------------------------------- structured values
 
     async def read_value(
-        self, container: str, key: KeyLike, offset: Optional[int] = None, count: Optional[int] = None
-    ) -> Optional[ValueReadResult]:
+        self, container: str, key: KeyLike, offset: int | None = None, count: int | None = None
+    ) -> ValueReadResult | None:
         """Read a key as a value, or return None when it does not exist.
 
         A structured value arrives as its typed envelope in ``value``, paged by ``offset`` and
@@ -1039,8 +1040,8 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         return _value_result(key, response)
 
     async def read_value_as(
-        self, container: str, key: KeyLike, cls: Type[E], offset: Optional[int] = None, count: Optional[int] = None
-    ) -> Optional[E]:
+        self, container: str, key: KeyLike, cls: type[E], offset: int | None = None, count: int | None = None
+    ) -> E | None:
         """Read a key as a specific envelope class (for example :class:`HashValue`).
 
         Returns None when the key does not exist and raises TypeError when it holds another type.
@@ -1066,12 +1067,12 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         container: str,
         key: KeyLike,
         value: ValueEnvelope,
-        labels: Optional[List[str]] = None,
-        tags: Optional[Dict[str, str]] = None,
-        metadata_object: Optional[Any] = None,
+        labels: list[str] | None = None,
+        tags: dict[str, str] | None = None,
+        metadata_object: Any | None = None,
         no_overwrite: bool = False,
-        ttl_seconds: Optional[int] = None,
-        expires_utc: Optional[Union[datetime, str]] = None,
+        ttl_seconds: int | None = None,
+        expires_utc: datetime | str | None = None,
         no_expiry: bool = False,
     ) -> ObjectWriteResult:
         """Create or replace a key with a structured value, whatever the key held before.
@@ -1092,10 +1093,10 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
     async def execute_command(
         self,
         container: str,
-        key: Optional[KeyLike],
-        command: Union[str, CommandRequest],
+        key: KeyLike | None,
+        command: str | CommandRequest,
         *arguments: Argument,
-        argument_encoding: Optional[str] = None,
+        argument_encoding: str | None = None,
     ) -> CommandReply:
         """Run one data-type command against one key: ``str`` or ``bytes``, ``""`` for the empty key, and
         None for keyless commands.
@@ -1124,7 +1125,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
 
     # ------------------------------------------------------------------------ backups
 
-    async def create_backup(self, request: Optional[BackupCreateRequest] = None, run_async: bool = False) -> Backup:
+    async def create_backup(self, request: BackupCreateRequest | None = None, run_async: bool = False) -> Backup:
         """Back up one container or the whole node. With ``run_async`` the call returns at once with
         the record in state ``CREATING``; read it to follow progress. Memory mode raises
         :class:`~pepperx.NotSupportedInModeError`."""
@@ -1134,7 +1135,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         return Backup.from_wire(response.json())
 
     async def list_backups(
-        self, max_results: int = 100, continuation_token: Optional[str] = None, container: Optional[str] = None
+        self, max_results: int = 100, continuation_token: str | None = None, container: str | None = None
     ) -> EnumerationResult[Backup]:
         """List backups, newest first."""
         response = await self._http.get(
@@ -1143,7 +1144,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         _raise_for_status(response)
         return _backups_page(response.json())
 
-    async def read_backup(self, backup_id: str) -> Optional[Backup]:
+    async def read_backup(self, backup_id: str) -> Backup | None:
         """Read a backup, or return None when it does not exist."""
         response = await self._http.get(f"/v1.0/backups/{quote(backup_id, safe='')}")
         if response.status_code == 404:
@@ -1160,7 +1161,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         return True
 
     async def restore_backup(
-        self, backup_id: str, request: Optional[BackupRestoreRequest] = None
+        self, backup_id: str, request: BackupRestoreRequest | None = None
     ) -> BackupRestoreResult:
         """Restore a backup into its containers or into ``request.target_container``."""
         response = await self._http.post(

@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
-from typing import Iterator, List
+from collections.abc import Iterator
 
 import pytest
 
@@ -47,7 +47,7 @@ requires_m24 = pytest.mark.skipif(
 )
 
 BINARY = b"\xff\x00abc"
-NASTY: List[bytes] = [
+NASTY: list[bytes] = [
     b"\x00start",
     b"mid\x00dle",
     b"\x80",
@@ -171,7 +171,7 @@ def test_websocket_binary_and_empty_keys_and_events(client: PepperXClient, conta
 
     async def run() -> None:
         async with AsyncPepperXWebsocketClient(WS_URL) as ws:
-            received: List[ObjectNotification] = []
+            received: list[ObjectNotification] = []
             ws.on_notification(received.append)
             await ws.subscribe(containers=[container])
 

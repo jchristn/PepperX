@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from typing import Any, Dict, List
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -39,7 +39,7 @@ from pepperx import (
 from pepperx.keys import key_fields, key_from_wire, key_query
 
 BINARY = b"\xff\x00abc"
-NASTY: List[bytes] = [
+NASTY: list[bytes] = [
     b"\x00start",
     b"mid\x00dle",
     b"end\x00",
@@ -234,8 +234,8 @@ def test_search_index_prefixes() -> None:
 # ------------------------------------------------------------------------------- REST addressing
 
 
-def _recording_client(responses: Dict[str, Any]) -> "tuple[PepperXClient, List[httpx.Request]]":
-    seen: List[httpx.Request] = []
+def _recording_client(responses: dict[str, Any]) -> tuple[PepperXClient, list[httpx.Request]]:
+    seen: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
@@ -266,7 +266,7 @@ def _recording_client(responses: Dict[str, Any]) -> "tuple[PepperXClient, List[h
     return client, seen
 
 
-def _query(request: httpx.Request) -> Dict[str, List[str]]:
+def _query(request: httpx.Request) -> dict[str, list[str]]:
     return parse_qs(urlsplit(str(request.url)).query, keep_blank_values=True)
 
 
@@ -353,20 +353,20 @@ class _FakeSocket:
 
     def __init__(self, client: AsyncPepperXWebsocketClient) -> None:
         self.client = client
-        self.sent: List[Dict[str, Any]] = []
+        self.sent: list[dict[str, Any]] = []
 
     async def send(self, text: str) -> None:
         envelope = json.loads(text)
         self.sent.append(envelope)
         future = self.client._pending[envelope["RequestId"]]
-        result: Dict[str, Any] = (
+        result: dict[str, Any] = (
             {"Reply": "OK"} if envelope["Operation"] == "Command" else {"Key": None, "KeyBase64": _b64(BINARY)}
         )
         future.set_result({"RequestId": envelope["RequestId"], "Success": True, "StatusCode": 200, "Result": result})
 
 
 def test_websocket_envelopes_carry_key_or_key_base64() -> None:
-    async def run() -> List[Dict[str, Any]]:
+    async def run() -> list[dict[str, Any]]:
         ws = AsyncPepperXWebsocketClient("ws://test/")
         socket = _FakeSocket(ws)
         ws._socket = socket

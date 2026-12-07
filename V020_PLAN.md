@@ -1592,7 +1592,7 @@ Every step here happens after M22 is closed.
 - [x] **M23-01** Conformance sweep across `src/` and `sdk/csharp/` (the scripted greps from
   CACHING.md C9-07) and the backend, test, frontend, and i18n requirement documents; findings fixed
   or filed in the Progress Log.
-- [ ] **M23-02** Release build with zero warnings on net10.0; dashboard lint, test, and
+- [x] **M23-02** Release build with zero warnings on net10.0; dashboard lint, test, and
   build clean; Python and JS SDK tests and lint clean.
 - [ ] **M23-03** Full green run: console runner (net10.0), xUnit, NUnit, dashboard vitest
   and Playwright, SDK suites, Newman, external interop scripts, `ExternalClientSuite` with every real
@@ -4874,3 +4874,11 @@ deviation from this plan (new decisions go into §2 as well).
   retry-constant pairs, CI on `main` only (owner decision), no README "AOT support" heading. Merge: no
   conflicts; zero warnings; both compose files validate; ESLint clean, vitest 232 of 232; Backup,
   AdminSurface, and RestApi 104 of 104.
+- **2026-12-06: M23-02 (release build).** `src/PepperX.sln` and `sdk/csharp/src/PepperX.Sdk.sln` in
+  Release: 0 warnings, 0 errors. Dashboard: ESLint clean, vitest 232 of 232, `npm run build` clean. JS
+  SDK: `tsc` lint and typecheck clean, build clean, vitest 78 passed and 38 live cases skipped (run live
+  in M25-10 to M25-14). Python SDK: ruff 0.17 reported 1,011 findings (224 already on `main`), all but
+  two from the `UP` annotation rules; applied ruff's fixes (16 of 17 files use `from __future__ import
+  annotations`, so the hints are not evaluated) and wrapped the two long lines. ruff and mypy clean;
+  pytest 87 passed, 56 live skipped, on the venv's Python and on Python 3.9.6, the `requires-python`
+  floor. M23-02 ticked.

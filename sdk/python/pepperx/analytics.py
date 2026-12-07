@@ -9,10 +9,11 @@ typed response. See ``ANALYTICS.md`` for what each view measures.
 from __future__ import annotations
 
 import base64
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, Iterable, List, Optional, Tuple, Type, TypeVar, Union
+from typing import Any, TypeVar
 
 E = TypeVar("E", bound=Enum)
 
@@ -47,7 +48,10 @@ class AnalyticsMetric(str, Enum):
 
 
 class AnalyticsGroupBy(str, Enum):
-    """How results are grouped. ``STATUS_CODE``, ``CLIENT``, and ``ERROR_KIND`` apply to the breakdown, ``VALUE_TYPE`` to gauges."""
+    """How results are grouped.
+
+    ``STATUS_CODE``, ``CLIENT``, and ``ERROR_KIND`` apply to the breakdown, ``VALUE_TYPE`` to gauges.
+    """
 
     NONE = "none"
     PROTOCOL = "protocol"
@@ -159,7 +163,7 @@ class AnalyticsGauge(str, Enum):
 # ---------------------------------------------------------------------------------- helpers
 
 
-def _enum(cls: Type[E], value: Any) -> Optional[E]:
+def _enum(cls: type[E], value: Any) -> E | None:
     """Parse an enum leniently: any case; unknown, numeric, or missing values read as None."""
     if not isinstance(value, str) or not value:
         return None
@@ -170,7 +174,7 @@ def _enum(cls: Type[E], value: Any) -> Optional[E]:
     return None
 
 
-def _coerce(cls: Type[E], value: Union[E, str]) -> E:
+def _coerce(cls: type[E], value: E | str) -> E:
     """Accept an enum member or its wire or member name for a request parameter."""
     if isinstance(value, cls):
         return value
@@ -180,7 +184,7 @@ def _coerce(cls: Type[E], value: Union[E, str]) -> E:
     return parsed
 
 
-def _time(value: Any) -> Optional[datetime]:
+def _time(value: Any) -> datetime | None:
     """Parse an ISO-8601 timestamp, tolerating a trailing Z and up to 7 fractional digits."""
     if not isinstance(value, str) or not value:
         return None
@@ -205,7 +209,7 @@ def _format_time(value: datetime) -> str:
     return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def _key_bytes(key: Optional[str], key_base64: Optional[str]) -> Optional[bytes]:
+def _key_bytes(key: str | None, key_base64: str | None) -> bytes | None:
     """The key bytes: decoded from ``KeyBase64`` when set, else the UTF-8 of ``Key``; None when neither is set."""
     if key_base64:
         return base64.b64decode(key_base64)
@@ -214,7 +218,7 @@ def _key_bytes(key: Optional[str], key_base64: Optional[str]) -> Optional[bytes]
     return None
 
 
-def _num(data: Dict[str, Any], name: str, default: Any = 0) -> Any:
+def _num(data: dict[str, Any], name: str, default: Any = 0) -> Any:
     value = data.get(name)
     return default if value is None else value
 
@@ -231,22 +235,22 @@ class AnalyticsQuery:
     commands excluded from latency).
     """
 
-    range: Optional[Union[AnalyticsRange, str]] = None
-    from_utc: Optional[datetime] = None
-    to_utc: Optional[datetime] = None
-    bucket_minutes: Optional[int] = None
-    protocols: List[Union[AnalyticsProtocol, str]] = field(default_factory=list)
-    operations: List[str] = field(default_factory=list)
-    container: Optional[str] = None
-    node: Optional[str] = None
-    status_class: Optional[Union[AnalyticsStatusClass, str]] = None
-    group_by: Optional[Union[AnalyticsGroupBy, str]] = None
-    top: Optional[int] = None
-    latency: Optional[Union[AnalyticsLatencyMeasure, str]] = None
-    exclude_blocking: Optional[bool] = None
-    exclude_status: List[int] = field(default_factory=list)
+    range: AnalyticsRange | str | None = None
+    from_utc: datetime | None = None
+    to_utc: datetime | None = None
+    bucket_minutes: int | None = None
+    protocols: list[AnalyticsProtocol | str] = field(default_factory=list)
+    operations: list[str] = field(default_factory=list)
+    container: str | None = None
+    node: str | None = None
+    status_class: AnalyticsStatusClass | str | None = None
+    group_by: AnalyticsGroupBy | str | None = None
+    top: int | None = None
+    latency: AnalyticsLatencyMeasure | str | None = None
+    exclude_blocking: bool | None = None
+    exclude_status: list[int] = field(default_factory=list)
 
-    def copy(self) -> "AnalyticsQuery":
+    def copy(self) -> AnalyticsQuery:
         """A copy whose lists can be changed without touching this query."""
         return AnalyticsQuery(
             range=self.range,
@@ -290,22 +294,22 @@ class AnalyticsRequest:
 
     view: AnalyticsView = AnalyticsView.SERIES
     query: AnalyticsQuery = field(default_factory=AnalyticsQuery)
-    metric: Optional[Union[AnalyticsMetric, str]] = None
-    gauges: List[Union[AnalyticsGauge, str]] = field(default_factory=list)
-    measure: Optional[Union[AnalyticsHistogramMeasure, str]] = None
-    order_by: Optional[Union[AnalyticsOrderBy, str]] = None
-    limit: Optional[int] = None
-    max_uploads: Optional[int] = None
+    metric: AnalyticsMetric | str | None = None
+    gauges: list[AnalyticsGauge | str] = field(default_factory=list)
+    measure: AnalyticsHistogramMeasure | str | None = None
+    order_by: AnalyticsOrderBy | str | None = None
+    limit: int | None = None
+    max_uploads: int | None = None
 
     @property
     def path(self) -> str:
         """The REST route of the view."""
         return _ROUTES[_coerce(AnalyticsView, self.view)]
 
-    def to_params(self) -> List[Tuple[str, str]]:
+    def to_params(self) -> list[tuple[str, str]]:
         """The query parameters in REST form and a fixed order (values not yet URL-encoded)."""
         q = self.query
-        out: List[Tuple[str, str]] = []
+        out: list[tuple[str, str]] = []
         if self.metric is not None:
             out.append(("metric", _coerce(AnalyticsMetric, self.metric).value))
         if self.gauges:
@@ -348,9 +352,9 @@ class AnalyticsRequest:
             out.append(("maxUploads", str(self.max_uploads)))
         return out
 
-    def to_websocket_body(self) -> Dict[str, Any]:
+    def to_websocket_body(self) -> dict[str, Any]:
         """The ``Analytics`` operation body: ``View`` plus each set parameter in PascalCase."""
-        body: Dict[str, Any] = {"View": _coerce(AnalyticsView, self.view).value}
+        body: dict[str, Any] = {"View": _coerce(AnalyticsView, self.view).value}
         for name, value in self.to_params():
             wire = name[0].upper() + name[1:]
             if name in _NUMERIC:
@@ -370,11 +374,11 @@ class AnalyticsNodeStatus:
     """One node that contributed to a response."""
 
     node_id: str = ""
-    last_flush_utc: Optional[datetime] = None
+    last_flush_utc: datetime | None = None
     is_alive: bool = False
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "AnalyticsNodeStatus":
+    def from_wire(data: dict[str, Any]) -> AnalyticsNodeStatus:
         """Build from the server's JSON representation."""
         return AnalyticsNodeStatus(
             node_id=data.get("NodeId") or "",
@@ -387,16 +391,16 @@ class AnalyticsNodeStatus:
 class AnalyticsWindow:
     """Fields every analytics response carries: mode, aligned window, tier, ``partial``, and nodes."""
 
-    mode: Optional[str] = None
-    from_utc: Optional[datetime] = None
-    to_utc: Optional[datetime] = None
+    mode: str | None = None
+    from_utc: datetime | None = None
+    to_utc: datetime | None = None
     bucket_minutes: int = 0
-    resolution: Optional[AnalyticsResolution] = None
+    resolution: AnalyticsResolution | None = None
     partial: bool = False
-    nodes: List[AnalyticsNodeStatus] = field(default_factory=list)
+    nodes: list[AnalyticsNodeStatus] = field(default_factory=list)
 
     @staticmethod
-    def _window(data: Dict[str, Any]) -> Dict[str, Any]:
+    def _window(data: dict[str, Any]) -> dict[str, Any]:
         return {
             "mode": data.get("Mode"),
             "from_utc": _time(data.get("FromUtc")),
@@ -412,15 +416,15 @@ class AnalyticsWindow:
 class AnalyticsLatencyStats:
     """Latency statistics in milliseconds; percentiles are within 3.2%, average and maximum exact."""
 
-    average_ms: Optional[float] = None
-    p50_ms: Optional[float] = None
-    p95_ms: Optional[float] = None
-    p99_ms: Optional[float] = None
-    p999_ms: Optional[float] = None
-    max_ms: Optional[float] = None
+    average_ms: float | None = None
+    p50_ms: float | None = None
+    p95_ms: float | None = None
+    p99_ms: float | None = None
+    p999_ms: float | None = None
+    max_ms: float | None = None
 
     @staticmethod
-    def from_wire(data: Optional[Dict[str, Any]]) -> Optional["AnalyticsLatencyStats"]:
+    def from_wire(data: dict[str, Any] | None) -> AnalyticsLatencyStats | None:
         """Build from the server's JSON representation, or None when absent."""
         if not isinstance(data, dict):
             return None
@@ -438,7 +442,7 @@ class AnalyticsLatencyStats:
 class AnalyticsPoint:
     """One bucket of a series. Empty buckets have zero counts and None latency; ``open`` marks the filling bucket."""
 
-    bucket_start_utc: Optional[datetime] = None
+    bucket_start_utc: datetime | None = None
     count: int = 0
     success_count: int = 0
     client_error_count: int = 0
@@ -449,16 +453,16 @@ class AnalyticsPoint:
     bytes_out: int = 0
     bytes_in_per_second: float = 0.0
     bytes_out_per_second: float = 0.0
-    average_ms: Optional[float] = None
-    p50_ms: Optional[float] = None
-    p95_ms: Optional[float] = None
-    p99_ms: Optional[float] = None
-    p999_ms: Optional[float] = None
-    max_ms: Optional[float] = None
+    average_ms: float | None = None
+    p50_ms: float | None = None
+    p95_ms: float | None = None
+    p99_ms: float | None = None
+    p999_ms: float | None = None
+    max_ms: float | None = None
     open: bool = False
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "AnalyticsPoint":
+    def from_wire(data: dict[str, Any]) -> AnalyticsPoint:
         """Build from the server's JSON representation."""
         return AnalyticsPoint(
             bucket_start_utc=_time(data.get("BucketStartUtc")),
@@ -487,15 +491,15 @@ class AnalyticsSeries:
     """One series; a field is set only when the request was grouped by it."""
 
     name: str = ""
-    protocol: Optional[AnalyticsProtocol] = None
-    operation: Optional[str] = None
-    container_name: Optional[str] = None
-    node_id: Optional[str] = None
-    status_class: Optional[AnalyticsStatusClass] = None
-    points: List[AnalyticsPoint] = field(default_factory=list)
+    protocol: AnalyticsProtocol | None = None
+    operation: str | None = None
+    container_name: str | None = None
+    node_id: str | None = None
+    status_class: AnalyticsStatusClass | None = None
+    points: list[AnalyticsPoint] = field(default_factory=list)
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "AnalyticsSeries":
+    def from_wire(data: dict[str, Any]) -> AnalyticsSeries:
         """Build from the server's JSON representation."""
         return AnalyticsSeries(
             name=data.get("Name") or "",
@@ -515,23 +519,23 @@ class AnalyticsSummary:
     count: int = 0
     error_rate: float = 0.0
     peak_requests_per_second: float = 0.0
-    peak_bucket_start_utc: Optional[datetime] = None
+    peak_bucket_start_utc: datetime | None = None
     bytes_in: int = 0
     bytes_out: int = 0
-    ttfb_average_ms: Optional[float] = None
-    ttfb_p50_ms: Optional[float] = None
-    ttfb_p95_ms: Optional[float] = None
-    ttfb_p99_ms: Optional[float] = None
-    ttfb_p999_ms: Optional[float] = None
-    total_average_ms: Optional[float] = None
-    total_p50_ms: Optional[float] = None
-    total_p95_ms: Optional[float] = None
-    total_p99_ms: Optional[float] = None
-    total_p999_ms: Optional[float] = None
-    total_max_ms: Optional[float] = None
+    ttfb_average_ms: float | None = None
+    ttfb_p50_ms: float | None = None
+    ttfb_p95_ms: float | None = None
+    ttfb_p99_ms: float | None = None
+    ttfb_p999_ms: float | None = None
+    total_average_ms: float | None = None
+    total_p50_ms: float | None = None
+    total_p95_ms: float | None = None
+    total_p99_ms: float | None = None
+    total_p999_ms: float | None = None
+    total_max_ms: float | None = None
 
     @staticmethod
-    def from_wire(data: Optional[Dict[str, Any]]) -> "AnalyticsSummary":
+    def from_wire(data: dict[str, Any] | None) -> AnalyticsSummary:
         """Build from the server's JSON representation."""
         d = data if isinstance(data, dict) else {}
         return AnalyticsSummary(
@@ -559,13 +563,13 @@ class AnalyticsSummary:
 class AnalyticsSeriesResponse(AnalyticsWindow):
     """A time series from ``GET /v1.0/admin/analytics/series``."""
 
-    metric: Optional[AnalyticsMetric] = None
-    latency: Optional[AnalyticsLatencyMeasure] = None
+    metric: AnalyticsMetric | None = None
+    latency: AnalyticsLatencyMeasure | None = None
     totals: AnalyticsSummary = field(default_factory=AnalyticsSummary)
-    series: List[AnalyticsSeries] = field(default_factory=list)
+    series: list[AnalyticsSeries] = field(default_factory=list)
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "AnalyticsSeriesResponse":
+    def from_wire(data: dict[str, Any]) -> AnalyticsSeriesResponse:
         """Build from the server's JSON representation."""
         return AnalyticsSeriesResponse(
             **AnalyticsWindow._window(data),
@@ -580,12 +584,12 @@ class AnalyticsSeriesResponse(AnalyticsWindow):
 class AnalyticsBreakdownRow:
     """One breakdown row. ``statusCode`` and ``client`` breakdowns set only ``value`` and ``count``."""
 
-    value: Optional[str] = None
-    protocol: Optional[AnalyticsProtocol] = None
-    operation: Optional[str] = None
-    container_name: Optional[str] = None
-    node_id: Optional[str] = None
-    status_class: Optional[AnalyticsStatusClass] = None
+    value: str | None = None
+    protocol: AnalyticsProtocol | None = None
+    operation: str | None = None
+    container_name: str | None = None
+    node_id: str | None = None
+    status_class: AnalyticsStatusClass | None = None
     count: int = 0
     share_percent: float = 0.0
     client_error_count: int = 0
@@ -597,13 +601,13 @@ class AnalyticsBreakdownRow:
     request_bytes_p95: int = 0
     response_bytes_average: float = 0.0
     response_bytes_p95: int = 0
-    ttfb: Optional[AnalyticsLatencyStats] = None
-    total: Optional[AnalyticsLatencyStats] = None
+    ttfb: AnalyticsLatencyStats | None = None
+    total: AnalyticsLatencyStats | None = None
     total_measured: bool = True
     bytes_measured: bool = True
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "AnalyticsBreakdownRow":
+    def from_wire(data: dict[str, Any]) -> AnalyticsBreakdownRow:
         """Build from the server's JSON representation."""
         value = data.get("Value")
         return AnalyticsBreakdownRow(
@@ -635,10 +639,10 @@ class AnalyticsBreakdownRow:
 class AnalyticsBreakdownResponse(AnalyticsWindow):
     """Totals per group from ``GET /v1.0/admin/analytics/breakdown``."""
 
-    rows: List[AnalyticsBreakdownRow] = field(default_factory=list)
+    rows: list[AnalyticsBreakdownRow] = field(default_factory=list)
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "AnalyticsBreakdownResponse":
+    def from_wire(data: dict[str, Any]) -> AnalyticsBreakdownResponse:
         """Build from the server's JSON representation."""
         return AnalyticsBreakdownResponse(
             **AnalyticsWindow._window(data),
@@ -659,13 +663,13 @@ class AnalyticsHistogramBin:
 class AnalyticsHistogramResponse(AnalyticsWindow):
     """A distribution from ``GET /v1.0/admin/analytics/histogram`` (at most 120 bins)."""
 
-    measure: Optional[AnalyticsHistogramMeasure] = None
+    measure: AnalyticsHistogramMeasure | None = None
     unit: str = ""
     count: int = 0
-    bins: List[AnalyticsHistogramBin] = field(default_factory=list)
+    bins: list[AnalyticsHistogramBin] = field(default_factory=list)
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "AnalyticsHistogramResponse":
+    def from_wire(data: dict[str, Any]) -> AnalyticsHistogramResponse:
         """Build from the server's JSON representation."""
         return AnalyticsHistogramResponse(
             **AnalyticsWindow._window(data),
@@ -688,7 +692,7 @@ class AnalyticsHistogramResponse(AnalyticsWindow):
 class AnalyticsGaugePoint:
     """One bucket of a gauge. ``sample_count`` 0 means no reading (a gap), not a zero."""
 
-    bucket_start_utc: Optional[datetime] = None
+    bucket_start_utc: datetime | None = None
     last: int = 0
     min: int = 0
     max: int = 0
@@ -696,7 +700,7 @@ class AnalyticsGaugePoint:
     sample_count: int = 0
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "AnalyticsGaugePoint":
+    def from_wire(data: dict[str, Any]) -> AnalyticsGaugePoint:
         """Build from the server's JSON representation."""
         return AnalyticsGaugePoint(
             bucket_start_utc=_time(data.get("BucketStartUtc")),
@@ -713,21 +717,21 @@ class AnalyticsCapacityProjection:
     """Growth estimate for a capacity gauge; ``projected_full_utc`` is None when flat or shrinking."""
 
     growth_bytes_per_day: float = 0.0
-    projected_full_utc: Optional[datetime] = None
+    projected_full_utc: datetime | None = None
 
 
 @dataclass
 class AnalyticsGaugeSeries:
     """One gauge series."""
 
-    metric: Optional[AnalyticsGauge] = None
+    metric: AnalyticsGauge | None = None
     dimension: str = ""
-    node_id: Optional[str] = None
-    points: List[AnalyticsGaugePoint] = field(default_factory=list)
-    projection: Optional[AnalyticsCapacityProjection] = None
+    node_id: str | None = None
+    points: list[AnalyticsGaugePoint] = field(default_factory=list)
+    projection: AnalyticsCapacityProjection | None = None
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "AnalyticsGaugeSeries":
+    def from_wire(data: dict[str, Any]) -> AnalyticsGaugeSeries:
         """Build from the server's JSON representation."""
         projection = data.get("Projection")
         return AnalyticsGaugeSeries(
@@ -748,10 +752,10 @@ class AnalyticsGaugeSeries:
 class AnalyticsGaugeResponse(AnalyticsWindow):
     """Sampled gauges from ``GET /v1.0/admin/analytics/gauges``."""
 
-    series: List[AnalyticsGaugeSeries] = field(default_factory=list)
+    series: list[AnalyticsGaugeSeries] = field(default_factory=list)
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "AnalyticsGaugeResponse":
+    def from_wire(data: dict[str, Any]) -> AnalyticsGaugeResponse:
         """Build from the server's JSON representation."""
         return AnalyticsGaugeResponse(
             **AnalyticsWindow._window(data),
@@ -763,7 +767,7 @@ class AnalyticsGaugeResponse(AnalyticsWindow):
 class AnalyticsConnectionCount:
     """Open connections of one protocol on one node."""
 
-    protocol: Optional[AnalyticsProtocol] = None
+    protocol: AnalyticsProtocol | None = None
     node_id: str = ""
     current: int = 0
     peak_last_hour: int = 0
@@ -784,15 +788,15 @@ class AnalyticsUploadInfo:
 
     upload_id: str = ""
     container_name: str = ""
-    key: Optional[str] = None
-    key_base64: Optional[str] = None
-    initiated_utc: Optional[datetime] = None
-    expires_utc: Optional[datetime] = None
+    key: str | None = None
+    key_base64: str | None = None
+    initiated_utc: datetime | None = None
+    expires_utc: datetime | None = None
     part_count: int = 0
     staged_bytes: int = 0
 
     @property
-    def key_bytes(self) -> Optional[bytes]:
+    def key_bytes(self) -> bytes | None:
         """The key as bytes (from ``key_base64`` when set, else UTF-8 of ``key``)."""
         return _key_bytes(self.key, self.key_base64)
 
@@ -801,11 +805,11 @@ class AnalyticsUploadInfo:
 class AnalyticsCapacityNow:
     """Capacity read now; mode-specific fields are None in the other mode."""
 
-    disk_total_bytes: Optional[int] = None
-    disk_free_bytes: Optional[int] = None
-    database_bytes: Optional[int] = None
-    memory_limit_bytes: Optional[int] = None
-    memory_used_bytes: Optional[int] = None
+    disk_total_bytes: int | None = None
+    disk_free_bytes: int | None = None
+    database_bytes: int | None = None
+    memory_limit_bytes: int | None = None
+    memory_used_bytes: int | None = None
     logical_bytes: int = 0
     container_count: int = 0
     object_count: int = 0
@@ -815,18 +819,18 @@ class AnalyticsCapacityNow:
 class AnalyticsLiveResponse(AnalyticsWindow):
     """Current state from ``GET /v1.0/admin/analytics/live``, read now rather than from rollups."""
 
-    connections: List[AnalyticsConnectionCount] = field(default_factory=list)
+    connections: list[AnalyticsConnectionCount] = field(default_factory=list)
     websocket_subscriptions: int = 0
-    resp_clients: List[AnalyticsClientGroup] = field(default_factory=list)
-    multipart_uploads: List[AnalyticsUploadInfo] = field(default_factory=list)
+    resp_clients: list[AnalyticsClientGroup] = field(default_factory=list)
+    multipart_uploads: list[AnalyticsUploadInfo] = field(default_factory=list)
     multipart_upload_count: int = 0
     capacity: AnalyticsCapacityNow = field(default_factory=AnalyticsCapacityNow)
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "AnalyticsLiveResponse":
+    def from_wire(data: dict[str, Any]) -> AnalyticsLiveResponse:
         """Build from the server's JSON representation."""
         raw_capacity = data.get("Capacity")
-        cap: Dict[str, Any] = raw_capacity if isinstance(raw_capacity, dict) else {}
+        cap: dict[str, Any] = raw_capacity if isinstance(raw_capacity, dict) else {}
         return AnalyticsLiveResponse(
             **AnalyticsWindow._window(data),
             connections=[
@@ -883,27 +887,27 @@ class AnalyticsSlowRequest:
 
     id: str = ""
     node_id: str = ""
-    created_utc: Optional[datetime] = None
-    protocol: Optional[AnalyticsProtocol] = None
+    created_utc: datetime | None = None
+    protocol: AnalyticsProtocol | None = None
     operation: str = ""
-    container_name: Optional[str] = None
-    key: Optional[str] = None
-    key_base64: Optional[str] = None
-    status_class: Optional[AnalyticsStatusClass] = None
+    container_name: str | None = None
+    key: str | None = None
+    key_base64: str | None = None
+    status_class: AnalyticsStatusClass | None = None
     status_code: int = 0
     ttfb_ms: float = 0.0
     total_ms: float = 0.0
     bytes_in: int = 0
     bytes_out: int = 0
-    client: Optional[str] = None
+    client: str | None = None
 
     @property
-    def key_bytes(self) -> Optional[bytes]:
+    def key_bytes(self) -> bytes | None:
         """The key as bytes (from ``key_base64`` when set, else UTF-8 of ``key``)."""
         return _key_bytes(self.key, self.key_base64)
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "AnalyticsSlowRequest":
+    def from_wire(data: dict[str, Any]) -> AnalyticsSlowRequest:
         """Build from the server's JSON representation."""
         return AnalyticsSlowRequest(
             id=data.get("Id") or "",
@@ -928,10 +932,10 @@ class AnalyticsSlowRequest:
 class AnalyticsSlowRequestPage(AnalyticsWindow):
     """Recent slow requests from ``GET /v1.0/admin/analytics/slow-requests``, newest first."""
 
-    entries: List[AnalyticsSlowRequest] = field(default_factory=list)
+    entries: list[AnalyticsSlowRequest] = field(default_factory=list)
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "AnalyticsSlowRequestPage":
+    def from_wire(data: dict[str, Any]) -> AnalyticsSlowRequestPage:
         """Build from the server's JSON representation."""
         return AnalyticsSlowRequestPage(
             **AnalyticsWindow._window(data),
@@ -944,13 +948,13 @@ class AnalyticsTopKey:
     """One of the most requested keys; ``estimated_count`` overstates by at most ``error_bound``."""
 
     container_name: str = ""
-    key: Optional[str] = None
-    key_base64: Optional[str] = None
+    key: str | None = None
+    key_base64: str | None = None
     estimated_count: int = 0
     error_bound: int = 0
 
     @property
-    def key_bytes(self) -> Optional[bytes]:
+    def key_bytes(self) -> bytes | None:
         """The key as bytes (from ``key_base64`` when set, else UTF-8 of ``key``)."""
         return _key_bytes(self.key, self.key_base64)
 
@@ -961,10 +965,10 @@ class AnalyticsTopKeysResponse(AnalyticsWindow):
 
     applicable: bool = True
     sample_rate: int = 0
-    keys: List[AnalyticsTopKey] = field(default_factory=list)
+    keys: list[AnalyticsTopKey] = field(default_factory=list)
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "AnalyticsTopKeysResponse":
+    def from_wire(data: dict[str, Any]) -> AnalyticsTopKeysResponse:
         """Build from the server's JSON representation."""
         return AnalyticsTopKeysResponse(
             **AnalyticsWindow._window(data),
@@ -999,7 +1003,7 @@ class AnalyticsSettings:
     max_series: int = 2000
     max_containers: int = 500
     recorder_stripes: int = 0
-    exclude_paths: List[str] = field(default_factory=lambda: ["/v1.0/admin/analytics*"])
+    exclude_paths: list[str] = field(default_factory=lambda: ["/v1.0/admin/analytics*"])
     slow_request_threshold_ms: int = 100
     slow_request_max_per_minute: int = 60
     slow_request_retention_days: int = 7
@@ -1009,7 +1013,7 @@ class AnalyticsSettings:
     capture_clients: bool = True
 
     @staticmethod
-    def from_wire(data: Optional[Dict[str, Any]]) -> "AnalyticsSettings":
+    def from_wire(data: dict[str, Any] | None) -> AnalyticsSettings:
         """Build from the server's JSON representation; absent fields keep the defaults."""
         result = AnalyticsSettings()
         if not isinstance(data, dict):
@@ -1051,7 +1055,7 @@ ANALYTICS_SETTINGS_UPDATE_FIELDS = {f"analytics_{name}": f"Analytics{wire}" for 
 class AnalyticsOperationCount:
     """An operation seen in the catalog window."""
 
-    protocol: Optional[AnalyticsProtocol] = None
+    protocol: AnalyticsProtocol | None = None
     operation: str = ""
     count: int = 0
 
@@ -1062,7 +1066,7 @@ class AnalyticsTierInfo:
 
     bucket_minutes: int = 0
     retention_hours: int = 0
-    oldest_bucket_utc: Optional[datetime] = None
+    oldest_bucket_utc: datetime | None = None
 
 
 @dataclass
@@ -1070,20 +1074,20 @@ class AnalyticsCatalog(AnalyticsWindow):
     """What analytics holds, from ``GET /v1.0/admin/analytics/catalog``."""
 
     enabled: bool = False
-    protocols: List[str] = field(default_factory=list)
-    operations: List[AnalyticsOperationCount] = field(default_factory=list)
-    containers: List[str] = field(default_factory=list)
-    tiers: List[AnalyticsTierInfo] = field(default_factory=list)
+    protocols: list[str] = field(default_factory=list)
+    operations: list[AnalyticsOperationCount] = field(default_factory=list)
+    containers: list[str] = field(default_factory=list)
+    tiers: list[AnalyticsTierInfo] = field(default_factory=list)
     stored_bytes: int = 0
-    max_bytes: Optional[int] = None
+    max_bytes: int | None = None
     series_count: int = 0
     overflowed_series: int = 0
     settings: AnalyticsSettings = field(default_factory=AnalyticsSettings)
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "AnalyticsCatalog":
+    def from_wire(data: dict[str, Any]) -> AnalyticsCatalog:
         """Build from the server's JSON. ``Series`` (a count here) becomes ``series_count``."""
-        containers: List[str] = []
+        containers: list[str] = []
         for c in data.get("Containers") or []:
             if isinstance(c, str):
                 containers.append(c)
@@ -1132,11 +1136,11 @@ class AnalyticsResetResult:
 # ---------------------------------------------------------------------------------- request factories
 
 
-def _base(view: AnalyticsView, query: Optional[AnalyticsQuery]) -> AnalyticsRequest:
+def _base(view: AnalyticsView, query: AnalyticsQuery | None) -> AnalyticsRequest:
     return AnalyticsRequest(view=view, query=query.copy() if query is not None else AnalyticsQuery())
 
 
-def series_request(metric: Union[AnalyticsMetric, str], query: Optional[AnalyticsQuery] = None) -> AnalyticsRequest:
+def series_request(metric: AnalyticsMetric | str, query: AnalyticsQuery | None = None) -> AnalyticsRequest:
     """The request behind ``analytics_series``."""
     request = _base(AnalyticsView.SERIES, query)
     request.metric = _coerce(AnalyticsMetric, metric)
@@ -1144,10 +1148,10 @@ def series_request(metric: Union[AnalyticsMetric, str], query: Optional[Analytic
 
 
 def breakdown_request(
-    group_by: Union[AnalyticsGroupBy, str],
-    query: Optional[AnalyticsQuery] = None,
-    order_by: Optional[Union[AnalyticsOrderBy, str]] = None,
-    limit: Optional[int] = None,
+    group_by: AnalyticsGroupBy | str,
+    query: AnalyticsQuery | None = None,
+    order_by: AnalyticsOrderBy | str | None = None,
+    limit: int | None = None,
 ) -> AnalyticsRequest:
     """The request behind ``analytics_breakdown``; ``group_by`` overrides ``query.group_by``."""
     request = _base(AnalyticsView.BREAKDOWN, query)
@@ -1158,7 +1162,7 @@ def breakdown_request(
 
 
 def histogram_request(
-    measure: Union[AnalyticsHistogramMeasure, str], query: Optional[AnalyticsQuery] = None
+    measure: AnalyticsHistogramMeasure | str, query: AnalyticsQuery | None = None
 ) -> AnalyticsRequest:
     """The request behind ``analytics_histogram``."""
     request = _base(AnalyticsView.HISTOGRAM, query)
@@ -1167,7 +1171,7 @@ def histogram_request(
 
 
 def gauges_request(
-    metrics: Union[AnalyticsGauge, str, Iterable[Union[AnalyticsGauge, str]]], query: Optional[AnalyticsQuery] = None
+    metrics: AnalyticsGauge | str | Iterable[AnalyticsGauge | str], query: AnalyticsQuery | None = None
 ) -> AnalyticsRequest:
     """The request behind ``analytics_gauges``; at least one gauge."""
     request = _base(AnalyticsView.GAUGES, query)
@@ -1178,14 +1182,14 @@ def gauges_request(
     return request
 
 
-def live_request(max_uploads: Optional[int] = None) -> AnalyticsRequest:
+def live_request(max_uploads: int | None = None) -> AnalyticsRequest:
     """The request behind ``analytics_live``."""
     request = _base(AnalyticsView.LIVE, None)
     request.max_uploads = max_uploads
     return request
 
 
-def slow_requests_request(limit: Optional[int] = None, query: Optional[AnalyticsQuery] = None) -> AnalyticsRequest:
+def slow_requests_request(limit: int | None = None, query: AnalyticsQuery | None = None) -> AnalyticsRequest:
     """The request behind ``analytics_slow_requests``."""
     request = _base(AnalyticsView.SLOW_REQUESTS, query)
     request.limit = limit
@@ -1193,7 +1197,7 @@ def slow_requests_request(limit: Optional[int] = None, query: Optional[Analytics
 
 
 def top_keys_request(
-    container: Optional[str] = None, limit: Optional[int] = None, query: Optional[AnalyticsQuery] = None
+    container: str | None = None, limit: int | None = None, query: AnalyticsQuery | None = None
 ) -> AnalyticsRequest:
     """The request behind ``analytics_top_keys``; ``container`` overrides ``query.container`` when set."""
     request = _base(AnalyticsView.TOP_KEYS, query)
@@ -1203,7 +1207,7 @@ def top_keys_request(
     return request
 
 
-def catalog_request(query: Optional[AnalyticsQuery] = None) -> AnalyticsRequest:
+def catalog_request(query: AnalyticsQuery | None = None) -> AnalyticsRequest:
     """The request behind ``analytics_catalog``."""
     return _base(AnalyticsView.CATALOG, query)
 
@@ -1222,59 +1226,59 @@ class AnalyticsRestMethods:
 
     _http: Any
 
-    def _analytics_get(self, request: AnalyticsRequest) -> Dict[str, Any]:
+    def _analytics_get(self, request: AnalyticsRequest) -> dict[str, Any]:
         response = self._http.get(request.path, params=request.to_params())
         _check(response)
         return response.json()
 
     def analytics_series(
-        self, metric: Union[AnalyticsMetric, str], query: Optional[AnalyticsQuery] = None
+        self, metric: AnalyticsMetric | str, query: AnalyticsQuery | None = None
     ) -> AnalyticsSeriesResponse:
         """Read a time series of requests, errors, latency, or throughput (``GET .../series``)."""
         return AnalyticsSeriesResponse.from_wire(self._analytics_get(series_request(metric, query)))
 
     def analytics_breakdown(
         self,
-        group_by: Union[AnalyticsGroupBy, str],
-        query: Optional[AnalyticsQuery] = None,
-        order_by: Optional[Union[AnalyticsOrderBy, str]] = None,
-        limit: Optional[int] = None,
+        group_by: AnalyticsGroupBy | str,
+        query: AnalyticsQuery | None = None,
+        order_by: AnalyticsOrderBy | str | None = None,
+        limit: int | None = None,
     ) -> AnalyticsBreakdownResponse:
         """Read totals per group (``GET .../breakdown``)."""
         request = breakdown_request(group_by, query, order_by, limit)
         return AnalyticsBreakdownResponse.from_wire(self._analytics_get(request))
 
     def analytics_histogram(
-        self, measure: Union[AnalyticsHistogramMeasure, str], query: Optional[AnalyticsQuery] = None
+        self, measure: AnalyticsHistogramMeasure | str, query: AnalyticsQuery | None = None
     ) -> AnalyticsHistogramResponse:
         """Read a latency or size distribution (``GET .../histogram``)."""
         return AnalyticsHistogramResponse.from_wire(self._analytics_get(histogram_request(measure, query)))
 
     def analytics_gauges(
         self,
-        metrics: Union[AnalyticsGauge, str, Iterable[Union[AnalyticsGauge, str]]],
-        query: Optional[AnalyticsQuery] = None,
+        metrics: AnalyticsGauge | str | Iterable[AnalyticsGauge | str],
+        query: AnalyticsQuery | None = None,
     ) -> AnalyticsGaugeResponse:
         """Read sampled gauges over time (``GET .../gauges``)."""
         return AnalyticsGaugeResponse.from_wire(self._analytics_get(gauges_request(metrics, query)))
 
-    def analytics_live(self, max_uploads: Optional[int] = None) -> AnalyticsLiveResponse:
+    def analytics_live(self, max_uploads: int | None = None) -> AnalyticsLiveResponse:
         """Read connections, RESP clients, subscriptions, uploads, and capacity now (``GET .../live``)."""
         return AnalyticsLiveResponse.from_wire(self._analytics_get(live_request(max_uploads)))
 
     def analytics_slow_requests(
-        self, limit: Optional[int] = None, query: Optional[AnalyticsQuery] = None
+        self, limit: int | None = None, query: AnalyticsQuery | None = None
     ) -> AnalyticsSlowRequestPage:
         """Read recent slow requests, newest first (``GET .../slow-requests``)."""
         return AnalyticsSlowRequestPage.from_wire(self._analytics_get(slow_requests_request(limit, query)))
 
     def analytics_top_keys(
-        self, container: Optional[str] = None, limit: Optional[int] = None, query: Optional[AnalyticsQuery] = None
+        self, container: str | None = None, limit: int | None = None, query: AnalyticsQuery | None = None
     ) -> AnalyticsTopKeysResponse:
         """Read the most requested keys (``GET .../top-keys``); ``applicable`` is False while CaptureKeys is off."""
         return AnalyticsTopKeysResponse.from_wire(self._analytics_get(top_keys_request(container, limit, query)))
 
-    def analytics_catalog(self, query: Optional[AnalyticsQuery] = None) -> AnalyticsCatalog:
+    def analytics_catalog(self, query: AnalyticsQuery | None = None) -> AnalyticsCatalog:
         """Read protocols, operations, containers, nodes, tiers, stored bytes, and settings (``GET .../catalog``)."""
         return AnalyticsCatalog.from_wire(self._analytics_get(catalog_request(query)))
 
@@ -1291,60 +1295,60 @@ class AsyncAnalyticsRestMethods:
 
     _http: Any
 
-    async def _analytics_get(self, request: AnalyticsRequest) -> Dict[str, Any]:
+    async def _analytics_get(self, request: AnalyticsRequest) -> dict[str, Any]:
         response = await self._http.get(request.path, params=request.to_params())
         _check(response)
         return response.json()
 
     async def analytics_series(
-        self, metric: Union[AnalyticsMetric, str], query: Optional[AnalyticsQuery] = None
+        self, metric: AnalyticsMetric | str, query: AnalyticsQuery | None = None
     ) -> AnalyticsSeriesResponse:
         """Read a time series of requests, errors, latency, or throughput (``GET .../series``)."""
         return AnalyticsSeriesResponse.from_wire(await self._analytics_get(series_request(metric, query)))
 
     async def analytics_breakdown(
         self,
-        group_by: Union[AnalyticsGroupBy, str],
-        query: Optional[AnalyticsQuery] = None,
-        order_by: Optional[Union[AnalyticsOrderBy, str]] = None,
-        limit: Optional[int] = None,
+        group_by: AnalyticsGroupBy | str,
+        query: AnalyticsQuery | None = None,
+        order_by: AnalyticsOrderBy | str | None = None,
+        limit: int | None = None,
     ) -> AnalyticsBreakdownResponse:
         """Read totals per group (``GET .../breakdown``)."""
         request = breakdown_request(group_by, query, order_by, limit)
         return AnalyticsBreakdownResponse.from_wire(await self._analytics_get(request))
 
     async def analytics_histogram(
-        self, measure: Union[AnalyticsHistogramMeasure, str], query: Optional[AnalyticsQuery] = None
+        self, measure: AnalyticsHistogramMeasure | str, query: AnalyticsQuery | None = None
     ) -> AnalyticsHistogramResponse:
         """Read a latency or size distribution (``GET .../histogram``)."""
         return AnalyticsHistogramResponse.from_wire(await self._analytics_get(histogram_request(measure, query)))
 
     async def analytics_gauges(
         self,
-        metrics: Union[AnalyticsGauge, str, Iterable[Union[AnalyticsGauge, str]]],
-        query: Optional[AnalyticsQuery] = None,
+        metrics: AnalyticsGauge | str | Iterable[AnalyticsGauge | str],
+        query: AnalyticsQuery | None = None,
     ) -> AnalyticsGaugeResponse:
         """Read sampled gauges over time (``GET .../gauges``)."""
         return AnalyticsGaugeResponse.from_wire(await self._analytics_get(gauges_request(metrics, query)))
 
-    async def analytics_live(self, max_uploads: Optional[int] = None) -> AnalyticsLiveResponse:
+    async def analytics_live(self, max_uploads: int | None = None) -> AnalyticsLiveResponse:
         """Read connections, RESP clients, subscriptions, uploads, and capacity now (``GET .../live``)."""
         return AnalyticsLiveResponse.from_wire(await self._analytics_get(live_request(max_uploads)))
 
     async def analytics_slow_requests(
-        self, limit: Optional[int] = None, query: Optional[AnalyticsQuery] = None
+        self, limit: int | None = None, query: AnalyticsQuery | None = None
     ) -> AnalyticsSlowRequestPage:
         """Read recent slow requests, newest first (``GET .../slow-requests``)."""
         return AnalyticsSlowRequestPage.from_wire(await self._analytics_get(slow_requests_request(limit, query)))
 
     async def analytics_top_keys(
-        self, container: Optional[str] = None, limit: Optional[int] = None, query: Optional[AnalyticsQuery] = None
+        self, container: str | None = None, limit: int | None = None, query: AnalyticsQuery | None = None
     ) -> AnalyticsTopKeysResponse:
         """Read the most requested keys (``GET .../top-keys``); ``applicable`` is False while CaptureKeys is off."""
         request = top_keys_request(container, limit, query)
         return AnalyticsTopKeysResponse.from_wire(await self._analytics_get(request))
 
-    async def analytics_catalog(self, query: Optional[AnalyticsQuery] = None) -> AnalyticsCatalog:
+    async def analytics_catalog(self, query: AnalyticsQuery | None = None) -> AnalyticsCatalog:
         """Read protocols, operations, containers, nodes, tiers, stored bytes, and settings (``GET .../catalog``)."""
         return AnalyticsCatalog.from_wire(await self._analytics_get(catalog_request(query)))
 
@@ -1359,22 +1363,22 @@ class AsyncAnalyticsRestMethods:
 class AnalyticsWebsocketMethods:
     """Analytics reads over the WebSocket ``Analytics`` operation; each returns the REST body. Reset is REST only."""
 
-    async def _analytics(self, request: AnalyticsRequest) -> Dict[str, Any]:
+    async def _analytics(self, request: AnalyticsRequest) -> dict[str, Any]:
         response = await self._send("Analytics", body=request.to_websocket_body())  # type: ignore[attr-defined]
         return self._require(response)  # type: ignore[attr-defined]
 
     async def analytics_series(
-        self, metric: Union[AnalyticsMetric, str], query: Optional[AnalyticsQuery] = None
+        self, metric: AnalyticsMetric | str, query: AnalyticsQuery | None = None
     ) -> AnalyticsSeriesResponse:
         """Read a time series (view ``Series``)."""
         return AnalyticsSeriesResponse.from_wire(await self._analytics(series_request(metric, query)))
 
     async def analytics_breakdown(
         self,
-        group_by: Union[AnalyticsGroupBy, str],
-        query: Optional[AnalyticsQuery] = None,
-        order_by: Optional[Union[AnalyticsOrderBy, str]] = None,
-        limit: Optional[int] = None,
+        group_by: AnalyticsGroupBy | str,
+        query: AnalyticsQuery | None = None,
+        order_by: AnalyticsOrderBy | str | None = None,
+        limit: int | None = None,
     ) -> AnalyticsBreakdownResponse:
         """Read totals per group (view ``Breakdown``)."""
         return AnalyticsBreakdownResponse.from_wire(
@@ -1382,35 +1386,35 @@ class AnalyticsWebsocketMethods:
         )
 
     async def analytics_histogram(
-        self, measure: Union[AnalyticsHistogramMeasure, str], query: Optional[AnalyticsQuery] = None
+        self, measure: AnalyticsHistogramMeasure | str, query: AnalyticsQuery | None = None
     ) -> AnalyticsHistogramResponse:
         """Read a distribution (view ``Histogram``)."""
         return AnalyticsHistogramResponse.from_wire(await self._analytics(histogram_request(measure, query)))
 
     async def analytics_gauges(
         self,
-        metrics: Union[AnalyticsGauge, str, Iterable[Union[AnalyticsGauge, str]]],
-        query: Optional[AnalyticsQuery] = None,
+        metrics: AnalyticsGauge | str | Iterable[AnalyticsGauge | str],
+        query: AnalyticsQuery | None = None,
     ) -> AnalyticsGaugeResponse:
         """Read sampled gauges (view ``Gauges``)."""
         return AnalyticsGaugeResponse.from_wire(await self._analytics(gauges_request(metrics, query)))
 
-    async def analytics_live(self, max_uploads: Optional[int] = None) -> AnalyticsLiveResponse:
+    async def analytics_live(self, max_uploads: int | None = None) -> AnalyticsLiveResponse:
         """Read the current state (view ``Live``)."""
         return AnalyticsLiveResponse.from_wire(await self._analytics(live_request(max_uploads)))
 
     async def analytics_slow_requests(
-        self, limit: Optional[int] = None, query: Optional[AnalyticsQuery] = None
+        self, limit: int | None = None, query: AnalyticsQuery | None = None
     ) -> AnalyticsSlowRequestPage:
         """Read recent slow requests (view ``SlowRequests``)."""
         return AnalyticsSlowRequestPage.from_wire(await self._analytics(slow_requests_request(limit, query)))
 
     async def analytics_top_keys(
-        self, container: Optional[str] = None, limit: Optional[int] = None, query: Optional[AnalyticsQuery] = None
+        self, container: str | None = None, limit: int | None = None, query: AnalyticsQuery | None = None
     ) -> AnalyticsTopKeysResponse:
         """Read the most requested keys (view ``TopKeys``)."""
         return AnalyticsTopKeysResponse.from_wire(await self._analytics(top_keys_request(container, limit, query)))
 
-    async def analytics_catalog(self, query: Optional[AnalyticsQuery] = None) -> AnalyticsCatalog:
+    async def analytics_catalog(self, query: AnalyticsQuery | None = None) -> AnalyticsCatalog:
         """Read the catalog (view ``Catalog``)."""
         return AnalyticsCatalog.from_wire(await self._analytics(catalog_request(query)))

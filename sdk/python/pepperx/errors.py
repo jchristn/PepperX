@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from typing import Dict, Optional, Type
 
 from .models import ApiError
 
@@ -23,7 +22,7 @@ class PepperXError(Exception):
         error_type: ApiError,
         status_code: int,
         message: str,
-        body: Optional[str] = None,
+        body: str | None = None,
     ) -> None:
         super().__init__(message)
         self.error_type = error_type
@@ -58,11 +57,11 @@ class InvalidValueEnvelopeError(PepperXError):
         error_type: ApiError,
         status_code: int,
         message: str,
-        body: Optional[str] = None,
+        body: str | None = None,
     ) -> None:
         super().__init__(error_type, status_code, message, body)
         match = _JSON_PATH.search(message or "")
-        self.json_path: Optional[str] = match.group(1) if match else None
+        self.json_path: str | None = match.group(1) if match else None
 
 
 class CommandError(PepperXError):
@@ -74,7 +73,7 @@ class CommandError(PepperXError):
         error_type: ApiError,
         status_code: int,
         message: str,
-        body: Optional[str] = None,
+        body: str | None = None,
     ) -> None:
         super().__init__(error_type, status_code, message, body)
         self.redis_message = message
@@ -85,7 +84,7 @@ class CommandNotAllowedError(PepperXError):
     transaction-control commands run only over RESP (400)."""
 
 
-_ERROR_TYPES: Dict[ApiError, Type[PepperXError]] = {
+_ERROR_TYPES: dict[ApiError, type[PepperXError]] = {
     ApiError.INSUFFICIENT_STORAGE: InsufficientStorageError,
     ApiError.NOT_SUPPORTED_IN_MODE: NotSupportedInModeError,
     ApiError.DATA_LOSS_CONFIRMATION_REQUIRED: DataLossConfirmationRequiredError,
@@ -99,7 +98,7 @@ def create_error(
     error_type: ApiError,
     status_code: int,
     message: str,
-    body: Optional[str] = None,
+    body: str | None = None,
 ) -> PepperXError:
     """Build the most specific :class:`PepperXError` subclass for a server classification."""
     cls = _ERROR_TYPES.get(error_type, PepperXError)

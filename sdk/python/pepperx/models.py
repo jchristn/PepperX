@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, Generic, List, Optional, TypeVar, Union
+from typing import Any, Generic, TypeVar
 
 from .analytics import ANALYTICS_SETTINGS_UPDATE_FIELDS, AnalyticsSettings
 from .keys import key_from_wire
@@ -32,7 +32,7 @@ class ApiError(str, Enum):
     COMMAND_NOT_ALLOWED = "CommandNotAllowed"
 
     @staticmethod
-    def parse(value: Optional[str]) -> "ApiError":
+    def parse(value: str | None) -> ApiError:
         """Parse a server classification, falling back to ``INTERNAL_ERROR`` for unknown values."""
         try:
             return ApiError(value) if value else ApiError.INTERNAL_ERROR
@@ -59,7 +59,7 @@ class ValueType(str, Enum):
     VECTOR_SET = "VectorSet"
 
     @staticmethod
-    def parse(value: Optional[str], default: Optional["ValueType"] = None) -> "ValueType":
+    def parse(value: str | None, default: ValueType | None = None) -> ValueType:
         """Parse a value type name, returning ``default`` (``STRING`` when not given) when unknown."""
         try:
             return ValueType(value) if value else (default or ValueType.STRING)
@@ -119,14 +119,14 @@ class ObjectEventType(str, Enum):
 _EVENT_TYPE_VALUES = {t.value for t in ObjectEventType}
 
 
-def _parse_event_type(value: Optional[str]) -> Union[ObjectEventType, str]:
+def _parse_event_type(value: str | None) -> ObjectEventType | str:
     """Parse an event type, keeping unknown values as their string."""
     if not value:
         return ObjectEventType.WRITTEN
     return ObjectEventType(value) if value in _EVENT_TYPE_VALUES else value
 
 
-def _parse_datetime(value: Optional[str]) -> datetime:
+def _parse_datetime(value: str | None) -> datetime:
     """Parse an ISO-8601 timestamp from the server, tolerating a trailing Z."""
     if not value:
         return datetime.min
@@ -137,7 +137,7 @@ def _parse_datetime(value: Optional[str]) -> datetime:
         return datetime.min
 
 
-def _parse_optional_datetime(value: Optional[str]) -> Optional[datetime]:
+def _parse_optional_datetime(value: str | None) -> datetime | None:
     """Parse an optional ISO-8601 timestamp, returning None when absent or unparseable."""
     if not value:
         return None
@@ -145,7 +145,7 @@ def _parse_optional_datetime(value: Optional[str]) -> Optional[datetime]:
     return None if parsed == datetime.min else parsed
 
 
-def format_expiry(value: Union[datetime, str]) -> str:
+def format_expiry(value: datetime | str) -> str:
     """Format an absolute expiry for the wire.
 
     Strings pass through unchanged. A naive :class:`~datetime.datetime` is taken to be UTC; an aware
@@ -168,21 +168,21 @@ class EnumerationQuery:
 
     max_results: int = 100
     skip: int = 0
-    continuation_token: Optional[str] = None
+    continuation_token: str | None = None
     ordering: EnumerationOrder = EnumerationOrder.CREATED_DESCENDING
-    prefix: Optional[str] = None
-    suffix: Optional[str] = None
-    created_after_utc: Optional[datetime] = None
-    created_before_utc: Optional[datetime] = None
-    labels: Optional[List[str]] = None
-    tags: Optional[Dict[str, str]] = None
+    prefix: str | None = None
+    suffix: str | None = None
+    created_after_utc: datetime | None = None
+    created_before_utc: datetime | None = None
+    labels: list[str] | None = None
+    tags: dict[str, str] | None = None
     case_insensitive: bool = False
-    containers: Optional[List[str]] = None
-    value_types: Optional[List[ValueType]] = None
+    containers: list[str] | None = None
+    value_types: list[ValueType] | None = None
 
-    def to_wire(self) -> Dict[str, Any]:
+    def to_wire(self) -> dict[str, Any]:
         """Serialize to the JSON shape the server expects."""
-        body: Dict[str, Any] = {
+        body: dict[str, Any] = {
             "MaxResults": max(1, min(self.max_results, 1000)),
             "Skip": self.skip,
             "Ordering": self.ordering.value,
@@ -215,15 +215,15 @@ class Container:
 
     id: str = ""
     name: str = ""
-    tags: Dict[str, str] = field(default_factory=dict)
+    tags: dict[str, str] = field(default_factory=dict)
     object_count: int = 0
     total_bytes: int = 0
     created_utc: datetime = field(default_factory=lambda: datetime.min)
     last_update_utc: datetime = field(default_factory=lambda: datetime.min)
-    default_ttl_seconds: Optional[int] = None
+    default_ttl_seconds: int | None = None
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "Container":
+    def from_wire(data: dict[str, Any]) -> Container:
         """Build from the server's JSON representation."""
         return Container(
             id=data.get("Id", ""),
@@ -249,30 +249,30 @@ class ObjectMetadata:
     object never expires.
     """
 
-    key: Optional[str] = ""
-    key_bytes: Optional[bytes] = None
+    key: str | None = ""
+    key_bytes: bytes | None = None
     extent_id: str = ""
     container_id: str = ""
-    container_name: Optional[str] = None
+    container_name: str | None = None
     size_bytes: int = 0
     sha256: str = ""
-    content_type: Optional[str] = None
-    labels: List[str] = field(default_factory=list)
-    tags: Dict[str, str] = field(default_factory=dict)
-    metadata_object: Optional[Any] = None
+    content_type: str | None = None
+    labels: list[str] = field(default_factory=list)
+    tags: dict[str, str] = field(default_factory=dict)
+    metadata_object: Any | None = None
     has_metadata_object: bool = False
     created_utc: datetime = field(default_factory=lambda: datetime.min)
-    expires_utc: Optional[datetime] = None
+    expires_utc: datetime | None = None
     value_type: ValueType = ValueType.STRING
     version: int = 0
     member_count: int = 0
     member_bytes: int = 0
-    encoding_hint: Optional[str] = None
-    md5: Optional[str] = None
-    etag: Optional[str] = None
+    encoding_hint: str | None = None
+    md5: str | None = None
+    etag: str | None = None
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "ObjectMetadata":
+    def from_wire(data: dict[str, Any]) -> ObjectMetadata:
         """Build from the server's JSON representation."""
         key, key_bytes = key_from_wire(data)
         return ObjectMetadata(
@@ -305,22 +305,22 @@ class ObjectWriteResult:
     """The result of writing (creating or replacing) an object."""
 
     extent_id: str = ""
-    key: Optional[str] = ""
-    key_bytes: Optional[bytes] = None
+    key: str | None = ""
+    key_bytes: bytes | None = None
     container_id: str = ""
     size_bytes: int = 0
     sha256: str = ""
-    content_type: Optional[str] = None
+    content_type: str | None = None
     replaced: bool = False
-    expires_utc: Optional[datetime] = None
+    expires_utc: datetime | None = None
     value_type: ValueType = ValueType.STRING
     version: int = 0
     member_count: int = 0
     deleted: bool = False
-    md5: Optional[str] = None
+    md5: str | None = None
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "ObjectWriteResult":
+    def from_wire(data: dict[str, Any]) -> ObjectWriteResult:
         """Build from the server's JSON representation."""
         key, key_bytes = key_from_wire(data)
         return ObjectWriteResult(
@@ -346,11 +346,11 @@ class ObjectReadResult:
     """An object's payload plus the identifying headers the server returned."""
 
     data: bytes = b""
-    content_type: Optional[str] = None
-    extent_id: Optional[str] = None
-    sha256: Optional[str] = None
+    content_type: str | None = None
+    extent_id: str | None = None
+    sha256: str | None = None
     has_metadata_object: bool = False
-    expires_utc: Optional[datetime] = None
+    expires_utc: datetime | None = None
     value_type: ValueType = ValueType.STRING
     version: int = 0
     member_count: int = 0
@@ -364,13 +364,13 @@ class UpdateExpiryRequest:
     object never expires. A non-positive TTL or a past timestamp expires the object immediately.
     """
 
-    ttl_seconds: Optional[int] = None
-    expires_utc: Optional[Union[datetime, str]] = None
+    ttl_seconds: int | None = None
+    expires_utc: datetime | str | None = None
     condition: ExpiryCondition = ExpiryCondition.ALWAYS
 
-    def to_wire(self) -> Dict[str, Any]:
+    def to_wire(self) -> dict[str, Any]:
         """Serialize to the JSON shape the server expects."""
-        body: Dict[str, Any] = {"Condition": ExpiryCondition(self.condition).value}
+        body: dict[str, Any] = {"Condition": ExpiryCondition(self.condition).value}
         if self.ttl_seconds is not None:
             body["TtlSeconds"] = self.ttl_seconds
         if self.expires_utc is not None:
@@ -386,15 +386,15 @@ class ObjectExpiryResult:
     """
 
     container_name: str = ""
-    key: Optional[str] = ""
-    key_bytes: Optional[bytes] = None
+    key: str | None = ""
+    key_bytes: bytes | None = None
     extent_id: str = ""
     applied: bool = False
-    previous_expires_utc: Optional[datetime] = None
-    expires_utc: Optional[datetime] = None
+    previous_expires_utc: datetime | None = None
+    expires_utc: datetime | None = None
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "ObjectExpiryResult":
+    def from_wire(data: dict[str, Any]) -> ObjectExpiryResult:
         """Build from the server's JSON representation."""
         key, key_bytes = key_from_wire(data)
         return ObjectExpiryResult(
@@ -416,14 +416,14 @@ class ObjectEventFilter:
     and ``event_types`` to the listed kinds. An empty filter matches every event.
     """
 
-    containers: Optional[List[str]] = None
-    key_prefix: Optional[str] = None
-    event_types: Optional[List[ObjectEventType]] = None
-    value_types: Optional[List[ValueType]] = None
+    containers: list[str] | None = None
+    key_prefix: str | None = None
+    event_types: list[ObjectEventType] | None = None
+    value_types: list[ValueType] | None = None
 
-    def to_wire(self) -> Dict[str, Any]:
+    def to_wire(self) -> dict[str, Any]:
         """Serialize to the JSON shape the server expects."""
-        body: Dict[str, Any] = {}
+        body: dict[str, Any] = {}
         if self.containers:
             body["Containers"] = self.containers
         if self.key_prefix:
@@ -435,7 +435,7 @@ class ObjectEventFilter:
         return body
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "ObjectEventFilter":
+    def from_wire(data: dict[str, Any]) -> ObjectEventFilter:
         """Build from the server's JSON representation."""
         event_types = data.get("EventTypes")
         value_types = data.get("ValueTypes")
@@ -456,7 +456,7 @@ class Subscription:
     cluster_wide: bool = False
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "Subscription":
+    def from_wire(data: dict[str, Any]) -> Subscription:
         """Build from the server's JSON representation."""
         return Subscription(
             subscription_id=data.get("SubscriptionId", ""),
@@ -475,22 +475,22 @@ class ObjectEvent:
     """
 
     event_id: str = ""
-    event_type: Union[ObjectEventType, str] = ObjectEventType.WRITTEN
+    event_type: ObjectEventType | str = ObjectEventType.WRITTEN
     container_id: str = ""
     container_name: str = ""
-    key: Optional[str] = ""
-    key_bytes: Optional[bytes] = None
-    extent_id: Optional[str] = None
-    size_bytes: Optional[int] = None
-    expires_utc: Optional[datetime] = None
+    key: str | None = ""
+    key_bytes: bytes | None = None
+    extent_id: str | None = None
+    size_bytes: int | None = None
+    expires_utc: datetime | None = None
     node_id: str = ""
     timestamp_utc: datetime = field(default_factory=lambda: datetime.min)
-    value_type: Optional[ValueType] = None
-    command: Optional[str] = None
-    version: Optional[int] = None
+    value_type: ValueType | None = None
+    command: str | None = None
+    version: int | None = None
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "ObjectEvent":
+    def from_wire(data: dict[str, Any]) -> ObjectEvent:
         """Build from the server's JSON representation."""
         key, key_bytes = key_from_wire(data)
         return ObjectEvent(
@@ -519,7 +519,7 @@ class ObjectNotification:
     event: ObjectEvent = field(default_factory=ObjectEvent)
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "ObjectNotification":
+    def from_wire(data: dict[str, Any]) -> ObjectNotification:
         """Build from the server's JSON representation."""
         return ObjectNotification(
             subscription_id=data.get("SubscriptionId", ""),
@@ -538,7 +538,7 @@ class OverflowNotification:
     dropped_events: int = 0
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "OverflowNotification":
+    def from_wire(data: dict[str, Any]) -> OverflowNotification:
         """Build from the server's JSON representation."""
         return OverflowNotification(
             subscription_id=data.get("SubscriptionId", ""),
@@ -552,11 +552,11 @@ class EnumerationResult(Generic[T]):
 
     success: bool = True
     max_results: int = 100
-    continuation_token: Optional[str] = None
+    continuation_token: str | None = None
     end_of_results: bool = True
     total_records: int = 0
     records_remaining: int = 0
-    objects: List[T] = field(default_factory=list)
+    objects: list[T] = field(default_factory=list)
 
 
 @dataclass
@@ -574,12 +574,12 @@ class Node:
     """A cluster node and its liveness."""
 
     id: str = ""
-    hostname: Optional[str] = None
+    hostname: str | None = None
     heartbeat_age_seconds: float = 0.0
     is_alive: bool = True
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "Node":
+    def from_wire(data: dict[str, Any]) -> Node:
         """Build from the server's JSON representation."""
         return Node(
             id=data.get("Id", ""),
@@ -596,19 +596,19 @@ class Statistics:
     container_count: int = 0
     object_count: int = 0
     total_bytes: int = 0
-    containers: List[ContainerStatistics] = field(default_factory=list)
+    containers: list[ContainerStatistics] = field(default_factory=list)
     storage_total_bytes: int = 0
     storage_free_bytes: int = 0
     database_size_bytes: int = 0
-    nodes: List[Node] = field(default_factory=list)
+    nodes: list[Node] = field(default_factory=list)
     mode: ServerMode = ServerMode.DURABLE
-    memory: Optional["MemoryStatistics"] = None
-    backups: Optional["BackupStatistics"] = None
-    keys_by_type: Dict[str, int] = field(default_factory=dict)
-    snapshots: Optional["SnapshotStatistics"] = None
+    memory: MemoryStatistics | None = None
+    backups: BackupStatistics | None = None
+    keys_by_type: dict[str, int] = field(default_factory=dict)
+    snapshots: SnapshotStatistics | None = None
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "Statistics":
+    def from_wire(data: dict[str, Any]) -> Statistics:
         """Build from the server's JSON representation."""
         return Statistics(
             container_count=data.get("ContainerCount", 0),
@@ -635,7 +635,7 @@ class Statistics:
         )
 
 
-def _parse_mode(value: Optional[str]) -> ServerMode:
+def _parse_mode(value: str | None) -> ServerMode:
     """Parse a server mode, defaulting to Durable."""
     try:
         return ServerMode(value) if value else ServerMode.DURABLE
@@ -653,7 +653,7 @@ class HealthInfo:
     mode: ServerMode = ServerMode.DURABLE
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "HealthInfo":
+    def from_wire(data: dict[str, Any]) -> HealthInfo:
         """Build from the server's JSON representation."""
         return HealthInfo(
             status=data.get("Status", ""),
@@ -672,21 +672,21 @@ class MemoryStatistics:
     """
 
     applicable: bool = True
-    mode: Optional[str] = None
+    mode: str | None = None
     max_memory_bytes: int = 0
     used_bytes: int = 0
     entry_bytes: int = 0
     staged_bytes: int = 0
     used_memory_rss_bytes: int = 0
-    bytes_by_type: Dict[str, int] = field(default_factory=dict)
+    bytes_by_type: dict[str, int] = field(default_factory=dict)
     eviction_policy: str = ""
     eviction_sample_size: int = 0
     max_object_bytes: int = 0
     active_expiry_interval_ms: int = 0
     active_expiry_sample_size: int = 0
     lock_stripes: int = 0
-    keys_by_type: Dict[str, int] = field(default_factory=dict)
-    containers: List["MemoryContainerUsage"] = field(default_factory=list)
+    keys_by_type: dict[str, int] = field(default_factory=dict)
+    containers: list[MemoryContainerUsage] = field(default_factory=list)
     request_history_entries: int = 0
     request_history_capacity: int = 0
     eviction_passes: int = 0
@@ -702,7 +702,7 @@ class MemoryStatistics:
     keyspace_misses: int = 0
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "MemoryStatistics":
+    def from_wire(data: dict[str, Any]) -> MemoryStatistics:
         """Build from the server's JSON representation."""
         return MemoryStatistics(
             applicable=bool(data.get("Applicable", True)),
@@ -746,7 +746,7 @@ class BackupStatistics:
     applicable: bool = True
     backup_count: int = 0
     completed_backups: int = 0
-    last_backup_utc: Optional[datetime] = None
+    last_backup_utc: datetime | None = None
     referenced_extents: int = 0
     retained_extents: int = 0
     retained_bytes: int = 0
@@ -756,7 +756,7 @@ class BackupStatistics:
     unreferenced_bytes: int = 0
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "BackupStatistics":
+    def from_wire(data: dict[str, Any]) -> BackupStatistics:
         """Build from the server's JSON representation."""
         return BackupStatistics(
             applicable=data.get("Applicable", True),
@@ -778,16 +778,16 @@ class TopKeyEntry:
     """One of the largest keys on a Memory-mode node."""
 
     container_name: str = ""
-    key: Optional[str] = ""
-    key_bytes: Optional[bytes] = None
+    key: str | None = ""
+    key_bytes: bytes | None = None
     value_type: ValueType = ValueType.STRING
     bytes: int = 0
     member_count: int = 0
-    expires_utc: Optional[datetime] = None
+    expires_utc: datetime | None = None
     idle_seconds: int = 0
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "TopKeyEntry":
+    def from_wire(data: dict[str, Any]) -> TopKeyEntry:
         """Build from the server's JSON representation (field names accepted leniently)."""
         key, key_bytes = key_from_wire(data)
         size = data.get("AccountedBytes")
@@ -816,13 +816,13 @@ class TopKeysResponse:
     A Durable node answers ``GET /v1.0/admin/memory/top-keys`` with ``applicable`` False and no keys.
     """
 
-    keys: List[TopKeyEntry] = field(default_factory=list)
+    keys: list[TopKeyEntry] = field(default_factory=list)
     applicable: bool = True
-    mode: Optional[str] = None
+    mode: str | None = None
     keys_scanned: int = 0
 
     @staticmethod
-    def from_wire(data: Any) -> "TopKeysResponse":
+    def from_wire(data: Any) -> TopKeysResponse:
         """Build from the server's JSON: an object with ``Keys`` or ``Objects``, or a bare array."""
         result = TopKeysResponse()
         if isinstance(data, list):
@@ -848,29 +848,29 @@ class Backup:
     id: str = ""
     name: str = ""
     scope: str = "Node"
-    container_id: Optional[str] = None
-    container_name: Optional[str] = None
-    state: Union[BackupState, str] = BackupState.CREATING
-    node_id: Optional[str] = None
+    container_id: str | None = None
+    container_name: str | None = None
+    state: BackupState | str = BackupState.CREATING
+    node_id: str | None = None
     created_utc: datetime = field(default_factory=lambda: datetime.min)
-    completed_utc: Optional[datetime] = None
-    expires_utc: Optional[datetime] = None
+    completed_utc: datetime | None = None
+    expires_utc: datetime | None = None
     object_count: int = 0
     total_bytes: int = 0
     extent_count: int = 0
     planned_objects: int = 0
     processed_objects: int = 0
     progress: float = 0.0
-    export_location: Optional[str] = None
-    error: Optional[str] = None
-    last_update_utc: Optional[datetime] = None
+    export_location: str | None = None
+    error: str | None = None
+    last_update_utc: datetime | None = None
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "Backup":
+    def from_wire(data: dict[str, Any]) -> Backup:
         """Build from the server's JSON representation."""
         state_text = data.get("State") or BackupState.CREATING.value
         try:
-            state: Union[BackupState, str] = BackupState(state_text)
+            state: BackupState | str = BackupState(state_text)
         except ValueError:
             state = state_text
         return Backup(
@@ -900,13 +900,13 @@ class Backup:
 class BackupCreateRequest:
     """A backup request. Every field is optional; without ``container`` the whole node is backed up."""
 
-    name: Optional[str] = None
-    container: Optional[str] = None
-    retention_days: Optional[int] = None
+    name: str | None = None
+    container: str | None = None
+    retention_days: int | None = None
 
-    def to_wire(self) -> Dict[str, Any]:
+    def to_wire(self) -> dict[str, Any]:
         """Serialize to the JSON shape the server expects."""
-        body: Dict[str, Any] = {}
+        body: dict[str, Any] = {}
         if self.name is not None:
             body["Name"] = self.name
         if self.container is not None:
@@ -920,13 +920,13 @@ class BackupCreateRequest:
 class BackupRestoreRequest:
     """A restore request: into the original containers, or into ``target_container``."""
 
-    target_container: Optional[str] = None
-    source_container: Optional[str] = None
+    target_container: str | None = None
+    source_container: str | None = None
     clear_target: bool = False
 
-    def to_wire(self) -> Dict[str, Any]:
+    def to_wire(self) -> dict[str, Any]:
         """Serialize to the JSON shape the server expects."""
-        body: Dict[str, Any] = {"ClearTarget": self.clear_target}
+        body: dict[str, Any] = {"ClearTarget": self.clear_target}
         if self.target_container is not None:
             body["TargetContainer"] = self.target_container
         if self.source_container is not None:
@@ -945,12 +945,12 @@ class BackupRestoreResult:
     failed: int = 0
     bytes_restored: int = 0
     registered: bool = False
-    containers: List[str] = field(default_factory=list)
-    warnings: List[str] = field(default_factory=list)
+    containers: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
     duration_ms: float = 0.0
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "BackupRestoreResult":
+    def from_wire(data: dict[str, Any]) -> BackupRestoreResult:
         """Build from the server's JSON representation."""
         return BackupRestoreResult(
             backup_id=data.get("BackupId", ""),
@@ -971,13 +971,13 @@ class MemoryContainerUsage:
     """Memory used by one container on a Memory-mode node (``MemoryStatistics.containers``)."""
 
     name: str = ""
-    resp_database_index: Optional[int] = None
+    resp_database_index: int | None = None
     keys: int = 0
     accounted_bytes: int = 0
-    keys_by_type: Dict[str, int] = field(default_factory=dict)
+    keys_by_type: dict[str, int] = field(default_factory=dict)
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "MemoryContainerUsage":
+    def from_wire(data: dict[str, Any]) -> MemoryContainerUsage:
         """Build from the server's JSON representation."""
         return MemoryContainerUsage(
             name=data.get("Name", ""),
@@ -1004,7 +1004,7 @@ class SnapshotStatistics:
     failed: int = 0
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "SnapshotStatistics":
+    def from_wire(data: dict[str, Any]) -> SnapshotStatistics:
         """Build from the server's JSON representation."""
         return SnapshotStatistics(
             applicable=bool(data.get("Applicable", True)),
@@ -1031,7 +1031,7 @@ class ProtocolSettings:
     scheme: str = ""
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "ProtocolSettings":
+    def from_wire(data: dict[str, Any]) -> ProtocolSettings:
         """Build from the server's JSON representation."""
         return ProtocolSettings(
             name=data.get("Name", ""),
@@ -1055,7 +1055,7 @@ class MemorySettings:
     lock_stripes: int = 4096
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "MemorySettings":
+    def from_wire(data: dict[str, Any]) -> MemorySettings:
         """Build from the server's JSON representation."""
         return MemorySettings(
             max_memory_bytes=data.get("MaxMemoryBytes", 0),
@@ -1079,7 +1079,7 @@ class StructuredValueSettings:
     vector_exact_scan_threshold: int = 0
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "StructuredValueSettings":
+    def from_wire(data: dict[str, Any]) -> StructuredValueSettings:
         """Build from the server's JSON representation."""
         return StructuredValueSettings(
             structured_snapshot_delay_seconds=data.get("StructuredSnapshotDelaySeconds", 0),
@@ -1101,7 +1101,7 @@ class RespDataTypeSettings:
     stream_node_max_entries: int = 0
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "RespDataTypeSettings":
+    def from_wire(data: dict[str, Any]) -> RespDataTypeSettings:
         """Build from the server's JSON representation."""
         return RespDataTypeSettings(
             notify_keyspace_events=data.get("NotifyKeyspaceEvents", ""),
@@ -1122,9 +1122,9 @@ class ServerSettings:
     ``warnings`` carries only mode-switch data-loss notices.
     """
 
-    protocols: List[ProtocolSettings] = field(default_factory=list)
+    protocols: list[ProtocolSettings] = field(default_factory=list)
     storage_driver: str = ""
-    storage_directory: Optional[str] = None
+    storage_directory: str | None = None
     verify_checksum_on_read: bool = False
     database_type: str = ""
     database_hostname: str = ""
@@ -1143,12 +1143,12 @@ class ServerSettings:
     structured_values: StructuredValueSettings = field(default_factory=StructuredValueSettings)
     resp_data_types: RespDataTypeSettings = field(default_factory=RespDataTypeSettings)
     analytics: AnalyticsSettings = field(default_factory=AnalyticsSettings)
-    applied_live: List[str] = field(default_factory=list)
-    restart_required: List[str] = field(default_factory=list)
-    warnings: List[str] = field(default_factory=list)
+    applied_live: list[str] = field(default_factory=list)
+    restart_required: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
     @staticmethod
-    def from_wire(data: Dict[str, Any]) -> "ServerSettings":
+    def from_wire(data: dict[str, Any]) -> ServerSettings:
         """Build from the server's JSON representation."""
         return ServerSettings(
             protocols=[ProtocolSettings.from_wire(p) for p in (data.get("Protocols") or []) if isinstance(p, dict)],
@@ -1217,56 +1217,56 @@ class SettingsUpdateRequest:
     naming the field.
     """
 
-    log_minimum_severity: Optional[str] = None
-    verify_checksum_on_read: Optional[bool] = None
-    delete_coordination_mode: Optional[str] = None
-    request_history_enabled: Optional[bool] = None
-    request_history_retention_days: Optional[int] = None
-    request_history_max_request_body_bytes: Optional[int] = None
-    request_history_max_response_body_bytes: Optional[int] = None
-    request_history_memory_max_entries: Optional[int] = None
-    mode: Optional[Union[ServerMode, str]] = None
-    memory_max_memory_bytes: Optional[int] = None
-    memory_eviction_policy: Optional[str] = None
-    memory_eviction_sample_size: Optional[int] = None
-    memory_active_expiry_interval_ms: Optional[int] = None
-    memory_active_expiry_sample_size: Optional[int] = None
-    memory_max_object_bytes: Optional[int] = None
-    memory_lock_stripes: Optional[int] = None
-    structured_snapshot_delay_seconds: Optional[int] = None
-    max_structured_write_bytes: Optional[int] = None
-    max_render_members: Optional[int] = None
-    max_json_document_bytes: Optional[int] = None
-    vector_exact_scan_threshold: Optional[int] = None
-    resp_notify_keyspace_events: Optional[str] = None
-    resp_max_transaction_commands: Optional[int] = None
-    resp_max_subscriptions_per_connection: Optional[int] = None
-    resp_pub_sub_output_buffer_bytes: Optional[int] = None
-    resp_stream_node_max_entries: Optional[int] = None
+    log_minimum_severity: str | None = None
+    verify_checksum_on_read: bool | None = None
+    delete_coordination_mode: str | None = None
+    request_history_enabled: bool | None = None
+    request_history_retention_days: int | None = None
+    request_history_max_request_body_bytes: int | None = None
+    request_history_max_response_body_bytes: int | None = None
+    request_history_memory_max_entries: int | None = None
+    mode: ServerMode | str | None = None
+    memory_max_memory_bytes: int | None = None
+    memory_eviction_policy: str | None = None
+    memory_eviction_sample_size: int | None = None
+    memory_active_expiry_interval_ms: int | None = None
+    memory_active_expiry_sample_size: int | None = None
+    memory_max_object_bytes: int | None = None
+    memory_lock_stripes: int | None = None
+    structured_snapshot_delay_seconds: int | None = None
+    max_structured_write_bytes: int | None = None
+    max_render_members: int | None = None
+    max_json_document_bytes: int | None = None
+    vector_exact_scan_threshold: int | None = None
+    resp_notify_keyspace_events: str | None = None
+    resp_max_transaction_commands: int | None = None
+    resp_max_subscriptions_per_connection: int | None = None
+    resp_pub_sub_output_buffer_bytes: int | None = None
+    resp_stream_node_max_entries: int | None = None
     # Analytics (M25.8): the flat Analytics* fields of the settings API.
-    analytics_enabled: Optional[bool] = None
-    analytics_flush_interval_seconds: Optional[int] = None
-    analytics_sample_interval_seconds: Optional[int] = None
-    analytics_minute_retention_hours: Optional[int] = None
-    analytics_quarter_hour_retention_days: Optional[int] = None
-    analytics_hour_retention_days: Optional[int] = None
-    analytics_six_hour_retention_days: Optional[int] = None
-    analytics_memory_max_bytes: Optional[int] = None
-    analytics_max_series: Optional[int] = None
-    analytics_max_containers: Optional[int] = None
-    analytics_recorder_stripes: Optional[int] = None
-    analytics_exclude_paths: Optional[List[str]] = None
-    analytics_slow_request_threshold_ms: Optional[int] = None
-    analytics_slow_request_max_per_minute: Optional[int] = None
-    analytics_slow_request_retention_days: Optional[int] = None
-    analytics_capture_keys: Optional[bool] = None
-    analytics_key_sample_rate: Optional[int] = None
-    analytics_top_keys_per_container: Optional[int] = None
-    analytics_capture_clients: Optional[bool] = None
+    analytics_enabled: bool | None = None
+    analytics_flush_interval_seconds: int | None = None
+    analytics_sample_interval_seconds: int | None = None
+    analytics_minute_retention_hours: int | None = None
+    analytics_quarter_hour_retention_days: int | None = None
+    analytics_hour_retention_days: int | None = None
+    analytics_six_hour_retention_days: int | None = None
+    analytics_memory_max_bytes: int | None = None
+    analytics_max_series: int | None = None
+    analytics_max_containers: int | None = None
+    analytics_recorder_stripes: int | None = None
+    analytics_exclude_paths: list[str] | None = None
+    analytics_slow_request_threshold_ms: int | None = None
+    analytics_slow_request_max_per_minute: int | None = None
+    analytics_slow_request_retention_days: int | None = None
+    analytics_capture_keys: bool | None = None
+    analytics_key_sample_rate: int | None = None
+    analytics_top_keys_per_container: int | None = None
+    analytics_capture_clients: bool | None = None
 
-    def to_wire(self) -> Dict[str, Any]:
+    def to_wire(self) -> dict[str, Any]:
         """Serialize the set fields to the server's JSON representation."""
-        body: Dict[str, Any] = {}
+        body: dict[str, Any] = {}
         for name, wire in _SETTINGS_UPDATE_FIELDS.items():
             value = getattr(self, name)
             if value is None:
@@ -1284,15 +1284,15 @@ class MemoryUpdateRequest:
     :class:`~pepperx.NotSupportedInModeError`.
     """
 
-    max_memory_bytes: Optional[int] = None
-    eviction_policy: Optional[str] = None
-    eviction_sample_size: Optional[int] = None
-    active_expiry_interval_ms: Optional[int] = None
-    active_expiry_sample_size: Optional[int] = None
+    max_memory_bytes: int | None = None
+    eviction_policy: str | None = None
+    eviction_sample_size: int | None = None
+    active_expiry_interval_ms: int | None = None
+    active_expiry_sample_size: int | None = None
 
-    def to_wire(self) -> Dict[str, Any]:
+    def to_wire(self) -> dict[str, Any]:
         """Serialize the set fields to the server's JSON representation."""
-        body: Dict[str, Any] = {}
+        body: dict[str, Any] = {}
         if self.max_memory_bytes is not None:
             body["MaxMemoryBytes"] = self.max_memory_bytes
         if self.eviction_policy is not None:
