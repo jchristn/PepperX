@@ -164,5 +164,12 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// Reference an extent from a backup. Parameters <c>@bid</c>, <c>@eid</c>.
         /// </summary>
         internal const string InsertBackupReference = "INSERT INTO backup_extents (backup_id, extent_id) VALUES (@bid, @eid) ON CONFLICT DO NOTHING;";
+
+        /// <summary>
+        /// The newest snapshot of a live structured value; the column list is prepended by the caller.
+        /// Parameter <c>@live</c>.
+        /// </summary>
+        internal const string CurrentSnapshotWhere =
+            " FROM extents WHERE source_extent_id = @live AND state = 'Snapshot' ORDER BY id DESC LIMIT 1;";
     }
 }

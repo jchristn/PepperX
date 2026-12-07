@@ -2,7 +2,7 @@
  * Primary navigation.
  *
  * Grouped rather than flat because the nine routes split cleanly into what you store, what you
- * observe, and what you configure — and a flat list of nine is where scanning starts to cost time.
+ * observe, and what you configure, and a flat list of nine is where scanning starts to cost time.
  */
 
 import React from 'react';

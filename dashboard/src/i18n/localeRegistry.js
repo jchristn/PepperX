@@ -1,7 +1,7 @@
 /**
  * Central locale registry.
  *
- * Adding a language means adding an entry here and a catalog in `resources.js` — no application
+ * Adding a language means adding an entry here and a catalog in `resources.js`; no application
  * logic changes.
  */
 
@@ -14,7 +14,7 @@ export const DEFAULT_LOCALE = 'en';
 /**
  * Supported locales, keyed by BCP 47 code.
  *
- * `nativeName` is what the selector shows — people recognize their own language faster in its own
+ * `nativeName` is what the selector shows; people recognize their own language faster in its own
  * script than in English.
  */
 export const LOCALES = {

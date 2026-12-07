@@ -8,7 +8,7 @@ namespace PepperX.Core.Requests
     /// A partial update to a node's settings.
     /// <para>
     /// Every field is nullable: only the ones supplied are changed, so a caller can update one
-    /// setting without restating the rest. The editable surface is deliberately narrow — the fields
+    /// setting without restating the rest. The editable surface is deliberately narrow: the fields
     /// here are operational knobs that are safe to change from an unauthenticated console. Database
     /// connection details, protocol ports, and hostnames are intentionally excluded: getting one of
     /// those wrong from a web form would leave the node unable to start after the restart that applies

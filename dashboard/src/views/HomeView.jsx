@@ -2,7 +2,7 @@
  * Landing view: what this node holds, what it is serving, and what needs looking at.
  *
  * Every request is issued through `Promise.allSettled` so one failing endpoint degrades a single
- * card rather than blanking the page — statistics and request history are independent subsystems,
+ * card rather than blanking the page; statistics and request history are independent subsystems,
  * and a node with history disabled should still show its storage rollup.
  */
 

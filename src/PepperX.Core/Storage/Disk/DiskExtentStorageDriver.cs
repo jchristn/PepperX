@@ -327,8 +327,8 @@ namespace PepperX.Core.Storage.Disk
 
                 if (!File.Exists(path)) return false;
 
-                // On Windows a file whose handle is still closing — a just-finished read, or an antivirus or
-                // indexer scan of a freshly written extent — can briefly reject deletion with a sharing
+                // On Windows a file whose handle is still closing (a just-finished read, or an antivirus or
+                // indexer scan of a freshly written extent) can briefly reject deletion with a sharing
                 // violation. A short bounded retry absorbs that transient; on POSIX the first attempt succeeds.
                 for (int attempt = 0; ; attempt++)
                 {
@@ -787,7 +787,7 @@ namespace PepperX.Core.Storage.Disk
 
                     // Concurrent re-uploads of the same part number target the same final path; on Windows a
                     // simultaneous move/open can raise a transient sharing or access violation. A bounded retry
-                    // absorbs it — last-writer-wins is the expected semantic for a re-uploaded part.
+                    // absorbs it; last-writer-wins is the expected semantic for a re-uploaded part.
                     for (int attempt = 0; ; attempt++)
                     {
                         try

@@ -74,7 +74,7 @@ export default function JsonViewer({ value, emptyMessage = null, maxHeight = nul
  * The viewer inside a dialog, for row-level "View JSON" actions.
  *
  * `type` gives the heading ("Container Details", "Object Details", …) and `id` renders the object's
- * identifier beneath it with a copy button — the same affordance operators use to paste an ID into a
+ * identifier beneath it with a copy button: the same affordance operators use to paste an ID into a
  * terminal. The body carries its own copy button, so both the whole document and its ID are one
  * click away.
  */

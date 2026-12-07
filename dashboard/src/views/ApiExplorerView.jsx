@@ -3,7 +3,7 @@
  *
  * Operations come from the node's own `/openapi.json` rather than a hardcoded list, so the explorer
  * cannot drift out of step with the server it is pointed at. Destructive verbs ask for confirmation
- * first — this is a live node, not a sandbox.
+ * first; this is a live node, not a sandbox.
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -165,7 +165,7 @@ export default function ApiExplorerView() {
       setResult({ status: 0, durationMs: performance.now() - started, headers: {}, body: caught.message });
     } finally {
       setRunning(false);
-      // Land on the Body tab for each new response — it is what a caller looks at first.
+      // Land on the Body tab for each new response; it is what a caller looks at first.
       setResponseTab('body');
     }
   };

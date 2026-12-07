@@ -2,7 +2,7 @@
  * Object view and edit modals.
  *
  * Shared between the container's object list and cross-container search, which is why they live here
- * rather than beside one view — both take an explicit container name, so the same components serve a
+ * rather than beside one view; both take an explicit container name, so the same components serve a
  * scoped listing and a search result identically.
  */
 
@@ -290,7 +290,7 @@ export function ObjectDetailBody({ detail, container, onExpiryChanged = null }) 
  * Metadata-only update, which the server implements as a rewrite of the same payload.
  *
  * This is the Edit counterpart of {@link ObjectDetailModal}: same object, same layout intent, with
- * the fields that can change — labels, tags, and the freeform object — made writable.
+ * the fields that can change (labels, tags, and the freeform object) made writable.
  */
 export function EditMetadataModal({ target, container, onClose, onSaved }) {
   const { t } = useTranslation();

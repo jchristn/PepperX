@@ -77,7 +77,7 @@
 
 /*
  * The logo is a 314px square with its own rounded background and transparent corners, so it needs
- * sizing but no radius or backdrop of its own — adding either would clip or double up on the artwork.
+ * sizing but no radius or backdrop of its own; adding either would clip or double up on the artwork.
  */
 .sidebar-logo {
   flex-shrink: 0;
@@ -709,7 +709,7 @@
   align-items: center;
   justify-content: center;
   padding: var(--spacing-lg);
-  background-color: rgba(6, 10, 16, 0.55);
+  background-color: var(--color-overlay);
 }
 
 .modal {
@@ -859,7 +859,7 @@
 
 /*
  * Identifiers never wrap. They are already truncated where they are shown, and letting them break
- * turned a narrow column into one character per line rather than into a scroll — which the overflow
+ * turned a narrow column into one character per line rather than into a scroll, which the overflow
  * check happily passed, because wrapping is not overflow. The table wrapper scrolls instead.
  */
 .copyable-id code {
@@ -1592,7 +1592,7 @@ a.observability-open {
   object-fit: contain;
   /* The artwork is already a solid rounded tile; a soft shadow lifts it off the card without
      competing with it. */
-  filter: drop-shadow(0 4px 10px rgba(16, 24, 40, 0.22));
+  filter: drop-shadow(var(--shadow-logo));
 }
 
 .connect-card h1 {
@@ -1849,7 +1849,7 @@ a.observability-open {
 
   /*
    * The chart draws into a fixed 1000-unit coordinate space and scales to fit. At phone widths that
-   * scale factor renders the 10px axis text at about 4px — present, and unreadable. Giving the SVG a
+   * scale factor renders the 10px axis text at about 4px: present, and unreadable. Giving the SVG a
    * floor width and letting it scroll keeps the labels at their intended size, the same tradeoff the
    * tables make.
    */

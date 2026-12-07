@@ -114,7 +114,7 @@ namespace Test.Shared.Suites
                         MultipartPart r1 = await StageAsync(node1, container, upload.Id, 1, Bytes("node1-part-1-"), ct);
                         MultipartPart r2 = await StageAsync(node1, container, upload.Id, 2, Bytes("node1-part-2"), ct);
 
-                        // Complete on node 2 — it must see the shared upload rows and staged blobs.
+                        // Complete on node 2: it must see the shared upload rows and staged blobs.
                         CompleteMultipartUploadRequest request = new CompleteMultipartUploadRequest();
                         request.Parts.Add(new CompletedPart(1, r1.Md5));
                         request.Parts.Add(new CompletedPart(2, r2.Md5));

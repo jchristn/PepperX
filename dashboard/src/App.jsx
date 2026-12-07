@@ -2,7 +2,7 @@
  * Routes.
  *
  * Everything except `/connect` sits behind `Layout`, which redirects to the connect screen when no
- * endpoint is set — there is no useful state to render without a node.
+ * endpoint is set; there is no useful state to render without a node.
  */
 
 import React from 'react';

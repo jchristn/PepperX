@@ -278,7 +278,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             if (String.IsNullOrEmpty(liveExtentId)) throw new ArgumentNullException(nameof(liveExtentId));
             List<Extent> rows = new List<Extent>();
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT " + PostgresqlExtentMethods.Columns + " FROM extents WHERE source_extent_id = @live AND state = 'Snapshot' ORDER BY id DESC LIMIT 1;"))
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT " + PostgresqlExtentMethods.Columns + ExtentReferenceQueries.CurrentSnapshotWhere))
             {
                 cmd.Parameters.AddWithValue("live", liveExtentId);
                 await ReadExtentsAsync(cmd, rows, token).ConfigureAwait(false);

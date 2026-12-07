@@ -4,7 +4,7 @@
  * Two ways to edit the node's settings, both persisting to its configuration file: a form of common
  * operational knobs for convenience, and a full JSON editor covering every field. Either way the
  * change takes effect after a restart, because the server captures its configuration into services at
- * startup rather than reading it live — the Restart button exits the process so a container restart
+ * startup rather than reading it live; the Restart button exits the process so a container restart
  * policy applies it. Theme and language are separate: those live only in this browser.
  */
 
@@ -49,8 +49,8 @@ export default function SettingsView() {
   const [saving, setSaving] = useState(false);
   const [restartOpen, setRestartOpen] = useState(false);
 
-  // The full configuration document, edited as raw JSON so every field — including ones with no form
-  // control — is editable.
+  // The full configuration document, edited as raw JSON so every field (including ones with no form
+  // control) is editable.
   const [rawText, setRawText] = useState('');
   const [rawError, setRawError] = useState(null);
   const [rawBusy, setRawBusy] = useState(false);

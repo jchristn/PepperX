@@ -4,7 +4,7 @@
  * Re-runs the surface's data fetch on a fixed cadence. The chosen interval is persisted per
  * `storageKey` so it survives a reload, mirroring the pagination page-size control. The latest
  * `onRefresh` is held in a ref so a parent re-rendering with a fresh `() => load()` identity does
- * not reset the timer — only changing the selected interval (or unmounting) does.
+ * not reset the timer; only changing the selected interval (or unmounting) does.
  */
 
 import React, { useEffect, useRef, useState } from 'react';
@@ -19,7 +19,7 @@ const DEFAULT_SECONDS = 30;
 export function persistedAutoRefresh(storageKey, fallback = DEFAULT_SECONDS) {
   if (!storageKey) return fallback;
   try {
-    // A missing key must fall back to the default, not to 0 — and 0 ("Off") is itself a valid stored
+    // A missing key must fall back to the default, not to 0, and 0 ("Off") is itself a valid stored
     // value, so guard the null explicitly rather than relying on Number(null) === 0 as the page-size
     // control can (0 is not a valid page size there, but it is a valid interval here).
     const raw = window.localStorage.getItem(`pepperx.autoRefresh.${storageKey}`);
