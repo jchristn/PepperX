@@ -2086,14 +2086,15 @@ verify against a server built from B. About 9 agent-days in total, about 4 elaps
 - [x] **M24-11** Postman "Binary and empty keys" folder with saved examples and `pm.test` assertions;
   Newman green.
 - [x] **M24-12** Documentation per M24.7, humanizer pass, no em-dashes.
-- [ ] **M24-13** Tests: T-BIN and T-EMK parity scripts for every family in RESP2 and RESP3 against
+- [x] **M24-13** Tests: T-BIN and T-EMK parity scripts for every family in RESP2 and RESP3 against
   Redis 8.12.1 on both targets; `RedisParityRunner.CleanAsync` and the fuzz cleanup send raw bytes
   (`RawResp.CommandAsync(byte[][])`); `RedisScript.Database` 13 plus a cross-run lock for empty-key
   scripts; the fuzz generator gains a binary key alphabet (`PEPPERX_FUZZ_KEYS=binary`).
-- [ ] **M24-14** Guards and performance: T-BIN-91 source guard; the generic key-position test
+- [x] **M24-14** Guards and performance: T-BIN-91 source guard; the generic key-position test
   (T-BIN-93); 10,000-command binary-key fuzz per seed clean; M21 workloads `get-set-small`,
   `pipeline-16`, and `hash-session` show no change in allocated bytes per op and no latency regression
-  beyond noise; full regression on net10.0.
+  beyond noise; full regression on net10.0 (replaced by the owner's rule: only the affected suites
+  run, no full regression).
 
 **Tests:** T-BIN-01 to 95 and T-EMK-01 to 38, per target, with 2N cases; additions to T-DSH,
 T-SDK, T-PST, and T-EXT (D42): `redis-cli` with escaped binary keys (`"\xff\x00"`) and `""` across every
@@ -3623,6 +3624,12 @@ second empty key in another container is independent (1, Durable); backup, resto
 `rehydrate --mode Rebuild` keep `""` (1, Durable); Memory eviction can evict `""` and accounts it (1,
 Memory); `INFO keyspace` and `DBSIZE` count it (1); events for `""` over WebSocket carry `"Key": ""` (1);
 the scripts run in database 13 under the cross-run lock and leave it empty (1).
+
+Added in M24-13: T-BIN-45B, `NOGROUP` errors name a binary key as Redis does, its raw bytes up to the first
+NUL (1); T-EMK-39, bits at the empty key, `BITOP` into, from, and over it (1); T-EMK-40, HyperLogLog at the
+empty key, `PFMERGE` into and from it (1); T-EMK-41, the empty key beside binary keys in `LCS`,
+`SINTERSTORE`, `ZUNIONSTORE`, `RENAME`, `XREAD`, and `COMMAND GETKEYS` (1). T-BIN-91 and T-BIN-93 run once
+in `BinaryKeyGuardSuite`; T-BIN-94 runs per target in `BinaryKeySuite`.
 
 Additions elsewhere: T-DSH binary and empty key display, `keyBase64` calls, and action gating (4);
 T-SDK binary and empty keys in each SDK against both modes (3 per SDK); T-PST the new folder (1).
