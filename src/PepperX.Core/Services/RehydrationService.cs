@@ -130,7 +130,7 @@ namespace PepperX.Core.Services
                         AddUnreferenced(report, location, header.SizeBytes);
                         if (!mutate)
                         {
-                            report.Drift.Add("Extent " + header.ExtentId + " (" + header.Key + ") is in storage but expired at " + expiresUtc.Value.ToString("o") + "; it is not restored and its file is kept.");
+                            report.Drift.Add("Extent " + header.ExtentId + " (" + RedisKeyCodec.Display(header.Key) + ") is in storage but expired at " + expiresUtc.Value.ToString("o") + "; it is not restored and its file is kept.");
                         }
                         continue;
                     }
@@ -158,14 +158,14 @@ namespace PepperX.Core.Services
                             {
                                 // Typically a newer row for the same key (a database restored from an older copy, or
                                 // a key rewritten since): the database wins and the file is kept and reported.
-                                report.Drift.Add("Extent " + header.ExtentId + " (" + header.Key + ") could not be restored: " + ex.Message + " Its file is kept.");
+                                report.Drift.Add("Extent " + header.ExtentId + " (" + RedisKeyCodec.Display(header.Key) + ") could not be restored: " + ex.Message + " Its file is kept.");
                                 AddUnreferenced(report, location, header.SizeBytes);
                                 continue;
                             }
                         }
                         else
                         {
-                            report.Drift.Add("Extent " + header.ExtentId + " (" + header.Key + ") present in storage but missing from database.");
+                            report.Drift.Add("Extent " + header.ExtentId + " (" + RedisKeyCodec.Display(header.Key) + ") present in storage but missing from database.");
                             AddUnreferenced(report, location, header.SizeBytes);
                         }
                     }
@@ -293,7 +293,7 @@ namespace PepperX.Core.Services
                 if (live != null)
                 {
                     if (live.State == ExtentStateEnum.Active && counted.Add(live.Id)) AddTarget(targetCount, targetBytes, live.ContainerId, live.SizeBytes);
-                    report.Drift.Add("Snapshot " + header.ExtentId + " of " + header.Key + " has no row; the value is in the database, so the file is kept and reported.");
+                    report.Drift.Add("Snapshot " + header.ExtentId + " of " + RedisKeyCodec.Display(header.Key) + " has no row; the value is in the database, so the file is kept and reported.");
                     AddUnreferenced(report, location, header.SizeBytes);
                     return;
                 }
@@ -301,14 +301,14 @@ namespace PepperX.Core.Services
 
             if (values == null)
             {
-                report.Drift.Add("Extent " + header.ExtentId + " (" + header.Key + ") is a " + header.ValueType + " snapshot; this database driver has no member tables to restore it into.");
+                report.Drift.Add("Extent " + header.ExtentId + " (" + RedisKeyCodec.Display(header.Key) + ") is a " + header.ValueType + " snapshot; this database driver has no member tables to restore it into.");
                 return;
             }
 
             if (!mutate)
             {
                 AddTarget(targetCount, targetBytes, header.ContainerId, header.MemberBytes);
-                report.Drift.Add("Structured value " + liveId + " (" + header.Key + ", " + header.ValueType + ") present in storage but missing from database.");
+                report.Drift.Add("Structured value " + liveId + " (" + RedisKeyCodec.Display(header.Key) + ", " + header.ValueType + ") present in storage but missing from database.");
                 AddUnreferenced(report, location, header.SizeBytes);
                 return;
             }
@@ -328,7 +328,7 @@ namespace PepperX.Core.Services
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                report.Drift.Add("Snapshot " + header.ExtentId + " (" + header.Key + ") could not be decoded: " + ex.Message);
+                report.Drift.Add("Snapshot " + header.ExtentId + " (" + RedisKeyCodec.Display(header.Key) + ") could not be decoded: " + ex.Message);
                 AddUnreferenced(report, location, header.SizeBytes);
                 return;
             }
@@ -346,7 +346,7 @@ namespace PepperX.Core.Services
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                report.Drift.Add("Structured value " + liveId + " (" + header.Key + ") could not be restored: " + ex.Message + " Its file is kept.");
+                report.Drift.Add("Structured value " + liveId + " (" + RedisKeyCodec.Display(header.Key) + ") could not be restored: " + ex.Message + " Its file is kept.");
                 AddUnreferenced(report, location, header.SizeBytes);
                 return;
             }
@@ -372,11 +372,11 @@ namespace PepperX.Core.Services
                     await _Db.Extents.RecordPendingAsync(intent, token).ConfigureAwait(false);
                     ExtentWriteResult written = new ExtentWriteResult(header.SizeBytes, header.Sha256 ?? String.Empty, header.Md5 ?? String.Empty, location);
                     SnapshotRecordResult recorded = await backups.RecordSnapshotAsync(liveId, rebuilt.Version, header.ExtentId, written, null, token).ConfigureAwait(false);
-                    if (!recorded.Current) report.Drift.Add("Snapshot " + header.ExtentId + " of " + header.Key + " could not be recorded as current; the value is marked for a new snapshot.");
+                    if (!recorded.Current) report.Drift.Add("Snapshot " + header.ExtentId + " of " + RedisKeyCodec.Display(header.Key) + " could not be recorded as current; the value is marked for a new snapshot.");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    report.Drift.Add("Snapshot " + header.ExtentId + " of " + header.Key + " could not be recorded: " + ex.Message);
+                    report.Drift.Add("Snapshot " + header.ExtentId + " of " + RedisKeyCodec.Display(header.Key) + " could not be recorded: " + ex.Message);
                 }
             }
         }

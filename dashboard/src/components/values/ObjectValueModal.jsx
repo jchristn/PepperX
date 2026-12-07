@@ -47,7 +47,7 @@ export default function ObjectValueModal({
       onClose={onClose}
       title={t('objects.detailTitle')}
       subtitle={<CopyableId value={detail.Key} />}
-      size="large"
+      size="full"
       footer={
         <>
           {structured && onEditValue && loaded?.kind === 'envelope' ? (

@@ -1,0 +1,53 @@
+OK
+"1-1"
+"1-2"
+(integer) 2
+1) 1) "1-1"
+   2) 1) "f"
+      2) "v"
+2) 1) "1-2"
+   2) 1) "f"
+      2) "w"
+      3) "g"
+      4) "x"
+1) 1) "1-2"
+   2) 1) "f"
+      2) "w"
+      3) "g"
+      4) "x"
+OK
+1) 1) "st"
+   2) 1) 1) "1-1"
+         2) 1) "f"
+            2) "v"
+(integer) 1
+1) (integer) 0
+2) (nil)
+3) (nil)
+4) (nil)
+1) 1) "st"
+   2) 1) 1) "1-1"
+         2) 1) "f"
+            2) "v"
+      2) 1) "1-2"
+         2) 1) "f"
+            2) "w"
+            3) "g"
+            4) "x"
+(integer) 1
+(integer) 1
+(error) ERR The ID specified in XADD is equal or smaller than the target stream top item
+(integer) 1
+(integer) 0
+1)  1) "name"
+    2) "g"
+    3) "consumers"
+    4) (integer) 1
+    5) "pending"
+    6) (integer) 0
+    7) "last-delivered-id"
+    8) "1-1"
+    9) "entries-read"
+   10) (integer) 1
+   11) "lag"
+   12) (integer) 0

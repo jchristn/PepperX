@@ -144,6 +144,11 @@ namespace Test.Shared
                     TestTarget.Retarget(RespServerCommandSuite.Build(), TestTargetEnum.Memory),
                     RespStringSuite.Build(),
                     TestTarget.Retarget(RespStringSuite.Build(), TestTargetEnum.Memory),
+                    BinaryKeySuite.Build(TestTargetEnum.Durable),
+                    BinaryKeySuite.Build(TestTargetEnum.Memory),
+                    EmptyKeySuite.Build(TestTargetEnum.Durable),
+                    EmptyKeySuite.Build(TestTargetEnum.Memory),
+                    BinaryKeyStorageSuite.Build(),
                     RespBitSuite.Build(),
                     TestTarget.Retarget(RespBitSuite.Build(), TestTargetEnum.Memory),
                     RespHyperLogLogSuite.Build(),
@@ -210,7 +215,9 @@ namespace Test.Shared
                     SearchAggregateSuite.Build(),
                     SearchTokenizerSuite.Build(),
                     SearchEngineSuite.Build(),
-                    TestTarget.Retarget(SearchEngineSuite.BuildProtocol(), TestTargetEnum.Memory)
+                    TestTarget.Retarget(SearchEngineSuite.BuildProtocol(), TestTargetEnum.Memory),
+                    ExternalClientSuite.Build(TestTargetEnum.Durable),
+                    ExternalClientSuite.Build(TestTargetEnum.Memory)
                 };
             }
         }

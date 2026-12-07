@@ -49,7 +49,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         public async Task<LeaseAcquisition?> AcquireForActiveExtentAsync(string containerId, string key, string nodeId, int ttlSeconds, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
-            if (String.IsNullOrEmpty(key)) throw new ArgumentNullException(nameof(key));
+            if (key == null) throw new ArgumentNullException(nameof(key));
             if (String.IsNullOrEmpty(nodeId)) throw new ArgumentNullException(nameof(nodeId));
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return null;

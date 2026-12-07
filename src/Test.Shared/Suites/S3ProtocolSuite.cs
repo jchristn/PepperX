@@ -86,6 +86,7 @@ namespace Test.Shared.Suites
                     })
                 };
             cases.AddRange(EtagAndCopyCases());
+            cases.AddRange(S3ListingCases.Build());
 
             return new TestSuiteDescriptor(suiteId: "S3Protocol", displayName: "S3 protocol", cases: cases);
         }

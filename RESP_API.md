@@ -176,12 +176,21 @@ RedisValue next = await db.ListLeftPopAsync("jobs");
 
 ## Keys and values
 
-- **Keys are currently UTF-8 text.** A key is decoded as UTF-8 when it arrives. Valid UTF-8 keys,
-  which covers nearly every key in practice, round-trip exactly. Invalid UTF-8 bytes are replaced
-  with U+FFFD, so such a key does not round-trip, and two keys that differ only in invalid bytes name
-  the same value. In Durable mode a key may not contain a NUL byte. The empty key is refused (in
-  Memory mode with `ERR Value cannot be null. (Parameter 'Key')`). Support for binary keys and the
-  empty key is being added; until then, treat keys as text.
+- **Keys are byte strings**, as in Redis. A key is stored and compared exactly as the bytes the
+  client sent, in both modes: `"\xff"`, `"\x80"`, and `"\xef\xbf\xbd"` are three different keys, and a
+  key may contain NUL. `KEYS` and `SCAN` return the same bytes, `MATCH` patterns match bytes (`?`
+  matches one byte, so `caf?` does not match `café` but `caf??` does), and every output ordered by key
+  (`KEYS` in Durable mode, `TS.MRANGE`, `TS.MGET`, `TS.QUERYINDEX`) is in unsigned byte order.
+  Keyspace notification channels and blocking wake-ups carry the exact key bytes.
+- **The empty key is a valid key**, as in Redis: `SET "" v`, `GET ""`, `HSET "" f v`, `RENAME "" k`,
+  and every other command accept it in both modes. Its keyspace channel is `__keyspace@0__:`. The REST,
+  S3, WebSocket, and MCP object operations cannot address it (their key slot cannot be empty); over
+  HTTP, use the command interface with `"Key": ""`.
+- **Key length.** Memory mode has no key limit beyond `Resp.MaxValueBytes`, as in Redis. Durable mode
+  caps a key at `Storage.MaxKeyBytes` bytes (default 1024, clamped to 1..2048), counted in bytes, on
+  every command that creates or renames a key (`SET`, `HSET`, `RENAME`, `COPY`, and the rest). A longer
+  key fails with `ERR key exceeds Storage.MaxKeyBytes (1024 bytes) in Durable mode`, quoting the
+  configured value.
 - **Values, fields, and members are binary-safe** in both modes.
 - **Size.** A single string or bulk argument is capped by `Resp.MaxValueBytes` (64 MiB by default,
   `CONFIG GET proto-max-bulk-len`). A longer string fails with
@@ -230,12 +239,13 @@ lists the top-level commands PepperX answers; subcommands are in parentheses. `C
 - **`CONFIG SET`** changes the running node only. It is not written to the settings file and, in
   Durable mode, does not reach other nodes. To change a setting durably, use
   `PUT /v1.0/admin/settings` ([`REST_API.md`](REST_API.md)). Parameters that change behavior:
-  `notify-keyspace-events`, `stream-node-max-entries` (0 to 1,000,000), `proto-max-bulk-len`, and in
+  `notify-keyspace-events`, `stream-node-max-entries` (0 to 1,000,000), `stream-node-max-bytes`
+  (a memory value, 0 to 9223372036854775807, as in Redis), `proto-max-bulk-len`, and in
   Memory mode `maxmemory`, `maxmemory-policy`, `maxmemory-samples`, `lfu-log-factor`, and
   `lfu-decay-time`. In Durable mode `CONFIG SET maxmemory` and `maxmemory-policy` are refused: there
   is no memory limit. `timeout`, `maxclients`, `hz`, and `save` are stored and returned by
   `CONFIG GET` but change nothing. Read-only parameters (`databases`, `port`, `appendonly`, the
-  encoding thresholds, `stream-node-max-bytes`, and others) reply `can't set immutable config`.
+  encoding thresholds, and others) reply `can't set immutable config`.
 - **`MEMORY USAGE`** is the only `MEMORY` subcommand. In Memory mode it is the accounted size of the
   key; in Durable mode it is an estimate.
 - **`FLUSHDB [ASYNC|SYNC]`** deletes every key in the current container. **`FLUSHALL [ASYNC|SYNC]`**
@@ -366,8 +376,17 @@ Hash field expiry: `HEXPIRE`, `HPEXPIRE`, `HEXPIREAT`, `HPEXPIREAT`, `HTTL`, `HP
 Set-member expiry (Redis 8.12): `SADDEX`, `SEXPIRE`, `SPEXPIRE`, `SEXPIREAT`, `SPEXPIREAT`, `STTL`,
 `SPTTL`, `SEXPIRETIME`, `SPEXPIRETIME`, `SPERSIST`
 
-- Expired members are removed lazily and by active expiry, publishing `sexpired` (then `del` when the
-  set empties). Member TTLs travel in envelopes, snapshots, and `DUMP`.
+- Expired members are removed by active expiry (publishing `sexpired`, then `del` when the set empties)
+  and lazily, notifying only what Redis does: a command that names an expired member (`SISMEMBER`,
+  `SMISMEMBER`, `SMOVE`) publishes `sexpired` for it, or `del` when it was the last; `SADD`, `SPOP`,
+  `SRANDMEMBER`, and the sources of `SINTERSTORE`, `SUNIONSTORE`, and `SDIFFSTORE` publish `sexpired`
+  once, then `del` when the set empties; `SREM` counts expired members it names and publishes `srem`; reads
+  that do not name them (`SMEMBERS`, `SCARD`, `SSCAN`, `SINTER`, `EXISTS`, and others) publish nothing.
+  Member TTLs travel in envelopes, snapshots, and `DUMP`.
+- Redis keeps an expired member until a command removes it, so its `SCARD` still counts it, a set whose
+  members have all expired still exists (`EXISTS`, `TYPE`, `RENAME`), and a later command that names the
+  member notifies it then. PepperX removes expired members as soon as any command reads the set, so they are
+  never counted or visible, and a member already removed by a read is not notified again.
 - `SPOP` and `SRANDMEMBER` with a count take time proportional to the set's size in both modes.
 - `SADD` does not use the number of arguments as a size hint, so `OBJECT ENCODING` can differ from
   Redis right after a large `SADD`.
@@ -408,10 +427,10 @@ the same distance may come back in a different order when `COUNT` cuts the resul
 
 - `XREAD` and `XREADGROUP` with `BLOCK` are [blocking commands](#blocking-commands).
 - Approximate trimming (`MAXLEN ~`, `MINID ~`) removes whole nodes, laid out as Redis does: a node
-  closes at `stream-node-max-entries` entries (default 100; 0 means no entry limit) or 4096 bytes.
-  `stream-node-max-entries` is read live, but changing it also re-lays existing streams for trimming
-  and `XINFO`, where Redis keeps the node boundaries it already built. `stream-node-max-bytes` is
-  fixed at 4096.
+  closes at `stream-node-max-entries` entries (default 100; 0 means no entry limit) or when its
+  listpack would reach `stream-node-max-bytes` (default 4096; 0 means no byte limit). Both are read
+  live, but changing one also re-lays existing streams for trimming, `XINFO`, and `DUMP`, where Redis
+  keeps the node boundaries it already built.
 - `XINFO STREAM` `radix-tree-nodes` is an estimate. In Durable mode `radix-tree-keys` is exact for
   the first `StreamInfoNodeSampleEntries` entries (10,000) and extrapolated past that.
 
@@ -555,7 +574,9 @@ data between Redis and PepperX; see [`MEMORY_MODE.md`](MEMORY_MODE.md#moving-a-w
 - `EXEC` runs the queue atomically and isolated. In Memory mode it takes the lock of every key in the
   queue (or the container's gate for a container-wide command). In Durable mode the whole queue is
   one PostgreSQL transaction holding every key's advisory lock, so it is atomic and isolated across
-  nodes.
+  nodes. The string files the queue writes are flushed to disk together, in parallel, just before the
+  transaction commits (as are those of a multi-key command such as `MSET`); a 1,000-`SET` `EXEC` takes
+  about 3 to 4.5 s on a laptop, most of it one PostgreSQL round trip after another.
 - A command that fails to queue (unknown command, wrong arity) aborts the transaction with
   `EXECABORT`; a runtime error is returned in its slot and the other commands still run, as in Redis.
   `EXEC` with the wrong arity also aborts.
@@ -680,14 +701,14 @@ Everything not listed here is intended to match Redis 8.12.1, and the parity sui
 Both modes:
 
 - Inline commands are not supported yet.
-- Keys are UTF-8 text: invalid bytes are replaced, and the empty key is refused.
+- In Durable mode a key is capped at `Storage.MaxKeyBytes` bytes (default 1024, at most 2048).
 - `INCRBYFLOAT` and `HINCRBYFLOAT` use 64-bit doubles.
 - `WAIT`, `EVAL`, and the rest of [Not supported](#not-supported).
 - `FT.*` indexes are per container: they are created in database 0 and only visible from database 0.
   `FT.SUG*` is refused; see [`SEARCH.md`](SEARCH.md#differences-from-redis) for the rest.
 - Keyspace notification flags `o`, `c`, and `m` produce no events.
 - `CONFIG SET` is not saved and, in Durable mode, applies to one node. `stream-node-max-entries`
-  accepts 0 to 1,000,000, and changing it re-lays existing streams.
+  accepts 0 to 1,000,000, and changing it or `stream-node-max-bytes` re-lays existing streams.
 - `SADD` and `ZADD` do not use the argument count as an encoding size hint; lists are modelled as one
   quicklist node. Both only affect `OBJECT ENCODING`.
 - `SPOP` and `SRANDMEMBER` with a count are O(set size).
@@ -711,7 +732,6 @@ Durable mode:
 - `OBJECT FREQ` refused, `OBJECT IDLETIME` is time since the last change, `MEMORY USAGE` estimated.
 - `INFO keyspace` reports `expires=0` and `avg_ttl=0`.
 - `CONFIG SET maxmemory` and `maxmemory-policy` are refused.
-- Keys may not contain a NUL byte.
 - A hash's member count includes expired fields until the sweeper removes them.
 - Small mixed sets are not in insertion order.
 - `expired` notifications come from the sweeper.

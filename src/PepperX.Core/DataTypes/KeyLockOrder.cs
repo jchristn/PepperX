@@ -35,8 +35,8 @@ namespace PepperX.Core.DataTypes
         #region Public-Methods
 
         /// <summary>
-        /// Compute the lock id of a key: MurmurHash64A over the UTF-8 container id, a zero byte, and the UTF-8
-        /// key.
+        /// Compute the lock id of a key: MurmurHash64A over the UTF-8 container id, a zero byte, and the key's
+        /// bytes (<see cref="RedisKeyCodec"/>). A text key's bytes are its UTF-8, so its id is unchanged by M24.
         /// </summary>
         /// <param name="containerId">Container identifier.</param>
         /// <param name="key">Object key.</param>
@@ -47,7 +47,10 @@ namespace PepperX.Core.DataTypes
             if (containerId == null) throw new ArgumentNullException(nameof(containerId));
             if (key == null) throw new ArgumentNullException(nameof(key));
 
-            int length = Encoding.UTF8.GetByteCount(containerId) + 1 + Encoding.UTF8.GetByteCount(key);
+            // A key without escaped bytes is text: its codec bytes are its UTF-8 (one vectorized check).
+            bool text = key.AsSpan().IndexOfAnyInRange(RedisKeyCodec.EscapeFirst, RedisKeyCodec.EscapeLast) < 0;
+            int keyLength = text ? Encoding.UTF8.GetByteCount(key) : RedisKeyCodec.GetByteCount(key);
+            int length = Encoding.UTF8.GetByteCount(containerId) + 1 + keyLength;
             byte[]? rented = null;
             Span<byte> buffer = length <= _StackLimitBytes ? stackalloc byte[length] : (rented = ArrayPool<byte>.Shared.Rent(length)).AsSpan(0, length);
             try
@@ -55,7 +58,7 @@ namespace PepperX.Core.DataTypes
                 int written = Encoding.UTF8.GetBytes(containerId, buffer);
                 buffer[written] = 0;
                 written++;
-                written += Encoding.UTF8.GetBytes(key, buffer.Slice(written));
+                written += text ? Encoding.UTF8.GetBytes(key, buffer.Slice(written)) : RedisKeyCodec.Encode(key, buffer.Slice(written));
                 return unchecked((long)MurmurHash64A.Hash(buffer.Slice(0, written), _Seed));
             }
             finally

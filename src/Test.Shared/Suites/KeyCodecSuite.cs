@@ -57,8 +57,7 @@ namespace Test.Shared.Suites
                 Case("T-BIN-06", "StartsWith with a byte prefix ending inside a character", StartsWithBytes),
                 Case("T-BIN-07", "IsText, ValidateText, base64 in both alphabets, and Display", TextAndBase64),
                 Case("T-BIN-08", "KeyLockOrder ids of text keys equal the golden values from before M24", LockIdGolden),
-                new TestCaseDescriptor(_SuiteId, "T-BIN-08B", "T-BIN-08B: Binary keys get distinct KeyLockOrder ids", _ => Task.CompletedTask,
-                    skipReason: "KeyLockOrder.LockId still encodes with Encoding.UTF8 (every escape hashes as U+FFFD); it moves to the codec in M24-02"),
+                Case("T-BIN-08B", "Binary keys get distinct KeyLockOrder ids", LockIdBinary),
                 Case("T-BIN-09", "RedisKeyJsonConverter writes Key null plus KeyBase64 and reads KeyBase64 in preference", JsonConverter),
                 Case("T-BIN-10", "Decode of a valid key allocates only the string; Encode into a span allocates nothing", Allocations)
             };
@@ -419,6 +418,31 @@ namespace Test.Shared.Suites
             long[] golden = GoldenIds();
             for (int i = 0; i < keys.Length; i++)
                 Check.Equal(golden[i], KeyLockOrder.LockId(_GoldenContainer, keys[i]), "lock id of " + RedisKeyCodec.Display(keys[i]));
+        }
+
+        private static void LockIdBinary()
+        {
+            // Every nasty key, every 1-byte key, and the U+FFFD text key hash to distinct ids, and an escaped key
+            // hashes exactly as its bytes would (a text key with the same bytes cannot exist, so compare with the
+            // id computed over the raw bytes by hand).
+            List<byte[]> keys = NastySet();
+            for (int b = 0; b < 256; b++) keys.Add(new byte[] { (byte)b });
+            keys.Add(new byte[] { 0xEF, 0xBF, 0xBD, 0x00 });
+            HashSet<long> ids = new HashSet<long>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (byte[] bytes in keys)
+            {
+                string key = RedisKeyCodec.Decode(bytes);
+                if (!seen.Add(key)) continue;
+                long id = KeyLockOrder.LockId(_GoldenContainer, key);
+                Check.True(ids.Add(id), "distinct lock id for " + RedisKeyCodec.Display(key));
+                byte[] buffer = new byte[2 + bytes.Length];
+                buffer[0] = (byte)'c';
+                buffer[1] = 0;
+                Array.Copy(bytes, 0, buffer, 2, bytes.Length);
+                Check.Equal(unchecked((long)MurmurHash64A.Hash(buffer, KeyLockOrder.Seed)), id, "lock id hashes the key bytes of " + RedisKeyCodec.Display(key));
+            }
+            Check.True(KeyLockOrder.LockId(_GoldenContainer, "\uDCFF") != KeyLockOrder.LockId(_GoldenContainer, "\uFFFD"), "an escaped 0xFF and U+FFFD differ");
         }
 
         private static void JsonConverter()

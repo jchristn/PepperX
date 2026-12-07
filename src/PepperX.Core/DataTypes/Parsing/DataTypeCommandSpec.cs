@@ -27,7 +27,7 @@ namespace PepperX.Core.DataTypes.Parsing
 
         /// <summary>
         /// Redis arity, counting the command name: positive means exactly, negative means at least the absolute
-        /// value. Checked by <see cref="DataTypeCommandParser.Parse(IReadOnlyList{ReadOnlyMemory{byte}}, System.Text.Encoding?)"/>
+        /// value. Checked by <see cref="DataTypeCommandParser.Parse(IReadOnlyList{ReadOnlyMemory{byte}})"/>
         /// before the family parser runs.
         /// </summary>
         public int Arity { get; }

@@ -10,6 +10,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.Caching;
     using PepperX.Core.Database.Postgresql.Implementations;
     using PepperX.Core.Database.Postgresql.Queries;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
@@ -57,6 +58,8 @@ namespace PepperX.Core.Database.Postgresql
         #region Private-Members
 
         private readonly List<ChangeRecord> _Changes = new List<ChangeRecord>();
+        private readonly HashSet<long> _HeldLocks = new HashSet<long>();
+        private readonly Dictionary<string, SetExpiryPurge> _SetPurges = new Dictionary<string, SetExpiryPurge>(StringComparer.Ordinal);
         private readonly SortedDictionary<string, long[]> _CounterDeltas = new SortedDictionary<string, long[]>(StringComparer.Ordinal);
         private readonly List<ObjectEvent> _CommandEvents = new List<ObjectEvent>();
         private readonly List<Func<Task>> _CommandAfterCommit = new List<Func<Task>>();
@@ -110,6 +113,7 @@ namespace PepperX.Core.Database.Postgresql
                     object? result = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
                     if (result is DateTime dt) clock = dt;
                 }
+                foreach (long id in lockIds) _HeldLocks.Add(id);
             }
 
             if (frozenNow.HasValue)
@@ -138,8 +142,18 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>Task.</returns>
         internal async Task LockMoreAsync(long[] lockIds, CancellationToken token)
         {
-            if (lockIds.Length == 0) return;
-            await Pg.KeyLocks.AcquireIdsAsync(Connection, Transaction, lockIds, token).ConfigureAwait(false);
+            // Each command of a transaction asks again for the locks the transaction took up front; those are held
+            // until it ends, so only new ones cost a round trip.
+            List<long>? missing = null;
+            foreach (long id in lockIds)
+            {
+                if (_HeldLocks.Contains(id)) continue;
+                if (missing == null) missing = new List<long>();
+                missing.Add(id);
+            }
+            if (missing == null) return;
+            await Pg.KeyLocks.AcquireIdsAsync(Connection, Transaction, missing.ToArray(), token).ConfigureAwait(false);
+            foreach (long id in missing) _HeldLocks.Add(id);
         }
 
         /// <summary>
@@ -215,7 +229,11 @@ namespace PepperX.Core.Database.Postgresql
                 {
                     // Named "del" as the Memory engine names the removal of an emptied value.
                     // A vector set emptied by VREM is named "vrem", which notifies nothing, as in Redis.
-                    await DeleteAsync(change.Container, change.Extent, true, change.Extent.ValueType == ValueTypeEnum.VectorSet ? "vrem" : "del", token).ConfigureAwait(false);
+                    // A set whose expired members are not yet notified is not empty in Redis (they stay until a
+                    // command names them), so its removal is silent.
+                    SetExpiryPurge? pending = change.Extent.ValueType == ValueTypeEnum.Set ? FindPurge(change.Container, change.Extent.Key) : null;
+                    string deleteName = pending != null && pending.Pending.Count > 0 ? String.Empty : change.Extent.ValueType == ValueTypeEnum.VectorSet ? "vrem" : "del";
+                    await DeleteAsync(change.Container, change.Extent, true, deleteName, token).ConfigureAwait(false);
                     continue;
                 }
 
@@ -259,6 +277,23 @@ namespace PepperX.Core.Database.Postgresql
             List<StagedObjectWrite> all = new List<StagedObjectWrite>(_Staged);
             all.AddRange(_CommandStaged);
             return all;
+        }
+
+        /// <summary>
+        /// Flush to disk the string files this session's kept commands wrote (staged with a deferred flush), all at
+        /// once, before the transaction commits the rows that point at them. Called once per commit.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task FlushStagedAsync(CancellationToken token)
+        {
+            if (_Staged.Count == 0) return;
+            List<string> locations = new List<string>(_Staged.Count);
+            foreach (StagedObjectWrite staged in _Staged)
+            {
+                if (!String.IsNullOrEmpty(staged.Extent.StorageLocation)) locations.Add(staged.Extent.StorageLocation);
+            }
+            await Engine.Storage.FlushAsync(locations, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -307,6 +342,20 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
+        /// Refuse a key longer than <c>Storage.MaxKeyBytes</c> in codec bytes with
+        /// <see cref="RedisErrors.KeyTooLongDurable"/>. Called by every path that creates or renames a key (M24-05).
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <exception cref="CommandException">The key is too long.</exception>
+        internal void EnsureKeyLength(string key)
+        {
+            int max = Engine.MaxKeyBytes;
+            // A key of at most max / 3 chars cannot exceed max bytes (three bytes per char at most); skip the count.
+            if (key.Length * 3 <= max) return;
+            if (RedisKeyCodec.GetByteCount(key) > max) throw new CommandException(RedisErrors.KeyTooLongDurable(max));
+        }
+
+        /// <summary>
         /// The live row of a key, or null when the key is missing or expired.
         /// </summary>
         /// <param name="container">Container.</param>
@@ -318,7 +367,7 @@ namespace PepperX.Core.Database.Postgresql
             await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.Columns + EngineQueries.ReadLiveWhere))
             {
                 cmd.Parameters.AddWithValue("cid", container.Id);
-                cmd.Parameters.AddWithValue("key", key);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
                 AddNow(cmd);
                 Extent? found = null;
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
@@ -342,13 +391,13 @@ namespace PepperX.Core.Database.Postgresql
         {
             Dictionary<string, Extent> rows = new Dictionary<string, Extent>(StringComparer.Ordinal);
             if (keys.Count == 0) return rows;
-            string[] array = new string[keys.Count];
+            byte[][] array = new byte[keys.Count][];
             int i = 0;
-            foreach (string k in keys) array[i++] = k;
+            foreach (string k in keys) array[i++] = RedisKeyCodec.Encode(k);
             await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.Columns + EngineQueries.ReadLiveManyWhere))
             {
                 cmd.Parameters.AddWithValue("cid", container.Id);
-                cmd.Parameters.Add(new NpgsqlParameter("keys", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = array });
+                cmd.Parameters.Add(new NpgsqlParameter("keys", NpgsqlDbType.Array | NpgsqlDbType.Bytea) { Value = array });
                 AddNow(cmd);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
@@ -371,9 +420,12 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// Lazy set-member expiry (D36): remove a set's members whose expiry is at or before the command clock and
-        /// record the change (<c>sexpired</c>). A set left with no members is deleted when the command ends and is
-        /// reported missing now. Other types pass through.
+        /// Lazy set-member expiry (D36): remove a set's members whose expiry is at or before the command clock,
+        /// silently. Redis removes and notifies an expired member only when a command names it or works on the whole
+        /// set, so the removed members are kept for this command, which notifies what Redis would
+        /// (<see cref="NotifySetExpiryAll"/>, <see cref="NotifySetExpiryTouched"/>, <see cref="SetExpiryRemoved"/>).
+        /// A set left with no members is deleted now (an event with an empty name, which no keyspace notification
+        /// follows) and reported missing. Other types pass through.
         /// </summary>
         /// <param name="container">Container.</param>
         /// <param name="extent">Row.</param>
@@ -382,8 +434,123 @@ namespace PepperX.Core.Database.Postgresql
         internal async Task<Extent?> ExpireSetMembersAsync(DataTypeContainer container, Extent extent, CancellationToken token)
         {
             if (extent.ValueType != ValueTypeEnum.Set) return extent;
-            MemberCountResult purged = await Pg.Sets.PurgeExpiredAsync(Connection, Transaction, extent.Id, Now, token).ConfigureAwait(false);
-            return await ExpiredMembersRemovedAsync(container, extent, purged, "sexpired", token).ConfigureAwait(false);
+            List<byte[]> purged = await Pg.Sets.PurgeExpiredMembersAsync(Connection, Transaction, extent.Id, Now, token).ConfigureAwait(false);
+            if (purged.Count == 0) return extent;
+
+            long bytes = 0;
+            foreach (byte[] member in purged) bytes += member.Length;
+            string id = container.Id + "\n" + extent.Key;
+            SetExpiryPurge? record;
+            if (!_SetPurges.TryGetValue(id, out record))
+            {
+                record = new SetExpiryPurge(container, extent);
+                _SetPurges[id] = record;
+            }
+            record.Extent = extent;
+            foreach (byte[] member in purged) record.Pending.Add(member);
+
+            Changed(container, extent, -purged.Count, -bytes, null);
+            ChangeRecord? change = Find(extent.Id);
+            if (change != null && change.Command == null) change.Command = String.Empty;
+            if (PendingCount(extent) > 0) return extent;
+            record.Emptied = true;
+            await DeleteAsync(container, extent, true, String.Empty, token).ConfigureAwait(false);
+            return null;
+        }
+
+        /// <summary>
+        /// Notify the expired members a whole-set command removed (<c>SADD</c>, <c>SPOP</c>, <c>SRANDMEMBER</c>, and
+        /// the sources of the <c>STORE</c> forms of set algebra): <c>sexpired</c> once, then <c>del</c> when the set
+        /// emptied, as Redis does.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        internal void NotifySetExpiryAll(DataTypeContainer container, string key)
+        {
+            SetExpiryPurge? record = FindPurge(container, key);
+            if (record == null || record.Pending.Count == 0) return;
+            record.Pending.Clear();
+            if (record.Emptied)
+            {
+                QueueEvent(ObjectEventTypeEnum.Modified, container, record.Extent, "sexpired");
+                QueueEvent(ObjectEventTypeEnum.Deleted, container, record.Extent, "del");
+                return;
+            }
+
+            NoteSetExpired(container, record.Extent);
+        }
+
+        /// <summary>
+        /// Notify the expired members a command named (<c>SISMEMBER</c>, <c>SMISMEMBER</c>, the member of
+        /// <c>SMOVE</c>): Redis removes each one it meets, publishing <c>sexpired</c>, or <c>del</c> instead when it
+        /// was the set's last member.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="members">Members the command names, in order.</param>
+        internal void NotifySetExpiryTouched(DataTypeContainer container, string key, IEnumerable<byte[]> members)
+        {
+            SetExpiryPurge? record = FindPurge(container, key);
+            if (record == null || record.Pending.Count == 0) return;
+            foreach (byte[] member in members)
+            {
+                if (!record.Pending.Remove(member)) continue;
+                if (!record.Emptied) NoteSetExpired(container, record.Extent);
+                else if (record.Pending.Count == 0) QueueEvent(ObjectEventTypeEnum.Deleted, container, record.Extent, "del");
+                else QueueEvent(ObjectEventTypeEnum.Modified, container, record.Extent, "sexpired");
+                if (record.Pending.Count == 0) return;
+            }
+        }
+
+        /// <summary>
+        /// The expired members an <c>SREM</c> names: Redis removes them as ordinary members (counted in the reply,
+        /// notified as <c>srem</c>, no <c>sexpired</c>). When the set is already gone here, this queues the
+        /// <c>srem</c> (and <c>del</c> when Redis would empty the set) itself.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="members">Members the command names.</param>
+        /// <returns>Expired members named (each once).</returns>
+        internal int SetExpiryRemoved(DataTypeContainer container, string key, IEnumerable<byte[]> members)
+        {
+            SetExpiryPurge? record = FindPurge(container, key);
+            if (record == null || record.Pending.Count == 0) return 0;
+            int count = 0;
+            foreach (byte[] member in members)
+            {
+                if (record.Pending.Remove(member)) count++;
+            }
+
+            if (count > 0 && record.Emptied)
+            {
+                QueueEvent(ObjectEventTypeEnum.Modified, container, record.Extent, "srem");
+                if (record.Pending.Count == 0) QueueEvent(ObjectEventTypeEnum.Deleted, container, record.Extent, "del");
+            }
+
+            return count;
+        }
+
+        private SetExpiryPurge? FindPurge(DataTypeContainer container, string key)
+        {
+            SetExpiryPurge? record;
+            return _SetPurges.TryGetValue(container.Id + "\n" + key, out record) ? record : null;
+        }
+
+        /// <summary>
+        /// Add one <c>sexpired</c> to a live set's change, published before the command's own event.
+        /// </summary>
+        private void NoteSetExpired(DataTypeContainer container, Extent extent)
+        {
+            Changed(container, extent, 0, 0, null);
+            ChangeRecord record = Find(extent.Id)!;
+            if (String.IsNullOrEmpty(record.Command))
+            {
+                record.Command = "sexpired";
+                return;
+            }
+
+            if (record.LeadCommands == null) record.LeadCommands = new List<string>();
+            record.LeadCommands.Add("sexpired");
         }
 
         /// <summary>
@@ -488,6 +655,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>Row.</returns>
         internal async Task<Extent> CreateAsync(DataTypeContainer container, string key, ValueTypeEnum type, DateTime? expiresUtc, bool useDefaultTtl, List<string>? labels, Dictionary<string, string>? tags, CancellationToken token)
         {
+            EnsureKeyLength(key);
             Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
             List<Extent> prior = await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
             long priorVersion = -1;
@@ -888,6 +1056,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <exception cref="CommandException">The value exceeds the string ceiling.</exception>
         internal async Task<Extent> WriteStringAsync(DataTypeContainer container, string key, byte[] value, DateTime? expiresUtc, Extent? carryFrom, string? encodingHint, string? command, CancellationToken token)
         {
+            EnsureKeyLength(key);
             Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
             if (value.LongLength > Engine.MaxStringBytes) throw new CommandException(RedisErrors.StringTooLong);
 
@@ -920,10 +1089,11 @@ namespace PepperX.Core.Database.Postgresql
             StagedObjectWrite staged;
             try
             {
-                staged = await Engine.Writes.StageAsync(info, key, value, contentType, labels, tags, metadataObject, expiresUtc, token).ConfigureAwait(false);
+                staged = await Engine.Writes.StageAsync(info, key, value, contentType, labels, tags, metadataObject, expiresUtc, true, token).ConfigureAwait(false);
             }
             catch (ObjectTooLargeException)
             {
+                // The key was checked above with its own error; what is left is the value or its carried metadata.
                 throw new CommandException(RedisErrors.StringTooLong);
             }
             staged.Command = command;
@@ -996,6 +1166,7 @@ namespace PepperX.Core.Database.Postgresql
         private void ClearCommand()
         {
             _Changes.Clear();
+            _SetPurges.Clear();
             _CounterDeltas.Clear();
             _CommandEvents.Clear();
             _CommandAfterCommit.Clear();
@@ -1040,7 +1211,7 @@ namespace PepperX.Core.Database.Postgresql
             await using (NpgsqlCommand cmd = Command(EngineQueries.TombstoneKeyReturning + PostgresqlExtentMethods.Columns + ";"))
             {
                 cmd.Parameters.AddWithValue("cid", container.Id);
-                cmd.Parameters.AddWithValue("key", key);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     while (await reader.ReadAsync(token).ConfigureAwait(false)) prior.Add(Converters.ReadExtent(reader));
@@ -1076,6 +1247,26 @@ namespace PepperX.Core.Database.Postgresql
         #endregion
 
         #region Private-Classes
+
+        /// <summary>
+        /// Set members one command's lookups removed because they had expired, not yet notified.
+        /// </summary>
+        private sealed class SetExpiryPurge
+        {
+            internal SetExpiryPurge(DataTypeContainer container, Extent extent)
+            {
+                Container = container;
+                Extent = extent;
+            }
+
+            internal DataTypeContainer Container { get; }
+
+            internal Extent Extent { get; set; }
+
+            internal HashSet<byte[]> Pending { get; } = new HashSet<byte[]>(PepperX.Core.DataTypes.ByteOrder.Instance);
+
+            internal bool Emptied { get; set; }
+        }
 
         private sealed class ChangeRecord
         {

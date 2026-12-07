@@ -386,6 +386,7 @@ namespace PepperX.Server.Api.Resp
             context.ReplyProtocol = state.Resp3 ? ReplyProtocolEnum.Resp3 : ReplyProtocolEnum.Resp2;
             context.NoTouch = state.NoTouch;
             context.ContainerResolver = _Resolver;
+            context.SharesBuffers = true;
             return context;
         }
 
@@ -479,6 +480,7 @@ namespace PepperX.Server.Api.Resp
             context.ReplyProtocol = state.Resp3 ? ReplyProtocolEnum.Resp3 : ReplyProtocolEnum.Resp2;
             context.NoTouch = state.NoTouch;
             context.ContainerResolver = _Resolver;
+            context.SharesBuffers = true;
             return context;
         }
 
@@ -734,7 +736,7 @@ namespace PepperX.Server.Api.Resp
 
         private async Task<string> KeyTypeAsync(DataTypeContext context, string key, CancellationToken token)
         {
-            List<byte[]> args = new List<byte[]> { Encoding.UTF8.GetBytes("TYPE"), Encoding.UTF8.GetBytes(key) };
+            List<byte[]> args = new List<byte[]> { Encoding.UTF8.GetBytes("TYPE"), RedisKeyCodec.Encode(key) };
             DataTypeContext probe = context.Clone();
             probe.NoTouch = true;
             CommandReply reply = await DataTypeCommandParser.Parse(ToMemory(args)).ExecuteAsync(_Engine, probe, token).ConfigureAwait(false);
@@ -778,7 +780,7 @@ namespace PepperX.Server.Api.Resp
         {
             if (state.Transaction.InMulti) return CommandReply.Error("ERR WATCH inside MULTI is not allowed");
             List<string> keys = new List<string>(args.Count - 1);
-            for (int i = 1; i < args.Count; i++) keys.Add(Encoding.UTF8.GetString(args[i]));
+            for (int i = 1; i < args.Count; i++) keys.Add(RedisKeyCodec.Decode(args[i]));
             DataTypeContext context = await ContextAsync(state, token).ConfigureAwait(false);
             await _Transactions.WatchAsync(state.Transaction, context, keys, token).ConfigureAwait(false);
             return CommandReply.Ok;
@@ -1126,7 +1128,7 @@ namespace PepperX.Server.Api.Resp
                         ok = false;
                         unexpected = true;
                         PepperXTelemetry.RecordException(activity, ex);
-                        reply = CommandReply.Error("ERR " + ex.Message);
+                        reply = CommandReply.Error("ERR " + PepperX.Core.Helpers.ClientErrorText.Of(ex));
                         _Statistics.RecordError(reply.AsString() ?? String.Empty);
                     }
                     finally

@@ -137,7 +137,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
         }
 
         /// <summary>
-        /// Every indexed key, sorted ordinally.
+        /// Every indexed key, in key byte order (<see cref="RedisKeyComparer"/>).
         /// </summary>
         /// <returns>Keys.</returns>
         public List<string> Keys()
@@ -145,7 +145,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
             lock (_Lock)
             {
                 List<string> keys = new List<string>(_Labels.Keys);
-                keys.Sort(StringComparer.Ordinal);
+                keys.Sort(RedisKeyComparer.Instance);
                 return keys;
             }
         }

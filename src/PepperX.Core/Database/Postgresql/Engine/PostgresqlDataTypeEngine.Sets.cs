@@ -32,7 +32,9 @@ namespace PepperX.Core.Database.Postgresql
             if (request == null) throw new ArgumentNullException(nameof(request));
             return RunAsync(context, request.GetKeys(), async s =>
             {
-                Extent extent = await s.GetOrCreateAsync(context.Container, request.Key, ValueTypeEnum.Set, token).ConfigureAwait(false);
+                Extent? existing = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Set, token).ConfigureAwait(false);
+                s.NotifySetExpiryAll(context.Container, request.Key);
+                Extent extent = existing ?? await s.CreateAsync(context.Container, request.Key, ValueTypeEnum.Set, null, true, token).ConfigureAwait(false);
                 MemberCountResult added = await Pg.Sets.AddManyAsync(s.Connection, s.Transaction, extent.Id, request.Members, token).ConfigureAwait(false);
                 if (added.Count > 0) s.Changed(context.Container, extent, added.Count, added.Bytes, "sadd");
                 return new CountResult { Count = added.Count };
@@ -46,10 +48,13 @@ namespace PepperX.Core.Database.Postgresql
             return RunAsync(context, request.GetKeys(), async s =>
             {
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Set, token).ConfigureAwait(false);
-                if (extent == null) return new CountResult { Count = 0 };
+                // Redis still holds expired members until a command names them, and SREM removes them as ordinary
+                // members: counted and notified as srem (then del when that empties the set).
+                int expired = s.SetExpiryRemoved(context.Container, request.Key, request.Members);
+                if (extent == null) return new CountResult { Count = expired };
                 MemberCountResult removed = await Pg.Sets.RemoveManyAsync(s.Connection, s.Transaction, extent.Id, request.Members, token).ConfigureAwait(false);
-                if (removed.Count > 0) s.Changed(context.Container, extent, -removed.Count, -removed.Bytes, "srem");
-                return new CountResult { Count = removed.Count };
+                if (removed.Count + expired > 0) s.Changed(context.Container, extent, -removed.Count, -removed.Bytes, "srem");
+                return new CountResult { Count = removed.Count + expired };
             }, token);
         }
 
@@ -75,6 +80,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 SetContainsResult result = new SetContainsResult();
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Set, token).ConfigureAwait(false);
+                s.NotifySetExpiryTouched(context.Container, request.Key, request.Members);
                 HashSet<byte[]> present = new HashSet<byte[]>(ByteOrder.Instance);
                 if (extent != null)
                 {
@@ -105,6 +111,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 SetMembersResult result = new SetMembersResult();
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Set, token).ConfigureAwait(false);
+                s.NotifySetExpiryAll(context.Container, request.Key);
                 long count = request.Count ?? 1;
                 if (extent == null || count <= 0) return result;
                 long size = s.PendingCount(extent);
@@ -133,6 +140,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 SetMembersResult result = new SetMembersResult();
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Set, token).ConfigureAwait(false);
+                s.NotifySetExpiryAll(context.Container, request.Key);
                 if (extent == null) return result;
                 long count = request.Count ?? 1;
                 if (count == 0) return result;
@@ -176,6 +184,7 @@ namespace PepperX.Core.Database.Postgresql
             return RunAsync(context, request.GetKeys(), async s =>
             {
                 Extent? source = await s.GetAsync(context.Container, request.Source, token).ConfigureAwait(false);
+                s.NotifySetExpiryTouched(context.Container, request.Source, new byte[][] { request.Member });
                 if (source == null) return new BooleanResult { Value = false };
                 if (source.ValueType != ValueTypeEnum.Set) throw new CommandException(RedisErrors.WrongType);
 
@@ -239,6 +248,8 @@ namespace PepperX.Core.Database.Postgresql
             {
                 List<Dictionary<byte[], DateTime?>> sources = new List<Dictionary<byte[], DateTime?>>();
                 HashSet<byte[]> combined = await SetCombineCoreAsync(s, context.Container, request.Operation, request.Keys, 0, token, sources).ConfigureAwait(false);
+                // The STORE forms remove the sources' expired members as Redis does (sexpired, then del when emptied).
+                foreach (string key in request.Keys) s.NotifySetExpiryAll(context.Container, key);
 
                 Extent? prior = await s.GetAsync(context.Container, request.Destination, token).ConfigureAwait(false);
                 if (prior != null) await s.DeleteAsync(context.Container, prior, combined.Count == 0, token).ConfigureAwait(false);

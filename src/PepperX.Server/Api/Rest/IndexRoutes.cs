@@ -90,7 +90,8 @@ namespace PepperX.Server.Api.Rest
             {
                 DataTypeService dataTypes = RequireDataTypes();
                 string container = RouteHelpers.Container(request);
-                string name = request.Parameters["name"] ?? String.Empty;
+                // Route parameters arrive percent-encoded; an index name may hold any character (idx:users is idx%3Ausers).
+                string name = Uri.UnescapeDataString(request.Parameters["name"] ?? String.Empty);
                 CommandReply reply;
                 try
                 {

@@ -190,6 +190,7 @@ namespace PepperX.Core.Services
             if (u.RespMaxSubscriptionsPerConnection.HasValue) Range("RespMaxSubscriptionsPerConnection", u.RespMaxSubscriptionsPerConnection.Value, 1, 1000000);
             if (u.RespPubSubOutputBufferBytes.HasValue) Range("RespPubSubOutputBufferBytes", u.RespPubSubOutputBufferBytes.Value, _MiB, _GiB);
             if (u.RespStreamNodeMaxEntries.HasValue) Range("RespStreamNodeMaxEntries", u.RespStreamNodeMaxEntries.Value, 0, 1000000);
+            if (u.RespStreamNodeMaxBytes.HasValue) Range("RespStreamNodeMaxBytes", u.RespStreamNodeMaxBytes.Value, 0, Int64.MaxValue);
             if (u.RequestHistoryMemoryMaxEntries.HasValue) Range("RequestHistoryMemoryMaxEntries", u.RequestHistoryMemoryMaxEntries.Value, 0, 1000000);
             if (u.AnalyticsFlushIntervalSeconds.HasValue) Range("AnalyticsFlushIntervalSeconds", u.AnalyticsFlushIntervalSeconds.Value, 5, 60);
             if (u.AnalyticsSampleIntervalSeconds.HasValue) Range("AnalyticsSampleIntervalSeconds", u.AnalyticsSampleIntervalSeconds.Value, 10, 3600);
@@ -264,6 +265,7 @@ namespace PepperX.Core.Services
             Add(u.RespMaxSubscriptionsPerConnection.HasValue, "Resp.MaxSubscriptionsPerConnection", false, live, restart);
             Add(u.RespPubSubOutputBufferBytes.HasValue, "Resp.PubSubOutputBufferBytes", false, live, restart);
             Add(u.RespStreamNodeMaxEntries.HasValue, "Resp.StreamNodeMaxEntries", true, live, restart);
+            Add(u.RespStreamNodeMaxBytes.HasValue, "Resp.StreamNodeMaxBytes", true, live, restart);
 
             Add(u.AnalyticsEnabled.HasValue, "Analytics.Enabled", true, live, restart);
             Add(u.AnalyticsFlushIntervalSeconds.HasValue, "Analytics.FlushIntervalSeconds", true, live, restart);

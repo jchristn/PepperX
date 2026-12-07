@@ -9,6 +9,7 @@ namespace PepperX.Server.Api.Resp
     using System.Threading.Channels;
     using System.Threading.Tasks;
     using PepperX.Core.Database;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Helpers;
@@ -137,7 +138,8 @@ namespace PepperX.Server.Api.Resp
                         list.Add(Pair(KeyspaceEventClassEnum.Evicted, "evicted"));
                         return list;
                     }
-                    if (command != null && _Silent.Contains(command)) return list;
+                    // An empty name marks a removal Redis would not notify (lazy set-member expiry by a read).
+                    if (command != null && (command.Length == 0 || _Silent.Contains(command))) return list;
                     if (String.Equals(command, "expired", StringComparison.Ordinal))
                     {
                         list.Add(Pair(KeyspaceEventClassEnum.Expired, "expired"));
@@ -343,7 +345,7 @@ namespace PepperX.Server.Api.Resp
             if (!db.HasValue) return;
 
             string dbText = db.Value.ToString(CultureInfo.InvariantCulture);
-            byte[] key = Encoding.UTF8.GetBytes(evt.Key);
+            byte[] key = RedisKeyCodec.Encode(evt.Key);
             foreach (KeyValuePair<KeyspaceEventClassEnum, string> name in names)
             {
                 if ((flags & name.Key) == 0) continue;

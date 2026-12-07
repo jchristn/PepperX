@@ -32,7 +32,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string ReadLiveWhere = " FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND " + Live + " LIMIT 1;";
 
         /// <summary>
-        /// Where clause for the live active rows of several keys. Parameter <c>@keys</c> text[].
+        /// Where clause for the live active rows of several keys. Parameter <c>@keys</c> bytea[].
         /// </summary>
         internal const string ReadLiveManyWhere = " FROM extents WHERE container_id = @cid AND object_key = ANY(@keys) AND state = 'Active' AND " + Live + ";";
 
@@ -84,10 +84,10 @@ namespace PepperX.Core.Database.Postgresql.Queries
 
         /// <summary>
         /// Live keys of a container with their value types, ordered by key, with an optional cursor (keys after
-        /// <c>@after</c>) and limit. Parameters <c>@after</c> text or null, <c>@limit</c> int.
+        /// <c>@after</c>) and limit. Parameters <c>@after</c> bytea or null, <c>@limit</c> int.
         /// </summary>
         internal const string ListKeys =
-            "SELECT object_key, value_type FROM extents WHERE container_id = @cid AND state = 'Active' AND " + Live + " AND (@after::text IS NULL OR object_key > @after) " +
+            "SELECT object_key, value_type FROM extents WHERE container_id = @cid AND state = 'Active' AND " + Live + " AND (@after::bytea IS NULL OR object_key > @after) " +
             "ORDER BY object_key LIMIT @limit;";
 
         /// <summary>
@@ -95,15 +95,15 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// hash then key. Parameters <c>@from</c> bigint, <c>@limit</c> int. Returns key, value type, and hash.
         /// </summary>
         internal const string ScanKeys =
-            "SELECT object_key, value_type, (hashtext(object_key)::bigint & 4294967295) AS h FROM extents " +
-            "WHERE container_id = @cid AND state = 'Active' AND " + Live + " AND (hashtext(object_key)::bigint & 4294967295) >= @from " +
+            "SELECT object_key, value_type, (hashtext(encode(object_key, 'hex'))::bigint & 4294967295) AS h FROM extents " +
+            "WHERE container_id = @cid AND state = 'Active' AND " + Live + " AND (hashtext(encode(object_key, 'hex'))::bigint & 4294967295) >= @from " +
             "ORDER BY h, object_key LIMIT @limit;";
 
         /// <summary>
         /// Every key of a container sharing one scan hash. Parameter <c>@h</c> bigint.
         /// </summary>
         internal const string ScanKeysAtHash =
-            "SELECT object_key, value_type FROM extents WHERE container_id = @cid AND state = 'Active' AND " + Live + " AND (hashtext(object_key)::bigint & 4294967295) = @h ORDER BY object_key;";
+            "SELECT object_key, value_type FROM extents WHERE container_id = @cid AND state = 'Active' AND " + Live + " AND (hashtext(encode(object_key, 'hex'))::bigint & 4294967295) = @h ORDER BY object_key;";
 
         /// <summary>
         /// Count the live keys of a container.

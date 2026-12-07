@@ -1,14 +1,16 @@
 namespace PepperX.Core.Events
 {
     using System;
+    using System.Text.Json.Serialization;
     using PepperX.Core.Enums;
+    using PepperX.Core.Serialization;
 
     /// <summary>
     /// A change to one object, delivered to event subscribers. Carries identifiers and metadata only, never
     /// the payload. Events from a single node arrive in the order that node produced them; there is no ordering
     /// guarantee across nodes.
     /// </summary>
-    public class ObjectEvent
+    public class ObjectEvent : IJsonOnDeserialized
     {
         #region Public-Members
 
@@ -33,9 +35,39 @@ namespace PepperX.Core.Events
         public string ContainerName { get; set; } = String.Empty;
 
         /// <summary>
-        /// Object key.
+        /// Object key. In JSON (the cluster fan-out payload and the WebSocket subscription stream) it is null for a
+        /// key that is not valid UTF-8, whose bytes are in <see cref="KeyBase64"/>; the empty key is <c>""</c>
+        /// (M24.5, M24.6).
         /// </summary>
-        public string Key { get; set; } = String.Empty;
+        [JsonConverter(typeof(RedisKeyJsonConverter))]
+        public string Key
+        {
+            get
+            {
+                return _Key;
+            }
+            set
+            {
+                _Key = value ?? String.Empty;
+            }
+        }
+
+        /// <summary>
+        /// The key's bytes in standard base64 when the key is not valid UTF-8; absent (null) for a text key. A reader
+        /// prefers it to <see cref="Key"/>.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? KeyBase64
+        {
+            get
+            {
+                return _KeyBase64 ?? RedisKeyJsonConverter.GetKeyBase64(_Key);
+            }
+            set
+            {
+                _KeyBase64 = value;
+            }
+        }
 
         /// <summary>
         /// Backing extent identifier: the new extent for <c>Written</c> and <c>MetadataUpdated</c>, the removed
@@ -126,6 +158,8 @@ namespace PepperX.Core.Events
 
         private DateTime? _ExpiresUtc = null;
         private DateTime _TimestampUtc = DateTime.UtcNow;
+        private string _Key = String.Empty;
+        private string? _KeyBase64 = null;
 
         #endregion
 
@@ -136,6 +170,20 @@ namespace PepperX.Core.Events
         /// </summary>
         public ObjectEvent()
         {
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Apply <see cref="KeyBase64"/> in preference to <see cref="Key"/> once an event is read (an event from
+        /// another node).
+        /// </summary>
+        void IJsonOnDeserialized.OnDeserialized()
+        {
+            _Key = RedisKeyJsonConverter.ResolveKey(_Key, _KeyBase64) ?? String.Empty;
+            _KeyBase64 = null;
         }
 
         #endregion

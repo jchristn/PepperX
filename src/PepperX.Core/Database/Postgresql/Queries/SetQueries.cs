@@ -99,6 +99,12 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "SELECT count(*), COALESCE(sum(b), 0)::bigint FROM gone;";
 
         /// <summary>
+        /// Remove a set's members whose expiry is at or before <c>@now</c>, returning them.
+        /// </summary>
+        internal const string PurgeExpiredReturning =
+            "DELETE FROM set_members WHERE extent_id = @eid AND expires_utc IS NOT NULL AND expires_utc <= @now RETURNING member;";
+
+        /// <summary>
         /// The members of <c>@members</c> (bytea[]) present in a set, with their expiry (null when none).
         /// </summary>
         internal const string RowsOf = "SELECT member, expires_utc FROM set_members WHERE extent_id = @eid AND member = ANY(@members::bytea[]);";

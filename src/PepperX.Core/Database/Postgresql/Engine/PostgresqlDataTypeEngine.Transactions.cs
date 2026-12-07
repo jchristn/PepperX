@@ -113,6 +113,7 @@ namespace PepperX.Core.Database.Postgresql
                             _Ambient.Value = null;
                         }
 
+                        await session.FlushStagedAsync(token).ConfigureAwait(false);
                         await tx.CommitAsync(token).ConfigureAwait(false);
                         committed = true;
                         await tx.DisposeAsync().ConfigureAwait(false);

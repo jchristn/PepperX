@@ -150,6 +150,11 @@ namespace PepperX.Core.Requests
         public int? RespStreamNodeMaxEntries { get; set; } = null;
 
         /// <summary>
+        /// <c>Resp.StreamNodeMaxBytes</c>: 0 (no byte limit) or more. Live.
+        /// </summary>
+        public long? RespStreamNodeMaxBytes { get; set; } = null;
+
+        /// <summary>
         /// <c>RequestHistory.MemoryMaxEntries</c>: 0 to 1,000,000 (0 disables capture). Live in Memory mode.
         /// </summary>
         public int? RequestHistoryMemoryMaxEntries { get; set; } = null;
@@ -329,6 +334,7 @@ namespace PepperX.Core.Requests
             if (RespMaxSubscriptionsPerConnection.HasValue) settings.Resp.MaxSubscriptionsPerConnection = RespMaxSubscriptionsPerConnection.Value;
             if (RespPubSubOutputBufferBytes.HasValue) settings.Resp.PubSubOutputBufferBytes = RespPubSubOutputBufferBytes.Value;
             if (RespStreamNodeMaxEntries.HasValue) settings.Resp.StreamNodeMaxEntries = RespStreamNodeMaxEntries.Value;
+            if (RespStreamNodeMaxBytes.HasValue) settings.Resp.StreamNodeMaxBytes = RespStreamNodeMaxBytes.Value;
             if (RequestHistoryMemoryMaxEntries.HasValue) settings.RequestHistory.MemoryMaxEntries = RequestHistoryMemoryMaxEntries.Value;
             if (AnalyticsEnabled.HasValue) settings.Analytics.Enabled = AnalyticsEnabled.Value;
             if (AnalyticsFlushIntervalSeconds.HasValue) settings.Analytics.FlushIntervalSeconds = AnalyticsFlushIntervalSeconds.Value;

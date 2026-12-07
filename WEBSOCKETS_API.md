@@ -9,6 +9,15 @@ This document describes PepperX 0.2.0, which is alpha software.
 
 Default port: **8002**. Endpoint: `ws://localhost:8002/`.
 
+**Host header.** With `Websocket.Hostname` set to `*` (the shipped setting) the listener binds every
+interface and accepts a handshake whatever its `Host` header names. With a specific hostname it binds
+that address only, and the handshake's `Host` must name it: the listener is built on `HttpListener`
+(through WatsonWebsocket), which matches the `Host` header against its bound names and answers `404`
+otherwise, and neither offers a way to bind one address while accepting any `Host` (with
+`127.0.0.1`, a handshake sent to `localhost` is refused). REST and S3 accept any `Host` in both cases. A client that must connect through another name (a container reaching the host as
+`host.docker.internal`, say) either uses a node with `Hostname` `*` or sends the bound name in its
+handshake (websocat's `--ws-c-uri`).
+
 ---
 
 ## Contents

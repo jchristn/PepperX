@@ -36,6 +36,11 @@ namespace PepperX.Core.Responses
         /// </summary>
         public int StreamNodeMaxEntries { get; set; } = 0;
 
+        /// <summary>
+        /// <c>Resp.StreamNodeMaxBytes</c> (<c>stream-node-max-bytes</c>). Live.
+        /// </summary>
+        public long StreamNodeMaxBytes { get; set; } = 0;
+
         #endregion
 
         #region Constructors-and-Factories
@@ -61,7 +66,8 @@ namespace PepperX.Core.Responses
                 MaxTransactionCommands = resp.MaxTransactionCommands,
                 MaxSubscriptionsPerConnection = resp.MaxSubscriptionsPerConnection,
                 PubSubOutputBufferBytes = resp.PubSubOutputBufferBytes,
-                StreamNodeMaxEntries = resp.StreamNodeMaxEntries
+                StreamNodeMaxEntries = resp.StreamNodeMaxEntries,
+                StreamNodeMaxBytes = resp.StreamNodeMaxBytes
             };
         }
 

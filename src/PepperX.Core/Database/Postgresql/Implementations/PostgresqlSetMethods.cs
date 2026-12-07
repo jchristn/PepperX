@@ -320,6 +320,31 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <summary>
+        /// Remove a set's members whose expiry is at or before a time (D36), returning them.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="nowUtc">The caller's clock.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Members removed.</returns>
+        public async Task<List<byte[]>> PurgeExpiredMembersAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, DateTime nowUtc, CancellationToken token = default)
+        {
+            List<byte[]> removed = new List<byte[]>();
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SetQueries.PurgeExpiredReturning, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("eid", extentId);
+                cmd.Parameters.Add(Converters.TimestampParam("now", nowUtc));
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) removed.Add((byte[])reader[0]);
+                }
+            }
+
+            return removed;
+        }
+
+        /// <summary>
         /// The given members that are present, each with its expiry (null when it has none).
         /// </summary>
         /// <param name="connection">Open connection.</param>
@@ -478,7 +503,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 {
                     while (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
-                        results.Add(new Extent { Id = reader.GetString(0), ContainerId = reader.GetString(1), Key = reader.GetString(2), ValueType = ValueTypeEnum.Set });
+                        results.Add(new Extent { Id = reader.GetString(0), ContainerId = reader.GetString(1), Key = PostgresqlKeys.Read(reader, 2), ValueType = ValueTypeEnum.Set });
                     }
                 }
             }

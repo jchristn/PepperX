@@ -8,6 +8,10 @@ namespace Test.Shared.Suites.EngineContract
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Envelopes;
+    using PepperX.Core.DataTypes.Hashes;
+    using PepperX.Core.DataTypes.Lists;
+    using PepperX.Core.DataTypes.Sets;
+    using PepperX.Core.DataTypes.Strings;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using Touchstone.Core;
@@ -32,7 +36,7 @@ namespace Test.Shared.Suites.EngineContract
 
         internal static void Add(List<EngineCase> cases)
         {
-            EngineCase read = new EngineCase("T-ENG-136", "ValueReadAsync", "envelopes are ordered and paged with the total count, strings and missing keys have none, expiries are reported, and a read envelope is the caller's own copy for every type", Reason);
+            EngineCase read = new EngineCase("T-ENG-136", "ValueReadAsync", "envelopes are ordered and paged with the total count, strings and missing keys have none, expiries are reported, and a read envelope is the caller's own copy for every type, as are the byte arrays of typed calls by a caller that does not share buffers", Reason);
             read.TypedBody = ReadAsync;
             cases.Add(read);
 
@@ -49,8 +53,61 @@ namespace Test.Shared.Suites.EngineContract
 
         #region Private-Methods
 
+        private static async Task TypedIsolationAsync(IDataTypeEngine e, DataTypeContext c, CancellationToken t)
+        {
+            string p = "teng:136t:";
+            Check.False(c.SharesBuffers, "an engine caller does not share buffers by default");
+
+            // In: the caller changes the arrays it passed after each write.
+            byte[] value = Bytes("value");
+            await e.StringSetAsync(c, new StringSetRequest { Key = p + "s", Value = value }, t).ConfigureAwait(false);
+            value[0] = (byte)'X';
+            byte[] field = Bytes("field");
+            byte[] fieldValue = Bytes("fv");
+            await e.HashSetAsync(c, new HashSetRequest { Key = p + "h", Fields = new List<HashFieldEntry> { new HashFieldEntry(field, fieldValue) } }, t).ConfigureAwait(false);
+            field[0] = (byte)'X';
+            fieldValue[0] = (byte)'X';
+            byte[] member = Bytes("member");
+            await e.SetAddAsync(c, new SetMembersRequest { Key = p + "set", Members = new List<byte[]> { member } }, t).ConfigureAwait(false);
+            member[0] = (byte)'X';
+            byte[] element = Bytes("element");
+            await e.ListPushAsync(c, new ListPushRequest { Key = p + "l", Elements = new List<byte[]> { element } }, t).ConfigureAwait(false);
+            element[0] = (byte)'X';
+
+            await ProbeTypedAsync(e, c, p, t).ConfigureAwait(false);
+
+            // Out: the caller changes the arrays it got back.
+            StringValueResult got = await e.StringGetAsync(c, new KeyRequest { Key = p + "s" }, t).ConfigureAwait(false);
+            got.Value![0] = (byte)'Y';
+            HashValuesResult hv = await e.HashGetAsync(c, new HashFieldsRequest { Key = p + "h", Fields = new List<byte[]> { Bytes("field") } }, t).ConfigureAwait(false);
+            hv.Values[0]![0] = (byte)'Y';
+            SetMembersResult members = await e.SetMembersAsync(c, new KeyRequest { Key = p + "set" }, t).ConfigureAwait(false);
+            members.Members[0][0] = (byte)'Y';
+            ListElementsResult range = await e.ListRangeAsync(c, new ListRangeRequest { Key = p + "l", Start = 0, Stop = -1 }, t).ConfigureAwait(false);
+            range.Elements[0][0] = (byte)'Y';
+
+            await ProbeTypedAsync(e, c, p, t).ConfigureAwait(false);
+
+            // The RESP handler's shared buffers: same answers, no copies needed.
+            DataTypeContext shared = c.Clone();
+            shared.SharesBuffers = true;
+            Check.True(c.Clone().SharesBuffers == false && shared.Clone().SharesBuffers, "Clone keeps SharesBuffers");
+            await e.SetAddAsync(shared, new SetMembersRequest { Key = p + "set", Members = new List<byte[]> { Bytes("second") } }, t).ConfigureAwait(false);
+            await EngineScript.ExpectAsync(e, shared, ":2\r\n", t, "SCARD", p + "set").ConfigureAwait(false);
+            await EngineScript.ExpectAsync(e, c, ":1\r\n", t, "DEL", p + "s").ConfigureAwait(false);
+        }
+
+        private static async Task ProbeTypedAsync(IDataTypeEngine e, DataTypeContext c, string p, CancellationToken t)
+        {
+            await EngineScript.ExpectAsync(e, c, "$5\r\nvalue\r\n", t, "GET", p + "s").ConfigureAwait(false);
+            await EngineScript.ExpectAsync(e, c, "%1\r\n$5\r\nfield\r\n$2\r\nfv\r\n", t, "HGETALL", p + "h").ConfigureAwait(false);
+            await EngineScript.ExpectAsync(e, c, ":1\r\n", t, "SISMEMBER", p + "set", "member").ConfigureAwait(false);
+            await EngineScript.ExpectAsync(e, c, "*1\r\n$7\r\nelement\r\n", t, "LRANGE", p + "l", "0", "-1").ConfigureAwait(false);
+        }
+
         private static async Task ReadAsync(IDataTypeEngine e, DataTypeContext c, CancellationToken t)
         {
+            await TypedIsolationAsync(e, c, t).ConfigureAwait(false);
             string p = "teng:136:";
             await EngineScript.ExpectAsync(e, c, ":3\r\n", t, "RPUSH", p + "l", "a", "b", "c").ConfigureAwait(false);
             ValueReadResult list = await e.ValueReadAsync(c, new ValueReadRequest { Key = p + "l" }, t).ConfigureAwait(false);

@@ -90,7 +90,10 @@ namespace PepperX.Server.Api.Rest
                 DataTypeService dataTypes = RequireDataTypes();
                 string container = RouteHelpers.Container(request);
                 CommandRequest body = Body<CommandRequest>(request);
+                // An empty ?key= means no key; the empty key is sent in the body as "Key": "" (D40).
                 string? key = RouteHelpers.OptionalQuery(request, "key");
+                if (key != null && body.Key != null && !String.Equals(key, body.Key, StringComparison.Ordinal))
+                    throw new ArgumentException("The key query parameter and the body's Key name different keys; send one of them.");
                 if (key != null) body.Key = key;
 
                 CommandReply reply = await dataTypes.ExecuteAsync(container, body, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);

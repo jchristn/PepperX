@@ -37,6 +37,9 @@ namespace Test.Shared.Suites.Search
                 Check.Equal("HASH", info.GetProperty("index_definition").GetProperty("key_type").GetString(), "key_type");
                 JsonElement byAlias = await GetAsync("/v1.0/containers/" + c + "/indexes/ria", 200, ct).ConfigureAwait(false);
                 Check.Equal("ri", byAlias.GetProperty("index_name").GetString(), "an alias resolves");
+                await DataTypeApi.ReplyAsync(c, null, "FT.ALIASADD", new object?[] { "idx:ri", "ri" }, ct).ConfigureAwait(false);
+                JsonElement encoded = await GetAsync("/v1.0/containers/" + c + "/indexes/idx%3Ari", 200, ct).ConfigureAwait(false);
+                Check.Equal("ri", encoded.GetProperty("index_name").GetString(), "a percent-encoded name is decoded");
             })));
 
             cases.Add(FtsKit.Async("T-FTS-R02", "REST index routes: 404 for a missing index or container; the container is not created", ct => WithContainerAsync(ct, async c =>

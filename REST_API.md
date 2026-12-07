@@ -693,7 +693,9 @@ Existence and metadata headers without the body. The cheapest way to check wheth
 type it holds, and how large it is. Every response carries `x-pepperx-extent-id`,
 `x-pepperx-value-type`, `x-pepperx-version`, and `x-pepperx-expires-utc` when the value has an expiry.
 A string adds `x-pepperx-sha256`, `x-pepperx-md5`, and its `Content-Type`. A structured value adds
-`x-pepperx-member-count` and `Content-Type: application/vnd.pepperx.value+json`.
+`x-pepperx-member-count` and `Content-Type: application/vnd.pepperx.value+json`. `Content-Length` is
+what a `GET` would send: the size of a string, or the length of a structured value's JSON envelope (a
+structured value also gets the envelope's `ETag`, so a `HEAD` renders the envelope).
 
 ### `DELETE /v1.0/containers/{container}/object?key={key}`
 
@@ -1012,7 +1014,7 @@ curl -X POST 'http://localhost:8000/v1.0/containers/users/command?key=user:42' \
 | `Command` | string | Command name, case-insensitive. A subcommand may be included (`"XGROUP CREATE"`) or sent as the first argument |
 | `Arguments` | array | The command's remaining arguments after the key, as JSON strings or numbers. A number reaches the command as its JSON text (`1.5` is `"1.5"`) |
 | `ArgumentEncoding` | string | `Utf8` (default) or `Base64`. With `Base64`, every string argument is base64 of the bytes to send, for binary members and values. Numbers are unaffected |
-| `Key` | string | The key, as an alternative to `?key=`. The query parameter wins when both are given |
+| `Key` | string | The key, as an alternative to `?key=`. `""` is the empty key; `null` or absent means no key. When both are given they must name the same key, otherwise the request is a `400` |
 
 **Where the key goes.** The key is never in `Arguments`. The server inserts it where Redis expects
 the command's first key: after the subcommand for `XGROUP`, `XINFO`, `OBJECT`, and `MEMORY`; after the
@@ -1024,6 +1026,12 @@ the same container.
 **Keyless commands.** `FT.*`, `TS.MGET`, `TS.MRANGE`, `TS.MREVRANGE`, `TS.QUERYINDEX`, and the
 container-wide `KEYS`, `SCAN`, `DBSIZE`, `RANDOMKEY`, and `FLUSHDB` take no key: omit `?key=`, and
 `Arguments` is the whole argument list. Sending a key with one of them is a `400`.
+
+**The empty key.** Send it in the body as `"Key": ""`; an empty `?key=` means no key. The empty
+key is reachable only over RESP and the command interface (`/command`, `/transaction`, and their
+WebSocket and MCP equivalents): the object routes refuse `key=` with an empty value with `400`
+`BadRequest` and "The empty key is reachable only over RESP and the command interface."; object
+listings show it as `"Key": ""`.
 
 ```bash
 curl -X POST 'http://localhost:8000/v1.0/containers/users/command' \
@@ -1263,6 +1271,7 @@ database location, node identity, mode, request-history retention, and the 0.2.0
   "Protocols": [ { "Name": "REST", "Enabled": true, "Hostname": "*", "Port": 8000, "Scheme": "http" } ],
   "StorageDriver": "Memory",
   "DatabaseType": "Memory",
+  "MaxKeyBytes": 1024,
   "NodeId": "nod_...",
   "Mode": "Memory",
   "MemoryMaxMemoryBytes": 0,
@@ -1288,7 +1297,8 @@ database location, node identity, mode, request-history retention, and the 0.2.0
     "MaxTransactionCommands": 10000,
     "MaxSubscriptionsPerConnection": 10000,
     "PubSubOutputBufferBytes": 33554432,
-    "StreamNodeMaxEntries": 100
+    "StreamNodeMaxEntries": 100,
+    "StreamNodeMaxBytes": 4096
   },
   "RequestHistoryMemoryMaxEntries": 10000,
   "AppliedLive": [],
@@ -1296,6 +1306,11 @@ database location, node identity, mode, request-history retention, and the 0.2.0
   "Warnings": []
 }
 ```
+
+`MaxKeyBytes` is `Storage.MaxKeyBytes` (default 1024, clamped to 1..2048), the longest key in bytes.
+Object writes check it in both modes; in Durable mode every command that creates or renames a key
+checks it too, and a longer key fails with `ERR key exceeds Storage.MaxKeyBytes (1024 bytes) in
+Durable mode`. It is set in the settings file and applies after a restart.
 
 The example omits the fields that predate 0.2.0. The database password and the S3 static keys are
 deliberately absent. This endpoint is unauthenticated like everything else, and serving credentials
@@ -1340,6 +1355,7 @@ curl -X PUT http://localhost:8000/v1.0/admin/settings \
 | `RespMaxSubscriptionsPerConnection` | `Resp.MaxSubscriptionsPerConnection` | 1 to 1,000,000 | Restart |
 | `RespPubSubOutputBufferBytes` | `Resp.PubSubOutputBufferBytes` | 1 MiB to 1 GiB | Restart |
 | `RespStreamNodeMaxEntries` | `Resp.StreamNodeMaxEntries` | 0 to 1,000,000 (0: no entry limit per node) | Live |
+| `RespStreamNodeMaxBytes` | `Resp.StreamNodeMaxBytes` | 0 or more (0: no byte limit per node); `stream-node-max-bytes` | Live |
 
 A value out of range is refused with `400` naming the field, for example
 `MemoryEvictionSampleSize: 99 is out of range; use 1 to 64.` An invalid keyspace-event flag gets the

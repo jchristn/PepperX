@@ -41,7 +41,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public async Task<LeaseAcquisition?> AcquireForActiveExtentAsync(string containerId, string key, string nodeId, int ttlSeconds, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
-            if (String.IsNullOrEmpty(key)) throw new ArgumentNullException(nameof(key));
+            if (key == null) throw new ArgumentNullException(nameof(key));
             if (String.IsNullOrEmpty(nodeId)) throw new ArgumentNullException(nameof(nodeId));
             if (ttlSeconds < 1) ttlSeconds = 1;
 
@@ -58,7 +58,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(sql))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
-                cmd.Parameters.AddWithValue("key", key);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
                 cmd.Parameters.AddWithValue("lid", leaseId);
                 cmd.Parameters.AddWithValue("nid", nodeId);
                 cmd.Parameters.AddWithValue("ttl", ttlSeconds);
