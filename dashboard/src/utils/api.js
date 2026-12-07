@@ -137,6 +137,25 @@ export function toIndexNames(payload) {
     .sort((a, b) => a.localeCompare(b));
 }
 
+/**
+ * The dev-only analytics mock scenario, or null. On in a development build when
+ * `localStorage['pepperx.analyticsMock']` is set (`true`/`data`, `empty`, `disabled`, `partial`,
+ * `nokeys`), `?analyticsMock=` is in the page URL, or `VITE_PEPPERX_ANALYTICS_MOCK` is set. A production
+ * build compiles this to `null`, so the mock module is never bundled.
+ */
+export function analyticsMockScenario() {
+  if (!import.meta.env.DEV) return null;
+  let value = null;
+  try {
+    value = new URLSearchParams(window.location.search).get('analyticsMock') || window.localStorage.getItem('pepperx.analyticsMock');
+  } catch {
+    value = null;
+  }
+  value = value || import.meta.env.VITE_PEPPERX_ANALYTICS_MOCK || null;
+  if (!value || value === '0' || value === 'false' || value === 'off') return null;
+  return value === 'true' || value === '1' ? 'data' : value;
+}
+
 /** Client for a single PepperX node. */
 export default class ApiClient {
   constructor(baseUrl) {
@@ -737,6 +756,116 @@ export default class ApiClient {
         toUtc: filters.toUtc,
       })}`,
     );
+  }
+
+  // -------------------------------------------------------------- analytics
+
+  /**
+   * Every analytics read (M25.6) goes through here: `GET /v1.0/admin/analytics/{route}` with the
+   * common query parameters. In the dev-only mock mode the answer comes from `analyticsMock.js`
+   * instead, shaped exactly like the contract, so the page works against a node without the routes.
+   */
+  async _analytics(method, route, query = {}) {
+    const path = `/v1.0/admin/analytics${route ? `/${route}` : ''}${buildQuery(query)}`;
+    const scenario = analyticsMockScenario();
+    if (import.meta.env.DEV && scenario) {
+      const { mockAnalyticsResponse } = await import('./analyticsMock.js');
+      if (!this._mockMode) {
+        // `pepperx.analyticsMockMode` (Durable or Memory) lets one node exercise both modes' panels.
+        let forced = null;
+        try {
+          forced = window.localStorage.getItem('pepperx.analyticsMockMode');
+        } catch {
+          forced = null;
+        }
+        const info = forced ? null : await this.serverInfo().catch(() => null);
+        this._mockMode = (forced || info?.Mode) === 'Memory' ? 'Memory' : 'Durable';
+      }
+      // A short delay so loading states are visible and request ordering behaves like a network.
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      const { status, body } = mockAnalyticsResponse(method, path, { mode: this._mockMode, scenario });
+      if (status >= 400) throw new ApiError(status, body?.Error ?? 'InternalError', body?.Message ?? `Request failed with status ${status}.`, JSON.stringify(body));
+      return body;
+    }
+    return this._request(method, path);
+  }
+
+  /** `GET /admin/analytics/series?metric=requests|errors|latency|throughput` (AnalyticsSeriesResponse). */
+  analyticsSeries(query = {}) {
+    return this._analytics('GET', 'series', query);
+  }
+
+  /** `GET /admin/analytics/breakdown?groupBy=&orderBy=&limit=` (AnalyticsBreakdownResponse). */
+  analyticsBreakdown(query = {}) {
+    return this._analytics('GET', 'breakdown', query);
+  }
+
+  /** `GET /admin/analytics/histogram?measure=ttfb|total|requestBytes|responseBytes`. */
+  analyticsHistogram(query = {}) {
+    return this._analytics('GET', 'histogram', query);
+  }
+
+  /** `GET /admin/analytics/gauges?metric=<AnalyticsGaugeEnum>[,...]&groupBy=` (AnalyticsGaugeResponse). */
+  analyticsGauges(query = {}) {
+    return this._analytics('GET', 'gauges', query);
+  }
+
+  /** `GET /admin/analytics/live` (AnalyticsLiveResponse): connections, uploads, capacity, read now. */
+  analyticsLive(query = {}) {
+    return this._analytics('GET', 'live', query);
+  }
+
+  /** `GET /admin/analytics/slow-requests?limit=` (AnalyticsSlowRequestPage). */
+  analyticsSlowRequests(query = {}) {
+    return this._analytics('GET', 'slow-requests', query);
+  }
+
+  /** `GET /admin/analytics/top-keys?container=&limit=` (AnalyticsTopKeysResponse). */
+  analyticsTopKeys(query = {}) {
+    return this._analytics('GET', 'top-keys', query);
+  }
+
+  /** `GET /admin/analytics/catalog` (AnalyticsCatalog): filter lists, tiers, storage, settings. */
+  analyticsCatalog(query = {}) {
+    return this._analytics('GET', 'catalog', query);
+  }
+
+  /** `DELETE /admin/analytics?confirm=true`: clears every tier. Without `confirm` the server answers 400. */
+  resetAnalytics({ confirm = false } = {}) {
+    return this._analytics('DELETE', '', confirm ? { confirm: 'true' } : {});
+  }
+
+  /**
+   * The Analytics settings block (`AnalyticsSettingsView` on `GET /admin/settings`), or null on a node
+   * that does not report one. In mock mode the defaults of M25.8 stand in.
+   */
+  async analyticsSettings() {
+    const settings = await this.serverSettings().catch(() => null);
+    if (settings?.Analytics) return settings.Analytics;
+    if (import.meta.env.DEV && analyticsMockScenario()) {
+      if (!this._mockSettings) {
+        const { MOCK_SETTINGS } = await import('./analyticsMock.js');
+        this._mockSettings = { ...MOCK_SETTINGS };
+      }
+      return this._mockSettings;
+    }
+    return null;
+  }
+
+  /**
+   * Save Analytics settings through the flat optional fields on `UpdateSettingsRequest`
+   * (`AnalyticsEnabled`, `AnalyticsFlushIntervalSeconds`, ...). Returns the new block.
+   */
+  async updateAnalyticsSettings(values) {
+    const flat = {};
+    for (const [name, value] of Object.entries(values)) flat[`Analytics${name}`] = value;
+    if (import.meta.env.DEV && analyticsMockScenario()) {
+      const current = await this.analyticsSettings();
+      this._mockSettings = { ...current, ...values };
+      return this._mockSettings;
+    }
+    const updated = await this._request('PUT', '/v1.0/admin/settings', { body: flat });
+    return updated?.Analytics ?? null;
   }
 
   // --------------------------------------------------------------- openapi

@@ -4579,3 +4579,18 @@ deviation from this plan (new decisions go into §2 as well).
   0 failed, 5 skipped. Open, not fixed: hash lazy-expiry notifications differ from Redis (Memory emits
   `hexpired` on whole-hash reads; Durable misses it on `HGET`-style reads), `StreamNodeMaxBytes` is not
   in the SDKs or dashboard, and the Durable aggregate cold-cache tail.
+- **2026-12-06: M25 dashboard merged (branch `m25-dashboard`, ahead of the M25 server).** The Analytics
+  page at `/analytics/:tab` with the owner's four changes: a labeled "View" select with optgroups in place
+  of the tab row (no horizontal scroll at three widths); every filter applies to every panel that
+  accepts it, as removable chips kept in the URL, with gauges taking only container and node and saying
+  which filters they ignore; the disk used and free chart has a node select whose first option, "All
+  nodes", sums nodes (its help text notes that nodes sharing a volume count twice; the owner asked for
+  the sum where M25.5 had said never summed), sharing the URL `node` parameter with the toolbar; and a
+  share menu on every chart with Download CSV and Download PNG (Blob, object URL, `a download`), checked
+  over 127.0.0.1 and a LAN address (not a secure context) in both themes and modes (132 checks, every
+  PNG decodes and is non-blank). Request History moved into Analytics. Lint clean; vitest 203 of 203 on
+  the merged tree; build clean; the visual, locale, modal, and download sweeps ran clean against the mock
+  on the branch. M25-10 to M25-12 stay open until the sweeps run against a real server. Contract
+  questions to settle then: `BucketMinutes` (M25.6 body) or `BucketSeconds` (clarification 5; the
+  dashboard reads either), gauges `groupBy=protocol`, keys by type `groupBy=valueType`, and which gauges
+  honor the container filter. Merge: no conflicts.

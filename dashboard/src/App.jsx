@@ -6,12 +6,13 @@
  */
 
 import React from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
 import { AppProvider } from '@context/AppContext.jsx';
 import Layout from '@components/Layout.jsx';
 import SetupWizard from '@components/SetupWizard.jsx';
 import ToastHost from '@components/Toast.jsx';
+import AnalyticsView from '@views/AnalyticsView.jsx';
 import ApiExplorerView from '@views/ApiExplorerView.jsx';
 import BackupsView from '@views/BackupsView.jsx';
 import ClientsView from '@views/ClientsView.jsx';
@@ -22,10 +23,18 @@ import HomeView from '@views/HomeView.jsx';
 import ObjectsView from '@views/ObjectsView.jsx';
 import ObservabilityView from '@views/ObservabilityView.jsx';
 import QueryView from '@views/QueryView.jsx';
-import RequestHistoryView from '@views/RequestHistoryView.jsx';
 import SearchView from '@views/SearchView.jsx';
 import SettingsView from '@views/SettingsView.jsx';
 import UploadsView from '@views/UploadsView.jsx';
+
+/**
+ * Redirect that keeps the query string, so an old `/requests?range=week` link, or `/analytics?...`,
+ * lands on the same data (M25.10).
+ */
+export function RedirectKeepingSearch({ to }) {
+  const location = useLocation();
+  return <Navigate to={`${to}${location.search}`} replace />;
+}
 
 export default function App() {
   return (
@@ -41,7 +50,9 @@ export default function App() {
           <Route path="search" element={<SearchView />} />
           <Route path="query" element={<QueryView />} />
           <Route path="capacity" element={<CapacityView />} />
-          <Route path="requests" element={<RequestHistoryView />} />
+          <Route path="analytics" element={<RedirectKeepingSearch to="/analytics/protocols" />} />
+          <Route path="analytics/:tab" element={<AnalyticsView />} />
+          <Route path="requests" element={<RedirectKeepingSearch to="/analytics/requests" />} />
           <Route path="observability" element={<ObservabilityView />} />
           <Route path="explorer" element={<ApiExplorerView />} />
           <Route path="clients" element={<ClientsView />} />

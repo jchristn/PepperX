@@ -16,6 +16,7 @@ import useFormatters from '@hooks/useFormatters.js';
 import AutoRefresh from '@components/AutoRefresh.jsx';
 import RestartModal from '@components/RestartModal.jsx';
 import StorageSettings from '@components/StorageSettings.jsx';
+import AnalyticsSettings from '@components/AnalyticsSettings.jsx';
 import DataTable from '@components/DataTable.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import CopyButton, { CopyableId } from '@components/CopyButton.jsx';
@@ -197,6 +198,8 @@ export default function SettingsView() {
           if (updated) setSettings(updated);
         }}
       />
+
+      <AnalyticsSettings />
 
       <Card title={t('settings.cluster')}>
         <dl className="detail-grid">
