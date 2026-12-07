@@ -289,6 +289,7 @@ namespace PepperX.Core.Analytics
         private int _SeriesCount = 0;
 
         private readonly ConcurrentDictionary<string, AnalyticsContainerHandle>[] _ContainersByProtocol;
+        private readonly ConcurrentDictionary<string, AnalyticsContainerHandle>.AlternateLookup<ReadOnlySpan<char>>[] _ContainerLookups;
         private readonly AnalyticsContainerHandle?[] _OverflowContainers = new AnalyticsContainerHandle?[ProtocolSlots];
         private AnalyticsContainerHandle[] _ContainerHandles = new AnalyticsContainerHandle[64];
         private int _ContainerHandleCount = 0;
@@ -351,6 +352,8 @@ namespace PepperX.Core.Analytics
                 _SeriesByProtocol[i] = new ConcurrentDictionary<string, AnalyticsSeriesHandle>(StringComparer.Ordinal);
                 _ContainersByProtocol[i] = new ConcurrentDictionary<string, AnalyticsContainerHandle>(StringComparer.Ordinal);
             }
+            _ContainerLookups = new ConcurrentDictionary<string, AnalyticsContainerHandle>.AlternateLookup<ReadOnlySpan<char>>[ProtocolSlots];
+            for (int i = 0; i < ProtocolSlots; i++) _ContainerLookups[i] = _ContainersByProtocol[i].GetAlternateLookup<ReadOnlySpan<char>>();
         }
 
         #endregion
@@ -587,6 +590,23 @@ namespace PepperX.Core.Analytics
         }
 
         /// <summary>
+        /// Resolve the accumulator of a container and protocol from the characters of its id, registering it when
+        /// new. A lookup of an existing container allocates nothing (the id string is built only on registration),
+        /// so a caller that slices the id out of a path does not allocate per request.
+        /// </summary>
+        /// <param name="containerId">Container id; not empty.</param>
+        /// <param name="protocol">Protocol; not <see cref="AnalyticsProtocolEnum.All"/>.</param>
+        /// <returns>The handle.</returns>
+        public AnalyticsContainerHandle GetContainer(ReadOnlySpan<char> containerId, AnalyticsProtocolEnum protocol)
+        {
+            if (containerId.IsEmpty) throw new ArgumentException("The container id is empty.", nameof(containerId));
+            int p = ProtocolIndex(protocol);
+            AnalyticsContainerHandle? handle;
+            if (_ContainerLookups[p].TryGetValue(containerId, out handle)) return handle;
+            return RegisterContainer(protocol, p, containerId.ToString());
+        }
+
+        /// <summary>
         /// Record one request. Allocation free after the stripe's first use; one volatile read when disabled.
         /// Times are <see cref="Stopwatch.GetTimestamp"/> values. When the first byte is not observed separately,
         /// pass <paramref name="endTicks"/> for it.
@@ -645,7 +665,7 @@ namespace PepperX.Core.Analytics
         /// <summary>
         /// Record one request against a container accumulator. Allocation free; one volatile read when disabled.
         /// </summary>
-        /// <param name="container">Container handle from <see cref="GetContainer"/>.</param>
+        /// <param name="container">Container handle from <see cref="GetContainer(string, AnalyticsProtocolEnum)"/>.</param>
         /// <param name="statusClass">Outcome; anything but <see cref="AnalyticsStatusClassEnum.Success"/> counts as an error.</param>
         /// <param name="startTicks">Start timestamp.</param>
         /// <param name="endTicks">End timestamp.</param>

@@ -76,10 +76,12 @@ namespace PepperX.Server.Api.Resp
         /// <returns>Start timestamp.</returns>
         internal long TakeArrival(List<byte[]> args, long fallbackTicks, out long bytes)
         {
+            // TryDequeue only: ConcurrentQueue.TryPeek marks the segment preserved for observation, after which
+            // its slots are never reused and every 32 to 1M arrivals allocate a new segment (about 46 B per
+            // command, M25-17).
             RespArrival arrival;
-            while (_Arrivals.TryPeek(out arrival))
+            while (_Arrivals.TryDequeue(out arrival))
             {
-                _Arrivals.TryDequeue(out arrival);
                 if (ReferenceEquals(arrival.Args, args))
                 {
                     bytes = arrival.Bytes;
