@@ -714,7 +714,6 @@ Everything not listed here is intended to match Redis 8.12.1, and the parity sui
 Both modes:
 
 - Inline commands are not supported yet.
-- In Durable mode a key is capped at `Storage.MaxKeyBytes` bytes (default 1024, at most 2048).
 - `INCRBYFLOAT` and `HINCRBYFLOAT` use 64-bit doubles.
 - `WAIT`, `EVAL`, and the rest of [Not supported](#not-supported).
 - `FT.*` indexes are per container: they are created in database 0 and only visible from database 0.
@@ -748,6 +747,7 @@ Durable mode:
 - A hash's member count includes expired fields until the sweeper removes them.
 - Small mixed sets are not in insertion order.
 - `expired` notifications come from the sweeper.
+- A key is capped at `Storage.MaxKeyBytes` bytes (default 1024, at most 2048).
 - Pub/sub messages are capped at 7,900 bytes, and `PUBLISH` and `PUBSUB` counts are per node.
 - Blocking fairness is per node.
 - `TS.INFO` chunk fields are computed, and retention trims once per chunk's worth of samples.
