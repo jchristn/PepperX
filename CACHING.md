@@ -11,7 +11,7 @@ document is the authoritative build guide; annotate it while implementing.
 
 ## Caching in v0.2.0
 
-v0.2.0 added native data types and Memory mode ([`V020_PLAN.md`](V020_PLAN.md) D21). The cache
+v0.2.0 added native data types and Memory mode ([`V020_PLAN.md`](archive/V020_PLAN.md) D21). The cache
 described below applies only to strings in Durable mode:
 
 - **Durable mode caches strings only.** A string read or write goes through the cache exactly as this
@@ -33,7 +33,7 @@ described below applies only to strings in Durable mode:
   at each phase gate.
 - Every phase ends with Conformance gates; do not close the phase until they pass.
 - All C# conforms to the Non-Negotiable Code Conformance Rules in
-  [`PEPPERX_PLAN.md` §6](PEPPERX_PLAN.md) (distilled from `c:\code\agents\requirements\CODE_STYLE.md`
+  [`PEPPERX_PLAN.md` §6](archive/PEPPERX_PLAN.md) (distilled from `c:\code\agents\requirements\CODE_STYLE.md`
   and `BACKEND_ARCHITECTURE.md`). The rules that bite hardest here are called out in
   [§8](#8-conformance-rules-that-apply-most-here).
 - Reference source for the caching package: `C:\code\misc\caching` (also on NuGet at
@@ -361,7 +361,7 @@ locking).
 
 ## 8. Conformance rules that apply most here
 
-From [`PEPPERX_PLAN.md` §6](PEPPERX_PLAN.md), all 20 apply; these are the ones this feature trips on:
+From [`PEPPERX_PLAN.md` §6](archive/PEPPERX_PLAN.md), all 20 apply; these are the ones this feature trips on:
 
 - **No `var`**; **no tuples** (Rules 2, 3). Return typed DTOs; the read hit returns a real
   `ObjectReadHandle`.
