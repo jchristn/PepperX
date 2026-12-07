@@ -345,7 +345,7 @@ export default class ApiClient {
   }
 
   /**
-   * List a container's in-progress multipart uploads — those initiated but never completed or
+   * List a container's in-progress multipart uploads: those initiated but never completed or
    * aborted. Returns the server's envelope ({ uploads, isTruncated, nextKeyMarker, nextUploadIdMarker });
    * the cap is high enough that the console shows every upload without paging. Fails 404 if the
    * container does not exist.

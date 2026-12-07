@@ -2,7 +2,7 @@
  * Per-row action menu.
  *
  * The dropdown is portaled and fixed-positioned so it escapes the table's `overflow: auto` wrapper.
- * Scroll and resize close it rather than repositioning it — cheaper, and a menu that follows the
+ * Scroll and resize close it rather than repositioning it: cheaper, and a menu that follows the
  * page while it scrolls reads as stuck.
  */
 

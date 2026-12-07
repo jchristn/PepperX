@@ -1,7 +1,7 @@
 /**
  * Small status chips.
  *
- * Color alone never carries the meaning — each badge also shows its text — so they remain readable
+ * Color alone never carries the meaning (each badge also shows its text) so they remain readable
  * to color-blind operators and in monochrome screenshots.
  */
 

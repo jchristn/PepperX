@@ -1589,7 +1589,7 @@ write does.**
 
 Every step here happens after M22 is closed.
 
-- [ ] **M23-01** Conformance sweep across `src/` and `sdk/csharp/` (the scripted greps from
+- [x] **M23-01** Conformance sweep across `src/` and `sdk/csharp/` (the scripted greps from
   CACHING.md C9-07) and the backend, test, frontend, and i18n requirement documents; findings fixed
   or filed in the Progress Log.
 - [ ] **M23-02** Release build with zero warnings on net10.0; dashboard lint, test, and
@@ -4857,3 +4857,20 @@ deviation from this plan (new decisions go into §2 as well).
   and get, S3 `aws s3 cp` (Durable), WebSocket `ObjectRead`, MCP HTTP and MCP TCP `initialize`, RESP
   `SET`/`GET`, the dashboard page, Grafana health, and Prometheus ready; node2 read node1's object and
   RESP key. 25 of 25 passed. Both stacks and their volumes removed. M23-04 ticked.
+- **2026-12-06: M23-01 conformance sweep merged (branch `conformance`).** The CACHING.md C9-07 greps
+  across `src/` and `sdk/csharp/` plus the backend, test, frontend, i18n, and repository checks. Clean:
+  `var`, tuples, using placement, Console in library code, sync-over-async (four library hits reviewed
+  and accepted), `ConfigureAwait` on every await except `Task.Yield`, XML docs (zero-warning build),
+  Core dependency direction, migrations 1 to 6 unchanged and migration 7 idempotent, all 124 suites
+  registered and runner-agnostic with database skips, six-locale parity at 1,295 keys, ApiClient as the
+  only API access, no tracked artifacts. Fixed: `ProtocolEndpoint` in its own file; the backup snapshot
+  SQL moved to `ExtentReferenceQueries`; em-dashes removed from C# and dashboard code comments
+  (placeholders kept per M22-10); three raw dashboard colors tokenized; `prometheus.yml` renamed to
+  `.yaml`; `.claude/worktrees/` ignored. Filed for after 0.2.0, not fixed: partial classes in 56 files
+  (owner decision; CODE_STYLE forbids them), `ReceivedLogRecord` as a second public type in
+  `OtlpHttpLogReceiver.cs` (test file), nested private types in 89 files, XML docs on 145 private
+  members, `await using` disposals without `ConfigureAwait` (about 610), inline SQL in the v0.1
+  `Implementations/` files, anonymous response objects in the REST and MCP handlers, two private
+  retry-constant pairs, CI on `main` only (owner decision), no README "AOT support" heading. Merge: no
+  conflicts; zero warnings; both compose files validate; ESLint clean, vitest 232 of 232; Backup,
+  AdminSurface, and RestApi 104 of 104.

@@ -366,7 +366,7 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Abort a multipart upload: delete its part rows and staged blobs. Idempotent — aborting an unknown
+        /// Abort a multipart upload: delete its part rows and staged blobs. Idempotent: aborting an unknown
         /// upload succeeds without error.
         /// </summary>
         /// <param name="containerName">Container (bucket) name.</param>

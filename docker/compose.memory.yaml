@@ -120,11 +120,11 @@ services:
     container_name: ${PEPPERX_MEMORY_PROJECT_NAME:-pepperx-memory}-prometheus
     restart: unless-stopped
     command:
-      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--config.file=/etc/prometheus/prometheus.yaml"
       - "--storage.tsdb.retention.time=15d"
       - "--web.enable-lifecycle"
     volumes:
-      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
       - prometheus-data:/prometheus
     ports:
       - "${PEPPERX_MEMORY_PROMETHEUS_PORT:-9091}:9090"

@@ -2,7 +2,7 @@
  * Container list, creation, tag editing, and deletion.
  *
  * Deleting a non-empty container destroys every object inside it, so that path requires typing the
- * container name — the one place in the console where a confirm button alone is not enough.
+ * container name: the one place in the console where a confirm button alone is not enough.
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
@@ -327,7 +327,7 @@ export default function ContainersView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  // Cluster-wide rollup for the KPI cards. Supplementary to the table — a failure here leaves the
+  // Cluster-wide rollup for the KPI cards. Supplementary to the table; a failure here leaves the
   // list fully usable, so the cards fall back to an em dash rather than surfacing an error.
   const [stats, setStats] = useState(null);
 
@@ -718,7 +718,7 @@ export default function ContainersView() {
  * Container details in view or edit mode.
  *
  * View and Edit are the same layout; edit mode makes tags writable and shows a Save button. Name,
- * ID, counts, and dates are derived or immutable, so they are read-only in both — the only thing a
+ * ID, counts, and dates are derived or immutable, so they are read-only in both; the only thing a
  * container has that can change is its tags.
  */
 function ContainerDetailModal({ container, mode, onClose, onSaved }) {

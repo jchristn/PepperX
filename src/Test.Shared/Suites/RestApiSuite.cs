@@ -69,7 +69,7 @@ namespace Test.Shared.Suites
                         Check.True(list.IsSuccessStatusCode, "empty uploads list ok");
                         Check.True((await list.Content.ReadAsStringAsync(ct)).Contains("uploads", StringComparison.OrdinalIgnoreCase), "uploads page shape");
 
-                        // Abort is idempotent — aborting an unknown upload succeeds (204).
+                        // Abort is idempotent: aborting an unknown upload succeeds (204).
                         HttpResponseMessage abort = await (await ClientAsync(ct)).DeleteAsync("/v1.0/containers/" + name + "/multipart-uploads/mpu_does_not_exist", ct);
                         Check.Equal(HttpStatusCode.NoContent, abort.StatusCode, "abort unknown upload is no-op");
 

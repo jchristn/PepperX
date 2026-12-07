@@ -111,7 +111,7 @@ namespace Test.Shared
 
         /// <summary>
         /// Whether an exception is a transient, retryable conflict that a concurrent workload can produce
-        /// under contention — a concurrent-modification conflict, a PostgreSQL deadlock or serialization
+        /// under contention: a concurrent-modification conflict, a PostgreSQL deadlock or serialization
         /// failure, or any Npgsql exception flagged transient. Concurrency suites tolerate these (a real
         /// client retries them) so they do not mask themselves as coherence failures; every other exception
         /// is still surfaced.

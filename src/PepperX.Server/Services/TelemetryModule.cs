@@ -25,7 +25,7 @@ namespace PepperX.Server.Services
     /// <para>
     /// Emit never depends on this type: <see cref="PepperX.Core.Telemetry.PepperXTelemetry"/> records through
     /// the .NET base class library and stays a no-op until this host subscribes. Failure to start the pipeline
-    /// (for example a collector that is down or a scrape-port conflict) is logged and swallowed — telemetry is
+    /// (for example a collector that is down or a scrape-port conflict) is logged and swallowed; telemetry is
     /// observability, not a hard dependency of the data plane.
     /// </para>
     /// </summary>

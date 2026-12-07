@@ -32,7 +32,7 @@ export default function UploadsView() {
   const { client, notify } = useApp();
   const formatters = useFormatters();
 
-  // The container list feeds the dropdown; statistics drive the KPI cards. Both are supplementary —
+  // The container list feeds the dropdown; statistics drive the KPI cards. Both are supplementary:
   // a failure leaves the uploads table below usable.
   const [containers, setContainers] = useState([]);
   const [stats, setStats] = useState(null);

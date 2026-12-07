@@ -2,7 +2,7 @@
  * Cross-container object search.
  *
  * The container list is loaded up front so the scope selector shows names rather than asking the
- * operator to remember them. Nothing is queried until Search is pressed — a cluster-wide enumeration
+ * operator to remember them. Nothing is queried until Search is pressed; a cluster-wide enumeration
  * is not something to fire on every keystroke.
  */
 
@@ -43,8 +43,8 @@ export default function SearchView() {
   const [editTarget, setEditTarget] = useState(null);
   const [jsonTarget, setJsonTarget] = useState(null);
 
-  // Search results carry a container name per row, so the object modals — which take an explicit
-  // container — work unchanged on cross-container results. Full metadata is fetched on demand; the
+  // Search results carry a container name per row, so the object modals (which take an explicit
+  // container) work unchanged on cross-container results. Full metadata is fetched on demand; the
   // enumeration row omits the freeform Object.
   const openDetail = async (item) => {
     // Object routes refuse the empty key (D40); its console in the Objects view can address it.

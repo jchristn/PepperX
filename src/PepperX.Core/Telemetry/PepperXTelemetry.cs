@@ -7,8 +7,8 @@ namespace PepperX.Core.Telemetry
 
     /// <summary>
     /// The process-wide telemetry surface for PepperX. Owns the single <see cref="Meter"/> and
-    /// <see cref="ActivitySource"/> — both named after the product so a subscribing host picks them up by
-    /// name — and every instrument PepperX records to. Emit rides the .NET base class library and stays a
+    /// <see cref="ActivitySource"/> (both named after the product so a subscribing host picks them up by
+    /// name) and every instrument PepperX records to. Emit rides the .NET base class library and stays a
     /// cheap no-op until a host (see the server's telemetry module, which starts a Radiant host) subscribes.
     /// <para>
     /// Instruments are created once and shared. All record helpers are safe to call from any thread and never

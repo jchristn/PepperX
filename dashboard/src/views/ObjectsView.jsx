@@ -1,12 +1,12 @@
 /**
  * Objects inside one container: browse, filter, upload, inspect, and delete.
  *
- * Mounts two ways from one component. At `containers/:container` the container is the route param —
+ * Mounts two ways from one component. At `containers/:container` the container is the route param:
  * the drill-down from the container list. At `/objects` it is a discrete page with a container
  * dropdown, and the choice is mirrored in `?container=` so a refresh or a shared link lands on the
  * same container. Either way the object-management UI below is identical.
  *
- * Metadata editing rewrites the object with its existing payload, because extents are immutable —
+ * Metadata editing rewrites the object with its existing payload, because extents are immutable:
  * there is no in-place metadata update to expose, and pretending otherwise would misrepresent what
  * the store does.
  */
@@ -70,7 +70,7 @@ export default function ObjectsView() {
   const [error, setError] = useState(null);
 
   // The container list feeds the discrete dropdown; statistics drive the KPI cards. Both are
-  // supplementary — a failure leaves the object management below fully usable.
+  // supplementary; a failure leaves the object management below fully usable.
   const [containers, setContainers] = useState([]);
   const [stats, setStats] = useState(null);
 
@@ -324,7 +324,7 @@ export default function ObjectsView() {
   ];
 
   // The selected container's rollup comes from the statistics envelope, which carries a per-container
-  // object count and size — cheaper and more complete than re-reading the container here.
+  // object count and size: cheaper and more complete than re-reading the container here.
   const containerStats = container ? (stats?.Containers ?? []).find((entry) => entry.Name === container) : null;
 
   return (

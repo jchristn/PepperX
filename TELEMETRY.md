@@ -464,7 +464,7 @@ given scrape port.
 
 `docker/otel-collector/config.yaml` is the fan-out point. Add exporters (e.g. `otlphttp` to a vendor,
 `prometheusremotewrite` to remote Prometheus) and wire them into the `metrics` / `traces` / `logs`
-pipelines. The other config files: `docker/prometheus/prometheus.yml`, `docker/tempo/tempo.yaml`,
+pipelines. The other config files: `docker/prometheus/prometheus.yaml`, `docker/tempo/tempo.yaml`,
 `docker/loki/loki.yaml`, and Grafana provisioning under `docker/grafana/provisioning/`.
 
 ### Additional resource attributes

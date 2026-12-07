@@ -18,8 +18,8 @@ import { ExternalIcon } from '@components/Icons.jsx';
  * Host the observability services are reachable on.
  *
  * The compose stack publishes these ports on the same machine as the node, so we derive the host
- * from the endpoint the operator connected to — that way the links work when the console is opened
- * from another machine — and fall back to `localhost` when no usable host can be parsed.
+ * from the endpoint the operator connected to (that way the links work when the console is opened
+ * from another machine) and fall back to `localhost` when no usable host can be parsed.
  */
 function observabilityHost(endpoint) {
   if (!endpoint) return 'localhost';

@@ -1,7 +1,7 @@
 /**
  * Application shell: sidebar, topbar, and the routed view.
  *
- * Guards the whole app on having an endpoint — every view needs a client, so there is no useful
+ * Guards the whole app on having an endpoint; every view needs a client, so there is no useful
  * state to render without one.
  */
 
