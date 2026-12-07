@@ -1486,7 +1486,7 @@ net10.0, xUnit, NUnit), three consecutive runs for the concurrency and soak suit
   allocated bytes per op, and GC counts; JSON results archived.
 - [x] **M21-04** Profile and fix to the [Appendix B](#appendix-b-performance-targets) targets, or
   record the gap and cause for the owner.
-- [ ] **M21-05** One-hour Memory soak at 90% of the limit under `allkeys-lru`, and one-hour Durable
+- [x] **M21-05** One-hour Memory soak at 90% of the limit under `allkeys-lru`, and one-hour Durable
   soak on a two-node stack with mixed data types: no errors, no accounting drift, stable RSS, no
   growing snapshot lag.
   Owner decision (2026-12-06): 15-minute soaks instead of one hour, run on the final tree.
@@ -1600,7 +1600,7 @@ Every step here happens after M22 is closed.
   suites with the pinned Redis present (no parity case skipped).
   Owner decision (2026-12-06): one full run of the console runner on net10.0 at the end, plus the
   client checks already run per merge; no xUnit or NUnit full runs.
-- [ ] **M23-04** Fire drill on both compose stacks with telemetry: every type through redis-cli,
+- [x] **M23-04** Fire drill on both compose stacks with telemetry: every type through redis-cli,
   including JSON, each sketch, a time series with a rule, a vector set, and an `FT.SEARCH` over
   hashes written by REST on the other node;
   `redis-benchmark -q -n 100000`; a stream consumer group across both Durable nodes; a transaction
@@ -4842,3 +4842,18 @@ deviation from this plan (new decisions go into §2 as well).
   from the docs pass). M25-17 ticked under the owner's cut (allocation rule met, throughput rerun cut,
   on by default). M25-18 ticked: its key outputs pass (T-ANL-89 to 94) and the owner's rule replaces
   the full regression.
+- **2026-12-06: M21-05 soaks on the final tree (15 minutes each, owner's cut).** Release build of
+  `Test.Performance` at `1c3fd27` plus the version bump. Memory (512 MiB, `allkeys-lru`, filled to 90%):
+  0 errors, about 129,000 ops/s throughout, p99 0.70 to 0.76 ms (worst interval 0.88 ms), 7,245,790
+  evictions, used 512 of 512 MiB, zero accounting drift after FLUSHALL; RSS up 22.5% with the heap at
+  39 MiB after a full GC, the same Server GC retention as the earlier run, not a leak. Durable (two
+  in-process nodes, mixed types): 0 errors, counters exact (28,884 of 28,884 acknowledged INCRs), RSS
+  down 29.8%, snapshot lag bounded (max 17.0 s, last 6.3 s, against 227 s before the parallel writer);
+  p99 about 1.1 s at about 360 ops/s, the extent-file-bound write path already recorded in M21-04.
+  M21-05 ticked; the one-hour soaks remain optional for the owner's release machine.
+- **2026-12-06: M23-04 smoke test (owner's cut).** Images built from the final tree; `docker/compose.yaml`
+  (two Durable nodes) and `docker/compose.memory.yaml` started as shipped, with only the ports the review
+  stack held moved. One request per protocol: REST root (reports 0.2.0), container create, object put
+  and get, S3 `aws s3 cp` (Durable), WebSocket `ObjectRead`, MCP HTTP and MCP TCP `initialize`, RESP
+  `SET`/`GET`, the dashboard page, Grafana health, and Prometheus ready; node2 read node1's object and
+  RESP key. 25 of 25 passed. Both stacks and their volumes removed. M23-04 ticked.
