@@ -34,6 +34,28 @@ namespace PepperX.Core.Database.Memory.Implementations
             }
         }
 
+        /// <summary>
+        /// Estimated heap bytes of the entries held (the analytics live view's <c>RequestHistoryBytes</c>): a fixed
+        /// overhead per entry plus two bytes per character of its strings and headers.
+        /// </summary>
+        public long EstimatedBytes
+        {
+            get
+            {
+                long bytes = 0;
+                lock (_Sync)
+                {
+                    foreach (RequestHistoryEntry entry in _Order)
+                    {
+                        bytes += 512 + 2L * (entry.Url.Length + entry.Path.Length + (entry.RequestBody?.Length ?? 0) + (entry.ResponseBody?.Length ?? 0));
+                        foreach (KeyValuePair<string, string> header in entry.RequestHeaders) bytes += 64 + 2L * (header.Key.Length + header.Value.Length);
+                        foreach (KeyValuePair<string, string> header in entry.ResponseHeaders) bytes += 64 + 2L * (header.Key.Length + header.Value.Length);
+                    }
+                }
+                return bytes;
+            }
+        }
+
         #endregion
 
         #region Private-Members

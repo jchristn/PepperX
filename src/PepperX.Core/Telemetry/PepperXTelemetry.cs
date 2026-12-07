@@ -1,6 +1,7 @@
 namespace PepperX.Core.Telemetry
 {
     using System;
+    using System.Threading;
     using System.Diagnostics;
     using System.Diagnostics.Metrics;
 
@@ -38,6 +39,9 @@ namespace PepperX.Core.Telemetry
         #endregion
 
         #region Private-Members
+
+        private static long _ExpiredOnReadTotal = 0;
+        private static long _ExpirySweptTotal = 0;
 
         // Tag keys. Low-cardinality, dotted-lowercase, aligned with OpenTelemetry semantic conventions where
         // one exists.
@@ -501,6 +505,31 @@ namespace PepperX.Core.Telemetry
         public static void ExpiredOnRead()
         {
             _ExpiredOnRead.Add(1);
+            Interlocked.Increment(ref _ExpiredOnReadTotal);
+        }
+
+        /// <summary>
+        /// Expired objects found on read since the process started (the analytics <c>ExpiredOnRead</c> gauge reads
+        /// deltas).
+        /// </summary>
+        public static long ExpiredOnReadTotal
+        {
+            get
+            {
+                return Interlocked.Read(ref _ExpiredOnReadTotal);
+            }
+        }
+
+        /// <summary>
+        /// Objects reclaimed by expiry sweeps since the process started (the analytics <c>ExpirySwept</c> gauge
+        /// reads deltas).
+        /// </summary>
+        public static long ExpirySweptTotal
+        {
+            get
+            {
+                return Interlocked.Read(ref _ExpirySweptTotal);
+            }
         }
 
         /// <summary>Record a completed expiry sweeper pass and the number of objects it reclaimed.</summary>
@@ -509,7 +538,11 @@ namespace PepperX.Core.Telemetry
             TagList tags = new TagList { { TagStatus, Status(ok) } };
             _ExpirySweepDuration.Record(seconds, tags);
             _ExpirySweepRuns.Add(1, tags);
-            if (swept > 0) _ExpirySwept.Add(swept);
+            if (swept > 0)
+            {
+                _ExpirySwept.Add(swept);
+                Interlocked.Add(ref _ExpirySweptTotal, swept);
+            }
         }
 
         /// <summary>Count an expiry change request by outcome (applied, not_applied, not_found).</summary>

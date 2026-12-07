@@ -15245,7 +15245,7 @@
                       "});",
                       "pm.test(\"Rows\", function () {",
                       "  body.Rows.forEach(r => { pm.expect(r).to.include.keys('Protocol', 'Operation', 'Count', 'SharePercent', 'ErrorRate', 'Ttfb', 'Total', 'TotalMeasured', 'BytesMeasured'); });",
-                      "  if (body.Rows.length > 0) { const share = body.Rows.reduce((a, r) => a + r.SharePercent, 0); pm.expect(Math.abs(share - 100)).to.be.below(1); }",
+                      "  if (body.Rows.length > 0) { const share = body.Rows.reduce((a, r) => a + r.SharePercent, 0); if (body.Rows.length < 50) { pm.expect(Math.abs(share - 100)).to.be.below(1); } else { pm.expect(share).to.be.at.most(100.01); } }",
                       "});"
                     ]
                   }

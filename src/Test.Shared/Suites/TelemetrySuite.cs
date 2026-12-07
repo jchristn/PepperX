@@ -548,6 +548,110 @@ namespace Test.Shared.Suites
                         }
                     }
                     return Task.CompletedTask;
+                }),
+                Case("T-TEL-31", "pepperx.analytics.flushes counts flushes by outcome", null, async ct =>
+                {
+                    await using (RestTestServer server = await AnalyticsTestApi.StartAsync(TestTargetEnum.Memory, null, ct))
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        for (int i = 0; i < 3; i++) await server.Server.Analytics!.Flush.FlushNowAsync(ct);
+                        Check.True(capture.Sum("pepperx.analytics.flushes", "pepperx.outcome", "ok") >= 3, "three ok flushes");
+                        Check.Equal(0.0, capture.Sum("pepperx.analytics.flushes", "pepperx.outcome", "error"), "no failed flush");
+                    }
+                }),
+                Case("T-TEL-32", "pepperx.analytics.flush.duration (s) with second-scale bucket advice", null, async ct =>
+                {
+                    await using (RestTestServer server = await AnalyticsTestApi.StartAsync(TestTargetEnum.Memory, null, ct))
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        await server.Server.Analytics!.Flush.FlushNowAsync(ct);
+                        System.Diagnostics.Metrics.Histogram<double>? histogram = capture.Instrument("pepperx.analytics.flush.duration") as System.Diagnostics.Metrics.Histogram<double>;
+                        Check.True(histogram != null, "double histogram");
+                        Check.Equal("s", histogram!.Unit, "unit");
+                        Check.True(histogram.Advice?.HistogramBucketBoundaries != null, "bucket advice");
+                        List<TelemetryMeasurement> m = capture.Of("pepperx.analytics.flush.duration");
+                        Check.True(m.Count >= 1 && m[0].Value >= 0 && m[0].Value < 10, "a flush duration in seconds");
+                    }
+                }),
+                Case("T-TEL-33", "pepperx.analytics.overflow counts series and containers past their caps", null, async ct =>
+                {
+                    await using (RestTestServer server = await AnalyticsTestApi.StartAsync(TestTargetEnum.Memory, s =>
+                    {
+                        s.Analytics.MaxSeries = 100;
+                        s.Analytics.MaxContainers = 10;
+                    }, ct))
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        PepperX.Core.Analytics.AnalyticsRecorder recorder = server.Server.Analytics!.Recorder;
+                        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                        for (int i = 0; i < 130; i++)
+                        {
+                            PepperX.Core.Analytics.AnalyticsSeriesHandle h = recorder.GetSeries(PepperX.Core.Enums.AnalyticsProtocolEnum.Websocket, "Op" + i);
+                            recorder.Record(h, PepperX.Core.Enums.AnalyticsStatusClassEnum.Success, now, now, now, 1, 1);
+                        }
+                        for (int i = 0; i < 13; i++) recorder.RecordContainer("overflow-" + i, PepperX.Core.Enums.AnalyticsProtocolEnum.Rest, PepperX.Core.Enums.AnalyticsStatusClassEnum.Success, now, now, 1, 1);
+                        await server.Server.Analytics.Flush.FlushNowAsync(ct);
+                        Check.True(capture.Sum("pepperx.analytics.overflow", "pepperx.kind", "series") >= 30, "series past the cap: " + capture.Sum("pepperx.analytics.overflow", "pepperx.kind", "series"));
+                        Check.True(capture.Sum("pepperx.analytics.overflow", "pepperx.kind", "container") >= 3, "containers past the cap: " + capture.Sum("pepperx.analytics.overflow", "pepperx.kind", "container"));
+                    }
+                }),
+                Case("T-TEL-34", "pepperx.analytics.series reports the recorder's series", null, async ct =>
+                {
+                    await using (RestTestServer server = await AnalyticsTestApi.StartAsync(TestTargetEnum.Memory, null, ct))
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        await AnalyticsTestApi.GetJsonAsync(server, "/v1.0/admin/stats", 200, ct);
+                        capture.Collect();
+                        double? series = capture.Observe("pepperx.analytics.series");
+                        Check.True(series.HasValue && series.Value >= 1, "series observed");
+                        Check.Equal((double)server.Server.Analytics!.Recorder.SeriesCount, series!.Value, "equals the recorder's count");
+                    }
+                }),
+                Case("T-TEL-35", "pepperx.analytics.recorder.bytes (By) reports the recorder's estimate", null, async ct =>
+                {
+                    await using (RestTestServer server = await AnalyticsTestApi.StartAsync(TestTargetEnum.Memory, null, ct))
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        capture.Collect();
+                        double? bytes = capture.Observe("pepperx.analytics.recorder.bytes");
+                        Check.True(bytes.HasValue && bytes.Value > 0, "bytes observed");
+                        Check.Equal((double)server.Server.Analytics!.Recorder.EstimatedBytes, bytes!.Value, "equals the recorder's estimate");
+                        Check.Equal("By", capture.Instrument("pepperx.analytics.recorder.bytes")!.Unit, "unit");
+                    }
+                }),
+                Case("T-TEL-36", "pepperx.analytics.stored.bytes (By) reports the stored rollups", null, async ct =>
+                {
+                    await using (RestTestServer server = await AnalyticsTestApi.StartAsync(TestTargetEnum.Memory, null, ct))
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        await AnalyticsTestApi.GetJsonAsync(server, "/v1.0/admin/stats", 200, ct);
+                        await server.Server.Analytics!.Flush.FlushNowAsync(ct);
+                        capture.Collect();
+                        double? bytes = capture.Observe("pepperx.analytics.stored.bytes");
+                        PepperX.Core.Analytics.MemoryAnalyticsStore store = (PepperX.Core.Analytics.MemoryAnalyticsStore)server.Server.Analytics.Store;
+                        Check.True(bytes.HasValue && bytes.Value > 0, "stored bytes observed");
+                        Check.Equal((double)store.UsedBytes, bytes!.Value, "equals the Memory store's bytes");
+                    }
+                }),
+                Case("T-TEL-37", "pepperx.http.server.response.body.size records the real REST response size", null, async ct =>
+                {
+                    await using (RestTestServer server = await AnalyticsTestApi.StartAsync(TestTargetEnum.Memory, null, ct))
+                    {
+                        string c = AnalyticsTestApi.NewName("size");
+                        await AnalyticsTestApi.CreateContainerAsync(server, c, ct);
+                        await AnalyticsTestApi.PutObjectAsync(server, c, "k", new byte[12345], ct);
+                        using (TelemetryCapture capture = new TelemetryCapture())
+                        {
+                            await AnalyticsTestApi.GetObjectAsync(server, c, "k", ct);
+                            await Task.Delay(100, ct);
+                            bool found = false;
+                            foreach (TelemetryMeasurement m in capture.Of("pepperx.http.server.response.body.size"))
+                            {
+                                if (m.Value == 12345) found = true;
+                            }
+                            Check.True(found, "a 12345-byte response recorded at its size");
+                        }
+                    }
                 })
             };
 

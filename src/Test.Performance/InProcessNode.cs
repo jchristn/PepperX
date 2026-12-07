@@ -57,8 +57,9 @@ namespace Test.Performance
         /// <param name="policy">Memory-mode eviction policy.</param>
         /// <param name="token">Cancellation token.</param>
         /// <param name="peer">Durable: join this node's database and storage root as a second node instead of creating them.</param>
+        /// <param name="analytics">Analytics on (true, with key capture), off (false), or the settings default (null).</param>
         /// <returns>The node.</returns>
-        public static async Task<InProcessNode> StartAsync(string mode, long memoryLimitBytes, string policy, CancellationToken token, InProcessNode? peer = null)
+        public static async Task<InProcessNode> StartAsync(string mode, long memoryLimitBytes, string policy, CancellationToken token, InProcessNode? peer = null, bool? analytics = null)
         {
             InProcessNode node = new InProcessNode();
             string? sharedDatabase = peer?.DatabaseName;
@@ -119,6 +120,11 @@ namespace Test.Performance
             settings.Mcp.Enabled = false;
             settings.Logging.ConsoleLogging = false;
             settings.Cluster.JanitorIntervalSeconds = 3600;
+            if (analytics.HasValue)
+            {
+                settings.Analytics.Enabled = analytics.Value;
+                settings.Analytics.CaptureKeys = true;
+            }
 
             Environment.SetEnvironmentVariable("PEPPERX_SETTINGS_FILE", Path.Combine(node._Root, "pepperx-" + node.RespPort + ".json"));
             node._Logging = new LoggingModule(Path.Combine(node._Root, "perf-" + node.RespPort + ".log"), FileLoggingMode.SingleLogFile, false);

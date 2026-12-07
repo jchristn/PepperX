@@ -62,6 +62,16 @@ namespace PepperX.Core.Services
             }
         }
 
+        /// <summary>
+        /// Estimated bytes of the analytics store, set by the host when analytics runs in Memory mode.
+        /// </summary>
+        public Func<long>? AnalyticsBytes { get; set; } = null;
+
+        /// <summary>
+        /// Bound of the analytics store, set by the host when analytics runs in Memory mode.
+        /// </summary>
+        public Func<long>? AnalyticsMaxBytes { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -103,6 +113,8 @@ namespace PepperX.Core.Services
             if (_Store == null) return MemoryStatisticsResponse.NotApplicable();
             MemoryStatisticsResponse response = MemoryStatisticsResponse.FromStore(_Store);
             if (_Db?.RequestHistory is MemoryRequestHistoryMethods history) response.RequestHistoryEntries = history.Count;
+            if (AnalyticsBytes != null) response.AnalyticsBytes = AnalyticsBytes();
+            if (AnalyticsMaxBytes != null) response.AnalyticsMaxBytes = AnalyticsMaxBytes();
 
             List<MemoryContainerUsage> containers = new List<MemoryContainerUsage>();
             foreach (MemoryContainer container in _Store.GetContainers())

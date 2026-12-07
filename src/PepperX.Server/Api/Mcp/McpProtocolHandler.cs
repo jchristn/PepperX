@@ -20,6 +20,7 @@ namespace PepperX.Server.Api.Mcp
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
+    using PepperX.Server.Analytics;
     using SyslogLogging;
     using Voltaic.Core;
     using Voltaic.Mcp;
@@ -80,7 +81,10 @@ namespace PepperX.Server.Api.Mcp
 
         private McpHttpServer? _Http;
         private McpTcpServer? _Tcp;
+        private AnalyticsHost? _Analytics = null;
         private CancellationTokenSource? _Cts;
+        private static readonly AsyncLocal<string?> _CurrentClientName = new AsyncLocal<string?>();
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<ClientConnection, string> _ClientNames = new System.Runtime.CompilerServices.ConditionalWeakTable<ClientConnection, string>();
 
         #endregion
 
@@ -117,6 +121,38 @@ namespace PepperX.Server.Api.Mcp
         #endregion
 
         #region Public-Methods
+
+        /// <summary>
+        /// Attach analytics before <see cref="Start"/> (M25-03, M25-08): every tool call is recorded, and the
+        /// <c>pepperx_analytics</c> tool is registered.
+        /// </summary>
+        /// <param name="analytics">Analytics host.</param>
+        public void AttachAnalytics(AnalyticsHost analytics)
+        {
+            _Analytics = analytics ?? throw new ArgumentNullException(nameof(analytics));
+        }
+
+        /// <summary>
+        /// MCP HTTP sessions open on this node.
+        /// </summary>
+        internal int HttpSessionCount
+        {
+            get
+            {
+                try { return _Http != null ? _Http.GetActiveSessions().Count : 0; } catch (Exception) { return 0; }
+            }
+        }
+
+        /// <summary>
+        /// MCP TCP clients connected to this node.
+        /// </summary>
+        internal int TcpClientCount
+        {
+            get
+            {
+                try { return _Tcp != null ? _Tcp.GetConnectedClients().Count : 0; } catch (Exception) { return 0; }
+            }
+        }
 
         /// <summary>
         /// Start the MCP HTTP and TCP listeners.
@@ -168,6 +204,12 @@ namespace PepperX.Server.Api.Mcp
             RegisterTools();
             RegisterBackupTools();
             RegisterMemoryTools();
+            if (_Analytics != null)
+            {
+                RegisterAnalyticsTool();
+                _Http.RequestReceived += OnRequestReceived;
+                _Tcp.RequestReceived += OnRequestReceived;
+            }
 
             _ = _Http.StartAsync(_Cts.Token);
             _ = _Tcp.StartAsync(_Cts.Token);
@@ -374,6 +416,75 @@ namespace PepperX.Server.Api.Mcp
                 evictionSampleSize = Prop("integer", "Keys sampled per eviction, 1 to 64 (Redis maxmemory-samples).")
             }), async (a, ct) =>
                 Ok(RequireMemory().Update(new MemoryUpdateRequest { MaxMemoryBytes = a.MaxMemoryBytes, EvictionPolicy = a.EvictionPolicy, EvictionSampleSize = a.EvictionSampleSize })));
+        }
+
+        private void RegisterAnalyticsTool()
+        {
+            // M25-08: one read-only tool over every analytics view; the result is the REST body of the view
+            // (PascalCase). No reset tool.
+            string description = "Request analytics of this PepperX cluster, built from per-minute rollups of every request on every protocol (REST, S3, RESP per command, WebSockets, MCP over HTTP and TCP). "
+                + "Pick a view: series (requests, errors, latency, or throughput over time; metric, groupBy, top), breakdown (one row per protocol, operation, container, node, statusClass, statusCode, client, or errorKind with counts, error rate 0 to 1, share percent 0 to 100, bytes, and latency percentiles; orderBy count, errors, errorRate, p99, or bytes; limit), "
+                + "histogram (distribution of ttfb, total, requestBytes, or responseBytes), gauges (sampled values such as Connections, MultipartUploadsActive, ContainerBytes, KeysByType, DiskFreeBytes, MemoryUsedBytes, KeyspaceHits; groupBy protocol, container, node, or valueType; capacity gauges carry a growth projection), "
+                + "live (connections, RESP clients, open multipart uploads, capacity now; maxUploads), slowRequests (requests slower than Analytics.SlowRequestThresholdMs, newest first), topKeys (most accessed keys per container, sampled), and catalog (protocols, operations seen, containers, nodes, tiers, settings). "
+                + "Ranges: hour (1-minute buckets), day (15-minute), week (hour), month (6-hour); or fromUtc and toUtc (ISO 8601) with an optional bucketMinutes of 1, 15, 60, or 360. "
+                + "Time to first byte means: REST and S3, status line and headers written; RESP and WebSockets, the reply ready to send; MCP, the tool handler finished (MCP total time and sizes are not observable separately). Blocking RESP commands are left out of latency percentiles unless excludeBlocking is false. "
+                + "Keys appear only while Analytics.CaptureKeys is on, as Key, with KeyBase64 when the key is not valid UTF-8.";
+            object schema = Schema(new
+            {
+                view = Prop("string", "series, breakdown, histogram, gauges, live, slowRequests, topKeys, or catalog."),
+                range = Prop("string", "hour, day, week, or month. Defaults to day. Not with fromUtc and toUtc."),
+                fromUtc = Prop("string", "Window start, ISO 8601."),
+                toUtc = Prop("string", "Window end, ISO 8601."),
+                bucketMinutes = Prop("integer", "Bucket width: 1, 15, 60, or 360."),
+                metric = Prop("string", "series: requests, errors, latency, or throughput. gauges: gauge names, comma-separated (for example Connections,ConnectionsPeak)."),
+                measure = Prop("string", "histogram: ttfb, total, requestBytes, or responseBytes."),
+                latency = Prop("string", "series latency: total (default) or ttfb."),
+                protocol = Prop("string", "Rest, S3, Resp, Websocket, McpHttp, McpTcp; comma-separated."),
+                operation = Prop("string", "Operation names, comma-separated (GET /v1.0/containers/{container}/object, ObjectRead, GET, HSET)."),
+                container = Prop("string", "Container name."),
+                node = Prop("string", "Node id."),
+                statusClass = Prop("string", "Success, ClientError, or ServerError."),
+                excludeStatus = Prop("string", "Status codes to leave out, comma-separated (for example 404)."),
+                groupBy = Prop("string", "none, protocol, operation, container, node, statusClass, commandFamily, statusCode, client, errorKind, or (gauges) valueType."),
+                orderBy = Prop("string", "breakdown order: count, errors, errorRate, p99, or bytes."),
+                top = Prop("integer", "series groups shown before the rest merge into (other), 1 to 50. Defaults to 8."),
+                limit = Prop("integer", "Rows of breakdown, slowRequests, and topKeys, 1 to 1000."),
+                excludeBlocking = Prop("boolean", "Leave blocking RESP commands out of latency percentiles. Defaults to true."),
+                maxUploads = Prop("integer", "live: uploads listed, 1 to 100. Defaults to 20.")
+            }, "view");
+            _Http?.RegisterTool("pepperx_analytics", description, schema, WrapAnalytics());
+            _Tcp?.RegisterTool("pepperx_analytics", description, schema, WrapAnalytics());
+        }
+
+        private Func<RpcParameters?, CancellationToken, Task<object>> WrapAnalytics()
+        {
+            return async (RpcParameters? input, CancellationToken ct) =>
+            {
+                long startTs = Stopwatch.GetTimestamp();
+                bool ok = true;
+                try
+                {
+                    AnalyticsHost analytics = _Analytics ?? throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Analytics is not available on this node.");
+                    object? body = null;
+                    if (input != null && input.HasValue && !String.IsNullOrEmpty(input.RawJson))
+                    {
+                        using (JsonDocument doc = JsonDocument.Parse(input.RawJson))
+                        {
+                            body = doc.RootElement.Clone();
+                        }
+                    }
+                    return Ok(await analytics.Query.QueryAsync(AnalyticsArguments.ToQuery(body), ct).ConfigureAwait(false));
+                }
+                catch (Exception ex)
+                {
+                    ok = false;
+                    return Err(ex is PepperXException typed ? typed.ErrorType + ": " + typed.Message : ex is ArgumentException ? "BadRequest: " + ex.Message : ex.Message);
+                }
+                finally
+                {
+                    PepperXTelemetry.RecordMcp("pepperx_analytics", "any", Stopwatch.GetElapsedTime(startTs).TotalSeconds, ok);
+                }
+            };
         }
 
         private MemoryAdminService RequireMemory()
@@ -751,14 +862,20 @@ namespace PepperX.Server.Api.Mcp
                 activity?.SetTag("pepperx.operation", name);
                 activity?.SetTag("pepperx.transport", transport);
                 bool ok = true;
+                int status = 200;
+                McpToolArgs? parsed = null;
                 try
                 {
                     McpToolArgs args = Parse(input);
-                    return await handler(args, ct).ConfigureAwait(false);
+                    parsed = args;
+                    McpToolCallResult result = await handler(args, ct).ConfigureAwait(false);
+                    if (result.IsError == true) status = 400;
+                    return result;
                 }
                 catch (Exception ex)
                 {
                     ok = false;
+                    status = ex is PepperXException failed ? failed.StatusCode : ex is ArgumentException || ex is JsonException ? 400 : 500;
                     PepperXTelemetry.RecordException(activity, ex);
                     return Err(ex is PepperXException typed ? typed.ErrorType + ": " + typed.Message : ClientErrorText.Of(ex));
                 }
@@ -766,6 +883,16 @@ namespace PepperX.Server.Api.Mcp
                 {
                     activity?.Dispose();
                     PepperXTelemetry.RecordMcp(name, transport, Stopwatch.GetElapsedTime(startTs).TotalSeconds, ok);
+                    // Analytics (M25.2): Voltaic serializes after the handler, so first byte and total are both the
+                    // handler's completion (TotalMeasured and BytesMeasured false for MCP).
+                    AnalyticsHost? analytics = _Analytics;
+                    if (analytics != null && analytics.Recorder.Enabled)
+                    {
+                        long end = Stopwatch.GetTimestamp();
+                        AnalyticsProtocolEnum protocol = transport == "tcp" ? AnalyticsProtocolEnum.McpTcp : AnalyticsProtocolEnum.McpHttp;
+                        analytics.RecordRequest(protocol, name, status, startTs, end, end, 0, 0, parsed?.Container, parsed?.Key, null);
+                        if (analytics.Recorder.CaptureClients) analytics.Recorder.RecordDimension(AnalyticsDimensionKindEnum.Client, protocol, _CurrentClientName.Value ?? McpClientName(input));
+                    }
                 }
             };
         }
@@ -806,6 +933,84 @@ namespace PepperX.Server.Api.Mcp
         {
             if (_DataTypes == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Data types are not available on this node.");
             return _DataTypes;
+        }
+
+        private void OnRequestReceived(object? sender, JsonRpcRequestEventArgs e)
+        {
+            // Analytics client names (M25 E7): the clientInfo name of an initialize request is kept per
+            // connection, and a stateless request carries its own in _meta. The name flows to the tool handler
+            // through an AsyncLocal set here, before Voltaic dispatches the call.
+            try
+            {
+                AnalyticsHost? analytics = _Analytics;
+                if (analytics == null || !analytics.Recorder.CaptureClients) return;
+                string? name = null;
+                if (e.Request?.Params != null)
+                {
+                    JsonElement p = JsonSerializer.SerializeToElement(e.Request.Params, e.Request.Params.GetType());
+                    if (p.ValueKind == JsonValueKind.Object)
+                    {
+                        JsonElement info;
+                        if (String.Equals(e.Request.Method, "initialize", StringComparison.Ordinal) && p.TryGetProperty("clientInfo", out info)) name = InfoName(info);
+                        JsonElement meta;
+                        if (name == null && p.TryGetProperty("_meta", out meta) && meta.ValueKind == JsonValueKind.Object)
+                        {
+                            foreach (JsonProperty property in meta.EnumerateObject())
+                            {
+                                if (property.Name.EndsWith("clientInfo", StringComparison.Ordinal)) name = InfoName(property.Value);
+                            }
+                        }
+                    }
+                }
+                if (e.Client != null)
+                {
+                    if (name != null) _ClientNames.AddOrUpdate(e.Client, name);
+                    else if (_ClientNames.TryGetValue(e.Client, out string? known)) name = known;
+                }
+                _CurrentClientName.Value = name;
+            }
+            catch (Exception ex)
+            {
+                _Logging?.Debug("[McpProtocolHandler] client name: " + ex.Message);
+            }
+        }
+
+        private static string? InfoName(JsonElement info)
+        {
+            if (info.ValueKind != JsonValueKind.Object) return null;
+            JsonElement n;
+            if (!info.TryGetProperty("name", out n) || n.ValueKind != JsonValueKind.String) return null;
+            string? value = n.GetString();
+            if (String.IsNullOrWhiteSpace(value)) return null;
+            return value.Length > 64 ? value.Substring(0, 64) : value;
+        }
+
+        private static string McpClientName(RpcParameters? input)
+        {
+            // The client name an MCP request carries in _meta (stateless 2026-07-28 requests), else unknown.
+            if (input == null || !input.HasValue || input.RawJson == null || input.RawJson.IndexOf("clientInfo", StringComparison.Ordinal) < 0) return "unknown";
+            try
+            {
+                using (JsonDocument doc = JsonDocument.Parse(input.RawJson))
+                {
+                    JsonElement meta;
+                    if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("_meta", out meta) || meta.ValueKind != JsonValueKind.Object) return "unknown";
+                    foreach (JsonProperty property in meta.EnumerateObject())
+                    {
+                        if (!property.Name.EndsWith("clientInfo", StringComparison.Ordinal) || property.Value.ValueKind != JsonValueKind.Object) continue;
+                        JsonElement clientName;
+                        if (property.Value.TryGetProperty("name", out clientName) && clientName.ValueKind == JsonValueKind.String && !String.IsNullOrWhiteSpace(clientName.GetString()))
+                        {
+                            string value = clientName.GetString()!;
+                            return value.Length > 64 ? value.Substring(0, 64) : value;
+                        }
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+            }
+            return "unknown";
         }
 
         private static McpToolArgs Parse(RpcParameters? input)

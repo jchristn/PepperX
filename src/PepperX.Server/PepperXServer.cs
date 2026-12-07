@@ -5,6 +5,7 @@ namespace PepperX.Server
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core;
+    using PepperX.Core.Analytics;
     using PepperX.Core.Caching;
     using PepperX.Core.DataTypes;
     using PepperX.Core.Database;
@@ -17,6 +18,7 @@ namespace PepperX.Server
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
     using PepperX.Core.Telemetry;
+    using PepperX.Server.Analytics;
     using PepperX.Server.Api.Mcp;
     using PepperX.Server.Api.Resp;
     using PepperX.Server.Api.Rest;
@@ -210,6 +212,11 @@ namespace PepperX.Server
         /// </summary>
         public TelemetryMonitorService? TelemetryMonitor { get; private set; }
 
+        /// <summary>
+        /// Analytics host (M25): recorder, rollups, store, sampler, and queries.
+        /// </summary>
+        public AnalyticsHost? Analytics { get; private set; }
+
         #endregion
 
         #region Private-Members
@@ -241,6 +248,7 @@ namespace PepperX.Server
         private RespProtocolHandler? _RespHandler;
         private WebsocketProtocolHandler? _WsHandler;
         private McpProtocolHandler? _McpHandler;
+        private AnalyticsGaugeCollector? _AnalyticsGauges;
         private ServerModeEnum _Mode = ServerModeEnum.Durable;
         private MemoryStore? _MemoryStore;
         private MemoryActiveExpiry? _ActiveExpiry;
@@ -373,6 +381,15 @@ namespace PepperX.Server
             TelemetryMonitor = new TelemetryMonitorService(_MemoryStore, statistics, _Logging);
             TelemetryMonitor.Start();
 
+            // M25: analytics, before the listeners so each protocol records from its first request.
+            AnalyticsGaugeCollector analyticsGauges;
+            Analytics = AnalyticsComposition.Create(_Settings, _Mode, _NodeId, _Db, statistics, multipart, _Cache, _MemoryStore, MemoryAdmin, _Logging, out analyticsGauges);
+            _AnalyticsGauges = analyticsGauges;
+            _AnalyticsGauges.Janitor = _Janitor;
+            AnalyticsHost analyticsHost = Analytics;
+            SettingsUpdates.AnalyticsApplied = analyticsHost.ApplySettings;
+            _Janitor.AnalyticsMaintenance = analyticsHost.PruneAsync;
+
             // The command interface and structured values on the object protocols (D12, D13) share one service
             // over the mode's engine.
             DataTypeService? dataTypeService = _DataTypes != null ? new DataTypeService(_DataTypes, _Db, containers, writes, _Settings) : null;
@@ -382,6 +399,7 @@ namespace PepperX.Server
             if (_Settings.S3.Enabled)
             {
                 _S3Handler = new S3ProtocolHandler(containers, writes, reads, deletes, search, multipart, _Db, _Settings.S3, _Logging, dataTypeService);
+                _S3Handler.AttachAnalytics(analyticsHost);
                 _S3Handler.Start();
                 _Logging.Info(_Header + "S3 listener started on port " + _Settings.S3.Port);
             }
@@ -396,6 +414,8 @@ namespace PepperX.Server
                 await Blocking.StartAsync(token).ConfigureAwait(false);
                 KeyspaceNotifier = new RespKeyspaceNotifier(_Settings.Resp, PubSub, _Events, _Db, _Logging);
                 _RespHandler = new RespProtocolHandler(containers, _Db, _Settings, _DataTypes, _MemoryStore, _Logging, _NodeId, PubSub, Blocking);
+                _RespHandler.AttachAnalytics(analyticsHost);
+                _AnalyticsGauges.Resp = _RespHandler;
                 _RespHandler.Start();
                 _Logging.Info(_Header + "RESP listener started on port " + _Settings.Resp.Port);
             }
@@ -406,6 +426,8 @@ namespace PepperX.Server
                 _WsHandler.Backups = Backups;
                 _WsHandler.Memory = MemoryAdmin;
                 _WsHandler.Mode = _Mode;
+                _WsHandler.AttachAnalytics(analyticsHost);
+                _AnalyticsGauges.Websocket = _WsHandler;
                 _WsHandler.Start();
                 _Logging.Info(_Header + "WebSocket listener started on port " + _Settings.Websocket.Port);
             }
@@ -415,9 +437,13 @@ namespace PepperX.Server
                 _McpHandler = new McpProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Settings.Mcp, _Logging, dataTypeService);
                 _McpHandler.Backups = Backups;
                 _McpHandler.Memory = MemoryAdmin;
+                _McpHandler.AttachAnalytics(analyticsHost);
+                _AnalyticsGauges.Mcp = _McpHandler;
                 _McpHandler.Start();
                 _Logging.Info(_Header + "MCP listeners started on ports " + _Settings.Mcp.HttpPort + " (HTTP) and " + _Settings.Mcp.TcpPort + " (TCP)");
             }
+
+            await analyticsHost.StartAsync(token).ConfigureAwait(false);
 
             _StartupBanner = BuildBanner();
             _Logging.Info(_Header + _StartupBanner);
@@ -465,6 +491,20 @@ namespace PepperX.Server
             PubSub = null;
             _WsHandler?.Stop();
             _McpHandler?.Stop();
+
+            if (Analytics != null)
+            {
+                try
+                {
+                    await Analytics.StopAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _Logging.Warn(_Header + "analytics stop failed: " + ex.Message);
+                }
+                Analytics.Dispose();
+                Analytics = null;
+            }
 
             _Sweeper?.Dispose();
             _Janitor?.Dispose();
@@ -613,6 +653,7 @@ namespace PepperX.Server
                 api.Tags.Add(new OpenApiTag { Name = "Request History", Description = "Captured request observability" });
                 DataTypeOpenApi.Register(api);
                 AdminOpenApi.Register(api);
+                AnalyticsOpenApi.Register(api);
                 api.Tags.Add(new OpenApiTag { Name = "Backups", Description = "Backups and restore (Durable mode)" });
             });
 
@@ -625,6 +666,7 @@ namespace PepperX.Server
             new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore, code => _ExitProcess(code)) { Backups = Backups, SettingsUpdates = SettingsUpdates, MemoryAdmin = MemoryAdmin }.Register(_RestServer);
             if (Backups != null) new BackupRoutes(Backups).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);
+            if (Analytics != null) new AnalyticsRoutes(Analytics).Register(_RestServer);
 
             _RestServer.Start();
         }
@@ -658,6 +700,7 @@ namespace PepperX.Server
                 (context.Timestamp.TotalMs.HasValue ? context.Timestamp.TotalMs.Value.ToString("F2") : "?") + "ms)");
 
             RecordHttpMetrics(context);
+            if (context.Request.Method != WatsonWebserver.Core.HttpMethod.OPTIONS) Analytics?.RecordRest(context);
 
             if (_Settings.RequestHistory.Enabled && context.Request.Method != WatsonWebserver.Core.HttpMethod.OPTIONS)
             {
@@ -673,34 +716,11 @@ namespace PepperX.Server
 
             double seconds = context.Timestamp.TotalMs.HasValue ? context.Timestamp.TotalMs.Value / 1000.0 : 0.0;
             string method = context.Request.Method.ToString();
-            string route = NormalizeRoute(context.Request.Url.RawWithoutQuery ?? String.Empty);
+            string route = RestRouteNormalizer.Normalize(context.Request.Url.RawWithoutQuery);
             long requestBytes = context.Request.ContentLength >= 0 ? context.Request.ContentLength : -1;
+            long responseBytes = context.Response.ContentLength >= 0 ? context.Response.ContentLength : -1;
 
-            PepperXTelemetry.RecordHttp(method, route, context.Response.StatusCode, seconds, requestBytes, -1);
-        }
-
-        /// <summary>
-        /// Collapse the value-bearing segments of a REST path (container names, keys, upload and part ids) to
-        /// template placeholders so the <c>http.route</c> metric label stays low-cardinality.
-        /// </summary>
-        /// <param name="path">Raw path without query string.</param>
-        /// <returns>A normalized route template.</returns>
-        private static string NormalizeRoute(string path)
-        {
-            if (String.IsNullOrEmpty(path)) return "/";
-
-            string[] parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            for (int i = 1; i < parts.Length; i++)
-            {
-                string previous = parts[i - 1];
-                if (previous == "containers") parts[i] = "{container}";
-                else if (previous == "multipart-uploads") parts[i] = "{uploadId}";
-                else if (previous == "parts") parts[i] = "{partNumber}";
-                else if (previous == "request-history" && parts[i] != "summary") parts[i] = "{id}";
-                else if (previous == "backups" && parts[i] != "restore") parts[i] = "{backupId}";
-            }
-
-            return "/" + String.Join("/", parts);
+            PepperXTelemetry.RecordHttp(method, route, context.Response.StatusCode, seconds, requestBytes, responseBytes);
         }
 
         private static async Task DefaultRouteAsync(HttpContextBase context)

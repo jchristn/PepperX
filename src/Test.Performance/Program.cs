@@ -70,7 +70,7 @@ namespace Test.Performance
                     }
                     else
                     {
-                        node = await InProcessNode.StartAsync(options.Mode, options.MemoryLimitBytes, "noeviction", token).ConfigureAwait(false);
+                        node = await InProcessNode.StartAsync(options.Mode, options.MemoryLimitBytes, "noeviction", token, null, options.Analytics).ConfigureAwait(false);
                         px.Port = node.RespPort;
                         px.RestBaseUrl = node.RestBaseUrl;
                         px.InProcess = true;
@@ -217,6 +217,7 @@ namespace Test.Performance
             Console.WriteLine("  --scale F                             dataset scale (1 = Appendix B sizes, such as 1,000,000 search documents)");
             Console.WriteLine("  --results path.json                   archive the results");
             Console.WriteLine("  --flush-reference                     allow FLUSHALL on the reference Redis (a dedicated instance only)");
+            Console.WriteLine("  --analytics on|off                    in-process node analytics (M25-17 gate; on captures keys); default: settings default");
             Console.WriteLine("  --soak-minutes M [--memory-limit-mb N] [--soak-sample-seconds S]   run the M21-05 soak for the mode");
             Console.WriteLine();
             Console.WriteLine("Workloads: " + String.Join(", ", WorkloadCatalog.All().Select(w => w.Name)));

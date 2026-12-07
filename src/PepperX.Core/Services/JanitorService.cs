@@ -65,6 +65,23 @@ namespace PepperX.Core.Services
         public Func<CancellationToken, Task>? BackupMaintenance { get; set; } = null;
 
         /// <summary>
+        /// Analytics maintenance run on every pass beside the request history prune (per-tier retention and slow
+        /// request pruning, M25-04), set by the host when analytics is wired; null to skip.
+        /// </summary>
+        public Func<CancellationToken, Task>? AnalyticsMaintenance { get; set; } = null;
+
+        /// <summary>
+        /// Multipart uploads purged as expired since start (the analytics <c>MultipartExpired</c> gauge reads deltas).
+        /// </summary>
+        public long ExpiredMultipartUploads
+        {
+            get
+            {
+                return Interlocked.Read(ref _ExpiredMultipartUploads);
+            }
+        }
+
+        /// <summary>
         /// Locations listed in an unreferenced-file report at most. Clamped to the range 0 to 100,000. Default 100.
         /// </summary>
         public int MaxReportedLocations
@@ -96,6 +113,7 @@ namespace PepperX.Core.Services
         private bool _Disposed;
         private TimeSpan _OrphanMinimumAge = TimeSpan.FromHours(1);
         private TimeSpan _OrphanInterval = TimeSpan.FromHours(1);
+        private long _ExpiredMultipartUploads = 0;
         private int _MaxReportedLocations = 100;
         private readonly StorageSettings _StorageSettings;
         private const int _ReclaimBatchSize = 500;
@@ -165,6 +183,18 @@ namespace PepperX.Core.Services
 
                 int __history = await _Db.RequestHistory.PruneAsync(DateTime.UtcNow.AddDays(-_RequestHistory.RetentionDays), token).ConfigureAwait(false);
                 PepperXTelemetry.AddJanitorItems("request_history", __history);
+
+                if (AnalyticsMaintenance != null)
+                {
+                    try
+                    {
+                        await AnalyticsMaintenance(token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _Logging?.Warn(_Header + "analytics maintenance failed: " + ex.Message);
+                    }
+                }
 
                 await PurgeExpiredMultipartUploadsAsync(token).ConfigureAwait(false);
 
@@ -337,6 +367,7 @@ namespace PepperX.Core.Services
             {
                 // Purge expired upload rows and reclaim their staged blobs.
                 IReadOnlyList<string> expired = await _Db.MultipartUploads.PurgeExpiredAsync(DateTime.UtcNow, token).ConfigureAwait(false);
+                Interlocked.Add(ref _ExpiredMultipartUploads, expired.Count);
                 foreach (string uploadId in expired)
                 {
                     try

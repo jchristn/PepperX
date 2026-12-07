@@ -358,7 +358,7 @@ namespace Test.Shared.Suites
                 string names = await JqAsync(c, "[.result.tools[].name] | sort | join(\",\")", McpBody(list).GetRawText(), "-r");
                 Same(String.Join(",", new string[]
                 {
-                    "pepperx_backup_create", "pepperx_backup_delete", "pepperx_backup_list", "pepperx_backup_read", "pepperx_backup_restore",
+                    "pepperx_analytics", "pepperx_backup_create", "pepperx_backup_delete", "pepperx_backup_list", "pepperx_backup_read", "pepperx_backup_restore",
                     "pepperx_command", "pepperx_container_create", "pepperx_container_delete", "pepperx_container_enumerate", "pepperx_container_list",
                     "pepperx_container_read", "pepperx_container_set_default_ttl", "pepperx_container_update_tags", "pepperx_memory_stats",
                     "pepperx_memory_top_keys", "pepperx_memory_update", "pepperx_nodes", "pepperx_object_delete", "pepperx_object_enumerate",

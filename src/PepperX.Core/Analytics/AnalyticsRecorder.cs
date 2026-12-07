@@ -2,6 +2,7 @@ namespace PepperX.Core.Analytics
 {
     using System;
     using System.Collections.Concurrent;
+    using System.Collections.Generic;
     using System.Diagnostics;
     using System.Runtime.CompilerServices;
     using System.Threading;
@@ -148,6 +149,122 @@ namespace PepperX.Core.Analytics
             }
         }
 
+        /// <summary>
+        /// Whether keys are captured (top keys and slow requests). Applied live from <c>Analytics.CaptureKeys</c>.
+        /// </summary>
+        public bool CaptureKeys
+        {
+            get
+            {
+                return _CaptureKeys;
+            }
+            set
+            {
+                _CaptureKeys = value;
+            }
+        }
+
+        /// <summary>
+        /// Whether client names are counted. Applied live from <c>Analytics.CaptureClients</c>.
+        /// </summary>
+        public bool CaptureClients
+        {
+            get
+            {
+                return _CaptureClients;
+            }
+            set
+            {
+                _CaptureClients = value;
+            }
+        }
+
+        /// <summary>
+        /// One request in this many is offered to the top-key sketches (<c>Analytics.KeySampleRate</c>).
+        /// </summary>
+        public int KeySampleRate
+        {
+            get
+            {
+                return _KeySampleRate;
+            }
+            set
+            {
+                _KeySampleRate = Math.Clamp(value, 1, 1000000);
+            }
+        }
+
+        /// <summary>
+        /// Keys reported per container (<c>Analytics.TopKeysPerContainer</c>); the sketches track four times as many.
+        /// </summary>
+        public int TopKeysPerContainer
+        {
+            get
+            {
+                return _TopKeysPerContainer;
+            }
+            set
+            {
+                _TopKeysPerContainer = Math.Clamp(value, 8, 1024);
+            }
+        }
+
+        /// <summary>
+        /// Total time at or above which a request is captured as slow (<c>Analytics.SlowRequestThresholdMs</c>).
+        /// </summary>
+        public int SlowRequestThresholdMs
+        {
+            get
+            {
+                return _SlowRequestThresholdMs;
+            }
+            set
+            {
+                _SlowRequestThresholdMs = Math.Clamp(value, 1, 600000);
+                Volatile.Write(ref _SlowThresholdTicks, (long)(_SlowRequestThresholdMs * (Stopwatch.Frequency / 1000.0)));
+            }
+        }
+
+        /// <summary>
+        /// Most slow requests captured per minute on this node; 0 disables capture (<c>Analytics.SlowRequestMaxPerMinute</c>).
+        /// </summary>
+        public int SlowRequestMaxPerMinute
+        {
+            get
+            {
+                return _SlowRequestMaxPerMinute;
+            }
+            set
+            {
+                _SlowRequestMaxPerMinute = Math.Clamp(value, 0, 10000);
+            }
+        }
+
+        /// <summary>
+        /// Slow requests dropped by the per-minute limit since start.
+        /// </summary>
+        public long DroppedSlowRequests
+        {
+            get
+            {
+                return Interlocked.Read(ref _DroppedSlowRequests);
+            }
+        }
+
+        /// <summary>
+        /// Distinct values counted per kind and protocol before new values go to <c>(other)</c>: status codes and
+        /// error kinds 64, clients 32, operation status codes 512.
+        /// </summary>
+        public static int GetDimensionCap(AnalyticsDimensionKindEnum kind)
+        {
+            switch (kind)
+            {
+                case AnalyticsDimensionKindEnum.Client: return 32;
+                case AnalyticsDimensionKindEnum.OperationStatusCode: return 512;
+                default: return 64;
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -181,6 +298,29 @@ namespace PepperX.Core.Analytics
         private long _OverflowedContainers = 0;
         private long _EstimatedBytes = BaseBytes;
 
+        private readonly ConcurrentDictionary<AnalyticsRollupKey, AnalyticsDimensionCell> _DimensionsByKey = new ConcurrentDictionary<AnalyticsRollupKey, AnalyticsDimensionCell>();
+        private readonly ConcurrentDictionary<long, AnalyticsDimensionCell[]> _OperationStatusCells = new ConcurrentDictionary<long, AnalyticsDimensionCell[]>();
+        private readonly int[] _DimensionValueCounts = new int[4 * ProtocolSlots];
+        private AnalyticsDimensionCell[] _DimensionCells = new AnalyticsDimensionCell[64];
+        private int _DimensionCellCount = 0;
+        private readonly ConcurrentDictionary<string, SpaceSavingSketch> _KeySketches = new ConcurrentDictionary<string, SpaceSavingSketch>(StringComparer.Ordinal);
+        private readonly ConcurrentQueue<AnalyticsSlowRequest> _SlowRequests = new ConcurrentQueue<AnalyticsSlowRequest>();
+        private int _SlowQueued = 0;
+        private long _SlowMinute = 0;
+        private int _SlowInMinute = 0;
+        private long _DroppedSlowRequests = 0;
+        private long _SlowThresholdTicks = long.MaxValue;
+        private int _SlowRequestThresholdMs = 100;
+        private int _SlowRequestMaxPerMinute = 60;
+        private volatile bool _CaptureKeys = true;
+        private volatile bool _CaptureClients = true;
+        private int _KeySampleRate = 100;
+        private int _TopKeysPerContainer = 32;
+        private const int MaxQueuedSlowRequests = 10000;
+
+        [ThreadStatic]
+        private static int _KeySampleCounter;
+
         private readonly long[] _ConnectionsCurrent = new long[ProtocolSlots];
         private readonly long[] _ConnectionsPeak = new long[ProtocolSlots];
         private readonly long[] _ConnectionsOpened = new long[ProtocolSlots];
@@ -203,6 +343,7 @@ namespace PepperX.Core.Analytics
             _Enabled = settings.Enabled;
             _MaxSeries = settings.MaxSeries;
             _MaxContainers = settings.MaxContainers;
+            ApplyCaptureSettings(settings);
             _SeriesByProtocol = new ConcurrentDictionary<string, AnalyticsSeriesHandle>[ProtocolSlots];
             _ContainersByProtocol = new ConcurrentDictionary<string, AnalyticsContainerHandle>[ProtocolSlots];
             for (int i = 0; i < ProtocolSlots; i++)
@@ -238,7 +379,177 @@ namespace PepperX.Core.Analytics
             ArgumentNullException.ThrowIfNull(settings);
             MaxSeries = settings.MaxSeries;
             MaxContainers = settings.MaxContainers;
+            ApplyCaptureSettings(settings);
             Enabled = settings.Enabled;
+        }
+
+        /// <summary>
+        /// Resolve the counter of a dimension value, registering it when new. Past the kind's cap
+        /// (<see cref="GetDimensionCap"/>) new values share the <c>(other)</c> cell. A lookup of an existing value
+        /// allocates nothing.
+        /// </summary>
+        /// <param name="kind">Kind of value.</param>
+        /// <param name="protocol">Protocol; not <see cref="AnalyticsProtocolEnum.All"/>.</param>
+        /// <param name="value">Value; empty maps to <c>unknown</c>.</param>
+        /// <returns>The cell.</returns>
+        public AnalyticsDimensionCell GetDimension(AnalyticsDimensionKindEnum kind, AnalyticsProtocolEnum protocol, string? value)
+        {
+            int p = ProtocolIndex(protocol);
+            string name = String.IsNullOrEmpty(value) ? "unknown" : value;
+            if (name.Length > MaxOperationLength) name = name.Substring(0, MaxOperationLength);
+            AnalyticsDimensionCell? cell;
+            if (_DimensionsByKey.TryGetValue(new AnalyticsRollupKey(p, name, (int)kind), out cell)) return cell;
+            return RegisterDimension(kind, protocol, p, name);
+        }
+
+        /// <summary>
+        /// Count one request carrying a dimension value. One volatile read when disabled.
+        /// </summary>
+        /// <param name="cell">Cell from <see cref="GetDimension"/>.</param>
+        public void RecordDimension(AnalyticsDimensionCell cell)
+        {
+            if (!_Enabled) return;
+            if (cell is null) return;
+            Interlocked.Increment(ref cell.Count);
+        }
+
+        /// <summary>
+        /// Count one request carrying a dimension value, looked up by value.
+        /// </summary>
+        /// <param name="kind">Kind of value.</param>
+        /// <param name="protocol">Protocol.</param>
+        /// <param name="value">Value.</param>
+        public void RecordDimension(AnalyticsDimensionKindEnum kind, AnalyticsProtocolEnum protocol, string? value)
+        {
+            if (!_Enabled) return;
+            if (kind == AnalyticsDimensionKindEnum.Client && !_CaptureClients) return;
+            Interlocked.Increment(ref GetDimension(kind, protocol, value).Count);
+        }
+
+        /// <summary>
+        /// Count an HTTP-style status code for a series: always as a <see cref="AnalyticsDimensionKindEnum.StatusCode"/>
+        /// of the protocol, and for codes of 400 and above also as an
+        /// <see cref="AnalyticsDimensionKindEnum.OperationStatusCode"/> of the operation. Allocation free once the
+        /// code has been seen for the series.
+        /// </summary>
+        /// <param name="series">Series handle.</param>
+        /// <param name="statusCode">Status code.</param>
+        public void RecordStatusCode(AnalyticsSeriesHandle series, int statusCode)
+        {
+            if (!_Enabled) return;
+            if (series is null || statusCode <= 0 || statusCode > 999) return;
+            long key = ((long)series.Id << 10) | (uint)statusCode;
+            AnalyticsDimensionCell[]? cells;
+            if (!_OperationStatusCells.TryGetValue(key, out cells)) cells = RegisterStatusCells(series, statusCode, key);
+            for (int i = 0; i < cells.Length; i++) Interlocked.Increment(ref cells[i].Count);
+        }
+
+        /// <summary>
+        /// Whether this request should offer its key to the top-key sketches: keys are captured, recording is on,
+        /// and this is the thread's one request in <see cref="KeySampleRate"/>. A thread-static counter, no locks.
+        /// </summary>
+        /// <returns>True to sample.</returns>
+        public bool ShouldSampleKey()
+        {
+            if (!_Enabled || !_CaptureKeys) return false;
+            int rate = _KeySampleRate;
+            if (rate <= 1) return true;
+            int next = _KeySampleCounter + 1;
+            if (next >= rate)
+            {
+                _KeySampleCounter = 0;
+                return true;
+            }
+            _KeySampleCounter = next;
+            return false;
+        }
+
+        /// <summary>
+        /// Offer a sampled key of a container to its top-key sketch. Allocates (the sketch keeps a copy of a new
+        /// key); call only when <see cref="ShouldSampleKey"/> said so. Past <see cref="MaxContainers"/> sketches,
+        /// keys of new containers are dropped.
+        /// </summary>
+        /// <param name="containerId">Container id.</param>
+        /// <param name="key">Key bytes.</param>
+        public void RecordKey(string? containerId, ReadOnlySpan<byte> key)
+        {
+            if (!_Enabled || !_CaptureKeys || String.IsNullOrEmpty(containerId)) return;
+            SpaceSavingSketch? sketch;
+            if (!_KeySketches.TryGetValue(containerId, out sketch))
+            {
+                if (_KeySketches.Count >= _MaxContainers) return;
+                sketch = _KeySketches.GetOrAdd(containerId, new SpaceSavingSketch(SketchCapacity));
+            }
+            sketch.Offer(key);
+        }
+
+        /// <summary>
+        /// Whether a request of this duration is slow and slow capture is on. Cheap: compare and return.
+        /// </summary>
+        /// <param name="startTicks">Start timestamp.</param>
+        /// <param name="endTicks">End timestamp.</param>
+        /// <returns>True when the request should be offered to <see cref="AddSlowRequest"/>.</returns>
+        public bool IsSlow(long startTicks, long endTicks)
+        {
+            if (!_Enabled || _SlowRequestMaxPerMinute <= 0) return false;
+            return endTicks - startTicks >= Volatile.Read(ref _SlowThresholdTicks);
+        }
+
+        /// <summary>
+        /// Capture a slow request, subject to the per-minute limit. The key is dropped unless keys are captured.
+        /// </summary>
+        /// <param name="request">The request.</param>
+        /// <returns>True when kept.</returns>
+        public bool AddSlowRequest(AnalyticsSlowRequest request)
+        {
+            if (request is null || !_Enabled || _SlowRequestMaxPerMinute <= 0) return false;
+            long minute = DateTime.UtcNow.Ticks / TimeSpan.TicksPerMinute;
+            long current = Interlocked.Read(ref _SlowMinute);
+            if (current != minute && Interlocked.CompareExchange(ref _SlowMinute, minute, current) == current)
+            {
+                Interlocked.Exchange(ref _SlowInMinute, 0);
+            }
+            if (Interlocked.Increment(ref _SlowInMinute) > _SlowRequestMaxPerMinute || Volatile.Read(ref _SlowQueued) >= MaxQueuedSlowRequests)
+            {
+                Interlocked.Increment(ref _DroppedSlowRequests);
+                return false;
+            }
+            if (!_CaptureKeys) request.ObjectKey = null;
+            if (!_CaptureClients) request.Client = null;
+            if (String.IsNullOrEmpty(request.Id)) request.Id = "slw_" + Guid.NewGuid().ToString("N");
+            _SlowRequests.Enqueue(request);
+            Interlocked.Increment(ref _SlowQueued);
+            return true;
+        }
+
+        /// <summary>
+        /// Move every captured slow request into a list.
+        /// </summary>
+        /// <param name="target">List to add to.</param>
+        /// <returns>Requests moved.</returns>
+        public int DrainSlowRequests(List<AnalyticsSlowRequest> target)
+        {
+            ArgumentNullException.ThrowIfNull(target);
+            int moved = 0;
+            AnalyticsSlowRequest? next;
+            while (_SlowRequests.TryDequeue(out next))
+            {
+                Interlocked.Decrement(ref _SlowQueued);
+                target.Add(next);
+                moved++;
+            }
+            return moved;
+        }
+
+        /// <summary>
+        /// Whether an operation name is a known series of a protocol.
+        /// </summary>
+        /// <param name="protocol">Protocol.</param>
+        /// <param name="operation">Operation.</param>
+        /// <returns>True when registered.</returns>
+        public bool HasSeries(AnalyticsProtocolEnum protocol, string operation)
+        {
+            return _SeriesByProtocol[ProtocolIndex(protocol)].ContainsKey(operation);
         }
 
         /// <summary>
@@ -399,6 +710,16 @@ namespace PepperX.Core.Analytics
         }
 
         /// <summary>
+        /// The most connections of a protocol open at once since the sampler last drained the counters.
+        /// </summary>
+        /// <param name="protocol">Protocol.</param>
+        /// <returns>Peak.</returns>
+        public long GetConnectionPeak(AnalyticsProtocolEnum protocol)
+        {
+            return Interlocked.Read(ref _ConnectionsPeak[ProtocolIndex(protocol)]);
+        }
+
+        /// <summary>
         /// Take a protocol's connection counters and reset the interval ones: the peak restarts at the current
         /// count, and opens and closes restart at zero. Meant for the gauge sampler.
         /// </summary>
@@ -459,6 +780,7 @@ namespace PepperX.Core.Analytics
                 AnalyticsContainerRollup row = target.GetOrAddContainer(handle.ContainerId, handle.Protocol);
                 row.RequestCount += count;
                 row.ErrorCount += Interlocked.Exchange(ref handle.Totals[AnalyticsContainerHandle.ErrorCell], 0);
+                row.ServerErrorCount += Interlocked.Exchange(ref handle.Totals[AnalyticsContainerHandle.ServerErrorCell], 0);
                 row.BytesIn += Interlocked.Exchange(ref handle.Totals[AnalyticsContainerHandle.BytesInCell], 0);
                 row.BytesOut += Interlocked.Exchange(ref handle.Totals[AnalyticsContainerHandle.BytesOutCell], 0);
                 int[] buckets = handle.TotalBuckets;
@@ -470,6 +792,25 @@ namespace PepperX.Core.Analytics
                 row.Total.AddTotals(
                     Interlocked.Exchange(ref handle.Totals[AnalyticsContainerHandle.TotalSumCell], 0),
                     Interlocked.Exchange(ref handle.Totals[AnalyticsContainerHandle.TotalMaxCell], 0));
+            }
+
+            int dimensionCount = Volatile.Read(ref _DimensionCellCount);
+            AnalyticsDimensionCell[] cells = Volatile.Read(ref _DimensionCells);
+            for (int d = 0; d < dimensionCount; d++)
+            {
+                AnalyticsDimensionCell cell = cells[d];
+                if (Volatile.Read(ref cell.Count) == 0) continue;
+                long count = Interlocked.Exchange(ref cell.Count, 0);
+                if (count == 0) continue;
+                target.GetOrAddDimension(cell.Kind, cell.Protocol, cell.Value).Count += count;
+            }
+
+            foreach (KeyValuePair<string, SpaceSavingSketch> pair in _KeySketches)
+            {
+                if (pair.Value.TotalCount == 0) continue;
+                SpaceSavingSketch fresh = new SpaceSavingSketch(SketchCapacity);
+                if (!_KeySketches.TryUpdate(pair.Key, fresh, pair.Value)) continue;
+                target.GetOrAddTopKeys(pair.Key, pair.Value.Capacity).Merge(pair.Value);
             }
 
             return drained;
@@ -508,6 +849,78 @@ namespace PepperX.Core.Analytics
             return p;
         }
 
+        private int SketchCapacity
+        {
+            get
+            {
+                return Math.Max(64, _TopKeysPerContainer * 4);
+            }
+        }
+
+        private void ApplyCaptureSettings(AnalyticsSettings settings)
+        {
+            CaptureKeys = settings.CaptureKeys;
+            CaptureClients = settings.CaptureClients;
+            KeySampleRate = settings.KeySampleRate;
+            TopKeysPerContainer = settings.TopKeysPerContainer;
+            SlowRequestThresholdMs = settings.SlowRequestThresholdMs;
+            SlowRequestMaxPerMinute = settings.SlowRequestMaxPerMinute;
+        }
+
+        private AnalyticsDimensionCell RegisterDimension(AnalyticsDimensionKindEnum kind, AnalyticsProtocolEnum protocol, int p, string name)
+        {
+            lock (_RegistrationLock)
+            {
+                AnalyticsRollupKey key = new AnalyticsRollupKey(p, name, (int)kind);
+                AnalyticsDimensionCell? existing;
+                if (_DimensionsByKey.TryGetValue(key, out existing)) return existing;
+
+                int slot = ((int)kind & 3) * ProtocolSlots + p;
+                if (_DimensionValueCounts[slot] >= GetDimensionCap(kind) && !String.Equals(name, OtherName, StringComparison.Ordinal))
+                {
+                    AnalyticsRollupKey otherKey = new AnalyticsRollupKey(p, OtherName, (int)kind);
+                    if (_DimensionsByKey.TryGetValue(otherKey, out existing)) return existing;
+                    AnalyticsDimensionCell other = AddDimensionCell(kind, protocol, OtherName);
+                    _DimensionsByKey[otherKey] = other;
+                    return other;
+                }
+
+                AnalyticsDimensionCell cell = AddDimensionCell(kind, protocol, name);
+                _DimensionsByKey[key] = cell;
+                _DimensionValueCounts[slot]++;
+                return cell;
+            }
+        }
+
+        private AnalyticsDimensionCell[] RegisterStatusCells(AnalyticsSeriesHandle series, int statusCode, long key)
+        {
+            // The protocol-level status code cell counts every code; the operation-level cell only codes of 400
+            // and more, so excludeStatus can remove errors before aggregation at any grouping.
+            string code = statusCode.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            AnalyticsDimensionCell protocolCell = GetDimension(AnalyticsDimensionKindEnum.StatusCode, series.Protocol, code);
+            AnalyticsDimensionCell[] cells = statusCode >= 400
+                ? new AnalyticsDimensionCell[] { protocolCell, GetDimension(AnalyticsDimensionKindEnum.OperationStatusCode, series.Protocol, code + " " + series.Operation) }
+                : new AnalyticsDimensionCell[] { protocolCell };
+            return _OperationStatusCells.GetOrAdd(key, cells);
+        }
+
+        private AnalyticsDimensionCell AddDimensionCell(AnalyticsDimensionKindEnum kind, AnalyticsProtocolEnum protocol, string value)
+        {
+            AnalyticsDimensionCell cell = new AnalyticsDimensionCell(kind, protocol, value);
+            AnalyticsDimensionCell[] cells = _DimensionCells;
+            if (_DimensionCellCount == cells.Length)
+            {
+                AnalyticsDimensionCell[] grown = new AnalyticsDimensionCell[cells.Length * 2];
+                Array.Copy(cells, grown, cells.Length);
+                Volatile.Write(ref _DimensionCells, grown);
+                cells = grown;
+            }
+            cells[_DimensionCellCount] = cell;
+            Volatile.Write(ref _DimensionCellCount, _DimensionCellCount + 1);
+            Interlocked.Add(ref _EstimatedBytes, 64 + StringBytes(value));
+            return cell;
+        }
+
         private static long StringBytes(string value)
         {
             return (22 + 2L * value.Length + 7) & ~7L;
@@ -530,6 +943,7 @@ namespace PepperX.Core.Analytics
             long[] totals = container.Totals;
             Interlocked.Increment(ref container.TotalBuckets[AnalyticsHistogram.GetBucketIndex(totalUs)]);
             if (statusClass != AnalyticsStatusClassEnum.Success) Interlocked.Increment(ref totals[AnalyticsContainerHandle.ErrorCell]);
+            if (statusClass == AnalyticsStatusClassEnum.ServerError) Interlocked.Increment(ref totals[AnalyticsContainerHandle.ServerErrorCell]);
             if (bytesIn > 0) Interlocked.Add(ref totals[AnalyticsContainerHandle.BytesInCell], bytesIn);
             if (bytesOut > 0) Interlocked.Add(ref totals[AnalyticsContainerHandle.BytesOutCell], bytesOut);
             Interlocked.Add(ref totals[AnalyticsContainerHandle.TotalSumCell], totalUs);

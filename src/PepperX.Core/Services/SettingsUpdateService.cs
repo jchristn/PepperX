@@ -40,6 +40,12 @@ namespace PepperX.Core.Services
         /// </summary>
         public IDataTypeEngine? Engine { get; set; } = null;
 
+        /// <summary>
+        /// Called after an update that changes any <c>Analytics</c> setting, with the live analytics settings, so
+        /// the recorder, flusher, sampler, and store apply them at once (M25.8). Null when analytics is not wired.
+        /// </summary>
+        public Action<AnalyticsSettings>? AnalyticsApplied { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -186,6 +192,28 @@ namespace PepperX.Core.Services
             if (u.RespStreamNodeMaxEntries.HasValue) Range("RespStreamNodeMaxEntries", u.RespStreamNodeMaxEntries.Value, 0, 1000000);
             if (u.RespStreamNodeMaxBytes.HasValue) Range("RespStreamNodeMaxBytes", u.RespStreamNodeMaxBytes.Value, 0, Int64.MaxValue);
             if (u.RequestHistoryMemoryMaxEntries.HasValue) Range("RequestHistoryMemoryMaxEntries", u.RequestHistoryMemoryMaxEntries.Value, 0, 1000000);
+            if (u.AnalyticsFlushIntervalSeconds.HasValue) Range("AnalyticsFlushIntervalSeconds", u.AnalyticsFlushIntervalSeconds.Value, 5, 60);
+            if (u.AnalyticsSampleIntervalSeconds.HasValue) Range("AnalyticsSampleIntervalSeconds", u.AnalyticsSampleIntervalSeconds.Value, 10, 3600);
+            if (u.AnalyticsMinuteRetentionHours.HasValue) Range("AnalyticsMinuteRetentionHours", u.AnalyticsMinuteRetentionHours.Value, 1, 168);
+            if (u.AnalyticsQuarterHourRetentionDays.HasValue) Range("AnalyticsQuarterHourRetentionDays", u.AnalyticsQuarterHourRetentionDays.Value, 1, 90);
+            if (u.AnalyticsHourRetentionDays.HasValue) Range("AnalyticsHourRetentionDays", u.AnalyticsHourRetentionDays.Value, 1, 400);
+            if (u.AnalyticsSixHourRetentionDays.HasValue) Range("AnalyticsSixHourRetentionDays", u.AnalyticsSixHourRetentionDays.Value, 1, 3650);
+            if (u.AnalyticsMemoryMaxBytes.HasValue) Range("AnalyticsMemoryMaxBytes", u.AnalyticsMemoryMaxBytes.Value, _MiB, 4 * _GiB);
+            if (u.AnalyticsMaxSeries.HasValue) Range("AnalyticsMaxSeries", u.AnalyticsMaxSeries.Value, 100, 100000);
+            if (u.AnalyticsMaxContainers.HasValue) Range("AnalyticsMaxContainers", u.AnalyticsMaxContainers.Value, 10, 100000);
+            if (u.AnalyticsRecorderStripes.HasValue) Range("AnalyticsRecorderStripes", u.AnalyticsRecorderStripes.Value, 0, 64);
+            if (u.AnalyticsSlowRequestThresholdMs.HasValue) Range("AnalyticsSlowRequestThresholdMs", u.AnalyticsSlowRequestThresholdMs.Value, 1, 600000);
+            if (u.AnalyticsSlowRequestMaxPerMinute.HasValue) Range("AnalyticsSlowRequestMaxPerMinute", u.AnalyticsSlowRequestMaxPerMinute.Value, 0, 10000);
+            if (u.AnalyticsSlowRequestRetentionDays.HasValue) Range("AnalyticsSlowRequestRetentionDays", u.AnalyticsSlowRequestRetentionDays.Value, 1, 90);
+            if (u.AnalyticsKeySampleRate.HasValue) Range("AnalyticsKeySampleRate", u.AnalyticsKeySampleRate.Value, 1, 1000000);
+            if (u.AnalyticsTopKeysPerContainer.HasValue) Range("AnalyticsTopKeysPerContainer", u.AnalyticsTopKeysPerContainer.Value, 8, 1024);
+            if (u.AnalyticsExcludePaths != null)
+            {
+                for (int i = 0; i < u.AnalyticsExcludePaths.Count; i++)
+                {
+                    if (String.IsNullOrWhiteSpace(u.AnalyticsExcludePaths[i])) Fail("AnalyticsExcludePaths", "entry " + i + " is empty");
+                }
+            }
 
             KeyspaceEventClassEnum flags;
             if (u.RespNotifyKeyspaceEvents != null && !KeyspaceEventFlags.TryParse(u.RespNotifyKeyspaceEvents, out flags))
@@ -238,6 +266,26 @@ namespace PepperX.Core.Services
             Add(u.RespPubSubOutputBufferBytes.HasValue, "Resp.PubSubOutputBufferBytes", false, live, restart);
             Add(u.RespStreamNodeMaxEntries.HasValue, "Resp.StreamNodeMaxEntries", true, live, restart);
             Add(u.RespStreamNodeMaxBytes.HasValue, "Resp.StreamNodeMaxBytes", true, live, restart);
+
+            Add(u.AnalyticsEnabled.HasValue, "Analytics.Enabled", true, live, restart);
+            Add(u.AnalyticsFlushIntervalSeconds.HasValue, "Analytics.FlushIntervalSeconds", true, live, restart);
+            Add(u.AnalyticsSampleIntervalSeconds.HasValue, "Analytics.SampleIntervalSeconds", true, live, restart);
+            Add(u.AnalyticsMinuteRetentionHours.HasValue, "Analytics.MinuteRetentionHours", true, live, restart);
+            Add(u.AnalyticsQuarterHourRetentionDays.HasValue, "Analytics.QuarterHourRetentionDays", true, live, restart);
+            Add(u.AnalyticsHourRetentionDays.HasValue, "Analytics.HourRetentionDays", true, live, restart);
+            Add(u.AnalyticsSixHourRetentionDays.HasValue, "Analytics.SixHourRetentionDays", true, live, restart);
+            Add(u.AnalyticsMemoryMaxBytes.HasValue, "Analytics.MemoryMaxBytes", true, live, restart);
+            Add(u.AnalyticsMaxSeries.HasValue, "Analytics.MaxSeries", true, live, restart);
+            Add(u.AnalyticsMaxContainers.HasValue, "Analytics.MaxContainers", true, live, restart);
+            Add(u.AnalyticsRecorderStripes.HasValue, "Analytics.RecorderStripes", false, live, restart);
+            Add(u.AnalyticsExcludePaths != null, "Analytics.ExcludePaths", true, live, restart);
+            Add(u.AnalyticsSlowRequestThresholdMs.HasValue, "Analytics.SlowRequestThresholdMs", true, live, restart);
+            Add(u.AnalyticsSlowRequestMaxPerMinute.HasValue, "Analytics.SlowRequestMaxPerMinute", true, live, restart);
+            Add(u.AnalyticsSlowRequestRetentionDays.HasValue, "Analytics.SlowRequestRetentionDays", true, live, restart);
+            Add(u.AnalyticsCaptureKeys.HasValue, "Analytics.CaptureKeys", true, live, restart);
+            Add(u.AnalyticsKeySampleRate.HasValue, "Analytics.KeySampleRate", true, live, restart);
+            Add(u.AnalyticsTopKeysPerContainer.HasValue, "Analytics.TopKeysPerContainer", true, live, restart);
+            Add(u.AnalyticsCaptureClients.HasValue, "Analytics.CaptureClients", true, live, restart);
         }
 
         private static void Add(bool present, string name, bool isLive, List<string> live, List<string> restart)
@@ -269,6 +317,8 @@ namespace PepperX.Core.Services
             {
                 vectors.VectorExactScanThreshold = _Settings.Storage.VectorExactScanThreshold;
             }
+
+            if (u.TouchesAnalyticsSettings()) AnalyticsApplied?.Invoke(_Settings.Analytics);
         }
 
         #endregion

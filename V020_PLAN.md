@@ -2878,40 +2878,40 @@ from B. About 17 agent-days in total, about 6 elapsed with five agents.
 
 ---
 
-- [ ] **M25-01** `AnalyticsHistogram` (log-linear, 16 sub-buckets per octave, 560 buckets, midpoint
+- [x] **M25-01** `AnalyticsHistogram` (log-linear, 16 sub-buckets per octave, 560 buckets, midpoint
   percentiles, exact sum and max, merge), `AnalyticsSizeHistogram`, `AnalyticsHistogramCodec` (sparse
   varint, refuses corrupt input), `SpaceSavingSketch` (top keys, mergeable), the enums of M25.6, and
   `AnalyticsSettings` with clamped setters, `Validate`, `Clone`, and `PepperXSettings.Analytics`.
   T-ANL-01 to 12.
-- [ ] **M25-02** `AnalyticsRecorder` (series handles, status-class slots, lazy stripes, `Interlocked`
+- [x] **M25-02** `AnalyticsRecorder` (series handles, status-class slots, lazy stripes, `Interlocked`
   updates, container accumulators with cap, connection counters, a disabled fast path),
   `AnalyticsOperationRegistry` (REST templates through `RestRouteNormalizer`, S3, WebSocket, MCP names;
   an `AnalyticsOperationId` on `RespCommandSpec`), `AnalyticsFlushService` (drain, four open tiers,
   cube rows), `IAnalyticsStore`, and `MemoryAnalyticsStore` with `MemoryMaxBytes` and oldest-finest-first
   dropping. T-ANL-13 to 22, T-ANL-35 to 39 on the Memory target.
-- [ ] **M25-03** Protocol hooks per M25.2: REST and S3 on Watson `ResponseStarting` and
+- [x] **M25-03** Protocol hooks per M25.2: REST and S3 on Watson `ResponseStarting` and
   `ResponseCompleted` (S3 through `S3Server.Webserver`), with the spike recorded in the Progress Log
   and the documented fallbacks; RESP on M21's pump (start in `Enqueue`, reply-ready, flush end;
   `@blocking` flagged; status classes); WebSockets around serialization and `SendAsync`; MCP on the
   wrapper plus Voltaic events with `TotalMeasured` and `BytesMeasured`; connection open and close
   counters on all four; multipart counters; `ExcludePaths`; slow request capture with the per-minute
   limit; client names. T-ANL-51 to 61.
-- [ ] **M25-04** Durable store: the migration 7 tables of M25.4 in `AnalyticsTables()`,
+- [x] **M25-04** Durable store: the migration 7 tables of M25.4 in `AnalyticsTables()`,
   `Queries/AnalyticsQueries.cs`, `PostgresqlAnalyticsStore` (unnest upserts, read-back of open buckets
   on start, node flush times), cluster-scope sampler election from `nodes`, per-tier pruning and slow
   request pruning in `JanitorService`. T-ANL-23 to 39 on the Durable target, T-ANL-43 to 50 (2N).
-- [ ] **M25-05** `AnalyticsSampler` and the gauges of M25.5, including `ListActiveUploadsAsync` (default
+- [x] **M25-05** `AnalyticsSampler` and the gauges of M25.5, including `ListActiveUploadsAsync` (default
   implementation, Progress Log note) and the new read-only counters on `ExpirySweeperService` and
   `ObjectReadService`. T-ANL-63 to 72.
-- [ ] **M25-06** `AnalyticsQueryService`: tier and bucket choice, alignment, empty-bucket fill, open
+- [x] **M25-06** `AnalyticsQueryService`: tier and bucket choice, alignment, empty-bucket fill, open
   bucket from local accumulators, filters, groupBy (including `commandFamily`), top-N with `(other)`,
   histogram merges and percentiles, node merge, `Partial`, `Nodes[]`, and the capacity projection.
-- [ ] **M25-07** REST routes and `AnalyticsOpenApi` per M25.6 (tag **Analytics**, schemas, examples, the
+- [x] **M25-07** REST routes and `AnalyticsOpenApi` per M25.6 (tag **Analytics**, schemas, examples, the
   `400` cases); settings fields and block view with `AppliedLive`/`RestartRequired` and the environment
   override; `AnalyticsBytes`/`AnalyticsMaxBytes` in Memory statistics. T-ANL-73 to 88.
 - [ ] **M25-08** WebSocket `Analytics` operation (`WsAnalyticsRequest`) and MCP `pepperx_analytics`
   (camelCase schema, descriptive text), both answering with the REST body for each view.
-- [ ] **M25-09** Telemetry per M25.9: REST response sizes recorded, the six recorder instruments,
+- [x] **M25-09** Telemetry per M25.9: REST response sizes recorded, the six recorder instruments,
   the overview dashboard row. T-TEL-31 to 37.
 - [ ] **M25-10** Dashboard foundation: `TimeRangeControl` extracted (Home unchanged),
   `AnalyticsView`, the grouped view selector, `AnalyticsToolbar`, `useAnalyticsParams`,
@@ -4628,3 +4628,29 @@ deviation from this plan (new decisions go into §2 as well).
   keyBase64 together" request expects 400 for the same bytes twice (now 200), its `REST_API.md` says
   the query parameter wins on `/command` (now 400 when sources differ), and it reads `PrefixesBase64`
   inside `index_definition` (the server puts it at the top level; the C# SDK reads either).
+- **2026-12-06: M25 server merged (branch `m25-server`).** M25-01 to M25-07 and M25-09 ticked: settings
+  with live apply; `AnalyticsOperationRegistry` and `RestRouteNormalizer`; the Memory store (bounded by
+  `MemoryMaxBytes`, outside `MaxMemoryBytes`) and the Durable store (`AnalyticsTables()` in migration 7,
+  separate from `BinaryKeyColumns()`); the flush service and gauge sampler; the query service; REST
+  routes under `/v1.0/admin/analytics` with OpenAPI; the WebSocket `Analytics` operation and MCP
+  `pepperx_analytics` (29 tools); telemetry T-TEL-31 to 37, including the REST response size that was
+  always empty. Time to first byte per protocol: REST and S3 read Watson 8.0's
+  `Response.Timestamp.Start` (status line and headers written) in PostRouting; RESP measures arrival to
+  reply buffered, with total at the flush; WebSockets measure receive to serialize to send; MCP total
+  equals handler completion (`TotalMeasured: false`, `BytesMeasured: false`, since Voltaic cannot match
+  a sent response to a call). The server emits both `BucketSeconds` and `BucketMinutes`, catalog
+  `SeriesCount` and `Series`, and both catalog node forms, so the client branches built on the fixtures
+  work unchanged. Open: M25-08 (the typed `WsAnalyticsRequest` class), M25-16 (xUnit and NUnit runs),
+  M25-17 (the gate: a partial run on a loaded machine showed about 48 B more allocation per operation
+  with analytics on in every Memory workload, which fails the rule; throughput varied too much to judge
+  2%; the allocation gets fixed first and the gate reruns in the idle-machine pass; `Enabled` stays at
+  its default until then), and M25-18 (no full regression, per the owner's rule). Merge: no conflicts.
+  Fixed after merging: the expected MCP tool lists in `McpProtocolSuite` and T-EXT-49 lacked
+  `pepperx_analytics` (each branch had updated a different list); the Postman "Breakdown by operation"
+  test required shares to sum to 100, but `limit` caps breakdown rows with no `(other)` row
+  (clarification 2), so it now requires 100 only when fewer than 50 rows return. Affected suites on the
+  merged tree, both targets: AnalyticsRollup, AnalyticsProtocol, AnalyticsApi, LibraryTelemetry,
+  BinaryKeyProtocols, EmptyKeys, McpProtocol, CommandInterface, AnalyticsHistogram, AnalyticsRecorder,
+  AnalyticsCluster, Telemetry, ModeSettings, AdminSurface, DurableSchema, WebsocketProtocol, RestApi,
+  S3Protocol: 593 cases, 578 passed, 4 failed (the tool lists), 11 skipped; after the fixes, McpProtocol
+  and ExternalClient on both targets: 116 of 116 with Newman green.

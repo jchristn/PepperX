@@ -28,6 +28,11 @@ namespace PepperX.Server.Api.Resp
         public string RedisName { get; }
 
         /// <summary>
+        /// Analytics operation id (M25.3), assigned when analytics is attached to the handler; -1 until then.
+        /// </summary>
+        public int AnalyticsOperationId { get; internal set; } = -1;
+
+        /// <summary>
         /// Redis arity (positive: exact count including the name; negative: at least the absolute value).
         /// </summary>
         public int Arity { get; }

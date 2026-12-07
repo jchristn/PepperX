@@ -149,7 +149,15 @@ namespace PepperX.Server.Api.Rest
 
         #region Private-Methods
 
-        private static void Add(Dictionary<string, OpenApiSchemaMetadata> schemas, Type type, string description, object? example, string? name = null)
+        /// <summary>
+        /// Add a schema built from a type's public properties (shared with <c>AnalyticsOpenApi</c>).
+        /// </summary>
+        /// <param name="schemas">Schemas.</param>
+        /// <param name="type">Type.</param>
+        /// <param name="description">Description.</param>
+        /// <param name="example">Example, or null.</param>
+        /// <param name="name">Schema name; the type name when null.</param>
+        internal static void Add(Dictionary<string, OpenApiSchemaMetadata> schemas, Type type, string description, object? example, string? name = null)
         {
             string key = name ?? type.Name;
             OpenApiSchemaMetadata schema = ObjectSchema(schemas, type, new HashSet<Type>());

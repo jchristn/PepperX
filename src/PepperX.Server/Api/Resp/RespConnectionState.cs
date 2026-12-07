@@ -158,6 +158,11 @@ namespace PepperX.Server.Api.Resp
         /// </summary>
         internal RespSubscriber? Subscriber { get; set; } = null;
 
+        /// <summary>
+        /// Analytics of the connection (M25.3); null while analytics is not attached.
+        /// </summary>
+        internal RespAnalyticsState? Analytics { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

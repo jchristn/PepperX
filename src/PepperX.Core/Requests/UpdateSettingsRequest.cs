@@ -1,6 +1,7 @@
 namespace PepperX.Core.Requests
 {
     using System;
+    using System.Collections.Generic;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -158,6 +159,128 @@ namespace PepperX.Core.Requests
         /// </summary>
         public int? RequestHistoryMemoryMaxEntries { get; set; } = null;
 
+        /// <summary>
+        /// <c>Analytics.Enabled</c>. Live.
+        /// </summary>
+        public bool? AnalyticsEnabled { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.FlushIntervalSeconds</c>: 5 to 60. Live.
+        /// </summary>
+        public int? AnalyticsFlushIntervalSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.SampleIntervalSeconds</c>: 10 to 3,600. Live.
+        /// </summary>
+        public int? AnalyticsSampleIntervalSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.MinuteRetentionHours</c>: 1 to 168. Live (next prune).
+        /// </summary>
+        public int? AnalyticsMinuteRetentionHours { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.QuarterHourRetentionDays</c>: 1 to 90. Live (next prune).
+        /// </summary>
+        public int? AnalyticsQuarterHourRetentionDays { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.HourRetentionDays</c>: 1 to 400. Live (next prune).
+        /// </summary>
+        public int? AnalyticsHourRetentionDays { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.SixHourRetentionDays</c>: 1 to 3,650. Live (next prune).
+        /// </summary>
+        public int? AnalyticsSixHourRetentionDays { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.MemoryMaxBytes</c>: 1 MiB to 4 GiB; Memory mode only. Live.
+        /// </summary>
+        public long? AnalyticsMemoryMaxBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.MaxSeries</c>: 100 to 100,000. Live for new series.
+        /// </summary>
+        public int? AnalyticsMaxSeries { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.MaxContainers</c>: 10 to 100,000. Live for new containers.
+        /// </summary>
+        public int? AnalyticsMaxContainers { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.RecorderStripes</c>: 0 (automatic) or 1 to 64, rounded up to a power of two. Needs a restart.
+        /// </summary>
+        public int? AnalyticsRecorderStripes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.ExcludePaths</c>: path globs that are not recorded. Live.
+        /// </summary>
+        public List<string>? AnalyticsExcludePaths { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.SlowRequestThresholdMs</c>: 1 to 600,000. Live.
+        /// </summary>
+        public int? AnalyticsSlowRequestThresholdMs { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.SlowRequestMaxPerMinute</c>: 0 (off) to 10,000. Live.
+        /// </summary>
+        public int? AnalyticsSlowRequestMaxPerMinute { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.SlowRequestRetentionDays</c>: 1 to 90. Live.
+        /// </summary>
+        public int? AnalyticsSlowRequestRetentionDays { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.CaptureKeys</c>. Live.
+        /// </summary>
+        public bool? AnalyticsCaptureKeys { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.KeySampleRate</c>: 1 to 1,000,000. Live.
+        /// </summary>
+        public int? AnalyticsKeySampleRate { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.TopKeysPerContainer</c>: 8 to 1,024. Live.
+        /// </summary>
+        public int? AnalyticsTopKeysPerContainer { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.CaptureClients</c>. Live.
+        /// </summary>
+        public bool? AnalyticsCaptureClients { get; set; } = null;
+
+        /// <summary>
+        /// Whether the request changes any analytics setting.
+        /// </summary>
+        /// <returns>True when an Analytics field is supplied.</returns>
+        public bool TouchesAnalyticsSettings()
+        {
+            return AnalyticsEnabled.HasValue
+                || AnalyticsFlushIntervalSeconds.HasValue
+                || AnalyticsSampleIntervalSeconds.HasValue
+                || AnalyticsMinuteRetentionHours.HasValue
+                || AnalyticsQuarterHourRetentionDays.HasValue
+                || AnalyticsHourRetentionDays.HasValue
+                || AnalyticsSixHourRetentionDays.HasValue
+                || AnalyticsMemoryMaxBytes.HasValue
+                || AnalyticsMaxSeries.HasValue
+                || AnalyticsMaxContainers.HasValue
+                || AnalyticsRecorderStripes.HasValue
+                || AnalyticsExcludePaths != null
+                || AnalyticsSlowRequestThresholdMs.HasValue
+                || AnalyticsSlowRequestMaxPerMinute.HasValue
+                || AnalyticsSlowRequestRetentionDays.HasValue
+                || AnalyticsCaptureKeys.HasValue
+                || AnalyticsKeySampleRate.HasValue
+                || AnalyticsTopKeysPerContainer.HasValue
+                || AnalyticsCaptureClients.HasValue;
+        }
+
         #endregion
 
         #region Constructors-and-Factories
@@ -213,6 +336,25 @@ namespace PepperX.Core.Requests
             if (RespStreamNodeMaxEntries.HasValue) settings.Resp.StreamNodeMaxEntries = RespStreamNodeMaxEntries.Value;
             if (RespStreamNodeMaxBytes.HasValue) settings.Resp.StreamNodeMaxBytes = RespStreamNodeMaxBytes.Value;
             if (RequestHistoryMemoryMaxEntries.HasValue) settings.RequestHistory.MemoryMaxEntries = RequestHistoryMemoryMaxEntries.Value;
+            if (AnalyticsEnabled.HasValue) settings.Analytics.Enabled = AnalyticsEnabled.Value;
+            if (AnalyticsFlushIntervalSeconds.HasValue) settings.Analytics.FlushIntervalSeconds = AnalyticsFlushIntervalSeconds.Value;
+            if (AnalyticsSampleIntervalSeconds.HasValue) settings.Analytics.SampleIntervalSeconds = AnalyticsSampleIntervalSeconds.Value;
+            if (AnalyticsMinuteRetentionHours.HasValue) settings.Analytics.MinuteRetentionHours = AnalyticsMinuteRetentionHours.Value;
+            if (AnalyticsQuarterHourRetentionDays.HasValue) settings.Analytics.QuarterHourRetentionDays = AnalyticsQuarterHourRetentionDays.Value;
+            if (AnalyticsHourRetentionDays.HasValue) settings.Analytics.HourRetentionDays = AnalyticsHourRetentionDays.Value;
+            if (AnalyticsSixHourRetentionDays.HasValue) settings.Analytics.SixHourRetentionDays = AnalyticsSixHourRetentionDays.Value;
+            if (AnalyticsMemoryMaxBytes.HasValue) settings.Analytics.MemoryMaxBytes = AnalyticsMemoryMaxBytes.Value;
+            if (AnalyticsMaxSeries.HasValue) settings.Analytics.MaxSeries = AnalyticsMaxSeries.Value;
+            if (AnalyticsMaxContainers.HasValue) settings.Analytics.MaxContainers = AnalyticsMaxContainers.Value;
+            if (AnalyticsRecorderStripes.HasValue) settings.Analytics.RecorderStripes = AnalyticsRecorderStripes.Value;
+            if (AnalyticsExcludePaths != null) settings.Analytics.ExcludePaths = new System.Collections.Generic.List<string>(AnalyticsExcludePaths);
+            if (AnalyticsSlowRequestThresholdMs.HasValue) settings.Analytics.SlowRequestThresholdMs = AnalyticsSlowRequestThresholdMs.Value;
+            if (AnalyticsSlowRequestMaxPerMinute.HasValue) settings.Analytics.SlowRequestMaxPerMinute = AnalyticsSlowRequestMaxPerMinute.Value;
+            if (AnalyticsSlowRequestRetentionDays.HasValue) settings.Analytics.SlowRequestRetentionDays = AnalyticsSlowRequestRetentionDays.Value;
+            if (AnalyticsCaptureKeys.HasValue) settings.Analytics.CaptureKeys = AnalyticsCaptureKeys.Value;
+            if (AnalyticsKeySampleRate.HasValue) settings.Analytics.KeySampleRate = AnalyticsKeySampleRate.Value;
+            if (AnalyticsTopKeysPerContainer.HasValue) settings.Analytics.TopKeysPerContainer = AnalyticsTopKeysPerContainer.Value;
+            if (AnalyticsCaptureClients.HasValue) settings.Analytics.CaptureClients = AnalyticsCaptureClients.Value;
         }
 
         /// <summary>

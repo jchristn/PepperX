@@ -45,6 +45,21 @@ namespace PepperX.Server.Api.Websockets
         /// </summary>
         public string? DataBase64 { get; set; } = null;
 
+        /// <summary>
+        /// Operation of the request, for analytics; never serialized.
+        /// </summary>
+        internal string? AnalyticsOperation { get; set; } = null;
+
+        /// <summary>
+        /// Container of the request, for analytics; never serialized.
+        /// </summary>
+        internal string? AnalyticsContainer { get; set; } = null;
+
+        /// <summary>
+        /// Key of the request, for analytics; never serialized.
+        /// </summary>
+        internal string? AnalyticsKey { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

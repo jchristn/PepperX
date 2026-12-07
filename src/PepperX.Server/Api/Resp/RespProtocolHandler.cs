@@ -11,6 +11,7 @@ namespace PepperX.Server.Api.Resp
     using System.Threading.Channels;
     using System.Threading.Tasks;
     using PepperX.Core;
+    using PepperX.Core.Analytics;
     using PepperX.Core.Database;
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
@@ -23,6 +24,7 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
+    using PepperX.Server.Analytics;
     using RedisResp;
     using SyslogLogging;
 
@@ -42,6 +44,11 @@ namespace PepperX.Server.Api.Resp
         /// The command table.
         /// </summary>
         internal RespCommandTable Table => _Table;
+
+        /// <summary>
+        /// Open connections of this node.
+        /// </summary>
+        internal int ConnectionCount => _States.Count;
 
         /// <summary>
         /// Node-wide counters.
@@ -135,6 +142,7 @@ namespace PepperX.Server.Api.Resp
         private readonly LoggingModule? _Logging;
         private readonly string _NodeId;
         private readonly RespCommandTable _Table;
+        private AnalyticsHost? _Analytics = null;
         private readonly RespCommandStatistics _Statistics = new RespCommandStatistics();
         private readonly RespServerCommands _Server;
         private readonly RespContainerResolver _Resolver;
@@ -203,6 +211,44 @@ namespace PepperX.Server.Api.Resp
         #region Public-Methods
 
         /// <summary>
+        /// Attach analytics (M25.3): every command of the table gets its operation id, and connections record into
+        /// the host's recorder from then on.
+        /// </summary>
+        /// <param name="analytics">Analytics host.</param>
+        public void AttachAnalytics(AnalyticsHost analytics)
+        {
+            ArgumentNullException.ThrowIfNull(analytics);
+            foreach (RespCommandSpec spec in _Table.AllWithSubcommands())
+            {
+                spec.AnalyticsOperationId = analytics.Registry.RegisterRespCommand(spec.Name, spec.AclCategories);
+            }
+            _Analytics = analytics;
+        }
+
+        /// <summary>
+        /// RESP clients of this node grouped by library name (<c>CLIENT SETINFO lib-name</c>, or <c>unknown</c>),
+        /// with their commands so far.
+        /// </summary>
+        /// <returns>Library name to connections and commands.</returns>
+        internal Dictionary<string, long[]> ClientGroups()
+        {
+            Dictionary<string, long[]> groups = new Dictionary<string, long[]>(StringComparer.Ordinal);
+            foreach (RespConnectionState state in _States.Values)
+            {
+                string name = String.IsNullOrEmpty(state.LibraryName) ? "unknown" : state.LibraryName;
+                long[]? entry;
+                if (!groups.TryGetValue(name, out entry))
+                {
+                    entry = new long[2];
+                    groups[name] = entry;
+                }
+                entry[0]++;
+                entry[1] += state.CommandCount;
+            }
+            return groups;
+        }
+
+        /// <summary>
         /// Start the RESP listener.
         /// </summary>
         public void Start()
@@ -230,6 +276,7 @@ namespace PepperX.Server.Api.Resp
                 _Statistics.RecordConnection();
                 StartQueue(args.GUID);
                 PepperXTelemetry.RespConnectionOpened();
+                _Analytics?.Recorder.ConnectionOpened(AnalyticsProtocolEnum.Resp);
             };
 
             _Interface.ClientDisconnectedAction = args =>
@@ -237,6 +284,7 @@ namespace PepperX.Server.Api.Resp
                 if (_States.TryRemove(args.GUID, out RespConnectionState? closed)) CloseConnection(closed);
                 if (_Queues.TryRemove(args.GUID, out Channel<List<byte[]>>? queue)) queue.Writer.TryComplete();
                 PepperXTelemetry.RespConnectionClosed();
+                _Analytics?.Recorder.ConnectionClosed(AnalyticsProtocolEnum.Resp);
             };
 
             _Interface.ArrayHandler = e =>
@@ -355,6 +403,7 @@ namespace PepperX.Server.Api.Resp
         {
             RespCommandSpec? target;
             CommandReply? rejected = Resolve(args, out target);
+            if (state.Analytics != null) state.Analytics.Spec = target;
             if (rejected != null)
             {
                 if (String.Equals(Encoding.UTF8.GetString(args[0]), "exec", StringComparison.OrdinalIgnoreCase))
@@ -1007,7 +1056,11 @@ namespace PepperX.Server.Api.Resp
             long size = e.MessageBytes != null ? e.MessageBytes.Length : 0;
             _Statistics.RecordBytes(size, 0);
             RespConnectionState? state;
-            if (_States.TryGetValue(e.ClientGUID, out state)) state.BytesIn += size;
+            if (_States.TryGetValue(e.ClientGUID, out state))
+            {
+                state.BytesIn += size;
+                if (_Analytics != null && _Analytics.Recorder.Enabled) (state.Analytics ??= new RespAnalyticsState()).Arrived(args, Stopwatch.GetTimestamp(), size);
+            }
 
             // Commands are queued and executed by one pump per connection: the listener's read loop is never
             // blocked by database or storage work, while replies still leave in the order the commands
@@ -1042,6 +1095,18 @@ namespace PepperX.Server.Api.Resp
 
                     if (output.WrittenCount > 0 && WritesOutOfBand(command, state)) Flush(state, output);
 
+                    // Analytics (M25.2): start is the command's arrival; the spec is set by ExecuteAsync.
+                    RespAnalyticsState? analytics = _Analytics != null && _Analytics.Recorder.Enabled ? (state.Analytics ??= new RespAnalyticsState()) : null;
+                    long analyticsStart = 0;
+                    long analyticsBytesIn = 0;
+                    int analyticsWritten = output.WrittenCount;
+                    bool unexpected = false;
+                    if (analytics != null)
+                    {
+                        analyticsStart = analytics.TakeArrival(args, startTs, out analyticsBytesIn);
+                        analytics.Spec = null;
+                    }
+
                     CommandReply reply;
                     bool ok = true;
                     try
@@ -1061,6 +1126,7 @@ namespace PepperX.Server.Api.Resp
                     catch (Exception ex)
                     {
                         ok = false;
+                        unexpected = true;
                         PepperXTelemetry.RecordException(activity, ex);
                         reply = CommandReply.Error("ERR " + PepperX.Core.Helpers.ClientErrorText.Of(ex));
                         _Statistics.RecordError(reply.AsString() ?? String.Empty);
@@ -1082,6 +1148,8 @@ namespace PepperX.Server.Api.Resp
                         RespReplyWriter.Write(output, reply, state.Resp3);
                     }
 
+                    if (analytics != null) AnalyticsReplied(state, analytics, args, reply, unexpected, analyticsStart, analyticsBytesIn, output.WrittenCount - analyticsWritten);
+
                     // QUIT releases subscriptions before its reply, so a later PUBSUB NUMSUB from another connection
                     // no longer counts this one (Redis frees the client right after writing the reply).
                     if (state.CloseRequested) _PubSub.UnsubscribeAll(state);
@@ -1095,24 +1163,71 @@ namespace PepperX.Server.Api.Resp
                     }
                 }
 
-                if (state != null && output.WrittenCount > 0) Flush(state, output);
+                if (state != null && (output.WrittenCount > 0 || (state.Analytics != null && state.Analytics.Count > 0))) Flush(state, output);
             }
         }
 
         private void Flush(RespConnectionState state, ArrayBufferWriter<byte> output)
         {
             int count = output.WrittenCount;
-            if (count == 0) return;
+            if (count == 0)
+            {
+                if (state.Analytics != null && state.Analytics.Count > 0) AnalyticsFlushed(state);
+                return;
+            }
             state.BytesOut += count;
             _Statistics.RecordBytes(0, count);
             if (state.Outbound == null) AttachOutbound(state);
             state.Outbound!.Write(output.WrittenSpan);
+            if (state.Analytics != null && state.Analytics.Count > 0) AnalyticsFlushed(state);
             if (output.Capacity > MaxBufferedOutputBytes)
             {
                 // Do not hold a large reply's buffer for the life of the connection.
                 output.Clear();
             }
             output.ResetWrittenCount();
+        }
+
+        private void AnalyticsReplied(RespConnectionState state, RespAnalyticsState analytics, List<byte[]> args, CommandReply reply, bool unexpected, long start, long bytesIn, int bytesOut)
+        {
+            // First byte: the reply is in the connection's output buffer. The command is held until the buffer is
+            // flushed, so every command of a pipeline gets the flush's end time.
+            long first = Stopwatch.GetTimestamp();
+            AnalyticsHost host = _Analytics!;
+            AnalyticsRecorder recorder = host.Recorder;
+            RespCommandSpec? spec = analytics.Spec;
+            AnalyticsSeriesHandle series = spec != null ? host.Registry.Resp(spec.AnalyticsOperationId) : host.Registry.RespUnknown;
+            AnalyticsStatusClassEnum cls = AnalyticsStatusClassEnum.Success;
+            if (reply.IsError)
+            {
+                string kind = RespAnalyticsState.ErrorKind(reply.AsString());
+                cls = AnalyticsStatusClassMapper.FromRespReply(true, kind, unexpected);
+                recorder.RecordDimension(AnalyticsDimensionKindEnum.RespErrorKind, AnalyticsProtocolEnum.Resp, kind);
+            }
+            if (bytesIn == 0)
+            {
+                for (int i = 0; i < args.Count; i++) bytesIn += args[i].Length;
+            }
+            if (recorder.CaptureClients) recorder.RecordDimension(analytics.ClientCell(recorder, state.LibraryName));
+
+            byte[]? key = null;
+            if (spec != null && spec.KeySpecs.Count > 0 && args.Count > 1 && recorder.CaptureKeys)
+            {
+                key = args[1];
+                DataTypeContainer? container = state.ResolvedContainer;
+                if (container != null && recorder.ShouldSampleKey()) recorder.RecordKey(container.Id, key);
+            }
+            analytics.Add(series, cls, start, first, bytesIn, Math.Max(0, bytesOut), key);
+        }
+
+        private void AnalyticsFlushed(RespConnectionState state)
+        {
+            AnalyticsHost? host = _Analytics;
+            RespAnalyticsState? analytics = state.Analytics;
+            if (host == null || analytics == null) return;
+            DataTypeContainer? container = state.ResolvedContainer;
+            AnalyticsContainerHandle? handle = analytics.ContainerHandle(host.Recorder, container);
+            analytics.Complete(host.Recorder, handle, container?.Id, Stopwatch.GetTimestamp(), _NodeId, state.RemoteAddress);
         }
 
         private static bool WritesOutOfBand(string command, RespConnectionState state)
