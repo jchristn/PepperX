@@ -1,14 +1,16 @@
 namespace PepperX.Core.Events
 {
     using System;
+    using System.Text.Json.Serialization;
     using PepperX.Core.Enums;
+    using PepperX.Core.Serialization;
 
     /// <summary>
     /// A change to one object, delivered to event subscribers. Carries identifiers and metadata only, never
     /// the payload. Events from a single node arrive in the order that node produced them; there is no ordering
     /// guarantee across nodes.
     /// </summary>
-    public class ObjectEvent
+    public class ObjectEvent : IJsonOnDeserialized
     {
         #region Public-Members
 
@@ -33,9 +35,39 @@ namespace PepperX.Core.Events
         public string ContainerName { get; set; } = String.Empty;
 
         /// <summary>
-        /// Object key.
+        /// Object key. In JSON (the cluster fan-out payload and the WebSocket subscription stream) it is null for a
+        /// key that is not valid UTF-8, whose bytes are in <see cref="KeyBase64"/>; the empty key is <c>""</c>
+        /// (M24.5, M24.6).
         /// </summary>
-        public string Key { get; set; } = String.Empty;
+        [JsonConverter(typeof(RedisKeyJsonConverter))]
+        public string Key
+        {
+            get
+            {
+                return _Key;
+            }
+            set
+            {
+                _Key = value ?? String.Empty;
+            }
+        }
+
+        /// <summary>
+        /// The key's bytes in standard base64 when the key is not valid UTF-8; absent (null) for a text key. A reader
+        /// prefers it to <see cref="Key"/>.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? KeyBase64
+        {
+            get
+            {
+                return _KeyBase64 ?? RedisKeyJsonConverter.GetKeyBase64(_Key);
+            }
+            set
+            {
+                _KeyBase64 = value;
+            }
+        }
 
         /// <summary>
         /// Backing extent identifier: the new extent for <c>Written</c> and <c>MetadataUpdated</c>, the removed
@@ -47,6 +79,41 @@ namespace PepperX.Core.Events
         /// Payload size in bytes, when known. Null otherwise.
         /// </summary>
         public long? SizeBytes { get; set; } = null;
+
+        /// <summary>
+        /// The value's data type after the change (before it, for <c>Deleted</c> and <c>Expired</c>).
+        /// </summary>
+        public ValueTypeEnum ValueType { get; set; } = ValueTypeEnum.String;
+
+        /// <summary>
+        /// The command that made a <c>Modified</c> change, lowercase as Redis names it in keyspace
+        /// notifications (for example <c>hset</c>), or null for other event types.
+        /// </summary>
+        public string? Command { get; set; } = null;
+
+        /// <summary>
+        /// Why a key went away when the reason is not the caller's own delete: <c>Evicted</c> for a Memory-mode
+        /// eviction (with <see cref="ObjectEventTypeEnum.Deleted"/>), otherwise null.
+        /// </summary>
+        public string? Reason { get; set; } = null;
+
+        /// <summary>
+        /// For a backup event (<see cref="ObjectEventTypeEnum.BackupCreated"/>, <see cref="ObjectEventTypeEnum.BackupDeleted"/>,
+        /// <see cref="ObjectEventTypeEnum.BackupRestored"/>), the backup identifier; otherwise null. A backup event's
+        /// <see cref="Key"/> is the backup identifier too, its <see cref="ContainerName"/> the backed-up (or restored-into)
+        /// container or empty for a whole node, and its <see cref="SizeBytes"/> the bytes captured or restored.
+        /// </summary>
+        public string? BackupId { get; set; } = null;
+
+        /// <summary>
+        /// The key's version after the change, when known. Null otherwise.
+        /// </summary>
+        public long? Version { get; set; } = null;
+
+        /// <summary>
+        /// Whether the change created the key (the first event of a new key; Redis notifies <c>new</c>).
+        /// </summary>
+        public bool Created { get; set; } = false;
 
         /// <summary>
         /// The object's expiry after the change, or null when it never expires (or for <c>Deleted</c>).
@@ -91,6 +158,8 @@ namespace PepperX.Core.Events
 
         private DateTime? _ExpiresUtc = null;
         private DateTime _TimestampUtc = DateTime.UtcNow;
+        private string _Key = String.Empty;
+        private string? _KeyBase64 = null;
 
         #endregion
 
@@ -101,6 +170,20 @@ namespace PepperX.Core.Events
         /// </summary>
         public ObjectEvent()
         {
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Apply <see cref="KeyBase64"/> in preference to <see cref="Key"/> once an event is read (an event from
+        /// another node).
+        /// </summary>
+        void IJsonOnDeserialized.OnDeserialized()
+        {
+            _Key = RedisKeyJsonConverter.ResolveKey(_Key, _KeyBase64) ?? String.Empty;
+            _KeyBase64 = null;
         }
 
         #endregion

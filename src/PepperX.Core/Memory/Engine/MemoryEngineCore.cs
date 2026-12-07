@@ -1,0 +1,1040 @@
+namespace PepperX.Core.Memory.Engine
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Events;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
+    using PepperX.Core.Models;
+
+    /// <summary>
+    /// Shared machinery of <see cref="MemoryDataTypeEngine"/>: container resolution, the D9 locks (container gate
+    /// plus key stripes), lazy key and hash-field expiry on lookup, type checks, entry creation and replacement with
+    /// exact accounting (P5), and event publishing (P4). Every family's operations class works through it. A
+    /// transaction view (<see cref="ForTransaction"/>) shares the store and bus but takes no locks, because the
+    /// transaction already holds them.
+    /// </summary>
+    internal sealed class MemoryEngineCore
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// The store.
+        /// </summary>
+        internal MemoryStore Store { get; }
+
+        /// <summary>
+        /// The event bus, or null.
+        /// </summary>
+        internal ObjectEventBus? Events { get; }
+
+        /// <summary>
+        /// Whether this core runs inside a transaction that holds every lock.
+        /// </summary>
+        internal bool InTransaction { get; }
+
+        /// <summary>
+        /// The JSON document cap in canonical bytes (<c>Storage.MaxJsonDocumentBytes</c>, D28).
+        /// </summary>
+        internal long MaxJsonDocumentBytes { get; set; } = PepperX.Core.DataTypes.Json.JsonEngineSupport.DefaultMaxDocumentBytes;
+
+        /// <summary>
+        /// The RESP settings whose <c>StreamNodeMaxEntries</c> the stream commands read live, or null for Redis's
+        /// default.
+        /// </summary>
+        internal PepperX.Core.Settings.RespSettings? Resp { get; set; } = null;
+
+        /// <summary>
+        /// The live <c>stream-node-max-entries</c> (0 for no entry limit).
+        /// </summary>
+        internal long StreamNodeMaxEntries
+        {
+            get
+            {
+                PepperX.Core.Settings.RespSettings? resp = Resp;
+                return resp != null ? resp.StreamNodeMaxEntries : PepperX.Core.DataTypes.Rdb.StreamNodeSizer.DefaultMaxEntries;
+            }
+        }
+
+        /// <summary>
+        /// The live <c>stream-node-max-bytes</c> (0 for no byte limit).
+        /// </summary>
+        internal long StreamNodeMaxBytes
+        {
+            get
+            {
+                PepperX.Core.Settings.RespSettings? resp = Resp;
+                return resp != null ? resp.StreamNodeMaxBytes : PepperX.Core.DataTypes.Rdb.StreamNodeSizer.DefaultMaxBytes;
+            }
+        }
+
+        /// <summary>
+        /// Whether publishing an event would deliver it.
+        /// </summary>
+        internal bool EventsEnabled
+        {
+            get
+            {
+                return Events != null && Events.Active;
+            }
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        private static readonly MemoryKeyLock _NoLock = new MemoryKeyLock(null, null, -1, false);
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="store">Store.</param>
+        /// <param name="events">Event bus, or null.</param>
+        /// <param name="inTransaction">Whether locks are already held.</param>
+        internal MemoryEngineCore(MemoryStore store, ObjectEventBus? events, bool inTransaction)
+        {
+            Store = store ?? throw new ArgumentNullException(nameof(store));
+            Events = events;
+            InTransaction = inTransaction;
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// A view of this core for commands inside a transaction: no locks are taken.
+        /// </summary>
+        /// <returns>The view.</returns>
+        internal MemoryEngineCore ForTransaction()
+        {
+            return new MemoryEngineCore(Store, Events, true) { MaxJsonDocumentBytes = MaxJsonDocumentBytes, Resp = Resp };
+        }
+
+        /// <summary>
+        /// The engine's now in Unix milliseconds (the context's frozen clock, else the store clock).
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <returns>Milliseconds.</returns>
+        internal long NowMs(DataTypeContext context)
+        {
+            return context.NowUnixMs(Store.Clock.UnixTimeMilliseconds);
+        }
+
+        /// <summary>
+        /// The engine's now as a UTC time.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <returns>UTC time.</returns>
+        internal DateTime NowUtc(DataTypeContext context)
+        {
+            return context.NowUtc ?? Store.Clock.UtcNow;
+        }
+
+        /// <summary>
+        /// Convert Unix milliseconds to a UTC time.
+        /// </summary>
+        /// <param name="unixMs">Milliseconds.</param>
+        /// <returns>UTC time.</returns>
+        internal static DateTime FromUnixMs(long unixMs)
+        {
+            if (unixMs < 0) unixMs = 0;
+            if (unixMs > 253402300799999L) unixMs = 253402300799999L;
+            return DateTime.UnixEpoch.AddTicks(unixMs * TimeSpan.TicksPerMillisecond);
+        }
+
+        // ---------------------------------------------------------------------------------------------- containers
+
+        /// <summary>
+        /// The store container for a context container, or null.
+        /// </summary>
+        /// <param name="container">Context container.</param>
+        /// <returns>The container, or null.</returns>
+        internal MemoryContainer? FindContainer(DataTypeContainer container)
+        {
+            MemoryContainer? found = Store.GetContainer(container.Id);
+            if (found != null && !found.Removed) return found;
+            return null;
+        }
+
+        /// <summary>
+        /// The store container for a context container, created when missing (P1: RESP and the command interface
+        /// create the container on first write).
+        /// </summary>
+        /// <param name="container">Context container.</param>
+        /// <returns>The container.</returns>
+        internal MemoryContainer EnsureContainer(DataTypeContainer container)
+        {
+            MemoryContainer? found = FindContainer(container);
+            if (found != null) return found;
+
+            Container model = new Container
+            {
+                Id = container.Id,
+                Name = container.Name,
+                RespDatabaseIndex = container.DatabaseIndex,
+                CreatedUtc = Store.Clock.UtcNow,
+                LastUpdateUtc = Store.Clock.UtcNow
+            };
+
+            try
+            {
+                return Store.CreateContainer(model);
+            }
+            catch (PepperXException)
+            {
+                found = FindContainer(container);
+                if (found != null) return found;
+                if (model.RespDatabaseIndex.HasValue)
+                {
+                    model.RespDatabaseIndex = null;
+                    try
+                    {
+                        return Store.CreateContainer(model);
+                    }
+                    catch (PepperXException)
+                    {
+                        found = FindContainer(container);
+                        if (found != null) return found;
+                    }
+                }
+
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Resolve a RESP database index through the context's resolver.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="databaseIndex">Database index.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The container.</returns>
+        /// <exception cref="CommandException">The database is not mapped.</exception>
+        internal async Task<DataTypeContainer> ResolveDatabaseAsync(DataTypeContext context, int databaseIndex, CancellationToken token)
+        {
+            if (databaseIndex < 0 || context.ContainerResolver == null) throw new CommandException(RedisErrors.DatabaseIndexOutOfRange);
+            DataTypeContainer? resolved = await context.ContainerResolver.ResolveDatabaseAsync(databaseIndex, token).ConfigureAwait(false);
+            if (resolved == null) throw new CommandException(RedisErrors.DatabaseIndexOutOfRange);
+            return resolved;
+        }
+
+        // --------------------------------------------------------------------------------------------------- locks
+
+        /// <summary>
+        /// Take the container gate's read side and a key's stripe. Allocation-free when uncontended.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="create">Create the container when missing (writes).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The lock; dispose it.</returns>
+        internal ValueTask<MemoryKeyLock> LockKeyAsync(DataTypeContext context, string key, bool create, CancellationToken token)
+        {
+            MemoryContainer? container = create ? EnsureContainer(context.Container) : FindContainer(context.Container);
+            if (container == null) return new ValueTask<MemoryKeyLock>(_NoLock);
+            if (InTransaction) return new ValueTask<MemoryKeyLock>(new MemoryKeyLock(container, null, -1, false));
+
+            ValueTask gate = container.Gate.EnterReadAsync(token);
+            if (!gate.IsCompletedSuccessfully) return LockKeySlowAsync(container, key, gate, token);
+            gate.GetAwaiter().GetResult();
+
+            int stripe = Store.Locks.GetStripe(container.Id, key);
+            Task wait;
+            try
+            {
+                wait = Store.Locks.WaitAsync(stripe, token);
+            }
+            catch (Exception)
+            {
+                container.Gate.ExitRead();
+                throw;
+            }
+
+            if (wait.IsCompletedSuccessfully) return new ValueTask<MemoryKeyLock>(new MemoryKeyLock(container, Store, stripe, true));
+            return LockKeyWaitAsync(container, stripe, wait);
+        }
+
+        /// <summary>
+        /// Take the gate's read side and the stripes of several keys of one container, in ascending order.
+        /// </summary>
+        /// <param name="container">Container, or null (nothing is taken).</param>
+        /// <param name="keys">Keys.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The lock; dispose it.</returns>
+        internal async Task<MemoryMultiLock> LockKeysAsync(MemoryContainer? container, IReadOnlyList<string> keys, CancellationToken token)
+        {
+            if (container == null || InTransaction) return MemoryMultiLock.None;
+            int[] stripes = Store.Locks.GetOrderedStripes(container.Id, keys);
+            MemoryMultiLock held = new MemoryMultiLock(Store, Array.Empty<int>());
+            await container.Gate.EnterReadAsync(token).ConfigureAwait(false);
+            held.AddReadGate(container);
+            try
+            {
+                await Store.Locks.WaitAllAsync(stripes, token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                held.Dispose();
+                throw;
+            }
+
+            held.SetStripes(stripes);
+            return held;
+        }
+
+        /// <summary>
+        /// Take the gates' read sides (container-id order) and the stripes (ascending) of keys in one or more
+        /// containers. Every named container must exist in the store.
+        /// </summary>
+        /// <param name="keys">Container and key pairs.</param>
+        /// <param name="writeGateContainerIds">Containers whose gate is taken on the write side, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The lock; dispose it.</returns>
+        internal async Task<MemoryMultiLock> LockAcrossAsync(IReadOnlyList<DataTypeLockKey> keys, ICollection<string>? writeGateContainerIds, CancellationToken token)
+        {
+            if (InTransaction) return MemoryMultiLock.None;
+
+            List<string> containerIds = new List<string>();
+            SortedSet<int> stripeSet = new SortedSet<int>();
+            for (int i = 0; i < keys.Count; i++)
+            {
+                if (!containerIds.Contains(keys[i].ContainerId)) containerIds.Add(keys[i].ContainerId);
+                stripeSet.Add(Store.Locks.GetStripe(keys[i].ContainerId, keys[i].Key));
+            }
+
+            if (writeGateContainerIds != null)
+            {
+                foreach (string id in writeGateContainerIds)
+                {
+                    if (!containerIds.Contains(id)) containerIds.Add(id);
+                }
+            }
+
+            containerIds.Sort(StringComparer.Ordinal);
+            int[] stripes = new int[stripeSet.Count];
+            stripeSet.CopyTo(stripes);
+
+            MemoryMultiLock held = new MemoryMultiLock(Store, Array.Empty<int>());
+            try
+            {
+                foreach (string id in containerIds)
+                {
+                    MemoryContainer? container = Store.GetContainer(id);
+                    if (container == null) continue;
+                    if (writeGateContainerIds != null && writeGateContainerIds.Contains(id))
+                    {
+                        await container.Gate.EnterWriteAsync(token).ConfigureAwait(false);
+                        held.AddWriteGate(container);
+                    }
+                    else
+                    {
+                        await container.Gate.EnterReadAsync(token).ConfigureAwait(false);
+                        held.AddReadGate(container);
+                    }
+                }
+
+                await Store.Locks.WaitAllAsync(stripes, token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                held.Dispose();
+                throw;
+            }
+
+            held.SetStripes(stripes);
+            return held;
+        }
+
+        /// <summary>
+        /// Take a container gate's write side for a container-wide command (<c>FLUSHDB</c>, <c>KEYS</c>,
+        /// <c>SCAN</c>, <c>DBSIZE</c>, <c>RANDOMKEY</c>, and <c>SORT</c> with external keys).
+        /// </summary>
+        /// <param name="container">Container, or null (nothing is taken).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The lock; dispose it.</returns>
+        internal async Task<MemoryMultiLock> LockContainerAsync(MemoryContainer? container, CancellationToken token)
+        {
+            if (container == null || InTransaction) return MemoryMultiLock.None;
+            await container.Gate.EnterWriteAsync(token).ConfigureAwait(false);
+            MemoryMultiLock held = new MemoryMultiLock(Store, Array.Empty<int>());
+            held.AddWriteGate(container);
+            return held;
+        }
+
+        // ------------------------------------------------------------------------------------------------- entries
+
+        /// <summary>
+        /// The live entry for a key, for a caller that holds its stripe: an expired key is removed (lazy expiry,
+        /// <c>Expired</c> once), and a hash's due fields or a set's due members are removed first (which may
+        /// remove the key).
+        /// </summary>
+        /// <param name="container">Container, or null.</param>
+        /// <param name="key">Key.</param>
+        /// <returns>The entry, or null.</returns>
+        internal MemoryEntry? Lookup(MemoryContainer? container, string key)
+        {
+            MemorySetExpiryPurge? purge;
+            return Lookup(container, key, out purge);
+        }
+
+        /// <summary>
+        /// The live entry for a key, as <see cref="Lookup(MemoryContainer?, string)"/>. A set's expired members are
+        /// removed silently; <paramref name="purge"/> receives them so a set command can notify what Redis would
+        /// (<see cref="NotifySetExpiryAll"/>, <see cref="NotifySetExpiryTouched"/>, <see cref="SetExpiryRemoved"/>).
+        /// </summary>
+        /// <param name="container">Container, or null.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="purge">Set members removed by this lookup, or null.</param>
+        /// <returns>The entry, or null.</returns>
+        internal MemoryEntry? Lookup(MemoryContainer? container, string key, out MemorySetExpiryPurge? purge)
+        {
+            purge = null;
+            if (container == null) return null;
+            MemoryEntry? entry = Store.GetEntryForWrite(container, key);
+            if (entry == null) return null;
+            MemoryHashValue? hash = entry.Value as MemoryHashValue;
+            if (hash != null && hash.FieldExpiryCount > 0 && hash.EarliestFieldExpiry() <= Store.Clock.UnixTimeMilliseconds)
+            {
+                // Removed silently, as for sets: Redis notifies hexpired only when a command names the field.
+                bool keyRemoved;
+                List<ByteKey> removed = new List<ByteKey>();
+                Store.ExpireHashFields(container, entry, Int32.MaxValue, true, removed, out keyRemoved);
+                if (removed.Count > 0) purge = new MemorySetExpiryPurge(container, entry, removed, keyRemoved || entry.Removed, ValueTypeEnum.Hash);
+                if (keyRemoved || entry.Removed) return null;
+            }
+
+            MemorySetValue? set = entry.Value as MemorySetValue;
+            if (set != null && set.MemberExpiryCount > 0 && set.EarliestMemberExpiry() <= Store.Clock.UnixTimeMilliseconds)
+            {
+                bool keyRemoved;
+                List<ByteKey> removed = new List<ByteKey>();
+                Store.ExpireSetMembers(container, entry, Int32.MaxValue, true, removed, out keyRemoved);
+                if (removed.Count > 0) purge = new MemorySetExpiryPurge(container, entry, removed, keyRemoved || entry.Removed);
+                if (keyRemoved || entry.Removed) return null;
+            }
+
+            return entry;
+        }
+
+        /// <summary>
+        /// The live value of a set key with a type check, with the members its lookup removed silently.
+        /// </summary>
+        /// <param name="container">Container, or null.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="entry">The entry, or null when missing.</param>
+        /// <param name="purge">Set members removed by this lookup, or null.</param>
+        /// <returns>The set, or null when the key is missing.</returns>
+        /// <exception cref="CommandException">The key holds another type (<c>WRONGTYPE</c>).</exception>
+        internal MemorySetValue? LookupSet(MemoryContainer? container, string key, out MemoryEntry? entry, out MemorySetExpiryPurge? purge)
+        {
+            entry = Lookup(container, key, out purge);
+            if (entry == null) return null;
+            MemorySetValue? value = entry.Value as MemorySetValue;
+            if (value == null) throw new CommandException(RedisErrors.WrongType);
+            return value;
+        }
+
+        /// <summary>
+        /// The live value of a hash key with a type check, with the fields its lookup removed silently.
+        /// </summary>
+        /// <param name="container">Container, or null.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="entry">The entry, or null when missing.</param>
+        /// <param name="purge">Hash fields removed by this lookup, or null.</param>
+        /// <returns>The hash, or null when the key is missing.</returns>
+        /// <exception cref="CommandException">The key holds another type (<c>WRONGTYPE</c>).</exception>
+        internal MemoryHashValue? LookupHash(MemoryContainer? container, string key, out MemoryEntry? entry, out MemorySetExpiryPurge? purge)
+        {
+            entry = Lookup(container, key, out purge);
+            if (entry == null) return null;
+            MemoryHashValue? value = entry.Value as MemoryHashValue;
+            if (value == null) throw new CommandException(RedisErrors.WrongType);
+            return value;
+        }
+
+        /// <summary>
+        /// The value of a hash key with a type check, keeping fields whose expiry has passed (no lazy removal and no
+        /// notification), for the <c>HEXPIRE</c> family: Redis 8.12.1 treats such a field as present there.
+        /// </summary>
+        /// <param name="container">Container, or null.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="entry">The entry, or null when missing.</param>
+        /// <returns>The hash, or null when the key is missing.</returns>
+        /// <exception cref="CommandException">The key holds another type (<c>WRONGTYPE</c>).</exception>
+        internal MemoryHashValue? LookupHashKeepingExpiredFields(MemoryContainer? container, string key, out MemoryEntry? entry)
+        {
+            entry = container == null ? null : Store.GetEntryForWrite(container, key);
+            if (entry == null) return null;
+            MemoryHashValue? value = entry.Value as MemoryHashValue;
+            if (value == null) throw new CommandException(RedisErrors.WrongType);
+            return value;
+        }
+
+        /// <summary>
+        /// Notify the expired fields a single-field command named (<c>HGET</c>, <c>HMGET</c>, <c>HEXISTS</c>,
+        /// <c>HSTRLEN</c>, <c>HINCRBY</c>, <c>HINCRBYFLOAT</c>, <c>HSETNX</c>), as Redis 8.12.1 does: each named
+        /// expired field is removed in turn; the one that leaves the hash with no field publishes <c>del</c>, and
+        /// the others publish one <c>hexpired</c> for the command.
+        /// </summary>
+        /// <param name="purge">Purge record, or null.</param>
+        /// <param name="fields">Fields the command names, in order.</param>
+        internal void NotifyHashExpiryTouched(MemorySetExpiryPurge? purge, IEnumerable<byte[]> fields)
+        {
+            if (purge == null || purge.Pending.Count == 0) return;
+            bool expiredSent = false;
+            foreach (byte[] field in fields)
+            {
+                if (!purge.Pending.Remove(new ByteKey(field))) continue;
+                if (purge.Emptied && purge.Pending.Count == 0)
+                {
+                    PublishSetExpiry(purge, "del");
+                    return;
+                }
+
+                if (!expiredSent)
+                {
+                    PublishSetExpiry(purge, "hexpired");
+                    expiredSent = true;
+                }
+
+                if (purge.Pending.Count == 0) return;
+            }
+        }
+
+        /// <summary>
+        /// Notify the expired fields an <c>HGETDEL</c> or <c>HGETEX</c> named, as Redis 8.12.1 does: one
+        /// <c>hexpired</c> when any named field had expired, then <c>del</c> when that left the hash with no field.
+        /// </summary>
+        /// <param name="purge">Purge record, or null.</param>
+        /// <param name="fields">Fields the command names.</param>
+        internal void NotifyHashExpiryNamed(MemorySetExpiryPurge? purge, IEnumerable<byte[]> fields)
+        {
+            if (purge == null || purge.Pending.Count == 0) return;
+            bool any = false;
+            foreach (byte[] field in fields)
+            {
+                if (purge.Pending.Remove(new ByteKey(field))) any = true;
+            }
+
+            if (!any) return;
+            PublishSetExpiry(purge, "hexpired");
+            if (purge.Emptied && purge.Pending.Count == 0) PublishSetExpiry(purge, "del");
+        }
+
+        /// <summary>
+        /// Notify the expired members a whole-set command removed (<c>SADD</c>, <c>SPOP</c>, <c>SRANDMEMBER</c>, and
+        /// the sources of <c>SINTERSTORE</c>, <c>SUNIONSTORE</c>, <c>SDIFFSTORE</c>): <c>sexpired</c> once, then
+        /// <c>del</c> when the set emptied, as Redis does.
+        /// </summary>
+        /// <param name="purge">Purge record, or null.</param>
+        internal void NotifySetExpiryAll(MemorySetExpiryPurge? purge)
+        {
+            if (purge == null || purge.Pending.Count == 0) return;
+            purge.Pending.Clear();
+            PublishSetExpiry(purge, purge.ValueType == ValueTypeEnum.Hash ? "hexpired" : "sexpired");
+            if (purge.Emptied) PublishSetExpiry(purge, "del");
+        }
+
+        /// <summary>
+        /// Notify the expired members a command named (<c>SISMEMBER</c>, <c>SMISMEMBER</c>, the member of
+        /// <c>SMOVE</c>): Redis removes each one it meets, publishing <c>sexpired</c>, or <c>del</c> instead when
+        /// it was the set's last member.
+        /// </summary>
+        /// <param name="purge">Purge record, or null.</param>
+        /// <param name="members">Members the command names, in order.</param>
+        internal void NotifySetExpiryTouched(MemorySetExpiryPurge? purge, IEnumerable<byte[]> members)
+        {
+            if (purge == null || purge.Pending.Count == 0) return;
+            foreach (byte[] member in members)
+            {
+                if (!purge.Pending.Remove(new ByteKey(member))) continue;
+                PublishSetExpiry(purge, purge.Emptied && purge.Pending.Count == 0 ? "del" : "sexpired");
+                if (purge.Pending.Count == 0) return;
+            }
+        }
+
+        /// <summary>
+        /// The expired members an <c>SREM</c> names: Redis removes them as ordinary members (counted in the reply,
+        /// notified as <c>srem</c>, no <c>sexpired</c>).
+        /// </summary>
+        /// <param name="purge">Purge record, or null.</param>
+        /// <param name="members">Members the command names.</param>
+        /// <param name="emptied">Whether removing them leaves the set with no member in Redis.</param>
+        /// <returns>Expired members named (each once).</returns>
+        internal int SetExpiryRemoved(MemorySetExpiryPurge? purge, IEnumerable<byte[]> members, out bool emptied)
+        {
+            emptied = false;
+            if (purge == null || purge.Pending.Count == 0) return 0;
+            int count = 0;
+            foreach (byte[] member in members)
+            {
+                if (purge.Pending.Remove(new ByteKey(member))) count++;
+            }
+
+            emptied = count > 0 && purge.Emptied && purge.Pending.Count == 0;
+            return count;
+        }
+
+        /// <summary>
+        /// Publish an event about a set whose entry may already be removed.
+        /// </summary>
+        /// <param name="purge">Purge record.</param>
+        /// <param name="command">Event name.</param>
+        internal void PublishSetExpiry(MemorySetExpiryPurge purge, string command)
+        {
+            if (!EventsEnabled) return;
+            ObjectEventTypeEnum type = String.Equals(command, "del", StringComparison.Ordinal) ? ObjectEventTypeEnum.Deleted : ObjectEventTypeEnum.Modified;
+            Publish(type, purge.Container, purge.Entry.Key, purge.Entry.ExtentId, null, purge.ValueType, command, null, null, null);
+        }
+
+        /// <summary>
+        /// The live value of a key with a type check.
+        /// </summary>
+        /// <typeparam name="T">Expected value type.</typeparam>
+        /// <param name="container">Container, or null.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="entry">The entry, or null when missing.</param>
+        /// <returns>The value, or null when the key is missing.</returns>
+        /// <exception cref="CommandException">The key holds another type (<c>WRONGTYPE</c>).</exception>
+        internal T? Lookup<T>(MemoryContainer? container, string key, out MemoryEntry? entry) where T : MemoryValue
+        {
+            entry = Lookup(container, key);
+            if (entry == null) return null;
+            T? value = entry.Value as T;
+            if (value == null) throw new CommandException(RedisErrors.WrongType);
+            return value;
+        }
+
+        /// <summary>
+        /// An entry's value with a type check.
+        /// </summary>
+        /// <typeparam name="T">Expected value type.</typeparam>
+        /// <param name="entry">Entry.</param>
+        /// <returns>The value.</returns>
+        /// <exception cref="CommandException">The key holds another type.</exception>
+        internal static T As<T>(MemoryEntry entry) where T : MemoryValue
+        {
+            T? value = entry.Value as T;
+            if (value == null) throw new CommandException(RedisErrors.WrongType);
+            return value;
+        }
+
+        /// <summary>
+        /// Record a keyspace lookup (hit or miss) and, unless the context says <c>NoTouch</c>, the access for the
+        /// LRU clock and LFU counter.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="entry">Entry, or null for a miss.</param>
+        internal void Accessed(DataTypeContext context, MemoryEntry? entry)
+        {
+            Store.Statistics.RecordLookup(entry != null);
+            if (entry != null && !context.NoTouch) Store.TouchEntry(entry);
+        }
+
+        /// <summary>
+        /// Record the access of a written entry (writes always touch, as in Redis).
+        /// </summary>
+        /// <param name="entry">Entry.</param>
+        internal void Touched(MemoryEntry entry)
+        {
+            Store.TouchEntry(entry);
+        }
+
+        /// <summary>
+        /// The container default TTL as an absolute expiry for a new value (P2), or null.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <returns>The expiry, or null.</returns>
+        internal DateTime? DefaultExpiry(MemoryContainer container)
+        {
+            long? ttl = container.Model.DefaultTtlSeconds;
+            if (!ttl.HasValue || ttl.Value <= 0) return null;
+            return Store.Clock.UtcNow.AddSeconds(ttl.Value);
+        }
+
+        /// <summary>
+        /// Build the metadata of a new value.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="valueType">Value type.</param>
+        /// <param name="sizeBytes">Size in bytes (payload length for strings, member bytes otherwise).</param>
+        /// <param name="expiresUtc">Expiry, or null.</param>
+        /// <returns>Metadata.</returns>
+        internal Extent NewExtent(MemoryContainer container, string key, ValueTypeEnum valueType, long sizeBytes, DateTime? expiresUtc)
+        {
+            string id = IdGenerator.GenerateExtentId();
+            DateTime now = Store.Clock.UtcNow;
+            return new Extent
+            {
+                Id = id,
+                ContainerId = container.Id,
+                Key = key,
+                State = ExtentStateEnum.Active,
+                SizeBytes = sizeBytes < 0 ? 0 : sizeBytes,
+                ContentType = valueType == ValueTypeEnum.String ? Constants.OctetStreamContentType : PepperX.Core.DataTypes.Envelopes.ValueEnvelope.ContentType,
+                StorageDriver = StorageDriverTypeEnum.Memory,
+                StorageLocation = container.Id + "/" + id,
+                ExpiresUtc = expiresUtc,
+                ValueType = valueType,
+                CreatedUtc = now,
+                LastUpdateUtc = now
+            };
+        }
+
+        /// <summary>
+        /// Insert a value under a key the caller made sure is absent. Admits the entry's exact bytes (P5), which may
+        /// evict or refuse with <see cref="InsufficientStorageException"/>.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="value">Value.</param>
+        /// <param name="expiresUtc">Expiry, or null.</param>
+        /// <param name="reservedBytes">Bytes the caller already reserved for this value.</param>
+        /// <returns>The entry.</returns>
+        internal MemoryEntry Insert(MemoryContainer container, string key, MemoryValue value, DateTime? expiresUtc, long reservedBytes = 0)
+        {
+            Extent metadata = NewExtent(container, key, value.ValueType, SizeOf(value), expiresUtc);
+            MemoryEntry entry = Store.PrepareEntry(metadata, value, 0, reservedBytes);
+            if (value.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = value.ValueBytes;
+            entry.PendingNew = true;
+            Store.CommitEntry(container, entry);
+            return entry;
+        }
+
+        /// <summary>
+        /// Replace a key's value with a new entry (a new extent): the new entry is admitted first, so a refused write
+        /// changes nothing, then the old entry is removed. The old entry's labels, tags, and metadata object do not
+        /// carry over, as a Durable replace starts a new extent.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="old">The current entry, or null.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="value">Value.</param>
+        /// <param name="expiresUtc">Expiry, or null.</param>
+        /// <param name="reservedBytes">Bytes the caller already reserved for this value.</param>
+        /// <param name="labelsAndTagsFrom">Metadata whose labels and tags the new entry carries (<c>COPY</c>, as the
+        /// Durable engine copies them), or null for none.</param>
+        /// <returns>The entry.</returns>
+        internal MemoryEntry Replace(MemoryContainer container, MemoryEntry? old, string key, MemoryValue value, DateTime? expiresUtc, long reservedBytes = 0, Extent? labelsAndTagsFrom = null)
+        {
+            Extent metadata = NewExtent(container, key, value.ValueType, SizeOf(value), expiresUtc);
+            if (labelsAndTagsFrom != null)
+            {
+                metadata.Labels = new List<string>(labelsAndTagsFrom.Labels);
+                metadata.Tags = new Dictionary<string, string>(labelsAndTagsFrom.Tags);
+            }
+            MemoryEntry entry = Store.PrepareEntry(metadata, value, 0, reservedBytes);
+            if (value.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = value.ValueBytes;
+            entry.PendingNew = old == null || old.Removed;
+            if (old != null && !old.Removed) Store.RemoveEntry(container, old, MemoryRemovalReasonEnum.Deleted, true, true);
+            Store.CommitEntry(container, entry);
+            return entry;
+        }
+
+        /// <summary>
+        /// Swap the value of an existing entry in place (same extent), admitting growth first. Used where Redis
+        /// overwrites a value of the same kind (a string <c>SET</c> over an engine-written string, <c>APPEND</c>,
+        /// <c>INCR</c>, ...). Bumps the version and update time and keeps the size and counters exact. The entry must
+        /// not own a payload record.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <param name="value">New value.</param>
+        internal void SwapValue(MemoryContainer container, MemoryEntry entry, MemoryValue value)
+        {
+            long growth = value.ValueBytes - entry.ChargedValueBytes;
+            long reserved = growth > 0 ? Store.ReserveBytes(growth) : 0;
+            long oldSize = entry.Metadata.SizeBytes;
+            ValueTypeEnum oldType = entry.ValueType;
+            entry.SetValue(value);
+            if (oldType != value.ValueType)
+            {
+                container.AdjustTypeCount(oldType, -1);
+                container.AdjustTypeCount(value.ValueType, 1);
+            }
+            Store.ApplyEntryDelta(entry, reserved);
+            long newSize = SizeOf(value);
+            entry.Metadata.SizeBytes = newSize;
+            if (value.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = value.ValueBytes;
+            if (newSize != oldSize) container.AdjustCounters(0, newSize - oldSize);
+        }
+
+        /// <summary>
+        /// Whether a string entry's value can be swapped in place (it owns no payload record written by the
+        /// storage driver).
+        /// </summary>
+        /// <param name="entry">Entry.</param>
+        /// <returns>True when <see cref="SwapValue"/> may be used.</returns>
+        internal static bool CanSwap(MemoryEntry entry)
+        {
+            MemoryStringValue? text = entry.Value as MemoryStringValue;
+            return text == null ? !entry.OwnsRecord : text.Record == null && !entry.OwnsRecord;
+        }
+
+        /// <summary>
+        /// Reserve bytes for a mutation that grows a value; pair with <see cref="Settle"/> or
+        /// <see cref="MemoryStore.ReleaseBytes"/>.
+        /// </summary>
+        /// <param name="growthBytes">Upper bound of the growth.</param>
+        /// <returns>Bytes reserved.</returns>
+        /// <exception cref="InsufficientStorageException">Nothing could be evicted to make room.</exception>
+        internal long Reserve(long growthBytes)
+        {
+            return Store.ReserveBytes(growthBytes);
+        }
+
+        /// <summary>
+        /// Settle an entry after its value changed in place: exact accounting, version, update time, size, and
+        /// counters. A structured value left with no members is deleted (Redis removes empty collections) unless
+        /// <paramref name="keepEmpty"/> (streams).
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <param name="reservedBytes">Bytes reserved before the change.</param>
+        /// <param name="keepEmpty">Keep an empty value (streams).</param>
+        /// <returns>True when the key still exists.</returns>
+        internal bool Settle(MemoryContainer container, MemoryEntry entry, long reservedBytes, bool keepEmpty = false)
+        {
+            Store.ApplyEntryDelta(entry, reservedBytes);
+            long oldSize = entry.Metadata.SizeBytes;
+            long newSize = SizeOf(entry.Value);
+            entry.Metadata.SizeBytes = newSize;
+            if (entry.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = entry.Value.ValueBytes;
+            if (newSize != oldSize) container.AdjustCounters(0, newSize - oldSize);
+            if (!keepEmpty && entry.ValueType != ValueTypeEnum.String && entry.Value.MemberCount == 0)
+            {
+                Remove(container, entry);
+                return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Delete an entry (no event; the caller publishes).
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <returns>True when removed by this call.</returns>
+        internal bool Remove(MemoryContainer container, MemoryEntry entry)
+        {
+            return Store.RemoveEntry(container, entry, MemoryRemovalReasonEnum.Deleted, true, true);
+        }
+
+        /// <summary>
+        /// Set or clear an entry's expiry (bumps the version).
+        /// </summary>
+        /// <param name="entry">Entry.</param>
+        /// <param name="expiresUtc">Expiry, or null.</param>
+        internal void SetExpiry(MemoryEntry entry, DateTime? expiresUtc)
+        {
+            Store.SetEntryExpiry(entry, expiresUtc);
+        }
+
+        /// <summary>
+        /// The size reported in metadata for a value: payload length for strings, accounted member bytes otherwise.
+        /// </summary>
+        /// <param name="value">Value.</param>
+        /// <returns>Bytes.</returns>
+        internal static long SizeOf(MemoryValue value)
+        {
+            MemoryStringValue? text = value as MemoryStringValue;
+            return text != null ? text.Length : value.ValueBytes;
+        }
+
+        /// <summary>
+        /// A string value that takes ownership of a byte array: a value up to one segment (64 KiB) is stored without
+        /// a copy; a longer one is split into segments.
+        /// </summary>
+        /// <param name="owned">Bytes; the caller must not change them afterwards.</param>
+        /// <returns>The value.</returns>
+        internal static MemoryStringValue StringValue(byte[] owned)
+        {
+            if (owned == null || owned.Length == 0) return new MemoryStringValue(MemoryPayload.Empty);
+            if (owned.Length <= MemoryPayload.SegmentBytes) return new MemoryStringValue(new MemoryPayload(new byte[][] { owned }, owned.Length));
+            return new MemoryStringValue(MemoryPayload.FromBytes(owned));
+        }
+
+        /// <summary>
+        /// The bytes of a string value: the stored array itself when the value is one exact segment (no copy; the
+        /// caller must not change it), otherwise a copy.
+        /// </summary>
+        /// <param name="value">Value.</param>
+        /// <returns>Bytes.</returns>
+        internal static byte[] StringBytes(MemoryStringValue value)
+        {
+            MemoryPayload? payload = value.Payload;
+            if (payload == null || payload.Length == 0) return payload == null && value.Length > 0 ? new byte[value.Length] : Array.Empty<byte>();
+            if (payload.SegmentCount == 1)
+            {
+                ArraySegment<byte> segment;
+                if (System.Runtime.InteropServices.MemoryMarshal.TryGetArray(payload.GetSegment(0), out segment)
+                    && segment.Array != null && segment.Offset == 0 && segment.Count == segment.Array.Length)
+                    return segment.Array;
+            }
+
+            return payload.ToArray();
+        }
+
+        // -------------------------------------------------------------------------------------------------- events
+
+        /// <summary>
+        /// Publish <c>Written</c> for a string write.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <param name="command">Redis command name in lower case.</param>
+        internal void PublishWritten(MemoryContainer container, MemoryEntry entry, string command)
+        {
+            bool created = TakeNew(entry);
+            if (!EventsEnabled) return;
+            Publish(ObjectEventTypeEnum.Written, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, command, entry.Version, entry.ExpiresUtc, null, created);
+        }
+
+        /// <summary>
+        /// Publish <c>Modified</c> for an in-place change of a structured value (D22), or <c>Written</c> when the
+        /// value is a string.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <param name="command">Redis command name in lower case.</param>
+        internal void PublishModified(MemoryContainer container, MemoryEntry entry, string command)
+        {
+            // A sorted set last written by a GEO* command is a geo key (metadata EncodingHint, section 3.1).
+            if (entry.ValueType == ValueTypeEnum.SortedSet)
+            {
+                entry.Metadata.EncodingHint = command.StartsWith("geo", StringComparison.Ordinal) ? ValueEncodingHints.Geo : null;
+            }
+
+            // Sets, sorted sets, and lists keep the encodings Redis would hold after this write (M10-06).
+            MemoryEncodings.Observe(entry.Value, command);
+
+            bool created = TakeNew(entry);
+            if (!EventsEnabled) return;
+            ObjectEventTypeEnum type = entry.ValueType == ValueTypeEnum.String ? ObjectEventTypeEnum.Written : ObjectEventTypeEnum.Modified;
+            // GEOADD runs ZADD in Redis and is announced as zadd (the geo hint above still marks the key).
+            string name = String.Equals(command, "geoadd", StringComparison.Ordinal) ? "zadd" : command;
+            Publish(type, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, name, entry.Version, entry.ExpiresUtc, null, created);
+        }
+
+        /// <summary>
+        /// Publish <c>Deleted</c>.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">The removed entry.</param>
+        /// <param name="command">Redis command name in lower case.</param>
+        internal void PublishDeleted(MemoryContainer container, MemoryEntry entry, string command)
+        {
+            if (!EventsEnabled) return;
+            Publish(ObjectEventTypeEnum.Deleted, container, entry.Key, entry.ExtentId, null, entry.ValueType, command, null, null, null);
+        }
+
+        /// <summary>
+        /// Publish <c>ExpiryChanged</c>.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <param name="command">Redis command name in lower case.</param>
+        internal void PublishExpiryChanged(MemoryContainer container, MemoryEntry entry, string command)
+        {
+            if (!EventsEnabled) return;
+            Publish(ObjectEventTypeEnum.ExpiryChanged, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, command, entry.Version, entry.ExpiresUtc, null);
+        }
+
+        /// <summary>
+        /// Publish an event.
+        /// </summary>
+        /// <param name="type">Event type.</param>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="extentId">Extent identifier, or null.</param>
+        /// <param name="sizeBytes">Size, or null.</param>
+        /// <param name="valueType">Value type.</param>
+        /// <param name="command">Command, or null.</param>
+        /// <param name="version">Version, or null.</param>
+        /// <param name="expiresUtc">Expiry, or null.</param>
+        /// <param name="reason">Reason (eviction), or null.</param>
+        /// <param name="created">Whether the change created the key.</param>
+        internal void Publish(ObjectEventTypeEnum type, string containerId, string containerName, string key, string? extentId, long? sizeBytes, ValueTypeEnum valueType, string? command, long? version, DateTime? expiresUtc, string? reason, bool created = false)
+        {
+            if (!EventsEnabled) return;
+            Events!.Publish(new ObjectEvent
+            {
+                EventType = type,
+                ContainerId = containerId,
+                ContainerName = containerName,
+                Key = key,
+                ExtentId = extentId,
+                SizeBytes = sizeBytes,
+                ValueType = valueType,
+                Command = command,
+                Version = version,
+                ExpiresUtc = expiresUtc,
+                Reason = reason,
+                Created = created,
+                TimestampUtc = DateTime.UtcNow
+            });
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private void Publish(ObjectEventTypeEnum type, MemoryContainer container, string key, string? extentId, long? sizeBytes, ValueTypeEnum valueType, string? command, long? version, DateTime? expiresUtc, string? reason, bool created = false)
+        {
+            Publish(type, container.Id, container.GetName(), key, extentId, sizeBytes, valueType, command, version, expiresUtc, reason, created);
+        }
+
+        private static bool TakeNew(MemoryEntry entry)
+        {
+            if (!entry.PendingNew) return false;
+            entry.PendingNew = false;
+            return true;
+        }
+
+        private async ValueTask<MemoryKeyLock> LockKeySlowAsync(MemoryContainer container, string key, ValueTask gate, CancellationToken token)
+        {
+            await gate.ConfigureAwait(false);
+            int stripe = Store.Locks.GetStripe(container.Id, key);
+            try
+            {
+                await Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                container.Gate.ExitRead();
+                throw;
+            }
+
+            return new MemoryKeyLock(container, Store, stripe, true);
+        }
+
+        private async ValueTask<MemoryKeyLock> LockKeyWaitAsync(MemoryContainer container, int stripe, Task wait)
+        {
+            try
+            {
+                await wait.ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                container.Gate.ExitRead();
+                throw;
+            }
+
+            return new MemoryKeyLock(container, Store, stripe, true);
+        }
+
+        #endregion
+    }
+}

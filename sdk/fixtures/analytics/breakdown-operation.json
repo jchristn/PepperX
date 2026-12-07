@@ -1,0 +1,96 @@
+{
+  "Mode": "Durable",
+  "FromUtc": "2026-12-05T11:00:00Z",
+  "ToUtc": "2026-12-06T11:00:00Z",
+  "BucketMinutes": 15,
+  "Resolution": "QuarterHour",
+  "Partial": false,
+  "Nodes": [
+    {
+      "NodeId": "node-a",
+      "LastFlushUtc": "2026-12-06T10:59:00Z",
+      "IsAlive": true
+    },
+    {
+      "NodeId": "node-b",
+      "LastFlushUtc": "2026-12-06T10:59:00Z",
+      "IsAlive": true
+    }
+  ],
+  "Rows": [
+    {
+      "Value": null,
+      "Protocol": "Resp",
+      "Operation": "GET",
+      "ContainerName": null,
+      "NodeId": null,
+      "StatusClass": null,
+      "Count": 8000,
+      "SharePercent": 64.8,
+      "ClientErrorCount": 0,
+      "ServerErrorCount": 0,
+      "ErrorRate": 0.0,
+      "BytesIn": 120000,
+      "BytesOut": 900000,
+      "RequestBytesAverage": 15.0,
+      "RequestBytesP95": 16,
+      "ResponseBytesAverage": 112.5,
+      "ResponseBytesP95": 256,
+      "Ttfb": {
+        "AverageMs": 0.21,
+        "P50Ms": 0.18,
+        "P95Ms": 0.5,
+        "P99Ms": 0.9,
+        "P999Ms": 2.0,
+        "MaxMs": 7.5
+      },
+      "Total": {
+        "AverageMs": 0.3,
+        "P50Ms": 0.25,
+        "P95Ms": 0.7,
+        "P99Ms": 1.3,
+        "P999Ms": 3.1,
+        "MaxMs": 9.0
+      },
+      "TotalMeasured": true,
+      "BytesMeasured": true
+    },
+    {
+      "Value": null,
+      "Protocol": "McpHttp",
+      "Operation": "pepperx_stats",
+      "ContainerName": null,
+      "NodeId": null,
+      "StatusClass": null,
+      "Count": 12,
+      "SharePercent": 0.1,
+      "ClientErrorCount": 1,
+      "ServerErrorCount": 0,
+      "ErrorRate": 0.0833,
+      "BytesIn": 0,
+      "BytesOut": 0,
+      "RequestBytesAverage": 0.0,
+      "RequestBytesP95": 0,
+      "ResponseBytesAverage": 0.0,
+      "ResponseBytesP95": 0,
+      "Ttfb": {
+        "AverageMs": 0.3,
+        "P50Ms": 0.25,
+        "P95Ms": 0.7,
+        "P99Ms": 1.3,
+        "P999Ms": 3.1,
+        "MaxMs": 9.0
+      },
+      "Total": {
+        "AverageMs": 0.3,
+        "P50Ms": 0.25,
+        "P95Ms": 0.7,
+        "P99Ms": 1.3,
+        "P999Ms": 3.1,
+        "MaxMs": 9.0
+      },
+      "TotalMeasured": false,
+      "BytesMeasured": false
+    }
+  ]
+}

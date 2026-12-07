@@ -41,11 +41,13 @@ namespace PepperX.Core.Storage.Disk
 
         private static readonly PepperXSerializer _Serializer = new PepperXSerializer();
         private const string _ExtentExtension = ".pxe";
+        private const int _FlushParallelism = 16;
         private const string _PartExtension = ".part";
         private const string _ExpiryExtension = ".expiry";
         private const string _ManifestFile = "container.json";
         private const string _TempDirName = ".tmp";
         private const string _MultipartDirName = ".multipart";
+        private const string _BackupDirName = ".backups";
         private const int _CopyBufferBytes = 81920;
         private const int _DeleteRetryCount = 20;
         private const int _DeleteRetryDelayMs = 25;
@@ -115,7 +117,21 @@ namespace PepperX.Core.Storage.Disk
         /// <param name="token">Cancellation token.</param>
         /// <returns>The write result.</returns>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public async Task<ExtentWriteResult> WriteAsync(ExtentHeader header, Stream payload, CancellationToken token = default)
+        public Task<ExtentWriteResult> WriteAsync(ExtentHeader header, Stream payload, CancellationToken token = default)
+        {
+            return WriteAsync(header, payload, false, token);
+        }
+
+        /// <summary>
+        /// Persist an extent, flushing it to disk now or leaving that to <see cref="FlushAsync"/>.
+        /// </summary>
+        /// <param name="header">Header to persist; size and checksum are populated by the driver.</param>
+        /// <param name="payload">Payload source stream.</param>
+        /// <param name="deferFlush">Leave the flush to disk to <see cref="FlushAsync"/>.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The write result.</returns>
+        /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        public async Task<ExtentWriteResult> WriteAsync(ExtentHeader header, Stream payload, bool deferFlush, CancellationToken token = default)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("storage.write", ActivityKind.Internal);
@@ -130,13 +146,18 @@ namespace PepperX.Core.Storage.Disk
                 Directory.CreateDirectory(Path.GetDirectoryName(finalPath)!);
                 Directory.CreateDirectory(_TempDir);
 
-                string payloadTemp = Path.Combine(_TempDir, header.ExtentId + ".payload.tmp");
-                string extentTemp = Path.Combine(_TempDir, header.ExtentId + _ExtentExtension + ".tmp");
+                // Each write gets its own temp names, and both files are opened shared rather than exclusive: on Unix
+                // FileShare is emulated with flock, and an asynchronous FileStream can release its handle (and the
+                // lock) a moment after the last write completes, so exclusive locks failed under load as "used by
+                // another process" (M21). The files are private to this call, so the lock protects nothing.
+                string unique = "." + Guid.NewGuid().ToString("N");
+                string payloadTemp = Path.Combine(_TempDir, header.ExtentId + unique + ".payload.tmp");
+                string extentTemp = Path.Combine(_TempDir, header.ExtentId + unique + _ExtentExtension + ".tmp");
 
                 try
                 {
                     HashResult hash;
-                    using (FileStream payloadOut = new FileStream(payloadTemp, FileMode.Create, FileAccess.Write, FileShare.None, _CopyBufferBytes, FileOptions.Asynchronous))
+                    using (FileStream payloadOut = new FileStream(payloadTemp, FileMode.Create, FileAccess.Write, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous))
                     {
                         hash = await HashHelper.CopyAndHashAsync(payload, payloadOut, token).ConfigureAwait(false);
                     }
@@ -146,11 +167,11 @@ namespace PepperX.Core.Storage.Disk
                     header.Md5 = hash.Md5;
 
                     using (FileStream payloadIn = new FileStream(payloadTemp, FileMode.Open, FileAccess.Read, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous))
-                    using (FileStream extentOut = new FileStream(extentTemp, FileMode.Create, FileAccess.Write, FileShare.None, _CopyBufferBytes, FileOptions.Asynchronous))
+                    using (FileStream extentOut = new FileStream(extentTemp, FileMode.Create, FileAccess.Write, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous))
                     {
                         await ExtentFormatWriter.WriteAsync(extentOut, header, payloadIn, token).ConfigureAwait(false);
                         await extentOut.FlushAsync(token).ConfigureAwait(false);
-                        extentOut.Flush(true);
+                        if (!deferFlush) extentOut.Flush(true);
                     }
 
                     File.Move(extentTemp, finalPath, true);
@@ -173,6 +194,30 @@ namespace PepperX.Core.Storage.Disk
             {
                 PepperXTelemetry.RecordStorage("write", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
             }
+        }
+
+        /// <summary>
+        /// Flush to disk extents written with a deferred flush, several at once: one fsync costs about 4 ms on a
+        /// laptop SSD, and a transaction of 1,000 string writes spent most of its time waiting on them one by one.
+        /// </summary>
+        /// <param name="locations">Driver-relative locations.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public async Task FlushAsync(IReadOnlyList<string> locations, CancellationToken token = default)
+        {
+            if (locations == null || locations.Count == 0) return;
+            if (locations.Count == 1)
+            {
+                FlushFile(Resolve(locations[0]));
+                return;
+            }
+
+            ParallelOptions options = new ParallelOptions { MaxDegreeOfParallelism = _FlushParallelism, CancellationToken = token };
+            await Parallel.ForEachAsync(locations, options, (location, ct) =>
+            {
+                FlushFile(Resolve(location));
+                return ValueTask.CompletedTask;
+            }).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -282,8 +327,8 @@ namespace PepperX.Core.Storage.Disk
 
                 if (!File.Exists(path)) return false;
 
-                // On Windows a file whose handle is still closing — a just-finished read, or an antivirus or
-                // indexer scan of a freshly written extent — can briefly reject deletion with a sharing
+                // On Windows a file whose handle is still closing (a just-finished read, or an antivirus or
+                // indexer scan of a freshly written extent) can briefly reject deletion with a sharing
                 // violation. A short bounded retry absorbs that transient; on POSIX the first attempt succeeds.
                 for (int attempt = 0; ; attempt++)
                 {
@@ -369,6 +414,127 @@ namespace PepperX.Core.Storage.Disk
             {
                 return null;
             }
+        }
+
+        /// <summary>
+        /// The location <see cref="WriteAsync(ExtentHeader, Stream, bool, CancellationToken)"/> uses for an extent: <c>{container}/{fanout}/{extent}.pxe</c>.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <returns>Driver-relative location.</returns>
+        public string? ResolveLocation(string containerId, string extentId)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (String.IsNullOrEmpty(extentId)) throw new ArgumentNullException(nameof(extentId));
+            return BuildLocation(containerId, extentId);
+        }
+
+        /// <summary>
+        /// Write a backup's metadata export to <c>.backups/{id}.json</c>, atomically (temp file, then move).
+        /// </summary>
+        /// <param name="backupId">Backup identifier.</param>
+        /// <param name="content">Export content, read to end.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Driver-relative location of the export.</returns>
+        public async Task<string> WriteBackupExportAsync(string backupId, Stream content, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(backupId)) throw new ArgumentNullException(nameof(backupId));
+            if (content == null) throw new ArgumentNullException(nameof(content));
+
+            string location = BackupExportLocation(backupId);
+            string finalPath = Resolve(location);
+            Directory.CreateDirectory(Path.GetDirectoryName(finalPath)!);
+            Directory.CreateDirectory(_TempDir);
+            string temp = Path.Combine(_TempDir, backupId + "." + Guid.NewGuid().ToString("N") + ".export.tmp");
+            try
+            {
+                using (FileStream output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, _CopyBufferBytes, FileOptions.Asynchronous))
+                {
+                    await content.CopyToAsync(output, _CopyBufferBytes, token).ConfigureAwait(false);
+                    await output.FlushAsync(token).ConfigureAwait(false);
+                    output.Flush(true);
+                }
+                File.Move(temp, finalPath, true);
+                return location;
+            }
+            finally
+            {
+                TryDelete(temp);
+            }
+        }
+
+        /// <summary>
+        /// Open a backup's metadata export, or null when it does not exist.
+        /// </summary>
+        /// <param name="backupId">Backup identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Readable stream, or null.</returns>
+        public Task<Stream?> OpenBackupExportAsync(string backupId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(backupId)) throw new ArgumentNullException(nameof(backupId));
+            string path = Resolve(BackupExportLocation(backupId));
+            if (!File.Exists(path)) return Task.FromResult<Stream?>(null);
+            Stream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous);
+            return Task.FromResult<Stream?>(stream);
+        }
+
+        /// <summary>
+        /// Delete a backup's metadata export.
+        /// </summary>
+        /// <param name="backupId">Backup identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when an export was deleted.</returns>
+        public Task<bool> DeleteBackupExportAsync(string backupId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(backupId)) throw new ArgumentNullException(nameof(backupId));
+            string path = Resolve(BackupExportLocation(backupId));
+            if (!File.Exists(path)) return Task.FromResult(false);
+            File.Delete(path);
+            return Task.FromResult(true);
+        }
+
+        /// <summary>
+        /// Delete only a container's manifest, keeping its extent files (some are still referenced by a backup).
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public Task DeleteContainerManifestAsync(string containerId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            TryDelete(Path.Combine(_Root, containerId, _ManifestFile));
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Whether any extent file is stored under a container.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when at least one extent file exists.</returns>
+        public Task<bool> HasExtentFilesAsync(string containerId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            string dir = Path.Combine(_Root, containerId);
+            if (!Directory.Exists(dir)) return Task.FromResult(false);
+            foreach (string _ in Directory.EnumerateFiles(dir, "*" + _ExtentExtension, SearchOption.AllDirectories))
+            {
+                return Task.FromResult(true);
+            }
+            return Task.FromResult(false);
+        }
+
+        /// <summary>
+        /// When a stored extent was last written.
+        /// </summary>
+        /// <param name="location">Driver-relative location.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The last write time in UTC, or null when the file does not exist.</returns>
+        public Task<DateTime?> GetLastWriteUtcAsync(string location, CancellationToken token = default)
+        {
+            string path = Resolve(location);
+            if (!File.Exists(path)) return Task.FromResult<DateTime?>(null);
+            return Task.FromResult<DateTime?>(File.GetLastWriteTimeUtc(path));
         }
 
         /// <summary>
@@ -484,6 +650,7 @@ namespace PepperX.Core.Storage.Disk
                 token.ThrowIfCancellationRequested();
                 if (String.Equals(Path.GetFileName(dir), _TempDirName, StringComparison.Ordinal)) continue;
                 if (String.Equals(Path.GetFileName(dir), _MultipartDirName, StringComparison.Ordinal)) continue;
+                if (String.Equals(Path.GetFileName(dir), _BackupDirName, StringComparison.Ordinal)) continue;
 
                 string path = Path.Combine(dir, _ManifestFile);
                 if (!File.Exists(path)) continue;
@@ -620,7 +787,7 @@ namespace PepperX.Core.Storage.Disk
 
                     // Concurrent re-uploads of the same part number target the same final path; on Windows a
                     // simultaneous move/open can raise a transient sharing or access violation. A bounded retry
-                    // absorbs it — last-writer-wins is the expected semantic for a re-uploaded part.
+                    // absorbs it; last-writer-wins is the expected semantic for a re-uploaded part.
                     for (int attempt = 0; ; attempt++)
                     {
                         try
@@ -785,6 +952,11 @@ namespace PepperX.Core.Storage.Disk
             return containerId + "/" + fanout + "/" + extentId + _ExtentExtension;
         }
 
+        private static string BackupExportLocation(string backupId)
+        {
+            return _BackupDirName + "/" + backupId + ".json";
+        }
+
         private static string BuildPartLocation(string uploadId, int partNumber)
         {
             return _MultipartDirName + "/" + uploadId + "/" + partNumber + _PartExtension;
@@ -814,6 +986,14 @@ namespace PepperX.Core.Storage.Disk
         {
             string directory = Path.GetDirectoryName(extentPath) ?? String.Empty;
             return Path.Combine(directory, Path.GetFileNameWithoutExtension(extentPath) + _ExpiryExtension);
+        }
+
+        private static void FlushFile(string path)
+        {
+            using (FileStream file = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, 1, FileOptions.None))
+            {
+                file.Flush(true);
+            }
         }
 
         private static void TryDelete(string path)

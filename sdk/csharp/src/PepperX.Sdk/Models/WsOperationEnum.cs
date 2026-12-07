@@ -69,6 +69,39 @@ namespace PepperX.Sdk.Models
         Subscribe,
 
         /// <summary>End one or all object event subscriptions on the connection.</summary>
-        Unsubscribe
+        Unsubscribe,
+
+        /// <summary>Run one data-type command.</summary>
+        Command,
+
+        /// <summary>Run commands atomically, with optional watched keys.</summary>
+        Transaction,
+
+        /// <summary>Take a backup.</summary>
+        BackupCreate,
+
+        /// <summary>List backups.</summary>
+        BackupList,
+
+        /// <summary>Read a backup.</summary>
+        BackupRead,
+
+        /// <summary>Delete a backup.</summary>
+        BackupDelete,
+
+        /// <summary>Restore a backup.</summary>
+        BackupRestore,
+
+        /// <summary>Memory statistics; a Durable node answers with <c>Applicable</c> false.</summary>
+        Memory,
+
+        /// <summary>The largest keys on a Memory-mode node; a Durable node answers with <c>Applicable</c> false.</summary>
+        MemoryTopKeys,
+
+        /// <summary>Change a Memory-mode node's limit, eviction policy, or sampling live; a Durable node refuses it.</summary>
+        MemoryUpdate,
+
+        /// <summary>Read an analytics view (series, breakdown, histogram, gauges, live, slow requests, top keys, or catalog).</summary>
+        Analytics
     }
 }

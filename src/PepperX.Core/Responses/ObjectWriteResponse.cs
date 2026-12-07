@@ -1,11 +1,14 @@
 namespace PepperX.Core.Responses
 {
     using System;
+    using System.Text.Json.Serialization;
+    using PepperX.Core.Serialization;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// Result of writing (creating or replacing) an object.
     /// </summary>
-    public class ObjectWriteResponse
+    public class ObjectWriteResponse : IJsonOnDeserialized
     {
         #region Public-Members
 
@@ -15,9 +18,27 @@ namespace PepperX.Core.Responses
         public string ExtentId { get; set; } = String.Empty;
 
         /// <summary>
-        /// Object key.
+        /// Object key; <c>""</c> is the empty key (D40). Written as JSON null for a key that is not valid UTF-8, whose
+        /// bytes are then in <see cref="KeyBase64"/> (M24.6).
         /// </summary>
+        [JsonConverter(typeof(RedisKeyJsonConverter))]
         public string Key { get; set; } = String.Empty;
+
+        /// <summary>
+        /// The key's bytes in standard base64 when the key is not valid UTF-8; absent for a text key (M24.6).
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? KeyBase64
+        {
+            get
+            {
+                return _KeyBase64 ?? RedisKeyJsonConverter.GetKeyBase64(Key);
+            }
+            set
+            {
+                _KeyBase64 = value;
+            }
+        }
 
         /// <summary>
         /// Owning container identifier.
@@ -50,10 +71,37 @@ namespace PepperX.Core.Responses
         public bool Replaced { get; set; } = false;
 
         /// <summary>
+        /// The value's data type.
+        /// </summary>
+        public ValueTypeEnum ValueType { get; set; } = ValueTypeEnum.String;
+
+        /// <summary>
+        /// The key's version after the write.
+        /// </summary>
+        public long Version { get; set; } = 0;
+
+        /// <summary>
         /// Absolute UTC expiry of the written object, or null when it never expires. Reflects the container
         /// default time-to-live when the write did not specify an expiry.
         /// </summary>
         public DateTime? ExpiresUtc { get; set; } = null;
+
+        /// <summary>
+        /// The value's member count after a structured write (zero for a string).
+        /// </summary>
+        public long MemberCount { get; set; } = 0;
+
+        /// <summary>
+        /// True when a structured write had no members, so the key was deleted instead of stored, as Redis never
+        /// keeps an empty hash, list, set, or sorted set (D12).
+        /// </summary>
+        public bool Deleted { get; set; } = false;
+
+        #endregion
+
+        #region Private-Members
+
+        private string? _KeyBase64 = null;
 
         #endregion
 
@@ -64,6 +112,19 @@ namespace PepperX.Core.Responses
         /// </summary>
         public ObjectWriteResponse()
         {
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Apply <see cref="KeyBase64"/> in preference to <see cref="Key"/> once the object is read (M24.6).
+        /// </summary>
+        void IJsonOnDeserialized.OnDeserialized()
+        {
+            Key = RedisKeyJsonConverter.ResolveKey(Key, _KeyBase64) ?? String.Empty;
+            _KeyBase64 = null;
         }
 
         #endregion

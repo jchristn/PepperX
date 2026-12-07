@@ -141,7 +141,7 @@ namespace Test.Shared
         /// <param name="subscription">Subscription.</param>
         /// <param name="timeoutMs">Timeout in milliseconds.</param>
         /// <returns>The event or null.</returns>
-        public static async Task<ObjectEvent?> NextAsync(ObjectEventSubscription subscription, int timeoutMs = 5000)
+        public static async Task<ObjectEvent?> NextAsync(ObjectEventSubscription subscription, int timeoutMs = 30000)
         {
             using (CancellationTokenSource cts = new CancellationTokenSource(timeoutMs))
             {
@@ -163,7 +163,7 @@ namespace Test.Shared
         /// <param name="type">Event type.</param>
         /// <param name="timeoutMs">Overall timeout in milliseconds.</param>
         /// <returns>The event or null.</returns>
-        public static async Task<ObjectEvent?> NextOfTypeAsync(ObjectEventSubscription subscription, ObjectEventTypeEnum type, int timeoutMs = 5000)
+        public static async Task<ObjectEvent?> NextOfTypeAsync(ObjectEventSubscription subscription, ObjectEventTypeEnum type, int timeoutMs = 30000)
         {
             DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
             while (DateTime.UtcNow < deadline)

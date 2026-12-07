@@ -1,12 +1,12 @@
 /**
  * Objects inside one container: browse, filter, upload, inspect, and delete.
  *
- * Mounts two ways from one component. At `containers/:container` the container is the route param —
+ * Mounts two ways from one component. At `containers/:container` the container is the route param:
  * the drill-down from the container list. At `/objects` it is a discrete page with a container
  * dropdown, and the choice is mirrored in `?container=` so a refresh or a shared link lands on the
  * same container. Either way the object-management UI below is identical.
  *
- * Metadata editing rewrites the object with its existing payload, because extents are immutable —
+ * Metadata editing rewrites the object with its existing payload, because extents are immutable:
  * there is no in-place metadata update to expose, and pretending otherwise would misrepresent what
  * the store does.
  */
@@ -17,20 +17,30 @@ import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
+import { MISSING_VALUE } from '../i18n/formatters.js';
 import ActionMenu from '@components/ActionMenu.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
 import { JsonViewerModal } from '@components/JsonViewer.jsx';
-import { EditMetadataModal, ExpiryValue, ObjectDetailModal } from '@components/ObjectModals.jsx';
+import { EditMetadataModal, ExpiryValue } from '@components/ObjectModals.jsx';
+import ObjectValueModal from '@components/values/ObjectValueModal.jsx';
+import EnvelopeEditor from '@components/values/EnvelopeEditor.jsx';
+import CommandConsole from '@components/values/CommandConsole.jsx';
+import Collapsible from '@components/Collapsible.jsx';
+import { Badge } from '@components/Badges.jsx';
+import { useValueTypeLabel } from '@components/DataTypePanels.jsx';
+import { VALUE_TYPES } from '@utils/valueTypes.js';
+import { emptyKeyGate, formatKeyRef, isEmptyKey, keyId, objectKeyOf } from '@utils/keys.js';
+import KeyLabel from '@components/KeyLabel.jsx';
 import Modal from '@components/Modal.jsx';
 import PageHeader, { Card, Metric } from '@components/PageHeader.jsx';
 import TableFrame from '@components/TableFrame.jsx';
 import EmptyState, { ErrorBanner } from '@components/EmptyState.jsx';
 import { ChipInput, Field, FilterActions, FilterGrid, TagEditor, cleanTags } from '@components/FilterBar.jsx';
-import { ContainerIcon, UploadIcon } from '@components/Icons.jsx';
+import { ContainerIcon, PlusIcon, UploadIcon } from '@components/Icons.jsx';
 import { persistedPageSize } from '@components/TablePagination.jsx';
 import { writeExpiryOptions } from '@utils/expiry.js';
 
-const EMPTY_FILTERS = { prefix: '', labels: [], tags: {} };
+const EMPTY_FILTERS = { prefix: '', labels: [], tags: {}, valueType: '' };
 
 export default function ObjectsView() {
   const { t } = useTranslation();
@@ -43,8 +53,16 @@ export default function ObjectsView() {
 
   const { client, notify } = useApp();
   const formatters = useFormatters();
+  const typeLabel = useValueTypeLabel();
 
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  // `?valueType=` presets the type filter (the Home and Capacity tiles link here with it) and `?key=`
+  // opens that key's viewer (the top-keys table links here with it).
+  const linkedType = VALUE_TYPES.includes(searchParams.get('valueType')) ? searchParams.get('valueType') : '';
+  // A linked key is `?key=` (text, `""` included) or `?keyBase64=` for a binary key (D39).
+  const linkedKeyBase64 = searchParams.get('keyBase64');
+  const linkedKey = linkedKeyBase64 !== null ? null : searchParams.get('key');
+
+  const [filters, setFilters] = useState(() => ({ ...EMPTY_FILTERS, valueType: linkedType }));
   const [page, setPage] = useState({ items: [], totalCount: 0 });
   const [pageNumber, setPageNumber] = useState(1);
   const [pageSize, setPageSize] = useState(() => persistedPageSize('objects', 25));
@@ -52,12 +70,13 @@ export default function ObjectsView() {
   const [error, setError] = useState(null);
 
   // The container list feeds the discrete dropdown; statistics drive the KPI cards. Both are
-  // supplementary — a failure leaves the object management below fully usable.
+  // supplementary; a failure leaves the object management below fully usable.
   const [containers, setContainers] = useState([]);
   const [stats, setStats] = useState(null);
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [detail, setDetail] = useState(null);
+  const [detailTab, setDetailTab] = useState(null);
   const [jsonTarget, setJsonTarget] = useState(null);
   const [editTarget, setEditTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -71,6 +90,7 @@ export default function ObjectsView() {
         const result = await client.enumerateObjects(container, {
           ...nextFilters,
           tags: cleanTags(nextFilters.tags),
+          valueTypes: nextFilters.valueType ? [nextFilters.valueType] : undefined,
           pageSize: nextPageSize,
           skip: (nextPageNumber - 1) * nextPageSize,
           ordering: 'CreatedDescending',
@@ -106,10 +126,28 @@ export default function ObjectsView() {
   };
 
   useEffect(() => {
-    setFilters(EMPTY_FILTERS);
+    setFilters({ ...EMPTY_FILTERS, valueType: linkedType });
     setPageNumber(1);
     // Reload from scratch when the container changes; the filter state above is intentionally reset.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [container]);
+
+  // Open the linked key once its container is known. Its metadata carries the value type.
+  useEffect(() => {
+    if (!client || !container || (linkedKey === null && linkedKeyBase64 === null)) return;
+    if (linkedKey === '') {
+      // The empty key has no object route (D40); open its console with what the link knows.
+      setDetailTab('console');
+      setDetail({ Key: '' });
+      return;
+    }
+    client
+      .readObjectMetadata(container, linkedKey !== null ? linkedKey : { Key: null, KeyBase64: linkedKeyBase64 })
+      .then(setDetail)
+      .catch((caught) => notify(caught.message, 'danger'));
+  }, [client, container, linkedKey, linkedKeyBase64, notify]);
+
+  const [editorTarget, setEditorTarget] = useState(null);
 
   useEffect(() => {
     void load(filters, pageNumber, pageSize);
@@ -117,12 +155,22 @@ export default function ObjectsView() {
   }, [client, container, pageNumber, pageSize]);
 
   const openDetail = async (item) => {
+    // Object routes refuse the empty key (D40); its row opens on the console tab instead.
+    if (isEmptyKey(objectKeyOf(item))) {
+      openEmptyKeyConsole(item);
+      return;
+    }
     try {
-      const full = await client.readObjectMetadata(container, item.Key);
+      const full = await client.readObjectMetadata(container, objectKeyOf(item));
       setDetail(full);
     } catch (caught) {
       notify(caught.message, 'danger');
     }
+  };
+
+  const openEmptyKeyConsole = (item) => {
+    setDetailTab('console');
+    setDetail(item);
   };
 
   // After an expiry change, re-read the object so the detail shows the new expiry. A 404 means the
@@ -140,7 +188,7 @@ export default function ObjectsView() {
   // View JSON needs the full metadata, including the freeform Object the list query omits.
   const openJson = async (item) => {
     try {
-      setJsonTarget(await client.readObjectMetadata(container, item.Key));
+      setJsonTarget(await client.readObjectMetadata(container, objectKeyOf(item)));
     } catch (caught) {
       notify(caught.message, 'danger');
     }
@@ -150,15 +198,41 @@ export default function ObjectsView() {
   // editing from it and saving would clear an object that actually exists.
   const openEdit = async (item) => {
     try {
-      setEditTarget(await client.readObjectMetadata(container, item.Key));
+      setEditTarget(await client.readObjectMetadata(container, objectKeyOf(item)));
     } catch (caught) {
       notify(caught.message, 'danger');
     }
   };
 
+  // The editor replaces the whole value, so it starts from a full read (every member), not a page.
+  const openValueEditor = async (item) => {
+    try {
+      const value = await client.readValue(container, objectKeyOf(item), { valueType: item.ValueType });
+      if (value.kind !== 'envelope') return;
+      if (value.envelope?.Truncated) {
+        notify(t('editor.tooLarge'), 'warning');
+        return;
+      }
+      setEditorTarget({ key: objectKeyOf(item), envelope: value.envelope });
+    } catch (caught) {
+      notify(caught.message, 'danger');
+    }
+  };
+
+  const closeDetail = () => {
+    setDetail(null);
+    setDetailTab(null);
+    if (linkedKey !== null || linkedKeyBase64 !== null) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('key');
+      next.delete('keyBase64');
+      setSearchParams(next, { replace: true });
+    }
+  };
+
   const submitDelete = async () => {
     try {
-      await client.deleteObject(container, deleteTarget.Key);
+      await client.deleteObject(container, objectKeyOf(deleteTarget));
       setDeleteTarget(null);
       notify(t('common.delete'), 'success');
       await load();
@@ -168,7 +242,19 @@ export default function ObjectsView() {
   };
 
   const columns = [
-    { key: 'Key', label: t('objects.key'), render: (item) => <span className="mono link-text">{item.Key}</span> },
+    { key: 'Key', label: t('objects.key'), render: (item) => <KeyLabel item={item} className="mono link-text" /> },
+    {
+      key: 'ValueType',
+      label: t('objects.valueType'),
+      render: (item) => <Badge tone={item.ValueType && item.ValueType !== 'String' ? 'info' : 'neutral'}>{typeLabel(item.ValueType || 'String')}</Badge>,
+    },
+    {
+      key: 'MemberCount',
+      label: t('objects.members'),
+      align: 'right',
+      render: (item) =>
+        item.ValueType && item.ValueType !== 'String' ? formatters.number(item.MemberCount) : <span className="muted">{MISSING_VALUE}</span>,
+    },
     {
       key: 'SizeBytes',
       label: t('objects.size'),
@@ -207,26 +293,38 @@ export default function ObjectsView() {
       key: 'actions',
       label: '',
       style: { width: '48px' },
-      render: (item) => (
-        <ActionMenu
-          items={[
-            { key: 'view', label: t('common.view'), onClick: () => void openDetail(item) },
-            { key: 'edit', label: t('common.edit'), onClick: () => void openEdit(item) },
-            { key: 'json', label: t('common.viewJson'), onClick: () => void openJson(item) },
-            {
-              key: 'download',
-              label: t('objects.downloadPayload'),
-              onClick: () => window.open(client.objectUrl(container, item.Key), '_blank', 'noopener'),
-            },
-            { key: 'delete', label: t('common.delete'), variant: 'danger', onClick: () => setDeleteTarget(item) },
-          ]}
-        />
-      ),
+      render: (item) => {
+        // The empty key cannot be addressed by object routes (D40): those actions are disabled and the
+        // console, which can send "Key": "", is offered instead.
+        const gate = emptyKeyGate(objectKeyOf(item), t);
+        return (
+          <ActionMenu
+            items={[
+              ...(isEmptyKey(objectKeyOf(item))
+                ? [{ key: 'console', label: t('keys.openConsole'), onClick: () => openEmptyKeyConsole(item) }]
+                : []),
+              { key: 'view', label: t('common.view'), onClick: () => void openDetail(item), ...gate },
+              ...(item.ValueType && item.ValueType !== 'String'
+                ? [{ key: 'editValue', label: t('editor.editValue'), onClick: () => void openValueEditor(item), ...gate }]
+                : []),
+              { key: 'edit', label: t('common.edit'), onClick: () => void openEdit(item), ...gate },
+              { key: 'json', label: t('common.viewJson'), onClick: () => void openJson(item), ...gate },
+              {
+                key: 'download',
+                label: t('objects.downloadPayload'),
+                onClick: () => window.open(client.objectUrl(container, objectKeyOf(item)), '_blank', 'noopener'),
+                ...gate,
+              },
+              { key: 'delete', label: t('common.delete'), variant: 'danger', onClick: () => setDeleteTarget(item), ...gate },
+            ]}
+          />
+        );
+      },
     },
   ];
 
   // The selected container's rollup comes from the statistics envelope, which carries a per-container
-  // object count and size — cheaper and more complete than re-reading the container here.
+  // object count and size: cheaper and more complete than re-reading the container here.
   const containerStats = container ? (stats?.Containers ?? []).find((entry) => entry.Name === container) : null;
 
   return (
@@ -237,10 +335,16 @@ export default function ObjectsView() {
         subtitle={t('objects.subtitle')}
         actions={
           container ? (
-            <button type="button" className="button-primary" onClick={() => setUploadOpen(true)}>
-              <UploadIcon size={16} />
-              {t('objects.upload')}
-            </button>
+            <>
+              <button type="button" className="button-secondary" onClick={() => setEditorTarget({ key: null, envelope: null })}>
+                <PlusIcon size={16} />
+                {t('editor.newValue')}
+              </button>
+              <button type="button" className="button-primary" onClick={() => setUploadOpen(true)}>
+                <UploadIcon size={16} />
+                {t('objects.upload')}
+              </button>
+            </>
           ) : null
         }
       />
@@ -313,6 +417,26 @@ export default function ObjectsView() {
                   onChange={(event) => setFilters({ ...filters, prefix: event.target.value })}
                 />
               </Field>
+              <Field id="filter-type" label={t('objects.filterType')}>
+                <select
+                  id="filter-type"
+                  value={filters.valueType}
+                  onChange={(event) => {
+                    // A type is a single choice, so it applies at once rather than waiting for Apply.
+                    const next = { ...filters, valueType: event.target.value };
+                    setFilters(next);
+                    setPageNumber(1);
+                    void load(next, 1, pageSize);
+                  }}
+                >
+                  <option value="">{t('valueTypes.all')}</option>
+                  {VALUE_TYPES.map((type) => (
+                    <option key={type} value={type}>
+                      {typeLabel(type)}
+                    </option>
+                  ))}
+                </select>
+              </Field>
               <Field id="filter-labels" label={t('objects.filterLabels')}>
                 <ChipInput
                   id="filter-labels"
@@ -333,6 +457,12 @@ export default function ObjectsView() {
             </FilterGrid>
           </Card>
 
+          <Card>
+            <Collapsible title={t('console.title')} meta={t('console.containerMeta', { container })} defaultOpen={false}>
+              <CommandConsole container={container} onExecuted={() => void load()} />
+            </Collapsible>
+          </Card>
+
           <TableFrame
             columns={columns}
             items={page.items}
@@ -347,8 +477,8 @@ export default function ObjectsView() {
             onRefresh={() => void load()}
             loading={loading}
             storageKey="objects"
-            emptyMessage={filters.prefix || filters.labels.length ? t('objects.noMatches') : t('objects.empty')}
-            rowId={(item) => item.Key}
+            emptyMessage={filters.prefix || filters.labels.length || filters.valueType ? t('objects.noMatches') : t('objects.empty')}
+            rowId={(item) => keyId(objectKeyOf(item))}
             onRowClick={(item) => void openDetail(item)}
           />
         </>
@@ -365,15 +495,31 @@ export default function ObjectsView() {
         }}
       />
 
-      <ObjectDetailModal
+      <ObjectValueModal
         detail={detail}
         container={container}
-        onClose={() => setDetail(null)}
+        initialTab={detailTab}
+        onClose={closeDetail}
         onDelete={(item) => {
-          setDetail(null);
+          closeDetail();
           setDeleteTarget(item);
         }}
-        onExpiryChanged={() => refreshDetail(detail.Key)}
+        onEditValue={(item) => void openValueEditor(item)}
+        onExpiryChanged={() => refreshDetail(objectKeyOf(detail))}
+        onChanged={() => void load()}
+      />
+
+      <EnvelopeEditor
+        open={Boolean(editorTarget)}
+        container={container}
+        objectKey={editorTarget?.key ?? null}
+        envelope={editorTarget?.envelope ?? null}
+        onClose={() => setEditorTarget(null)}
+        onSaved={async (savedKey) => {
+          setEditorTarget(null);
+          await load();
+          if (detail && keyId(objectKeyOf(detail)) === keyId(savedKey)) await refreshDetail(savedKey);
+        }}
       />
 
       <EditMetadataModal
@@ -390,7 +536,7 @@ export default function ObjectsView() {
         open={Boolean(jsonTarget)}
         onClose={() => setJsonTarget(null)}
         type={t('common.typeObject')}
-        id={jsonTarget?.Key}
+        id={jsonTarget ? formatKeyRef(objectKeyOf(jsonTarget)).text : undefined}
         value={jsonTarget}
       />
 
@@ -398,7 +544,7 @@ export default function ObjectsView() {
         open={Boolean(deleteTarget)}
         danger
         title={t('common.delete')}
-        message={deleteTarget ? t('objects.deleteConfirm', { key: deleteTarget.Key }) : ''}
+        message={deleteTarget ? t('objects.deleteConfirm', { key: formatKeyRef(objectKeyOf(deleteTarget)).text }) : ''}
         confirmLabel={t('common.delete')}
         onConfirm={submitDelete}
         onCancel={() => setDeleteTarget(null)}

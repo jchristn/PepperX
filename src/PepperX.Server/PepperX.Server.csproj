@@ -5,6 +5,10 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <Description>PepperX server host and protocol surfaces (REST, S3, RESP, WebSockets, MCP).</Description>
     <RootNamespace>PepperX.Server</RootNamespace>
+    <!-- M21: Server GC. Under 50 RESP connections workstation GC ran gen1 and gen2 collections on one thread and
+         held pipelined throughput to a third of Server GC's. Opt out with DOTNET_gcServer=0. -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
   </PropertyGroup>
 
   <ItemGroup>
@@ -19,6 +23,12 @@
 
   <ItemGroup>
     <ProjectReference Include="..\PepperX.Core\PepperX.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- COMMAND INFO and COMMAND DOCS of the pinned Redis, captured by tests/resp/capture_command_table.py. -->
+    <EmbeddedResource Include="Api\Resp\Metadata\command-info.resp3" LogicalName="PepperX.Server.Resp.command-info.resp3" />
+    <EmbeddedResource Include="Api\Resp\Metadata\command-docs.resp3" LogicalName="PepperX.Server.Resp.command-docs.resp3" />
   </ItemGroup>
 
   <ItemGroup>

@@ -7,12 +7,12 @@
 
 import React from 'react';
 
-export default function PageHeader({ title, subtitle = null, actions = null, breadcrumb = null }) {
+export default function PageHeader({ title, subtitle = null, actions = null, breadcrumb = null, titleId = undefined }) {
   return (
     <header className="page-header">
       <div className="page-header-text">
         {breadcrumb ? <div className="page-breadcrumb">{breadcrumb}</div> : null}
-        <h1 className="page-title">{title}</h1>
+        <h1 className="page-title" id={titleId}>{title}</h1>
         {subtitle ? <p className="page-subtitle">{subtitle}</p> : null}
       </div>
       {actions ? <div className="page-header-actions">{actions}</div> : null}

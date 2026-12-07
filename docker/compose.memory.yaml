@@ -1,0 +1,193 @@
+# PepperX in Memory mode: one node that keeps everything in process memory, the dashboard, and an
+# optional observability stack. No PostgreSQL and no extent volume.
+#
+#   cd docker && docker compose -f compose.memory.yaml up -d
+#   open http://localhost:3010  and connect to  http://localhost:8100
+#   redis-cli -p 6381 PING
+#
+# A Memory-mode node does not persist anything. Stopping, restarting, or recreating the node container
+# loses every object, hash, stream, and the rest. Use compose.yaml (Durable mode) for data you need to
+# keep. See MEMORY_MODE.md and docker/README.md.
+#
+# Memory mode is single node by design (D2 in V020_PLAN.md): with no shared database a Memory node has
+# no peers to coordinate with. Two Memory nodes behind a load balancer are two unrelated datasets,
+# which is why this file has no "cluster" profile.
+#
+# This file reads docker/.env like compose.yaml does, but every host port it publishes has its own
+# variable with a default that differs from the Durable stack, so the two stacks can run side by side
+# on one host without editing anything:
+#
+#   Durable (compose.yaml)          Memory (this file)
+#   REST 8000, S3 8001, WS 8002     REST 8100, S3 8101, WS 8102
+#   MCP 8003/8004, RESP 6379        MCP 8103/8104, RESP 6381
+#   dashboard 3000, Grafana 3001    dashboard 3010, Grafana 3011
+#
+# COMPOSE_PROFILES in .env applies here too. Only "telemetry" means anything to this file ("cluster"
+# is ignored, there is no second node). Its containers, volumes, and network are prefixed with the
+# project name pepperx-memory, so they never collide with the Durable stack's.
+#
+# The node needs a server image of version 0.2.0 or later: earlier images have no Memory mode and exit
+# at startup. PEPPERX_MEMORY_VERSION picks the tag (it falls back to PEPPERX_VERSION).
+#
+# There is no authentication anywhere in this stack. Do not publish these ports to a public network.
+
+name: ${PEPPERX_MEMORY_PROJECT_NAME:-pepperx-memory}
+
+services:
+  node:
+    image: ${PEPPERX_SERVER_IMAGE:-jchristn77/pepperx-server}:${PEPPERX_MEMORY_VERSION:-${PEPPERX_VERSION:-v0.2.0}}
+    container_name: ${PEPPERX_MEMORY_PROJECT_NAME:-pepperx-memory}-node
+    restart: unless-stopped
+    # The container's memory limit. The node's own limit, Storage.Memory.MaxMemoryBytes, defaults to 0,
+    # which means 75% of the memory the .NET runtime may use. In a container the runtime's heap limit is
+    # itself 75% of the cgroup limit, so with the default 2g the node caps its data at about 1.1 GiB
+    # (1207959552 bytes, shown in the startup line) and keeps the rest for the runtime, buffers, and
+    # request history. Set PEPPERX_MEMORY_MAX_BYTES to choose the data limit exactly.
+    mem_limit: ${PEPPERX_MEMORY_LIMIT:-2g}
+    environment:
+      # Selects Memory mode for both Storage.Driver and Database.Type (D1). The mounted settings file says
+      # the same thing; the variable makes the mode visible in `docker inspect` and wins if they differ.
+      PEPPERX_MODE: Memory
+      # 0 = automatic (see mem_limit above). A number is a byte count (16 MiB to 1 TiB).
+      PEPPERX_MEMORY_MAX_BYTES: "${PEPPERX_MEMORY_MAX_BYTES:-0}"
+      # Redis's names: noeviction, allkeys-lru, allkeys-lfu, allkeys-random, volatile-lru,
+      # volatile-lfu, volatile-random, volatile-ttl.
+      PEPPERX_MEMORY_EVICTION_POLICY: "${PEPPERX_MEMORY_EVICTION_POLICY:-noeviction}"
+      PEPPERX_TELEMETRY_ENABLED: "${PEPPERX_TELEMETRY_ENABLED:-true}"
+      PEPPERX_TELEMETRY_OTLP_ENDPOINT: "${PEPPERX_MEMORY_OTLP_ENDPOINT:-http://otel-collector:4317}"
+      PEPPERX_TELEMETRY_OTLP_PROTOCOL: "${PEPPERX_OTLP_PROTOCOL:-grpc}"
+    ports:
+      - "${PEPPERX_MEMORY_REST_PORT:-8100}:8000"       # REST
+      - "${PEPPERX_MEMORY_S3_PORT:-8101}:8001"         # S3
+      - "${PEPPERX_MEMORY_WS_PORT:-8102}:8002"         # WebSockets
+      - "${PEPPERX_MEMORY_MCP_HTTP_PORT:-8103}:8003"   # MCP over HTTP
+      - "${PEPPERX_MEMORY_MCP_TCP_PORT:-8104}:8004"    # MCP over TCP
+      - "${PEPPERX_MEMORY_RESP_PORT:-6381}:6379"       # Redis RESP
+    volumes:
+      # Read-write so the Settings page can persist edits (see config/README.md). This is the only file
+      # the node writes outside its memory; the data itself is never written anywhere.
+      - ./config/memory.json:/app/pepperx.json
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/v1.0/api/health"]
+      interval: 5s
+      timeout: 5s
+      start_period: 10s
+      retries: 2
+    networks:
+      - pepperx
+
+  dashboard:
+    image: ${PEPPERX_DASHBOARD_IMAGE:-jchristn77/pepperx-dashboard}:${PEPPERX_MEMORY_VERSION:-${PEPPERX_VERSION:-v0.2.0}}
+    container_name: ${PEPPERX_MEMORY_PROJECT_NAME:-pepperx-memory}-dashboard
+    restart: unless-stopped
+    environment:
+      # The browser resolves this address, so it is the host port of the node's REST listener.
+      PEPPERX_SERVER_URL: "${PEPPERX_MEMORY_DASHBOARD_SERVER_URL:-http://127.0.0.1:8100}"
+    ports:
+      - "${PEPPERX_MEMORY_DASHBOARD_PORT:-3010}:80"
+    networks:
+      - pepperx
+
+  # ---------------------------------------------------------------------------------------------------
+  # Observability stack, the "telemetry" profile, identical to the Durable stack's and built from the
+  # same config files. Leave the profile out and set PEPPERX_MEMORY_OTLP_ENDPOINT to send telemetry
+  # somewhere else, for example http://host.docker.internal:4317 for the Durable stack's collector.
+  # ---------------------------------------------------------------------------------------------------
+
+  otel-collector:
+    profiles: ["telemetry"]
+    image: otel/opentelemetry-collector-contrib:0.115.1
+    container_name: ${PEPPERX_MEMORY_PROJECT_NAME:-pepperx-memory}-otel-collector
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "${PEPPERX_MEMORY_OTLP_GRPC_PORT:-4327}:4317"
+      - "${PEPPERX_MEMORY_OTLP_HTTP_PORT:-4328}:4318"
+    depends_on:
+      - prometheus
+      - tempo
+      - loki
+    networks:
+      - pepperx
+
+  prometheus:
+    profiles: ["telemetry"]
+    image: prom/prometheus:v3.1.0
+    container_name: ${PEPPERX_MEMORY_PROJECT_NAME:-pepperx-memory}-prometheus
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yaml"
+      - "--storage.tsdb.retention.time=15d"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./prometheus/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "${PEPPERX_MEMORY_PROMETHEUS_PORT:-9091}:9090"
+    networks:
+      - pepperx
+
+  tempo:
+    profiles: ["telemetry"]
+    image: grafana/tempo:2.7.0
+    container_name: ${PEPPERX_MEMORY_PROJECT_NAME:-pepperx-memory}-tempo
+    restart: unless-stopped
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    ports:
+      - "${PEPPERX_MEMORY_TEMPO_PORT:-3201}:3200"
+    networks:
+      - pepperx
+
+  loki:
+    profiles: ["telemetry"]
+    image: grafana/loki:3.3.2
+    container_name: ${PEPPERX_MEMORY_PROJECT_NAME:-pepperx-memory}-loki
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes:
+      - ./loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki-data:/loki
+    ports:
+      - "${PEPPERX_MEMORY_LOKI_PORT:-3101}:3100"
+    networks:
+      - pepperx
+
+  grafana:
+    profiles: ["telemetry"]
+    image: grafana/grafana:11.4.0
+    container_name: ${PEPPERX_MEMORY_PROJECT_NAME:-pepperx-memory}-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_DEFAULT_THEME: dark
+      GF_INSTALL_PLUGINS: ""
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "${PEPPERX_MEMORY_GRAFANA_PORT:-3011}:3000"
+    depends_on:
+      - prometheus
+      - tempo
+      - loki
+    networks:
+      - pepperx
+
+volumes:
+  prometheus-data:
+  tempo-data:
+  loki-data:
+  grafana-data:
+
+networks:
+  pepperx:
+    driver: bridge

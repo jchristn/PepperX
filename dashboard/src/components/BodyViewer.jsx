@@ -2,10 +2,10 @@
  * Read-only viewer for an arbitrary HTTP body (JSON, XML, or plain text) with a pretty-print toggle.
  *
  * Nodes answer some surfaces in JSON and others (S3) in XML, and captured request/response bodies arrive
- * exactly as they went over the wire — often minified. This component detects the format and offers a
+ * exactly as they went over the wire, often minified. This component detects the format and offers a
  * one-click switch between the raw bytes and an indented view, so an operator can read a wall-of-text
  * payload without leaving the console. JSON keeps the coloring from {@link JsonViewer}; XML and plain
- * text render in a monospace block. Formatting never mutates the source — the toggle only changes display.
+ * text render in a monospace block. Formatting never mutates the source; the toggle only changes display.
  */
 
 import React, { useMemo, useState } from 'react';
@@ -73,7 +73,7 @@ export function prettyXml(xml) {
 
 /**
  * Pretty-print a body according to its detected kind. Returns the input unchanged for plain text or when
- * formatting fails, so it is always safe to call — including on the value of an editable input.
+ * formatting fails, so it is always safe to call, including on the value of an editable input.
  */
 export function formatBody(text, contentType = '') {
   const kind = detectBodyKind(text, contentType);

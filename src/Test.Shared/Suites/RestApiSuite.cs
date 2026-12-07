@@ -69,7 +69,7 @@ namespace Test.Shared.Suites
                         Check.True(list.IsSuccessStatusCode, "empty uploads list ok");
                         Check.True((await list.Content.ReadAsStringAsync(ct)).Contains("uploads", StringComparison.OrdinalIgnoreCase), "uploads page shape");
 
-                        // Abort is idempotent — aborting an unknown upload succeeds (204).
+                        // Abort is idempotent: aborting an unknown upload succeeds (204).
                         HttpResponseMessage abort = await (await ClientAsync(ct)).DeleteAsync("/v1.0/containers/" + name + "/multipart-uploads/mpu_does_not_exist", ct);
                         Check.Equal(HttpStatusCode.NoContent, abort.StatusCode, "abort unknown upload is no-op");
 
@@ -78,6 +78,27 @@ namespace Test.Shared.Suites
                         Check.Equal(HttpStatusCode.NotFound, missing.StatusCode, "missing container 404");
 
                         await (await ClientAsync(ct)).DeleteAsync("/v1.0/containers/" + name, ct);
+                    }),
+
+                    new TestCaseDescriptor("RestApi", "HeadContentLength", "HEAD on a string object sends the Content-Length a GET would", async ct =>
+                    {
+                        HttpClient client = await ClientAsync(ct);
+                        string name = DbTest.NewContainerName();
+                        await client.PutAsync("/v1.0/containers", Json("{\"Name\":\"" + name + "\"}"), ct);
+                        try
+                        {
+                            await client.PutAsync("/v1.0/containers/" + name + "/object?key=h", new ByteArrayContent(Encoding.UTF8.GetBytes("hello world")), ct);
+                            using (HttpRequestMessage head = new HttpRequestMessage(HttpMethod.Head, "/v1.0/containers/" + name + "/object?key=h"))
+                            using (HttpResponseMessage response = await client.SendAsync(head, ct))
+                            {
+                                Check.Equal(HttpStatusCode.OK, response.StatusCode, "HEAD 200");
+                                Check.Equal(11L, response.Content.Headers.ContentLength ?? -1, "Content-Length is the object size");
+                            }
+                        }
+                        finally
+                        {
+                            await client.DeleteAsync("/v1.0/containers/" + name + "?force=true", ct);
+                        }
                     }),
 
                     new TestCaseDescriptor("RestApi", "MultipartLifecycle", "Multipart initiate, upload part, copy part, list parts, complete, and read over REST", async ct =>

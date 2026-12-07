@@ -70,7 +70,8 @@ namespace PepperX.Server.Api.Websockets
 
         /// <summary>
         /// Subscribe this connection to object events. Body: an ObjectEventFilter (Containers, KeyPrefix,
-        /// EventTypes; all optional). Matching events are then pushed as Notification messages.
+        /// EventTypes, ValueTypes; all optional). Matching events are then pushed as Notification messages; an
+        /// in-place change of a structured value arrives as Modified with ValueType and Command (D22).
         /// </summary>
         Subscribe,
 
@@ -78,6 +79,71 @@ namespace PepperX.Server.Api.Websockets
         /// End a subscription. Body: { "SubscriptionId": "sub_..." }, or no body to end every subscription on
         /// this connection.
         /// </summary>
-        Unsubscribe
+        Unsubscribe,
+
+        /// <summary>
+        /// Run one data-type command (D13). Container: the container (created if missing). Key: the key, or none
+        /// for a keyless command. Body: { "Command": "HINCRBY", "Arguments": [ "visits", 1 ] } (optional
+        /// ArgumentEncoding). Result: { "Reply": ... } exactly as REST POST /command returns it.
+        /// </summary>
+        Command,
+
+        /// <summary>
+        /// Run commands atomically, as MULTI/EXEC (D10, D13). Container: the container. Body: { "Watch": [ { "Key",
+        /// "Version" } ], "Commands": [ { "Key", "Command", "Arguments" } ] }. Result: { "Executed": true,
+        /// "Replies": [ ... ] }, or Executed false when a watched key changed, as REST POST /transaction returns it.
+        /// </summary>
+        Transaction,
+
+        /// <summary>
+        /// Take a backup (D37). Body: a BackupCreateRequest (Name, Container, RetentionDays; all optional); the
+        /// envelope's Container is used when the body names none. Answers 201 with the completed backup. Memory mode
+        /// answers 409 NotSupportedInMode, as do the other backup operations.
+        /// </summary>
+        BackupCreate,
+
+        /// <summary>
+        /// List backups, newest first. Body: a BackupListRequest (MaxResults, ContinuationToken, Container).
+        /// </summary>
+        BackupList,
+
+        /// <summary>
+        /// Read a backup. Key: the backup identifier.
+        /// </summary>
+        BackupRead,
+
+        /// <summary>
+        /// Delete a backup. Key: the backup identifier. Answers 204.
+        /// </summary>
+        BackupDelete,
+
+        /// <summary>
+        /// Restore a backup. Key: the backup identifier. Body: a BackupRestoreRequest (TargetContainer,
+        /// SourceContainer, ClearTarget; all optional).
+        /// </summary>
+        BackupRestore,
+
+        /// <summary>
+        /// The memory report (<c>GET /v1.0/admin/memory</c>); <c>Applicable</c> false in Durable mode.
+        /// </summary>
+        Memory,
+
+        /// <summary>
+        /// The largest keys by accounted bytes (<c>GET /v1.0/admin/memory/top-keys</c>); Body may carry
+        /// <c>Count</c>, <c>Container</c>, and <c>ValueType</c>.
+        /// </summary>
+        MemoryTopKeys,
+
+        /// <summary>
+        /// A live memory limit, eviction policy, or sampling change (<c>PUT /v1.0/admin/memory</c>); Memory mode only.
+        /// </summary>
+        MemoryUpdate,
+
+        /// <summary>
+        /// Analytics (M25.7): Body carries <c>View</c> (Series, Breakdown, Histogram, Gauges, Live, SlowRequests,
+        /// TopKeys, Catalog) and the REST query parameters as fields; the Result is the REST body of that view.
+        /// Reset is not offered over WebSockets.
+        /// </summary>
+        Analytics
     }
 }

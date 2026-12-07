@@ -4,6 +4,7 @@ namespace PepperX.Core.Enumeration
     using System.Collections.Generic;
     using System.Collections.Specialized;
     using System.Globalization;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// Query parameters for paginated, filtered enumeration of containers or objects.
@@ -98,6 +99,24 @@ namespace PepperX.Core.Enumeration
         /// all containers. Ignored by container-scoped enumerations.
         /// </summary>
         public List<string>? Containers { get; set; } = null;
+
+        /// <summary>
+        /// Restrict results to these value types (any of them). Null or empty means every type.
+        /// </summary>
+        public List<ValueTypeEnum>? ValueTypes { get; set; } = null;
+
+        /// <summary>
+        /// Exclusive lower bound on the key: only keys that sort after this value are returned. Keys compare by
+        /// code point (byte order of their UTF-8 form). Null means no bound. Meant for key-ordered enumerations.
+        /// </summary>
+        public string? KeyAfter { get; set; } = null;
+
+        /// <summary>
+        /// Inclusive lower bound on the key: only keys equal to or sorting after this value are returned. Keys
+        /// compare by code point (byte order of their UTF-8 form). Null means no bound. Meant for key-ordered
+        /// enumerations.
+        /// </summary>
+        public string? KeyAtOrAfter { get; set; } = null;
 
         #endregion
 
@@ -200,6 +219,22 @@ namespace PepperX.Core.Enumeration
                 if (String.Equals(ci, "true", StringComparison.OrdinalIgnoreCase) || ci == "1") result.CaseInsensitive = true;
                 else if (String.Equals(ci, "false", StringComparison.OrdinalIgnoreCase) || ci == "0") result.CaseInsensitive = false;
                 else throw new ArgumentException("caseInsensitive must be true, false, 1, or 0.");
+            }
+
+            string? valueTypes = query["valueType"] ?? query["valueTypes"];
+            if (!String.IsNullOrEmpty(valueTypes))
+            {
+                List<ValueTypeEnum> parsedTypes = new List<ValueTypeEnum>();
+                foreach (string segment in valueTypes.Split(','))
+                {
+                    string trimmed = segment.Trim();
+                    if (trimmed.Length == 0) continue;
+                    ValueTypeEnum parsedType;
+                    if (Int32.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out int _) || !Enum.TryParse<ValueTypeEnum>(trimmed, true, out parsedType))
+                        throw new ArgumentException("valueType must be a comma-separated list of value types (" + String.Join(", ", Enum.GetNames(typeof(ValueTypeEnum))) + ").");
+                    if (!parsedTypes.Contains(parsedType)) parsedTypes.Add(parsedType);
+                }
+                if (parsedTypes.Count > 0) result.ValueTypes = parsedTypes;
             }
 
             return result;

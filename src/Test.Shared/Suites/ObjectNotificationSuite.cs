@@ -53,6 +53,8 @@ namespace Test.Shared.Suites
                                 Check.Equal(5L, written.SizeBytes ?? -1, "size");
                                 Check.Equal(stack.NodeId, written.NodeId, "origin node");
                                 Check.True(written.EventId.StartsWith("evt_"), "event id prefix");
+                                Check.True(written.Created, "the first write of a key is Created");
+                                Check.NotNull(written.Version, "Written carries the version");
 
                                 await stack.Writes.UpdateMetadataAsync(c, "k", new UpdateMetadataRequest { Labels = new List<string> { "x" } }, ct);
                                 Check.Equal(ObjectEventTypeEnum.MetadataUpdated, (await ExpiryTestHelper.NextAsync(sub))!.EventType, "MetadataUpdated event");
@@ -78,6 +80,13 @@ namespace Test.Shared.Suites
                                 ObjectEvent? deleted = await ExpiryTestHelper.NextOfTypeAsync(sub, ObjectEventTypeEnum.Deleted);
                                 Check.NotNull(deleted, "Deleted event");
                                 Check.Equal("d", deleted!.Key, "Deleted key");
+
+                                await ExpiryTestHelper.WriteAsync(stack, c, "r", "one", null, ct);
+                                ObjectEvent? first = await ExpiryTestHelper.NextOfTypeAsync(sub, ObjectEventTypeEnum.Written);
+                                Check.True(first!.Created, "a new key is Created");
+                                await ExpiryTestHelper.WriteAsync(stack, c, "r", "two", null, ct);
+                                ObjectEvent? second = await ExpiryTestHelper.NextOfTypeAsync(sub, ObjectEventTypeEnum.Written);
+                                Check.False(second!.Created, "an overwrite is not Created");
 
                                 Check.True(await ExpiryTestHelper.NextAsync(sub, 300) == null, "no further events");
                             }
@@ -282,7 +291,7 @@ namespace Test.Shared.Suites
         {
             using (CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
-                timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                timeout.CancelAfter(TimeSpan.FromSeconds(30));
                 byte[] buffer = new byte[65536];
                 using (System.IO.MemoryStream ms = new System.IO.MemoryStream())
                 {

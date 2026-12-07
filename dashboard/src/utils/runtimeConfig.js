@@ -3,7 +3,7 @@
  *
  * A static bundle cannot read environment variables, so the container's entrypoint writes
  * `config.json` into the web root and this module fetches it before the app renders. That keeps one
- * image usable against any node — the alternative, baking the URL in at build time, would mean
+ * image usable against any node; the alternative, baking the URL in at build time, would mean
  * rebuilding to repoint the console.
  */
 

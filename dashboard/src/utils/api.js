@@ -6,6 +6,42 @@
  * are no credentials to attach.
  */
 
+import { keyBody, keyQuery, resolveKey } from './keys.js';
+
+export { keyQuery };
+
+/**
+ * The query string of a `/command` call: a non-empty text key stays in `?key=` as before M24; the empty
+ * key and binary keys travel in the body (see {@link commandBody}), because a query parameter cannot tell
+ * `""` from "no key".
+ */
+export function commandQuery(key) {
+  const resolved = resolveKey(key);
+  return resolved && resolved.text !== undefined && resolved.text !== '' ? `?${keyQuery(resolved.text)}` : '';
+}
+
+/**
+ * The body of a `/command` call: `{ Command, Arguments, ArgumentEncoding? }` plus `"Key": ""` for the empty
+ * key or `KeyBase64` for a binary key (M24.6). A keyless command (null key) carries neither.
+ */
+export function commandBody(key, command, args = [], { argumentEncoding } = {}) {
+  const body = { Command: command, Arguments: args };
+  if (argumentEncoding) body.ArgumentEncoding = argumentEncoding;
+  const resolved = resolveKey(key);
+  if (resolved && !(resolved.text !== undefined && resolved.text !== '')) Object.assign(body, keyBody(key));
+  return body;
+}
+
+/**
+ * A transaction command or watch entry with its key fields in wire form: an entry that gives `key` (any
+ * key reference) gets `Key` or `KeyBase64` in its place; an entry already in wire form is unchanged.
+ */
+export function normalizeKeyFields(entry) {
+  if (!entry || !Object.prototype.hasOwnProperty.call(entry, 'key')) return entry;
+  const { key, ...rest } = entry;
+  return { ...rest, ...keyBody(key) };
+}
+
 /** A normalized API error carrying the server's typed classification. */
 export class ApiError extends Error {
   constructor(status, errorType, message, body = null) {
@@ -74,7 +110,86 @@ export function toEnumerationBody(filters = {}) {
   if (filters.containers?.length) body.Containers = filters.containers;
   if (filters.createdAfterUtc) body.CreatedAfterUtc = filters.createdAfterUtc;
   if (filters.createdBeforeUtc) body.CreatedBeforeUtc = filters.createdBeforeUtc;
+  if (filters.valueTypes?.length) body.ValueTypes = filters.valueTypes;
   return body;
+}
+
+/** Content type of a structured-value envelope (D12): the JSON a read of a hash, list, stream, ... returns. */
+export const ENVELOPE_CONTENT_TYPE = 'application/vnd.pepperx.value+json';
+
+/** How many bytes of a string value the object viewer reads; the rest is offered as a download. */
+export const STRING_PREVIEW_BYTES = 65536;
+
+/**
+ * Whether an error is the server saying it does not know a command (for example `FT.SEARCH` on a node
+ * built before the Query Engine was integrated). Views use this to explain rather than show raw text.
+ */
+export function isUnknownCommandError(error) {
+  return Boolean(
+    error && error.errorType === 'CommandError' && /unknown command/i.test(String(error.message || '')),
+  );
+}
+
+/**
+ * Whether an error is the server refusing FT.CREATE because the container maps to a RESP database other
+ * than 0 (Redis's "Cannot create index on db != 0").
+ */
+export function isIndexDbZeroError(error) {
+  return Boolean(error && /cannot create index on db != 0/i.test(String(error.message || '')));
+}
+
+/** Whether an error means the route itself does not exist on this node (an older build). */
+export function isMissingRouteError(error) {
+  if (!error) return false;
+  if (error.status === 405) return true;
+  return error.status === 404 && /no matching route/i.test(String(error.message || ''));
+}
+
+/**
+ * Normalize the backup listing envelope (same shape as the object enumeration) into the paging shape
+ * every table uses, keeping the continuation token for the next page.
+ */
+function toBackupPage(payload) {
+  return {
+    items: payload?.Objects ?? [],
+    totalCount: payload?.TotalRecords ?? 0,
+    remaining: payload?.RecordsRemaining ?? 0,
+    continuationToken: payload?.ContinuationToken ?? null,
+    endOfResults: payload?.EndOfResults ?? true,
+  };
+}
+
+/**
+ * Turn whatever `GET /containers/{c}/indexes` answers (an array of names, an array of index objects, or
+ * an envelope holding either) into a sorted list of index names.
+ */
+export function toIndexNames(payload) {
+  const list = Array.isArray(payload) ? payload : payload?.Indexes ?? payload?.Objects ?? payload?.Reply ?? [];
+  return list
+    .map((entry) =>
+      typeof entry === 'string' ? entry : entry?.Name ?? entry?.IndexName ?? entry?.index_name ?? null,
+    )
+    .filter((name) => typeof name === 'string' && name.length > 0)
+    .sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * The dev-only analytics mock scenario, or null. On in a development build when
+ * `localStorage['pepperx.analyticsMock']` is set (`true`/`data`, `empty`, `disabled`, `partial`,
+ * `nokeys`), `?analyticsMock=` is in the page URL, or `VITE_PEPPERX_ANALYTICS_MOCK` is set. A production
+ * build compiles this to `null`, so the mock module is never bundled.
+ */
+export function analyticsMockScenario() {
+  if (!import.meta.env.DEV) return null;
+  let value = null;
+  try {
+    value = new URLSearchParams(window.location.search).get('analyticsMock') || window.localStorage.getItem('pepperx.analyticsMock');
+  } catch {
+    value = null;
+  }
+  value = value || import.meta.env.VITE_PEPPERX_ANALYTICS_MOCK || null;
+  if (!value || value === '0' || value === 'false' || value === 'off') return null;
+  return value === 'true' || value === '1' ? 'data' : value;
 }
 
 /** Client for a single PepperX node. */
@@ -88,7 +203,9 @@ export default class ApiClient {
   async _request(method, path, { body, headers = {}, raw = false, signal } = {}) {
     const init = { method, headers: { ...headers }, signal };
 
-    if (body !== undefined && body !== null && !(body instanceof Blob) && !(body instanceof Uint8Array)) {
+    // ArrayBuffer.isView, not instanceof Uint8Array: a byte array from another realm (a worker, a test
+    // environment) must still go out as bytes rather than be serialized as JSON.
+    if (body !== undefined && body !== null && !(body instanceof Blob) && !ArrayBuffer.isView(body)) {
       init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(body);
     } else if (body !== undefined && body !== null) {
@@ -228,7 +345,7 @@ export default class ApiClient {
   }
 
   /**
-   * List a container's in-progress multipart uploads — those initiated but never completed or
+   * List a container's in-progress multipart uploads: those initiated but never completed or
    * aborted. Returns the server's envelope ({ uploads, isTruncated, nextKeyMarker, nextUploadIdMarker });
    * the cap is high enough that the console shows every upload without paging. Fails 404 if the
    * container does not exist.
@@ -288,7 +405,7 @@ export default class ApiClient {
   // --------------------------------------------------------------- objects
 
   objectUrl(container, key) {
-    return `${this.baseUrl}/v1.0/containers/${encodeURIComponent(container)}/object?key=${encodeURIComponent(key)}`;
+    return `${this.baseUrl}/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}`;
   }
 
   writeObject(
@@ -312,7 +429,7 @@ export default class ApiClient {
     }
 
     const path =
-      `/v1.0/containers/${encodeURIComponent(container)}/object?key=${encodeURIComponent(key)}` +
+      `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}` +
       (noOverwrite ? '&nooverwrite=true' : '');
 
     return this._request('PUT', path, { body: data, headers });
@@ -321,14 +438,14 @@ export default class ApiClient {
   readObjectMetadata(container, key) {
     return this._request(
       'GET',
-      `/v1.0/containers/${encodeURIComponent(container)}/object/metadata?key=${encodeURIComponent(key)}`,
+      `/v1.0/containers/${encodeURIComponent(container)}/object/metadata?${keyQuery(key)}`,
     );
   }
 
   updateObjectMetadata(container, key, update) {
     return this._request(
       'PUT',
-      `/v1.0/containers/${encodeURIComponent(container)}/object/metadata?key=${encodeURIComponent(key)}`,
+      `/v1.0/containers/${encodeURIComponent(container)}/object/metadata?${keyQuery(key)}`,
       { body: update },
     );
   }
@@ -342,7 +459,7 @@ export default class ApiClient {
   updateObjectExpiry(container, key, request = {}) {
     return this._request(
       'PUT',
-      `/v1.0/containers/${encodeURIComponent(container)}/object/expiry?key=${encodeURIComponent(key)}`,
+      `/v1.0/containers/${encodeURIComponent(container)}/object/expiry?${keyQuery(key)}`,
       { body: request },
     );
   }
@@ -350,7 +467,7 @@ export default class ApiClient {
   deleteObject(container, key) {
     return this._request(
       'DELETE',
-      `/v1.0/containers/${encodeURIComponent(container)}/object?key=${encodeURIComponent(key)}`,
+      `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}`,
     );
   }
 
@@ -368,6 +485,199 @@ export default class ApiClient {
       body: toEnumerationBody(filters),
     });
     return toPage(payload);
+  }
+
+  /**
+   * Read an object as the viewer needs it. A structured value resolves to
+   * `{ kind: 'envelope', envelope, valueType, version, memberCount }`, paged by `offset` and `count`
+   * members. A string resolves to `{ kind: 'string', bytes, contentType, totalBytes, truncated, ... }`; only
+   * the first `previewBytes` are read when the caller already knows it is a string.
+   */
+  async readValue(container, key, { offset, count, valueType, previewBytes = STRING_PREVIEW_BYTES, signal } = {}) {
+    const paging = buildQuery({ offset, count });
+    const path = `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}${paging ? `&${paging.slice(1)}` : ''}`;
+    const headers = {};
+    if (valueType === 'String' && previewBytes > 0) headers.Range = `bytes=0-${previewBytes - 1}`;
+
+    let response;
+    try {
+      response = await this._request('GET', path, { headers, raw: true, signal });
+    } catch (caught) {
+      // An empty string cannot satisfy a range; read it again without one.
+      if (caught.status === 416 && headers.Range) return this.readValue(container, key, { offset, count, signal });
+      throw caught;
+    }
+
+    const contentType = response.headers.get('Content-Type') || '';
+    const type = response.headers.get('x-pepperx-value-type') || null;
+    const versionHeader = response.headers.get('x-pepperx-version');
+    const version = versionHeader === null ? null : Number(versionHeader);
+    const memberHeader = response.headers.get('x-pepperx-member-count');
+
+    if (contentType.toLowerCase().startsWith(ENVELOPE_CONTENT_TYPE)) {
+      const envelope = JSON.parse(await response.text());
+      return {
+        kind: 'envelope',
+        envelope,
+        valueType: envelope?.Type ?? type,
+        version,
+        memberCount: memberHeader !== null ? Number(memberHeader) : envelope?.Count ?? null,
+      };
+    }
+
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const range = response.headers.get('Content-Range');
+    const total = range && range.includes('/') ? Number(range.split('/')[1]) : bytes.length;
+    return {
+      kind: 'string',
+      bytes,
+      contentType,
+      valueType: type ?? 'String',
+      version,
+      totalBytes: Number.isFinite(total) ? total : bytes.length,
+      truncated: Number.isFinite(total) && total > bytes.length,
+    };
+  }
+
+  /**
+   * Create or replace a structured value from its envelope (an object, or the JSON text of one). The
+   * server validates it and answers 400 InvalidValueEnvelope naming the JSON path of the first problem.
+   */
+  writeEnvelope(container, key, envelope, { ttlSeconds, expiresUtc, noExpiry } = {}) {
+    const text = typeof envelope === 'string' ? envelope : JSON.stringify(envelope);
+    return this._request(
+      'PUT',
+      `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}`,
+      {
+        body: new TextEncoder().encode(text),
+        headers: { 'Content-Type': ENVELOPE_CONTENT_TYPE, ...expiryHeaders({ ttlSeconds, expiresUtc, noExpiry }) },
+      },
+    );
+  }
+
+  // -------------------------------------------------------------- commands
+
+  /**
+   * Run one data-type command (D13). `key` may be null for a keyless command such as `FT.SEARCH`; `""`
+   * is the empty key (D40) and a binary key travels as `KeyBase64` (M24.6), both in the body.
+   * Resolves to `{ Reply, ReplyEncoding? }`; a Redis error rejects with errorType `CommandError` and the
+   * Redis text as the message.
+   */
+  command(container, key, command, args = [], { argumentEncoding } = {}) {
+    return this._request('POST', `/v1.0/containers/${encodeURIComponent(container)}/command${commandQuery(key)}`, {
+      body: commandBody(key, command, args, { argumentEncoding }),
+    });
+  }
+
+  /**
+   * Run commands as one MULTI/EXEC. `commands` are `{ Key, Command, Arguments }` (or `{ KeyBase64, ... }`
+   * for a binary key; `"Key": ""` is the empty key); `watch` is an optional list of `{ Key, Version }` or
+   * `{ KeyBase64, Version }`. Entries may instead give `key` as any key reference, which is turned into
+   * `Key` or `KeyBase64` (M24.6). Resolves to `{ Executed, Replies }`.
+   */
+  transaction(container, commands, watch = null) {
+    const body = { Commands: commands.map(normalizeKeyFields) };
+    if (watch?.length) body.Watch = watch.map(normalizeKeyFields);
+    return this._request('POST', `/v1.0/containers/${encodeURIComponent(container)}/transaction`, { body });
+  }
+
+  // ---------------------------------------------------------------- search
+
+  /**
+   * The search index names of a container. Uses `GET /containers/{c}/indexes` and falls back to
+   * `FT._LIST` through the command endpoint on a node that has no such route.
+   */
+  async listIndexes(container) {
+    try {
+      return toIndexNames(await this._request('GET', `/v1.0/containers/${encodeURIComponent(container)}/indexes`));
+    } catch (caught) {
+      if (!isMissingRouteError(caught)) throw caught;
+      const result = await this.command(container, null, 'FT._LIST');
+      return toIndexNames(result?.Reply ?? []);
+    }
+  }
+
+  /** One index's `FT.INFO` fields as JSON, with the same fallback as {@link listIndexes}. */
+  async indexInfo(container, name) {
+    try {
+      return await this._request(
+        'GET',
+        `/v1.0/containers/${encodeURIComponent(container)}/indexes/${encodeURIComponent(name)}`,
+      );
+    } catch (caught) {
+      if (!isMissingRouteError(caught)) throw caught;
+      const result = await this.command(container, null, 'FT.INFO', [name]);
+      return result?.Reply ?? null;
+    }
+  }
+
+  /**
+   * `FT.CREATE name ...definition` through the command endpoint, where `definition` is everything after
+   * the name (`ON HASH PREFIX 1 doc: SCHEMA title TEXT`). The server refuses a container mapped to a RESP
+   * database other than 0 with Redis's "Cannot create index on db != 0" (see {@link isIndexDbZeroError}).
+   */
+  createIndex(container, name, definition = []) {
+    return this.command(container, null, 'FT.CREATE', [name, ...definition]);
+  }
+
+  /** `FT.DROPINDEX name [DD]`; `deleteDocuments` also deletes the indexed keys. */
+  dropIndex(container, name, { deleteDocuments = false } = {}) {
+    return this.command(container, null, 'FT.DROPINDEX', deleteDocuments ? [name, 'DD'] : [name]);
+  }
+
+  /** `FT.SEARCH index query ...options` through the command endpoint. */
+  searchIndex(container, index, query, options = []) {
+    return this.command(container, null, 'FT.SEARCH', [index, query, ...options]);
+  }
+
+  /** `FT.AGGREGATE index query ...pipeline` through the command endpoint. */
+  aggregateIndex(container, index, query, pipeline = []) {
+    return this.command(container, null, 'FT.AGGREGATE', [index, query, ...pipeline]);
+  }
+
+  // --------------------------------------------------------------- backups
+
+  /** One page of backups, newest first. Memory mode rejects with 409 NotSupportedInMode. */
+  async listBackups({ maxResults = 100, continuationToken, container } = {}) {
+    const payload = await this._request(
+      'GET',
+      `/v1.0/backups${buildQuery({ maxResults, continuationToken, container })}`,
+    );
+    return toBackupPage(payload);
+  }
+
+  /**
+   * Create a backup of one container (`container`) or the whole node (no container). With `async` the
+   * server answers 202 at once with the backup in state Creating; poll {@link readBackup} for progress.
+   */
+  createBackup({ name, container, retentionDays } = {}, { async: runAsync = false } = {}) {
+    const body = {};
+    if (name) body.Name = name;
+    if (container) body.Container = container;
+    if (retentionDays !== undefined && retentionDays !== null && retentionDays !== '') {
+      body.RetentionDays = Number(retentionDays);
+    }
+    return this._request('POST', `/v1.0/backups${runAsync ? '?async=true' : ''}`, { body });
+  }
+
+  readBackup(id) {
+    return this._request('GET', `/v1.0/backups/${encodeURIComponent(id)}`);
+  }
+
+  deleteBackup(id) {
+    return this._request('DELETE', `/v1.0/backups/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Restore a backup. No `targetContainer` restores each object into the container it came from;
+   * `sourceContainer` picks one container of a whole-node backup; `clearTarget` empties each target first.
+   * Resolves to the restore summary (ObjectsRestored, StructuredRestored, ExpiredSkipped, Failed, ...).
+   */
+  restoreBackup(id, { targetContainer, sourceContainer, clearTarget = false } = {}) {
+    const body = { ClearTarget: Boolean(clearTarget) };
+    if (targetContainer) body.TargetContainer = targetContainer;
+    if (sourceContainer) body.SourceContainer = sourceContainer;
+    return this._request('POST', `/v1.0/backups/${encodeURIComponent(id)}/restore`, { body });
   }
 
   // ----------------------------------------------------------------- admin
@@ -399,9 +709,33 @@ export default class ApiClient {
     return this._request('PUT', '/v1.0/admin/settings/raw', { body: settings });
   }
 
-  /** Ask the node to exit so a container restart policy brings it back up on the new settings. */
-  restartServer() {
-    return this._request('POST', '/v1.0/admin/restart', { body: {} });
+  /**
+   * Ask the node to exit so a container restart policy brings it back up on the new settings. A
+   * Memory-mode node discards every key, so it refuses (409 DataLossConfirmationRequired, with the keys
+   * and bytes it would discard) unless `confirmDataLoss` is true.
+   */
+  restartServer({ confirmDataLoss = false } = {}) {
+    return this._request('POST', `/v1.0/admin/restart${confirmDataLoss ? '?confirmDataLoss=true' : ''}`, {
+      body: {},
+    });
+  }
+
+  /**
+   * The memory report. A Memory-mode node reports its limit, usage, policy, per-type and per-container
+   * usage, and counters; a Durable node answers with `Applicable: false`.
+   */
+  memoryStats() {
+    return this._request('GET', '/v1.0/admin/memory');
+  }
+
+  /** Change the memory limit, eviction policy, or sampling at once (Memory mode only; 409 in Durable). */
+  updateMemory(update) {
+    return this._request('PUT', '/v1.0/admin/memory', { body: update });
+  }
+
+  /** The largest keys by accounted bytes, largest first (Memory mode; `Applicable: false` in Durable). */
+  memoryTopKeys({ count = 20, container, valueType } = {}) {
+    return this._request('GET', `/v1.0/admin/memory/top-keys${buildQuery({ count, container, valueType })}`);
   }
 
   rehydrate(mode) {
@@ -458,6 +792,116 @@ export default class ApiClient {
         toUtc: filters.toUtc,
       })}`,
     );
+  }
+
+  // -------------------------------------------------------------- analytics
+
+  /**
+   * Every analytics read (M25.6) goes through here: `GET /v1.0/admin/analytics/{route}` with the
+   * common query parameters. In the dev-only mock mode the answer comes from `analyticsMock.js`
+   * instead, shaped exactly like the contract, so the page works against a node without the routes.
+   */
+  async _analytics(method, route, query = {}) {
+    const path = `/v1.0/admin/analytics${route ? `/${route}` : ''}${buildQuery(query)}`;
+    const scenario = analyticsMockScenario();
+    if (import.meta.env.DEV && scenario) {
+      const { mockAnalyticsResponse } = await import('./analyticsMock.js');
+      if (!this._mockMode) {
+        // `pepperx.analyticsMockMode` (Durable or Memory) lets one node exercise both modes' panels.
+        let forced = null;
+        try {
+          forced = window.localStorage.getItem('pepperx.analyticsMockMode');
+        } catch {
+          forced = null;
+        }
+        const info = forced ? null : await this.serverInfo().catch(() => null);
+        this._mockMode = (forced || info?.Mode) === 'Memory' ? 'Memory' : 'Durable';
+      }
+      // A short delay so loading states are visible and request ordering behaves like a network.
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      const { status, body } = mockAnalyticsResponse(method, path, { mode: this._mockMode, scenario });
+      if (status >= 400) throw new ApiError(status, body?.Error ?? 'InternalError', body?.Message ?? `Request failed with status ${status}.`, JSON.stringify(body));
+      return body;
+    }
+    return this._request(method, path);
+  }
+
+  /** `GET /admin/analytics/series?metric=requests|errors|latency|throughput` (AnalyticsSeriesResponse). */
+  analyticsSeries(query = {}) {
+    return this._analytics('GET', 'series', query);
+  }
+
+  /** `GET /admin/analytics/breakdown?groupBy=&orderBy=&limit=` (AnalyticsBreakdownResponse). */
+  analyticsBreakdown(query = {}) {
+    return this._analytics('GET', 'breakdown', query);
+  }
+
+  /** `GET /admin/analytics/histogram?measure=ttfb|total|requestBytes|responseBytes`. */
+  analyticsHistogram(query = {}) {
+    return this._analytics('GET', 'histogram', query);
+  }
+
+  /** `GET /admin/analytics/gauges?metric=<AnalyticsGaugeEnum>[,...]&groupBy=` (AnalyticsGaugeResponse). */
+  analyticsGauges(query = {}) {
+    return this._analytics('GET', 'gauges', query);
+  }
+
+  /** `GET /admin/analytics/live` (AnalyticsLiveResponse): connections, uploads, capacity, read now. */
+  analyticsLive(query = {}) {
+    return this._analytics('GET', 'live', query);
+  }
+
+  /** `GET /admin/analytics/slow-requests?limit=` (AnalyticsSlowRequestPage). */
+  analyticsSlowRequests(query = {}) {
+    return this._analytics('GET', 'slow-requests', query);
+  }
+
+  /** `GET /admin/analytics/top-keys?container=&limit=` (AnalyticsTopKeysResponse). */
+  analyticsTopKeys(query = {}) {
+    return this._analytics('GET', 'top-keys', query);
+  }
+
+  /** `GET /admin/analytics/catalog` (AnalyticsCatalog): filter lists, tiers, storage, settings. */
+  analyticsCatalog(query = {}) {
+    return this._analytics('GET', 'catalog', query);
+  }
+
+  /** `DELETE /admin/analytics?confirm=true`: clears every tier. Without `confirm` the server answers 400. */
+  resetAnalytics({ confirm = false } = {}) {
+    return this._analytics('DELETE', '', confirm ? { confirm: 'true' } : {});
+  }
+
+  /**
+   * The Analytics settings block (`AnalyticsSettingsView` on `GET /admin/settings`), or null on a node
+   * that does not report one. In mock mode the defaults of M25.8 stand in.
+   */
+  async analyticsSettings() {
+    const settings = await this.serverSettings().catch(() => null);
+    if (settings?.Analytics) return settings.Analytics;
+    if (import.meta.env.DEV && analyticsMockScenario()) {
+      if (!this._mockSettings) {
+        const { MOCK_SETTINGS } = await import('./analyticsMock.js');
+        this._mockSettings = { ...MOCK_SETTINGS };
+      }
+      return this._mockSettings;
+    }
+    return null;
+  }
+
+  /**
+   * Save Analytics settings through the flat optional fields on `UpdateSettingsRequest`
+   * (`AnalyticsEnabled`, `AnalyticsFlushIntervalSeconds`, ...). Returns the new block.
+   */
+  async updateAnalyticsSettings(values) {
+    const flat = {};
+    for (const [name, value] of Object.entries(values)) flat[`Analytics${name}`] = value;
+    if (import.meta.env.DEV && analyticsMockScenario()) {
+      const current = await this.analyticsSettings();
+      this._mockSettings = { ...current, ...values };
+      return this._mockSettings;
+    }
+    const updated = await this._request('PUT', '/v1.0/admin/settings', { body: flat });
+    return updated?.Analytics ?? null;
   }
 
   // --------------------------------------------------------------- openapi

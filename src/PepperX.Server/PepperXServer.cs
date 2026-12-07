@@ -1,17 +1,24 @@
 namespace PepperX.Server
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core;
+    using PepperX.Core.Analytics;
     using PepperX.Core.Caching;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.Database;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Database.Postgresql;
     using PepperX.Core.Events;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Memory;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
-    using PepperX.Core.Storage.Disk;
+    using PepperX.Core.Storage;
     using PepperX.Core.Telemetry;
+    using PepperX.Server.Analytics;
     using PepperX.Server.Api.Mcp;
     using PepperX.Server.Api.Resp;
     using PepperX.Server.Api.Rest;
@@ -31,6 +38,187 @@ namespace PepperX.Server
     /// </summary>
     public sealed class PepperXServer
     {
+        #region Public-Members
+
+        /// <summary>
+        /// The server mode, derived from settings (D1, D23).
+        /// </summary>
+        public ServerModeEnum Mode
+        {
+            get
+            {
+                return _Mode;
+            }
+        }
+
+        /// <summary>
+        /// The data-type engine for structured values and the string, key, and server command families, or null
+        /// before start and on a node whose mode has no engine wired.
+        /// </summary>
+        public IDataTypeEngine? DataTypes
+        {
+            get
+            {
+                return _DataTypes;
+            }
+        }
+
+        /// <summary>
+        /// The shared Memory store in Memory mode; null in Durable mode.
+        /// </summary>
+        public MemoryStore? MemoryStore
+        {
+            get
+            {
+                return _MemoryStore;
+            }
+        }
+
+        /// <summary>
+        /// Whether the Durable expiry sweeper is running (never in Memory mode, where active expiry runs instead).
+        /// </summary>
+        public bool SweeperRunning
+        {
+            get
+            {
+                return _Sweeper != null;
+            }
+        }
+
+        /// <summary>
+        /// Whether the structured-value snapshot writer is running (Durable mode only).
+        /// </summary>
+        public bool SnapshotWriterRunning
+        {
+            get
+            {
+                return _Snapshots != null;
+            }
+        }
+
+        /// <summary>
+        /// Whether Memory-mode active expiry is running.
+        /// </summary>
+        public bool ActiveExpiryRunning
+        {
+            get
+            {
+                return _ActiveExpiry != null && _ActiveExpiry.IsRunning;
+            }
+        }
+
+        /// <summary>
+        /// The startup banner logged by <see cref="StartAsync"/>, naming the mode.
+        /// </summary>
+        public string StartupBanner
+        {
+            get
+            {
+                return _StartupBanner;
+            }
+        }
+
+        /// <summary>
+        /// The line logged by <see cref="StopAsync"/> in Memory mode naming the keys and bytes discarded; empty
+        /// before a stop and in Durable mode.
+        /// </summary>
+        public string ShutdownSummary
+        {
+            get
+            {
+                return _ShutdownSummary;
+            }
+        }
+
+        /// <summary>
+        /// The process exit the restart route calls (default <see cref="Environment.Exit"/>); replaceable so an
+        /// in-process test can observe a confirmed restart without ending the process.
+        /// </summary>
+        public Action<int> ExitProcess
+        {
+            get
+            {
+                return _ExitProcess;
+            }
+            set
+            {
+                _ExitProcess = value ?? Environment.Exit;
+            }
+        }
+
+        /// <summary>
+        /// Warnings logged at start for settings forced in Memory mode (D2).
+        /// </summary>
+        public IReadOnlyList<string> StartupWarnings
+        {
+            get
+            {
+                return _StartupWarnings;
+            }
+        }
+        /// <summary>
+        /// The Durable-mode data-type engine (PostgreSQL metadata), created by <see cref="StartAsync"/>, or null before
+        /// start and when the metadata driver has no member tables. Later phases dispatch RESP and REST data-type
+        /// commands through it.
+        /// </summary>
+        public PostgresqlDataTypeEngine? DurableEngine { get; private set; }
+
+        /// <summary>
+        /// The backup service (D37), available after start. In Memory mode it refuses every operation.
+        /// </summary>
+        public BackupService? Backups { get; private set; }
+
+        /// <summary>
+        /// The pub/sub broker (D18), available after start when RESP is enabled: in-process in Memory mode,
+        /// cluster-wide through PostgreSQL in Durable mode.
+        /// </summary>
+        public IPubSubBroker? PubSub { get; private set; }
+
+        /// <summary>
+        /// The blocking-command registry (D20), available after start when RESP is enabled.
+        /// </summary>
+        public BlockingRegistry? Blocking { get; private set; }
+
+        /// <summary>
+        /// The keyspace notifier (D19), available after start when RESP is enabled.
+        /// </summary>
+        public RespKeyspaceNotifier? KeyspaceNotifier { get; private set; }
+
+        /// <summary>
+        /// The object event bus, available after start.
+        /// </summary>
+        public ObjectEventBus? Events
+        {
+            get
+            {
+                return _Events;
+            }
+        }
+
+        /// <summary>
+        /// The memory surface (M13-03): memory report, top keys, live limit and policy changes; reports
+        /// <c>Applicable: false</c> in Durable mode. Null until started.
+        /// </summary>
+        public MemoryAdminService? MemoryAdmin { get; private set; }
+
+        /// <summary>
+        /// The settings update service behind <c>PUT /v1.0/admin/settings</c> (M13-04). Null until started.
+        /// </summary>
+        public SettingsUpdateService? SettingsUpdates { get; private set; }
+
+        /// <summary>
+        /// The watcher behind the rate-limited memory log lines and the Durable keyspace gauge (M15-05). Null until
+        /// started.
+        /// </summary>
+        public TelemetryMonitorService? TelemetryMonitor { get; private set; }
+
+        /// <summary>
+        /// Analytics host (M25): recorder, rollups, store, sampler, and queries.
+        /// </summary>
+        public AnalyticsHost? Analytics { get; private set; }
+
+        #endregion
+
         #region Private-Members
 
         private readonly string _Header = "[PepperXServer] ";
@@ -46,11 +234,12 @@ namespace PepperX.Server
         private readonly DateTime _StartUtc = DateTime.UtcNow;
 
         private IMetadataDatabaseDriver? _Db;
-        private DiskExtentStorageDriver? _Storage;
+        private IExtentStorageDriver? _Storage;
         private LocalLockRegistry? _LocalLocks;
         private ContainerCacheManager? _Cache;
         private NodeHeartbeatService? _Heartbeat;
         private JanitorService? _Janitor;
+        private StructuredSnapshotWriter? _Snapshots;
         private ExpirySweeperService? _Sweeper;
         private ObjectEventBus? _Events;
         private RequestHistoryCaptureService? _Capture;
@@ -59,6 +248,16 @@ namespace PepperX.Server
         private RespProtocolHandler? _RespHandler;
         private WebsocketProtocolHandler? _WsHandler;
         private McpProtocolHandler? _McpHandler;
+        private AnalyticsGaugeCollector? _AnalyticsGauges;
+        private ServerModeEnum _Mode = ServerModeEnum.Durable;
+        private MemoryStore? _MemoryStore;
+        private MemoryActiveExpiry? _ActiveExpiry;
+        private IDataTypeEngine? _DataTypes;
+        private string _StartupBanner = String.Empty;
+        private string _ShutdownSummary = String.Empty;
+        private readonly List<string> _StartupWarnings = new List<string>();
+        private Action<int> _ExitProcess = Environment.Exit;
+        private bool _TelemetryRegistered = false;
 
         #endregion
 
@@ -75,6 +274,7 @@ namespace PepperX.Server
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Logging = logging ?? throw new ArgumentNullException(nameof(logging));
             _NodeId = String.IsNullOrEmpty(settings.Cluster.NodeId) ? IdGenerator.GenerateNodeId() : settings.Cluster.NodeId;
+            _Mode = settings.GetMode();
         }
 
         #endregion
@@ -88,15 +288,36 @@ namespace PepperX.Server
         /// <returns>Task.</returns>
         public async Task StartAsync(CancellationToken token = default)
         {
-            _Db = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(_Settings.Database, _Logging, token).ConfigureAwait(false);
+            string? modeError;
+            if (!_Settings.ValidateMode(out modeError)) throw new InvalidOperationException(modeError);
 
-            _Storage = new DiskExtentStorageDriver(_Settings.Storage.Disk);
-            await _Storage.InitializeAsync(token).ConfigureAwait(false);
+            if (_Mode == ServerModeEnum.Memory)
+            {
+                ForceMemoryModeSettings();
+
+                // One store behind both drivers and the engine: objects written over REST, S3, RESP, and MCP are the
+                // same entries the data-type engine reads.
+                _MemoryStore = new MemoryStore(_Settings.Storage.Memory);
+                _MemoryStore.RequestHistoryCapacity = _Settings.RequestHistory.MemoryMaxEntries;
+                _Db = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(_Settings.Database, _MemoryStore, _Logging, token).ConfigureAwait(false);
+                _Storage = ExtentStorageDriverFactory.Create(_Settings.Storage, _MemoryStore);
+                await _Storage.InitializeAsync(token).ConfigureAwait(false);
+            }
+            else
+            {
+                _Db = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(_Settings.Database, _Logging, token).ConfigureAwait(false);
+                _Storage = await ExtentStorageDriverFactory.CreateAndInitializeAsync(_Settings.Storage, token).ConfigureAwait(false);
+            }
 
             _LocalLocks = new LocalLockRegistry();
-            _Cache = new ContainerCacheManager(_Logging);
+
+            // D21: in Memory mode the values already live in process memory, so no container cache is built; cache
+            // settings are accepted, stored, and reported with Applicable false.
+            _Cache = _Mode == ServerModeEnum.Memory ? new ContainerCacheManager(_Logging, true) : new ContainerCacheManager(_Logging);
             _Events = new ObjectEventBus(_Settings.Notifications, _NodeId, _Db, _Logging);
             await _Events.StartAsync(null, token).ConfigureAwait(false);
+
+            if (_MemoryStore != null) _DataTypes = new MemoryDataTypeEngine(_MemoryStore, _Events) { MaxJsonDocumentBytes = _Settings.Storage.MaxJsonDocumentBytes, RespSettings = _Settings.Resp };
 
             ObjectDeleteService deletes = new ObjectDeleteService(_Db, _Storage, _Settings, _LocalLocks, _Cache, _Logging, _Events);
             ObjectReadService reads = new ObjectReadService(_Db, _Storage, _Settings, _LocalLocks, _Cache, _NodeId, _Logging);
@@ -104,7 +325,10 @@ namespace PepperX.Server
             ObjectExpiryService expiry = new ObjectExpiryService(_Db, _Storage, _Events);
             ContainerService containers = new ContainerService(_Db, _Storage, deletes, _Cache);
             SearchService search = new SearchService(_Db);
-            StatisticsService statistics = new StatisticsService(_Db, _Storage, _Settings);
+            StatisticsService statistics = new StatisticsService(_Db, _Storage, _Settings, _MemoryStore);
+
+            // Constructed in both modes so the admin route can answer; in Memory mode the route refuses before
+            // calling it (D14).
             RehydrationService rehydration = new RehydrationService(_Db, _Storage, _Logging);
             MultipartUploadService multipart = new MultipartUploadService(_Db, _Storage, writes, reads, _Settings.S3, _Logging);
 
@@ -114,42 +338,115 @@ namespace PepperX.Server
             _Janitor = new JanitorService(_Db, _Storage, deletes, _Settings, _Logging);
             _Janitor.Start();
 
-            _Sweeper = new ExpirySweeperService(_Db, deletes, _Settings, _Events, _Logging);
-            _Sweeper.Start();
+            if (_MemoryStore != null)
+            {
+                // Memory mode: keys and hash fields expire by lazy checks plus this sampled loop (D17); the Durable
+                // sweeper and snapshot writer have nothing to do.
+                _ActiveExpiry = new MemoryActiveExpiry(_MemoryStore);
+                _ActiveExpiry.Start();
+            }
+            else
+            {
+                // Durable mode only: snapshots of structured values (M8-06). A driver without member tables has no
+                // StructuredValues and needs no writer.
+                if (_Db.StructuredValues != null)
+                {
+                    _Snapshots = new StructuredSnapshotWriter(_Db, _Storage, _Settings.Storage, _Logging);
+                    _Snapshots.Start();
+                }
+
+                _Sweeper = new ExpirySweeperService(_Db, deletes, _Settings, _Events, _Logging, _Snapshots);
+                _Sweeper.Start();
+
+                if (_Db is PostgresqlMetadataDatabaseDriver pg && _Db.StructuredValues != null)
+                {
+                    DurableEngine = new PostgresqlDataTypeEngine(pg, _Storage, _Settings, writes, reads, deletes, _Cache, _Events, _Snapshots, _Logging);
+                    _DataTypes = DurableEngine;
+                }
+            }
+
+            // Backups (D37): constructed in both modes so every surface answers; in Memory mode each operation is
+            // refused with NotSupportedInMode.
+            Backups = new BackupService(_Db, _Storage, _Settings, containers, deletes, _Cache, _Snapshots, _Events, _NodeId, _Logging);
+            BackupService backupsForJanitor = Backups;
+            if (backupsForJanitor.Available) _Janitor.BackupMaintenance = async ct => { await backupsForJanitor.RunMaintenanceAsync(ct).ConfigureAwait(false); };
 
             _Capture = new RequestHistoryCaptureService(_Db, _Settings.RequestHistory, _Logging);
 
-            if (_Settings.Rest.Enabled) StartRest(containers, writes, reads, deletes, expiry, search, statistics, rehydration, multipart);
+            // M13-03, M13-04, M15: the settings and memory surfaces, and telemetry registration.
+            statistics.Snapshots = _Snapshots;
+            SettingsUpdates = new SettingsUpdateService(_Settings, _NodeId, _Logging, _MemoryStore) { Snapshots = _Snapshots, Engine = _DataTypes };
+            MemoryAdmin = new MemoryAdminService(_MemoryStore, _Db, SettingsUpdates);
+            RegisterTelemetry();
+            TelemetryMonitor = new TelemetryMonitorService(_MemoryStore, statistics, _Logging);
+            TelemetryMonitor.Start();
+
+            // M25: analytics, before the listeners so each protocol records from its first request.
+            AnalyticsGaugeCollector analyticsGauges;
+            Analytics = AnalyticsComposition.Create(_Settings, _Mode, _NodeId, _Db, statistics, multipart, _Cache, _MemoryStore, MemoryAdmin, _Logging, out analyticsGauges);
+            _AnalyticsGauges = analyticsGauges;
+            _AnalyticsGauges.Janitor = _Janitor;
+            AnalyticsHost analyticsHost = Analytics;
+            SettingsUpdates.AnalyticsApplied = analyticsHost.ApplySettings;
+            _Janitor.AnalyticsMaintenance = analyticsHost.PruneAsync;
+
+            // The command interface and structured values on the object protocols (D12, D13) share one service
+            // over the mode's engine.
+            DataTypeService? dataTypeService = _DataTypes != null ? new DataTypeService(_DataTypes, _Db, containers, writes, _Settings) : null;
+
+            if (_Settings.Rest.Enabled) StartRest(containers, writes, reads, deletes, expiry, search, statistics, rehydration, multipart, dataTypeService);
 
             if (_Settings.S3.Enabled)
             {
-                _S3Handler = new S3ProtocolHandler(containers, writes, reads, deletes, search, multipart, _Db, _Settings.S3, _Logging);
+                _S3Handler = new S3ProtocolHandler(containers, writes, reads, deletes, search, multipart, _Db, _Settings.S3, _Logging, dataTypeService);
+                _S3Handler.AttachAnalytics(analyticsHost);
                 _S3Handler.Start();
                 _Logging.Info(_Header + "S3 listener started on port " + _Settings.S3.Port);
             }
 
             if (_Settings.Resp.Enabled)
             {
-                _RespHandler = new RespProtocolHandler(containers, writes, reads, deletes, expiry, _Db, _Settings.Resp, _Logging);
+                if (_DataTypes == null) throw new InvalidOperationException("RESP needs the data-type engine; the metadata driver provides no structured values.");
+                bool cluster = _MemoryStore == null && _Db is PepperX.Core.Database.Postgresql.PostgresqlMetadataDatabaseDriver;
+                PubSub = cluster ? new PostgresqlPubSubBroker(_Db, _NodeId, _Logging) : new LocalPubSubBroker();
+                await PubSub.StartAsync(token).ConfigureAwait(false);
+                Blocking = new BlockingRegistry(_Events, cluster ? _Db.Events : null, _NodeId, _Logging);
+                await Blocking.StartAsync(token).ConfigureAwait(false);
+                KeyspaceNotifier = new RespKeyspaceNotifier(_Settings.Resp, PubSub, _Events, _Db, _Logging);
+                _RespHandler = new RespProtocolHandler(containers, _Db, _Settings, _DataTypes, _MemoryStore, _Logging, _NodeId, PubSub, Blocking);
+                _RespHandler.AttachAnalytics(analyticsHost);
+                _AnalyticsGauges.Resp = _RespHandler;
                 _RespHandler.Start();
                 _Logging.Info(_Header + "RESP listener started on port " + _Settings.Resp.Port);
             }
 
             if (_Settings.Websocket.Enabled)
             {
-                _WsHandler = new WebsocketProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Events, _Settings.Websocket, _Settings.Notifications, _Logging);
+                _WsHandler = new WebsocketProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Events, _Settings.Websocket, _Settings.Notifications, _Logging, dataTypeService);
+                _WsHandler.Backups = Backups;
+                _WsHandler.Memory = MemoryAdmin;
+                _WsHandler.Mode = _Mode;
+                _WsHandler.AttachAnalytics(analyticsHost);
+                _AnalyticsGauges.Websocket = _WsHandler;
                 _WsHandler.Start();
                 _Logging.Info(_Header + "WebSocket listener started on port " + _Settings.Websocket.Port);
             }
 
             if (_Settings.Mcp.Enabled)
             {
-                _McpHandler = new McpProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Settings.Mcp, _Logging);
+                _McpHandler = new McpProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Settings.Mcp, _Logging, dataTypeService);
+                _McpHandler.Backups = Backups;
+                _McpHandler.Memory = MemoryAdmin;
+                _McpHandler.AttachAnalytics(analyticsHost);
+                _AnalyticsGauges.Mcp = _McpHandler;
                 _McpHandler.Start();
                 _Logging.Info(_Header + "MCP listeners started on ports " + _Settings.Mcp.HttpPort + " (HTTP) and " + _Settings.Mcp.TcpPort + " (TCP)");
             }
 
-            _Logging.Info(_Header + Constants.ProductName + " v" + Constants.ProductVersion + " started (node " + _NodeId + ")");
+            await analyticsHost.StartAsync(token).ConfigureAwait(false);
+
+            _StartupBanner = BuildBanner();
+            _Logging.Info(_Header + _StartupBanner);
         }
 
         /// <summary>
@@ -186,24 +483,136 @@ namespace PepperX.Server
 
             _S3Handler?.Stop();
             _RespHandler?.Stop();
+            KeyspaceNotifier?.Dispose();
+            KeyspaceNotifier = null;
+            Blocking?.Dispose();
+            Blocking = null;
+            PubSub?.Dispose();
+            PubSub = null;
             _WsHandler?.Stop();
             _McpHandler?.Stop();
 
+            if (Analytics != null)
+            {
+                try
+                {
+                    await Analytics.StopAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _Logging.Warn(_Header + "analytics stop failed: " + ex.Message);
+                }
+                Analytics.Dispose();
+                Analytics = null;
+            }
+
             _Sweeper?.Dispose();
             _Janitor?.Dispose();
+            TelemetryMonitor?.Dispose();
+            UnregisterTelemetry();
+
+            if (_ActiveExpiry != null)
+            {
+                try
+                {
+                    await _ActiveExpiry.StopAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _Logging.Warn(_Header + "active expiry stop failed: " + ex.Message);
+                }
+                _ActiveExpiry.Dispose();
+                _ActiveExpiry = null;
+            }
+
+            if (_Snapshots != null)
+            {
+                try
+                {
+                    await _Snapshots.StopAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _Logging.Warn(_Header + "snapshot flush on shutdown failed: " + ex.Message);
+                }
+                _Snapshots.Dispose();
+            }
             _Heartbeat?.Dispose();
             _Events?.Dispose();
             _Cache?.Dispose();
             _LocalLocks?.Dispose();
 
+            if (_MemoryStore != null)
+            {
+                // D14: nothing persists in Memory mode, so say what this stop discards.
+                _ShutdownSummary = "Memory mode: discarding " + _MemoryStore.Keys.Count + " keys and " + _MemoryStore.Accountant.UsedBytes + " bytes";
+                _Logging.Warn(_Header + _ShutdownSummary);
+            }
+
+            _DataTypes?.Dispose();
+            _DataTypes = null;
+
             if (_Db != null) await _Db.DisposeAsync().ConfigureAwait(false);
+            _MemoryStore?.Dispose();
         }
 
         #endregion
 
         #region Private-Methods
 
-        private void StartRest(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, SearchService search, StatisticsService statistics, RehydrationService rehydration, MultipartUploadService multipart)
+        private void ForceMemoryModeSettings()
+        {
+            // D2: a Memory-mode node is a single node, so cross-node delete coordination and cluster notification
+            // fan-out have no peers. Forced off with a warning rather than refusing to start.
+            if (_Settings.Cluster.DeleteCoordinationMode != DeleteCoordinationModeEnum.Local)
+            {
+                _Settings.Cluster.DeleteCoordinationMode = DeleteCoordinationModeEnum.Local;
+                Warn("Memory mode: Cluster.DeleteCoordinationMode forced to Local (a Memory-mode node has no peers)");
+            }
+
+            if (_Settings.Notifications.ClusterFanout)
+            {
+                _Settings.Notifications.ClusterFanout = false;
+                Warn("Memory mode: Notifications.ClusterFanout forced to false (a Memory-mode node has no peers)");
+            }
+        }
+
+        private void RegisterTelemetry()
+        {
+            DataTypeTelemetry.ServerStarted(_Mode);
+            SearchTelemetry.Initialize();
+            _TelemetryRegistered = true;
+            if (_MemoryStore != null) MemoryTelemetry.Register(_MemoryStore);
+            if (_Snapshots != null) DataTypeTelemetry.RegisterSnapshotWriter(_Snapshots);
+        }
+
+        private void UnregisterTelemetry()
+        {
+            if (_MemoryStore != null) MemoryTelemetry.Unregister(_MemoryStore);
+            if (_Snapshots != null) DataTypeTelemetry.UnregisterSnapshotWriter(_Snapshots);
+            if (_TelemetryRegistered) DataTypeTelemetry.ServerStopped(_Mode);
+            _TelemetryRegistered = false;
+        }
+
+        private void Warn(string message)
+        {
+            _StartupWarnings.Add(message);
+            _Logging.Warn(_Header + message);
+        }
+
+        private string BuildBanner()
+        {
+            string banner = Constants.ProductName + " v" + Constants.ProductVersion + " started in " + _Mode + " mode (node " + _NodeId + ")";
+            if (_MemoryStore != null)
+            {
+                banner += ": data is held in memory only and is lost when the process stops; limit "
+                    + _MemoryStore.MaxMemoryBytes + " bytes, policy " + EvictionPolicyNames.ToRedisName(_MemoryStore.EvictionPolicy);
+            }
+
+            return banner;
+        }
+
+        private void StartRest(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, SearchService search, StatisticsService statistics, RehydrationService rehydration, MultipartUploadService multipart, DataTypeService? dataTypes)
         {
             WebserverSettings webserverSettings = new WebserverSettings(_Settings.Rest.Hostname, _Settings.Rest.Port, _Settings.Rest.Ssl);
 
@@ -242,14 +651,22 @@ namespace PepperX.Server
                 api.Tags.Add(new OpenApiTag { Name = "Search", Description = "Cross-container search" });
                 api.Tags.Add(new OpenApiTag { Name = "Admin", Description = "Statistics, nodes, and rehydration" });
                 api.Tags.Add(new OpenApiTag { Name = "Request History", Description = "Captured request observability" });
+                DataTypeOpenApi.Register(api);
+                AdminOpenApi.Register(api);
+                AnalyticsOpenApi.Register(api);
+                api.Tags.Add(new OpenApiTag { Name = "Backups", Description = "Backups and restore (Durable mode)" });
             });
 
-            new HealthRoutes(_StartUtc).Register(_RestServer);
+            new HealthRoutes(_StartUtc, _Mode).Register(_RestServer);
             new ContainerRoutes(containers, multipart).Register(_RestServer);
-            new ObjectRoutes(writes, reads, deletes, expiry, search).Register(_RestServer);
+            new ObjectRoutes(writes, reads, deletes, expiry, search, dataTypes).Register(_RestServer);
+            new CommandRoutes(dataTypes).Register(_RestServer);
             new SearchRoutes(search).Register(_RestServer);
-            new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging).Register(_RestServer);
+            new IndexRoutes(dataTypes).Register(_RestServer);
+            new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore, code => _ExitProcess(code)) { Backups = Backups, SettingsUpdates = SettingsUpdates, MemoryAdmin = MemoryAdmin }.Register(_RestServer);
+            if (Backups != null) new BackupRoutes(Backups).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);
+            if (Analytics != null) new AnalyticsRoutes(Analytics).Register(_RestServer);
 
             _RestServer.Start();
         }
@@ -283,6 +700,7 @@ namespace PepperX.Server
                 (context.Timestamp.TotalMs.HasValue ? context.Timestamp.TotalMs.Value.ToString("F2") : "?") + "ms)");
 
             RecordHttpMetrics(context);
+            if (context.Request.Method != WatsonWebserver.Core.HttpMethod.OPTIONS) Analytics?.RecordRest(context);
 
             if (_Settings.RequestHistory.Enabled && context.Request.Method != WatsonWebserver.Core.HttpMethod.OPTIONS)
             {
@@ -298,33 +716,11 @@ namespace PepperX.Server
 
             double seconds = context.Timestamp.TotalMs.HasValue ? context.Timestamp.TotalMs.Value / 1000.0 : 0.0;
             string method = context.Request.Method.ToString();
-            string route = NormalizeRoute(context.Request.Url.RawWithoutQuery ?? String.Empty);
+            string route = RestRouteNormalizer.Normalize(context.Request.Url.RawWithoutQuery);
             long requestBytes = context.Request.ContentLength >= 0 ? context.Request.ContentLength : -1;
+            long responseBytes = context.Response.ContentLength >= 0 ? context.Response.ContentLength : -1;
 
-            PepperXTelemetry.RecordHttp(method, route, context.Response.StatusCode, seconds, requestBytes, -1);
-        }
-
-        /// <summary>
-        /// Collapse the value-bearing segments of a REST path (container names, keys, upload and part ids) to
-        /// template placeholders so the <c>http.route</c> metric label stays low-cardinality.
-        /// </summary>
-        /// <param name="path">Raw path without query string.</param>
-        /// <returns>A normalized route template.</returns>
-        private static string NormalizeRoute(string path)
-        {
-            if (String.IsNullOrEmpty(path)) return "/";
-
-            string[] parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            for (int i = 1; i < parts.Length; i++)
-            {
-                string previous = parts[i - 1];
-                if (previous == "containers") parts[i] = "{container}";
-                else if (previous == "multipart-uploads") parts[i] = "{uploadId}";
-                else if (previous == "parts") parts[i] = "{partNumber}";
-                else if (previous == "request-history" && parts[i] != "summary") parts[i] = "{id}";
-            }
-
-            return "/" + String.Join("/", parts);
+            PepperXTelemetry.RecordHttp(method, route, context.Response.StatusCode, seconds, requestBytes, responseBytes);
         }
 
         private static async Task DefaultRouteAsync(HttpContextBase context)
@@ -351,7 +747,8 @@ namespace PepperX.Server
             // Without this, browser code cannot read the PepperX response headers (only the CORS-safelisted
             // ones such as Content-Type are visible to fetch by default).
             context.Response.Headers.Add("Access-Control-Expose-Headers", "Content-Range, Content-Length, ETag, x-pepperx-labels, x-pepperx-tags, x-pepperx-object, "
-                + Constants.ExtentIdHeader + ", " + Constants.Sha256Header + ", " + Constants.Md5Header + ", " + Constants.ObjectAvailableHeader + ", " + Constants.ExpiresUtcHeader);
+                + Constants.ExtentIdHeader + ", " + Constants.Sha256Header + ", " + Constants.Md5Header + ", " + Constants.ObjectAvailableHeader + ", " + Constants.ExpiresUtcHeader + ", "
+                + Constants.ValueTypeHeader + ", " + Constants.MemberCountHeader + ", " + Constants.VersionHeader);
         }
 
         private static bool IsOpenApiDocument(HttpContextBase context)

@@ -53,12 +53,14 @@ namespace PepperX.Core.Storage.Format
             if (hashBytes.Length != ExtentFormatConstants.HashLength)
                 throw new ArgumentException("Header checksum must be 32 bytes.", nameof(header));
 
+            ushort version = header.ValueType == PepperX.Core.Enums.ValueTypeEnum.String ? ExtentFormatConstants.StringFormatVersion : ExtentFormatConstants.FormatVersion;
+            header.FormatVersion = version;
             string json = _Serializer.SerializeJson(header) ?? "{}";
             byte[] headerJson = Encoding.UTF8.GetBytes(json);
 
             byte[] prefix = new byte[ExtentFormatConstants.PrefixLength];
             ExtentFormatConstants.Magic.CopyTo(prefix.AsSpan(0, 4));
-            BinaryPrimitives.WriteUInt16LittleEndian(prefix.AsSpan(4, 2), ExtentFormatConstants.FormatVersion);
+            BinaryPrimitives.WriteUInt16LittleEndian(prefix.AsSpan(4, 2), version);
             ushort flags = header.Object != null ? ExtentFormatConstants.FlagHasMetadataObject : (ushort)0;
             BinaryPrimitives.WriteUInt16LittleEndian(prefix.AsSpan(6, 2), flags);
             BinaryPrimitives.WriteUInt32LittleEndian(prefix.AsSpan(ExtentFormatConstants.HeaderLengthOffset, 4), (uint)headerJson.Length);

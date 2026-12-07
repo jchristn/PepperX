@@ -1,0 +1,5 @@
+{
+  "Error": "BadRequest",
+  "Message": "ConfirmationRequired: pass confirm=true to clear analytics on every node.",
+  "StatusCode": 400
+}

@@ -1,0 +1,45 @@
+{
+  "Mode": "Durable",
+  "FromUtc": "2026-12-06T10:00:00Z",
+  "ToUtc": "2026-12-06T11:00:00Z",
+  "BucketMinutes": 1,
+  "Resolution": "Minute",
+  "Partial": false,
+  "Nodes": [
+    {
+      "NodeId": "node-a",
+      "LastFlushUtc": "2026-12-06T10:59:00Z",
+      "IsAlive": true
+    },
+    {
+      "NodeId": "node-b",
+      "LastFlushUtc": "2026-12-06T10:59:00Z",
+      "IsAlive": true
+    }
+  ],
+  "Applicable": true,
+  "SampleRate": 100,
+  "Keys": [
+    {
+      "ContainerName": "cache",
+      "Key": "session:42",
+      "KeyBase64": null,
+      "EstimatedCount": 5300,
+      "ErrorBound": 100
+    },
+    {
+      "ContainerName": "cache",
+      "Key": null,
+      "KeyBase64": "/wA=",
+      "EstimatedCount": 1200,
+      "ErrorBound": 100
+    },
+    {
+      "ContainerName": "cache",
+      "Key": "",
+      "KeyBase64": null,
+      "EstimatedCount": 10,
+      "ErrorBound": 0
+    }
+  ]
+}

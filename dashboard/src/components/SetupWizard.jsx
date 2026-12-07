@@ -11,11 +11,11 @@ import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
 import Modal from './Modal.jsx';
-import { ContainerIcon, SearchIcon, UploadIcon } from './Icons.jsx';
+import { ContainerIcon, SearchIcon, TerminalIcon, UploadIcon } from './Icons.jsx';
 
 export default function SetupWizard() {
   const { t } = useTranslation();
-  const { client, endpoint, setupDismissed, dismissSetup } = useApp();
+  const { client, endpoint, setupDismissed, dismissSetup, mode, serverInfo } = useApp();
   const navigate = useNavigate();
 
   const [open, setOpen] = useState(false);
@@ -44,6 +44,7 @@ export default function SetupWizard() {
   const steps = [
     { Icon: ContainerIcon, title: t('setup.step1'), hint: t('setup.step1Hint') },
     { Icon: UploadIcon, title: t('setup.step2'), hint: t('setup.step2Hint') },
+    { Icon: TerminalIcon, title: t('setup.stepTypes'), hint: t('setup.stepTypesHint') },
     { Icon: SearchIcon, title: t('setup.step3'), hint: t('setup.step3Hint') },
   ];
 
@@ -80,6 +81,14 @@ export default function SetupWizard() {
         </>
       }
     >
+      {serverInfo ? (
+        <div className={`setup-mode is-${mode === 'Memory' ? 'memory' : 'durable'}`}>
+          <p className="setup-step-title">{mode === 'Memory' ? t('setup.modeMemoryTitle') : t('setup.modeDurableTitle')}</p>
+          <p className="muted">{mode === 'Memory' ? t('setup.modeMemory') : t('setup.modeDurable')}</p>
+          <p className="muted">{t('setup.modeOther', { other: mode === 'Memory' ? t('mode.durable') : t('mode.memory') })}</p>
+        </div>
+      ) : null}
+
       <ol className="setup-steps">
         {steps.map(({ Icon, title, hint }, index) => (
           <li key={title}>

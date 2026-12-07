@@ -28,6 +28,8 @@ namespace PepperX.Server.Api.S3
             else if (ex is ContainerNotEmptyException) code = ErrorCode.BucketNotEmpty;
             else if (ex is ObjectAlreadyExistsException) code = ErrorCode.BucketAlreadyExists;
             else if (ex is ObjectTooLargeException) code = ErrorCode.EntityTooLarge;
+            else if (ex is InsufficientStorageException) code = ErrorCode.SlowDown;
+            else if (ex is InvalidValueEnvelopeException) code = ErrorCode.InvalidArgument;
             else if (ex is NoSuchUploadException) code = ErrorCode.NoSuchUpload;
             else if (ex is InvalidPartException) code = ErrorCode.InvalidPart;
             else if (ex is InvalidPartOrderException) code = ErrorCode.InvalidPartOrder;
@@ -41,12 +43,15 @@ namespace PepperX.Server.Api.S3
                     ApiErrorEnum.NotEmpty => ErrorCode.BucketNotEmpty,
                     ApiErrorEnum.BadRequest => ErrorCode.InvalidArgument,
                     ApiErrorEnum.TooLarge => ErrorCode.EntityTooLarge,
+                    ApiErrorEnum.InsufficientStorage => ErrorCode.SlowDown,
+                    ApiErrorEnum.InvalidValueEnvelope => ErrorCode.InvalidArgument,
+                    ApiErrorEnum.CommandError => ErrorCode.InvalidArgument,
                     _ => ErrorCode.InternalError
                 };
             }
             else if (ex is ArgumentException) code = ErrorCode.InvalidArgument;
 
-            return new S3Exception(new Error(code, key));
+            return new S3Exception(new Error(code, S3KeyRules.XmlSafe(key)));
         }
     }
 }

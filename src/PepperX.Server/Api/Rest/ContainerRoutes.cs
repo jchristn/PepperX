@@ -132,12 +132,14 @@ namespace PepperX.Server.Api.Rest
             server.Post("/v1.0/containers/{container}/multipart-uploads", InitiateMultipartUploadAsync, openApi => openApi
                 .WithTag("Containers").WithDescription("Initiate a multipart upload for an object key. Content type is taken from the optional 'contentType' query parameter and tags from the x-pepperx-tags header. Returns an UploadId to use for subsequent part uploads, completion, and abort.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
-                .WithParameter(OpenApiParameterMetadata.Query("key", "Target object key", true))
+                .WithParameter(OpenApiParameterMetadata.Query("key", "Target object key. Text keys only: multipart uploads share S3's text object key, so a key that is not valid UTF-8 (keyBase64), or the empty key, is refused with 400", false))
+                .WithParameter(OpenApiParameterMetadata.Query("keyBase64", "Target object key bytes in base64; accepted only when they are valid UTF-8 text", false))
                 .WithParameter(OpenApiParameterMetadata.Query("contentType", "Content type for the completed object", false))
                 .WithParameter(OpenApiParameterMetadata.Header(PepperX.Core.Constants.TtlSecondsHeader, "Time-to-live for the completed object, in whole seconds from completion", false))
                 .WithParameter(OpenApiParameterMetadata.Header(PepperX.Core.Constants.ExpiresUtcHeader, "Absolute ISO 8601 UTC expiry for the completed object", false))
                 .WithParameter(OpenApiParameterMetadata.Header(PepperX.Core.Constants.NoExpiryHeader, "true: the completed object never expires", false))
                 .WithResponse(201, OpenApiResponseMetadata.Json("Upload initiated", null))
+                .WithResponse(400, OpenApiResponseMetadata.Create("A bad key: missing, empty, not valid UTF-8 text, containing NUL, or key and keyBase64 naming different keys (BadRequest)"))
                 .WithResponse(404, OpenApiResponseMetadata.NotFound()));
 
             server.Put("/v1.0/containers/{container}/multipart-uploads/{uploadId}/parts/{partNumber}", UploadPartAsync, openApi => openApi
@@ -361,6 +363,9 @@ namespace PepperX.Server.Api.Rest
             {
                 string name = RouteHelpers.Container(request);
                 string key = RouteHelpers.Key(request);
+                // Multipart uploads share S3's text object key (multipart_uploads.object_key), so only text keys.
+                if (!PepperX.Core.DataTypes.RedisKeyCodec.IsText(key)) throw new ArgumentException("Multipart uploads take text keys only; this key is not valid UTF-8. Write it with PUT /object?keyBase64= instead.");
+                if (key.IndexOf('\0') >= 0) throw new ArgumentException("Multipart uploads take keys without NUL characters.");
                 string? contentType = RouteHelpers.OptionalQuery(request, "contentType");
                 Dictionary<string, string>? tags = RouteHelpers.ParseTagsHeader(request);
                 long? ttl = null;

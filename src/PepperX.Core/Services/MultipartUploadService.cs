@@ -25,7 +25,48 @@ namespace PepperX.Core.Services
     /// </summary>
     public sealed class MultipartUploadService
     {
+        #region Public-Members
+
+        /// <summary>
+        /// Uploads initiated since start (the analytics <c>MultipartInitiated</c> gauge reads deltas).
+        /// </summary>
+        public long InitiatedCount
+        {
+            get
+            {
+                return Interlocked.Read(ref _InitiatedCount);
+            }
+        }
+
+        /// <summary>
+        /// Uploads completed since start.
+        /// </summary>
+        public long CompletedCount
+        {
+            get
+            {
+                return Interlocked.Read(ref _CompletedCount);
+            }
+        }
+
+        /// <summary>
+        /// Uploads aborted since start.
+        /// </summary>
+        public long AbortedCount
+        {
+            get
+            {
+                return Interlocked.Read(ref _AbortedCount);
+            }
+        }
+
+        #endregion
+
         #region Private-Members
+
+        private long _InitiatedCount = 0;
+        private long _CompletedCount = 0;
+        private long _AbortedCount = 0;
 
         private readonly IMetadataDatabaseDriver _Db;
         private readonly IExtentStorageDriver _Storage;
@@ -124,6 +165,7 @@ namespace PepperX.Core.Services
             finally
             {
                 PepperXTelemetry.RecordMultipart("initiate", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+                if (__ok) Interlocked.Increment(ref _InitiatedCount);
             }
         }
 
@@ -272,20 +314,30 @@ namespace PepperX.Core.Services
                 }
 
                 ObjectWriteResponse write;
-                using (ConcatReadStream concat = new ConcatReadStream(openers, totalLength))
+                try
                 {
-                    write = await _Writes.WriteAsync(
-                        containerName,
-                        upload.Key,
-                        concat,
-                        upload.ContentType,
-                        null,
-                        upload.Tags,
-                        null,
-                        false,
-                        token,
-                        etag,
-                        ObjectExpiry.FromRequest(upload.ObjectTtlSeconds, upload.ObjectExpiresUtc, upload.ObjectNoExpiry)).ConfigureAwait(false);
+                    using (ConcatReadStream concat = new ConcatReadStream(openers, totalLength))
+                    {
+                        write = await _Writes.WriteAsync(
+                            containerName,
+                            upload.Key,
+                            concat,
+                            upload.ContentType,
+                            null,
+                            upload.Tags,
+                            null,
+                            false,
+                            token,
+                            etag,
+                            ObjectExpiry.FromRequest(upload.ObjectTtlSeconds, upload.ObjectExpiresUtc, upload.ObjectNoExpiry)).ConfigureAwait(false);
+                    }
+                }
+                catch (InsufficientStorageException)
+                {
+                    // Memory mode (M14-01): the assembled object did not fit. As in S3, a refused completion leaves
+                    // the upload open with its parts so the client can retry once memory is freed (503 SlowDown).
+                    await RestoreUploadAsync(upload, staged).ConfigureAwait(false);
+                    throw;
                 }
 
                 await _Storage.DeletePartsAsync(uploadId, token).ConfigureAwait(false);
@@ -309,11 +361,12 @@ namespace PepperX.Core.Services
             finally
             {
                 PepperXTelemetry.RecordMultipart("complete", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+                if (__ok) Interlocked.Increment(ref _CompletedCount);
             }
         }
 
         /// <summary>
-        /// Abort a multipart upload: delete its part rows and staged blobs. Idempotent — aborting an unknown
+        /// Abort a multipart upload: delete its part rows and staged blobs. Idempotent: aborting an unknown
         /// upload succeeds without error.
         /// </summary>
         /// <param name="containerName">Container (bucket) name.</param>
@@ -342,6 +395,7 @@ namespace PepperX.Core.Services
             finally
             {
                 PepperXTelemetry.RecordMultipart("abort", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+                if (__ok) Interlocked.Increment(ref _AbortedCount);
             }
         }
 
@@ -487,6 +541,23 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Private-Methods
+
+        private async Task RestoreUploadAsync(MultipartUpload upload, IReadOnlyList<MultipartPart> parts)
+        {
+            // Not cancellable: the claim already removed the rows, and a half-restored upload would lose parts.
+            try
+            {
+                await _Db.MultipartUploads.CreateUploadAsync(upload, CancellationToken.None).ConfigureAwait(false);
+                foreach (MultipartPart part in parts)
+                {
+                    await _Db.MultipartUploads.UpsertPartAsync(part, CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+            catch (Exception e)
+            {
+                _Logging?.Warn(_Header + "could not reopen upload " + upload.Id + " after a refused completion; its staged parts are reclaimed by the janitor: " + e.Message);
+            }
+        }
 
         private async Task<MultipartPart> UpsertStagedPartAsync(string uploadId, int partNumber, MultipartStageResult stage, CancellationToken token)
         {

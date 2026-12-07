@@ -49,6 +49,33 @@ namespace PepperX.Core.Storage
         Task<ExtentWriteResult> WriteAsync(ExtentHeader header, System.IO.Stream payload, CancellationToken token = default);
 
         /// <summary>
+        /// Persist an extent, optionally leaving its flush to stable storage to a later <see cref="FlushAsync"/>, so
+        /// that a caller writing many extents in one database transaction can flush them together, in parallel,
+        /// before it commits. A driver with nothing to flush ignores <paramref name="deferFlush"/>.
+        /// </summary>
+        /// <param name="header">Header to persist; its size and checksum fields are populated by the driver.</param>
+        /// <param name="payload">Payload source stream, read to end.</param>
+        /// <param name="deferFlush">Leave the flush to <see cref="FlushAsync"/>; the caller must call it before it
+        /// makes the extent reachable (commits the row that points at it).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The write result.</returns>
+        Task<ExtentWriteResult> WriteAsync(ExtentHeader header, System.IO.Stream payload, bool deferFlush, CancellationToken token = default)
+        {
+            return WriteAsync(header, payload, token);
+        }
+
+        /// <summary>
+        /// Flush to stable storage extents written with a deferred flush.
+        /// </summary>
+        /// <param name="locations">Driver-relative locations.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task FlushAsync(IReadOnlyList<string> locations, CancellationToken token = default)
+        {
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
         /// Read only the header of a stored extent.
         /// </summary>
         /// <param name="location">Driver-relative location.</param>
@@ -109,6 +136,98 @@ namespace PepperX.Core.Storage
         /// <param name="token">Cancellation token.</param>
         /// <returns>True if the file exists.</returns>
         Task<bool> ExistsAsync(string location, CancellationToken token = default);
+
+        /// <summary>
+        /// When a stored extent was last written, used by the janitor to leave young files alone. The default
+        /// returns null (unknown), which makes the janitor skip the file.
+        /// </summary>
+        /// <param name="location">Driver-relative location.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The last write time in UTC, or null when unknown or absent.</returns>
+        Task<DateTime?> GetLastWriteUtcAsync(string location, CancellationToken token = default)
+        {
+            return Task.FromResult<DateTime?>(null);
+        }
+
+        /// <summary>
+        /// The location <see cref="WriteAsync(ExtentHeader, System.IO.Stream, bool, CancellationToken)"/> will use for an extent, known before the file is written so an
+        /// intent row can name it (D37). The default returns null (unknown), which skips the intent row. Added in
+        /// v0.2.0 with a default implementation.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <returns>Driver-relative location, or null when the driver cannot say in advance.</returns>
+        string? ResolveLocation(string containerId, string extentId)
+        {
+            return null;
+        }
+
+        /// <summary>
+        /// Write a backup's metadata export (D37), replacing any previous one. The default refuses: only drivers
+        /// that keep files hold backups. Added in v0.2.0 with a default implementation.
+        /// </summary>
+        /// <param name="backupId">Backup identifier.</param>
+        /// <param name="content">Export content, read to end.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Driver-relative location of the export.</returns>
+        Task<string> WriteBackupExportAsync(string backupId, System.IO.Stream content, CancellationToken token = default)
+        {
+            throw new NotSupportedException("The " + Name + " storage driver does not store backups.");
+        }
+
+        /// <summary>
+        /// Open a backup's metadata export for reading, or null when it does not exist. Added in v0.2.0 with a
+        /// default implementation.
+        /// </summary>
+        /// <param name="backupId">Backup identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Readable stream the caller disposes, or null.</returns>
+        Task<System.IO.Stream?> OpenBackupExportAsync(string backupId, CancellationToken token = default)
+        {
+            return Task.FromResult<System.IO.Stream?>(null);
+        }
+
+        /// <summary>
+        /// Delete a backup's metadata export. Added in v0.2.0 with a default implementation.
+        /// </summary>
+        /// <param name="backupId">Backup identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when an export was deleted.</returns>
+        Task<bool> DeleteBackupExportAsync(string backupId, CancellationToken token = default)
+        {
+            return Task.FromResult(false);
+        }
+
+        /// <summary>
+        /// Delete only a container's manifest, leaving its extent files: used when a deleted container still has
+        /// extents a backup references (D37). The default does nothing. Added in v0.2.0 with a default
+        /// implementation.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task DeleteContainerManifestAsync(string containerId, CancellationToken token = default)
+        {
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Whether any extent file is stored under a container. A container's storage is removed only when it
+        /// holds none: a file is never destroyed because no row names it (D37). The default scans every location.
+        /// Added in v0.2.0 with a default implementation.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when at least one extent file is stored under the container.</returns>
+        async Task<bool> HasExtentFilesAsync(string containerId, CancellationToken token = default)
+        {
+            string prefix = containerId + "/";
+            await foreach (string location in EnumerateExtentLocationsAsync(token).ConfigureAwait(false))
+            {
+                if (location.Replace('\\', '/').StartsWith(prefix, StringComparison.Ordinal)) return true;
+            }
+            return false;
+        }
 
         /// <summary>
         /// Enumerate the driver-relative locations of all stored extents.

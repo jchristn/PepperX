@@ -99,7 +99,7 @@ namespace Test.Shared.Suites
                     {
                         // Caching is disabled here on purpose: the delete-waits-for-readers guarantee protects a
                         // read that is streaming from storage under a lease. A cache hit holds no lease (D2)
-                        // because it already has the bytes in memory, so it does not — and need not — block a
+                        // because it already has the bytes in memory, so it does not (and need not) block a
                         // delete. This case exercises the uncached streaming path.
                         string container = await NewDisabledCacheContainerAsync(stack, ct);
                         await WriteAsync(stack, container, "k", "content", null, null, null, false, ct);
@@ -108,8 +108,17 @@ namespace Test.Shared.Suites
                         Check.NotNull(reader, "reader open");
 
                         Task<bool> deleteTask = Task.Run(() => stack.Deletes.DeleteAsync(container, "k", ct), ct);
-                        await Task.Delay(300, ct);
 
+                        // Wait until the delete has placed its tombstone (the task may start late under load):
+                        // from then on a new read is refused while the delete still waits for the open reader.
+                        Check.True(await TestWait.UntilAsync(async () =>
+                        {
+                            ObjectReadHandle? probe = await stack.Reads.ReadAsync(container, "k", null, null, ct);
+                            if (probe == null) return true;
+                            await probe.DisposeAsync();
+                            return false;
+                        }, ct), "new read blocked by tombstone");
+                        await Task.Delay(300, ct);
                         Check.False(deleteTask.IsCompleted, "delete blocked while read is open");
                         ObjectReadHandle? blocked = await stack.Reads.ReadAsync(container, "k", null, null, ct);
                         Check.True(blocked == null, "new read blocked immediately by tombstone");

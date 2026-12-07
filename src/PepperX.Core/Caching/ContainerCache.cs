@@ -1,6 +1,7 @@
 namespace PepperX.Core.Caching
 {
     using System;
+    using System.Threading;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
     // The local PepperX.Core.Caching namespace shadows the package's top-level Caching namespace, so the
@@ -15,8 +16,14 @@ namespace PepperX.Core.Caching
     /// </summary>
     /// <remarks>
     /// Thread-safety: the underlying cache is thread-safe for the get/add/remove/clear operations used
-    /// here, so concurrent readers and writers on one instance are safe. Building, rebuilding, and
-    /// disposing an instance are serialized by <see cref="ContainerCacheManager"/>, never by this type.
+    /// here, so concurrent readers and writers on one instance are safe. Building and rebuilding are
+    /// serialized by <see cref="ContainerCacheManager"/>. Disposal can still race with requests that captured
+    /// this instance before the manager replaced or dropped it, and the underlying cache checks for disposal
+    /// outside its lock and then nulls its map under the lock, so an operation racing its disposal could hit a
+    /// null map (a NullReferenceException escaping to the request). Every operation here therefore registers
+    /// itself in an in-flight counter, and <see cref="Dispose()"/> marks the instance disposed and waits for
+    /// in-flight operations to drain before disposing the underlying cache. An operation that starts after
+    /// disposal began degrades to a miss or a no-op.
     /// </remarks>
     public sealed class ContainerCache : IDisposable
     {
@@ -52,7 +59,8 @@ namespace PepperX.Core.Caching
         private readonly Pkg.CacheBase<string, CachedObject> _Cache;
         private readonly string _Signature;
         private readonly long _MaxCacheableObjectBytes;
-        private bool _Disposed = false;
+        private int _Disposed = 0;
+        private int _InFlight = 0;
 
         #endregion
 
@@ -96,7 +104,8 @@ namespace PepperX.Core.Caching
         public bool TryGet(string key, out CachedObject? value)
         {
             value = null;
-            if (String.IsNullOrEmpty(key) || _Disposed) return false;
+            if (key == null) return false;
+            if (!Enter()) return false;
 
             try
             {
@@ -104,10 +113,13 @@ namespace PepperX.Core.Caching
             }
             catch (ObjectDisposedException)
             {
-                // The manager disposed this cache concurrently (container removed/reconfigured). Degrade to a
-                // miss so the caller cleanly bypasses to storage rather than seeing a disposed-cache error.
+                // Not expected while registered in flight; degrade to a miss so the caller bypasses to storage.
                 value = null;
                 return false;
+            }
+            finally
+            {
+                Exit();
             }
         }
 
@@ -121,8 +133,8 @@ namespace PepperX.Core.Caching
         public void AddReplace(CachedObject entry)
         {
             if (entry == null) throw new ArgumentNullException(nameof(entry));
-            if (_Disposed) return;
             if (_MaxCacheableObjectBytes > 0 && entry.SizeBytes > _MaxCacheableObjectBytes) return;
+            if (!Enter()) return;
 
             try
             {
@@ -130,7 +142,11 @@ namespace PepperX.Core.Caching
             }
             catch (ObjectDisposedException)
             {
-                // Disposed concurrently; the durable write already succeeded, so silently drop the insert.
+                // The durable write already succeeded, so silently drop the insert.
+            }
+            finally
+            {
+                Exit();
             }
         }
 
@@ -140,7 +156,8 @@ namespace PepperX.Core.Caching
         /// <param name="key">Object key.</param>
         public void Remove(string key)
         {
-            if (String.IsNullOrEmpty(key) || _Disposed) return;
+            if (key == null) return;
+            if (!Enter()) return;
 
             try
             {
@@ -149,6 +166,10 @@ namespace PepperX.Core.Caching
             catch (ObjectDisposedException)
             {
             }
+            finally
+            {
+                Exit();
+            }
         }
 
         /// <summary>
@@ -156,7 +177,7 @@ namespace PepperX.Core.Caching
         /// </summary>
         public void Clear()
         {
-            if (_Disposed) return;
+            if (!Enter()) return;
 
             try
             {
@@ -164,6 +185,10 @@ namespace PepperX.Core.Caching
             }
             catch (ObjectDisposedException)
             {
+            }
+            finally
+            {
+                Exit();
             }
         }
 
@@ -174,7 +199,7 @@ namespace PepperX.Core.Caching
         /// <returns>A snapshot of statistics.</returns>
         public Pkg.CacheStatistics Statistics()
         {
-            if (_Disposed) return new Pkg.CacheStatistics();
+            if (!Enter()) return new Pkg.CacheStatistics();
 
             try
             {
@@ -183,6 +208,10 @@ namespace PepperX.Core.Caching
             catch (ObjectDisposedException)
             {
                 return new Pkg.CacheStatistics();
+            }
+            finally
+            {
+                Exit();
             }
         }
 
@@ -202,14 +231,35 @@ namespace PepperX.Core.Caching
             return entry == null ? 0 : entry.SizeBytes;
         }
 
+        private bool Enter()
+        {
+            // Register first, then check: paired with Dispose (mark first, then wait for the count), the full
+            // fences of the interlocked operations guarantee that either this operation sees the disposal or
+            // the disposal sees this operation in flight and waits for it.
+            Interlocked.Increment(ref _InFlight);
+            if (Volatile.Read(ref _Disposed) != 0)
+            {
+                Interlocked.Decrement(ref _InFlight);
+                return false;
+            }
+            return true;
+        }
+
+        private void Exit()
+        {
+            Interlocked.Decrement(ref _InFlight);
+        }
+
         private void Dispose(bool disposing)
         {
-            if (_Disposed) return;
+            if (Interlocked.Exchange(ref _Disposed, 1) != 0) return;
             if (disposing)
             {
+                // Operations are short in-memory calls, so a spin-then-yield wait drains them quickly.
+                SpinWait spin = new SpinWait();
+                while (Volatile.Read(ref _InFlight) != 0) spin.SpinOnce();
                 _Cache.Dispose();
             }
-            _Disposed = true;
         }
 
         #endregion

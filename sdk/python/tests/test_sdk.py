@@ -9,8 +9,8 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
-from typing import Iterator, List
 
 import pytest
 
@@ -372,7 +372,7 @@ async def test_async_expiry() -> None:
             await client.delete_container(name, force=True)
 
 
-async def _wait_for(events: List[ObjectNotification], count: int, timeout: float = 10.0) -> None:
+async def _wait_for(events: list[ObjectNotification], count: int, timeout: float = 10.0) -> None:
     """Wait until at least ``count`` notifications have arrived."""
     deadline = asyncio.get_running_loop().time() + timeout
     while len(events) < count and asyncio.get_running_loop().time() < deadline:
@@ -419,7 +419,7 @@ async def test_websocket_notifications(client: PepperXClient) -> None:
     client.create_container(name)
     try:
         async with AsyncPepperXWebsocketClient(WS_URL) as ws:
-            received: List[ObjectNotification] = []
+            received: list[ObjectNotification] = []
 
             @ws.on_notification
             def broken(notification: ObjectNotification) -> None:

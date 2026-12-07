@@ -7,6 +7,7 @@ namespace PepperX.Core.Services
     using System.Threading.Tasks;
     using PepperX.Core.Caching;
     using PepperX.Core.Database;
+    using PepperX.Core.DataTypes.Envelopes;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
@@ -138,7 +139,7 @@ namespace PepperX.Core.Services
                         cache?.Remove(key);
                         return null;
                     }
-                    if (cache != null && cache.TryGet(key, out CachedObject? entry) && entry != null
+                    if (extent.ValueType == ValueTypeEnum.String && cache != null && cache.TryGet(key, out CachedObject? entry) && entry != null
                         && String.Equals(entry.ExtentId, extent.Id, StringComparison.Ordinal))
                     {
                         // The expiry can change in place (EXPIRE/PERSIST) without a new extent, so the database row,
@@ -256,6 +257,14 @@ namespace PepperX.Core.Services
                 return null;
             }
 
+            // Structured values (M8-10) bypass the cache: they change in place under the same extent id, so the
+            // id-based coherence check below cannot tell a stale copy from a current one.
+            if (active.ValueType != ValueTypeEnum.String)
+            {
+                cache.Remove(key);
+                return await ReadUncachedAsync(container.Id, key, offset, count, token).ConfigureAwait(false);
+            }
+
             // HIT: cached entry still refers to the active extent (D1). Serve from memory, no lease (D2).
             if (cache.TryGet(key, out CachedObject? entry) && entry != null
                 && String.Equals(entry.ExtentId, active.Id, StringComparison.Ordinal))
@@ -279,10 +288,17 @@ namespace PepperX.Core.Services
             // over-ceiling objects stream straight through.
             Extent served = handle.Extent;
             long ceiling = container.Cache.MaxCacheableObjectBytes;
-            bool cacheable = !offset.HasValue && (ceiling <= 0 || served.SizeBytes <= ceiling);
+            bool cacheable = !offset.HasValue && served.ValueType == ValueTypeEnum.String && (ceiling <= 0 || served.SizeBytes <= ceiling);
             if (!cacheable) return handle;
 
+            // The leased extent carries no labels or tags; take them from the hydrated row of the same extent,
+            // or the cached metadata would lose them until the entry is replaced.
+            Extent labelled = String.Equals(served.Id, active.Id, StringComparison.Ordinal)
+                ? active
+                : (await _Db.Extents.ReadByIdAsync(served.Id, token).ConfigureAwait(false) ?? served);
             ObjectMetadata metadata = ToMetadata(served, container.Name);
+            metadata.Labels = new System.Collections.Generic.List<string>(labelled.Labels);
+            metadata.Tags = new System.Collections.Generic.Dictionary<string, string>(labelled.Tags);
             metadata.Object = handle.Payload.Header.Object;
 
             byte[] bytes;
@@ -342,7 +358,12 @@ namespace PepperX.Core.Services
                 Sha256 = extent.Sha256,
                 Object = metadata.Object,
                 CreatedUtc = extent.CreatedUtc,
-                ExpiresUtc = extent.ExpiresUtc
+                ExpiresUtc = extent.ExpiresUtc,
+                ValueType = extent.ValueType,
+                Version = extent.Version,
+                MemberCount = extent.MemberCount,
+                MemberBytes = extent.MemberBytes,
+                EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Public(extent.EncodingHint)
             };
         }
 
@@ -364,7 +385,12 @@ namespace PepperX.Core.Services
                 Object = source.Object,
                 HasMetadataObject = source.HasMetadataObject,
                 CreatedUtc = source.CreatedUtc,
-                ExpiresUtc = source.ExpiresUtc
+                ExpiresUtc = source.ExpiresUtc,
+                ValueType = source.ValueType,
+                Version = source.Version,
+                MemberCount = source.MemberCount,
+                MemberBytes = source.MemberBytes,
+                EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Public(source.EncodingHint)
             };
         }
 
@@ -433,6 +459,29 @@ namespace PepperX.Core.Services
 
         private Task<ExtentPayloadStream> OpenPayloadAsync(Extent extent, long? offset, long? count, CancellationToken token)
         {
+            // A structured value's members live in the database (Durable) or the store (Memory), not in an extent
+            // payload: its extent file is at most a snapshot. The handle carries the value type and an empty payload,
+            // and the protocols read the value through the data-type engine as its JSON envelope (D12).
+            if (extent.ValueType != ValueTypeEnum.String)
+            {
+                ExtentHeader header = new ExtentHeader
+                {
+                    ExtentId = extent.Id,
+                    ContainerId = extent.ContainerId,
+                    Key = extent.Key,
+                    ContentType = ValueEnvelope.ContentType,
+                    SizeBytes = 0,
+                    CreatedUtc = extent.CreatedUtc,
+                    ExpiresUtc = extent.ExpiresUtc,
+                    ValueType = extent.ValueType,
+                    Version = extent.Version,
+                    MemberCount = extent.MemberCount,
+                    MemberBytes = extent.MemberBytes,
+                    EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Public(extent.EncodingHint)
+                };
+                return Task.FromResult(ExtentPayloadStream.FromMemory(Array.Empty<byte>(), header));
+            }
+
             if (offset.HasValue)
             {
                 long length = count ?? (extent.SizeBytes - offset.Value);
@@ -481,7 +530,12 @@ namespace PepperX.Core.Services
                 Tags = new System.Collections.Generic.Dictionary<string, string>(extent.Tags),
                 HasMetadataObject = extent.HasMetadataObject,
                 CreatedUtc = extent.CreatedUtc,
-                ExpiresUtc = extent.ExpiresUtc
+                ExpiresUtc = extent.ExpiresUtc,
+                ValueType = extent.ValueType,
+                Version = extent.Version,
+                MemberCount = extent.MemberCount,
+                MemberBytes = extent.MemberBytes,
+                EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Public(extent.EncodingHint)
             };
         }
 

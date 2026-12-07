@@ -20,7 +20,7 @@ namespace PepperX.Sdk
     /// Server-pushed object events for subscriptions created with <see cref="SubscribeAsync"/> are raised
     /// through <see cref="NotificationReceived"/> and <see cref="OverflowReceived"/>.
     /// </summary>
-    public sealed class PepperXWebsocketClient : IAsyncDisposable
+    public sealed partial class PepperXWebsocketClient : IAsyncDisposable, IPepperXCommandClient
     {
         #region Public-Members
 
@@ -81,13 +81,6 @@ namespace PepperX.Sdk
         #endregion
 
         #region Private-Members
-
-        private static readonly JsonSerializerOptions _Json = new JsonSerializerOptions
-        {
-            PropertyNameCaseInsensitive = true,
-            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-            Converters = { new JsonStringEnumConverter() }
-        };
 
         private readonly string _Url;
         private readonly ConcurrentDictionary<string, TaskCompletionSource<WsResponseEnvelope>> _Pending =
@@ -228,7 +221,30 @@ namespace PepperX.Sdk
         /// <param name="token">Cancellation token.</param>
         /// <returns>The write result.</returns>
         /// <exception cref="PepperXException">The server rejected the write.</exception>
-        public async Task<ObjectWriteResponse> WriteObjectAsync(string container, string key, byte[] data, WriteObjectRequest? metadata = null, CancellationToken token = default)
+        public Task<ObjectWriteResponse> WriteObjectAsync(string container, string key, byte[] data, WriteObjectRequest? metadata = null, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return WriteObjectCoreAsync(container, key, null, data, metadata, token);
+        }
+
+        /// <summary>
+        /// Write an object.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as the envelope <c>KeyBase64</c>. The empty array is the empty key, which the server refuses on object operations.</param>
+        /// <param name="data">Payload bytes.</param>
+        /// <param name="metadata">Optional content type, labels, tags, metadata object, overwrite behavior, and expiry.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The write result.</returns>
+        /// <exception cref="PepperXException">The server rejected the write.</exception>
+        public Task<ObjectWriteResponse> WriteObjectAsync(string container, byte[] key, byte[] data, WriteObjectRequest? metadata = null, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            PepperXKey.ToWire(key, out string? keyText, out string? keyBase64);
+            return WriteObjectCoreAsync(container, keyText, keyBase64, data, metadata, token);
+        }
+
+        private async Task<ObjectWriteResponse> WriteObjectCoreAsync(string container, string? keyText, string? keyBase64, byte[] data, WriteObjectRequest? metadata, CancellationToken token)
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
 
@@ -246,7 +262,7 @@ namespace PepperX.Sdk
                 DataBase64 = Convert.ToBase64String(data)
             };
 
-            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectWrite, container, key, body, token).ConfigureAwait(false);
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectWrite, container, keyText, keyBase64, body, token).ConfigureAwait(false);
             return Require<ObjectWriteResponse>(response);
         }
 
@@ -257,9 +273,29 @@ namespace PepperX.Sdk
         /// <param name="key">Object key.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The payload bytes, or null when the object does not exist.</returns>
-        public async Task<byte[]?> ReadObjectAsync(string container, string key, CancellationToken token = default)
+        public Task<byte[]?> ReadObjectAsync(string container, string key, CancellationToken token = default)
         {
-            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectRead, container, key, null, token).ConfigureAwait(false);
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return ReadObjectCoreAsync(container, key, null, token);
+        }
+
+        /// <summary>
+        /// Read an object's payload.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as the envelope <c>KeyBase64</c>. The empty array is the empty key, which the server refuses on object operations.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The payload bytes, or null when the object does not exist.</returns>
+        public Task<byte[]?> ReadObjectAsync(string container, byte[] key, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            PepperXKey.ToWire(key, out string? keyText, out string? keyBase64);
+            return ReadObjectCoreAsync(container, keyText, keyBase64, token);
+        }
+
+        private async Task<byte[]?> ReadObjectCoreAsync(string container, string? keyText, string? keyBase64, CancellationToken token)
+        {
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectRead, container, keyText, keyBase64, null, token).ConfigureAwait(false);
             if (response.StatusCode == 404) return null;
             Throw(response);
             return String.IsNullOrEmpty(response.DataBase64) ? Array.Empty<byte>() : Convert.FromBase64String(response.DataBase64);
@@ -272,15 +308,35 @@ namespace PepperX.Sdk
         /// <param name="key">Object key.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The payload and its details, or null when the object does not exist.</returns>
-        public async Task<ObjectReadResult?> ReadObjectResultAsync(string container, string key, CancellationToken token = default)
+        public Task<ObjectReadResult?> ReadObjectResultAsync(string container, string key, CancellationToken token = default)
         {
-            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectRead, container, key, null, token).ConfigureAwait(false);
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return ReadObjectResultCoreAsync(container, key, null, token);
+        }
+
+        /// <summary>
+        /// Read an object's payload together with its extent identifier, checksum, and expiry.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as the envelope <c>KeyBase64</c>. The empty array is the empty key, which the server refuses on object operations.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The payload and its details, or null when the object does not exist.</returns>
+        public Task<ObjectReadResult?> ReadObjectResultAsync(string container, byte[] key, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            PepperXKey.ToWire(key, out string? keyText, out string? keyBase64);
+            return ReadObjectResultCoreAsync(container, keyText, keyBase64, token);
+        }
+
+        private async Task<ObjectReadResult?> ReadObjectResultCoreAsync(string container, string? keyText, string? keyBase64, CancellationToken token)
+        {
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectRead, container, keyText, keyBase64, null, token).ConfigureAwait(false);
             if (response.StatusCode == 404) return null;
             Throw(response);
 
             ObjectReadResult result = response.Result == null
                 ? new ObjectReadResult()
-                : JsonSerializer.Deserialize<ObjectReadResult>(response.Result.Value.GetRawText(), _Json) ?? new ObjectReadResult();
+                : JsonSerializer.Deserialize<ObjectReadResult>(response.Result.Value.GetRawText(), SdkJson.Options) ?? new ObjectReadResult();
             result.Data = String.IsNullOrEmpty(response.DataBase64) ? Array.Empty<byte>() : Convert.FromBase64String(response.DataBase64);
             return result;
         }
@@ -292,9 +348,29 @@ namespace PepperX.Sdk
         /// <param name="key">Object key.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The metadata, or null when the object does not exist.</returns>
-        public async Task<ObjectMetadata?> ReadObjectMetadataAsync(string container, string key, CancellationToken token = default)
+        public Task<ObjectMetadata?> ReadObjectMetadataAsync(string container, string key, CancellationToken token = default)
         {
-            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectReadMetadata, container, key, null, token).ConfigureAwait(false);
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return ReadObjectMetadataCoreAsync(container, key, null, token);
+        }
+
+        /// <summary>
+        /// Read an object's metadata.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as the envelope <c>KeyBase64</c>. The empty array is the empty key, which the server refuses on object operations.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The metadata, or null when the object does not exist.</returns>
+        public Task<ObjectMetadata?> ReadObjectMetadataAsync(string container, byte[] key, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            PepperXKey.ToWire(key, out string? keyText, out string? keyBase64);
+            return ReadObjectMetadataCoreAsync(container, keyText, keyBase64, token);
+        }
+
+        private async Task<ObjectMetadata?> ReadObjectMetadataCoreAsync(string container, string? keyText, string? keyBase64, CancellationToken token)
+        {
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectReadMetadata, container, keyText, keyBase64, null, token).ConfigureAwait(false);
             if (response.StatusCode == 404) return null;
             return Require<ObjectMetadata>(response);
         }
@@ -309,7 +385,30 @@ namespace PepperX.Sdk
         /// <param name="token">Cancellation token.</param>
         /// <returns>The result; <see cref="ObjectExpiryResponse.Applied"/> is false when the condition was not met.</returns>
         /// <exception cref="PepperXException">The object does not exist or has already expired, or the request is invalid.</exception>
-        public async Task<ObjectExpiryResponse> UpdateExpiryAsync(string container, string key, UpdateExpiryRequest update, CancellationToken token = default)
+        public Task<ObjectExpiryResponse> UpdateExpiryAsync(string container, string key, UpdateExpiryRequest update, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return UpdateExpiryCoreAsync(container, key, null, update, token);
+        }
+
+        /// <summary>
+        /// Set, change, or clear an object's expiry. Leave both <see cref="UpdateExpiryRequest.ExpiresUtc"/>
+        /// and <see cref="UpdateExpiryRequest.TtlSeconds"/> null to clear it.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as the envelope <c>KeyBase64</c>. The empty array is the empty key, which the server refuses on object operations.</param>
+        /// <param name="update">Expiry change and condition.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The result; <see cref="ObjectExpiryResponse.Applied"/> is false when the condition was not met.</returns>
+        /// <exception cref="PepperXException">The object does not exist or has already expired, or the request is invalid.</exception>
+        public Task<ObjectExpiryResponse> UpdateExpiryAsync(string container, byte[] key, UpdateExpiryRequest update, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            PepperXKey.ToWire(key, out string? keyText, out string? keyBase64);
+            return UpdateExpiryCoreAsync(container, keyText, keyBase64, update, token);
+        }
+
+        private async Task<ObjectExpiryResponse> UpdateExpiryCoreAsync(string container, string? keyText, string? keyBase64, UpdateExpiryRequest update, CancellationToken token)
         {
             UpdateExpiryRequest request = update ?? new UpdateExpiryRequest();
             object body = new
@@ -319,7 +418,7 @@ namespace PepperX.Sdk
                 request.Condition
             };
 
-            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectUpdateExpiry, container, key, body, token).ConfigureAwait(false);
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectUpdateExpiry, container, keyText, keyBase64, body, token).ConfigureAwait(false);
             return Require<ObjectExpiryResponse>(response);
         }
 
@@ -330,9 +429,29 @@ namespace PepperX.Sdk
         /// <param name="key">Object key.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>True when an object was deleted; false when it did not exist.</returns>
-        public async Task<bool> DeleteObjectAsync(string container, string key, CancellationToken token = default)
+        public Task<bool> DeleteObjectAsync(string container, string key, CancellationToken token = default)
         {
-            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectDelete, container, key, null, token).ConfigureAwait(false);
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return DeleteObjectCoreAsync(container, key, null, token);
+        }
+
+        /// <summary>
+        /// Delete an object.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as the envelope <c>KeyBase64</c>. The empty array is the empty key, which the server refuses on object operations.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when an object was deleted; false when it did not exist.</returns>
+        public Task<bool> DeleteObjectAsync(string container, byte[] key, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            PepperXKey.ToWire(key, out string? keyText, out string? keyBase64);
+            return DeleteObjectCoreAsync(container, keyText, keyBase64, token);
+        }
+
+        private async Task<bool> DeleteObjectCoreAsync(string container, string? keyText, string? keyBase64, CancellationToken token)
+        {
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectDelete, container, keyText, keyBase64, null, token).ConfigureAwait(false);
             if (response.StatusCode == 404) return false;
             Throw(response);
             return true;
@@ -372,6 +491,269 @@ namespace PepperX.Sdk
         {
             WsResponseEnvelope response = await SendAsync(WsOperationEnum.AdminStats, null, null, null, token).ConfigureAwait(false);
             return Require<StatisticsResponse>(response);
+        }
+
+        /// <summary>
+        /// Read health details. The WebSocket health operation reports the product and version; the mode comes
+        /// from the statistics operation.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Health details.</returns>
+        public async Task<HealthInfo> HealthInfoAsync(CancellationToken token = default)
+        {
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.Health, null, null, null, token).ConfigureAwait(false);
+            Throw(response);
+            HealthInfo info = new HealthInfo { Status = "Healthy" };
+            if (response.Result != null && response.Result.Value.ValueKind == JsonValueKind.Object)
+            {
+                JsonElement result = response.Result.Value;
+                if (result.TryGetProperty("Name", out JsonElement name) && name.ValueKind == JsonValueKind.String) info.Product = name.GetString() ?? String.Empty;
+                if (result.TryGetProperty("Version", out JsonElement version) && version.ValueKind == JsonValueKind.String) info.Version = version.GetString() ?? String.Empty;
+                if (result.TryGetProperty("Mode", out JsonElement mode) && mode.ValueKind == JsonValueKind.String && Enum.TryParse(mode.GetString(), true, out ServerModeEnum parsed))
+                {
+                    info.Mode = parsed;
+                    return info;
+                }
+            }
+
+            StatisticsResponse stats = await StatisticsAsync(token).ConfigureAwait(false);
+            info.Mode = stats.Mode;
+            return info;
+        }
+
+        /// <summary>
+        /// Read the node's mode: Durable or Memory.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The mode.</returns>
+        public async Task<ServerModeEnum> ServerModeAsync(CancellationToken token = default)
+        {
+            StatisticsResponse stats = await StatisticsAsync(token).ConfigureAwait(false);
+            return stats.Mode;
+        }
+
+        /// <summary>
+        /// Read memory accounting (the <c>Memory</c> operation). A Durable node answers with
+        /// <see cref="MemoryStatistics.Applicable"/> false and zero counters; it does not raise.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Memory statistics; check <see cref="MemoryStatistics.Applicable"/>.</returns>
+        public async Task<MemoryStatistics> MemoryStatisticsAsync(CancellationToken token = default)
+        {
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.Memory, null, null, null, token).ConfigureAwait(false);
+            return Require<MemoryStatistics>(response);
+        }
+
+        /// <summary>
+        /// Read the largest keys on a Memory-mode node (the <c>MemoryTopKeys</c> operation). A Durable node answers with
+        /// <see cref="TopKeysResponse.Applicable"/> false and no keys; it does not raise.
+        /// </summary>
+        /// <param name="count">Maximum keys, or null for the server default.</param>
+        /// <param name="container">Only keys in this container, or null for every container.</param>
+        /// <param name="valueType">Only keys of this value type, or null for every type.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The largest keys, largest first; check <see cref="TopKeysResponse.Applicable"/>.</returns>
+        public async Task<TopKeysResponse> TopKeysAsync(int? count = null, string? container = null, ValueTypeEnum? valueType = null, CancellationToken token = default)
+        {
+            object body = new { Count = count, Container = container, ValueType = valueType };
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.MemoryTopKeys, null, null, body, token).ConfigureAwait(false);
+            Throw(response);
+            if (response.Result == null) return new TopKeysResponse();
+            return TopKeysResponse.Parse(response.Result.Value);
+        }
+
+        /// <summary>
+        /// Change a Memory-mode node's memory limit, eviction policy, or sampling at once (the <c>MemoryUpdate</c>
+        /// operation); the node also saves it to its settings file.
+        /// </summary>
+        /// <param name="update">The fields to change; unset fields are left alone.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Memory statistics after the change.</returns>
+        /// <exception cref="NotSupportedInModeException">The node runs in Durable mode.</exception>
+        /// <exception cref="PepperXException">A value is out of range (400, naming the field).</exception>
+        public async Task<MemoryStatistics> UpdateMemoryAsync(MemoryUpdateRequest update, CancellationToken token = default)
+        {
+            if (update == null) throw new ArgumentNullException(nameof(update));
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.MemoryUpdate, null, null, update, token).ConfigureAwait(false);
+            return Require<MemoryStatistics>(response);
+        }
+
+        /// <inheritdoc/>
+        public Task<ValueReadResult?> ReadValueAsync(string container, string key, long? offset = null, long? count = null, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return ReadValueCoreAsync(container, key, null, offset, count, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<ValueReadResult?> ReadValueAsync(string container, byte[] key, long? offset = null, long? count = null, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            PepperXKey.ToWire(key, out string? keyText, out string? keyBase64);
+            return ReadValueCoreAsync(container, keyText, keyBase64, offset, count, token);
+        }
+
+        private async Task<ValueReadResult?> ReadValueCoreAsync(string container, string? keyText, string? keyBase64, long? offset, long? count, CancellationToken token)
+        {
+            if (offset.HasValue && offset.Value < 0) throw new ArgumentOutOfRangeException(nameof(offset));
+            if (count.HasValue && count.Value < 0) throw new ArgumentOutOfRangeException(nameof(count));
+
+            object? body = offset.HasValue || count.HasValue ? new { Offset = offset, Count = count } : null;
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectRead, container, keyText, keyBase64, body, token).ConfigureAwait(false);
+            if (response.StatusCode == 404) return null;
+            Throw(response);
+
+            ValueReadResult result = new ValueReadResult { Key = keyText, KeyBase64 = keyBase64 };
+            if (response.Result != null && response.Result.Value.ValueKind == JsonValueKind.Object)
+            {
+                JsonElement r = response.Result.Value;
+                if (r.TryGetProperty("ValueType", out JsonElement vt) && vt.ValueKind == JsonValueKind.String && Enum.TryParse(vt.GetString(), true, out ValueTypeEnum type)) result.ValueType = type;
+                if (r.TryGetProperty("Version", out JsonElement v) && v.TryGetInt64(out long version)) result.Version = version;
+                if (r.TryGetProperty("MemberCount", out JsonElement mc) && mc.TryGetInt64(out long members)) result.MemberCount = members;
+                if (r.TryGetProperty("Truncated", out JsonElement tr)) result.Truncated = tr.ValueKind == JsonValueKind.True;
+                if (r.TryGetProperty("ExtentId", out JsonElement ext) && ext.ValueKind == JsonValueKind.String) result.ExtentId = ext.GetString();
+                if (r.TryGetProperty("ContentType", out JsonElement ct) && ct.ValueKind == JsonValueKind.String) result.ContentType = ct.GetString();
+                if (r.TryGetProperty("ExpiresUtc", out JsonElement exp) && exp.ValueKind == JsonValueKind.String) result.ExpiresUtc = TimestampHelper.Parse(exp.GetString());
+                if (result.ValueType != ValueTypeEnum.String && r.TryGetProperty("Value", out JsonElement value) && value.ValueKind == JsonValueKind.Object)
+                {
+                    result.Value = ValueEnvelope.Parse(value);
+                    if (result.MemberCount == 0) result.MemberCount = result.Value.Count;
+                    if (!result.Truncated) result.Truncated = result.Value.Truncated;
+                    return result;
+                }
+            }
+
+            result.Data = String.IsNullOrEmpty(response.DataBase64) ? Array.Empty<byte>() : Convert.FromBase64String(response.DataBase64);
+            return result;
+        }
+
+        /// <inheritdoc/>
+        public Task<ObjectWriteResponse> WriteValueAsync(string container, string key, ValueEnvelope value, WriteObjectRequest? options = null, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return WriteValueCoreAsync(container, key, null, value, options, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<ObjectWriteResponse> WriteValueAsync(string container, byte[] key, ValueEnvelope value, WriteObjectRequest? options = null, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            PepperXKey.ToWire(key, out string? keyText, out string? keyBase64);
+            return WriteValueCoreAsync(container, keyText, keyBase64, value, options, token);
+        }
+
+        private async Task<ObjectWriteResponse> WriteValueCoreAsync(string container, string? keyText, string? keyBase64, ValueEnvelope value, WriteObjectRequest? options, CancellationToken token)
+        {
+            if (value == null) throw new ArgumentNullException(nameof(value));
+
+            WriteObjectRequest request = options ?? new WriteObjectRequest();
+            object body = new
+            {
+                ValueType = value.Type.ToString(),
+                Value = value.ToJson(),
+                request.Labels,
+                request.Tags,
+                request.Object,
+                request.NoOverwrite,
+                request.TtlSeconds,
+                ExpiresUtc = TimestampHelper.Format(request.ExpiresUtc),
+                NoExpiry = request.NoExpiry ? (bool?)true : null
+            };
+
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectWrite, container, keyText, keyBase64, body, token).ConfigureAwait(false);
+            return Require<ObjectWriteResponse>(response);
+        }
+
+        /// <inheritdoc/>
+        public async Task<CommandReply> ExecuteCommandAsync(string container, CommandRequest request, CancellationToken token = default)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            if (String.IsNullOrEmpty(request.Command)) throw new ArgumentException("A command is required.", nameof(request));
+
+            // "" is the empty key and is sent as is; a null Key (and no KeyBase64) is a keyless command.
+            object body = new { request.Key, request.KeyBase64, request.Command, request.Arguments, request.ArgumentEncoding };
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.Command, container, request.Key, request.KeyBase64, body, token).ConfigureAwait(false);
+            Throw(response);
+            return response.Result == null ? new CommandReply(CommandReply.NullElement()) : CommandReply.FromResponse(response.Result.Value);
+        }
+
+        /// <inheritdoc/>
+        public async Task<TransactionResult> ExecuteTransactionAsync(string container, TransactionRequest request, CancellationToken token = default)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.Transaction, container, null, request, token).ConfigureAwait(false);
+            Throw(response);
+            return response.Result == null ? new TransactionResult() : TransactionResult.FromResponse(response.Result.Value);
+        }
+
+        /// <summary>
+        /// Take a backup of one container or of the whole node, waiting for it to complete. Durable mode only.
+        /// </summary>
+        /// <param name="request">What to back up; null backs up the whole node.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The backup.</returns>
+        /// <exception cref="NotSupportedInModeException">The node runs in Memory mode.</exception>
+        public async Task<Backup> CreateBackupAsync(BackupCreateRequest? request = null, CancellationToken token = default)
+        {
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.BackupCreate, null, null, request ?? new BackupCreateRequest(), token).ConfigureAwait(false);
+            return Require<Backup>(response);
+        }
+
+        /// <summary>
+        /// List backups, newest first.
+        /// </summary>
+        /// <param name="maxResults">Page size, 1 to 1000.</param>
+        /// <param name="continuationToken">Token from the previous page, or null.</param>
+        /// <param name="container">Only backups of this container, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A page of backups.</returns>
+        /// <exception cref="NotSupportedInModeException">The node runs in Memory mode.</exception>
+        public async Task<EnumerationResult<Backup>> ListBackupsAsync(int maxResults = 100, string? continuationToken = null, string? container = null, CancellationToken token = default)
+        {
+            object body = new { MaxResults = maxResults, ContinuationToken = continuationToken, Container = container };
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.BackupList, null, null, body, token).ConfigureAwait(false);
+            return Require<EnumerationResult<Backup>>(response);
+        }
+
+        /// <summary>
+        /// Read a backup.
+        /// </summary>
+        /// <param name="id">Backup identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The backup, or null when it does not exist.</returns>
+        public async Task<Backup?> ReadBackupAsync(string id, CancellationToken token = default)
+        {
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.BackupRead, null, id, null, token).ConfigureAwait(false);
+            if (response.StatusCode == 404) return null;
+            return Require<Backup>(response);
+        }
+
+        /// <summary>
+        /// Delete a backup.
+        /// </summary>
+        /// <param name="id">Backup identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when deleted; false when it did not exist.</returns>
+        public async Task<bool> DeleteBackupAsync(string id, CancellationToken token = default)
+        {
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.BackupDelete, null, id, null, token).ConfigureAwait(false);
+            if (response.StatusCode == 404) return false;
+            Throw(response);
+            return true;
+        }
+
+        /// <summary>
+        /// Restore a backup.
+        /// </summary>
+        /// <param name="id">Backup identifier.</param>
+        /// <param name="request">Where to restore; null restores into the original containers.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The restore result.</returns>
+        public async Task<BackupRestoreResult> RestoreBackupAsync(string id, BackupRestoreRequest? request = null, CancellationToken token = default)
+        {
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.BackupRestore, null, id, request ?? new BackupRestoreRequest(), token).ConfigureAwait(false);
+            return Require<BackupRestoreResult>(response);
         }
 
         /// <summary>
@@ -466,7 +848,12 @@ namespace PepperX.Sdk
 
         #region Private-Methods
 
-        private async Task<WsResponseEnvelope> SendAsync(WsOperationEnum operation, string? container, string? key, object? body, CancellationToken token)
+        private Task<WsResponseEnvelope> SendAsync(WsOperationEnum operation, string? container, string? key, object? body, CancellationToken token)
+        {
+            return SendAsync(operation, container, key, null, body, token);
+        }
+
+        private async Task<WsResponseEnvelope> SendAsync(WsOperationEnum operation, string? container, string? key, string? keyBase64, object? body, CancellationToken token)
         {
             if (!IsConnected) throw new InvalidOperationException("The client is not connected; call ConnectAsync first.");
 
@@ -480,10 +867,11 @@ namespace PepperX.Sdk
                 Operation = operation.ToString(),
                 Container = container,
                 Key = key,
+                KeyBase64 = keyBase64,
                 Body = body
             };
 
-            byte[] payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(envelope, _Json));
+            byte[] payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(envelope, SdkJson.Options));
 
             await _SendGate.WaitAsync(token).ConfigureAwait(false);
             try
@@ -554,7 +942,7 @@ namespace PepperX.Sdk
             WsResponseEnvelope? envelope;
             try
             {
-                envelope = JsonSerializer.Deserialize<WsResponseEnvelope>(json, _Json);
+                envelope = JsonSerializer.Deserialize<WsResponseEnvelope>(json, SdkJson.Options);
             }
             catch (JsonException)
             {
@@ -571,7 +959,7 @@ namespace PepperX.Sdk
             {
                 try
                 {
-                    WsNotificationEnvelope? notification = JsonSerializer.Deserialize<WsNotificationEnvelope>(json, _Json);
+                    WsNotificationEnvelope? notification = JsonSerializer.Deserialize<WsNotificationEnvelope>(json, SdkJson.Options);
                     if (notification != null) _Notifications.Writer.TryWrite(notification);
                 }
                 catch (JsonException)
@@ -646,7 +1034,7 @@ namespace PepperX.Sdk
         {
             Throw(response);
             if (response.Result == null) throw new PepperXException(ApiErrorEnum.InternalError, response.StatusCode, "The server returned no result payload.");
-            return JsonSerializer.Deserialize<T>(response.Result.Value.GetRawText(), _Json)!;
+            return JsonSerializer.Deserialize<T>(response.Result.Value.GetRawText(), SdkJson.Options)!;
         }
 
         private static void Throw(WsResponseEnvelope response)
@@ -654,7 +1042,7 @@ namespace PepperX.Sdk
             if (response.Success) return;
             ApiErrorEnum errorType = response.Error?.Error ?? ApiErrorEnum.InternalError;
             string message = response.Error?.Message ?? "The operation failed with status " + response.StatusCode + ".";
-            throw new PepperXException(errorType, response.StatusCode, message);
+            throw PepperXException.Create(errorType, response.StatusCode, message);
         }
 
         #endregion

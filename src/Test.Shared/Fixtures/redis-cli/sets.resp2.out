@@ -1,0 +1,22 @@
+OK
+(integer) 3
+(integer) 0
+(integer) 3
+(integer) 1
+1) (integer) 1
+2) (integer) 0
+(integer) 1
+(integer) 2
+1) "b"
+(integer) 1
+(integer) 3
+(integer) 3
+1) "a"
+(integer) 1
+(integer) 1
+(integer) 3
+1) "1"
+2) "2"
+3) "3"
+(nil)
+(empty array)

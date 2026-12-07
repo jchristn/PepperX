@@ -1,7 +1,7 @@
 /**
  * Presentational table.
  *
- * Holds no data-fetching or paging state — `TableFrame` composes that around it — so the same
+ * Holds no data-fetching or paging state (`TableFrame` composes that around it) so the same
  * component renders inline card tables and full paged views.
  */
 

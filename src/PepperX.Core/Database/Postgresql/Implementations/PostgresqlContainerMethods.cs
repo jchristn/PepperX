@@ -20,6 +20,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     {
         #region Private-Members
 
+        /// <summary>
+        /// The container column list, for queries that read a container on another connection or transaction.
+        /// </summary>
+        internal const string Columns = _Columns;
+
         private const string _Columns = "id, name, tags, object_count, total_bytes, created_utc, last_update_utc, " +
             "cache_enabled, cache_policy, cache_max_objects, cache_max_memory_bytes, cache_evict_count, cache_max_object_bytes, " +
             "resp_database_index, multipart_upload_expiry_days, default_ttl_seconds";

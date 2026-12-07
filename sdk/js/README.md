@@ -6,9 +6,12 @@ Typed TypeScript client for [PepperX](../../README.md). Two clients ship in the 
 - **`PepperXWebsocketClient`**: the same operations over one persistent connection, with many
   requests in flight at once, plus push notifications when objects change.
 
-Every method returns a typed object. Server errors throw `PepperXError`, which carries the server's
-`ApiError` classification and HTTP status code, so you branch on values rather than parsing message
-text.
+Both cover objects and containers, native Redis data types (typed values, the command interface,
+and transactions), backups, and the server mode. See [Data types](#data-types).
+
+Every method returns a typed object. Server errors throw `PepperXError` (or a subclass such as
+`CommandError`), which carries the server's `ApiError` classification and HTTP status code, so you
+branch on values rather than parsing message text.
 
 PepperX is unauthenticated by design. It is backend infrastructure, and access control belongs to
 the application in front of it. There are no credentials to configure.
@@ -145,6 +148,287 @@ await client.setContainerDefaultTtl('cache', 300);   // change it
 await client.setContainerDefaultTtl('cache', null);  // clear it
 ```
 
+## Data types
+
+PepperX stores native Redis data types next to plain objects: hashes, lists, sets, sorted sets,
+streams, JSON documents, Bloom and Cuckoo filters, Count-min sketches, Top-K, t-digest, time series,
+and vector sets. Both clients reach them in two ways: as a typed value envelope you read and write
+whole, and through the command interface, which runs one Redis command at a time.
+
+### Reading and writing values
+
+`readValue` returns a `ValueReadResult`. For a structured value, `value` is a typed class
+(`HashValue`, `ListValue`, `SetValue`, `SortedSetValue`, `StreamValue`, `JsonValue`,
+`BloomFilterValue`, `CuckooFilterValue`, `CountMinSketchValue`, `TopKValue`, `TDigestValue`,
+`TimeSeriesValue`, or `VectorSetValue`); for a string, `data` holds its bytes. `readValueAs` checks
+the type for you and throws a `TypeError` when the key holds something else.
+
+```ts
+import { HashValue, SortedSetValue } from '@pepperx/sdk';
+
+await client.writeValue('app', 'session:42', new HashValue({ fields: { user: 'ada', cart: '3' } }), {
+  ttlSeconds: 1800,
+  labels: ['session'],
+});
+
+const session = await client.readValueAs('app', 'session:42', 'Hash');
+console.log(session?.fields.user, session?.count);
+
+await client.writeValue('app', 'podium', new SortedSetValue({
+  entries: [{ member: 'gold', score: 1 }, { member: 'silver', score: 2 }],
+}));
+```
+
+Writing an envelope replaces whatever the key held, of any type, the way `SET` does in Redis. An
+envelope with no members deletes the key, and the write result then has `deleted` set. A plain
+`writeObject` always stores a string, even when the payload is JSON.
+
+Large values page: `readValue(container, key, { offset, count })` returns one page, with
+`memberCount` always the total, and `readValuePages` walks the whole value:
+
+```ts
+for await (const page of client.readValuePages('app', 'big-hash', 1000)) {
+  const hash = page.value as HashValue;
+  // ...
+}
+```
+
+Notes on the envelope classes:
+
+- When any member is not valid UTF-8, the envelope's `encoding` is `Base64` and every string in it
+  is base64; `value.decodeText(text)` returns the bytes.
+- Sorted-set scores may be `Infinity` and `-Infinity`; they travel as `"inf"` and `"-inf"`.
+- Stream entries keep a flat `fields` list because Redis allows repeated field names;
+  `entry.fieldMap()` gives a map.
+- Sketches (Bloom, Cuckoo, Count-min, Top-K, t-digest) are opaque. Their `data` is base64 of the
+  sketch, `parameters` and `info` are informational, and writing one back copies it exactly.
+- Every read reports a `version`, also present on metadata and write results. Use it to watch a key
+  in a transaction.
+
+### The command interface
+
+`executeCommand(container, key, command, ...args)` runs one Redis command and returns a
+`CommandReply`. The key goes in its own argument, never in `args`; pass `null` for keyless commands
+such as `FT.SEARCH` or `XREADGROUP`. The container is created if it does not exist.
+
+```ts
+await client.executeCommand('app', 'visits', 'INCRBY', 5);
+const reply = await client.executeCommand('app', 'session:42', 'HGETALL');
+for (const [field, value] of reply.asMap()) console.log(field, value.asString());
+```
+
+`CommandReply` helpers: `asInteger`, `asDouble` (including `inf`, `-inf`, and `nan`), `asString`,
+`asBytes`, `asBoolean`, `asArray`, `asMap` (from an object, a list of pairs, or a flat list), and
+`isNull`. Binary replies arrive base64 with `replyEncoding` set; the helpers decode them. A
+`Uint8Array` argument switches the whole command to base64 arguments for you; you can also call
+`executeCommandRequest` with `argumentEncoding: 'Base64'` and base64 strings.
+
+Blocking, pub/sub, connection, server, scripting, and transaction-control commands are refused with
+`CommandNotAllowedError`.
+
+### Convenience wrappers
+
+Each wrapper is a thin call to the command interface and exists on both clients:
+
+| Family | Methods |
+|---|---|
+| Strings and keys | `increment`, `keyType` |
+| Hashes | `hashSet`, `hashGet`, `hashGetAll`, `hashDelete`, `hashIncrementBy` |
+| Lists | `listPush`, `listPop`, `listRange`, `listLength` |
+| Sets | `setAdd`, `setRemove`, `setMembers`, `setIsMember` |
+| Sorted sets | `sortedSetAdd`, `sortedSetIncrementBy`, `sortedSetScore`, `sortedSetRange`, `sortedSetRank` |
+| Streams | `streamAdd`, `streamRange`, `streamLength`, `streamCreateGroup`, `streamReadGroup`, `streamAck` |
+| JSON | `jsonSet`, `jsonGet` |
+| Bloom filters | `bloomReserve`, `bloomAdd`, `bloomExists` |
+| Time series | `timeSeriesCreate`, `timeSeriesAdd`, `timeSeriesRange` |
+| Vector sets | `vectorAdd`, `vectorSimilar` |
+| Query Engine | `searchIndex`, `aggregateIndex`, `listIndexes`, `indexInfo` (raw replies), `searchIndexInfo` (typed) |
+
+```ts
+await client.sortedSetAdd('game', 'leaderboard', { ada: 120, grace: 99.5 });
+const top = await client.sortedSetRange('game', 'leaderboard', 0, 9, true);
+
+await client.streamCreateGroup('app', 'events', 'workers');
+await client.streamAdd('app', 'events', { kind: 'signup', user: 'ada' });
+const batch = await client.streamReadGroup('app', 'events', 'workers', 'worker-1', 10);
+await client.streamAck('app', 'events', 'workers', ...batch.map((e) => e.id));
+
+await client.vectorAdd('app', 'docs', 'doc:1', [0.9, 0.1, 0.0], { topic: 'cats' });
+const similar = await client.vectorSimilar('app', 'docs', [1, 0, 0], 5);
+```
+
+The Query Engine wrappers are named `searchIndex` and `aggregateIndex` because `search` already
+searches objects by key, label, and tag.
+
+`searchIndexInfo` runs `FT.INFO` and returns a `SearchIndexInfo`: the index name, key type and
+prefixes, document and term counts, `indexing` and `percentIndexed` for background indexing, and the
+schema as `SearchIndexAttribute` entries (identifier, attribute name, type, keyed `options` such as
+`WEIGHT` or `SEPARATOR`, and value-less `flags` such as `SORTABLE` or `NOSTEM`). Every other field
+stays in `fields` under Redis's name. On the REST client, `readIndexInfo` reads the same report from
+`GET /v1.0/containers/{container}/indexes/{name}` and resolves null for a missing index.
+
+```ts
+const info = await client.searchIndexInfo('app', 'idx:products');
+const ready = !info.indexing;
+const sortable = info.attribute('price')?.sortable ?? false;
+```
+
+### Binary keys and the empty key
+
+A key is a byte string, as in Redis. Every method that takes a key accepts a `string` (sent as
+UTF-8) or a `Uint8Array` (sent as exact bytes); the type is `ObjectKey`. The empty key `""` is a
+valid key on the command interface.
+
+```ts
+const raw = new Uint8Array([0xff, 0x00, 0x61]);
+await client.executeCommand('app', raw, 'SET', 'binary');   // KeyBase64 on the wire
+await client.executeCommand('app', '', 'SET', 'empty');     // "Key": "", the empty key
+await client.executeCommand('app', null, 'FT._LIST');       // null or omitted: keyless
+
+await client.writeObject('app', raw, 'payload');            // ?keyBase64=/wBh
+const meta = await client.readObjectMetadata('app', raw);
+```
+
+How keys travel:
+
+- A `string` key goes in `Key` (JSON) or `?key=` (REST). A string holding a lone surrogate has no
+  UTF-8 form and is refused with a `TypeError`; pass such a key as bytes.
+- A `Uint8Array` key always goes in `KeyBase64` (standard base64), on the REST object routes and
+  `/command` as `?keyBase64=`, in the WebSocket envelope, in transaction commands, and in `watch`
+  entries, even when its bytes are valid UTF-8. An empty `Uint8Array` is sent as `"Key": ""`.
+- `""` and an empty `Uint8Array` are the empty key; `null` and `undefined` mean no key. The SDK
+  never drops `""`.
+- A `Uint8Array` among a command's `arguments` (a `RENAME` destination, for example) makes the SDK
+  send every argument as base64 with `ArgumentEncoding: "Base64"`.
+
+Reading keys back: every model that names a key (`ObjectMetadata`, `ObjectWriteResult`,
+`ObjectExpiryResult`, `ObjectEvent`, `TopKeyEntry`, `ValueReadResult`) has `key` and `keyBytes`.
+When the server sends a key that is not valid UTF-8, `key` is null and `keyBytes` holds the bytes
+(the server sends `Key: null` with `KeyBase64`). For a text key both are set, and for the empty key
+`key` is `""`. Time series envelopes have `sourceKey`/`sourceKeyBytes` and, on each rule,
+`destinationKey`/`destinationKeyBytes`; `SearchIndexInfo` has `prefixes` and `prefixBytes`.
+
+```ts
+const page = await client.enumerateObjects('app');
+for (const o of page.objects) {
+  console.log(formatKey(o));                       // redis-cli form: "\xff\x00a", or ""
+  await client.deleteObject('app', keyOf(o));       // keyOf gives the string, or the bytes
+}
+```
+
+Helpers: `formatKey` (redis-cli quoted form for display), `keyOf` (the key to pass back),
+`keyToBytes`, `keyBytesToText` (null when not valid UTF-8), `isTextKey`, `isEmptyKey`, `readKey`,
+`keyToWire`, `keyToQuery`, and `EMPTY_KEY_MESSAGE`.
+
+Where the empty key works: the command interface (`executeCommand`, `executeCommandRequest`,
+`executeTransaction`, the convenience wrappers) over REST and WebSockets. The object methods
+(`writeObject`, `readObject`, `readObjectMetadata`, `updateExpiry`, `deleteObject`, `readValue`,
+`writeValue`, and their WebSocket forms) cannot address it: the server answers 400 with
+"The empty key is reachable only over RESP and the command interface." and the SDK raises a
+`PepperXError` carrying that message. Listings still return the empty key, as `key: ""`.
+
+Over the command interface, replies that hold keys (`SCAN`, `KEYS`, `FT.SEARCH` ids) arrive base64
+when any key in them is binary; read them with `asBytes()`.
+
+### Transactions
+
+`executeTransaction` runs commands atomically, as `MULTI`/`EXEC`. With `watch`, it runs only if
+every watched key still has the version you read (0 means the key did not exist); otherwise
+`executed` is false and `replies` is null.
+
+```ts
+const before = await client.readValue('shop', 'stock:42');
+const result = await client.executeTransaction('shop', {
+  watch: [{ key: 'stock:42', version: before!.version }],
+  commands: [
+    { key: 'stock:42', command: 'DECRBY', arguments: [1] },
+    { key: 'orders', command: 'RPUSH', arguments: ['order-981'] },
+  ],
+});
+if (!result.executed) {
+  // Someone else changed the stock; read again and retry.
+}
+```
+
+A command that fails at run time (for example `WRONGTYPE`) is reported in place, with
+`reply.isError` and `reply.errorMessage`, and later commands still run, as in Redis. A command that
+does not parse discards the whole transaction with a `CommandError` starting `EXECABORT`.
+
+### Backups
+
+Backups reference the extents of every object at one point in time, so no payload is copied.
+
+```ts
+const backup = await client.createBackup({ name: 'nightly', container: 'app' });
+const page = await client.listBackups(100, null, 'app');
+await client.restoreBackup(backup.id, { targetContainer: 'app-restored' });
+await client.deleteBackup(backup.id);
+```
+
+`createBackup(request, true)` on the REST client returns at once with the backup in state
+`Creating`; poll `readBackup` to follow it. A Memory-mode node refuses backups with
+`NotSupportedInModeError`.
+
+### Server mode and memory
+
+A node runs in `Durable` mode (PostgreSQL and extent files, persistent) or `Memory` mode (held in
+memory, lost when the process stops). `mode()` and `healthInfo()` report it, and `statistics()`
+includes it along with a `memory` section on a Memory-mode node.
+
+```ts
+if ((await client.mode()) === 'Memory') {
+  const memory = await client.memoryStatistics();
+  const top = await client.topKeys(20);
+}
+```
+
+`memoryStatistics` and `topKeys` call `GET /v1.0/admin/memory` and `/v1.0/admin/memory/top-keys`,
+and the WebSocket client's `memoryStatistics` uses the `Memory` operation. A Durable node answers
+them without an error: the result has `applicable: false`, zero counters, and no keys, because
+Durable mode has no memory limit. Check `applicable` before reading the numbers. Restarting a
+Memory-mode node discards its data, so `restart()` there throws `DataLossConfirmationRequiredError`
+unless you pass `restart(true)`. `topKeys(count, container, valueType)` filters by value type, and the
+WebSocket client has `topKeys` too (the `MemoryTopKeys` operation).
+
+`updateMemory` changes a Memory-mode node's limit, eviction policy, or sampling at once, as Redis
+`CONFIG SET` does (REST `PUT /v1.0/admin/memory`, WebSocket `MemoryUpdate`). A Durable node throws
+`NotSupportedInModeError`.
+
+```ts
+const after = await client.updateMemory({ evictionPolicy: 'allkeys-lru' });
+```
+
+### Settings
+
+`readSettings()` returns the node's settings, including the `memory`, `structuredValues`, and
+`respDataTypes` blocks. `updateSettings()` applies a partial update and saves it to the node's
+settings file; only the fields you set are sent. The result lists what took effect at once in
+`appliedLive` and what waits for the next start in `restartRequired` (both by settings-file path,
+such as `Storage.Memory.EvictionPolicy`). `warnings` carries only the data-loss notice of a mode
+switch. `mode` is the mode in the settings file, which can differ from the running mode until the
+node restarts.
+
+```ts
+const updated = await client.updateSettings({ respNotifyKeyspaceEvents: 'KEA', memoryLockStripes: 8192 });
+console.log(updated.appliedLive, updated.restartRequired);
+```
+
+`statistics()` also reports `keysByType` and a `snapshots` section (structured-value snapshot lag and
+counters; `applicable` is false on a Memory-mode node).
+
+### Errors for data types
+
+| Error class | `errorType` | Status | When |
+|---|---|---|---|
+| `InsufficientStorageError` | `InsufficientStorage` | 507 | Memory mode is full and nothing can be evicted |
+| `NotSupportedInModeError` | `NotSupportedInMode` | 409 | Backups or rehydrate in Memory mode; changing memory settings (`PUT /v1.0/admin/memory`) in Durable mode |
+| `DataLossConfirmationRequiredError` | `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode node without confirmation |
+| `InvalidValueEnvelopeError` | `InvalidValueEnvelope` | 400 | A malformed envelope; `jsonPath` names the element, for example `$.Value[0].Score` |
+| `CommandError` | `CommandError` | 400 | Redis returned an error; `redisMessage` is its text verbatim |
+| `CommandNotAllowedError` | `CommandNotAllowed` | 400 | The command is not allowed on the command interface |
+
+Every one extends `PepperXError`, so existing `catch` blocks keep working.
+
 ## WebSockets
 
 Browsers supply a `WebSocket` global; on Node, pass an implementation such as [`ws`](https://www.npmjs.com/package/ws):
@@ -171,8 +455,10 @@ The WebSocket client supports the same expiry options on `writeObject` and `crea
 ### Change notifications
 
 Subscribe a connection to object changes and receive them as listener callbacks. Event types are
-`Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, and `Expired`; every filter field is
-optional.
+`Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, and `Modified` (a command
+changed a structured value in place; `event.command` names it, for example `hset`, and
+`event.valueType` and `event.version` describe the result). Every filter field is optional, including
+`valueTypes`, which limits events to keys of the listed value types.
 
 ```ts
 const stop = client.onNotification(({ subscriptionId, event }) => {
@@ -200,6 +486,58 @@ subscriptions end when the connection closes. The subscribe reply always arrives
 subscription's first event. Errors thrown by a listener are swallowed so they cannot disrupt the
 connection.
 
+## Analytics
+
+The node's built-in analytics (see [ANALYTICS.md](../../ANALYTICS.md)): request counts, errors,
+throughput, and latency split into time to first byte and total, for every protocol, plus gauges,
+slow requests, and top keys. `PepperXClient` has `analyticsSeries`, `analyticsBreakdown`,
+`analyticsHistogram`, `analyticsGauges`, `analyticsLive`, `analyticsSlowRequests`,
+`analyticsTopKeys`, `analyticsCatalog`, and `resetAnalytics(confirm)`. `PepperXWebsocketClient` has
+the same reads through the `Analytics` operation; reset is REST only.
+
+Each read takes an optional `AnalyticsQuery`: `range` (`'hour'`, `'day'`, `'week'`, `'month'`) or
+`fromUtc` and `toUtc`, `bucketMinutes`, filters (`protocols`, `operations`, `container`, `node`,
+`statusClass`), `groupBy`, `top`, `latency` (`'ttfb'` or `'total'`), and `excludeBlocking`. Every
+windowed response carries `mode`, `fromUtc`, `toUtc`, `bucketMinutes`, `resolution`, `partial`, and
+`nodes`.
+
+Watch your traffic:
+
+```ts
+import { PepperXClient } from '@pepperx/sdk';
+
+const client = new PepperXClient('http://localhost:8000');
+
+// Requests per protocol over the last hour, one point per minute
+const requests = await client.analyticsSeries('requests', { range: 'hour', groupBy: 'protocol' });
+console.log(`${requests.totals.count} requests, peak ${requests.totals.peakRequestsPerSecond}/s`);
+for (const series of requests.series) {
+  console.log(series.name, series.points.reduce((sum, p) => sum + p.count, 0));
+}
+
+// The slowest operations of the day by p99 time to first byte
+const slowest = await client.analyticsBreakdown('operation', { range: 'day' }, 'p99', 5);
+for (const row of slowest.rows) {
+  console.log(row.protocol, row.operation, row.ttfb?.p99Ms, 'ms to first byte');
+}
+
+// Hot keys; applicable is false when Analytics.CaptureKeys is off
+const hot = await client.analyticsTopKeys(undefined, 10);
+for (const key of hot.keys) {
+  console.log(key.containerName, key.key ?? key.keyBase64, key.estimatedCount);
+}
+```
+
+Top keys, slow requests, and the live upload list carry `key` and `keyBase64` (a key that is not
+valid text has `key: null`), and `keyBytes` holds the key's bytes either way. Enum values the SDK
+does not know read as `null`. The settings block is `ServerSettings.analytics`, and
+`updateSettings` takes the flat fields `analyticsEnabled` through `analyticsCaptureClients`:
+
+```ts
+const updated = await client.updateSettings({ analyticsCaptureKeys: false });
+console.log(updated.appliedLive); // ['Analytics.CaptureKeys']
+```
+
 ## Other protocols
 
 PepperX also speaks S3, Redis RESP, and MCP. Those surfaces are best consumed with their standard
@@ -212,10 +550,16 @@ through this SDK. See the protocol references in the [repository root](../../REA
 npm install
 npm run build          # emits dist/ with .d.ts declarations
 npm run lint           # type-check without emitting
+npm run typecheck      # type-check the sources and tests, including test/types.check.ts
 
 export PEPPERX_URL=http://localhost:8000
 export PEPPERX_WS_URL=ws://localhost:8002/
 
-npm test                        # skips when no node is reachable
+npm test                        # unit tests always; live tests skip when no node is reachable
 node examples/console.mjs       # narrated end-to-end walkthrough
+node examples/datatypes.mjs     # data types walkthrough: leaderboard, session, queue, transaction, ...
 ```
+
+Run the live tests once against a Durable node and once against a Memory node; tests that only apply
+to one mode skip on the other. The binary-key and empty-key live tests (`test/keys.live.test.ts`) also
+need a server with binary key support and run only with `PEPPERX_M24=1`.

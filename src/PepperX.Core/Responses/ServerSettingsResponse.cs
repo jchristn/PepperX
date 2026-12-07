@@ -44,6 +44,12 @@ namespace PepperX.Core.Responses
         public bool VerifyChecksumOnRead { get; set; } = false;
 
         /// <summary>
+        /// Longest key in bytes (<c>Storage.MaxKeyBytes</c>, 1 to 2048): object writes in both modes, and every
+        /// command that creates or renames a key in Durable mode.
+        /// </summary>
+        public int MaxKeyBytes { get; set; } = 1024;
+
+        /// <summary>
         /// Database engine in use.
         /// </summary>
         public string DatabaseType { get; set; } = String.Empty;
@@ -98,11 +104,145 @@ namespace PepperX.Core.Responses
         /// </summary>
         public string LogMinimumSeverity { get; set; } = String.Empty;
 
+        /// <summary>
+        /// The mode the settings select (D23). After an update that switches modes this is the mode of the next
+        /// start, not the running one.
+        /// </summary>
+        public string Mode { get; set; } = String.Empty;
+
+        /// <summary>
+        /// Memory mode: the memory limit in bytes (<c>0</c> derives it from available memory).
+        /// </summary>
+        public long MemoryMaxMemoryBytes { get; set; } = 0;
+
+        /// <summary>
+        /// Memory mode: the eviction policy by its Redis name.
+        /// </summary>
+        public string MemoryEvictionPolicy { get; set; } = String.Empty;
+
+        /// <summary>
+        /// The <c>Storage.Memory</c> block (section 4): limit, eviction policy and sampling, object cap, active expiry,
+        /// and lock stripes. Used in Memory mode; stored and reported in Durable mode.
+        /// </summary>
+        public MemoryStorageSettings Memory
+        {
+            get
+            {
+                return _Memory;
+            }
+            set
+            {
+                _Memory = value ?? new MemoryStorageSettings();
+            }
+        }
+
+        /// <summary>
+        /// The structured-value <c>Storage</c> settings (section 4).
+        /// </summary>
+        public StructuredValueSettingsView StructuredValues
+        {
+            get
+            {
+                return _StructuredValues;
+            }
+            set
+            {
+                _StructuredValues = value ?? new StructuredValueSettingsView();
+            }
+        }
+
+        /// <summary>
+        /// The RESP data-type settings (section 4): keyspace notifications, transactions, pub/sub, and streams.
+        /// </summary>
+        public RespDataTypeSettingsView RespDataTypes
+        {
+            get
+            {
+                return _RespDataTypes;
+            }
+            set
+            {
+                _RespDataTypes = value ?? new RespDataTypeSettingsView();
+            }
+        }
+
+        /// <summary>
+        /// <c>RequestHistory.MemoryMaxEntries</c>: the Memory-mode request history ring buffer (D24).
+        /// </summary>
+        public int RequestHistoryMemoryMaxEntries { get; set; } = 0;
+
+        /// <summary>
+        /// The <c>Analytics</c> block (M25.8): recorder, tiers, retention, bounds, and capture options.
+        /// </summary>
+        public AnalyticsSettingsView Analytics
+        {
+            get
+            {
+                return _Analytics;
+            }
+            set
+            {
+                _Analytics = value ?? new AnalyticsSettingsView();
+            }
+        }
+
+        /// <summary>
+        /// After an update: the settings that changed and took effect at once, by their settings-file path (for example <c>Storage.Memory.EvictionPolicy</c>).
+        /// </summary>
+        public List<string> AppliedLive
+        {
+            get
+            {
+                return _AppliedLive;
+            }
+            set
+            {
+                _AppliedLive = value ?? new List<string>();
+            }
+        }
+
+        /// <summary>
+        /// After an update: the settings that changed and take effect at the next start.
+        /// </summary>
+        public List<string> RestartRequired
+        {
+            get
+            {
+                return _RestartRequired;
+            }
+            set
+            {
+                _RestartRequired = value ?? new List<string>();
+            }
+        }
+
+        /// <summary>
+        /// Warnings about the update: a mode switch and the data it discards (D14). Settings that wait for a restart are listed in <see cref="RestartRequired"/>.
+        /// </summary>
+        public List<string> Warnings
+        {
+            get
+            {
+                return _Warnings;
+            }
+            set
+            {
+                _Warnings = value ?? new List<string>();
+            }
+        }
+
         #endregion
 
         #region Private-Members
 
         private List<ProtocolEndpoint> _Protocols = new List<ProtocolEndpoint>();
+        private List<string> _Warnings = new List<string>();
+        private List<string> _AppliedLive = new List<string>();
+        private List<string> _RestartRequired = new List<string>();
+        private MemoryStorageSettings _Memory = new MemoryStorageSettings();
+        private StructuredValueSettingsView _StructuredValues = new StructuredValueSettingsView();
+        private RespDataTypeSettingsView _RespDataTypes = new RespDataTypeSettingsView();
+        private AnalyticsSettingsView _Analytics = new AnalyticsSettingsView();
 
         #endregion
 
@@ -131,17 +271,26 @@ namespace PepperX.Core.Responses
                 StorageDriver = settings.Storage.Driver.ToString(),
                 StorageDirectory = settings.Storage.Disk.RootDirectory,
                 VerifyChecksumOnRead = settings.Storage.VerifyChecksumOnRead,
+                MaxKeyBytes = settings.Storage.MaxKeyBytes,
                 DatabaseType = settings.Database.Type.ToString(),
                 DatabaseHostname = settings.Database.Hostname,
                 DatabasePort = settings.Database.Port,
                 DatabaseName = settings.Database.DatabaseName,
                 NodeId = nodeId ?? String.Empty,
                 DeleteCoordinationMode = settings.Cluster.DeleteCoordinationMode.ToString(),
+                Mode = settings.GetMode().ToString(),
+                MemoryMaxMemoryBytes = settings.Storage.Memory.MaxMemoryBytes,
+                MemoryEvictionPolicy = settings.Storage.Memory.EvictionPolicy,
                 RequestHistoryEnabled = settings.RequestHistory.Enabled,
                 RequestHistoryRetentionDays = settings.RequestHistory.RetentionDays,
                 RequestHistoryMaxRequestBodyBytes = settings.RequestHistory.MaxRequestBodyBytes,
                 RequestHistoryMaxResponseBodyBytes = settings.RequestHistory.MaxResponseBodyBytes,
-                LogMinimumSeverity = settings.Logging.MinimumSeverity
+                LogMinimumSeverity = settings.Logging.MinimumSeverity,
+                Memory = settings.Storage.Memory.Clone(),
+                StructuredValues = StructuredValueSettingsView.FromSettings(settings.Storage),
+                RespDataTypes = RespDataTypeSettingsView.FromSettings(settings.Resp),
+                RequestHistoryMemoryMaxEntries = settings.RequestHistory.MemoryMaxEntries,
+                Analytics = AnalyticsSettingsView.FromSettings(settings.Analytics)
             };
 
             ret.Protocols.Add(new ProtocolEndpoint("REST", settings.Rest.Enabled, settings.Rest.Hostname, settings.Rest.Port, settings.Rest.Ssl ? "https" : "http"));
@@ -151,69 +300,6 @@ namespace PepperX.Core.Responses
             ret.Protocols.Add(new ProtocolEndpoint("MCP", settings.Mcp.Enabled, settings.Mcp.Hostname, settings.Mcp.HttpPort, "http"));
 
             return ret;
-        }
-
-        #endregion
-    }
-
-    /// <summary>
-    /// One protocol listener.
-    /// </summary>
-    public class ProtocolEndpoint
-    {
-        #region Public-Members
-
-        /// <summary>
-        /// Protocol name.
-        /// </summary>
-        public string Name { get; set; } = String.Empty;
-
-        /// <summary>
-        /// Whether the listener is enabled on this node.
-        /// </summary>
-        public bool Enabled { get; set; } = false;
-
-        /// <summary>
-        /// Hostname the listener is bound to.
-        /// </summary>
-        public string Hostname { get; set; } = String.Empty;
-
-        /// <summary>
-        /// Port the listener is bound to.
-        /// </summary>
-        public int Port { get; set; } = 0;
-
-        /// <summary>
-        /// URI scheme clients should use.
-        /// </summary>
-        public string Scheme { get; set; } = String.Empty;
-
-        #endregion
-
-        #region Constructors-and-Factories
-
-        /// <summary>
-        /// Instantiate an empty protocol endpoint.
-        /// </summary>
-        public ProtocolEndpoint()
-        {
-        }
-
-        /// <summary>
-        /// Instantiate a protocol endpoint.
-        /// </summary>
-        /// <param name="name">Protocol name.</param>
-        /// <param name="enabled">Whether the listener is enabled.</param>
-        /// <param name="hostname">Hostname.</param>
-        /// <param name="port">Port.</param>
-        /// <param name="scheme">URI scheme.</param>
-        public ProtocolEndpoint(string name, bool enabled, string hostname, int port, string scheme)
-        {
-            Name = name ?? String.Empty;
-            Enabled = enabled;
-            Hostname = hostname ?? String.Empty;
-            Port = port;
-            Scheme = scheme ?? String.Empty;
         }
 
         #endregion

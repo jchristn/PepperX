@@ -21,6 +21,12 @@ namespace PepperX.Core.Responses
         public bool Enabled { get; set; } = false;
 
         /// <summary>
+        /// Whether container caching applies on this node. False in Memory mode, where cache settings are accepted,
+        /// stored, and ignored (D21).
+        /// </summary>
+        public bool Applicable { get; set; } = true;
+
+        /// <summary>
         /// Eviction policy.
         /// </summary>
         public CacheEvictionPolicyEnum Policy { get; set; } = CacheEvictionPolicyEnum.LRU;

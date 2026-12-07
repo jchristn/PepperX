@@ -4,6 +4,10 @@
     <OutputType>Exe</OutputType>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <IsPackable>false</IsPackable>
+    <!-- M21: Server GC. Under 50 RESP connections workstation GC ran gen1 and gen2 collections on one thread and
+         held pipelined throughput to a third of Server GC's. Opt out with DOTNET_gcServer=0. -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
   </PropertyGroup>
 
   <ItemGroup>

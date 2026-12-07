@@ -1,0 +1,27 @@
+OK
+(integer) 3
+(integer) 4
+1) "z"
+2) "a"
+3) "b"
+4) "c"
+(integer) 4
+"a"
+OK
+(integer) 5
+(integer) 4
+(integer) 1
+"z"
+1) "c"
+2) "b"
+(integer) 1
+"A"
+1) "x"
+2) "A"
+(empty array)
+(integer) 0
+1) "l2"
+2) 1) "x"
+   2) "A"
+(integer) 0
+(nil)

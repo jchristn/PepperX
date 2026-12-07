@@ -2,6 +2,8 @@ namespace PepperX.Server.Api.Mcp
 {
     using System;
     using System.Collections.Generic;
+    using System.Text.Json.Serialization;
+    using PepperX.Core.Serialization;
 
     /// <summary>
     /// Flexible, typed argument bag bound from an MCP tool call's input. Each tool reads the fields relevant
@@ -14,8 +16,12 @@ namespace PepperX.Server.Api.Mcp
         /// <summary>Container name.</summary>
         public string? Container { get; set; } = null;
 
-        /// <summary>Object key.</summary>
+        /// <summary>Object key; <c>""</c> is the empty key, which only the command tools accept (D40).</summary>
+        [JsonConverter(typeof(RedisKeyJsonConverter))]
         public string? Key { get; set; } = null;
+
+        /// <summary>Object key bytes in standard or URL-safe base64, for a key that is not valid UTF-8 (M24.6).</summary>
+        public string? KeyBase64 { get; set; } = null;
 
         /// <summary>New container name (for create).</summary>
         public string? Name { get; set; } = null;
@@ -73,6 +79,56 @@ namespace PepperX.Server.Api.Mcp
 
         /// <summary>Container default time-to-live in seconds, or null to clear it.</summary>
         public long? DefaultTtlSeconds { get; set; } = null;
+
+        /// <summary>Structured value type for an object write (Hash, List, Set, SortedSet, Stream, ...).</summary>
+        public string? ValueType { get; set; } = null;
+
+        /// <summary>Structured value for an object write: the whole envelope, or with ValueType its inner Value.</summary>
+        public object? Value { get; set; } = null;
+
+        /// <summary>Members to skip when reading a structured value.</summary>
+        public long? Offset { get; set; } = null;
+
+        /// <summary>Members to return when reading a structured value.</summary>
+        public long? Count { get; set; } = null;
+
+        /// <summary>Command name for pepperx_command.</summary>
+        public string? Command { get; set; } = null;
+
+        /// <summary>Command arguments (strings or numbers) for pepperx_command.</summary>
+        public List<object?>? Arguments { get; set; } = null;
+
+        /// <summary>Utf8 or Base64, for string arguments of pepperx_command.</summary>
+        public string? ArgumentEncoding { get; set; } = null;
+
+        /// <summary>Watched keys for pepperx_transaction.</summary>
+        public List<PepperX.Core.Requests.TransactionWatch>? Watch { get; set; } = null;
+
+        /// <summary>Commands for pepperx_transaction.</summary>
+        public List<PepperX.Core.Requests.CommandRequest>? Commands { get; set; } = null;
+        /// <summary>Backup identifier (backup tools).</summary>
+        public string? BackupId { get; set; } = null;
+
+        /// <summary>Days to keep a new backup, or null for the node default (backup tools).</summary>
+        public int? RetentionDays { get; set; } = null;
+
+        /// <summary>Container to restore into (backup tools).</summary>
+        public string? TargetContainer { get; set; } = null;
+
+        /// <summary>Container of a whole-node backup to restore (backup tools).</summary>
+        public string? SourceContainer { get; set; } = null;
+
+        /// <summary>Delete every object in each restored container first (backup tools).</summary>
+        public bool ClearTarget { get; set; } = false;
+
+        /// <summary>Memory limit in bytes (pepperx_memory_update).</summary>
+        public long? MaxMemoryBytes { get; set; } = null;
+
+        /// <summary>Eviction policy by Redis name (pepperx_memory_update).</summary>
+        public string? EvictionPolicy { get; set; } = null;
+
+        /// <summary>Keys sampled per eviction (pepperx_memory_update).</summary>
+        public int? EvictionSampleSize { get; set; } = null;
 
         #endregion
 

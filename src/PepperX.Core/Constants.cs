@@ -16,7 +16,7 @@ namespace PepperX.Core
         /// <summary>
         /// Product version.
         /// </summary>
-        public const string ProductVersion = "0.1.4";
+        public const string ProductVersion = "0.2.0";
 
         #endregion
 
@@ -66,6 +66,11 @@ namespace PepperX.Core
         /// Event subscription identifier prefix.
         /// </summary>
         public const string SubscriptionIdPrefix = "sub_";
+
+        /// <summary>
+        /// Backup identifier prefix.
+        /// </summary>
+        public const string BackupIdPrefix = "bkp_";
 
         /// <summary>
         /// Total length, including prefix, of generated identifiers.
@@ -159,6 +164,34 @@ namespace PepperX.Core
         /// the object never expire regardless of its bucket's default time-to-live.
         /// </summary>
         public const string S3NoExpiryMetadata = "x-amz-meta-pepperx-no-expiry";
+
+        /// <summary>
+        /// Content type of a structured value's JSON envelope (D12): returned by reads of a hash, list, set, sorted
+        /// set, stream, or other structured value, and accepted by writes that create or replace one.
+        /// </summary>
+        public const string ValueEnvelopeContentType = "application/vnd.pepperx.value+json";
+
+        /// <summary>
+        /// Response header on REST object reads and heads carrying the value type (<c>String</c>, <c>Hash</c>, ...).
+        /// </summary>
+        public const string ValueTypeHeader = "x-pepperx-value-type";
+
+        /// <summary>
+        /// Response header on REST object reads and heads carrying a structured value's total member count.
+        /// </summary>
+        public const string MemberCountHeader = "x-pepperx-member-count";
+
+        /// <summary>
+        /// Response header on REST object reads and heads carrying the value's version, which a transaction's
+        /// <c>Watch</c> list compares (D10).
+        /// </summary>
+        public const string VersionHeader = "x-pepperx-version";
+
+        /// <summary>
+        /// S3 user-metadata name (returned as <c>x-amz-meta-pepperx-value-type</c>) carrying the value type on
+        /// GetObject and HeadObject.
+        /// </summary>
+        public const string S3ValueTypeMetadata = "x-amz-meta-pepperx-value-type";
 
         #endregion
 

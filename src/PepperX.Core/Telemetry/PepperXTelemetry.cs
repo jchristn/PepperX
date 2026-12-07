@@ -1,13 +1,14 @@
 namespace PepperX.Core.Telemetry
 {
     using System;
+    using System.Threading;
     using System.Diagnostics;
     using System.Diagnostics.Metrics;
 
     /// <summary>
     /// The process-wide telemetry surface for PepperX. Owns the single <see cref="Meter"/> and
-    /// <see cref="ActivitySource"/> — both named after the product so a subscribing host picks them up by
-    /// name — and every instrument PepperX records to. Emit rides the .NET base class library and stays a
+    /// <see cref="ActivitySource"/> (both named after the product so a subscribing host picks them up by
+    /// name) and every instrument PepperX records to. Emit rides the .NET base class library and stays a
     /// cheap no-op until a host (see the server's telemetry module, which starts a Radiant host) subscribes.
     /// <para>
     /// Instruments are created once and shared. All record helpers are safe to call from any thread and never
@@ -39,6 +40,9 @@ namespace PepperX.Core.Telemetry
 
         #region Private-Members
 
+        private static long _ExpiredOnReadTotal = 0;
+        private static long _ExpirySweptTotal = 0;
+
         // Tag keys. Low-cardinality, dotted-lowercase, aligned with OpenTelemetry semantic conventions where
         // one exists.
         private const string TagHttpMethod = "http.request.method";
@@ -55,13 +59,25 @@ namespace PepperX.Core.Telemetry
         private const string StatusOk = "ok";
         private const string StatusError = "error";
 
-        // Second-valued latency buckets aligned with the OpenTelemetry HTTP server default set.
+        // Second-valued latency buckets: the OpenTelemetry HTTP server set, plus 30 s to 5 min for backups,
+        // janitor runs, and rehydration. Without them the SDK uses its default boundaries (0, 5, 10, 25, ...),
+        // which are meant for milliseconds: every sub-5-second value lands in the first bucket and each
+        // quantile reads as a fixed 2.5, 4.75, or 4.95 seconds.
         private static readonly double[] _LatencyBuckets =
-            new double[] { 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10 };
+            new double[] { 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10, 30, 60, 300 };
+
+        /// <summary>
+        /// Bucket advice for every histogram measured in seconds. The OpenTelemetry SDK applies it when no view
+        /// overrides the instrument.
+        /// </summary>
+        internal static readonly InstrumentAdvice<double> SecondsAdvice = new InstrumentAdvice<double>
+        {
+            HistogramBucketBoundaries = _LatencyBuckets
+        };
 
         // HTTP / REST.
         private static readonly Histogram<double> _HttpDuration = Meter.CreateHistogram<double>(
-            "pepperx.http.server.request.duration", "s", "Duration of PepperX REST requests.");
+            "pepperx.http.server.request.duration", "s", "Duration of PepperX REST requests.", tags: null, advice: PepperXTelemetry.SecondsAdvice);
         private static readonly UpDownCounter<long> _HttpActive = Meter.CreateUpDownCounter<long>(
             "pepperx.http.server.active_requests", "{request}", "In-flight PepperX REST requests.");
         private static readonly Counter<long> _HttpRequests = Meter.CreateCounter<long>(
@@ -73,13 +89,13 @@ namespace PepperX.Core.Telemetry
 
         // S3.
         private static readonly Histogram<double> _S3Duration = Meter.CreateHistogram<double>(
-            "pepperx.s3.operation.duration", "s", "Duration of S3-compatible operations.");
+            "pepperx.s3.operation.duration", "s", "Duration of S3-compatible operations.", tags: null, advice: PepperXTelemetry.SecondsAdvice);
         private static readonly Counter<long> _S3Operations = Meter.CreateCounter<long>(
             "pepperx.s3.operations", "{operation}", "Total S3-compatible operations.");
 
         // RESP (Redis wire protocol).
         private static readonly Histogram<double> _RespDuration = Meter.CreateHistogram<double>(
-            "pepperx.resp.command.duration", "s", "Duration of RESP commands.");
+            "pepperx.resp.command.duration", "s", "Duration of RESP commands.", tags: null, advice: PepperXTelemetry.SecondsAdvice);
         private static readonly Counter<long> _RespCommands = Meter.CreateCounter<long>(
             "pepperx.resp.commands", "{command}", "Total RESP commands.");
         private static readonly UpDownCounter<long> _RespConnections = Meter.CreateUpDownCounter<long>(
@@ -87,7 +103,7 @@ namespace PepperX.Core.Telemetry
 
         // WebSockets.
         private static readonly Histogram<double> _WsDuration = Meter.CreateHistogram<double>(
-            "pepperx.ws.operation.duration", "s", "Duration of WebSocket operations.");
+            "pepperx.ws.operation.duration", "s", "Duration of WebSocket operations.", tags: null, advice: PepperXTelemetry.SecondsAdvice);
         private static readonly Counter<long> _WsOperations = Meter.CreateCounter<long>(
             "pepperx.ws.operations", "{operation}", "Total WebSocket operations.");
         private static readonly Counter<long> _WsMessages = Meter.CreateCounter<long>(
@@ -97,13 +113,13 @@ namespace PepperX.Core.Telemetry
 
         // MCP.
         private static readonly Histogram<double> _McpDuration = Meter.CreateHistogram<double>(
-            "pepperx.mcp.tool.duration", "s", "Duration of MCP tool calls.");
+            "pepperx.mcp.tool.duration", "s", "Duration of MCP tool calls.", tags: null, advice: PepperXTelemetry.SecondsAdvice);
         private static readonly Counter<long> _McpCalls = Meter.CreateCounter<long>(
             "pepperx.mcp.tool.calls", "{call}", "Total MCP tool calls.");
 
         // Object application-layer paths.
         private static readonly Histogram<double> _ObjectDuration = Meter.CreateHistogram<double>(
-            "pepperx.object.operation.duration", "s", "Duration of object operations.");
+            "pepperx.object.operation.duration", "s", "Duration of object operations.", tags: null, advice: PepperXTelemetry.SecondsAdvice);
         private static readonly Counter<long> _ObjectOperations = Meter.CreateCounter<long>(
             "pepperx.object.operations", "{operation}", "Total object operations.");
         private static readonly Counter<long> _ObjectBytesWritten = Meter.CreateCounter<long>(
@@ -117,13 +133,13 @@ namespace PepperX.Core.Telemetry
 
         // Container application-layer paths.
         private static readonly Histogram<double> _ContainerDuration = Meter.CreateHistogram<double>(
-            "pepperx.container.operation.duration", "s", "Duration of container operations.");
+            "pepperx.container.operation.duration", "s", "Duration of container operations.", tags: null, advice: PepperXTelemetry.SecondsAdvice);
         private static readonly Counter<long> _ContainerOperations = Meter.CreateCounter<long>(
             "pepperx.container.operations", "{operation}", "Total container operations.");
 
         // Multipart uploads.
         private static readonly Histogram<double> _MultipartDuration = Meter.CreateHistogram<double>(
-            "pepperx.multipart.operation.duration", "s", "Duration of multipart upload operations.");
+            "pepperx.multipart.operation.duration", "s", "Duration of multipart upload operations.", tags: null, advice: PepperXTelemetry.SecondsAdvice);
         private static readonly Counter<long> _MultipartOperations = Meter.CreateCounter<long>(
             "pepperx.multipart.operations", "{operation}", "Total multipart upload operations.");
         private static readonly Counter<long> _MultipartBytes = Meter.CreateCounter<long>(
@@ -131,13 +147,13 @@ namespace PepperX.Core.Telemetry
 
         // Search.
         private static readonly Histogram<double> _SearchDuration = Meter.CreateHistogram<double>(
-            "pepperx.search.duration", "s", "Duration of search and enumeration operations.");
+            "pepperx.search.duration", "s", "Duration of search and enumeration operations.", tags: null, advice: PepperXTelemetry.SecondsAdvice);
         private static readonly Counter<long> _SearchOperations = Meter.CreateCounter<long>(
             "pepperx.search.operations", "{operation}", "Total search and enumeration operations.");
 
         // Storage (physical extent I/O).
         private static readonly Histogram<double> _StorageDuration = Meter.CreateHistogram<double>(
-            "pepperx.storage.operation.duration", "s", "Duration of extent storage operations.");
+            "pepperx.storage.operation.duration", "s", "Duration of extent storage operations.", tags: null, advice: PepperXTelemetry.SecondsAdvice);
         private static readonly Counter<long> _StorageOperations = Meter.CreateCounter<long>(
             "pepperx.storage.operations", "{operation}", "Total extent storage operations.");
         private static readonly Counter<long> _StorageBytesWritten = Meter.CreateCounter<long>(
@@ -147,7 +163,7 @@ namespace PepperX.Core.Telemetry
 
         // Background workflows.
         private static readonly Histogram<double> _JanitorDuration = Meter.CreateHistogram<double>(
-            "pepperx.janitor.run.duration", "s", "Duration of a janitor maintenance pass.");
+            "pepperx.janitor.run.duration", "s", "Duration of a janitor maintenance pass.", tags: null, advice: PepperXTelemetry.SecondsAdvice);
         private static readonly Counter<long> _JanitorRuns = Meter.CreateCounter<long>(
             "pepperx.janitor.runs", "{run}", "Total janitor maintenance passes.");
         private static readonly Counter<long> _JanitorItems = Meter.CreateCounter<long>(
@@ -155,7 +171,7 @@ namespace PepperX.Core.Telemetry
         private static readonly Counter<long> _Heartbeats = Meter.CreateCounter<long>(
             "pepperx.heartbeat.beats", "{beat}", "Node heartbeat writes.");
         private static readonly Histogram<double> _RehydrationDuration = Meter.CreateHistogram<double>(
-            "pepperx.rehydration.duration", "s", "Duration of a rehydration pass.");
+            "pepperx.rehydration.duration", "s", "Duration of a rehydration pass.", tags: null, advice: PepperXTelemetry.SecondsAdvice);
         private static readonly Counter<long> _RehydrationRuns = Meter.CreateCounter<long>(
             "pepperx.rehydration.runs", "{run}", "Total rehydration passes.");
         private static readonly Counter<long> _RequestHistoryCaptured = Meter.CreateCounter<long>(
@@ -169,7 +185,7 @@ namespace PepperX.Core.Telemetry
         private static readonly Counter<long> _ExpirySwept = Meter.CreateCounter<long>(
             "pepperx.expiry.swept", "{object}", "Expired objects reclaimed by the expiry sweeper.");
         private static readonly Histogram<double> _ExpirySweepDuration = Meter.CreateHistogram<double>(
-            "pepperx.expiry.sweep.duration", "s", "Duration of an expiry sweeper pass.");
+            "pepperx.expiry.sweep.duration", "s", "Duration of an expiry sweeper pass.", tags: null, advice: PepperXTelemetry.SecondsAdvice);
         private static readonly Counter<long> _ExpirySweepRuns = Meter.CreateCounter<long>(
             "pepperx.expiry.sweep.runs", "{run}", "Total expiry sweeper passes.");
         private static readonly Counter<long> _ExpiryChanges = Meter.CreateCounter<long>(
@@ -185,6 +201,15 @@ namespace PepperX.Core.Telemetry
         private static readonly UpDownCounter<long> _EventSubscriptions = Meter.CreateUpDownCounter<long>(
             "pepperx.events.subscriptions", "{subscription}", "Active event subscriptions on this node.");
 
+        // RESP pub/sub deliveries and drops, and blocking outcomes (M12); message, subscriber, transaction, and
+        // blocked-client counts are DataTypeTelemetry's pepperx.resp.* instruments (M15).
+        private static readonly Counter<long> _PubSubDelivered = Meter.CreateCounter<long>(
+            "pepperx.pubsub.delivered", "{message}", "Pub/sub messages delivered to subscribers on this node.");
+        private static readonly Counter<long> _PubSubDropped = Meter.CreateCounter<long>(
+            "pepperx.pubsub.dropped", "{message}", "Pub/sub messages dropped, by reason (output_buffer, publish_failed).");
+        private static readonly Counter<long> _BlockingCompleted = Meter.CreateCounter<long>(
+            "pepperx.blocking.completed", "{command}", "Blocking commands that waited, by outcome (served, timeout, unblocked, cancelled).");
+
         private static Func<StorageCapacitySnapshot?>? _CapacityProvider;
 
         #endregion
@@ -193,11 +218,6 @@ namespace PepperX.Core.Telemetry
 
         static PepperXTelemetry()
         {
-            // Reference the shared bucket set so a future OTLP view can be attached by name; the histograms are
-            // exported with default boundaries unless the host applies a view. Kept as a field so the value is
-            // discoverable and documented in one place.
-            _ = _LatencyBuckets;
-
             Meter.CreateObservableGauge<long>(
                 "pepperx.storage.capacity.total.bytes", ObserveTotalCapacity, "By", "Total extent storage capacity.");
             Meter.CreateObservableGauge<long>(
@@ -485,6 +505,31 @@ namespace PepperX.Core.Telemetry
         public static void ExpiredOnRead()
         {
             _ExpiredOnRead.Add(1);
+            Interlocked.Increment(ref _ExpiredOnReadTotal);
+        }
+
+        /// <summary>
+        /// Expired objects found on read since the process started (the analytics <c>ExpiredOnRead</c> gauge reads
+        /// deltas).
+        /// </summary>
+        public static long ExpiredOnReadTotal
+        {
+            get
+            {
+                return Interlocked.Read(ref _ExpiredOnReadTotal);
+            }
+        }
+
+        /// <summary>
+        /// Objects reclaimed by expiry sweeps since the process started (the analytics <c>ExpirySwept</c> gauge
+        /// reads deltas).
+        /// </summary>
+        public static long ExpirySweptTotal
+        {
+            get
+            {
+                return Interlocked.Read(ref _ExpirySweptTotal);
+            }
         }
 
         /// <summary>Record a completed expiry sweeper pass and the number of objects it reclaimed.</summary>
@@ -493,7 +538,11 @@ namespace PepperX.Core.Telemetry
             TagList tags = new TagList { { TagStatus, Status(ok) } };
             _ExpirySweepDuration.Record(seconds, tags);
             _ExpirySweepRuns.Add(1, tags);
-            if (swept > 0) _ExpirySwept.Add(swept);
+            if (swept > 0)
+            {
+                _ExpirySwept.Add(swept);
+                Interlocked.Add(ref _ExpirySweptTotal, swept);
+            }
         }
 
         /// <summary>Count an expiry change request by outcome (applied, not_applied, not_found).</summary>
@@ -525,6 +574,28 @@ namespace PepperX.Core.Telemetry
         {
             _EventSubscriptions.Add(delta);
         }
+
+        /// <summary>Count pub/sub deliveries.</summary>
+        /// <param name="count">Receivers.</param>
+        public static void PubSubDelivered(long count)
+        {
+            _PubSubDelivered.Add(count);
+        }
+
+        /// <summary>Count a dropped pub/sub message.</summary>
+        /// <param name="reason">Reason.</param>
+        public static void PubSubDropped(string reason)
+        {
+            _PubSubDropped.Add(1, new TagList { { TagReason, reason } });
+        }
+
+        /// <summary>Count a blocking command that waited, by outcome.</summary>
+        /// <param name="outcome">served, timeout, unblocked, or cancelled.</param>
+        public static void BlockingCompleted(string outcome)
+        {
+            _BlockingCompleted.Add(1, new TagList { { "pepperx.blocking.outcome", outcome } });
+        }
+
 
         /// <summary>Count a captured request-history record.</summary>
         public static void RequestHistoryCaptured()

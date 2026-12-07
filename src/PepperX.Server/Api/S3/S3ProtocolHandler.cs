@@ -4,17 +4,24 @@ namespace PepperX.Server.Api.S3
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.IO;
+    using System.Security.Cryptography;
     using System.Threading;
     using System.Threading.Tasks;
     using System.Web;
+    using PepperX.Core.Analytics;
     using PepperX.Core.Database;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.KeySpace;
     using PepperX.Core.Enumeration;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
+    using PepperX.Server.Analytics;
     using S3ServerLibrary;
     using S3ServerLibrary.S3Objects;
     using SyslogLogging;
@@ -38,9 +45,13 @@ namespace PepperX.Server.Api.S3
         private readonly IMetadataDatabaseDriver _Db;
         private readonly S3Settings _Settings;
         private readonly LoggingModule? _Logging;
+        private readonly DataTypeService? _DataTypes;
         private readonly Owner _Owner = new Owner("pepperx", "pepperx");
 
+        private const string SelfCopyMessage = "This copy request is illegal because it is trying to copy an object to itself without changing the object's metadata, storage class, website redirect location or encryption attributes.";
+
         private S3Server? _Server;
+        private AnalyticsHost? _Analytics = null;
 
         #endregion
 
@@ -58,9 +69,11 @@ namespace PepperX.Server.Api.S3
         /// <param name="db">Metadata database driver.</param>
         /// <param name="settings">S3 settings.</param>
         /// <param name="logging">Optional logging module.</param>
+        /// <param name="dataTypes">Data-type service for structured values and the command interface (D12, D13), or null.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public S3ProtocolHandler(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, SearchService search, MultipartUploadService multipart, IMetadataDatabaseDriver db, S3Settings settings, LoggingModule? logging)
+        public S3ProtocolHandler(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, SearchService search, MultipartUploadService multipart, IMetadataDatabaseDriver db, S3Settings settings, LoggingModule? logging, DataTypeService? dataTypes = null)
         {
+            _DataTypes = dataTypes;
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
             _Writes = writes ?? throw new ArgumentNullException(nameof(writes));
             _Reads = reads ?? throw new ArgumentNullException(nameof(reads));
@@ -77,12 +90,25 @@ namespace PepperX.Server.Api.S3
         #region Public-Methods
 
         /// <summary>
+        /// Attach analytics before <see cref="Start"/> (M25-03): every request is recorded after its response is
+        /// sent, through S3Server's post-request handler.
+        /// </summary>
+        /// <param name="analytics">Analytics host.</param>
+        public void AttachAnalytics(AnalyticsHost analytics)
+        {
+            _Analytics = analytics ?? throw new ArgumentNullException(nameof(analytics));
+        }
+
+        /// <summary>
         /// Start the S3 listener.
         /// </summary>
         public void Start()
         {
             S3ServerSettings settings = new S3ServerSettings();
             settings.Webserver = new WebserverSettings(_Settings.Hostname, _Settings.Port, _Settings.Ssl);
+            if (_Analytics != null) settings.PostRequestHandler = PostRequestAsync;
+
+            settings.AuthenticatedRequestHandler = AuthenticatedRequestAsync;
 
             _Server = new S3Server(settings);
 
@@ -108,11 +134,13 @@ namespace PepperX.Server.Api.S3
             _Server.Object.ReadTagging = InstrumentResult("ObjectReadTagging", ObjectReadTaggingAsync);
             _Server.Object.WriteTagging = InstrumentVoid<Tagging>("ObjectWriteTagging", ObjectWriteTaggingAsync);
             _Server.Object.DeleteTagging = InstrumentVoid("ObjectDeleteTagging", ObjectDeleteTaggingAsync);
+            _Server.Object.Copy = InstrumentResult("ObjectCopy", ObjectCopyAsync);
 
             if (_Settings.MultipartEnabled)
             {
                 _Server.Object.CreateMultipartUpload = InstrumentResult("CreateMultipartUpload", CreateMultipartUploadAsync);
                 _Server.Object.UploadPart = InstrumentVoid("UploadPart", UploadPartAsync);
+                _Server.Object.UploadPartCopy = InstrumentResult("UploadPartCopy", UploadPartCopyAsync);
                 _Server.Object.CompleteMultipartUpload = InstrumentResult<CompleteMultipartUpload, CompleteMultipartUploadResult>("CompleteMultipartUpload", CompleteMultipartUploadAsync);
                 _Server.Object.AbortMultipartUpload = InstrumentVoid("AbortMultipartUpload", AbortMultipartUploadAsync);
                 _Server.Object.ReadParts = InstrumentResult("ReadParts", ReadPartsAsync);
@@ -136,11 +164,29 @@ namespace PepperX.Server.Api.S3
 
         #region Private-Methods-Telemetry
 
+        private Task PostRequestAsync(S3Context ctx)
+        {
+            AnalyticsHost? analytics = _Analytics;
+            if (analytics == null || ctx == null || ctx.Http == null) return Task.CompletedTask;
+            AnalyticsSeriesHandle? series = ctx.Metadata as AnalyticsSeriesHandle;
+            string? errorCode = null;
+            if (ctx.Metadata is S3AnalyticsMark mark)
+            {
+                series = mark.Series;
+                errorCode = mark.ErrorCode;
+            }
+            S3Request? request = ctx.Request;
+            analytics.RecordS3(ctx.Http, series, series == null && request != null ? request.RequestType.ToString() : AnalyticsRecorder.UnknownOperation, request?.Bucket, request?.Key, errorCode);
+            return Task.CompletedTask;
+        }
+
         private Func<S3Context, Task<T>> InstrumentResult<T>(string operation, Func<S3Context, Task<T>> handler)
         {
+            AnalyticsSeriesHandle? series = _Analytics?.Registry.Get(AnalyticsProtocolEnum.S3, operation);
             return async ctx =>
             {
                 long startTs = Stopwatch.GetTimestamp();
+                if (series != null) ctx.Metadata = series;
                 Activity? activity = PepperXTelemetry.StartActivity("s3 " + operation, ActivityKind.Server);
                 activity?.SetTag("pepperx.protocol", "s3");
                 activity?.SetTag("pepperx.operation", operation);
@@ -153,6 +199,7 @@ namespace PepperX.Server.Api.S3
                 {
                     ok = false;
                     PepperXTelemetry.RecordException(activity, ex);
+                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ex is S3Exception s3e && s3e.Error != null ? s3e.Error.Code.ToString() : null);
                     throw;
                 }
                 finally
@@ -165,9 +212,11 @@ namespace PepperX.Server.Api.S3
 
         private Func<S3Context, Task> InstrumentVoid(string operation, Func<S3Context, Task> handler)
         {
+            AnalyticsSeriesHandle? series = _Analytics?.Registry.Get(AnalyticsProtocolEnum.S3, operation);
             return async ctx =>
             {
                 long startTs = Stopwatch.GetTimestamp();
+                if (series != null) ctx.Metadata = series;
                 Activity? activity = PepperXTelemetry.StartActivity("s3 " + operation, ActivityKind.Server);
                 activity?.SetTag("pepperx.protocol", "s3");
                 activity?.SetTag("pepperx.operation", operation);
@@ -180,6 +229,7 @@ namespace PepperX.Server.Api.S3
                 {
                     ok = false;
                     PepperXTelemetry.RecordException(activity, ex);
+                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ex is S3Exception s3e && s3e.Error != null ? s3e.Error.Code.ToString() : null);
                     throw;
                 }
                 finally
@@ -192,9 +242,11 @@ namespace PepperX.Server.Api.S3
 
         private Func<S3Context, TArg, Task<T>> InstrumentResult<TArg, T>(string operation, Func<S3Context, TArg, Task<T>> handler)
         {
+            AnalyticsSeriesHandle? series = _Analytics?.Registry.Get(AnalyticsProtocolEnum.S3, operation);
             return async (ctx, arg) =>
             {
                 long startTs = Stopwatch.GetTimestamp();
+                if (series != null) ctx.Metadata = series;
                 Activity? activity = PepperXTelemetry.StartActivity("s3 " + operation, ActivityKind.Server);
                 activity?.SetTag("pepperx.protocol", "s3");
                 activity?.SetTag("pepperx.operation", operation);
@@ -207,6 +259,7 @@ namespace PepperX.Server.Api.S3
                 {
                     ok = false;
                     PepperXTelemetry.RecordException(activity, ex);
+                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ex is S3Exception s3e && s3e.Error != null ? s3e.Error.Code.ToString() : null);
                     throw;
                 }
                 finally
@@ -219,9 +272,11 @@ namespace PepperX.Server.Api.S3
 
         private Func<S3Context, TArg, Task> InstrumentVoid<TArg>(string operation, Func<S3Context, TArg, Task> handler)
         {
+            AnalyticsSeriesHandle? series = _Analytics?.Registry.Get(AnalyticsProtocolEnum.S3, operation);
             return async (ctx, arg) =>
             {
                 long startTs = Stopwatch.GetTimestamp();
+                if (series != null) ctx.Metadata = series;
                 Activity? activity = PepperXTelemetry.StartActivity("s3 " + operation, ActivityKind.Server);
                 activity?.SetTag("pepperx.protocol", "s3");
                 activity?.SetTag("pepperx.operation", operation);
@@ -234,6 +289,7 @@ namespace PepperX.Server.Api.S3
                 {
                     ok = false;
                     PepperXTelemetry.RecordException(activity, ex);
+                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ex is S3Exception s3e && s3e.Error != null ? s3e.Error.Code.ToString() : null);
                     throw;
                 }
                 finally
@@ -300,28 +356,152 @@ namespace PepperX.Server.Api.S3
         {
             try
             {
-                EnumerationQuery query = new EnumerationQuery
-                {
-                    MaxResults = ctx.Request.MaxKeys > 0 ? Math.Min(ctx.Request.MaxKeys, 1000) : 1000,
-                    Prefix = String.IsNullOrEmpty(ctx.Request.Prefix) ? null : ctx.Request.Prefix,
-                    Ordering = EnumerationOrderEnum.KeyAscending
-                };
+                // ListObjects (v1) and ListObjectsV2, as S3 defines them: keys in UTF-8 byte order, keys that
+                // contain the delimiter after the prefix rolled up into CommonPrefixes (each counted once
+                // against max-keys), and paging by marker (v1) or an opaque continuation token (v2).
+                bool v2 = String.Equals(ctx.Request.RetrieveQueryValue("list-type"), "2", StringComparison.Ordinal);
+                int maxKeys = Math.Min(ctx.Request.MaxKeys, 1000);
+                string prefix = ctx.Request.Prefix ?? String.Empty;
+                string? delimiter = String.IsNullOrEmpty(ctx.Request.Delimiter) ? null : ctx.Request.Delimiter;
 
-                EnumerationResult<PepperX.Core.Models.ObjectMetadata> page = await _Search.EnumerateContainerAsync(ctx.Request.Bucket, query, ctx.Http.Token).ConfigureAwait(false);
+                string? resume;
+                if (v2)
+                {
+                    resume = !String.IsNullOrEmpty(ctx.Request.ContinuationToken)
+                        ? DecodeContinuationToken(ctx.Request.ContinuationToken)
+                        : (String.IsNullOrEmpty(ctx.Request.StartAfter) ? null : ctx.Request.StartAfter);
+                }
+                else
+                {
+                    resume = String.IsNullOrEmpty(ctx.Request.Marker) ? null : ctx.Request.Marker;
+                }
 
                 ListBucketResult result = new ListBucketResult
                 {
                     Name = ctx.Request.Bucket,
-                    Prefix = ctx.Request.Prefix,
-                    MaxKeys = query.MaxResults,
-                    IsTruncated = !page.EndOfResults
+                    Prefix = prefix,
+                    MaxKeys = maxKeys,
+                    Delimiter = delimiter
                 };
-
-                foreach (PepperX.Core.Models.ObjectMetadata meta in page.Objects)
+                if (v2)
                 {
-                    result.Contents.Add(new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + ResolveEtag(meta.Etag, meta.Md5, meta.Sha256) + "\"", meta.SizeBytes, _Owner));
+                    result.ContinuationToken = String.IsNullOrEmpty(ctx.Request.ContinuationToken) ? null : ctx.Request.ContinuationToken;
+                    result.StartAfter = String.IsNullOrEmpty(ctx.Request.StartAfter) ? null : ctx.Request.StartAfter;
+                }
+                else
+                {
+                    result.Marker = ctx.Request.Marker;
                 }
 
+                // Fail on a missing bucket even when max-keys is 0.
+                if (maxKeys == 0)
+                {
+                    ContainerResponse? container = await _Containers.ReadAsync(ctx.Request.Bucket, ctx.Http.Token).ConfigureAwait(false);
+                    if (container == null) throw new PepperX.Core.Exceptions.ContainerNotFoundException(ctx.Request.Bucket);
+                }
+
+                int count = 0;
+                int hidden = 0;
+                string? lastEntry = null;
+                string? skipGroup = null;
+                string? lowerExclusive = resume;
+                string? lowerInclusive = null;
+                bool done = maxKeys == 0;
+                int fetch = delimiter != null ? 1000 : Math.Min(maxKeys + 1, 1000);
+
+                while (!done)
+                {
+                    EnumerationQuery query = new EnumerationQuery
+                    {
+                        MaxResults = fetch,
+                        Prefix = prefix.Length == 0 ? null : prefix,
+                        Ordering = EnumerationOrderEnum.KeyAscending,
+                        KeyAfter = lowerExclusive,
+                        KeyAtOrAfter = lowerInclusive
+                    };
+
+                    EnumerationResult<PepperX.Core.Models.ObjectMetadata> page = await _Search.EnumerateContainerAsync(ctx.Request.Bucket, query, ctx.Http.Token).ConfigureAwait(false);
+                    string? lastSeen = null;
+
+                    foreach (PepperX.Core.Models.ObjectMetadata meta in page.Objects)
+                    {
+                        string key = meta.Key;
+                        lastSeen = key;
+
+                        // S3 carries keys as text in XML: a listing leaves out the empty key (D40), keys that are not
+                        // UTF-8, and keys XML 1.0 cannot hold (M24-08). They still advance lastSeen, so a page of only
+                        // hidden keys moves the scan on, and they neither open nor close a CommonPrefixes group.
+                        if (!S3KeyRules.IsListable(key))
+                        {
+                            hidden++;
+                            continue;
+                        }
+                        if (skipGroup != null && key.StartsWith(skipGroup, StringComparison.Ordinal)) continue;
+                        skipGroup = null;
+
+                        if (delimiter != null)
+                        {
+                            int at = key.IndexOf(delimiter, prefix.Length, StringComparison.Ordinal);
+                            if (at >= 0)
+                            {
+                                string common = key.Substring(0, at + delimiter.Length);
+                                skipGroup = common;
+
+                                // A group the resume point falls in was returned by an earlier page.
+                                if (resume != null && resume.StartsWith(common, StringComparison.Ordinal)) continue;
+
+                                if (count == maxKeys)
+                                {
+                                    result.IsTruncated = true;
+                                    done = true;
+                                    break;
+                                }
+
+                                result.CommonPrefixes.Add(new CommonPrefixes(common));
+                                count++;
+                                lastEntry = common;
+                                continue;
+                            }
+                        }
+
+                        if (count == maxKeys)
+                        {
+                            result.IsTruncated = true;
+                            done = true;
+                            break;
+                        }
+
+                        result.Contents.Add(new S3ServerLibrary.S3Objects.ObjectMetadata(key, meta.CreatedUtc, "\"" + ResolveEtag(meta.Etag, meta.Md5, meta.Sha256) + "\"", meta.ValueType == ValueTypeEnum.String ? meta.SizeBytes : meta.MemberBytes, _Owner));
+                        count++;
+                        lastEntry = key;
+                    }
+
+                    if (done || page.EndOfResults || lastSeen == null) break;
+
+                    // Next page: jump past the whole group being skipped when its upper bound can be formed,
+                    // otherwise continue after the last key seen and keep skipping by prefix.
+                    string? upper = skipGroup != null ? PrefixUpperBound(skipGroup) : null;
+                    if (upper != null)
+                    {
+                        lowerInclusive = upper;
+                        lowerExclusive = null;
+                        skipGroup = null;
+                    }
+                    else
+                    {
+                        lowerExclusive = lastSeen;
+                        lowerInclusive = null;
+                    }
+                }
+
+                result.KeyCount = count;
+                if (result.IsTruncated && lastEntry != null)
+                {
+                    if (v2) result.NextContinuationToken = EncodeContinuationToken(lastEntry);
+                    else if (delimiter != null) result.NextMarker = lastEntry;
+                }
+
+                if (hidden > 0) _Logging?.Debug("[S3] listing of " + ctx.Request.Bucket + " left out " + hidden + " key(s) S3 cannot carry (not UTF-8, XML-invalid characters, or empty)");
                 return result;
             }
             catch (Exception ex)
@@ -330,12 +510,84 @@ namespace PepperX.Server.Api.S3
             }
         }
 
+        /// <summary>
+        /// The smallest string greater than every string that starts with <paramref name="prefix"/>, or null
+        /// when the last character cannot be incremented within the Basic Multilingual Plane.
+        /// </summary>
+        private static string? PrefixUpperBound(string prefix)
+        {
+            if (prefix.Length == 0) return null;
+            char last = prefix[prefix.Length - 1];
+            if (Char.IsSurrogate(last) || last == '\uFFFF') return null;
+            char next = (char)(last + 1);
+            if (Char.IsSurrogate(next)) return null;
+            return prefix.Substring(0, prefix.Length - 1) + next;
+        }
+
+        private static string EncodeContinuationToken(string resume)
+        {
+            return Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(resume)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        }
+
+        private static string DecodeContinuationToken(string token)
+        {
+            try
+            {
+                string b64 = token.Replace('-', '+').Replace('_', '/');
+                switch (b64.Length % 4)
+                {
+                    case 2: b64 += "=="; break;
+                    case 3: b64 += "="; break;
+                }
+
+                System.Text.UTF8Encoding strict = new System.Text.UTF8Encoding(false, true);
+                return strict.GetString(Convert.FromBase64String(b64));
+            }
+            catch (Exception ex) when (ex is FormatException || ex is ArgumentException)
+            {
+                throw new S3Exception(new Error(ErrorCode.InvalidArgument));
+            }
+        }
+
+        /// <summary>
+        /// Answers GetBucketTagging on a bucket without tags with Amazon S3's 404 <c>NoSuchTagSet</c>. S3Server
+        /// 8.1.2 only offers the code as <c>NoSuchTagSetError</c>, which SDKs do not recognize, so the reply is
+        /// written here; every other request continues to its callback.
+        /// </summary>
+        private async Task<bool> AuthenticatedRequestAsync(S3Context ctx)
+        {
+            if (ctx.Request.RequestType != S3RequestType.BucketReadTags) return false;
+
+            ContainerResponse? container;
+            try
+            {
+                container = await _Containers.ReadAsync(ctx.Request.Bucket, ctx.Http.Token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+
+            if (container == null || (container.Tags != null && container.Tags.Count > 0)) return false;
+
+            string bucket = System.Security.SecurityElement.Escape(ctx.Request.Bucket) ?? String.Empty;
+            string requestId = System.Security.SecurityElement.Escape(ctx.Request.RequestId ?? String.Empty) ?? String.Empty;
+            string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                + "<Error><Code>NoSuchTagSet</Code><Message>The TagSet does not exist</Message>"
+                + "<BucketName>" + bucket + "</BucketName><RequestId>" + requestId + "</RequestId></Error>";
+            ctx.Response.StatusCode = 404;
+            ctx.Response.ContentType = "application/xml";
+            await ctx.Response.Send(xml).ConfigureAwait(false);
+            return true;
+        }
+
         private async Task<Tagging> BucketReadTaggingAsync(S3Context ctx)
         {
             try
             {
                 ContainerResponse? container = await _Containers.ReadAsync(ctx.Request.Bucket, ctx.Http.Token).ConfigureAwait(false);
                 if (container == null) throw new PepperX.Core.Exceptions.ContainerNotFoundException(ctx.Request.Bucket);
+                if (container.Tags == null || container.Tags.Count == 0) throw new S3Exception(new Error(ErrorCode.NoSuchTagSetError));
                 return ToTagging(container.Tags);
             }
             catch (Exception ex)
@@ -381,6 +633,7 @@ namespace PepperX.Server.Api.S3
         {
             try
             {
+                S3KeyRules.RequireWritable(ctx.Request.Key);
                 Dictionary<string, string>? tags = ParseAmzTagging(ctx);
                 Stream payload = ctx.Request.Data ?? Stream.Null;
 
@@ -391,7 +644,21 @@ namespace PepperX.Server.Api.S3
                 }
 
                 PepperX.Core.Models.ObjectExpiry expiry = ParseExpiry(ctx);
-                await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry).ConfigureAwait(false);
+                if (_DataTypes != null && DataTypeService.IsEnvelopeContentType(ctx.Request.ContentType))
+                {
+                    // D12: PutObject with the envelope content type creates or replaces a structured value. Its ETag
+                    // is the MD5 of the bytes the client sent (what SDKs check against their own MD5), hashed as the
+                    // write reads them.
+                    using (MD5 md5 = MD5.Create())
+                    using (CryptoStream hashing = new CryptoStream(payload, md5, CryptoStreamMode.Read, true))
+                    {
+                        await _DataTypes.WriteValueAsync(ctx.Request.Bucket, ctx.Request.Key, hashing, null, tags, null, false, expiry, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+                        if (hashing.HasFlushedFinalBlock && md5.Hash != null) AddEtagHeader(ctx, Convert.ToHexString(md5.Hash).ToLowerInvariant());
+                    }
+                    return;
+                }
+                ObjectWriteResponse written = await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry).ConfigureAwait(false);
+                AddEtagHeader(ctx, ResolveEtag(null, written.Md5, written.Sha256));
             }
             catch (Exception ex)
             {
@@ -406,7 +673,13 @@ namespace PepperX.Server.Api.S3
                 await using (ObjectReadHandle? handle = await _Reads.ReadAsync(ctx.Request.Bucket, ctx.Request.Key, null, null, ctx.Http.Token).ConfigureAwait(false))
                 {
                     if (handle == null) throw new PepperX.Core.Exceptions.ObjectNotFoundException(ctx.Request.Bucket, ctx.Request.Key);
+                    if (handle.Extent.ValueType != ValueTypeEnum.String)
+                    {
+                        StructuredValueRead value = await ReadStructuredAsync(ctx).ConfigureAwait(false);
+                        return EnvelopeObject(ctx, value, null, null, null);
+                    }
 
+                    AddValueTypeHeader(ctx, ValueTypeEnum.String);
                     MemoryStream buffer = new MemoryStream();
                     await handle.Payload.CopyToAsync(buffer, ctx.Http.Token).ConfigureAwait(false);
 
@@ -435,17 +708,26 @@ namespace PepperX.Server.Api.S3
 
         private async Task<S3Object> ObjectReadRangeAsync(S3Context ctx)
         {
-            // No parsed range start means this is not actually a range request; serve the full object.
-            if (ctx.Request.RangeStart == null) return await ObjectReadAsync(ctx).ConfigureAwait(false);
+            // No parsed range start and no suffix length (bytes=-N) means this is not actually a range request; serve the
+            // full object.
+            long? suffix = ctx.Request.RangeSuffixLength;
+            if (ctx.Request.RangeStart == null && suffix == null) return await ObjectReadAsync(ctx).ConfigureAwait(false);
 
             try
             {
                 PepperX.Core.Models.ObjectMetadata? meta = await _Reads.ReadMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
                 if (meta == null) throw new PepperX.Core.Exceptions.ObjectNotFoundException(ctx.Request.Bucket, ctx.Request.Key);
+                if (meta.ValueType != ValueTypeEnum.String)
+                {
+                    // Range requests apply to the envelope's JSON body (5.1).
+                    StructuredValueRead value = await ReadStructuredAsync(ctx).ConfigureAwait(false);
+                    return EnvelopeObject(ctx, value, ctx.Request.RangeStart, ctx.Request.RangeEnd, suffix);
+                }
+                AddValueTypeHeader(ctx, ValueTypeEnum.String);
 
                 long total = meta.SizeBytes;
-                long start = ctx.Request.RangeStart.Value;
-                long end = ctx.Request.RangeEnd ?? (total - 1);
+                long start = suffix.HasValue ? SuffixStart(ctx, total, suffix.Value) : ctx.Request.RangeStart!.Value;
+                long end = suffix.HasValue ? total - 1 : ctx.Request.RangeEnd ?? (total - 1);
                 if (end > total - 1) end = total - 1;
                 if (start < 0 || start >= total || start > end) throw new S3Exception(new Error(ErrorCode.InvalidRange, ctx.Request.Key));
 
@@ -488,7 +770,18 @@ namespace PepperX.Server.Api.S3
                 PepperX.Core.Models.ObjectMetadata? meta = await _Reads.ReadMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
                 if (meta == null) throw new PepperX.Core.Exceptions.ObjectNotFoundException(ctx.Request.Bucket, ctx.Request.Key);
                 AddExpiryHeader(ctx, meta.ExpiresUtc);
-                return new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + ResolveEtag(meta.Etag, meta.Md5, meta.Sha256) + "\"", meta.SizeBytes, _Owner);
+                AddValueTypeHeader(ctx, meta.ValueType);
+                if (meta.ValueType != ValueTypeEnum.String)
+                {
+                    // HeadObject reports the same length and ETag GetObject returns: those of the JSON envelope.
+                    StructuredValueRead value = await ReadStructuredAsync(ctx).ConfigureAwait(false);
+                    S3ServerLibrary.S3Objects.ObjectMetadata head = new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + value.Md5 + "\"", value.Body!.LongLength, _Owner);
+                    head.ContentType = PepperX.Core.Constants.ValueEnvelopeContentType;
+                    return head;
+                }
+                S3ServerLibrary.S3Objects.ObjectMetadata stringHead = new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + ResolveEtag(meta.Etag, meta.Md5, meta.Sha256) + "\"", meta.SizeBytes, _Owner);
+                stringHead.ContentType = meta.ContentType ?? "application/octet-stream";
+                return stringHead;
             }
             catch (Exception ex)
             {
@@ -516,6 +809,12 @@ namespace PepperX.Server.Api.S3
 
             foreach (S3ServerLibrary.S3Objects.Object obj in request.Objects)
             {
+                if (String.IsNullOrEmpty(obj.Key))
+                {
+                    // The empty key is reachable only over RESP and the command interface (D40).
+                    result.Errors.Add(new Error(ErrorCode.InvalidArgument, obj.Key ?? String.Empty));
+                    continue;
+                }
                 try
                 {
                     await _Deletes.DeleteAsync(ctx.Request.Bucket, obj.Key, ctx.Http.Token).ConfigureAwait(false);
@@ -568,6 +867,173 @@ namespace PepperX.Server.Api.S3
             }
         }
 
+        private async Task<CopyObjectResult> ObjectCopyAsync(S3Context ctx)
+        {
+            string sourceBucket = ctx.Request.CopySourceBucket ?? String.Empty;
+            string sourceKey = ctx.Request.CopySourceKey ?? String.Empty;
+            string bucket = ctx.Request.Bucket;
+            string key = ctx.Request.Key;
+            try
+            {
+                if (String.IsNullOrEmpty(sourceBucket) || String.IsNullOrEmpty(sourceKey))
+                    throw new S3Exception(new Error(ErrorCode.InvalidArgument, key));
+                S3KeyRules.RequireWritable(key);
+
+                // PepperX keeps no object versions: only the "null" version can be named (see UploadPartCopy).
+                string? versionId = ctx.Request.CopySourceVersionId;
+                if (!String.IsNullOrEmpty(versionId) && !String.Equals(versionId, "null", StringComparison.Ordinal))
+                    throw new S3Exception(new Error(ErrorCode.InvalidArgument, sourceKey));
+
+                bool replaceMetadata = ParseDirective(ctx, "x-amz-metadata-directive", key);
+                bool replaceTags = ParseDirective(ctx, "x-amz-tagging-directive", key);
+
+                // Amazon S3 refuses a copy onto itself that changes nothing (400 InvalidRequest).
+                bool self = String.Equals(sourceBucket, bucket, StringComparison.Ordinal) && String.Equals(sourceKey, key, StringComparison.Ordinal);
+                if (self && !replaceMetadata)
+                {
+                    Error selfCopy = new Error(ErrorCode.InvalidRequest);
+                    selfCopy.Message = SelfCopyMessage;
+                    throw new S3Exception(selfCopy);
+                }
+
+                // The request's own expiry metadata applies only with REPLACE; it is parsed (and refused when
+                // malformed) before anything is written.
+                PepperX.Core.Models.ObjectExpiry? replacedExpiry = replaceMetadata ? ParseExpiry(ctx) : null;
+                Dictionary<string, string>? replacedTags = replaceTags ? (ParseAmzTagging(ctx) ?? new Dictionary<string, string>()) : null;
+
+                PepperX.Core.Models.ObjectMetadata? source = await _Reads.ReadMetadataAsync(sourceBucket, sourceKey, ctx.Http.Token).ConfigureAwait(false);
+                if (source == null) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
+
+                if (source.ValueType != ValueTypeEnum.String)
+                    return await CopyStructuredAsync(ctx, sourceBucket, sourceKey, source, self, replacedExpiry, replaceTags).ConfigureAwait(false);
+
+                if (!CopySourceConditionsPass(ctx, ResolveEtag(source.Etag, source.Md5, source.Sha256), source.CreatedUtc))
+                    throw new S3Exception(new Error(ErrorCode.PreconditionFailed, sourceKey));
+
+                await using (ObjectReadHandle? handle = await _Reads.ReadAsync(sourceBucket, sourceKey, null, null, ctx.Http.Token).ConfigureAwait(false))
+                {
+                    if (handle == null) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
+                    Extent from = handle.Extent;
+                    if (from.ValueType != ValueTypeEnum.String) throw new PepperXException(ApiErrorEnum.Conflict, 409, "The source changed type during the copy; retry.");
+
+                    // COPY keeps the source's content type, labels, metadata object, and expiry (S3 copies the user
+                    // metadata that carries the expiry); REPLACE takes the content type and expiry from the request,
+                    // as PutObject does. Tags follow x-amz-tagging-directive.
+                    bool sameExtent = String.Equals(from.Id, source.ExtentId, StringComparison.Ordinal);
+                    string? contentType = replaceMetadata ? ctx.Request.ContentType : from.ContentType;
+                    PepperX.Core.Models.ObjectExpiry expiry = replacedExpiry
+                        ?? (from.ExpiresUtc.HasValue ? PepperX.Core.Models.ObjectExpiry.At(from.ExpiresUtc.Value) : PepperX.Core.Models.ObjectExpiry.Never);
+                    Dictionary<string, string> tags = replacedTags ?? new Dictionary<string, string>(from.Tags);
+                    object? metadataObject = sameExtent ? source.Object : null;
+
+                    ObjectWriteResponse written = await _Writes.WriteAsync(bucket, key, handle.Payload, contentType, new List<string>(from.Labels), tags, metadataObject, false, ctx.Http.Token, null, expiry).ConfigureAwait(false);
+                    return await CopyResultAsync(ctx, ResolveEtag(null, written.Md5, written.Sha256)).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (ex is PepperX.Core.Exceptions.ObjectNotFoundException) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
+                if (ex is CommandException && String.Equals(ex.Message, RedisErrors.ModuleCopyNotSupported, StringComparison.Ordinal))
+                    throw new S3Exception(new Error(ErrorCode.NotImplemented, sourceKey));
+                throw S3ErrorMapper.Map(ex, key);
+            }
+        }
+
+        private async Task<CopyObjectResult> CopyStructuredAsync(S3Context ctx, string sourceBucket, string sourceKey, PepperX.Core.Models.ObjectMetadata source, bool self, PepperX.Core.Models.ObjectExpiry? replacedExpiry, bool replaceTags)
+        {
+            if (_DataTypes == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Structured values are not available on this node.");
+
+            // A structured value has no S3 tag rewrite path, so its copy cannot be given new tags.
+            if (replaceTags) throw new S3Exception(new Error(ErrorCode.NotImplemented, ctx.Request.Key));
+
+            // The source's ETag is that of its JSON envelope, as GetObject and HeadObject report it.
+            bool etagCondition = (ctx.Request.CopySourceIfMatch != null && ctx.Request.CopySourceIfMatch.Count > 0)
+                || (ctx.Request.CopySourceIfNoneMatch != null && ctx.Request.CopySourceIfNoneMatch.Count > 0);
+            string sourceEtag = String.Empty;
+            if (etagCondition)
+            {
+                StructuredValueRead? read = await _DataTypes.ReadValueAsync(sourceBucket, sourceKey, 0, null, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+                if (read == null) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
+                sourceEtag = read.Md5 ?? String.Empty;
+            }
+            if (!CopySourceConditionsPass(ctx, sourceEtag, source.CreatedUtc))
+                throw new S3Exception(new Error(ErrorCode.PreconditionFailed, sourceKey));
+
+            string bucket = ctx.Request.Bucket;
+            string key = ctx.Request.Key;
+            _Writes.ValidateWriteKey(key);
+
+            DateTime? expiresUtc = null;
+            if (replacedExpiry != null)
+            {
+                // Resolve the request's expiry before copying, so a refused one changes nothing.
+                Container? destination = await _Db.Containers.ReadByNameAsync(bucket, ctx.Http.Token).ConfigureAwait(false);
+                if (destination == null) throw new PepperX.Core.Exceptions.ContainerNotFoundException(bucket);
+                if (replacedExpiry.Mode == ExpiryModeEnum.At)
+                {
+                    if (!replacedExpiry.ExpiresUtc.HasValue || replacedExpiry.ExpiresUtc.Value <= DateTime.UtcNow) throw new ArgumentException("The expiry must be in the future.");
+                    expiresUtc = replacedExpiry.ExpiresUtc.Value;
+                }
+                else if (replacedExpiry.Mode == ExpiryModeEnum.Default && destination.DefaultTtlSeconds.HasValue)
+                {
+                    expiresUtc = PepperX.Core.Models.ObjectExpiry.AddSeconds(DateTime.UtcNow, destination.DefaultTtlSeconds.Value);
+                }
+            }
+
+            if (!self)
+            {
+                // RESP COPY ... REPLACE: the value with its expiry, labels, and tags, independent of the source. A module
+                // type that Redis cannot copy is refused the same way.
+                DataTypeContext context = await _DataTypes.ContextAsync(sourceBucket, false, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+                KeyCopyRequest copy = new KeyCopyRequest { Source = sourceKey, Destination = key, Replace = true };
+                if (!String.Equals(sourceBucket, bucket, StringComparison.Ordinal))
+                {
+                    DataTypeContext target = await _DataTypes.ContextAsync(bucket, false, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+                    context.ContainerResolver = new CopyTargetResolver(target.Container);
+                    copy.DestinationDatabase = 0;
+                }
+                BooleanResult copied = await _DataTypes.Engine.KeyCopyAsync(context, copy, ctx.Http.Token).ConfigureAwait(false);
+                if (!copied.Value) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
+            }
+
+            if (replacedExpiry != null)
+            {
+                CommandRequest command = new CommandRequest { Key = key };
+                if (expiresUtc.HasValue)
+                {
+                    command.Command = "PEXPIREAT";
+                    command.Arguments = new List<object?> { new DateTimeOffset(DateTime.SpecifyKind(expiresUtc.Value, DateTimeKind.Utc)).ToUnixTimeMilliseconds() };
+                }
+                else
+                {
+                    command.Command = "PERSIST";
+                    command.Arguments = new List<object?>();
+                }
+                await _DataTypes.ExecuteAsync(bucket, command, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+            }
+
+            StructuredValueRead? result = await _DataTypes.ReadValueAsync(bucket, key, 0, null, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+            if (result == null) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
+            return await CopyResultAsync(ctx, result.Md5 ?? String.Empty).ConfigureAwait(false);
+        }
+
+        private async Task<CopyObjectResult> CopyResultAsync(S3Context ctx, string etag)
+        {
+            // LastModified is the destination's, as HeadObject reports it.
+            PepperX.Core.Models.ObjectMetadata? meta = await _Reads.ReadMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
+            DateTime modified = meta != null ? meta.CreatedUtc : DateTime.UtcNow;
+            return new CopyObjectResult("\"" + etag + "\"", modified);
+        }
+
+        private static bool ParseDirective(S3Context ctx, string header, string key)
+        {
+            // COPY (the default) or REPLACE; anything else is refused, as Amazon S3 does.
+            string? value = ctx.Request.RetrieveHeaderValue(header);
+            if (String.IsNullOrWhiteSpace(value) || String.Equals(value.Trim(), "COPY", StringComparison.OrdinalIgnoreCase)) return false;
+            if (String.Equals(value.Trim(), "REPLACE", StringComparison.OrdinalIgnoreCase)) return true;
+            throw new S3Exception(new Error(ErrorCode.InvalidArgument, key));
+        }
+
         #endregion
 
         #region Private-Methods-Multipart
@@ -576,6 +1042,7 @@ namespace PepperX.Server.Api.S3
         {
             try
             {
+                S3KeyRules.RequireWritable(ctx.Request.Key);
                 Dictionary<string, string>? tags = ParseAmzTagging(ctx);
                 long? ttl = null;
                 string? ttlText = Header(ctx, PepperX.Core.Constants.S3TtlSecondsMetadata, PepperX.Core.Constants.TtlSecondsHeader);
@@ -604,13 +1071,6 @@ namespace PepperX.Server.Api.S3
         {
             try
             {
-                string? copySource = ctx.Http.Request.Headers["x-amz-copy-source"];
-                if (!String.IsNullOrEmpty(copySource))
-                {
-                    await UploadPartCopyAsync(ctx, copySource).ConfigureAwait(false);
-                    return;
-                }
-
                 Stream payload = ctx.Request.Data ?? Stream.Null;
                 string? contentSha = ctx.Http.Request.Headers["x-amz-content-sha256"];
                 if (!String.IsNullOrEmpty(contentSha) && contentSha.StartsWith("STREAMING", StringComparison.OrdinalIgnoreCase))
@@ -627,37 +1087,95 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        private async Task UploadPartCopyAsync(S3Context ctx, string copySource)
+        private async Task<CopyPartResult> UploadPartCopyAsync(S3Context ctx)
         {
-            string source = copySource.Trim();
-            if (source.StartsWith("/", StringComparison.Ordinal)) source = source.Substring(1);
+            string sourceBucket = ctx.Request.CopySourceBucket ?? String.Empty;
+            string sourceKey = ctx.Request.CopySourceKey ?? String.Empty;
+            try
+            {
+                if (String.IsNullOrEmpty(sourceBucket) || String.IsNullOrEmpty(sourceKey))
+                    throw new S3Exception(new Error(ErrorCode.InvalidArgument, ctx.Request.Key));
 
-            int versionMarker = source.IndexOf('?');
-            if (versionMarker >= 0) source = source.Substring(0, versionMarker);
+                // PepperX keeps no object versions: only the "null" version (the current object of an unversioned
+                // bucket) can be named, as Amazon S3 does for a bucket that never had versioning enabled.
+                string? versionId = ctx.Request.CopySourceVersionId;
+                if (!String.IsNullOrEmpty(versionId) && !String.Equals(versionId, "null", StringComparison.Ordinal))
+                    throw new S3Exception(new Error(ErrorCode.InvalidArgument, sourceKey));
 
-            int slash = source.IndexOf('/');
-            if (slash <= 0 || slash >= source.Length - 1) throw new PepperX.Core.Exceptions.PepperXException(PepperX.Core.Enums.ApiErrorEnum.BadRequest, 400, "Invalid x-amz-copy-source header.");
+                PepperX.Core.Models.ObjectMetadata? source = await _Reads.ReadMetadataAsync(sourceBucket, sourceKey, ctx.Http.Token).ConfigureAwait(false);
+                if (source == null) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
 
-            string sourceBucket = HttpUtility.UrlDecode(source.Substring(0, slash));
-            string sourceKey = HttpUtility.UrlDecode(source.Substring(slash + 1));
+                // Multipart uploads always produce strings; a structured value has no byte payload to copy.
+                if (source.ValueType != ValueTypeEnum.String) throw new S3Exception(new Error(ErrorCode.InvalidArgument, sourceKey));
 
-            long? rangeStart = null;
-            long? rangeCount = null;
-            string? rangeHeader = ctx.Http.Request.Headers["x-amz-copy-source-range"];
-            if (!String.IsNullOrEmpty(rangeHeader)) ParseCopyRange(rangeHeader, out rangeStart, out rangeCount);
+                string sourceEtag = ResolveEtag(source.Etag, source.Md5, source.Sha256);
+                if (!CopySourceConditionsPass(ctx, sourceEtag, source.CreatedUtc))
+                    throw new S3Exception(new Error(ErrorCode.PreconditionFailed, sourceKey));
 
-            PepperX.Core.Models.MultipartPart part = await _Multipart.UploadPartCopyAsync(ctx.Request.Bucket, ctx.Request.UploadId, ctx.Request.PartNumber, sourceBucket, sourceKey, rangeStart, rangeCount, ctx.Http.Token).ConfigureAwait(false);
+                long? rangeStart = null;
+                long? rangeCount = null;
+                if (ctx.Request.CopySourceRangeStart.HasValue)
+                {
+                    long start = ctx.Request.CopySourceRangeStart.Value;
+                    long end = ctx.Request.CopySourceRangeEnd ?? (source.SizeBytes - 1);
+                    if (start < 0 || end < start || end >= source.SizeBytes)
+                        throw new S3Exception(new Error(ErrorCode.InvalidRange, sourceKey));
+                    rangeStart = start;
+                    rangeCount = end - start + 1;
+                }
 
-            string xml =
-                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
-                "<CopyPartResult>" +
-                "<LastModified>" + DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ") + "</LastModified>" +
-                "<ETag>&quot;" + part.Md5 + "&quot;</ETag>" +
-                "</CopyPartResult>";
+                PepperX.Core.Models.MultipartPart part = await _Multipart.UploadPartCopyAsync(ctx.Request.Bucket, ctx.Request.UploadId, ctx.Request.PartNumber, sourceBucket, sourceKey, rangeStart, rangeCount, ctx.Http.Token).ConfigureAwait(false);
+                return new CopyPartResult("\"" + part.Md5 + "\"", part.CreatedUtc);
+            }
+            catch (Exception ex)
+            {
+                if (ex is PepperX.Core.Exceptions.ObjectNotFoundException) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
+                throw S3ErrorMapper.Map(ex, ctx.Request.Key);
+            }
+        }
 
-            ctx.Response.StatusCode = 200;
-            ctx.Response.ContentType = "application/xml";
-            await ctx.Response.Send(xml).ConfigureAwait(false);
+        private static bool CopySourceConditionsPass(S3Context ctx, string sourceEtag, DateTime lastModifiedUtc)
+        {
+            // Amazon S3 rules for the copy-source conditions: a passing If-Match overrides a failing
+            // If-Unmodified-Since, and a passing If-None-Match overrides a failing If-Modified-Since.
+            // HTTP dates have one-second resolution, so compare at whole seconds.
+            DateTime modified = new DateTime(lastModifiedUtc.Ticks - (lastModifiedUtc.Ticks % TimeSpan.TicksPerSecond), DateTimeKind.Utc);
+
+            List<string>? ifMatch = ctx.Request.CopySourceIfMatch;
+            if (ifMatch != null && ifMatch.Count > 0)
+            {
+                if (!EtagListMatches(ifMatch, sourceEtag)) return false;
+            }
+            else if (ctx.Request.CopySourceIfUnmodifiedSince.HasValue && modified > ctx.Request.CopySourceIfUnmodifiedSince.Value.ToUniversalTime())
+            {
+                return false;
+            }
+
+            List<string>? ifNoneMatch = ctx.Request.CopySourceIfNoneMatch;
+            if (ifNoneMatch != null && ifNoneMatch.Count > 0)
+            {
+                if (EtagListMatches(ifNoneMatch, sourceEtag)) return false;
+            }
+            else if (ctx.Request.CopySourceIfModifiedSince.HasValue && modified <= ctx.Request.CopySourceIfModifiedSince.Value.ToUniversalTime())
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        private static bool EtagListMatches(List<string> tags, string etag)
+        {
+            foreach (string raw in tags)
+            {
+                if (raw == null) continue;
+                string candidate = raw.Trim();
+                if (candidate == "*") return true;
+                if (candidate.StartsWith("W/", StringComparison.Ordinal)) candidate = candidate.Substring(2);
+                candidate = candidate.Trim('"');
+                if (String.Equals(candidate, etag, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
         }
 
         private async Task<CompleteMultipartUploadResult> CompleteMultipartUploadAsync(S3Context ctx, CompleteMultipartUpload upload)
@@ -782,21 +1300,6 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        private static void ParseCopyRange(string header, out long? start, out long? count)
-        {
-            start = null;
-            count = null;
-            string value = header.Trim();
-            if (value.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase)) value = value.Substring("bytes=".Length);
-            string[] parts = value.Split('-');
-            if (parts.Length != 2) return;
-            if (long.TryParse(parts[0], out long s) && long.TryParse(parts[1], out long e) && e >= s)
-            {
-                start = s;
-                count = e - s + 1;
-            }
-        }
-
         private static string? QueryParam(S3Context ctx, string name)
         {
             string? raw = ctx.Http.Request.Url?.RawWithQuery;
@@ -858,6 +1361,79 @@ namespace PepperX.Server.Api.S3
                 Header(ctx, PepperX.Core.Constants.S3NoExpiryMetadata, PepperX.Core.Constants.NoExpiryHeader));
         }
 
+        private async Task<StructuredValueRead> ReadStructuredAsync(S3Context ctx)
+        {
+            if (_DataTypes == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Structured values are not available on this node.");
+            StructuredValueRead? value = await _DataTypes.ReadValueAsync(ctx.Request.Bucket, ctx.Request.Key, 0, null, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+            if (value == null) throw new PepperX.Core.Exceptions.ObjectNotFoundException(ctx.Request.Bucket, ctx.Request.Key);
+            if (value.Body == null) throw new PepperXException(ApiErrorEnum.Conflict, 409, "The value changed type during the read; retry.");
+            return value;
+        }
+
+        private static S3Object EnvelopeObject(S3Context ctx, StructuredValueRead value, long? rangeStart, long? rangeEnd, long? suffixLength)
+        {
+            byte[] body = value.Body!;
+            AddExpiryHeader(ctx, value.ExpiresUtc);
+            AddValueTypeHeader(ctx, value.ValueType);
+            S3Object result = new S3Object
+            {
+                Key = ctx.Request.Key,
+                ContentType = PepperX.Core.Constants.ValueEnvelopeContentType,
+                ETag = "\"" + value.Md5 + "\""
+            };
+
+            if (rangeStart.HasValue || suffixLength.HasValue)
+            {
+                long total = body.LongLength;
+                long start = suffixLength.HasValue ? SuffixStart(ctx, total, suffixLength.Value) : rangeStart!.Value;
+                long end = suffixLength.HasValue ? total - 1 : rangeEnd ?? (total - 1);
+                if (end > total - 1) end = total - 1;
+                if (start < 0 || start >= total || start > end) throw new S3Exception(new Error(ErrorCode.InvalidRange, ctx.Request.Key));
+                result.Data = new MemoryStream(body, (int)start, (int)(end - start + 1), false);
+                result.Size = end - start + 1;
+                result.TotalSize = total;
+                return result;
+            }
+
+            result.Data = new MemoryStream(body, false);
+            result.Size = body.LongLength;
+            return result;
+        }
+
+        /// <summary>
+        /// The first byte of a suffix range (<c>bytes=-N</c>): the last N bytes, or the whole object when it is shorter.
+        /// A zero suffix (or an empty object) is not satisfiable, as in Amazon S3.
+        /// </summary>
+        private static long SuffixStart(S3Context ctx, long total, long suffixLength)
+        {
+            if (suffixLength <= 0 || total <= 0) throw new S3Exception(new Error(ErrorCode.InvalidRange, ctx.Request.Key));
+            return Math.Max(0, total - suffixLength);
+        }
+
+        private static void AddEtagHeader(S3Context ctx, string etag)
+        {
+            try
+            {
+                ctx.Response.Headers.Add("ETag", "\"" + etag + "\"");
+            }
+            catch (Exception)
+            {
+                // Header collection rejected the value; the write still succeeded.
+            }
+        }
+
+        private static void AddValueTypeHeader(S3Context ctx, ValueTypeEnum valueType)
+        {
+            try
+            {
+                ctx.Response.Headers.Add(PepperX.Core.Constants.S3ValueTypeMetadata, valueType.ToString());
+            }
+            catch (Exception)
+            {
+                // Header collection rejected the value; the read still succeeds without it.
+            }
+        }
+
         private static void AddExpiryHeader(S3Context ctx, DateTime? expiresUtc)
         {
             if (!expiresUtc.HasValue) return;
@@ -885,6 +1461,29 @@ namespace PepperX.Server.Api.S3
                 tags[HttpUtility.UrlDecode(pair.Substring(0, eq))] = HttpUtility.UrlDecode(pair.Substring(eq + 1));
             }
             return tags.Count > 0 ? tags : null;
+        }
+
+        #endregion
+
+        #region Private-Classes
+
+        /// <summary>
+        /// Resolves every database index to one container: the destination bucket of a cross-bucket CopyObject,
+        /// which the engine's <c>COPY ... DB</c> path then locks and writes.
+        /// </summary>
+        private sealed class CopyTargetResolver : IDataTypeContainerResolver
+        {
+            private readonly DataTypeContainer _Target;
+
+            internal CopyTargetResolver(DataTypeContainer target)
+            {
+                _Target = target;
+            }
+
+            public Task<DataTypeContainer?> ResolveDatabaseAsync(int databaseIndex, CancellationToken token = default)
+            {
+                return Task.FromResult<DataTypeContainer?>(_Target);
+            }
         }
 
         #endregion

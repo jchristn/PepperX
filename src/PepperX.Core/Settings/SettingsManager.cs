@@ -3,6 +3,7 @@ namespace PepperX.Core.Settings
     using System;
     using System.Globalization;
     using System.IO;
+    using PepperX.Core.Enums;
     using PepperX.Core.Serialization;
 
     /// <summary>
@@ -72,9 +73,77 @@ namespace PepperX.Core.Settings
         /// </summary>
         /// <param name="settings">Settings to override.</param>
         /// <exception cref="ArgumentNullException"><paramref name="settings"/> is null.</exception>
+        /// <exception cref="ArgumentException"><c>PEPPERX_MODE</c> or <c>PEPPERX_MEMORY_EVICTION_POLICY</c> is not a known value,
+        /// <c>PEPPERX_MEMORY_MAX_BYTES</c> or <c>PEPPERX_MAX_JSON_DOCUMENT_BYTES</c> is not a whole number, or
+        /// <c>PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD</c> is not valid.</exception>
         public static void ApplyEnvironmentOverrides(PepperXSettings settings)
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
+
+            string? mode = Environment.GetEnvironmentVariable("PEPPERX_MODE");
+            if (!String.IsNullOrWhiteSpace(mode))
+            {
+                ServerModeEnum parsedMode;
+                if (!Enum.TryParse(mode.Trim(), ignoreCase: true, out parsedMode) || !Enum.IsDefined(typeof(ServerModeEnum), parsedMode))
+                {
+                    throw new ArgumentException("PEPPERX_MODE '" + mode + "' is not valid: use Memory or Durable.");
+                }
+                settings.SetMode(parsedMode);
+            }
+
+            string? memoryMax = Environment.GetEnvironmentVariable("PEPPERX_MEMORY_MAX_BYTES");
+            if (!String.IsNullOrEmpty(memoryMax))
+            {
+                long parsedMax;
+                if (!Int64.TryParse(memoryMax, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedMax))
+                {
+                    throw new ArgumentException("PEPPERX_MEMORY_MAX_BYTES '" + memoryMax + "' is not a whole number of bytes.");
+                }
+                settings.Storage.Memory.MaxMemoryBytes = parsedMax;
+            }
+
+            string? jsonMax = Environment.GetEnvironmentVariable("PEPPERX_MAX_JSON_DOCUMENT_BYTES");
+            if (!String.IsNullOrEmpty(jsonMax))
+            {
+                long parsedJsonMax;
+                if (!Int64.TryParse(jsonMax, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedJsonMax))
+                {
+                    throw new ArgumentException("PEPPERX_MAX_JSON_DOCUMENT_BYTES '" + jsonMax + "' is not a whole number of bytes.");
+                }
+                settings.Storage.MaxJsonDocumentBytes = parsedJsonMax;
+            }
+
+            string? evictionPolicy = Environment.GetEnvironmentVariable("PEPPERX_MEMORY_EVICTION_POLICY");
+            if (!String.IsNullOrWhiteSpace(evictionPolicy))
+            {
+                EvictionPolicyEnum parsedPolicy;
+                if (!PepperX.Core.Helpers.EvictionPolicyNames.TryParse(evictionPolicy, out parsedPolicy))
+                {
+                    throw new ArgumentException("PEPPERX_MEMORY_EVICTION_POLICY '" + evictionPolicy + "' is not a known policy.");
+                }
+                settings.Storage.Memory.EvictionPolicy = evictionPolicy;
+            }
+
+            string? vectorThreshold = Environment.GetEnvironmentVariable("PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD");
+            if (!String.IsNullOrWhiteSpace(vectorThreshold))
+            {
+                int parsedThreshold;
+                if (!Int32.TryParse(vectorThreshold.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedThreshold)
+                    || parsedThreshold < 0 || parsedThreshold > 1000000)
+                {
+                    throw new ArgumentException("PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD '" + vectorThreshold + "' is not valid: use a whole number from 0 to 1000000.");
+                }
+                settings.Storage.VectorExactScanThreshold = parsedThreshold;
+            }
+
+            string? analyticsEnabled = Environment.GetEnvironmentVariable("PEPPERX_ANALYTICS_ENABLED");
+            if (!String.IsNullOrWhiteSpace(analyticsEnabled))
+            {
+                string value = analyticsEnabled.Trim();
+                if (value == "1" || String.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) settings.Analytics.Enabled = true;
+                else if (value == "0" || String.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) settings.Analytics.Enabled = false;
+                else throw new ArgumentException("PEPPERX_ANALYTICS_ENABLED '" + analyticsEnabled + "' is not valid: use true or false.");
+            }
 
             string? dbHost = Environment.GetEnvironmentVariable("PEPPERX_DB_HOSTNAME");
             if (!String.IsNullOrEmpty(dbHost)) settings.Database.Hostname = dbHost;
@@ -116,6 +185,10 @@ namespace PepperX.Core.Settings
             if (!String.IsNullOrEmpty(sweeperEnabled)) settings.Expiry.SweeperEnabled = IsTruthy(sweeperEnabled);
             settings.Expiry.SweepIntervalSeconds = OverrideInt("PEPPERX_EXPIRY_SWEEP_INTERVAL_SECONDS", settings.Expiry.SweepIntervalSeconds);
             settings.Expiry.SweepBatchSize = OverrideInt("PEPPERX_EXPIRY_SWEEP_BATCH_SIZE", settings.Expiry.SweepBatchSize);
+
+            settings.Backups.RetentionDays = OverrideInt("PEPPERX_BACKUP_RETENTION_DAYS", settings.Backups.RetentionDays);
+            settings.Backups.MaxBackups = OverrideInt("PEPPERX_BACKUP_MAX_BACKUPS", settings.Backups.MaxBackups);
+            settings.Storage.PendingExtentTimeoutSeconds = OverrideInt("PEPPERX_PENDING_EXTENT_TIMEOUT_SECONDS", settings.Storage.PendingExtentTimeoutSeconds);
 
             string? notificationsEnabled = Environment.GetEnvironmentVariable("PEPPERX_NOTIFICATIONS_ENABLED");
             if (!String.IsNullOrEmpty(notificationsEnabled)) settings.Notifications.Enabled = IsTruthy(notificationsEnabled);

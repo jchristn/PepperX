@@ -7,6 +7,9 @@
 
 import { DEFAULT_LOCALE, normalizeLocale } from './localeRegistry.js';
 
+/** What a formatter shows for a missing value: the dash every table and tile uses. */
+export const MISSING_VALUE = '\u2014';
+
 const numberCache = new Map();
 const dateCache = new Map();
 
@@ -165,6 +168,41 @@ export function formatTtl(seconds, locale = DEFAULT_LOCALE) {
 }
 
 /**
+ * Format a count compactly for tiles ("12K", "3.4M" in English). Counts below 10,000 are written in full.
+ */
+export function formatCount(value, locale = DEFAULT_LOCALE) {
+  if (value === null || value === undefined || value === '') return MISSING_VALUE;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return MISSING_VALUE;
+  if (Math.abs(number) < 10000) return formatNumber(number, locale);
+  return numberFormatter(normalizeLocale(locale), { notation: 'compact', maximumFractionDigits: 1 }).format(number);
+}
+
+/**
+ * Format a sorted-set score or a sample value. Redis scores are doubles: up to 17 significant digits
+ * are kept so two different scores never print the same, and `inf`, `-inf`, and `nan` (the server's
+ * spelling) are written as Redis writes them.
+ */
+export function formatScore(value, locale = DEFAULT_LOCALE) {
+  if (value === null || value === undefined || value === '') return MISSING_VALUE;
+  if (value === 'inf' || value === '+inf' || value === Infinity) return 'inf';
+  if (value === '-inf' || value === -Infinity) return '-inf';
+  const number = Number(value);
+  if (Number.isNaN(number)) return 'nan';
+  return numberFormatter(normalizeLocale(locale), { maximumSignificantDigits: 17, useGrouping: false }).format(number);
+}
+
+/**
+ * Format a stream entry id. The id itself is never localized (it is what a client types back), so this
+ * returns `{ id, time }`: the id verbatim and its millisecond part as a localized date and time.
+ */
+export function formatStreamId(id, locale = DEFAULT_LOCALE) {
+  const match = /^(\d+)-(\d+)$/.exec(String(id ?? ''));
+  if (!match) return { id: id === null || id === undefined ? MISSING_VALUE : String(id), time: null };
+  return { id: String(id), time: formatDateTime(Number(match[1]), locale) };
+}
+
+/**
  * Classify an object's expiry: 'never' when it has none, 'expired' when it is already in the past
  * (the server hides such objects, but a stale view can still hold one), otherwise 'active'.
  */
@@ -172,4 +210,55 @@ export function expiryStatus(expiresUtc, now = Date.now()) {
   const date = toDate(expiresUtc);
   if (!date) return 'never';
   return date.getTime() <= now ? 'expired' : 'active';
+}
+
+/**
+ * Format a latency given in milliseconds with an automatic unit (M25.10): microseconds under 1 ms,
+ * milliseconds under 1 s, seconds above. Percentiles such as p99.9 are often fractions of a
+ * millisecond on a Memory node and seconds on a slow disk, so one fixed unit would lose either end.
+ */
+export function formatLatency(milliseconds, locale = DEFAULT_LOCALE) {
+  if (milliseconds === null || milliseconds === undefined || milliseconds === '') return MISSING_VALUE;
+  const value = Number(milliseconds);
+  if (!Number.isFinite(value)) return MISSING_VALUE;
+  const absolute = Math.abs(value);
+  if (absolute === 0) return `${formatNumber(0, locale)} ms`;
+  if (absolute < 1) return `${formatNumber(Math.round(value * 1000), locale)} µs`;
+  if (absolute < 1000) {
+    const digits = absolute < 10 ? 2 : absolute < 100 ? 1 : 0;
+    return `${formatNumber(value, locale, { maximumFractionDigits: digits })} ms`;
+  }
+  return `${formatNumber(value / 1000, locale, { maximumFractionDigits: 2 })} s`;
+}
+
+/** Format a rate per second ("1,240/s"); values under 10 keep one decimal. */
+export function formatRate(value, locale = DEFAULT_LOCALE) {
+  if (value === null || value === undefined || value === '') return MISSING_VALUE;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return MISSING_VALUE;
+  const digits = Math.abs(number) < 10 ? 1 : 0;
+  return `${formatNumber(number, locale, { maximumFractionDigits: digits })}/s`;
+}
+
+/** Format a byte rate per second, with the binary units `formatBytes` uses. */
+export function formatByteRate(value, locale = DEFAULT_LOCALE) {
+  if (value === null || value === undefined || value === '') return MISSING_VALUE;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return MISSING_VALUE;
+  return `${formatBytes(Math.round(number), locale)}/s`;
+}
+
+/**
+ * Format a percentage with exactly one decimal ("12.5%", "0.0%"). Takes a ratio (0..1) by default,
+ * or a value already in percent with `{ percent: true }` (the server's `SharePercent`).
+ */
+export function formatPercentOne(value, locale = DEFAULT_LOCALE, { percent = false } = {}) {
+  if (value === null || value === undefined || value === '') return MISSING_VALUE;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return MISSING_VALUE;
+  return numberFormatter(normalizeLocale(locale), {
+    style: 'percent',
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  }).format(percent ? number / 100 : number);
 }

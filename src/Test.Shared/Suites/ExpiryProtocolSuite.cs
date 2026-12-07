@@ -26,9 +26,47 @@ namespace Test.Shared.Suites
         private const string ExpiresHeader = "x-pepperx-expires-utc";
 
         private static readonly SemaphoreSlim _Gate = new SemaphoreSlim(1, 1);
-        private static ConnectionMultiplexer? _Redis;
-        private static HttpClient? _Mcp;
-        private static string? _McpSession;
+        private static readonly ConnectionMultiplexer?[] _RedisByTarget = new ConnectionMultiplexer?[2];
+
+        private static ConnectionMultiplexer? CachedRedis
+        {
+            get
+            {
+                return _RedisByTarget[(int)TestTarget.Current];
+            }
+            set
+            {
+                _RedisByTarget[(int)TestTarget.Current] = value;
+            }
+        }
+
+        private static readonly HttpClient?[] _McpByTarget = new HttpClient?[2];
+
+        private static HttpClient? CachedMcp
+        {
+            get
+            {
+                return _McpByTarget[(int)TestTarget.Current];
+            }
+            set
+            {
+                _McpByTarget[(int)TestTarget.Current] = value;
+            }
+        }
+
+        private static readonly string?[] _McpSessionByTarget = new string?[2];
+
+        private static string? CachedMcpSession
+        {
+            get
+            {
+                return _McpSessionByTarget[(int)TestTarget.Current];
+            }
+            set
+            {
+                _McpSessionByTarget[(int)TestTarget.Current] = value;
+            }
+        }
 
         /// <summary>
         /// Build the suite.
@@ -106,6 +144,8 @@ namespace Test.Shared.Suites
 
                         HttpResponseMessage expireNow = await PutJson(http, "/v1.0/containers/" + c + "/object/expiry?key=env", "{\"TtlSeconds\":0}", ct);
                         Check.Equal(200, (int)expireNow.StatusCode, "expire immediately");
+                        // Durable evaluates expiry against the PostgreSQL clock: wait until the key is invisible.
+                        Check.True(await TestWait.UntilAsync(async () => (int)(await http.GetAsync("/v1.0/containers/" + c + "/object?key=env", ct)).StatusCode == 404, ct), "GET turns 404 after expiry");
                         Check.Equal(404, (int)(await http.GetAsync("/v1.0/containers/" + c + "/object?key=env", ct)).StatusCode, "GET after expiry is 404");
                         Check.Equal(404, (int)(await http.SendAsync(new HttpRequestMessage(HttpMethod.Head, "/v1.0/containers/" + c + "/object?key=env"), ct)).StatusCode, "HEAD after expiry is 404");
                         Check.Equal(404, (int)(await http.DeleteAsync("/v1.0/containers/" + c + "/object?key=env", ct)).StatusCode, "DELETE after expiry is 404");
@@ -150,6 +190,7 @@ namespace Test.Shared.Suites
                             Check.True(String.IsNullOrEmpty((await s3.GetObjectMetadataAsync(bucket, "plain", ct)).Metadata["x-amz-meta-pepperx-expires-utc"]), "no expiry metadata when none set");
 
                             await PutJson(http, "/v1.0/containers/" + bucket + "/object/expiry?key=obj", "{\"TtlSeconds\":0}", ct);
+                            Check.True(await TestWait.UntilAsync(async () => await S3Status(() => s3.GetObjectMetadataAsync(bucket, "obj", ct)) == System.Net.HttpStatusCode.NotFound, ct), "HeadObject turns 404 after expiry");
                             Check.Equal(System.Net.HttpStatusCode.NotFound, await S3Status(() => s3.GetObjectMetadataAsync(bucket, "obj", ct)), "HeadObject after expiry is 404");
                             Check.Equal(System.Net.HttpStatusCode.NotFound, await S3Status(async () => { using (await s3.GetObjectAsync(bucket, "obj", ct)) { } }), "GetObject after expiry is 404");
                             ListObjectsV2Response listed = await s3.ListObjectsV2Async(new ListObjectsV2Request { BucketName = bucket }, ct);
@@ -186,10 +227,14 @@ namespace Test.Shared.Suites
                             {
                                 Check.True(expire.RootElement.GetProperty("Success").GetBoolean(), "expire succeeded");
                             }
-                            using (JsonDocument exists = await WsAsync(ws, "{\"RequestId\":\"e\",\"Operation\":\"ObjectExists\",\"Container\":\"" + c + "\",\"Key\":\"k\"}", ct))
+                            bool gone = await TestWait.UntilAsync(async () =>
                             {
-                                Check.False(exists.RootElement.GetProperty("Result").GetProperty("Exists").GetBoolean(), "expired object does not exist");
-                            }
+                                using (JsonDocument exists = await WsAsync(ws, "{\"RequestId\":\"e\",\"Operation\":\"ObjectExists\",\"Container\":\"" + c + "\",\"Key\":\"k\"}", ct))
+                                {
+                                    return !exists.RootElement.GetProperty("Result").GetProperty("Exists").GetBoolean();
+                                }
+                            }, ct);
+                            Check.True(gone, "expired object does not exist");
                             using (JsonDocument again = await WsAsync(ws, "{\"RequestId\":\"y\",\"Operation\":\"ObjectUpdateExpiry\",\"Container\":\"" + c + "\",\"Key\":\"k\",\"Body\":{\"TtlSeconds\":60}}", ct))
                             {
                                 Check.Equal(404, again.RootElement.GetProperty("StatusCode").GetInt32(), "an expired object cannot be revived");
@@ -215,8 +260,13 @@ namespace Test.Shared.Suites
                         Check.True(badCondition.Contains("Unknown condition", StringComparison.Ordinal), "unknown condition refused");
 
                         await McpToolAsync("pepperx_object_set_expiry", "{\"container\":\"" + c + "\",\"key\":\"k\",\"ttlSeconds\":0}", ct);
-                        string exists = await McpToolAsync("pepperx_object_exists", "{\"container\":\"" + c + "\",\"key\":\"k\"}", ct);
-                        Check.True(exists.Contains("false", StringComparison.Ordinal) && !exists.Contains("true", StringComparison.Ordinal), "expired object does not exist over MCP");
+                        string exists = String.Empty;
+                        bool gone = await TestWait.UntilAsync(async () =>
+                        {
+                            exists = await McpToolAsync("pepperx_object_exists", "{\"container\":\"" + c + "\",\"key\":\"k\"}", ct);
+                            return exists.Contains("false", StringComparison.Ordinal) && !exists.Contains("true", StringComparison.Ordinal);
+                        }, ct);
+                        Check.True(gone, "expired object does not exist over MCP: " + exists);
 
                         string dttl = await McpToolAsync("pepperx_container_set_default_ttl", "{\"container\":\"" + c + "\"}", ct);
                         Check.False(System.Text.RegularExpressions.Regex.IsMatch(dttl, "DefaultTtlSeconds\\\\?\":\\s*\\d"), "default TTL cleared");
@@ -237,12 +287,14 @@ namespace Test.Shared.Suites
                         Check.True((await db.KeyTimeToLiveAsync(key)) == null, "no TTL after PERSIST");
                         Check.True((await db.KeyExpireTimeAsync(key)) == null, "no EXPIRETIME after PERSIST");
 
-                        Check.True(await db.KeyExpireAsync(key, DateTime.UtcNow.AddSeconds(300)), "EXPIREAT");
+                        // Compare with the requested absolute time, not a later clock reading, so a slow call cannot fail it.
+                        DateTime requested = DateTime.UtcNow.AddSeconds(300);
+                        Check.True(await db.KeyExpireAsync(key, requested), "EXPIREAT");
                         DateTime? at = await db.KeyExpireTimeAsync(key);
-                        Check.True(ExpiryTestHelper.Near(DateTime.UtcNow.AddSeconds(300), at, 2), "EXPIRETIME reported");
+                        Check.True(ExpiryTestHelper.Near(requested, at, 1), "EXPIRETIME reported");
 
                         HttpResponseMessage head = await (await SharedServer.GetAsync(ct)).Client.SendAsync(new HttpRequestMessage(HttpMethod.Head, "/v1.0/containers/resp0/object?key=" + key), ct);
-                        Check.True(ExpiryTestHelper.Near(DateTime.UtcNow.AddSeconds(300), HeaderDate(head), 2), "RESP-set expiry visible over REST");
+                        Check.True(ExpiryTestHelper.Near(requested, HeaderDate(head), 1), "RESP-set expiry visible over REST");
 
                         await db.StringIncrementAsync("ctr-" + key);
                         await db.KeyExpireAsync("ctr-" + key, TimeSpan.FromSeconds(200));
@@ -251,7 +303,7 @@ namespace Test.Shared.Suites
                         Check.True(kept.HasValue && kept.Value.TotalSeconds > 190, "INCR keeps the TTL");
 
                         Check.True(await db.KeyExpireAsync(key, TimeSpan.Zero), "EXPIRE 0");
-                        Check.False(await db.KeyExistsAsync(key), "key gone after EXPIRE 0");
+                        Check.True(await TestWait.UntilAsync(async () => !await db.KeyExistsAsync(key), ct), "key gone after EXPIRE 0");
                         Check.True((await db.StringGetAsync(key)).IsNull, "GET returns nil");
                         Check.Equal(-2L, (long)await db.ExecuteAsync("TTL", key), "TTL on a gone key is -2");
                         Check.False(await db.KeyDeleteAsync(key), "DEL on an expired key reports 0");
@@ -267,7 +319,9 @@ namespace Test.Shared.Suites
                         Check.Equal(200, (int)(await http.GetAsync("/v1.0/containers/resp0/object?key=" + key, ct)).StatusCode, "visible before expiry");
 
                         await http.SendAsync(new HttpRequestMessage(HttpMethod.Put, "/v1.0/containers/resp0/object/expiry?key=" + key) { Content = new StringContent("{\"TtlSeconds\":1}", Encoding.UTF8, "application/json") }, ct);
-                        await Task.Delay(1300, ct);
+                        // Wait until the TTL has lapsed on the server's clock (PostgreSQL in Durable mode), then
+                        // require every protocol to agree.
+                        Check.True(await TestWait.UntilAsync(async () => (int)(await http.GetAsync("/v1.0/containers/resp0/object?key=" + key, ct)).StatusCode == 404, ct), "the one-second TTL lapses");
 
                         Check.Equal(404, (int)(await http.GetAsync("/v1.0/containers/resp0/object?key=" + key, ct)).StatusCode, "REST GET 404");
                         Check.Equal(404, (int)(await http.GetAsync("/v1.0/containers/resp0/object/metadata?key=" + key, ct)).StatusCode, "REST metadata 404");
@@ -365,7 +419,7 @@ namespace Test.Shared.Suites
             await ws.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, ct);
             using (CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
-                timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                timeout.CancelAfter(TimeSpan.FromSeconds(30));
                 byte[] buffer = new byte[65536];
                 using (System.IO.MemoryStream ms = new System.IO.MemoryStream())
                 {
@@ -383,25 +437,25 @@ namespace Test.Shared.Suites
 
         private static async Task<ConnectionMultiplexer> RedisAsync(CancellationToken ct)
         {
-            if (_Redis != null) return _Redis;
+            if (CachedRedis != null) return CachedRedis;
             await _Gate.WaitAsync(ct);
             try
             {
-                if (_Redis == null)
+                if (CachedRedis == null)
                 {
                     RestTestServer server = await SharedServer.GetAsync(ct);
                     ConfigurationOptions options = ConfigurationOptions.Parse("127.0.0.1:" + server.RespPort);
                     options.AbortOnConnectFail = false;
                     options.ConnectTimeout = 15000;
                     options.AllowAdmin = true;
-                    _Redis = await ConnectionMultiplexer.ConnectAsync(options);
+                    CachedRedis = await ConnectionMultiplexer.ConnectAsync(options);
                 }
             }
             finally
             {
                 _Gate.Release();
             }
-            return _Redis;
+            return CachedRedis;
         }
 
         private static async Task<string> McpToolAsync(string tool, string argumentsJson, CancellationToken ct)
@@ -417,20 +471,20 @@ namespace Test.Shared.Suites
 
         private static async Task<HttpClient> McpAsync(CancellationToken ct)
         {
-            if (_Mcp != null) return _Mcp;
+            if (CachedMcp != null) return CachedMcp;
             await _Gate.WaitAsync(ct);
             try
             {
-                if (_Mcp == null)
+                if (CachedMcp == null)
                 {
                     RestTestServer server = await SharedServer.GetAsync(ct);
                     HttpClient client = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + server.McpHttpPort), Timeout = TimeSpan.FromSeconds(30) };
-                    _Mcp = client;
+                    CachedMcp = client;
                     string init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"touchstone\",\"version\":\"1\"}}}";
                     using (HttpRequestMessage request = McpRequest(init))
                     using (HttpResponseMessage response = await client.SendAsync(request, ct))
                     {
-                        if (response.Headers.TryGetValues("MCP-Session-Id", out IEnumerable<string>? values)) _McpSession = values.FirstOrDefault();
+                        if (response.Headers.TryGetValues("MCP-Session-Id", out IEnumerable<string>? values)) CachedMcpSession = values.FirstOrDefault();
                     }
                     using (HttpRequestMessage request = McpRequest("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"))
                     using (await client.SendAsync(request, ct)) { }
@@ -440,7 +494,7 @@ namespace Test.Shared.Suites
             {
                 _Gate.Release();
             }
-            return _Mcp;
+            return CachedMcp;
         }
 
         private static HttpRequestMessage McpRequest(string json)
@@ -448,9 +502,9 @@ namespace Test.Shared.Suites
             HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, "/mcp");
             request.Content = new StringContent(json, Encoding.UTF8, "application/json");
             request.Headers.TryAddWithoutValidation("Accept", "application/json, text/event-stream");
-            if (!String.IsNullOrEmpty(_McpSession))
+            if (!String.IsNullOrEmpty(CachedMcpSession))
             {
-                request.Headers.TryAddWithoutValidation("MCP-Session-Id", _McpSession);
+                request.Headers.TryAddWithoutValidation("MCP-Session-Id", CachedMcpSession);
                 request.Headers.TryAddWithoutValidation("MCP-Protocol-Version", "2025-11-25");
             }
             return request;

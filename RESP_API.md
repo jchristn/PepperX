@@ -1,25 +1,74 @@
 # PepperX RESP API
 
-PepperX speaks the Redis Serialization Protocol, so any Redis client — `redis-cli`,
-StackExchange.Redis, `redis-py`, `ioredis`, `go-redis` — can read and write PepperX objects with no
-PepperX-specific code.
+PepperX 0.2.0 (alpha) speaks the Redis Serialization Protocol, RESP2 and RESP3, so Redis clients
+(`redis-cli`, StackExchange.Redis, `redis-py`, `ioredis`, `go-redis`) work against it with no
+PepperX-specific code. It answers as Redis 8.12.1: `HELLO` and `INFO server` report that version,
+and the command table, error texts, and reply shapes are taken from it.
 
-This is a **string keyspace over durable storage**, not a Redis replacement. Values are persisted as
-immutable extents on disk and indexed in PostgreSQL, the same objects the other four protocols see.
-That makes them durable and searchable, and it makes this much slower than an in-memory cache. Do not
-put PepperX on a hot cache path expecting Redis latency.
+Every core Redis type and every Redis 8 type is available: strings, bitmaps, HyperLogLog, hashes,
+lists, sets, sorted sets, geospatial indexes, streams, JSON, Bloom and Cuckoo filters, Count-min
+sketches, Top-K, t-digest, time series, and vector sets, plus the Query Engine (`FT.*`),
+transactions, pub/sub, keyspace notifications, and blocking commands. A key written over RESP is an
+ordinary PepperX object, readable and writable over REST, S3, WebSockets, and MCP.
 
-Default port: **6379**.
+The same commands run in both [modes](#modes), with the same replies. Where a mode changes behavior,
+the family's section says so, and [Differences from Redis](#differences-from-redis) collects every
+known difference in one place.
+
+Default port: 6379.
 
 ---
 
 ## Contents
 
+- [Modes](#modes)
 - [Mapping onto PepperX concepts](#mapping-onto-pepperx-concepts)
 - [Connecting](#connecting)
-- [Supported commands](#supported-commands)
-- [What is not supported](#what-is-not-supported)
-- [Notes on semantics](#notes-on-semantics)
+- [Keys and values](#keys-and-values)
+- [Command families](#command-families)
+  - [Connection](#connection)
+  - [Server](#server)
+  - [Strings](#strings)
+  - [Bitmaps and bitfields](#bitmaps-and-bitfields)
+  - [HyperLogLog](#hyperloglog)
+  - [Keys](#keys)
+  - [Expiry](#expiry)
+  - [Hashes](#hashes)
+  - [Lists](#lists)
+  - [Sets](#sets)
+  - [Sorted sets](#sorted-sets)
+  - [Geospatial](#geospatial)
+  - [Streams](#streams)
+  - [JSON](#json)
+  - [Bloom and Cuckoo filters](#bloom-and-cuckoo-filters)
+  - [Count-min, Top-K, and t-digest](#count-min-top-k-and-t-digest)
+  - [Time series](#time-series)
+  - [Vector sets](#vector-sets)
+  - [Query Engine](#query-engine)
+  - [DUMP and RESTORE](#dump-and-restore)
+  - [Blocking commands](#blocking-commands)
+  - [Transactions](#transactions)
+  - [Pub/sub](#pubsub)
+  - [Keyspace notifications](#keyspace-notifications)
+- [Not supported](#not-supported)
+- [Semantics by mode](#semantics-by-mode)
+- [Differences from Redis](#differences-from-redis)
+- [How parity is tested](#how-parity-is-tested)
+
+---
+
+## Modes
+
+| | Memory mode | Durable mode |
+|---|---|---|
+| Where data lives | In the node's memory; lost when the process stops | PostgreSQL (structured values and metadata) and extent files (strings) |
+| Nodes | One | Any number, sharing one PostgreSQL database |
+| Cost of a command | Served from memory | At least one PostgreSQL transaction |
+| Memory limit and eviction | `maxmemory` and every Redis eviction policy except `lrm` | None |
+| Command complexity | Redis's | A few commands cost more; see [Semantics by mode](#semantics-by-mode) |
+
+`INFO server` reports the mode as `pepperx_mode:memory` or `pepperx_mode:durable`. Memory mode is
+described in [`MEMORY_MODE.md`](MEMORY_MODE.md).
 
 ---
 
@@ -27,28 +76,26 @@ Default port: **6379**.
 
 | Redis | PepperX |
 |---|---|
-| Database index `n` (`SELECT n`) | Container named `resp{n}` |
+| Database index `n` (`SELECT n`) | Container named `resp{n}`, or the container assigned index `n` |
 | Key | Object key |
-| String value | Extent payload |
+| Value | A string payload, or a structured value of one of the types in [`DATA_TYPES.md`](DATA_TYPES.md) |
 
 `SELECT 0` targets the container `resp0`, `SELECT 3` targets `resp3`, and so on up to
-`Resp.DatabaseCount` (16 by default). The prefix is configurable via `Resp.ContainerPrefix`.
+`Resp.DatabaseCount` (16 by default). The prefix is set by `Resp.ContainerPrefix`. An index at or
+above `Resp.DatabaseCount` fails with `ERR DB index is out of range`.
 
-Containers are created on first write. A `GET` against a database whose container does not exist
-returns a nil reply rather than an error, which is what a Redis client expects from a missing key.
+Containers are created on first write. A read against a database whose container does not exist
+behaves as an empty database: `GET` returns nil, `DBSIZE` returns 0.
 
 ### Addressing an arbitrarily named container
 
-Redis addresses databases by **integer only** — `SELECT <n>` — so a client such as RedisInsight can
-never send a container *name*. By default an index therefore resolves to `{prefix}{index}`, and names
-like `foo` or `bar` are unreachable over RESP (use REST, S3, or the dashboard for those).
+Redis addresses databases by integer only, so a client such as RedisInsight can never send a
+container name. By default an index resolves to `{prefix}{index}`, and a container named `foo` is
+unreachable over RESP.
 
-When you want a specific index to reach a specific named container, assign that container a **RESP
-database index** — a property of the container, stored in the metadata database. A Redis client that
-issues `SELECT n` with a container's assigned index then addresses that container; every index no
-container has claimed still resolves to `resp{index}`.
-
-Assign it over REST (or in the dashboard, or at create time):
+To make an index reach a named container, assign the container a RESP database index. A client
+that issues `SELECT n` with that index then addresses that container; every index no container has
+claimed still resolves to `resp{index}`.
 
 ```bash
 # Make SELECT 5 address the container "foo"
@@ -60,14 +107,12 @@ curl -X PUT http://localhost:8000/v1.0/containers/foo/resp-index \
   -H 'Content-Type: application/json' -d '{"Index":null}'
 ```
 
-The index is **unique across containers** — the database enforces it, so claiming an index another
-container already holds fails with `409 Conflict`. A negative index is rejected with `400`. The index
-must also be within `Resp.DatabaseCount` (16 by default) to be selectable by a client. In RedisInsight,
-pick database index `5` and you are working in `foo`. See
-[`REST_API.md`](REST_API.md#put-v10containerscontainerresp-index) for the full endpoint.
+The index is unique across containers: claiming an index another container holds fails with
+`409 Conflict`, and a negative index with `400`. It must be below `Resp.DatabaseCount` to be
+selectable. See [`REST_API.md`](REST_API.md#put-v10containerscontainerresp-index) for the endpoint.
 
-Objects written over RESP carry no labels and no metadata object, but they are ordinary PepperX
-objects: visible over REST, listed in the dashboard, and searchable by key prefix.
+Keys written over RESP carry no labels, tags, or metadata object until another protocol sets them,
+but they are listed in the dashboard and visible over REST and S3 with the same key.
 
 ---
 
@@ -77,17 +122,18 @@ objects: visible over REST, listed in the dashboard, and searchable by key prefi
 
 ```bash
 redis-cli -p 6379
+```
 
-127.0.0.1:6379> SELECT 0
-OK
+```
 127.0.0.1:6379> SET greeting "hello from RESP"
 OK
-127.0.0.1:6379> GET greeting
-"hello from RESP"
-127.0.0.1:6379> STRLEN greeting
-(integer) 15
-127.0.0.1:6379> KEYS *
-1) "greeting"
+127.0.0.1:6379> HSET user:42 name Ada visits 42
+(integer) 2
+127.0.0.1:6379> HGETALL user:42
+1) "name"
+2) "Ada"
+3) "visits"
+4) "42"
 ```
 
 ### redis-py
@@ -97,8 +143,8 @@ import redis
 
 client = redis.Redis(host="localhost", port=6379, db=0, decode_responses=True)
 client.set("metrics:cpu", "0.42")
-print(client.get("metrics:cpu"))
-print(client.dbsize())
+client.zadd("leaderboard", {"ada": 120, "grace": 99.5})
+print(client.zrange("leaderboard", 0, -1, withscores=True))
 ```
 
 ### StackExchange.Redis
@@ -108,145 +154,643 @@ using ConnectionMultiplexer redis = await ConnectionMultiplexer.ConnectAsync("lo
 IDatabase db = redis.GetDatabase(0);
 
 await db.StringSetAsync("metrics:cpu", "0.42");
-string? value = await db.StringGetAsync("metrics:cpu");
+await db.ListRightPushAsync("jobs", "job-1");
+RedisValue next = await db.ListLeftPopAsync("jobs");
 ```
 
-Some clients probe with `CLUSTER` or `CONFIG` commands at connect time. PepperX answers the handshake
-commands (`HELLO`, `PING`, `CLIENT`, `COMMAND`, `CONFIG GET`, `INFO`) with enough to satisfy them.
+### Protocol notes
+
+- **RESP2 and RESP3.** A connection starts in RESP2; `HELLO 3` switches it to RESP3. Replies use the
+  RESP3 types (maps, sets, doubles, verbatim strings, push frames) exactly where Redis does.
+- **Requests must be RESP arrays of bulk strings** (multibulk), which is what every client library
+  and `redis-cli` send. Inline commands are not supported yet: a plain-text line such as `PING`
+  typed over `telnet` or `nc`, or `redis-benchmark`'s `PING_INLINE` test, gets no reply. The fix
+  belongs in the RESP server library PepperX uses and is planned.
+- **No authentication.** `AUTH` answers as a Redis server with no password configured. Run PepperX
+  on a trusted network.
+- **Handshakes.** `HELLO`, `CLIENT SETNAME`, `CLIENT SETINFO`, `COMMAND`, `COMMAND DOCS`,
+  `CONFIG GET`, and `INFO` return real values, so clients that probe the server at connect time work
+  unchanged.
 
 ---
 
-## Supported commands
+## Keys and values
+
+- **Keys are byte strings**, as in Redis. A key is stored and compared exactly as the bytes the
+  client sent, in both modes: `"\xff"`, `"\x80"`, and `"\xef\xbf\xbd"` are three different keys, and a
+  key may contain NUL. `KEYS` and `SCAN` return the same bytes, `MATCH` patterns match bytes (`?`
+  matches one byte, so `caf?` does not match `café` but `caf??` does), and every output ordered by key
+  (`KEYS` in Durable mode, `TS.MRANGE`, `TS.MGET`, `TS.QUERYINDEX`) is in unsigned byte order.
+  Keyspace notification channels and blocking wake-ups carry the exact key bytes.
+- **The empty key is a valid key**, as in Redis: `SET "" v`, `GET ""`, `HSET "" f v`, `RENAME "" k`,
+  and every other command accept it in both modes. Its keyspace channel is `__keyspace@0__:`. The REST,
+  S3, WebSocket, and MCP object operations cannot address it (their key slot cannot be empty); over
+  HTTP, use the command interface with `"Key": ""`.
+- **Key length.** Memory mode has no key limit beyond `Resp.MaxValueBytes`, as in Redis. Durable mode
+  caps a key at `Storage.MaxKeyBytes` bytes (default 1024, clamped to 1..2048), counted in bytes, on
+  every command that creates or renames a key (`SET`, `HSET`, `RENAME`, `COPY`, and the rest). A longer
+  key fails with `ERR key exceeds Storage.MaxKeyBytes (1024 bytes) in Durable mode`, quoting the
+  configured value.
+- **On the text protocols.** REST, WebSockets, MCP, and events carry a key that is not valid UTF-8 as
+  `Key` null plus `KeyBase64`; see [`REST_API.md`](REST_API.md#binary-keys-and-the-empty-key). S3
+  cannot address such keys and leaves them out of listings.
+- **Values, fields, and members are binary-safe** in both modes.
+- **Size.** A single string or bulk argument is capped by `Resp.MaxValueBytes` (64 MiB by default,
+  `CONFIG GET proto-max-bulk-len`). A longer string fails with
+  `ERR string exceeds maximum allowed size (proto-max-bulk-len)`. Use REST or S3, which stream, for
+  larger objects.
+- **Keys are not namespaced beyond the container.** `user:1000:profile` is just a key, visible over
+  REST as an object with that literal key.
+
+---
+
+## Command families
+
+Every command in this section works in both modes unless its section says otherwise. Each family
+lists the top-level commands PepperX answers; subcommands are in parentheses. `COMMAND LIST` and
+`COMMAND DOCS` return the same set, with Redis 8.12.1's metadata.
 
 ### Connection
 
-| Command | Notes |
-|---|---|
-| `PING [message]` | |
-| `ECHO message` | |
-| `HELLO [protover]` | RESP2 and RESP3 |
-| `SELECT index` | Switches container |
-| `CLIENT ID` / `CLIENT GETNAME` / `CLIENT SETNAME` | |
-| `COMMAND` / `CONFIG GET` / `INFO` | Minimal replies, for client handshakes |
-| `QUIT` | |
+`AUTH`, `CLIENT` (`GETNAME`, `HELP`, `ID`, `INFO`, `LIST`, `NO-EVICT`, `NO-TOUCH`, `SETINFO`,
+`SETNAME`, `UNBLOCK`), `ECHO`, `HELLO`, `PING`, `QUIT`, `RESET`, `SELECT`
+
+- `HELLO` reports `server redis`, `version 8.12.1`, `mode standalone`, `role master`, and no modules.
+- `CLIENT KILL`, `PAUSE`, `UNPAUSE`, `TRACKING`, and the other `CLIENT` subcommands not listed reply
+  `ERR unknown subcommand`.
+- `CLIENT NO-EVICT` is accepted and shown in `CLIENT LIST`, and has no other effect: PepperX never
+  evicts client connections.
+- `CLIENT UNBLOCK` wakes a client blocked on this node.
+
+### Server
+
+`COMMAND` (`COUNT`, `DOCS`, `GETKEYS`, `GETKEYSANDFLAGS`, `HELP`, `INFO`, `LIST`), `CONFIG` (`GET`,
+`HELP`, `RESETSTAT`, `SET`), `DBSIZE`, `FLUSHALL`, `FLUSHDB`, `INFO`, `LASTSAVE`, `MEMORY` (`USAGE`),
+`TIME`
+
+- **`COMMAND`** is generated from one table built from Redis 8.12.1's `COMMAND INFO` and
+  `COMMAND DOCS`. The handler uses the same table for dispatch, arity errors, key extraction, and the
+  `denyoom` check, so what `COMMAND` reports is what PepperX runs.
+- **`INFO`** has Redis's sections and field names with real values: `server`, `clients`, `memory`,
+  `persistence`, `stats`, `replication`, `cpu`, `modules`, `commandstats`, `errorstats`, `cluster`,
+  and `keyspace`. PepperX adds `pepperx_version`, `pepperx_mode`, and `pepperx_node_id` to `server`;
+  `pepperx_memory_keys` and `pepperx_memory_oom_rejections` to `memory` (Memory mode);
+  `pepperx_persistence`, `pepperx_structured_snapshots`, and `pepperx_snapshot_delay_seconds` to
+  `persistence`; and `pepperx_evicted_bytes` to `stats`. In Memory mode `used_memory` is PepperX's
+  accounted total (see [`MEMORY_MODE.md`](MEMORY_MODE.md)); in Durable mode it is the process's
+  managed heap. In Durable mode `INFO keyspace` reports `keys` but always `expires=0` and
+  `avg_ttl=0`.
+- **`CONFIG SET`** changes the running node only. It is not written to the settings file and, in
+  Durable mode, does not reach other nodes. To change a setting durably, use
+  `PUT /v1.0/admin/settings` ([`REST_API.md`](REST_API.md)). Parameters that change behavior:
+  `notify-keyspace-events`, `stream-node-max-entries` (0 to 1,000,000), `stream-node-max-bytes`
+  (a memory value, 0 to 9223372036854775807, as in Redis), `proto-max-bulk-len`, and in
+  Memory mode `maxmemory`, `maxmemory-policy`, `maxmemory-samples`, `lfu-log-factor`, and
+  `lfu-decay-time`. In Durable mode `CONFIG SET maxmemory` and `maxmemory-policy` are refused: there
+  is no memory limit. `timeout`, `maxclients`, `hz`, and `save` are stored and returned by
+  `CONFIG GET` but change nothing. Read-only parameters (`databases`, `port`, `appendonly`, the
+  encoding thresholds, and others) reply `can't set immutable config`.
+- **`MEMORY USAGE`** is the only `MEMORY` subcommand. In Memory mode it is the accounted size of the
+  key; in Durable mode it is an estimate.
+- **`FLUSHDB [ASYNC|SYNC]`** deletes every key in the current container. `FLUSHALL [ASYNC|SYNC]`
+  deletes every key in every container that maps to a RESP database. Both drop the container's search
+  indexes too, as Redis does. In Durable mode this is a real delete through the usual delete path, so
+  it takes time proportional to the number of keys; `ASYNC` is accepted and the flush still finishes
+  before the reply.
+- **`LASTSAVE`** returns the node's start time. There is no `SAVE` or `BGSAVE`.
 
 ### Strings
 
-| Command | Notes |
-|---|---|
-| `GET key` | |
-| `SET key value [NX \| XX] [GET] [EX s \| PX ms \| EXAT ts \| PXAT ts-ms \| KEEPTTL]` | Redis semantics; see [Expiry](#expiry) |
-| `SETNX key value` | |
-| `SETEX key seconds value` / `PSETEX key milliseconds value` | |
-| `GETEX key [EX s \| PX ms \| EXAT ts \| PXAT ts-ms \| PERSIST]` | |
-| `GETSET key value` | Clears the TTL, as in Redis |
-| `GETDEL key` | |
-| `MGET key [key ...]` | |
-| `MSET key value [key value ...]` | Clears the TTL of each key, as in Redis |
-| `STRLEN key` | |
-| `INCR` / `DECR` / `INCRBY` / `DECRBY` / `INCRBYFLOAT` | Compare-and-swap; see below. Keeps the key's TTL |
+`APPEND`, `DECR`, `DECRBY`, `DELEX`, `DIGEST`, `GET`, `GETDEL`, `GETEX`, `GETRANGE`, `GETSET`, `INCR`,
+`INCRBY`, `INCRBYFLOAT`, `INCREX`, `LCS`, `MGET`, `MSET`, `MSETEX`, `MSETNX`, `PSETEX`, `SET`, `SETEX`,
+`SETNX`, `SETRANGE`, `STRLEN`, `SUBSTR`
 
-### Keyspace
+- `SET` takes every Redis 8.12.1 option: `NX`, `XX`, `GET`, the expiry options, `KEEPTTL`, and the
+  compare options (`IFEQ` and related). `DELEX` and `DIGEST` use the same XXH3 digest as Redis.
+- The `INCR` family is atomic in both modes, across all nodes in Durable mode. (Before 0.2.0 it was a
+  compare-and-swap loop; `Resp.CasRetryCount` is no longer used.)
+- `INCRBYFLOAT` uses 64-bit doubles where Redis uses long double, so results can differ from Redis in
+  the last digits.
+- **Durable mode:** a string is an immutable extent file. Every change (`APPEND`, `SETRANGE`, `INCR`,
+  `SETBIT`, and the rest) writes a new file of the whole value, so repeatedly appending to a large
+  string costs the full length each time. Strings are cached per container; see
+  [`CACHING.md`](CACHING.md).
+- **Memory mode:** a string is an immutable buffer, replaced on each change.
 
-| Command | Notes |
-|---|---|
-| `EXISTS key [key ...]` | |
-| `DEL key [key ...]` / `UNLINK key [key ...]` | `UNLINK` is a synonym; deletes are not lazy |
-| `TYPE key` | Always `string` or `none` |
-| `KEYS pattern` | Glob matching |
-| `SCAN cursor [MATCH pattern] [COUNT n]` | Cursor-based iteration |
-| `DBSIZE` | Objects in the current container |
-| `FLUSHDB` | **Deletes every object in the current container** |
+### Bitmaps and bitfields
+
+`BITCOUNT`, `BITFIELD`, `BITFIELD_RO`, `BITOP`, `BITPOS`, `BITRANGEINTARRAY`, `GETBIT`, `SETBIT`
+
+Bitmaps are strings, so the Durable string note above applies to `SETBIT` and `BITFIELD`. `BITOP`
+supports every operation Redis 8.12.1 does.
+
+### HyperLogLog
+
+`PFADD`, `PFCOUNT`, `PFMERGE`
+
+PepperX uses Redis's exact representation: the `HYLL` header, sparse and dense encodings,
+MurmurHash64A, and the same estimator. `PFCOUNT` returns the same number Redis does for the same
+inputs, and an HLL string copied between PepperX and Redis with `GET` and `SET` keeps working.
+`PFDEBUG` and `PFSELFTEST` are not supported.
+
+### Keys
+
+`COPY`, `DEL`, `DUMP`, `EXISTS`, `EXPIRE`, `EXPIREAT`, `EXPIRETIME`, `KEYS`, `MOVE`, `OBJECT`
+(`ENCODING`, `FREQ`, `HELP`, `IDLETIME`, `REFCOUNT`), `PERSIST`, `PEXPIRE`, `PEXPIREAT`,
+`PEXPIRETIME`, `PTTL`, `RANDOMKEY`, `RENAME`, `RENAMENX`, `RESTORE`, `SCAN`, `SORT`, `SORT_RO`,
+`TOUCH`, `TTL`, `TYPE`, `UNLINK`
+
+- `TYPE` and `SCAN ... TYPE` use Redis's names, including `ReJSON-RL`, `MBbloom--`, `MBbloomCF`,
+  `CMSk-TYPE`, `TopK-TYPE`, `TDIS-TYPE`, `TSDB-TYPE`, and `vectorset`.
+- `COPY` (with `DB` and `REPLACE`) and `MOVE` work between databases. `COPY` of a Bloom, Cuckoo,
+  Count-min, Top-K, t-digest, or vector set key fails with `ERR not supported for this module key`,
+  as in Redis.
+- `UNLINK` is the same as `DEL`.
+- `OBJECT ENCODING` reports the encoding Redis would use (`listpack`, `hashtable`, `intset`,
+  `skiplist`, `quicklist`, and so on), including after a value shrinks.
+- `OBJECT FREQ` and `OBJECT IDLETIME`: in Memory mode they report the real LFU counter and LRU clock.
+  In Durable mode there is no access clock: `OBJECT FREQ` is refused with Redis's "An LFU maxmemory
+  policy is not selected" error, and `OBJECT IDLETIME` reports the time since the last change.
+- `SCAN`, `HSCAN`, `SSCAN`, and `ZSCAN` follow Redis's guarantees. In Durable mode the cursor is
+  based on a hash of the key, not Redis's table position, so cursor values differ from Redis's.
+- `DUMP` and `RESTORE` are described [below](#dump-and-restore).
 
 ### Expiry
 
-| Command | Notes |
-|---|---|
-| `EXPIRE key seconds [NX \| XX \| GT \| LT]` / `PEXPIRE key milliseconds [...]` | |
-| `EXPIREAT key unix-seconds [...]` / `PEXPIREAT key unix-milliseconds [...]` | |
-| `PERSIST key` | |
-| `TTL key` / `PTTL key` | `-2` missing, `-1` no expiry |
-| `EXPIRETIME key` / `PEXPIRETIME key` | `-2` missing, `-1` no expiry |
+`EXPIRE`, `PEXPIRE`, `EXPIREAT`, `PEXPIREAT`, `PERSIST`, `TTL`, `PTTL`, `EXPIRETIME`, `PEXPIRETIME`
+(listed under [Keys](#keys) in `COMMAND DOCS`), and the expiry options of `SET`, `GETEX`, `SETEX`,
+`PSETEX`, `MSETEX`, and `INCREX`
 
-Expiry follows Redis semantics, and the test suite holds PepperX to them: one command script runs
-against PepperX and against a real Redis 7.4, and every reply must match.
+Expiry follows Redis's rules for every type:
 
-- `NX` sets only when the key has no expiry, `XX` only when it has one, `GT` only when the new time is
-  later, `LT` only when it is earlier. A key with no expiry counts as an infinite TTL, so `GT` never
-  sets it and `LT` always does. `NX` with any other option, and `GT` with `LT`, are errors with the
-  Redis messages.
-- A time at or before now (`EXPIRE key 0`, a negative `PEXPIRE`, a past `EXPIREAT`) expires the key at
-  once and returns `1`. `SET ... EXAT` with a past time replies `OK` and the key is gone.
-- `SET` without `KEEPTTL`, `GETSET`, and `MSET` replace the value and clear the TTL. `SET ... KEEPTTL`
-  and the `INCR` family keep it.
-- `EX`/`PX`/`SETEX` with zero or a negative amount fail with `ERR invalid expire time in '<command>'
-  command`, as in Redis.
-- An expired key is gone immediately for every command (`GET` is nil, `EXISTS` is 0, `DEL` returns 0,
-  `KEYS`/`SCAN`/`DBSIZE` skip it) and on every other protocol, even before the background sweeper
-  removes it.
+- `NX`, `XX`, `GT`, and `LT` behave as in Redis, including the rule that a key with no expiry counts
+  as an infinite TTL. The invalid combinations fail with Redis's messages.
+- A time at or before now expires the key at once and returns `1`. `SET ... EXAT` with a past time
+  replies `OK` and the key is gone.
+- `SET` without `KEEPTTL`, `GETSET`, and `MSET` clear the TTL; `SET ... KEEPTTL` and the `INCR`
+  family keep it.
+- An expired key is gone at once for every command and every protocol, before it is physically
+  removed.
 
-Expiry is stored on the object itself, so a TTL set over RESP is visible over REST
-(`x-pepperx-expires-utc`), S3 (`x-amz-meta-pepperx-expires-utc`), WebSockets, and MCP, and vice versa.
-A container's default TTL (`PUT /v1.0/containers/{container}/default-ttl`) applies to a `SET` without
-an expiry option, just as it does to a write on any other protocol.
+Expiry is stored on the object, so a TTL set over RESP is visible over REST
+(`x-pepperx-expires-utc`), S3 (`x-amz-meta-pepperx-expires-utc`), WebSockets, and MCP, and the
+reverse. A container's default TTL (`PUT /v1.0/containers/{container}/default-ttl`) applies to a
+new key written without an expiry option.
 
-Times are evaluated against the PostgreSQL server's clock, which every node shares. `TTL` is computed
-on the node from that stored time, so a node whose clock is off reports a skewed remaining time but
-never changes when the key actually expires.
+**Clocks.** In Memory mode expiry uses the node's clock. In Durable mode an expiry is judged against
+the PostgreSQL server's clock, which every node shares; `TTL` is computed on the node from the stored
+time, so a node with a skewed clock reports a skewed remaining time but never changes when the key
+expires.
+
+**Removal.** Memory mode removes expired keys lazily and with an active cycle, as Redis does
+(`Storage.Memory.ActiveExpiryIntervalMs`). Durable mode removes them in the expiry sweeper. Hash
+fields and set members with their own TTLs are removed the same way.
+
+### Hashes
+
+`HDEL`, `HEXISTS`, `HGET`, `HGETALL`, `HGETDEL`, `HGETEX`, `HINCRBY`, `HINCRBYFLOAT`, `HKEYS`, `HLEN`,
+`HMGET`, `HMSET`, `HRANDFIELD`, `HSCAN`, `HSET`, `HSETEX`, `HSETNX`, `HSTRLEN`, `HVALS`
+
+Hash field expiry: `HEXPIRE`, `HPEXPIRE`, `HEXPIREAT`, `HPEXPIREAT`, `HTTL`, `HPTTL`, `HEXPIRETIME`,
+`HPEXPIRETIME`, `HPERSIST`
+
+- `HINCRBYFLOAT` uses 64-bit doubles, as `INCRBYFLOAT` does.
+- When active expiry removes a hash's last field, PepperX publishes `hexpired` then `del`, as Redis
+  does.
+- Lazily expired fields notify only what Redis 8.12.1 does. A command that names an expired field
+  (`HGET`, `HMGET`, `HEXISTS`, `HSTRLEN`, `HINCRBY`, `HINCRBYFLOAT`, `HSETNX`) publishes one `hexpired`,
+  or `del` when the field it removes was the hash's last. `HGETDEL` and `HGETEX` publish `hexpired` once
+  for the expired fields they name, then `del` when the hash is left empty; `HRANDFIELD` does the same
+  for every expired field. `HDEL` counts expired fields it names and publishes `hdel`. Reads that do not
+  name the field (`HGETALL`, `HKEYS`, `HVALS`, `HLEN`, `HSCAN`, `HTTL`, `EXISTS`, `TYPE`) and `HSET`
+  over an expired field publish no `hexpired`.
+- A field whose expiry has passed but that no command has removed yet still exists for `HSET` and the
+  `HEXPIRE` family, as in Redis 8.12.1. `HSET` and `HMSET` overwrite it without counting it as new
+  (`HSET` replies 0 for it) and clear its expiry. `HEXPIRE`, `HPEXPIRE`, `HEXPIREAT`, and `HPEXPIREAT`
+  with a future time revive it with its old value (reply 1, `hexpire`); with a past time they delete it
+  (reply 2, `hdel`); `NX` and `LT` reply 0 and `XX` and `GT` apply, because the field has an expiry in
+  the past. `HPERSIST`, `HTTL`, `HPTTL`, `HEXPIRETIME`, and `HPEXPIRETIME` reply -2 for it and notify
+  nothing. `HSETNX` treats it as absent.
+- **Memory mode** removes a hash's expired fields as soon as any command other than the `HEXPIRE`
+  family reads the hash, so they are never counted, and a field already removed by a read is not
+  notified again.
+- **Durable mode:** one row per field. `HLEN` and the reported member count include expired fields
+  until the sweeper removes them.
+
+### Lists
+
+`LINDEX`, `LINSERT`, `LLEN`, `LMOVE`, `LMOVEM`, `LMPOP`, `LPOP`, `LPOS`, `LPUSH`, `LPUSHX`, `LRANGE`,
+`LREM`, `LSET`, `LTRIM`, `RPOP`, `RPOPLPUSH`, `RPUSH`, `RPUSHX`; blocking forms under
+[Blocking commands](#blocking-commands)
+
+- **Durable mode:** one row per element at a sparse position. `LINDEX`, `LRANGE`, and `LSET` by index
+  cost O(n) to the index, as in Redis, plus a renumbering when positions run out.
+- `OBJECT ENCODING` models a list as a single quicklist node, so a list that grew past one node
+  returns to `listpack` sooner after shrinking than in Redis.
+
+### Sets
+
+`SADD`, `SCARD`, `SDIFF`, `SDIFFCARD`, `SDIFFSTORE`, `SINTER`, `SINTERCARD`, `SINTERSTORE`,
+`SISMEMBER`, `SMEMBERS`, `SMISMEMBER`, `SMOVE`, `SPOP`, `SRANDMEMBER`, `SREM`, `SSCAN`, `SUNION`,
+`SUNIONCARD`, `SUNIONSTORE`
+
+Set-member expiry (Redis 8.12): `SADDEX`, `SEXPIRE`, `SPEXPIRE`, `SEXPIREAT`, `SPEXPIREAT`, `STTL`,
+`SPTTL`, `SEXPIRETIME`, `SPEXPIRETIME`, `SPERSIST`
+
+- Expired members are removed by active expiry (publishing `sexpired`, then `del` when the set empties)
+  and lazily, notifying only what Redis does: a command that names an expired member (`SISMEMBER`,
+  `SMISMEMBER`, `SMOVE`) publishes `sexpired` for it, or `del` when it was the last; `SADD`, `SPOP`,
+  `SRANDMEMBER`, and the sources of `SINTERSTORE`, `SUNIONSTORE`, and `SDIFFSTORE` publish `sexpired`
+  once, then `del` when the set empties; `SREM` counts expired members it names and publishes `srem`; reads
+  that do not name them (`SMEMBERS`, `SCARD`, `SSCAN`, `SINTER`, `EXISTS`, and others) publish nothing.
+  Member TTLs travel in envelopes, snapshots, and `DUMP`.
+- Redis keeps an expired member until a command removes it, so its `SCARD` still counts it, a set whose
+  members have all expired still exists (`EXISTS`, `TYPE`, `RENAME`), and a later command that names the
+  member notifies it then. PepperX removes expired members as soon as any command reads the set, so they are
+  never counted or visible, and a member already removed by a read is not notified again.
+- `SPOP` and `SRANDMEMBER` with a count take time proportional to the set's size in both modes.
+- `SADD` does not use the number of arguments as a size hint, so `OBJECT ENCODING` can differ from
+  Redis right after a large `SADD`.
+- **Durable mode:** small sets that mix integers and strings are not returned in insertion order,
+  where Redis's listpack keeps that order. Set algebra (`SINTER`, `SUNION`, `SDIFF`, and their
+  `STORE` and `CARD` forms) loads the whole sets involved.
+
+### Sorted sets
+
+`ZADD`, `ZCARD`, `ZCOUNT`, `ZDIFF`, `ZDIFFSTORE`, `ZINCRBY`, `ZINTER`, `ZINTERCARD`, `ZINTERSTORE`,
+`ZLEXCOUNT`, `ZMOVE`, `ZMOVEMEMBER`, `ZMPOP`, `ZMSCORE`, `ZPOPMAX`, `ZPOPMIN`, `ZRANDMEMBER`, `ZRANGE`,
+`ZRANGEBYLEX`, `ZRANGEBYSCORE`, `ZRANGESTORE`, `ZRANK`, `ZREM`, `ZREMRANGEBYLEX`, `ZREMRANGEBYRANK`,
+`ZREMRANGEBYSCORE`, `ZREVRANGE`, `ZREVRANGEBYLEX`, `ZREVRANGEBYSCORE`, `ZREVRANK`, `ZSCAN`, `ZSCORE`,
+`ZUNION`, `ZUNIONSTORE`; blocking forms under [Blocking commands](#blocking-commands)
+
+- **Durable mode:** members are rows indexed by score. `ZRANK`, `ZREVRANK`, and `ZRANGE` by rank are
+  O(rank) instead of O(log n). `ZUNION`, `ZINTER`, `ZDIFF`, and their `STORE` forms load the whole
+  values involved.
+- `ZADD` does not use the number of arguments as a size hint, as with `SADD`.
+
+### Geospatial
+
+`GEOADD`, `GEODIST`, `GEOHASH`, `GEOPOS`, `GEORADIUS`, `GEORADIUS_RO`, `GEORADIUSBYMEMBER`,
+`GEORADIUSBYMEMBER_RO`, `GEOSEARCH`, `GEOSEARCHSTORE`
+
+A geo index is a sorted set, as in Redis (`TYPE` reports `zset`). PepperX uses Redis's 52-bit geohash
+interleaving, WGS84 bounds, and haversine distance with the same earth radius, so `GEOPOS`,
+`GEODIST`, `GEOHASH`, and result order match Redis. On platforms other than Linux the trigonometry
+can differ from Redis in the last digit (about 0.13% of results in testing), and members at exactly
+the same distance may come back in a different order when `COUNT` cuts the result.
+
+### Streams
+
+`XACK`, `XACKDEL`, `XADD`, `XAUTOCLAIM`, `XCLAIM`, `XDEL`, `XDELEX`, `XGROUP` (`CREATE`,
+`CREATECONSUMER`, `DELCONSUMER`, `DESTROY`, `HELP`, `SETID`), `XINFO` (`CONSUMERS`, `GROUPS`, `HELP`,
+`STREAM`), `XLEN`, `XNACK`, `XPENDING`, `XRANGE`, `XREAD`, `XREADGROUP`, `XREVRANGE`, `XSETID`,
+`XTRIM`
+
+- `XREAD` and `XREADGROUP` with `BLOCK` are [blocking commands](#blocking-commands).
+- Approximate trimming (`MAXLEN ~`, `MINID ~`) removes whole nodes, laid out as Redis does: a node
+  closes at `stream-node-max-entries` entries (default 100; 0 means no entry limit) or when its
+  listpack would reach `stream-node-max-bytes` (default 4096; 0 means no byte limit). Both are read
+  live, but changing one also re-lays existing streams for trimming, `XINFO`, and `DUMP`, where Redis
+  keeps the node boundaries it already built.
+- `XINFO STREAM` `radix-tree-nodes` is an estimate. In Durable mode `radix-tree-keys` is exact for
+  the first `StreamInfoNodeSampleEntries` entries (10,000) and extrapolated past that.
+
+### JSON
+
+`JSON.ARRAPPEND`, `JSON.ARRINDEX`, `JSON.ARRINSERT`, `JSON.ARRLEN`, `JSON.ARRPOP`, `JSON.ARRTRIM`,
+`JSON.CLEAR`, `JSON.DEBUG`, `JSON.DEL`, `JSON.FORGET`, `JSON.GET`, `JSON.MERGE`, `JSON.MGET`,
+`JSON.MSET`, `JSON.NUMINCRBY`, `JSON.NUMMULTBY`, `JSON.NUMPOWBY`, `JSON.OBJKEYS`, `JSON.OBJLEN`,
+`JSON.RESP`, `JSON.SET`, `JSON.STRAPPEND`, `JSON.STRLEN`, `JSON.TOGGLE`, `JSON.TYPE`
+
+- JSONPath and legacy paths, and `JSON.GET`'s `INDENT`, `NEWLINE`, and `SPACE`, behave as in RedisJSON.
+- A document is capped at `Storage.MaxJsonDocumentBytes` (64 MiB by default).
+- **Durable mode:** a document is stored as canonical text and rewritten under the key lock on each
+  change, so a write costs the document's size.
+- **Memory mode:** a large write may briefly overcommit memory while the document settles to its final
+  size.
+
+### Bloom and Cuckoo filters
+
+`BF.ADD`, `BF.CARD`, `BF.DEBUG`, `BF.EXISTS`, `BF.INFO`, `BF.INSERT`, `BF.LOADCHUNK`, `BF.MADD`,
+`BF.MEXISTS`, `BF.RESERVE`, `BF.SCANDUMP`
+
+`CF.ADD`, `CF.ADDNX`, `CF.COMPACT`, `CF.COUNT`, `CF.DEBUG`, `CF.DEL`, `CF.EXISTS`, `CF.INFO`,
+`CF.INSERT`, `CF.INSERTNX`, `CF.LOADCHUNK`, `CF.MEXISTS`, `CF.RESERVE`, `CF.SCANDUMP`
+
+- `SCANDUMP` and `LOADCHUNK` use RedisBloom's chunk format, so a filter can move between Redis and
+  PepperX in either direction.
+- As in Redis, these commands publish only the `new` keyspace event, when they create a key.
+- `CF.COMPACT` carries Redis's read-only flag, but PepperX saves and versions the compacted filter.
+- **Durable mode:** filters are stored in 1 MiB pages, and a write rewrites only the pages it changed.
+
+### Count-min, Top-K, and t-digest
+
+`CMS.INCRBY`, `CMS.INFO`, `CMS.INITBYDIM`, `CMS.INITBYPROB`, `CMS.MERGE`, `CMS.QUERY`
+
+`TOPK.ADD`, `TOPK.COUNT`, `TOPK.INCRBY`, `TOPK.INFO`, `TOPK.LIST`, `TOPK.QUERY`, `TOPK.RESERVE`
+
+`TDIGEST.ADD`, `TDIGEST.BYRANK`, `TDIGEST.BYREVRANK`, `TDIGEST.CDF`, `TDIGEST.CREATE`, `TDIGEST.INFO`,
+`TDIGEST.MAX`, `TDIGEST.MERGE`, `TDIGEST.MIN`, `TDIGEST.QUANTILE`, `TDIGEST.RANK`, `TDIGEST.RESET`,
+`TDIGEST.REVRANK`, `TDIGEST.TRIMMED_MEAN`
+
+- Top-K decay is random in Redis (a new seed per command), so `TOPK` results after decay are not
+  compared exactly with Redis; the algorithm is the same.
+- `RESTORE` of a Top-K payload with a decay outside (0, 1] is refused.
+- The Durable page note under [Bloom and Cuckoo filters](#bloom-and-cuckoo-filters) applies here too.
+
+### Time series
+
+`TS.ADD`, `TS.ALTER`, `TS.CREATE`, `TS.CREATERULE`, `TS.DECRBY`, `TS.DEL`, `TS.DELETERULE`, `TS.GET`,
+`TS.INCRBY`, `TS.INFO`, `TS.MADD`, `TS.MGET`, `TS.MRANGE`, `TS.MREVRANGE`, `TS.NRANGE`,
+`TS.NREVRANGE`, `TS.QUERYINDEX`, `TS.QUERYLABELS`, `TS.RANGE`, `TS.READ`, `TS.REVRANGE`
+
+- The label index is per container, so `TS.MGET`, `TS.MRANGE`, and `TS.QUERYINDEX` see the series in
+  the current database only. Compaction rules work in every database. (RedisTimeSeries 8.12.1
+  mishandles rules outside database 0; PepperX does not.)
+- A compaction runs in the same atomic step as the sample that feeds it.
+- Replacing a series (`SET`, `DEL` then create, `RESTORE ... REPLACE`, `COPY ... REPLACE`, or an
+  envelope write over REST) unlinks the rules that fed it and the rules it fed, as Redis does.
+  `RENAME` keeps rules pointing at the new name.
+- `TS.READ` with `BLOCK` is a blocking command.
+- **Durable mode:** samples are rows, not chunks, so `TS.INFO`'s chunk fields are computed, and
+  retention trims once per chunk's worth of samples rather than on every insert.
+
+### Vector sets
+
+`VADD`, `VCARD`, `VDIM`, `VEMB`, `VGETATTR`, `VINFO`, `VISMEMBER`, `VLINKS`, `VRANDMEMBER`, `VRANGE`,
+`VREM`, `VSETATTR`, `VSIM`
+
+- HNSW graphs and `Q8`, `BIN`, and `NOQUANT` quantization as in Redis. `NOQUANT` scores may differ
+  from Redis by one unit in the last place, and `VSIM` results with equal scores may come back in a
+  different order.
+- `COPY` of a vector set fails with `ERR not supported for this module key`, as in Redis.
+- **Durable mode:** elements are rows, and each node keeps an HNSW graph in a cache that is rebuilt
+  when another node changed the set. `VSIM` with `TRUTH`, or on a set smaller than
+  `Storage.VectorExactScanThreshold` (1,000 by default), is an exact scan; ties then come back oldest
+  first.
+
+### Query Engine
+
+`FT.AGGREGATE`, `FT.ALIASADD`, `FT.ALIASDEL`, `FT.ALIASLIST`, `FT.ALIASUPDATE`, `FT.ALTER`,
+`FT.CONFIG` (`GET`, `HELP`, `SET`), `FT.CREATE`, `FT.CURSOR` (`DEL`, `GC`, `READ`), `FT.DICTADD`,
+`FT.DICTDEL`, `FT.DICTDUMP`, `FT.DROPINDEX`, `FT.EXPLAIN`, `FT.EXPLAINCLI`, `FT.HYBRID`, `FT.INFO`,
+`FT.PROFILE`, `FT.SEARCH`, `FT.SPELLCHECK`, `FT.SYNDUMP`, `FT.SYNUPDATE`, `FT.TAGVALS`, `FT._LIST`
+
+- **Indexes are per container, which means per RESP database.** As in Redis, `FT.CREATE` is refused
+  outside database 0 (`Cannot create index on db != 0`). Unlike Redis, `FT.SEARCH` and the other
+  `FT.*` commands run from another database do not see database 0's indexes: they reply
+  `Index not found`. Issue `FT.*` commands from database 0.
+- An index is updated in the same atomic step as the write that changes a document, on every
+  protocol, in both modes.
+- `FT.SUGADD`, `FT.SUGDEL`, `FT.SUGGET`, and `FT.SUGLEN` are listed by `COMMAND` but refused with
+  `ERR the FT.SUG* suggestion dictionaries are not supported`. `FT.SYNADD` replies as Redis does
+  (`No longer supported, use FT.SYNUPDATE`).
+- `FT.*` commands publish no keyspace events of their own. `FT.DROPINDEX ... DD` publishes `del` for
+  each document it deletes.
+
+Index types, query syntax, scoring, vector search, Durable consistency, and the full list of
+differences from Redis are in [`SEARCH.md`](SEARCH.md).
+
+### DUMP and RESTORE
+
+`DUMP key` and `RESTORE key ttl payload [REPLACE] [ABSTTL] [IDLETIME seconds] [FREQ frequency]`
+(listed under [Keys](#keys))
+
+PepperX reads and writes Redis's serialization format (with its RDB version and CRC64 footer) for
+every type, including the eight Redis 8 module types. A payload dumped from Redis 8.12.1 restores into
+PepperX and the reverse, byte for byte where Redis itself is deterministic. This is the way to move
+data between Redis and PepperX; see [`MEMORY_MODE.md`](MEMORY_MODE.md#moving-a-workload-from-redis).
+
+- Errors are checked in Redis's order: the TTL, then `BUSYKEY`, then the payload.
+- A TTL already in the past deletes the key (with a `del` event) instead of restoring it.
+- `RESTORE` publishes `new` then `restore`, `REPLACE` included.
+- `IDLETIME` and `FREQ` set the LRU and LFU state in Memory mode. Durable mode accepts and ignores
+  them.
+- Not carried, as in Redis: a time series' compaction rules and source key. Not carried, unlike
+  Redis: a stream's `XADD` idempotency (`IDMP`) state.
+- Search indexes are not keys and are not dumped; run `FT.CREATE` on the target and it indexes the
+  restored keys.
+
+### Blocking commands
+
+`BLPOP`, `BRPOP`, `BLMOVE`, `BLMOVEM`, `BRPOPLPUSH`, `BLMPOP`, `BZPOPMIN`, `BZPOPMAX`, `BZMPOP`,
+`BZMOVE`, `XREAD ... BLOCK`, `XREADGROUP ... BLOCK`, `TS.READ ... BLOCK`
+
+- A blocked client is served when a push arrives, in arrival order, with the same timeout and reply
+  rules as Redis. Inside `MULTI` a blocking command runs without blocking, as in Redis.
+- A woken client gets `WRONGTYPE` when Redis would send it (the key was replaced by another type).
+- `CLIENT UNBLOCK` wakes a client blocked on the same node.
+- **Durable mode:** a client blocked on node B is woken by a push on node A: the push publishes a
+  small wake-up message through PostgreSQL, and node B retries the pop inside its own key lock.
+  Fairness is per node: clients blocked on the same node are served in arrival order, but there
+  is no global order across nodes, so a client that blocked earlier on another node may be served
+  later.
+- Blocking commands are RESP only. The REST, WebSocket, and MCP command interfaces refuse them
+  (`XREAD` and `XREADGROUP` without `BLOCK` are allowed there).
+
+### Transactions
+
+`MULTI`, `EXEC`, `DISCARD`, `WATCH`, `UNWATCH`
+
+- `EXEC` runs the queue atomically and isolated. In Memory mode it takes the lock of every key in the
+  queue (or the container's gate for a container-wide command). In Durable mode the whole queue is
+  one PostgreSQL transaction holding every key's advisory lock, so it is atomic and isolated across
+  nodes. The string files the queue writes are flushed to disk together, in parallel, just before the
+  transaction commits (as are those of a multi-key command such as `MSET`); a 1,000-`SET` `EXEC` takes
+  about 3 to 4.5 s on a laptop, most of it one PostgreSQL round trip after another.
+- A command that fails to queue (unknown command, wrong arity) aborts the transaction with
+  `EXECABORT`; a runtime error is returned in its slot and the other commands still run, as in Redis.
+  `EXEC` with the wrong arity also aborts.
+- `WATCH` sees changes from every protocol and node, plus expiry and eviction: each write bumps the
+  key's version, and `EXEC` compares versions inside its locks. An aborted `EXEC` returns a null array
+  (RESP2 `*-1`, RESP3 `_`).
+- At most `Resp.MaxTransactionCommands` commands (10,000 by default) can be queued.
+- **Memory mode:** when memory is over the limit, a transaction containing a command that may grow
+  memory is refused as a whole at `EXEC` (`EXECABORT ... OOM ...`). Redis refuses such a command
+  when it is queued.
+- The same transactions are available over REST (`POST /v1.0/containers/{c}/transaction`),
+  WebSockets, and MCP, with `Watch` given as key versions; see [`DATA_TYPES.md`](DATA_TYPES.md).
+
+### Pub/sub
+
+`SUBSCRIBE`, `UNSUBSCRIBE`, `PSUBSCRIBE`, `PUNSUBSCRIBE`, `PUBLISH`, `SSUBSCRIBE`, `SUNSUBSCRIBE`,
+`SPUBLISH`, `PUBSUB` (`CHANNELS`, `HELP`, `NUMPAT`, `NUMSUB`, `SHARDCHANNELS`, `SHARDNUMSUB`)
+
+- RESP2 subscribers get Redis's subscribe-mode rules; RESP3 subscribers get push frames and can run
+  other commands on the same connection.
+- Sharded channels (`SSUBSCRIBE`, `SPUBLISH`) behave as on a standalone Redis: one shard holds every
+  channel.
+- A connection may hold at most `Resp.MaxSubscriptionsPerConnection` subscriptions (10,000 by
+  default). A subscriber whose unsent output exceeds `Resp.PubSubOutputBufferBytes` (32 MiB) is
+  disconnected, like Redis's `client-output-buffer-limit pubsub`.
+- **Memory mode:** an in-process broker.
+- **Durable mode:** messages fan out to every node through PostgreSQL `LISTEN`/`NOTIFY`. PostgreSQL
+  caps a notification at 8,000 bytes, so a message over 7,900 bytes is refused with
+  `ERR message exceeds 7900 bytes in Durable mode`. Delivery to other nodes is best effort and at most
+  once, as Redis pub/sub is; messages from one node arrive in the order they were published.
+  `PUBLISH`'s reply and the `PUBSUB` counts cover the node that answers, not the cluster.
+- Pub/sub is RESP only. For change notifications in an application, WebSockets `Subscribe` is often
+  simpler; see [`WEBSOCKETS_API.md`](WEBSOCKETS_API.md).
+
+### Keyspace notifications
+
+`__keyspace@<db>__:<key>` and `__keyevent@<db>__:<event>` messages with Redis's event names, turned on
+by `Resp.NotifyKeyspaceEvents` (empty, which is off, by default) or at runtime by
+`CONFIG SET notify-keyspace-events`. The flag string is Redis's, including `d` (module types), `n`
+(new keys), and the hash-field and set-member expiry events.
+
+- Notifications come from PepperX's object event bus, so a write over REST, S3, WebSockets, or MCP,
+  an expiry, and an eviction produce the same messages as a RESP write. A whole-value write from
+  another protocol (a REST or S3 `PUT`, for example) notifies `set` for a string and `restore` for a
+  structured value. A command sent through the REST, WebSocket, or MCP command interface notifies as
+  it would over RESP.
+- Bloom, Cuckoo, Count-min, Top-K, t-digest, and vector set commands publish only `new`, when they
+  create a key, as Redis does.
+- **Durable mode:** notifications are cluster-wide. `expired` events come from the expiry sweeper,
+  so they are published when the sweeper removes the key, not when a read first finds it expired.
+- **Memory mode:** eviction publishes `evicted`.
+- The flags `o`, `c`, and `m` are accepted but produce no events.
+- `<db>` is the RESP database index of the container.
 
 ---
 
-## What is not supported
+## Not supported
 
-### Data types
+These reply exactly as Redis does to an unknown command, `ERR unknown command '<cmd>', with args
+beginning with: ...`:
 
-Only strings. Lists, hashes, sets, sorted sets, streams, bitmaps, HyperLogLog, and geospatial types
-are not implemented — a PepperX value is an opaque byte payload, and modeling server-side data
-structures over immutable extents would mean rewriting the whole extent on every element mutation.
-
-### Server features
-
-Pub/sub, transactions (`MULTI`/`EXEC`), Lua scripting, `WATCH`, blocking commands, replication,
-cluster mode, keyspace notifications, and persistence commands (`SAVE`, `BGSAVE`) are not
-implemented. For change notifications (including expirations), subscribe over the
-[WebSocket API](WEBSOCKETS_API.md#notifications) instead. `INFO` reports zero for the keyspace
-`keys`/`expires` counts; use `DBSIZE` for the key count.
+- **Scripting:** `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, `SCRIPT`, `FUNCTION`, `FCALL`,
+  `FCALL_RO`. Use `MULTI`/`EXEC` with `WATCH` for atomic read-modify-write.
+- **Replication and durability waits:** `WAIT`, `WAITAOF`, `REPLICAOF`, `SLAVEOF`, `FAILOVER`.
+- **Cluster:** `CLUSTER`, and the cluster redirection protocol. Durable mode scales by running more
+  nodes against one database, not by sharding.
+- **Persistence commands:** `SAVE`, `BGSAVE`, `BGREWRITEAOF`. Durable mode persists every write;
+  Memory mode persists nothing.
+- **Administration:** `ACL`, `MODULE`, `MONITOR`, `DEBUG`, `SHUTDOWN`, `SWAPDB`, `MIGRATE`,
+  `LATENCY`, `SLOWLOG`.
+- **Others:** `PFDEBUG`, `PFSELFTEST`, `MEMORY` subcommands other than `USAGE` (`MEMORY STATS`,
+  `MEMORY DOCTOR`, and so on reply `ERR unknown subcommand`), `CLIENT KILL`, `PAUSE`, `UNPAUSE`,
+  and `TRACKING` (unknown subcommand), the legacy search commands Redis 8.12.1 no longer ships
+  (`FT.ADD`, `FT.GET`, and the like), and the Redis 8.12 additions PepperX leaves out (`AR*` arrays,
+  `HIMPORT`, `HOTKEYS`, `XCFGSET`, `XIDMPRECORD`).
+- **Inline commands** (see [Protocol notes](#protocol-notes)).
 
 ---
 
-## Notes on semantics
+## Semantics by mode
 
-### Values are size-capped
+**Atomicity.** Every command is atomic in both modes. Memory mode takes the key's lock stripe
+(multi-key commands take theirs in ascending order; container-wide commands such as `FLUSHDB` and
+`KEYS` take the container's gate). Durable mode runs each command as one PostgreSQL transaction
+holding a transaction-scoped advisory lock per key, taken in ascending order, so a command is atomic
+across all nodes. A Durable command is visible to every node as soon as it returns.
 
-`Resp.MaxValueBytes` (64 MiB by default) bounds a single value. Larger payloads belong on the REST or
-S3 surface, which stream rather than buffering the value in the protocol layer.
+**Complexity.** Memory mode keeps Redis's complexity. Durable mode works over rows, and a few
+operations cost more:
 
-### The INCR family is compare-and-swap, not atomic
+| Operation | Redis and Memory mode | Durable mode |
+|---|---|---|
+| `ZRANK`, `ZREVRANK`, `ZRANGE` by rank | O(log n) | O(rank) |
+| `LINDEX`, `LRANGE`, `LSET` by index | O(n) to the index | O(n) to the index, plus renumbering when positions run out |
+| Set algebra, `ZUNION`/`ZINTER`/`ZDIFF` and their `STORE` forms, geo searches | As Redis | Load the whole values involved |
+| `SPOP`, `SRANDMEMBER` with a count | As Redis in Redis; O(set size) in Memory mode | O(set size) |
+| `APPEND`, `SETRANGE`, `SETBIT`, `INCR` on a string | O(change) | Rewrites the whole string as a new extent file |
+| `VSIM` below the exact-scan threshold, or with `TRUTH` | HNSW, or exact with `TRUTH` | Exact scan over rows |
 
-Redis increments in memory under a single-threaded loop. PepperX has to read the extent, compute, and
-write a new one, and other nodes may be doing the same thing to the same key. The implementation
-reads, computes, and writes conditionally on the value not having changed, retrying up to
-`Resp.CasRetryCount` times (8 by default) before returning an error.
+**`OBJECT` and `MEMORY`.** Memory mode reports real values: the LRU clock (`OBJECT IDLETIME`), the
+LFU counter (`OBJECT FREQ`, under an LFU policy), and the accounted size (`MEMORY USAGE`). Durable
+mode keeps no access clock: `OBJECT FREQ` is refused, `OBJECT IDLETIME` is the time since the last
+change, and `MEMORY USAGE` is an estimate. `OBJECT ENCODING` matches Redis in both modes.
 
-The result is correct under contention but not free, and a caller hammering one counter from many
-connections will see occasional failures rather than unbounded waiting. If you need a high-rate
-counter, this is the wrong store for it.
+**Memory limit.** Memory mode refuses a write that would exceed `maxmemory` when nothing can be
+evicted, with `-OOM command not allowed when used memory > 'maxmemory'.`. Durable mode has no limit.
 
-### FLUSHDB is a real delete
+**Expiry.** See [Expiry](#expiry) for the clock each mode uses and how expired keys are removed.
 
-There is no in-memory dataset to drop. `FLUSHDB` deletes every object in the container, going through
-the same tombstone-and-drain path as any other delete. On a large container it takes time proportional
-to the object count.
+**Blocking and pub/sub across nodes.** See [Blocking commands](#blocking-commands) (fairness is per
+node) and [Pub/sub](#pubsub) (7,900-byte cap and per-node counts in Durable mode).
 
-### Keys are not namespaced beyond the container
+**Restart.** Memory mode starts empty. Durable mode keeps everything, including stream consumer
+groups and search indexes, which each node rebuilds in memory from PostgreSQL.
 
-A RESP key maps directly to an object key inside `resp{n}`. Colon-delimited conventions like
-`user:1000:profile` work exactly as they do in Redis — they are just keys — and are visible over REST
-as objects with that literal key.
+---
+
+## Differences from Redis
+
+Everything not listed here is intended to match Redis 8.12.1, and the parity suites check it.
+
+Both modes:
+
+- Inline commands are not supported yet.
+- `INCRBYFLOAT` and `HINCRBYFLOAT` use 64-bit doubles.
+- `WAIT`, `EVAL`, and the rest of [Not supported](#not-supported).
+- `FT.*` indexes are per container: they are created in database 0 and only visible from database 0.
+  `FT.SUG*` is refused; see [`SEARCH.md`](SEARCH.md#differences-from-redis) for the rest.
+- Keyspace notification flags `o`, `c`, and `m` produce no events.
+- `CONFIG SET` is not saved and, in Durable mode, applies to one node. `stream-node-max-entries`
+  accepts 0 to 1,000,000, and changing it or `stream-node-max-bytes` re-lays existing streams.
+- `SADD` and `ZADD` do not use the argument count as an encoding size hint; lists are modelled as one
+  quicklist node. Both only affect `OBJECT ENCODING`.
+- `SPOP` and `SRANDMEMBER` with a count are O(set size).
+- Geo results can differ in the last digit off Linux; equal-distance ties may reorder under `COUNT`.
+- `VSIM` ties may reorder; `NOQUANT` scores may differ by one unit in the last place.
+- `CF.COMPACT` is saved and versioned although Redis flags it read-only.
+- `RESTORE` drops a stream's `IDMP` state and refuses a Top-K decay outside (0, 1].
+- `CLIENT NO-EVICT` has no effect.
+
+Memory mode:
+
+- `used_memory` is PepperX's accounting formula, not allocator bytes, so eviction starts at a
+  different point than in Redis for the same data.
+- The `lrm` eviction policies are not supported.
+- A transaction over the memory limit is refused at `EXEC`, not when the command is queued.
+- A large JSON write may briefly overcommit memory.
+
+Durable mode:
+
+- The complexity differences in [Semantics by mode](#semantics-by-mode).
+- `OBJECT FREQ` refused, `OBJECT IDLETIME` is time since the last change, `MEMORY USAGE` estimated.
+- `INFO keyspace` reports `expires=0` and `avg_ttl=0`.
+- `CONFIG SET maxmemory` and `maxmemory-policy` are refused.
+- A hash's member count includes expired fields until the sweeper removes them.
+- Small mixed sets are not in insertion order.
+- `expired` notifications come from the sweeper.
+- A key is capped at `Storage.MaxKeyBytes` bytes (default 1024, at most 2048).
+- Pub/sub messages are capped at 7,900 bytes, and `PUBLISH` and `PUBSUB` counts are per node.
+- Blocking fairness is per node.
+- `TS.INFO` chunk fields are computed, and retention trims once per chunk's worth of samples.
+- `RESTORE` ignores `IDLETIME` and `FREQ`.
+- `SCAN` cursor values differ from Redis's (the guarantees do not).
+- `XINFO STREAM` node counts are estimated past the first 10,000 entries.
+- `VSIM` below the exact-scan threshold is exact, with ties oldest first.
+
+---
+
+## How parity is tested
+
+The claim is that a command behaves and replies as it does on Redis 8.12.1, in both modes, except for
+the differences above. It is checked four ways:
+
+- **Parity scripts.** Each command family has scripts that run the same commands against PepperX and
+  a pinned Redis 8.12.1 (`docker/compose.test.yaml`, port 6391; override with `PEPPERX_TEST_REDIS`),
+  under RESP2 and RESP3, and require the same reply at every step. They run against both modes. The
+  multi-connection features (transactions, pub/sub, notifications, blocking) have their own scripts,
+  and the Redis 8 types replay command captures taken from Redis.
+- **Differential fuzzing.** `RespDifferentialFuzzSuite` sends random command sequences to PepperX and
+  Redis and compares every reply (`PEPPERX_FUZZ_COMMANDS`, `PEPPERX_FUZZ_SEED`).
+- **Client interop.** StackExchange.Redis drives the test suites; `tests/redis-py/interop.py` and
+  `tests/ioredis/interop.mjs` exercise `redis-py` and `ioredis`.
+- **Payload fixtures.** `DUMP` payloads for every type are compared byte for byte with Redis's.
+
+Without the reference Redis, the differential cases are skipped rather than failed.
 
 ---
 
 ## See also
 
-- [`REST_API.md`](REST_API.md) — labels, tags, metadata objects, and search
+- [`DATA_TYPES.md`](DATA_TYPES.md): every type, its JSON envelope, and the command interface
+- [`SEARCH.md`](SEARCH.md): the Query Engine
+- [`MEMORY_MODE.md`](MEMORY_MODE.md): Memory mode, eviction, and moving a workload from Redis
+- [`REST_API.md`](REST_API.md): the REST command and transaction endpoints, settings, and RESP index
+  mapping
 - [`S3_API.md`](S3_API.md) · [`WEBSOCKETS_API.md`](WEBSOCKETS_API.md) · [`MCP_API.md`](MCP_API.md)

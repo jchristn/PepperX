@@ -57,3 +57,18 @@ The repository will also need:
 - docker/ and docker/factory/ (including reset.bat/reset.sh) with compose.yaml
 
 Ask any questions necessary before writing an EXHAUSTIVE PLAN in PEPPERX_PLAN.md that 1) is actionable, a dev can annotate progress and completion 2) is guided by the reference applications and 3) enforces conformance to the code style and usability requirements set forth in c:\code\agents\requirements.  These requirements are non-negotiable.
+
+---
+
+## Revisions since this brief
+
+This file is the original brief and is kept as written. Later decisions that change it are recorded in the plans:
+
+- [PEPPERX_PLAN.md](PEPPERX_PLAN.md) is the v0.1 implementation plan and decision log.
+- [V020_PLAN.md](V020_PLAN.md) is the v0.2.0 plan: native Redis data types (including the Redis 8 types and the Query Engine) in two modes, Durable (PostgreSQL and extent files, as described above) and Memory (one node, everything in process memory, no persistence), plus backups.
+
+Three v0.2.0 decisions amend the brief above:
+
+- **Immutability applies to string payloads** (V020 D11). "Extents are immutable" still holds for strings: a write produces a new extent and the key is repointed atomically. A structured value (a hash, list, set, sorted set, stream, JSON document, probabilistic sketch, time series, or vector set) changes in place under its key lock, and in Durable mode its members live in PostgreSQL member tables.
+- **Rehydration covers structured values through snapshots** (V020 D7). After a structured value changes, a typed snapshot extent is written within `Storage.StructuredSnapshotDelaySeconds` (default 5 seconds), so rebuilding the database from raw storage restores each structured value as of its last snapshot.
+- **An extent file is never deleted just because no database row names it** (V020 D37). Backups are database records that reference extents, a referenced extent is kept until its last reference is gone, and a file with no row is reported rather than removed.

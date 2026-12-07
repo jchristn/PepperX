@@ -34,6 +34,7 @@ namespace PepperX.Core.Services
         private readonly ContainerCacheManager _Cache;
         private readonly LoggingModule? _Logging;
         private readonly ObjectEventBus? _Events;
+        private readonly ExtentReclaimer _Reclaimer;
 
         #endregion
 
@@ -60,6 +61,22 @@ namespace PepperX.Core.Services
             _LocalLocks = localLocks ?? throw new ArgumentNullException(nameof(localLocks));
             _Cache = cache ?? throw new ArgumentNullException(nameof(cache));
             _Logging = logging;
+            _Reclaimer = new ExtentReclaimer(db, storage, logging);
+        }
+
+        #endregion
+
+        #region Public-Members
+
+        /// <summary>
+        /// The reclaimer every destroy goes through (D37): an extent a backup references is retained, not destroyed.
+        /// </summary>
+        public ExtentReclaimer Reclaimer
+        {
+            get
+            {
+                return _Reclaimer;
+            }
         }
 
         #endregion
@@ -231,7 +248,7 @@ namespace PepperX.Core.Services
         private async Task<bool> DeleteCoreAsync(string containerId, string? containerName, string key, bool liveOnly, CancellationToken token)
         {
             bool deleted = await DeleteTombstoneAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
-            if (deleted && _Events != null && _Events.Enabled)
+            if (deleted && _Events != null && _Events.Active)
             {
                 string name = containerName ?? (await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false))?.Name ?? String.Empty;
                 _Events.Publish(ObjectEventTypeEnum.Deleted, containerId, name, key, null, null, null);
@@ -247,12 +264,16 @@ namespace PepperX.Core.Services
 
             if (_Cluster.DeleteCoordinationMode == DeleteCoordinationModeEnum.Local)
             {
+                // Tombstone first so a read that starts now finds nothing, then wait for the reads already in flight
+                // (they hold the key's read lock) before destroying the payload. This is the Cluster-mode order with
+                // the local lock standing in for read leases.
+                Extent? tomb = await _Db.Extents.MarkDeletingAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
+                if (tomb == null) return false;
+
                 string lockKey = LockKey(containerId, key);
                 _LocalLocks.EnterWrite(lockKey);
                 try
                 {
-                    Extent? tomb = await _Db.Extents.MarkDeletingAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
-                    if (tomb == null) return false;
                     await DestroyAndPurgeAsync(tomb, token).ConfigureAwait(false);
                     return true;
                 }
@@ -288,8 +309,11 @@ namespace PepperX.Core.Services
 
         private async Task DestroyAndPurgeAsync(Extent extent, CancellationToken token)
         {
-            await _Storage.DeleteAsync(extent.StorageLocation, token).ConfigureAwait(false);
-            await _Db.Extents.PurgeAsync(extent.Id, token).ConfigureAwait(false);
+            // Every destroy goes through the reclaimer (D37): under the row lock, an extent a backup or a restored
+            // object references becomes Retained and keeps its file; otherwise its files and row go together. A
+            // structured value's member rows cascade with its row, and its current snapshot is released and
+            // reclaimed in turn.
+            await _Reclaimer.ReclaimAsync(extent, token).ConfigureAwait(false);
         }
 
         private static string LockKey(string containerId, string key)

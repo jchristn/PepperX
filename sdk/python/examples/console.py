@@ -96,7 +96,9 @@ async def websocket_walkthrough(container: str) -> None:
         detail("created")
 
         step("Writing and reading an object")
-        await client.write_object(container, "ws-key", b"delivered over a persistent connection", content_type="text/plain")
+        await client.write_object(
+            container, "ws-key", b"delivered over a persistent connection", content_type="text/plain"
+        )
         payload = await client.read_object(container, "ws-key")
         assert payload is not None
         detail(f'"{payload.decode()}"')

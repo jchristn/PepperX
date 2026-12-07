@@ -1,13 +1,14 @@
 namespace PepperX.Core.Requests
 {
     using System;
+    using System.Collections.Generic;
     using PepperX.Core.Enums;
 
     /// <summary>
     /// A partial update to a node's settings.
     /// <para>
     /// Every field is nullable: only the ones supplied are changed, so a caller can update one
-    /// setting without restating the rest. The editable surface is deliberately narrow — the fields
+    /// setting without restating the rest. The editable surface is deliberately narrow: the fields
     /// here are operational knobs that are safe to change from an unauthenticated console. Database
     /// connection details, protocol ports, and hostnames are intentionally excluded: getting one of
     /// those wrong from a web form would leave the node unable to start after the restart that applies
@@ -57,6 +58,229 @@ namespace PepperX.Core.Requests
         /// </summary>
         public int? RequestHistoryMaxResponseBodyBytes { get; set; } = null;
 
+        /// <summary>
+        /// Deployment mode to select at the next start (sets <c>Storage.Driver</c> and <c>Database.Type</c>
+        /// together, D1). Switching in either direction carries a data-loss warning in the response.
+        /// </summary>
+        public ServerModeEnum? Mode { get; set; } = null;
+
+        /// <summary>
+        /// Memory mode: the memory limit in bytes (<c>0</c> derives it from available memory). Applied live.
+        /// </summary>
+        public long? MemoryMaxMemoryBytes { get; set; } = null;
+
+        /// <summary>
+        /// Memory mode: the eviction policy by its Redis name (PascalCase accepted). Applied live.
+        /// </summary>
+        public string? MemoryEvictionPolicy { get; set; } = null;
+
+        /// <summary>
+        /// Memory mode: keys sampled per eviction. Applied live.
+        /// </summary>
+        public int? MemoryEvictionSampleSize { get; set; } = null;
+
+        /// <summary>
+        /// Memory mode: the active expiry interval in milliseconds. Applied live.
+        /// </summary>
+        public int? MemoryActiveExpiryIntervalMs { get; set; } = null;
+
+        /// <summary>
+        /// Memory mode: keys sampled per active expiry round. Applied live.
+        /// </summary>
+        public int? MemoryActiveExpirySampleSize { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.Memory.MaxObjectBytes</c>: 1 KiB to <c>Storage.MaxObjectBytes</c>. Live in Memory mode.
+        /// </summary>
+        public long? MemoryMaxObjectBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.Memory.LockStripes</c>: 64 to 65,536 (rounded up to a power of two). Needs a restart.
+        /// </summary>
+        public int? MemoryLockStripes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.StructuredSnapshotDelaySeconds</c>: 0 to 3,600. Live in Durable mode.
+        /// </summary>
+        public int? StructuredSnapshotDelaySeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.MaxStructuredWriteBytes</c>: 1 KiB to 1 GiB. Live.
+        /// </summary>
+        public long? MaxStructuredWriteBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.MaxRenderMembers</c>: 1 to 10,000,000. Live.
+        /// </summary>
+        public int? MaxRenderMembers { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.MaxJsonDocumentBytes</c>: 1 KiB to 1 GiB. Live.
+        /// </summary>
+        public long? MaxJsonDocumentBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.VectorExactScanThreshold</c>: 0 to 1,000,000. Live in Durable mode.
+        /// </summary>
+        public int? VectorExactScanThreshold { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.NotifyKeyspaceEvents</c> in Redis flag syntax (empty turns notifications off). Live.
+        /// </summary>
+        public string? RespNotifyKeyspaceEvents { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.MaxTransactionCommands</c>: 1 to 1,000,000. Live.
+        /// </summary>
+        public int? RespMaxTransactionCommands { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.MaxSubscriptionsPerConnection</c>: 1 to 1,000,000. Needs a restart.
+        /// </summary>
+        public int? RespMaxSubscriptionsPerConnection { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.PubSubOutputBufferBytes</c>: 1 MiB to 1 GiB. Needs a restart.
+        /// </summary>
+        public long? RespPubSubOutputBufferBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.StreamNodeMaxEntries</c>: 0 (no entry limit) to 1,000,000. Live.
+        /// </summary>
+        public int? RespStreamNodeMaxEntries { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.StreamNodeMaxBytes</c>: 0 (no byte limit) or more. Live.
+        /// </summary>
+        public long? RespStreamNodeMaxBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>RequestHistory.MemoryMaxEntries</c>: 0 to 1,000,000 (0 disables capture). Live in Memory mode.
+        /// </summary>
+        public int? RequestHistoryMemoryMaxEntries { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.Enabled</c>. Live.
+        /// </summary>
+        public bool? AnalyticsEnabled { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.FlushIntervalSeconds</c>: 5 to 60. Live.
+        /// </summary>
+        public int? AnalyticsFlushIntervalSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.SampleIntervalSeconds</c>: 10 to 3,600. Live.
+        /// </summary>
+        public int? AnalyticsSampleIntervalSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.MinuteRetentionHours</c>: 1 to 168. Live (next prune).
+        /// </summary>
+        public int? AnalyticsMinuteRetentionHours { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.QuarterHourRetentionDays</c>: 1 to 90. Live (next prune).
+        /// </summary>
+        public int? AnalyticsQuarterHourRetentionDays { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.HourRetentionDays</c>: 1 to 400. Live (next prune).
+        /// </summary>
+        public int? AnalyticsHourRetentionDays { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.SixHourRetentionDays</c>: 1 to 3,650. Live (next prune).
+        /// </summary>
+        public int? AnalyticsSixHourRetentionDays { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.MemoryMaxBytes</c>: 1 MiB to 4 GiB; Memory mode only. Live.
+        /// </summary>
+        public long? AnalyticsMemoryMaxBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.MaxSeries</c>: 100 to 100,000. Live for new series.
+        /// </summary>
+        public int? AnalyticsMaxSeries { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.MaxContainers</c>: 10 to 100,000. Live for new containers.
+        /// </summary>
+        public int? AnalyticsMaxContainers { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.RecorderStripes</c>: 0 (automatic) or 1 to 64, rounded up to a power of two. Needs a restart.
+        /// </summary>
+        public int? AnalyticsRecorderStripes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.ExcludePaths</c>: path globs that are not recorded. Live.
+        /// </summary>
+        public List<string>? AnalyticsExcludePaths { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.SlowRequestThresholdMs</c>: 1 to 600,000. Live.
+        /// </summary>
+        public int? AnalyticsSlowRequestThresholdMs { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.SlowRequestMaxPerMinute</c>: 0 (off) to 10,000. Live.
+        /// </summary>
+        public int? AnalyticsSlowRequestMaxPerMinute { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.SlowRequestRetentionDays</c>: 1 to 90. Live.
+        /// </summary>
+        public int? AnalyticsSlowRequestRetentionDays { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.CaptureKeys</c>. Live.
+        /// </summary>
+        public bool? AnalyticsCaptureKeys { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.KeySampleRate</c>: 1 to 1,000,000. Live.
+        /// </summary>
+        public int? AnalyticsKeySampleRate { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.TopKeysPerContainer</c>: 8 to 1,024. Live.
+        /// </summary>
+        public int? AnalyticsTopKeysPerContainer { get; set; } = null;
+
+        /// <summary>
+        /// <c>Analytics.CaptureClients</c>. Live.
+        /// </summary>
+        public bool? AnalyticsCaptureClients { get; set; } = null;
+
+        /// <summary>
+        /// Whether the request changes any analytics setting.
+        /// </summary>
+        /// <returns>True when an Analytics field is supplied.</returns>
+        public bool TouchesAnalyticsSettings()
+        {
+            return AnalyticsEnabled.HasValue
+                || AnalyticsFlushIntervalSeconds.HasValue
+                || AnalyticsSampleIntervalSeconds.HasValue
+                || AnalyticsMinuteRetentionHours.HasValue
+                || AnalyticsQuarterHourRetentionDays.HasValue
+                || AnalyticsHourRetentionDays.HasValue
+                || AnalyticsSixHourRetentionDays.HasValue
+                || AnalyticsMemoryMaxBytes.HasValue
+                || AnalyticsMaxSeries.HasValue
+                || AnalyticsMaxContainers.HasValue
+                || AnalyticsRecorderStripes.HasValue
+                || AnalyticsExcludePaths != null
+                || AnalyticsSlowRequestThresholdMs.HasValue
+                || AnalyticsSlowRequestMaxPerMinute.HasValue
+                || AnalyticsSlowRequestRetentionDays.HasValue
+                || AnalyticsCaptureKeys.HasValue
+                || AnalyticsKeySampleRate.HasValue
+                || AnalyticsTopKeysPerContainer.HasValue
+                || AnalyticsCaptureClients.HasValue;
+        }
+
         #endregion
 
         #region Constructors-and-Factories
@@ -89,6 +313,62 @@ namespace PepperX.Core.Requests
             if (RequestHistoryRetentionDays.HasValue) settings.RequestHistory.RetentionDays = RequestHistoryRetentionDays.Value;
             if (RequestHistoryMaxRequestBodyBytes.HasValue) settings.RequestHistory.MaxRequestBodyBytes = RequestHistoryMaxRequestBodyBytes.Value;
             if (RequestHistoryMaxResponseBodyBytes.HasValue) settings.RequestHistory.MaxResponseBodyBytes = RequestHistoryMaxResponseBodyBytes.Value;
+
+            if (Mode.HasValue) settings.SetMode(Mode.Value);
+            if (MemoryMaxMemoryBytes.HasValue) settings.Storage.Memory.MaxMemoryBytes = MemoryMaxMemoryBytes.Value;
+            if (MemoryEvictionPolicy != null) settings.Storage.Memory.EvictionPolicy = MemoryEvictionPolicy;
+            if (MemoryEvictionSampleSize.HasValue) settings.Storage.Memory.EvictionSampleSize = MemoryEvictionSampleSize.Value;
+            if (MemoryActiveExpiryIntervalMs.HasValue) settings.Storage.Memory.ActiveExpiryIntervalMs = MemoryActiveExpiryIntervalMs.Value;
+            if (MemoryActiveExpirySampleSize.HasValue) settings.Storage.Memory.ActiveExpirySampleSize = MemoryActiveExpirySampleSize.Value;
+            if (MemoryMaxObjectBytes.HasValue) settings.Storage.Memory.MaxObjectBytes = MemoryMaxObjectBytes.Value;
+            if (MemoryLockStripes.HasValue) settings.Storage.Memory.LockStripes = MemoryLockStripes.Value;
+
+            if (StructuredSnapshotDelaySeconds.HasValue) settings.Storage.StructuredSnapshotDelaySeconds = StructuredSnapshotDelaySeconds.Value;
+            if (MaxStructuredWriteBytes.HasValue) settings.Storage.MaxStructuredWriteBytes = MaxStructuredWriteBytes.Value;
+            if (MaxRenderMembers.HasValue) settings.Storage.MaxRenderMembers = MaxRenderMembers.Value;
+            if (MaxJsonDocumentBytes.HasValue) settings.Storage.MaxJsonDocumentBytes = MaxJsonDocumentBytes.Value;
+            if (VectorExactScanThreshold.HasValue) settings.Storage.VectorExactScanThreshold = VectorExactScanThreshold.Value;
+
+            if (RespNotifyKeyspaceEvents != null) settings.Resp.NotifyKeyspaceEvents = RespNotifyKeyspaceEvents;
+            if (RespMaxTransactionCommands.HasValue) settings.Resp.MaxTransactionCommands = RespMaxTransactionCommands.Value;
+            if (RespMaxSubscriptionsPerConnection.HasValue) settings.Resp.MaxSubscriptionsPerConnection = RespMaxSubscriptionsPerConnection.Value;
+            if (RespPubSubOutputBufferBytes.HasValue) settings.Resp.PubSubOutputBufferBytes = RespPubSubOutputBufferBytes.Value;
+            if (RespStreamNodeMaxEntries.HasValue) settings.Resp.StreamNodeMaxEntries = RespStreamNodeMaxEntries.Value;
+            if (RespStreamNodeMaxBytes.HasValue) settings.Resp.StreamNodeMaxBytes = RespStreamNodeMaxBytes.Value;
+            if (RequestHistoryMemoryMaxEntries.HasValue) settings.RequestHistory.MemoryMaxEntries = RequestHistoryMemoryMaxEntries.Value;
+            if (AnalyticsEnabled.HasValue) settings.Analytics.Enabled = AnalyticsEnabled.Value;
+            if (AnalyticsFlushIntervalSeconds.HasValue) settings.Analytics.FlushIntervalSeconds = AnalyticsFlushIntervalSeconds.Value;
+            if (AnalyticsSampleIntervalSeconds.HasValue) settings.Analytics.SampleIntervalSeconds = AnalyticsSampleIntervalSeconds.Value;
+            if (AnalyticsMinuteRetentionHours.HasValue) settings.Analytics.MinuteRetentionHours = AnalyticsMinuteRetentionHours.Value;
+            if (AnalyticsQuarterHourRetentionDays.HasValue) settings.Analytics.QuarterHourRetentionDays = AnalyticsQuarterHourRetentionDays.Value;
+            if (AnalyticsHourRetentionDays.HasValue) settings.Analytics.HourRetentionDays = AnalyticsHourRetentionDays.Value;
+            if (AnalyticsSixHourRetentionDays.HasValue) settings.Analytics.SixHourRetentionDays = AnalyticsSixHourRetentionDays.Value;
+            if (AnalyticsMemoryMaxBytes.HasValue) settings.Analytics.MemoryMaxBytes = AnalyticsMemoryMaxBytes.Value;
+            if (AnalyticsMaxSeries.HasValue) settings.Analytics.MaxSeries = AnalyticsMaxSeries.Value;
+            if (AnalyticsMaxContainers.HasValue) settings.Analytics.MaxContainers = AnalyticsMaxContainers.Value;
+            if (AnalyticsRecorderStripes.HasValue) settings.Analytics.RecorderStripes = AnalyticsRecorderStripes.Value;
+            if (AnalyticsExcludePaths != null) settings.Analytics.ExcludePaths = new System.Collections.Generic.List<string>(AnalyticsExcludePaths);
+            if (AnalyticsSlowRequestThresholdMs.HasValue) settings.Analytics.SlowRequestThresholdMs = AnalyticsSlowRequestThresholdMs.Value;
+            if (AnalyticsSlowRequestMaxPerMinute.HasValue) settings.Analytics.SlowRequestMaxPerMinute = AnalyticsSlowRequestMaxPerMinute.Value;
+            if (AnalyticsSlowRequestRetentionDays.HasValue) settings.Analytics.SlowRequestRetentionDays = AnalyticsSlowRequestRetentionDays.Value;
+            if (AnalyticsCaptureKeys.HasValue) settings.Analytics.CaptureKeys = AnalyticsCaptureKeys.Value;
+            if (AnalyticsKeySampleRate.HasValue) settings.Analytics.KeySampleRate = AnalyticsKeySampleRate.Value;
+            if (AnalyticsTopKeysPerContainer.HasValue) settings.Analytics.TopKeysPerContainer = AnalyticsTopKeysPerContainer.Value;
+            if (AnalyticsCaptureClients.HasValue) settings.Analytics.CaptureClients = AnalyticsCaptureClients.Value;
+        }
+
+        /// <summary>
+        /// Whether the request changes any Memory-mode setting that applies live.
+        /// </summary>
+        /// <returns>True when a Memory setting is supplied.</returns>
+        public bool TouchesMemorySettings()
+        {
+            return MemoryMaxMemoryBytes.HasValue
+                || MemoryEvictionPolicy != null
+                || MemoryEvictionSampleSize.HasValue
+                || MemoryActiveExpiryIntervalMs.HasValue
+                || MemoryActiveExpirySampleSize.HasValue
+                || MemoryMaxObjectBytes.HasValue;
         }
 
         #endregion

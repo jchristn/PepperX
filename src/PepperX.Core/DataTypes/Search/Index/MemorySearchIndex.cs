@@ -1,0 +1,1521 @@
+namespace PepperX.Core.DataTypes.Search.Index
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Globalization;
+    using System.Text;
+    using PepperX.Core.DataTypes.Search.Scoring;
+
+    /// <summary>
+    /// An in-memory reference index for one <see cref="SearchIndexDefinition"/>: an inverted index of text terms
+    /// (weighted frequencies, field masks, positions, document lengths) and per-document numeric, tag, geo, geoshape,
+    /// vector, and missing-field data. <see cref="Search"/> evaluates a <see cref="QueryNode"/> tree the way RediSearch
+    /// 8.12.1's iterators do (including their reductions and child ordering, which the score explanations expose) and
+    /// scores the matches with a <see cref="SearchScorer"/>. Documents get ids in insertion order; re-indexing a key
+    /// gives it a new id, as in Redis.
+    /// </summary>
+    public sealed class MemorySearchIndex
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// Definition.
+        /// </summary>
+        public SearchIndexDefinition Definition { get; }
+
+        /// <summary>
+        /// Number of indexed documents.
+        /// </summary>
+        public int DocumentCount => _Docs.Count;
+
+        /// <summary>
+        /// The highest document id assigned so far.
+        /// </summary>
+        public long MaxDocId { get; private set; } = 0;
+
+        /// <summary>
+        /// Sum of the indexed documents' lengths.
+        /// </summary>
+        public long TotalDocLength { get; private set; } = 0;
+
+        /// <summary>
+        /// Average document length (0 when empty).
+        /// </summary>
+        public double AverageDocLength => _Docs.Count == 0 ? 0 : (double)TotalDocLength / _Docs.Count;
+
+        /// <summary>
+        /// Estimated bytes held for the indexed documents (postings, field values, and 48 per document), the figure
+        /// Memory mode charges against <c>maxmemory</c> and <c>FT.INFO</c> reports.
+        /// </summary>
+        public long EstimatedBytes { get; private set; } = 0;
+
+        /// <summary>
+        /// Number of distinct text terms.
+        /// </summary>
+        public int TermCount => _Terms.Count;
+
+        /// <summary>
+        /// Number of term postings (one per term per document), RediSearch's <c>num_records</c> for text.
+        /// </summary>
+        public long RecordCount { get; private set; } = 0;
+
+        /// <summary>
+        /// Shortest prefix, suffix, or infix pattern expanded (<c>MINPREFIX</c>, default 2).
+        /// </summary>
+        public int MinTermPrefix
+        {
+            get => _MinTermPrefix;
+            set
+            {
+                if (value < 0) throw new ArgumentOutOfRangeException(nameof(MinTermPrefix));
+                _MinTermPrefix = value;
+            }
+        }
+
+        /// <summary>
+        /// Most terms a prefix, suffix, infix, fuzzy, or wildcard pattern expands to (<c>MAXEXPANSIONS</c>, default
+        /// 200).
+        /// </summary>
+        public int MaxPrefixExpansions
+        {
+            get => _MaxPrefixExpansions;
+            set
+            {
+                if (value < 1) throw new ArgumentOutOfRangeException(nameof(MaxPrefixExpansions));
+                _MaxPrefixExpansions = value;
+            }
+        }
+
+        /// <summary>
+        /// Position gap between the values of a multi-value text field (<c>MULTI_TEXT_SLOP</c>, default 100).
+        /// </summary>
+        public int MultiTextOffsetDelta
+        {
+            get => _MultiTextOffsetDelta;
+            set
+            {
+                if (value < 0) throw new ArgumentOutOfRangeException(nameof(MultiTextOffsetDelta));
+                _MultiTextOffsetDelta = value;
+            }
+        }
+
+        /// <summary>
+        /// Whether each document's <see cref="SearchDocumentMetadata.Source"/> keeps the indexed document (default
+        /// true). The engines turn this off so an index does not hold a second copy of every value.
+        /// </summary>
+        public bool RetainSources { get; set; } = true;
+
+        /// <summary>
+        /// Synonym lookup used while indexing: the group terms (<c>~id</c>) a token belongs to, each indexed at the
+        /// token's position with its weight (as RediSearch's forward index does), or null when the index has no
+        /// synonyms.
+        /// </summary>
+        public Func<string, IReadOnlyList<string>?>? Synonyms { get; set; } = null;
+
+        #endregion
+
+        #region Private-Members
+
+        private int _MinTermPrefix = 2;
+        private int _MaxPrefixExpansions = 200;
+        private int _MultiTextOffsetDelta = 100;
+        private readonly SortedDictionary<long, SearchDocumentEntry> _Docs = new SortedDictionary<long, SearchDocumentEntry>();
+        private readonly Dictionary<string, long> _KeyToId = new Dictionary<string, long>(StringComparer.Ordinal);
+        private readonly Dictionary<string, SortedDictionary<long, SearchTermPosting>> _Terms = new Dictionary<string, SortedDictionary<long, SearchTermPosting>>(StringComparer.Ordinal);
+        private readonly SortedSet<string> _TermList = new SortedSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<int, SortedDictionary<string, SortedSet<long>>> _TagIndex = new Dictionary<int, SortedDictionary<string, SortedSet<long>>>();
+        private readonly Dictionary<int, SortedSet<KeyValuePair<double, long>>> _NumericIndex = new Dictionary<int, SortedSet<KeyValuePair<double, long>>>();
+
+        // Documents holding more than one indexed value in a numeric field, per field; while a field has none, the
+        // documents matching a range can be counted from the sorted values without looking them up (M21).
+        private readonly Dictionary<int, int> _NumericMultiValued = new Dictionary<int, int>();
+        private static readonly Comparer<KeyValuePair<long, double>> _FarthestFirst = Comparer<KeyValuePair<long, double>>.Create((a, b) => CompareDistance(b, a));
+
+        private static readonly IComparer<KeyValuePair<double, long>> _NumericOrder = Comparer<KeyValuePair<double, long>>.Create((a, b) =>
+        {
+            int c = a.Key.CompareTo(b.Key);
+            return c != 0 ? c : a.Value.CompareTo(b.Value);
+        });
+
+        private const double _StemTokenFactor = 0.2;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="definition">Index definition.</param>
+        public MemorySearchIndex(SearchIndexDefinition definition)
+        {
+            Definition = definition ?? throw new ArgumentNullException(nameof(definition));
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Whether a key falls under the index's prefixes (every key when there are none).
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <returns>True when covered.</returns>
+        public bool CoversKey(string key)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return Definition.CoversKey(key);
+        }
+
+        /// <summary>
+        /// Index (or re-index) a document. On failure (for example a value that is not a number in a NUMERIC field)
+        /// the document is left out of the index, as Redis does, and the reason is returned.
+        /// </summary>
+        /// <param name="document">Document.</param>
+        /// <param name="error">Failure reason, or null.</param>
+        /// <returns>The new document id, or 0 on failure.</returns>
+        public long Upsert(ISearchDocument document, out string? error)
+        {
+            if (document == null) throw new ArgumentNullException(nameof(document));
+            Remove(document.Key);
+            SearchDocumentEntry entry = new SearchDocumentEntry();
+            if (!Build(document, entry, out error)) return 0;
+            MaxDocId++;
+            long id = MaxDocId;
+            entry.Metadata.DocId = id;
+            foreach (KeyValuePair<string, SearchTermPosting> kv in entry.Terms)
+            {
+                kv.Value.DocId = id;
+                SortedDictionary<long, SearchTermPosting>? postings;
+                if (!_Terms.TryGetValue(kv.Key, out postings))
+                {
+                    postings = new SortedDictionary<long, SearchTermPosting>();
+                    _Terms[kv.Key] = postings;
+                    _TermList.Add(kv.Key);
+                }
+                postings[id] = kv.Value;
+            }
+            foreach (KeyValuePair<int, List<string>> kv in entry.Tags)
+            {
+                SortedDictionary<string, SortedSet<long>>? values;
+                if (!_TagIndex.TryGetValue(kv.Key, out values))
+                {
+                    values = new SortedDictionary<string, SortedSet<long>>(StringComparer.Ordinal);
+                    _TagIndex[kv.Key] = values;
+                }
+                foreach (string tag in kv.Value)
+                {
+                    SortedSet<long>? ids;
+                    if (!values.TryGetValue(tag, out ids))
+                    {
+                        ids = new SortedSet<long>();
+                        values[tag] = ids;
+                    }
+                    ids.Add(id);
+                }
+            }
+            foreach (KeyValuePair<int, List<double>> kv in entry.Numerics)
+            {
+                SortedSet<KeyValuePair<double, long>>? numbers;
+                if (!_NumericIndex.TryGetValue(kv.Key, out numbers))
+                {
+                    numbers = new SortedSet<KeyValuePair<double, long>>(_NumericOrder);
+                    _NumericIndex[kv.Key] = numbers;
+                }
+                foreach (double d in kv.Value) if (!Double.IsNaN(d)) numbers.Add(new KeyValuePair<double, long>(d, id));
+                if (IndexedValueCount(kv.Value) > 1) _NumericMultiValued[kv.Key] = _NumericMultiValued.GetValueOrDefault(kv.Key) + 1;
+            }
+            _Docs[id] = entry;
+            _KeyToId[document.Key] = id;
+            TotalDocLength += entry.Metadata.DocLength;
+            entry.Bytes = EstimateBytes(entry);
+            EstimatedBytes += entry.Bytes;
+            RecordCount += entry.Terms.Count;
+            return id;
+        }
+
+        /// <summary>
+        /// Remove a document.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <returns>True when it was indexed.</returns>
+        public bool Remove(string key)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            long id;
+            if (!_KeyToId.TryGetValue(key, out id)) return false;
+            SearchDocumentEntry entry = _Docs[id];
+            foreach (string term in entry.Terms.Keys)
+            {
+                SortedDictionary<long, SearchTermPosting> postings = _Terms[term];
+                postings.Remove(id);
+                if (postings.Count == 0)
+                {
+                    _Terms.Remove(term);
+                    _TermList.Remove(term);
+                }
+            }
+            foreach (KeyValuePair<int, List<string>> kv in entry.Tags)
+            {
+                SortedDictionary<string, SortedSet<long>> values = _TagIndex[kv.Key];
+                foreach (string tag in kv.Value)
+                {
+                    SortedSet<long>? ids;
+                    if (values.TryGetValue(tag, out ids))
+                    {
+                        ids.Remove(id);
+                        if (ids.Count == 0) values.Remove(tag);
+                    }
+                }
+            }
+            foreach (KeyValuePair<int, List<double>> kv in entry.Numerics)
+            {
+                SortedSet<KeyValuePair<double, long>>? numbers;
+                if (!_NumericIndex.TryGetValue(kv.Key, out numbers)) continue;
+                foreach (double d in kv.Value) numbers.Remove(new KeyValuePair<double, long>(d, id));
+                if (IndexedValueCount(kv.Value) > 1)
+                {
+                    int multi = _NumericMultiValued.GetValueOrDefault(kv.Key) - 1;
+                    if (multi > 0) _NumericMultiValued[kv.Key] = multi;
+                    else _NumericMultiValued.Remove(kv.Key);
+                }
+            }
+            TotalDocLength -= entry.Metadata.DocLength;
+            EstimatedBytes -= entry.Bytes;
+            RecordCount -= entry.Terms.Count;
+            _Docs.Remove(id);
+            _KeyToId.Remove(key);
+            return true;
+        }
+
+        /// <summary>
+        /// A document's metadata by key, or null.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <returns>Metadata or null.</returns>
+        public SearchDocumentMetadata? GetDocument(string key)
+        {
+            long id;
+            if (key == null || !_KeyToId.TryGetValue(key, out id)) return null;
+            return _Docs[id].Metadata;
+        }
+
+        /// <summary>
+        /// A document's metadata by id, or null.
+        /// </summary>
+        /// <param name="docId">Document id.</param>
+        /// <returns>Metadata or null.</returns>
+        public SearchDocumentMetadata? GetDocument(long docId)
+        {
+            SearchDocumentEntry? entry;
+            return _Docs.TryGetValue(docId, out entry) ? entry.Metadata : null;
+        }
+
+        /// <summary>
+        /// Every indexed document in id order.
+        /// </summary>
+        /// <returns>Metadata.</returns>
+        public IEnumerable<SearchDocumentMetadata> Documents()
+        {
+            foreach (SearchDocumentEntry e in _Docs.Values) yield return e.Metadata;
+        }
+
+        /// <summary>
+        /// Every text term in the index (stems with <c>+</c> and phonetic codes with <c>&lt;</c> included), sorted.
+        /// </summary>
+        /// <returns>Terms.</returns>
+        public IReadOnlyCollection<string> Terms()
+        {
+            return _TermList;
+        }
+
+        /// <summary>
+        /// Number of documents holding a text term.
+        /// </summary>
+        /// <param name="term">Term.</param>
+        /// <returns>Document frequency.</returns>
+        public int DocumentFrequency(string term)
+        {
+            SortedDictionary<long, SearchTermPosting>? postings;
+            return term != null && _Terms.TryGetValue(term, out postings) ? postings.Count : 0;
+        }
+
+        /// <summary>
+        /// The values of a tag field, sorted, with their document counts.
+        /// </summary>
+        /// <param name="fieldName">Tag field name.</param>
+        /// <returns>Values.</returns>
+        public IReadOnlyList<KeyValuePair<string, int>> TagValues(string fieldName)
+        {
+            List<KeyValuePair<string, int>> list = new List<KeyValuePair<string, int>>();
+            SearchFieldDefinition? f = Definition.GetField(fieldName);
+            SortedDictionary<string, SortedSet<long>>? values;
+            if (f == null || !_TagIndex.TryGetValue(f.Index, out values)) return list;
+            foreach (KeyValuePair<string, SortedSet<long>> kv in values) list.Add(new KeyValuePair<string, int>(kv.Key, kv.Value.Count));
+            return list;
+        }
+
+        /// <summary>
+        /// Evaluate a query tree without scoring: the match record per document id, in id order.
+        /// </summary>
+        /// <param name="root">Query root (already expanded, see <see cref="SearchQueryExpander"/>).</param>
+        /// <param name="request">Options (slop, order, field mask).</param>
+        /// <returns>Records by document id.</returns>
+        public SortedDictionary<long, SearchIndexResult> Evaluate(QueryNode root, MemorySearchRequest request)
+        {
+            if (root == null) throw new ArgumentNullException(nameof(root));
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            SearchEvalSet set = Eval(root, request, request.FieldMask, false);
+            return set.Results;
+        }
+
+        /// <summary>
+        /// Evaluate and score a query: hits by score descending, ties by document id ascending (Redis's default
+        /// order without <c>SORTBY</c>).
+        /// </summary>
+        /// <param name="root">Query root (already expanded, see <see cref="SearchQueryExpander"/>).</param>
+        /// <param name="request">Options.</param>
+        /// <returns>Hits.</returns>
+        public List<MemorySearchHit> Search(QueryNode root, MemorySearchRequest request)
+        {
+            if (root == null) throw new ArgumentNullException(nameof(root));
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            SearchScorer scorer = SearchScorer.Get(request.Scorer) ?? throw new ArgumentException("Scoring function `" + request.Scorer + "` not found");
+            SearchScoringContext ctx = new SearchScoringContext();
+            ctx.DocumentCount = _Docs.Count;
+            ctx.AverageDocLength = AverageDocLength;
+            ctx.QueryPayload = request.Payload;
+            ctx.TanhFactor = request.TanhFactor;
+            List<MemorySearchHit> hits = new List<MemorySearchHit>();
+            double max = 0;
+            foreach (KeyValuePair<long, SearchIndexResult> kv in Evaluate(root, request))
+            {
+                SearchDocumentMetadata md = _Docs[kv.Key].Metadata;
+                SearchScoreExplanation? exp = request.ExplainScore ? new SearchScoreExplanation() : null;
+                double score = scorer.Score(ctx, kv.Value, md, 0, ref exp);
+                MemorySearchHit hit = new MemorySearchHit();
+                hit.Document = md;
+                hit.Score = score;
+                hit.Explanation = exp;
+                hit.Result = kv.Value;
+                hits.Add(hit);
+                max = Math.Max(max, score);
+            }
+            if (scorer.NormalizeByMax)
+            {
+                foreach (MemorySearchHit h in hits)
+                {
+                    double old = h.Score;
+                    if (max != 0) h.Score = h.Score / max;
+                    if (h.Explanation != null)
+                    {
+                        h.Explanation.Text = "Final BM25STD.NORM: " + SearchFormat.Fixed(h.Score, 2) + " = Original Score: " + SearchFormat.Fixed(old, 2)
+                            + " / Max Score: " + SearchFormat.Fixed(max, 2);
+                    }
+                }
+            }
+            hits.Sort(CompareHits);
+            return hits;
+        }
+
+        #endregion
+
+        #region Private-Methods-Indexing
+
+        private static long EstimateBytes(SearchDocumentEntry entry)
+        {
+            long bytes = 48 + 2L * entry.Metadata.Key.Length;
+            foreach (KeyValuePair<string, SearchTermPosting> kv in entry.Terms) bytes += 40 + 2L * kv.Key.Length + 4L * kv.Value.Offsets.Count;
+            foreach (List<double> nums in entry.Numerics.Values) bytes += 16 + 8L * nums.Count;
+            foreach (List<string> tags in entry.Tags.Values)
+            {
+                bytes += 16;
+                foreach (string t in tags) bytes += 32 + 2L * t.Length;
+            }
+            foreach (List<double[]> pts in entry.GeoPoints.Values) bytes += 16 + 24L * pts.Count;
+            foreach (double[] v in entry.Vectors.Values) bytes += 24 + 8L * v.Length;
+            foreach (List<SearchGeometry> g in entry.Geometries.Values) bytes += 64L * g.Count;
+            foreach (IReadOnlyList<SearchFieldValue> vals in entry.Metadata.Values.Values)
+            {
+                foreach (SearchFieldValue v in vals) bytes += 24 + (v.Text != null ? 2L * v.Text.Length : 8);
+            }
+            return bytes;
+        }
+
+        private static int CastWeight(double w)
+        {
+            uint u = w <= 0 || Double.IsNaN(w) ? 0u : (w >= UInt32.MaxValue ? UInt32.MaxValue : (uint)w);
+            return (int)Math.Max(1u, Math.Min(u, (uint)Int32.MaxValue));
+        }
+
+        private void AddTerm(SearchDocumentEntry entry, string term, int freq, int position, UInt128 fieldBit)
+        {
+            SearchTermPosting? p;
+            if (!entry.Terms.TryGetValue(term, out p))
+            {
+                p = new SearchTermPosting();
+                entry.Terms[term] = p;
+            }
+            p.Frequency += Definition.NoFrequencies ? 0 : freq;
+            if (Definition.NoFrequencies) p.Frequency = 1;
+            p.FieldMask |= Definition.NoFields ? UInt128.MaxValue : fieldBit;
+            if (!Definition.NoOffsets) p.Offsets.Add(position);
+        }
+
+        private bool Build(ISearchDocument doc, SearchDocumentEntry entry, out string? error)
+        {
+            error = null;
+            SearchDocumentMetadata md = entry.Metadata;
+            md.Key = doc.Key;
+            if (RetainSources) md.Source = doc;
+            md.Score = Definition.Score;
+            md.Language = Definition.Language;
+            IReadOnlyList<SearchFieldValue> vals;
+            if (Definition.LanguageField != null && doc.TryGetValues(Definition.LanguageField, out vals) && vals.Count > 0 && vals[0].Text != null)
+            {
+                SearchLanguageEnum lang;
+                if (!SnowballStemmer.TryParseLanguage(vals[0].Text, out lang))
+                {
+                    error = "Unsupported language: " + vals[0].Text;
+                    return false;
+                }
+                md.Language = lang;
+            }
+            string scoreField = Definition.ScoreField ?? "__score";
+            if (doc.TryGetValues(scoreField, out vals) && vals.Count > 0 && vals[0].Text != null)
+            {
+                double s;
+                if (!RedisDouble.TryParseStrict(vals[0].Text!, out s) || s < 0 || s > 1)
+                {
+                    error = "invalid score";
+                    return false;
+                }
+                md.Score = s;
+            }
+            string payloadField = Definition.PayloadField ?? "__payload";
+            if (doc.TryGetValues(payloadField, out vals) && vals.Count > 0)
+            {
+                md.Payload = vals[0].Bytes ?? (vals[0].Text != null ? Encoding.UTF8.GetBytes(vals[0].Text!) : null);
+            }
+
+            Tokenizer tokenizer = new Tokenizer();
+            tokenizer.Language = md.Language;
+            tokenizer.StopWords = StopWords.For(Definition.StopWords);
+            int docLen = 0;
+            foreach (SearchFieldDefinition f in Definition.Fields)
+            {
+                if (!doc.TryGetValues(f.Path, out vals))
+                {
+                    if (f.IndexMissing) entry.Missing.Add(f.Index);
+                    continue;
+                }
+                md.Values[f.Name] = vals;
+                if (f.NoIndex) continue;
+                if ((f.Type & SearchFieldTypeEnum.Text) != 0)
+                {
+                    List<string> texts = new List<string>();
+                    foreach (SearchFieldValue v in vals) if (v.Text != null) texts.Add(v.Text);
+                    int delta = texts.Count > 1 && _MultiTextOffsetDelta > 0 ? _MultiTextOffsetDelta - 1 : 0;
+                    UInt128 bit = f.TextFieldBit();
+                    int weight = CastWeight(f.Weight);
+                    int stemWeight = CastWeight(f.Weight * _StemTokenFactor);
+                    foreach (string text in texts)
+                    {
+                        List<SearchToken> tokens = tokenizer.Tokenize(text, f.NoStem, f.Phonetic != null);
+                        foreach (SearchToken t in tokens)
+                        {
+                            if (t.Term.Length == 0 && !f.IndexEmpty) continue;
+                            AddTerm(entry, t.Term, weight, t.Position, bit);
+                            docLen += weight;
+                            if (t.Stem != null) AddTerm(entry, t.Stem, stemWeight, t.Position, bit);
+                            if (t.Phonetic != null) AddTerm(entry, t.Phonetic, weight, t.Position, bit);
+                            if (Synonyms != null && t.Term.Length > 0)
+                            {
+                                IReadOnlyList<string>? groups = Synonyms(t.Term);
+                                if (groups != null) foreach (string g in groups) AddTerm(entry, g, weight, t.Position, bit);
+                            }
+                        }
+                        tokenizer.LastPosition += delta;
+                    }
+                    tokenizer.LastPosition -= delta;
+                }
+                if ((f.Type & SearchFieldTypeEnum.Numeric) != 0)
+                {
+                    List<double> nums = new List<double>();
+                    foreach (SearchFieldValue v in vals)
+                    {
+                        if (v.IsNull) continue;
+                        double d;
+                        if (v.Number.HasValue) d = v.Number.Value;
+                        else if (v.Text == null || !RedisDouble.TryParseStrict(v.Text, out d))
+                        {
+                            error = "Invalid numeric value: '" + v.Text + "'";
+                            return false;
+                        }
+                        nums.Add(d);
+                    }
+                    entry.Numerics[f.Index] = nums;
+                }
+                if ((f.Type & SearchFieldTypeEnum.Tag) != 0)
+                {
+                    List<string> tags = new List<string>();
+                    foreach (SearchFieldValue v in vals)
+                    {
+                        if (v.Text == null) continue;
+                        char sep = Definition.Target == SearchIndexTargetEnum.Json && v.Number.HasValue ? '\0' : f.Separator;
+                        foreach (string tag in TagTokenizer.Split(v.Text, sep, f.CaseSensitive, f.IndexEmpty))
+                        {
+                            if (!tags.Contains(tag)) tags.Add(tag);
+                        }
+                    }
+                    entry.Tags[f.Index] = tags;
+                }
+                if ((f.Type & SearchFieldTypeEnum.Geo) != 0)
+                {
+                    List<double[]> points = new List<double[]>();
+                    foreach (SearchFieldValue v in vals)
+                    {
+                        if (v.Text == null) continue;
+                        double[]? pt = ParseGeo(v.Text);
+                        if (pt == null)
+                        {
+                            error = "Invalid geo string";
+                            return false;
+                        }
+                        points.Add(pt);
+                    }
+                    entry.GeoPoints[f.Index] = points;
+                }
+                if ((f.Type & SearchFieldTypeEnum.Geometry) != 0)
+                {
+                    List<SearchGeometry> shapes = new List<SearchGeometry>();
+                    foreach (SearchFieldValue v in vals)
+                    {
+                        if (v.Text == null) continue;
+                        SearchGeometry? g;
+                        if (!SearchGeometry.TryParse(v.Text, out g) || g == null)
+                        {
+                            error = "Invalid geometry";
+                            return false;
+                        }
+                        shapes.Add(g);
+                    }
+                    entry.Geometries[f.Index] = shapes;
+                }
+                if ((f.Type & SearchFieldTypeEnum.Vector) != 0)
+                {
+                    if (vals.Count > 0 && vals[0].Bytes != null)
+                    {
+                        double[]? vec = DecodeVector(vals[0].Bytes!, f.VectorType, f.VectorDimension);
+                        if (vec == null)
+                        {
+                            error = "Could not add vector with blob size " + vals[0].Bytes!.Length.ToString(CultureInfo.InvariantCulture);
+                            return false;
+                        }
+                        entry.Vectors[f.Index] = vec;
+                    }
+                    else if (vals.Count > 0)
+                    {
+                        List<double> comps = new List<double>();
+                        foreach (SearchFieldValue v in vals) if (v.Number.HasValue) comps.Add(v.Number.Value);
+                        if (comps.Count != f.VectorDimension)
+                        {
+                            error = "Invalid vector length";
+                            return false;
+                        }
+                        entry.Vectors[f.Index] = comps.ToArray();
+                    }
+                }
+            }
+            md.DocLength = docLen;
+            int maxFreq = 0;
+            foreach (SearchTermPosting p in entry.Terms.Values) maxFreq = Math.Max(maxFreq, p.Frequency);
+            md.MaxTermFrequency = maxFreq;
+            return true;
+        }
+
+        private static double[]? ParseGeo(string text)
+        {
+            string[] parts = text.Split(new char[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length != 2) return null;
+            double lon;
+            double lat;
+            if (!RedisDouble.TryParseStrict(parts[0], out lon) || !RedisDouble.TryParseStrict(parts[1], out lat)) return null;
+            if (lon < -180 || lon > 180 || lat < -85.05112878 || lat > 85.05112878) return null;
+            return new double[] { lon, lat };
+        }
+
+        /// <summary>
+        /// Bytes per vector component for a vector TYPE.
+        /// </summary>
+        /// <param name="type">Vector type.</param>
+        /// <returns>Size in bytes.</returns>
+        internal static int VectorElementSize(string? type)
+        {
+            switch ((type ?? "FLOAT32").ToUpperInvariant())
+            {
+                case "FLOAT64": return 8;
+                case "FLOAT16":
+                case "BFLOAT16": return 2;
+                case "INT8":
+                case "UINT8": return 1;
+                default: return 4;
+            }
+        }
+
+        /// <summary>
+        /// Decode a vector blob (little-endian) of the given type.
+        /// </summary>
+        /// <param name="blob">Bytes.</param>
+        /// <param name="type">FLOAT32, FLOAT64, FLOAT16, BFLOAT16, INT8, or UINT8.</param>
+        /// <param name="dim">Dimension.</param>
+        /// <returns>Components, or null when the size does not match.</returns>
+        internal static double[]? DecodeVector(byte[] blob, string? type, int dim)
+        {
+            string t = (type ?? "FLOAT32").ToUpperInvariant();
+            int size = VectorElementSize(t);
+            if (dim > 0 && blob.Length != size * dim) return null;
+            if (blob.Length % size != 0) return null;
+            int n = blob.Length / size;
+            double[] v = new double[n];
+            for (int i = 0; i < n; i++)
+            {
+                int o = i * size;
+                switch (t)
+                {
+                    case "FLOAT64": v[i] = BitConverter.ToDouble(blob, o); break;
+                    case "FLOAT16": v[i] = (double)BitConverter.ToHalf(blob, o); break;
+                    case "BFLOAT16": v[i] = BitConverter.Int32BitsToSingle((blob[o] | (blob[o + 1] << 8)) << 16); break;
+                    case "INT8": v[i] = (sbyte)blob[o]; break;
+                    case "UINT8": v[i] = blob[o]; break;
+                    default: v[i] = BitConverter.ToSingle(blob, o); break;
+                }
+            }
+            return v;
+        }
+
+        #endregion
+
+        #region Private-Methods-Evaluation
+
+        private static int CompareHits(MemorySearchHit a, MemorySearchHit b)
+        {
+            int c = b.Score.CompareTo(a.Score);
+            if (c != 0) return c;
+            return a.Document.DocId.CompareTo(b.Document.DocId);
+        }
+
+        private SearchEvalSet Eval(QueryNode node, MemorySearchRequest req, UInt128 mask, bool inNot)
+        {
+            UInt128 effective = node.FieldMask & mask;
+            switch (node.Type)
+            {
+                case QueryNodeTypeEnum.Token:
+                    return TermSet(node.Term, node.Weight, effective & req.FieldMask);
+                case QueryNodeTypeEnum.Phrase:
+                    return EvalPhrase(node, req, effective, inNot);
+                case QueryNodeTypeEnum.Union:
+                    {
+                        List<SearchEvalSet> children = new List<SearchEvalSet>();
+                        foreach (QueryNode c in node.Children) children.Add(Eval(c, req, effective, inNot));
+                        return BuildUnion(children, inNot || node.Weight == 0, node.Weight);
+                    }
+                case QueryNodeTypeEnum.Not:
+                    return EvalNot(node, req, effective);
+                case QueryNodeTypeEnum.Optional:
+                    return EvalOptional(node, req, effective, inNot);
+                case QueryNodeTypeEnum.Wildcard:
+                    return WildcardSet(node.Weight, 1);
+                case QueryNodeTypeEnum.Null:
+                    return SearchEvalSet.Empty();
+                case QueryNodeTypeEnum.Numeric:
+                    return EvalNumeric(node);
+                case QueryNodeTypeEnum.Geo:
+                    return EvalGeo(node);
+                case QueryNodeTypeEnum.Geometry:
+                    return EvalGeometry(node);
+                case QueryNodeTypeEnum.Tag:
+                    return EvalTag(node, inNot);
+                case QueryNodeTypeEnum.Prefix:
+                    return EvalPattern(node, effective & req.FieldMask, PatternKindEnum.Affix);
+                case QueryNodeTypeEnum.Fuzzy:
+                    return EvalPattern(node, effective & req.FieldMask, PatternKindEnum.Fuzzy);
+                case QueryNodeTypeEnum.WildcardQuery:
+                    return EvalPattern(node, effective & req.FieldMask, PatternKindEnum.Glob);
+                case QueryNodeTypeEnum.Ids:
+                    return EvalIds(node);
+                case QueryNodeTypeEnum.Missing:
+                    return EvalMissing(node);
+                case QueryNodeTypeEnum.Vector:
+                    return EvalVector(node, req, effective, inNot);
+                default:
+                    return SearchEvalSet.Empty();
+            }
+        }
+
+        private SearchEvalSet TermSet(string term, double weight, UInt128 mask)
+        {
+            SortedDictionary<long, SearchTermPosting>? postings;
+            if (!_Terms.TryGetValue(term, out postings) || postings.Count == 0) return SearchEvalSet.Empty();
+            SearchEvalSet set = new SearchEvalSet();
+            set.Estimate = postings.Count;
+            double idf = Math.ILogB(1.0 + (_Docs.Count + 1) / (double)postings.Count);
+            long n = Math.Max(_Docs.Count, postings.Count);
+            double bm25Idf = Math.Log(1.0 + (n - postings.Count + 0.5) / (postings.Count + 0.5));
+            foreach (SearchTermPosting p in postings.Values)
+            {
+                if ((p.FieldMask & mask) == UInt128.Zero) continue;
+                SearchIndexResult r = new SearchIndexResult();
+                r.Kind = SearchResultKindEnum.Term;
+                r.DocId = p.DocId;
+                r.Frequency = p.Frequency;
+                r.FieldMask = p.FieldMask;
+                r.Weight = weight;
+                r.Term = term;
+                r.Idf = idf;
+                r.Bm25Idf = bm25Idf;
+                r.Offsets = p.Offsets;
+                set.Results[p.DocId] = r;
+            }
+            return set;
+        }
+
+        private SearchEvalSet WildcardSet(double weight, int freq)
+        {
+            SearchEvalSet set = new SearchEvalSet();
+            set.IsWildcard = true;
+            set.Estimate = _Docs.Count;
+            foreach (long id in _Docs.Keys) set.Results[id] = Virtual(id, weight, freq);
+            return set;
+        }
+
+        private static SearchIndexResult Virtual(long id, double weight, int freq)
+        {
+            SearchIndexResult r = new SearchIndexResult();
+            r.Kind = SearchResultKindEnum.Virtual;
+            r.DocId = id;
+            r.Weight = weight;
+            r.Frequency = freq;
+            r.FieldMask = UInt128.MaxValue;
+            return r;
+        }
+
+        private static SearchEvalSet BuildUnion(List<SearchEvalSet> children, bool quickExit, double weight)
+        {
+            List<SearchEvalSet> kept = new List<SearchEvalSet>();
+            foreach (SearchEvalSet c in children)
+            {
+                if (c.IsEmpty) continue;
+                if (quickExit && c.IsWildcard) return c;
+                kept.Add(c);
+            }
+            if (kept.Count == 0) return SearchEvalSet.Empty();
+            if (kept.Count == 1) return kept[0];
+            SearchEvalSet set = new SearchEvalSet();
+            SortedSet<long> ids = new SortedSet<long>();
+            foreach (SearchEvalSet c in kept)
+            {
+                set.Estimate += c.Estimate;
+                foreach (long id in c.Results.Keys) ids.Add(id);
+            }
+            foreach (long id in ids)
+            {
+                SearchIndexResult r = new SearchIndexResult();
+                r.Kind = SearchResultKindEnum.Union;
+                r.DocId = id;
+                r.Weight = weight;
+                foreach (SearchEvalSet c in kept)
+                {
+                    SearchIndexResult? child;
+                    if (!c.Results.TryGetValue(id, out child)) continue;
+                    r.Children.Add(child);
+                    r.Frequency += child.Frequency;
+                    r.FieldMask |= child.FieldMask;
+                    if (quickExit) break;
+                }
+                set.Results[id] = r;
+            }
+            return set;
+        }
+
+        private static SearchEvalSet BuildIntersection(List<SearchEvalSet> children, double weight, int maxSlop, bool inOrder)
+        {
+            foreach (SearchEvalSet c in children) if (c.IsEmpty) return SearchEvalSet.Empty();
+            List<SearchEvalSet> kept = new List<SearchEvalSet>();
+            foreach (SearchEvalSet c in children) if (!c.IsWildcard) kept.Add(c);
+            if (kept.Count == 0 && children.Count > 0) kept.Add(children[0]);
+            if (kept.Count == 0) return SearchEvalSet.Empty();
+            if (kept.Count == 1) return kept[0];
+            if (!inOrder)
+            {
+                List<SearchEvalSet> sorted = new List<SearchEvalSet>();
+                foreach (SearchEvalSet c in kept)
+                {
+                    int pos = sorted.Count;
+                    while (pos > 0 && sorted[pos - 1].Estimate > c.Estimate) pos--;
+                    sorted.Insert(pos, c);
+                }
+                kept = sorted;
+            }
+            SearchEvalSet set = new SearchEvalSet();
+            set.Estimate = Int64.MaxValue;
+            foreach (SearchEvalSet c in kept) set.Estimate = Math.Min(set.Estimate, c.Estimate);
+            bool check = maxSlop >= 0 || inOrder;
+            foreach (KeyValuePair<long, SearchIndexResult> first in kept[0].Results)
+            {
+                // Membership first: a result is built only for a document every child holds (M21).
+                bool all = true;
+                for (int k = 1; k < kept.Count; k++)
+                {
+                    if (!kept[k].Results.ContainsKey(first.Key))
+                    {
+                        all = false;
+                        break;
+                    }
+                }
+                if (!all) continue;
+                SearchIndexResult r = new SearchIndexResult();
+                r.Kind = SearchResultKindEnum.Intersection;
+                r.DocId = first.Key;
+                r.Weight = weight;
+                foreach (SearchEvalSet c in kept)
+                {
+                    SearchIndexResult? child;
+                    if (!c.Results.TryGetValue(first.Key, out child))
+                    {
+                        all = false;
+                        break;
+                    }
+                    r.Children.Add(child);
+                    r.Frequency += child.Frequency;
+                    r.FieldMask |= child.FieldMask;
+                }
+                if (!all) continue;
+                if (check && !SearchProximity.IsWithinRange(r, maxSlop, inOrder)) continue;
+                set.Results[first.Key] = r;
+            }
+            return set;
+        }
+
+        private SearchEvalSet EvalPhrase(QueryNode node, MemorySearchRequest req, UInt128 mask, bool inNot)
+        {
+            if (node.Children.Count == 0) return SearchEvalSet.Empty();
+            if (node.Children.Count == 1) return Eval(node.Children[0], req, mask, inNot);
+            int slop;
+            bool inOrder;
+            if (node.Exact)
+            {
+                slop = 0;
+                inOrder = true;
+            }
+            else
+            {
+                slop = node.MaxSlop == -1 ? req.Slop : node.MaxSlop;
+                inOrder = req.InOrder || node.InOrder;
+            }
+            List<SearchEvalSet> children = new List<SearchEvalSet>();
+            int deferred = -1;
+            for (int i = 0; i < node.Children.Count; i++)
+            {
+                QueryNode c = node.Children[i];
+                if (deferred < 0 && CanRestrictNumeric(c))
+                {
+                    // Evaluated after its siblings, against the smallest of them (EvalNumericWithin).
+                    deferred = i;
+                    children.Add(SearchEvalSet.Empty());
+                    continue;
+                }
+                children.Add(Eval(c, req, mask, inNot));
+            }
+            if (deferred >= 0) children[deferred] = EvalDeferredNumeric(node.Children[deferred], children, deferred);
+            return BuildIntersection(children, node.Weight, slop, inOrder);
+        }
+
+        private bool CanRestrictNumeric(QueryNode node)
+        {
+            if (node.Type != QueryNodeTypeEnum.Numeric || node.Numeric == null) return false;
+            int fieldIndex = ResolveField(node.Numeric.FieldName, node.Numeric.FieldIndex);
+            return !_NumericMultiValued.ContainsKey(fieldIndex);
+        }
+
+        /// <summary>
+        /// A numeric child of an intersection, evaluated once its siblings are known. Only the documents of the
+        /// smallest sibling can survive the intersection, so only they are checked; the set reports the same
+        /// emptiness and, for the order <see cref="BuildIntersection"/> sorts children in, an estimate that compares
+        /// with every sibling's as the full count would (the count stops one past the largest sibling's). Without a
+        /// non-wildcard sibling the numeric filter is evaluated in full (M21: a tag and price prefilter built a result
+        /// for each of 200,000 documents in the price range).
+        /// </summary>
+        private SearchEvalSet EvalDeferredNumeric(QueryNode node, List<SearchEvalSet> children, int position)
+        {
+            SearchEvalSet? smallest = null;
+            long largestEstimate = 0;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (i == position) continue;
+                SearchEvalSet c = children[i];
+                if (c.IsEmpty) return SearchEvalSet.Empty(); // The intersection is empty whatever this child holds.
+                if (c.IsWildcard) continue;
+                if (smallest == null || c.Results.Count < smallest.Results.Count) smallest = c;
+                if (c.Estimate > largestEstimate) largestEstimate = c.Estimate;
+            }
+            if (smallest == null) return EvalNumeric(node);
+
+            QueryNumericFilter nf = node.Numeric!;
+            int fieldIndex = ResolveField(nf.FieldName, nf.FieldIndex);
+            long cap = largestEstimate == Int64.MaxValue ? Int64.MaxValue : largestEstimate + 1;
+            long count = CountNumericMatches(fieldIndex, nf, cap);
+            if (count == 0) return SearchEvalSet.Empty();
+
+            SearchEvalSet set = new SearchEvalSet();
+            foreach (long id in smallest.Results.Keys)
+            {
+                SearchDocumentEntry? e;
+                if (!_Docs.TryGetValue(id, out e)) continue;
+                List<double>? nums;
+                if (!e.Numerics.TryGetValue(fieldIndex, out nums)) continue;
+                foreach (double d in nums)
+                {
+                    if (!nf.Matches(d)) continue;
+                    SearchIndexResult r = new SearchIndexResult();
+                    r.Kind = SearchResultKindEnum.Numeric;
+                    r.DocId = e.Metadata.DocId;
+                    r.Value = d;
+                    r.Frequency = 1;
+                    r.Weight = 1.0;
+                    r.FieldMask = UInt128.MaxValue;
+                    set.Results[r.DocId] = r;
+                    break;
+                }
+            }
+            set.Estimate = count;
+            return set;
+        }
+
+        /// <summary>
+        /// Documents with a value matching a numeric filter in a field whose documents hold one indexed value each,
+        /// counted up to <paramref name="cap"/>.
+        /// </summary>
+        private long CountNumericMatches(int fieldIndex, QueryNumericFilter nf, long cap)
+        {
+            SortedSet<KeyValuePair<double, long>>? numbers;
+            if (!_NumericIndex.TryGetValue(fieldIndex, out numbers) || numbers.Count == 0) return 0;
+            double lo = Double.IsNaN(nf.Min) ? Double.NegativeInfinity : nf.Min;
+            double hi = Double.IsNaN(nf.Max) ? Double.PositiveInfinity : nf.Max;
+            if (lo > hi) return 0;
+            long count = 0;
+            foreach (KeyValuePair<double, long> kv in numbers.GetViewBetween(new KeyValuePair<double, long>(lo, Int64.MinValue), new KeyValuePair<double, long>(hi, Int64.MaxValue)))
+            {
+                if (!nf.Matches(kv.Key) || !_Docs.ContainsKey(kv.Value)) continue;
+                count++;
+                if (count >= cap) break;
+            }
+            return count;
+        }
+
+        private static int IndexedValueCount(List<double> values)
+        {
+            int n = 0;
+            foreach (double d in values) if (!Double.IsNaN(d)) n++;
+            return n;
+        }
+
+        private SearchEvalSet EvalNot(QueryNode node, MemorySearchRequest req, UInt128 mask)
+        {
+            SearchEvalSet child = node.Children.Count > 0 ? Eval(node.Children[0], req, mask, true) : SearchEvalSet.Empty();
+            if (child.IsEmpty) return WildcardSet(node.Weight, 0);
+            if (child.IsWildcard) return SearchEvalSet.Empty();
+            SearchEvalSet set = new SearchEvalSet();
+            set.Estimate = MaxDocId;
+            foreach (long id in _Docs.Keys)
+            {
+                if (child.Results.ContainsKey(id)) continue;
+                set.Results[id] = Virtual(id, node.Weight, 0);
+            }
+            return set;
+        }
+
+        private SearchEvalSet EvalOptional(QueryNode node, MemorySearchRequest req, UInt128 mask, bool inNot)
+        {
+            SearchEvalSet child = node.Children.Count > 0 ? Eval(node.Children[0], req, mask, inNot) : SearchEvalSet.Empty();
+            if (child.IsEmpty) return WildcardSet(0, 1);
+            if (child.IsWildcard)
+            {
+                foreach (SearchIndexResult r in child.Results.Values) r.Weight = node.Weight;
+                return child;
+            }
+            SearchEvalSet set = new SearchEvalSet();
+            set.Estimate = MaxDocId;
+            foreach (long id in _Docs.Keys)
+            {
+                SearchIndexResult? r;
+                if (child.Results.TryGetValue(id, out r))
+                {
+                    r.Weight = node.Weight;
+                    set.Results[id] = r;
+                }
+                else
+                {
+                    set.Results[id] = Virtual(id, 0, 1);
+                }
+            }
+            return set;
+        }
+
+        private SearchEvalSet EvalNumeric(QueryNode node)
+        {
+            QueryNumericFilter? nf = node.Numeric;
+            if (nf == null) return SearchEvalSet.Empty();
+            int fieldIndex = ResolveField(nf.FieldName, nf.FieldIndex);
+            SearchEvalSet set = new SearchEvalSet();
+            IEnumerable<SearchDocumentEntry> candidates = NumericCandidates(fieldIndex, nf);
+            foreach (SearchDocumentEntry e in candidates)
+            {
+                List<double>? nums;
+                if (!e.Numerics.TryGetValue(fieldIndex, out nums)) continue;
+                foreach (double d in nums)
+                {
+                    if (!nf.Matches(d)) continue;
+                    SearchIndexResult r = new SearchIndexResult();
+                    r.Kind = SearchResultKindEnum.Numeric;
+                    r.DocId = e.Metadata.DocId;
+                    r.Value = d;
+                    r.Frequency = 1;
+                    r.Weight = 1.0;
+                    r.FieldMask = UInt128.MaxValue;
+                    set.Results[r.DocId] = r;
+                    break;
+                }
+            }
+            if (set.Results.Count == 0) return SearchEvalSet.Empty();
+            set.Estimate = set.Results.Count;
+            return set;
+        }
+
+        /// <summary>
+        /// The documents that can match a numeric range: the range's slice of the attribute's sorted values (the
+        /// filter itself still decides each value, so exclusive bounds and multi-value documents behave as a scan).
+        /// </summary>
+        private IEnumerable<SearchDocumentEntry> NumericCandidates(int fieldIndex, QueryNumericFilter nf)
+        {
+            SortedSet<KeyValuePair<double, long>>? numbers;
+            if (!_NumericIndex.TryGetValue(fieldIndex, out numbers) || numbers.Count == 0) return Array.Empty<SearchDocumentEntry>();
+            double lo = Double.IsNaN(nf.Min) ? Double.NegativeInfinity : nf.Min;
+            double hi = Double.IsNaN(nf.Max) ? Double.PositiveInfinity : nf.Max;
+            if (lo > hi) return Array.Empty<SearchDocumentEntry>();
+            SortedSet<KeyValuePair<double, long>> view = numbers.GetViewBetween(new KeyValuePair<double, long>(lo, Int64.MinValue), new KeyValuePair<double, long>(hi, Int64.MaxValue));
+            List<long> ids = new List<long>();
+            foreach (KeyValuePair<double, long> kv in view) ids.Add(kv.Value);
+            ids.Sort();
+            List<SearchDocumentEntry> entries = new List<SearchDocumentEntry>(ids.Count);
+            for (int i = 0; i < ids.Count; i++)
+            {
+                if (i > 0 && ids[i] == ids[i - 1]) continue;
+                SearchDocumentEntry? e;
+                if (_Docs.TryGetValue(ids[i], out e)) entries.Add(e);
+            }
+            return entries;
+        }
+
+        private SearchEvalSet EvalGeo(QueryNode node)
+        {
+            QueryGeoFilter? gf = node.Geo;
+            if (gf == null) return SearchEvalSet.Empty();
+            int fieldIndex = ResolveField(gf.FieldName, gf.FieldIndex);
+            double radius = gf.RadiusMeters();
+            SearchEvalSet set = new SearchEvalSet();
+            foreach (SearchDocumentEntry e in _Docs.Values)
+            {
+                List<double[]>? points;
+                if (!e.GeoPoints.TryGetValue(fieldIndex, out points)) continue;
+                foreach (double[] p in points)
+                {
+                    double dist = GeoMath.Distance(gf.Longitude, gf.Latitude, p[0], p[1]);
+                    if (dist > radius) continue;
+                    SearchIndexResult r = new SearchIndexResult();
+                    r.Kind = SearchResultKindEnum.Numeric;
+                    r.DocId = e.Metadata.DocId;
+                    r.Value = dist;
+                    r.Frequency = 1;
+                    r.FieldMask = UInt128.MaxValue;
+                    set.Results[r.DocId] = r;
+                    break;
+                }
+            }
+            if (set.Results.Count == 0) return SearchEvalSet.Empty();
+            set.Estimate = set.Results.Count;
+            return set;
+        }
+
+        private SearchEvalSet EvalGeometry(QueryNode node)
+        {
+            QueryGeometryFilter? gf = node.Geometry;
+            if (gf == null) return SearchEvalSet.Empty();
+            int fieldIndex = ResolveField(gf.FieldName.Length > 0 ? gf.FieldName : node.FieldName, gf.FieldIndex >= 0 ? gf.FieldIndex : node.FieldIndex);
+            SearchGeometry? query;
+            if (!SearchGeometry.TryParse(gf.Wkt, out query) || query == null) return SearchEvalSet.Empty();
+            SearchEvalSet set = new SearchEvalSet();
+            foreach (SearchDocumentEntry e in _Docs.Values)
+            {
+                List<SearchGeometry>? shapes;
+                if (!e.Geometries.TryGetValue(fieldIndex, out shapes)) continue;
+                foreach (SearchGeometry g in shapes)
+                {
+                    bool match;
+                    switch (gf.Predicate)
+                    {
+                        case 1: match = g.Contains(query); break;
+                        case 2: match = g.Within(query); break;
+                        case 3: match = g.Disjoint(query); break;
+                        default: match = g.Intersects(query); break;
+                    }
+                    if (!match) continue;
+                    SearchIndexResult r = new SearchIndexResult();
+                    r.Kind = SearchResultKindEnum.Metric;
+                    r.DocId = e.Metadata.DocId;
+                    r.Weight = 1.0;
+                    r.FieldMask = UInt128.MaxValue;
+                    set.Results[r.DocId] = r;
+                    break;
+                }
+            }
+            set.Estimate = set.Results.Count;
+            return set;
+        }
+
+        private SearchEvalSet EvalIds(QueryNode node)
+        {
+            SearchEvalSet set = new SearchEvalSet();
+            if (node.Keys != null)
+            {
+                foreach (string key in node.Keys)
+                {
+                    long id;
+                    if (_KeyToId.TryGetValue(key, out id)) set.Results[id] = Virtual(id, 1.0, 0);
+                }
+            }
+            set.Estimate = set.Results.Count;
+            return set;
+        }
+
+        private SearchEvalSet EvalMissing(QueryNode node)
+        {
+            int fieldIndex = ResolveField(node.FieldName, node.FieldIndex);
+            SearchEvalSet set = new SearchEvalSet();
+            foreach (SearchDocumentEntry e in _Docs.Values)
+            {
+                if (e.Missing.Contains(fieldIndex)) set.Results[e.Metadata.DocId] = Virtual(e.Metadata.DocId, 1.0, 1);
+            }
+            if (set.Results.Count == 0) return SearchEvalSet.Empty();
+            set.Estimate = set.Results.Count;
+            return set;
+        }
+
+        private SearchEvalSet EvalTag(QueryNode node, bool inNot)
+        {
+            int fieldIndex = ResolveField(node.FieldName, node.FieldIndex);
+            SearchFieldDefinition? field = fieldIndex >= 0 && fieldIndex < Definition.Fields.Count ? Definition.Fields[fieldIndex] : null;
+            SortedDictionary<string, SortedSet<long>>? values;
+            if (field == null || !_TagIndex.TryGetValue(fieldIndex, out values)) values = new SortedDictionary<string, SortedSet<long>>(StringComparer.Ordinal);
+            bool caseSensitive = field != null && field.CaseSensitive;
+            if (node.Children.Count == 1) return EvalTagChild(node.Children[0], values, node.Weight, caseSensitive);
+            List<SearchEvalSet> children = new List<SearchEvalSet>();
+            foreach (QueryNode c in node.Children) children.Add(EvalTagChild(c, values, node.Weight, caseSensitive));
+            return BuildUnion(children, inNot || node.Weight == 0, node.Weight);
+        }
+
+        private SearchEvalSet EvalTagChild(QueryNode child, SortedDictionary<string, SortedSet<long>> values, double weight, bool caseSensitive)
+        {
+            string value;
+            switch (child.Type)
+            {
+                case QueryNodeTypeEnum.Token:
+                    return TagSet(values, NormalizeTag(child.Term, caseSensitive), weight);
+                case QueryNodeTypeEnum.Phrase:
+                    {
+                        List<string> parts = new List<string>();
+                        foreach (QueryNode c in child.Children) parts.Add(c.Term);
+                        return TagSet(values, NormalizeTag(String.Join(" ", parts), caseSensitive), weight);
+                    }
+                case QueryNodeTypeEnum.Prefix:
+                case QueryNodeTypeEnum.WildcardQuery:
+                    {
+                        value = NormalizeTag(child.Term, caseSensitive);
+                        bool glob = child.Type == QueryNodeTypeEnum.WildcardQuery;
+                        if (!glob && Encoding.UTF8.GetByteCount(value) < _MinTermPrefix) return SearchEvalSet.Empty();
+                        List<SearchEvalSet> sets = new List<SearchEvalSet>();
+                        if (glob && value.Length == 0)
+                        {
+                            sets.Add(TagSet(values, "", 1.0));
+                        }
+                        else
+                        {
+                            foreach (string candidate in values.Keys)
+                            {
+                                bool match = glob ? GlobMatch(value, candidate) : AffixMatch(candidate, value, child.Prefix || !child.Suffix, child.Suffix);
+                                if (!match) continue;
+                                if (sets.Count == _MaxPrefixExpansions) break;
+                                sets.Add(TagSet(values, candidate, 1.0));
+                            }
+                        }
+                        return BuildUnion(sets, true, weight);
+                    }
+                default:
+                    return SearchEvalSet.Empty();
+            }
+        }
+
+        private static string NormalizeTag(string value, bool caseSensitive)
+        {
+            return caseSensitive ? value : SearchText.ToLower(value);
+        }
+
+        private SearchEvalSet TagSet(SortedDictionary<string, SortedSet<long>> values, string value, double weight)
+        {
+            SortedSet<long>? ids;
+            if (!values.TryGetValue(value, out ids) || ids.Count == 0) return SearchEvalSet.Empty();
+            SearchEvalSet set = new SearchEvalSet();
+            set.Estimate = ids.Count;
+            double idf = Math.ILogB(1.0 + (_Docs.Count + 1) / (double)ids.Count);
+            long n = Math.Max(_Docs.Count, ids.Count);
+            double bm25Idf = Math.Log(1.0 + (n - ids.Count + 0.5) / (ids.Count + 0.5));
+            foreach (long id in ids)
+            {
+                SearchIndexResult r = new SearchIndexResult();
+                r.Kind = SearchResultKindEnum.Term;
+                r.DocId = id;
+                r.Frequency = 1;
+                r.Weight = weight;
+                r.Term = value;
+                r.Idf = idf;
+                r.Bm25Idf = bm25Idf;
+                r.FieldMask = UInt128.Zero;
+                set.Results[id] = r;
+            }
+            return set;
+        }
+
+        private enum PatternKindEnum
+        {
+            Affix,
+            Fuzzy,
+            Glob
+        }
+
+        private SearchEvalSet EvalPattern(QueryNode node, UInt128 mask, PatternKindEnum kind)
+        {
+            string pattern = SearchText.ToLower(node.Term);
+            if (kind == PatternKindEnum.Affix && Encoding.UTF8.GetByteCount(pattern) < _MinTermPrefix) return SearchEvalSet.Empty();
+            bool prefix = node.Prefix || !node.Suffix;
+            bool suffix = node.Suffix;
+            List<SearchEvalSet> children = new List<SearchEvalSet>();
+            foreach (string term in _TermList)
+            {
+                bool match;
+                switch (kind)
+                {
+                    case PatternKindEnum.Fuzzy:
+                        match = term.Length > 0 && !IsSpecialTerm(term) && Levenshtein(pattern, term, node.MaxDistance) <= node.MaxDistance;
+                        break;
+                    case PatternKindEnum.Glob:
+                        match = !IsSpecialTerm(term) && GlobMatch(pattern, term);
+                        break;
+                    default:
+                        match = AffixMatch(term, pattern, prefix, suffix) && (!suffix || !IsSpecialTerm(term));
+                        break;
+                }
+                if (!match) continue;
+                if (children.Count == _MaxPrefixExpansions) break;
+                children.Add(TermSet(term, 1.0, mask));
+            }
+            if (kind == PatternKindEnum.Fuzzy && Encoding.UTF8.GetByteCount(pattern) <= node.MaxDistance) children.Add(TermSet("", 1.0, mask));
+            return BuildUnion(children, true, node.Weight);
+        }
+
+        private static bool IsSpecialTerm(string term)
+        {
+            return term.Length > 0 && (term[0] == '+' || term[0] == '<');
+        }
+
+        private static bool AffixMatch(string candidate, string pattern, bool prefix, bool suffix)
+        {
+            if (prefix && suffix) return candidate.Contains(pattern, StringComparison.Ordinal);
+            if (suffix) return candidate.EndsWith(pattern, StringComparison.Ordinal);
+            return candidate.StartsWith(pattern, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// Wildcard pattern match: <c>*</c> any run, <c>?</c> one character, backslash escapes.
+        /// </summary>
+        /// <param name="pattern">Pattern.</param>
+        /// <param name="text">Text.</param>
+        /// <returns>True when it matches.</returns>
+        internal static bool GlobMatch(string pattern, string text)
+        {
+            return GlobAt(pattern, 0, text, 0);
+        }
+
+        private static bool GlobAt(string p, int pi, string t, int ti)
+        {
+            while (pi < p.Length)
+            {
+                char c = p[pi];
+                if (c == '*')
+                {
+                    while (pi < p.Length && p[pi] == '*') pi++;
+                    if (pi == p.Length) return true;
+                    for (int k = ti; k <= t.Length; k++)
+                    {
+                        if (GlobAt(p, pi, t, k)) return true;
+                    }
+                    return false;
+                }
+                if (ti >= t.Length) return false;
+                if (c == '?')
+                {
+                    pi++;
+                    ti++;
+                    continue;
+                }
+                if (c == '\\' && pi + 1 < p.Length)
+                {
+                    pi++;
+                    c = p[pi];
+                }
+                if (c != t[ti]) return false;
+                pi++;
+                ti++;
+            }
+            return ti == t.Length;
+        }
+
+        private static int Levenshtein(string a, string b, int cap)
+        {
+            if (Math.Abs(a.Length - b.Length) > cap) return cap + 1;
+            int[] prev = new int[b.Length + 1];
+            int[] cur = new int[b.Length + 1];
+            for (int j = 0; j <= b.Length; j++) prev[j] = j;
+            for (int i = 1; i <= a.Length; i++)
+            {
+                cur[0] = i;
+                for (int j = 1; j <= b.Length; j++)
+                {
+                    int cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                    cur[j] = Math.Min(Math.Min(prev[j] + 1, cur[j - 1] + 1), prev[j - 1] + cost);
+                }
+                int[] tmp = prev;
+                prev = cur;
+                cur = tmp;
+            }
+            return prev[b.Length];
+        }
+
+        private SearchEvalSet EvalVector(QueryNode node, MemorySearchRequest req, UInt128 mask, bool inNot)
+        {
+            QueryVectorFilter? vf = node.Vector;
+            if (vf == null) return SearchEvalSet.Empty();
+            int fieldIndex = ResolveField(vf.FieldName, vf.FieldIndex);
+            if (fieldIndex < 0) return SearchEvalSet.Empty();
+            SearchFieldDefinition field = Definition.Fields[fieldIndex];
+            double[]? query = DecodeVector(vf.Vector, field.VectorType, field.VectorDimension);
+            if (query == null)
+            {
+                int expected = VectorElementSize(field.VectorType) * field.VectorDimension;
+                throw new PepperX.Core.Exceptions.CommandException("SEARCH_QUERY_BAD Error parsing vector similarity query: query vector blob size ("
+                    + vf.Vector.Length.ToString(CultureInfo.InvariantCulture) + ") does not match index's expected size ("
+                    + expected.ToString(CultureInfo.InvariantCulture) + ").");
+            }
+            SearchEvalSet? filter = node.Children.Count > 0 ? Eval(node.Children[0], req, mask, inNot) : null;
+            bool f32 = !String.Equals(field.VectorType, "FLOAT64", StringComparison.OrdinalIgnoreCase);
+            // A prefilter is walked instead of every document, and KNN keeps only the K nearest (M21: a hybrid
+            // query with a 1-in-2,500 prefilter scanned all 1M documents and sorted every distance).
+            List<KeyValuePair<long, double>> candidates = new List<KeyValuePair<long, double>>();
+            PriorityQueue<KeyValuePair<long, double>, KeyValuePair<long, double>>? nearest = null;
+            if (vf.Knn && vf.K > 0 && vf.K < 4096) nearest = new PriorityQueue<KeyValuePair<long, double>, KeyValuePair<long, double>>(_FarthestFirst);
+            IEnumerable<SearchDocumentEntry> scan = filter != null ? FilteredDocuments(filter) : _Docs.Values;
+            foreach (SearchDocumentEntry e in scan)
+            {
+                double[]? v;
+                if (!e.Vectors.TryGetValue(fieldIndex, out v)) continue;
+                double d = SearchVectorDistance.Compute(field.VectorDistanceMetric, query, v, f32);
+                KeyValuePair<long, double> c = new KeyValuePair<long, double>(e.Metadata.DocId, d);
+                if (nearest == null)
+                {
+                    candidates.Add(c);
+                }
+                else if (nearest.Count < vf.K)
+                {
+                    nearest.Enqueue(c, c);
+                }
+                else if (CompareDistance(c, nearest.Peek()) < 0)
+                {
+                    nearest.EnqueueDequeue(c, c);
+                }
+            }
+            if (nearest != null) while (nearest.Count > 0) candidates.Add(nearest.Dequeue());
+            candidates.Sort(CompareDistance);
+            SearchEvalSet set = new SearchEvalSet();
+            int taken = 0;
+            foreach (KeyValuePair<long, double> c in candidates)
+            {
+                if (vf.Knn)
+                {
+                    if (taken >= vf.K) break;
+                }
+                else if (c.Value > vf.Radius)
+                {
+                    continue;
+                }
+                taken++;
+                SearchIndexResult r = new SearchIndexResult();
+                r.Kind = SearchResultKindEnum.Metric;
+                r.DocId = c.Key;
+                r.Value = c.Value;
+                r.Weight = node.Weight;
+                r.FieldMask = UInt128.MaxValue;
+                r.YieldName = vf.Knn ? (vf.ScoreField ?? "__" + field.Name + "_score") : node.DistanceField;
+                if (filter != null)
+                {
+                    SearchIndexResult h = new SearchIndexResult();
+                    h.Kind = SearchResultKindEnum.HybridMetric;
+                    h.DocId = c.Key;
+                    h.Weight = node.Weight;
+                    h.Value = c.Value;
+                    h.Children.Add(r);
+                    h.Children.Add(filter.Results[c.Key]);
+                    set.Results[c.Key] = h;
+                }
+                else
+                {
+                    set.Results[c.Key] = r;
+                }
+            }
+            set.Estimate = set.Results.Count;
+            return set;
+        }
+
+        private IEnumerable<SearchDocumentEntry> FilteredDocuments(SearchEvalSet filter)
+        {
+            foreach (long id in filter.Results.Keys)
+            {
+                SearchDocumentEntry? e;
+                if (_Docs.TryGetValue(id, out e)) yield return e;
+            }
+        }
+
+        private static int CompareDistance(KeyValuePair<long, double> a, KeyValuePair<long, double> b)
+        {
+            int c = a.Value.CompareTo(b.Value);
+            return c != 0 ? c : a.Key.CompareTo(b.Key);
+        }
+
+        private int ResolveField(string name, int index)
+        {
+            if (index >= 0) return index;
+            SearchFieldDefinition? f = Definition.GetField(name);
+            return f == null ? -1 : f.Index;
+        }
+
+        #endregion
+    }
+}

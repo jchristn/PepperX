@@ -26,7 +26,7 @@ namespace PepperX.Sdk.Test.Automated
         {
             get
             {
-                return new List<TestSuiteDescriptor> { RestSuite(), WebsocketSuite() };
+                return new List<TestSuiteDescriptor> { DataTypeSuites.UnitSuite(), KeySuites.UnitSuite(), RestSuite(), WebsocketSuite(), DataTypeSuites.RestDataTypeSuite(), DataTypeSuites.WebsocketDataTypeSuite(), KeySuites.LiveSuite(), AnalyticsSuites.UnitSuite(), AnalyticsSuites.LiveSuite() };
             }
         }
 
@@ -665,7 +665,7 @@ namespace PepperX.Sdk.Test.Automated
 
         #region Private-Methods
 
-        private static TestCaseDescriptor Case(string suiteId, string caseId, string displayName, Func<CancellationToken, Task> body)
+        internal static TestCaseDescriptor Case(string suiteId, string caseId, string displayName, Func<CancellationToken, Task> body)
         {
             if (!IsAvailable())
             {
@@ -676,7 +676,7 @@ namespace PepperX.Sdk.Test.Automated
             return new TestCaseDescriptor(suiteId, caseId, displayName, ct => body(ct));
         }
 
-        private static bool IsAvailable()
+        internal static bool IsAvailable()
         {
             if (_Available.HasValue) return _Available.Value;
 
@@ -695,12 +695,12 @@ namespace PepperX.Sdk.Test.Automated
             return _Available.Value;
         }
 
-        private static string NewContainerName()
+        internal static string NewContainerName()
         {
             return "sdk" + Guid.NewGuid().ToString("N").Substring(0, 18);
         }
 
-        private static void Assert(bool condition, string message)
+        internal static void Assert(bool condition, string message)
         {
             if (!condition) throw new Exception("Assertion failed: " + message);
         }
@@ -714,7 +714,7 @@ namespace PepperX.Sdk.Test.Automated
                 throw new Exception("Assertion failed: " + message + " (expected about '" + expectedUtc.ToString("o") + "', got '" + actualUtc.ToString("o") + "')");
         }
 
-        private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout, string message, CancellationToken token)
+        internal static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout, string message, CancellationToken token)
         {
             DateTime deadline = DateTime.UtcNow.Add(timeout);
             while (!condition())
@@ -724,7 +724,7 @@ namespace PepperX.Sdk.Test.Automated
             }
         }
 
-        private static void AssertEqual<T>(T expected, T actual, string message)
+        internal static void AssertEqual<T>(T expected, T actual, string message)
         {
             if (!EqualityComparer<T>.Default.Equals(expected, actual))
                 throw new Exception("Assertion failed: " + message + " (expected '" + expected + "', got '" + actual + "')");

@@ -5,7 +5,7 @@ namespace PepperX.Core.Caching
 
     /// <summary>
     /// One entry in a container cache: an object's payload bytes together with its metadata and the id of
-    /// the extent they came from. The extent id is the coherence token — a read serves this entry only
+    /// the extent they came from. The extent id is the coherence token: a read serves this entry only
     /// while it still matches the container's current active extent for the key.
     /// </summary>
     public class CachedObject
@@ -59,7 +59,7 @@ namespace PepperX.Core.Caching
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
         public CachedObject(string key, string extentId, ObjectMetadata metadata, byte[] payload)
         {
-            if (String.IsNullOrEmpty(key)) throw new ArgumentNullException(nameof(key));
+            if (key == null) throw new ArgumentNullException(nameof(key));
             if (String.IsNullOrEmpty(extentId)) throw new ArgumentNullException(nameof(extentId));
 
             Key = key;

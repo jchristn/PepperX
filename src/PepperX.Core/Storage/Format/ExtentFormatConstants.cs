@@ -22,9 +22,17 @@ namespace PepperX.Core.Storage.Format
         public static ReadOnlySpan<byte> ClosingMagic => "1EXP"u8;
 
         /// <summary>
-        /// Current format version.
+        /// Highest format version this build reads and writes. Version 2 adds the value type to the header
+        /// and carries a structured value's <see cref="PepperX.Core.DataTypes.ValueSnapshotCodec"/> encoding as
+        /// the payload.
         /// </summary>
-        public const ushort FormatVersion = 1;
+        public const ushort FormatVersion = 2;
+
+        /// <summary>
+        /// Version written for strings. Strings keep version 1 so nodes that predate version 2 still read them
+        /// during a rolling upgrade; only structured values need version 2.
+        /// </summary>
+        public const ushort StringFormatVersion = 1;
 
         /// <summary>
         /// Flag bit indicating the extent carries a freeform metadata object.

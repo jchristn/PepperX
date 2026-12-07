@@ -1,10 +1,23 @@
 # PepperX WebSockets API
 
-REST-equivalent operations over a single persistent connection. This exists for clients that issue
+REST-equivalent operations over a single persistent connection. It exists for clients that issue
 many small operations and would otherwise pay connection setup on each one, and for clients that want
-several requests in flight at once without a connection pool.
+several requests in flight at once without a connection pool. It also carries the data-type command
+interface, backups, the Memory-mode report, and pushed change notifications.
+
+This document describes PepperX 0.2.0, which is alpha software.
 
 Default port: **8002**. Endpoint: `ws://localhost:8002/`.
+
+**Host header.** With `Websocket.Hostname` set to `*` (the shipped setting) the listener binds every
+interface and accepts a handshake whatever its `Host` header names. With a specific hostname it binds
+that address only, and the handshake's `Host` must name it. The listener is built on `HttpListener`
+(through WatsonWebsocket), which matches the `Host` header against its bound names and answers `404`
+otherwise. Neither offers a way to bind one address while accepting any `Host`, so with `127.0.0.1`
+a handshake sent to `localhost` is refused. REST and S3 accept any `Host` in both cases. A client
+that must connect through another name (a container reaching the host as `host.docker.internal`,
+say) either uses a node with `Hostname` `*` or sends the bound name in its handshake (websocat's
+`--ws-c-uri`).
 
 ---
 
@@ -13,7 +26,12 @@ Default port: **8002**. Endpoint: `ws://localhost:8002/`.
 - [Envelopes](#envelopes)
 - [Correlation and concurrency](#correlation-and-concurrency)
 - [Operations](#operations)
+- [Structured values](#structured-values)
+- [Commands and transactions](#commands-and-transactions)
 - [Object expiry](#object-expiry)
+- [Backups](#backups)
+- [Memory mode](#memory-mode)
+- [Analytics](#analytics)
 - [Notifications](#notifications)
 - [Binary payloads](#binary-payloads)
 - [Examples](#examples)
@@ -49,19 +67,42 @@ envelopes.
 | `RequestId` | string | Echoed back on the response. Required if you want to correlate. |
 | `Operation` | enum | See [operations](#operations) |
 | `Container` | string | Container name, when the operation needs one |
-| `Key` | string | Object key, when the operation needs one |
+| `Key` | string | Object key (or backup id for the `Backup*` operations), when the operation needs one |
+| `KeyBase64` | string | The key bytes in base64 (standard or URL-safe alphabet), in place of `Key`, for a key that is not valid UTF-8. With `Key` as well, both must name the same bytes |
 | `Body` | object | Operation-specific payload |
+
+### Binary keys and the empty key
+
+Keys are byte strings, as in Redis. The rules are the REST ones
+([binary keys](REST_API.md#binary-keys-and-the-empty-key)):
+
+- A key that is not valid UTF-8 goes in `KeyBase64` instead of `Key`. Every result that carries a key
+  (metadata, listings, write and expiry results, top keys, events) has `Key` null and `KeyBase64` for
+  such a key, and `Key` alone for a text key. Every key source given (the envelope's `Key` and
+  `KeyBase64`, and for `Command` the body's) must name the same bytes; sources that differ, or
+  `KeyBase64` that is not valid base64, are `400 BadRequest`. For the `Backup*` operations `Key` is the
+  backup id.
+- The object operations (`ObjectWrite`, `ObjectRead`, `ObjectExists`, `ObjectReadMetadata`,
+  `ObjectUpdateMetadata`, `ObjectDelete`, `ObjectUpdateExpiry`) cannot address the empty key `""`.
+  They refuse it with `400 BadRequest` and a message pointing to the `Command` operation.
+- `Command` and `Transaction` accept the empty key as `"Key": ""`; an absent or null `Key` means a
+  keyless command.
+
+```json
+{ "RequestId": "b1", "Operation": "ObjectRead", "Container": "app", "KeyBase64": "dXNlcjr/AA==" }
+{ "RequestId": "b2", "Operation": "Command", "Container": "app", "Key": "", "Body": { "Command": "GET" } }
+```
 
 ### Response
 
 ```json
 {
-  "Type": "Response",
   "RequestId": "req-1",
+  "Type": "Response",
   "Success": true,
-  "StatusCode": 200,
-  "Result": { "ExtentId": "ext_...", "Key": "metrics/cpu.json", "SizeBytes": 12 },
+  "StatusCode": 201,
   "Error": null,
+  "Result": { "ExtentId": "ext_...", "Key": "metrics/cpu.json", "SizeBytes": 12, "ValueType": "String", "Version": 1 },
   "DataBase64": null
 }
 ```
@@ -74,16 +115,16 @@ envelopes.
 | `StatusCode` | int | The HTTP status the equivalent REST call would return |
 | `Result` | object | Operation-specific result, absent on failure |
 | `Error` | object | `{ Error, Message, StatusCode }` on failure, `null` otherwise |
-| `DataBase64` | string | Object payload for `ObjectRead`, `null` otherwise |
+| `DataBase64` | string | String payload for `ObjectRead`, `null` otherwise |
 
-The status code is carried explicitly so a client can reuse whatever REST error handling it already
-has rather than learning a second error vocabulary.
+The status code is carried explicitly so a client can reuse the REST error handling it already has
+instead of learning a second error vocabulary.
 
 ---
 
 ## Correlation and concurrency
 
-Responses are **not** guaranteed to arrive in request order. A large read issued first may complete
+Responses are not guaranteed to arrive in request order. A large read issued first may complete
 after a small one issued second, and serializing them would defeat the point of the connection.
 
 Match responses to requests by `RequestId`. Generate one per request; the server treats it as an
@@ -99,48 +140,185 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 
 | Operation | Container | Key | Body | Equivalent REST |
 |---|:---:|:---:|---|---|
-| `Health` | | | | `GET /` |
+| `Health` | | | | `GET /` (the result is `{ Name, Version, Mode }`) |
 | `ContainerCreate` | | | `{ Name, Tags }` | `PUT /v1.0/containers` |
 | `ContainerRead` | yes | | | `GET /v1.0/containers/{c}` |
 | `ContainerExists` | yes | | | `HEAD /v1.0/containers/{c}` |
 | `ContainerList` | | | enumeration query | `GET /v1.0/containers` |
 | `ContainerEnumerate` | | | enumeration query | `POST /v1.0/containers/enumerate` |
 | `ContainerUpdateTags` | yes | | tag map | `PUT /v1.0/containers/{c}/tags` |
-| `ContainerDelete` | yes | | `{ Force }` | `DELETE /v1.0/containers/{c}` |
+| `ContainerDelete` | yes | | | `DELETE /v1.0/containers/{c}` |
 | `ObjectWrite` | yes | yes | write body (below) | `POST /v1.0/containers/{c}/object` |
-| `ObjectRead` | yes | yes | | `GET .../object` |
+| `ObjectRead` | yes | yes | `{ Offset, Count }` for structured values | `GET .../object` |
 | `ObjectExists` | yes | yes | | `HEAD .../object` |
 | `ObjectReadMetadata` | yes | yes | | `GET .../object/metadata` |
 | `ObjectUpdateMetadata` | yes | yes | `{ Labels, Tags, Object, ClearObject }` | `PUT .../object/metadata` |
 | `ObjectDelete` | yes | yes | | `DELETE .../object` |
+| `ObjectUpdateExpiry` | yes | yes | `{ ExpiresUtc, TtlSeconds, Condition }` | `PUT .../object/expiry` |
 | `ObjectList` | yes | | enumeration query | `GET .../objects` |
 | `ObjectEnumerate` | yes | | enumeration query | `POST .../objects/enumerate` |
 | `SearchEnumerate` | | | enumeration query | `POST /v1.0/objects/enumerate` |
+| `Command` | yes | optional | `{ Key, Command, Arguments, ArgumentEncoding }` | `POST /v1.0/containers/{c}/command` |
+| `Transaction` | yes | | `{ Watch, Commands }` | `POST /v1.0/containers/{c}/transaction` |
+| `BackupCreate` | optional | | `{ Name, Container, RetentionDays }` | `POST /v1.0/backups` |
+| `BackupList` | optional | | `{ MaxResults, ContinuationToken, Container }` | `GET /v1.0/backups` |
+| `BackupRead` | | backup id | | `GET /v1.0/backups/{id}` |
+| `BackupDelete` | | backup id | | `DELETE /v1.0/backups/{id}` |
+| `BackupRestore` | | backup id | `{ TargetContainer, SourceContainer, ClearTarget }` | `POST /v1.0/backups/{id}/restore` |
 | `AdminStats` | | | | `GET /v1.0/admin/stats` |
 | `AdminNodes` | | | | `GET /v1.0/admin/nodes` |
-| `ObjectUpdateExpiry` | yes | yes | `{ ExpiresUtc, TtlSeconds, Condition }` | `PUT .../object/expiry` |
+| `Memory` | | | | `GET /v1.0/admin/memory` |
+| `MemoryTopKeys` | optional | | `{ Count, Container, ValueType }` | `GET /v1.0/admin/memory/top-keys` |
+| `MemoryUpdate` | | | memory settings (below) | `PUT /v1.0/admin/memory` |
+| `Analytics` | | | `{ View, ... }` (see [Analytics](#analytics)) | `GET /v1.0/admin/analytics/{view}` |
 | `Subscribe` | | | event filter | (WebSocket only) |
 | `Unsubscribe` | | | `{ SubscriptionId }` | (WebSocket only) |
 
-The enumeration query body is identical to REST — see
-[search and enumeration](REST_API.md#search-and-enumeration).
+The enumeration query body is the same as on REST; see
+[search and enumeration](REST_API.md#search-and-enumeration). Its `ValueTypes` filter limits results
+to keys of the listed data types, and every result carries `ValueType`.
+
+`ContainerDelete` deletes only an empty container; a container that still holds objects fails with
+`409 NotEmpty`. There is no `force` over WebSockets; use REST or MCP to delete a container with its
+contents.
 
 ### `ObjectWrite` body
 
 | Field | Type | Notes |
 |---|---|---|
-| `DataBase64` | string | Payload, base64-encoded |
+| `DataBase64` | string | String payload, base64-encoded |
 | `ContentType` | string | MIME type |
+| `ValueType` | string | Structured value type (`Hash`, `List`, `Set`, `SortedSet`, `Stream`, `Json`, `BloomFilter`, and so on). With `Value`, makes `Value` the envelope's inner value |
+| `Value` | any | Structured value: the whole envelope, or with `ValueType` only its inner value. Takes the place of `DataBase64` |
 | `Labels` | array | Flat list of strings |
 | `Tags` | object | String-to-string map |
 | `Object` | any | Freeform JSON metadata |
-| `NoOverwrite` | bool | Fail rather than replace an existing key |
+| `NoOverwrite` | bool | Fail instead of replacing an existing key |
 | `TtlSeconds` | long | Expire this many seconds after the write (greater than zero) |
 | `ExpiresUtc` | string | Expire at this ISO 8601 time (must be in the future) |
 | `NoExpiry` | bool | Never expire, even if the container has a default TTL |
 
 At most one of `TtlSeconds`, `ExpiresUtc`, and `NoExpiry`; with none, the container's default TTL
-applies.
+applies, for strings and structured values alike.
+
+---
+
+## Structured values
+
+Hashes, lists, sets, sorted sets, streams, JSON documents, the probabilistic types, time series, and
+vector sets are read and written as their JSON envelope. The envelope format, its ordering, encoding,
+paging, and truncation rules, and an example per type are in
+[`DATA_TYPES.md`](DATA_TYPES.md#envelopes-by-type); this section covers only how the WebSocket
+operations carry it.
+
+### Reading
+
+`ObjectRead` on a structured key returns the envelope in `Result.Value` and leaves `DataBase64` null:
+
+```json
+{ "RequestId": "r1", "Operation": "ObjectRead", "Container": "app", "Key": "user:1",
+  "Body": { "Offset": 0, "Count": 100 } }
+```
+
+```json
+{
+  "RequestId": "r1",
+  "Type": "Response",
+  "Success": true,
+  "StatusCode": 200,
+  "Result": {
+    "Key": "user:1",
+    "ExtentId": "ext_...",
+    "ValueType": "Hash",
+    "Version": 7,
+    "MemberCount": 2,
+    "Truncated": false,
+    "ExpiresUtc": null,
+    "ContentType": "application/vnd.pepperx.value+json",
+    "Value": { "Type": "Hash", "Encoding": "Utf8", "Count": 2, "Value": { "name": "Ada", "visits": "42" } }
+  }
+}
+```
+
+`Offset` and `Count` in the body page through the members, as `?offset=&count=` does on REST; both
+are optional and ignored for strings. `Version` is the value to pass in a transaction's `Watch`. A
+string read returns `Key`, `ExtentId`, `SizeBytes`, `Sha256`, `ContentType`, `ExpiresUtc`,
+`ValueType` (`String`), and `Version`, with the bytes in `DataBase64`.
+
+### Writing
+
+`ObjectWrite` writes a structured value when the body has `Value`, or when `ContentType` is
+`application/vnd.pepperx.value+json` and `DataBase64` holds the envelope bytes. Either form replaces
+whatever the key held, the way Redis `SET` does. `Value` can be the whole envelope exactly as a read
+returned it:
+
+```json
+{ "RequestId": "w1", "Operation": "ObjectWrite", "Container": "app", "Key": "user:1",
+  "Body": { "Value": { "Type": "Hash", "Value": { "name": "Ada", "visits": "42" } }, "TtlSeconds": 3600 } }
+```
+
+or just the inner value, with `ValueType` naming the type:
+
+```json
+{ "RequestId": "w2", "Operation": "ObjectWrite", "Container": "app", "Key": "queue",
+  "Body": { "ValueType": "List", "Value": ["job-1", "job-2"] } }
+```
+
+The result is the write response with `ValueType`, `Version`, and `MemberCount` (`StatusCode`
+`201`). An envelope with no members deletes the key, as Redis never keeps an empty collection; the
+result then has `Deleted: true` and `StatusCode` `200`. See
+[`DATA_TYPES.md`](DATA_TYPES.md#writing-a-structured-value) for the write rules.
+
+Any other content type, including plain `application/json`, stores the bytes as a string.
+
+---
+
+## Commands and transactions
+
+`Command` runs one data-type command on one key, atomically, through the same engine RESP uses.
+`Container` is required and is created if it does not exist. The key goes in the envelope's `Key` or
+in `Body.Key` (`KeyBase64` or `Body.KeyBase64` for a key that is not valid UTF-8, and `"Key": ""` for
+the empty key); omit it for keyless commands (`KEYS`, `SCAN`, `DBSIZE`, `FT.*`, `TS.MRANGE`, and the
+rest).
+
+```json
+{ "RequestId": "c1", "Operation": "Command", "Container": "app", "Key": "user:1",
+  "Body": { "Command": "HINCRBY", "Arguments": ["visits", 1] } }
+```
+
+```json
+{ "RequestId": "c1", "Type": "Response", "Success": true, "StatusCode": 200, "Result": { "Reply": 43 } }
+```
+
+`Arguments` are JSON strings or numbers; with `"ArgumentEncoding": "Base64"`, every string argument
+is base64 of the bytes to send. The reply is `{ "Reply": ... }`, with `"ReplyEncoding": "Base64"`
+added when the reply holds bytes that are not UTF-8. The mapping from Redis replies to JSON is the
+table in [`DATA_TYPES.md`](DATA_TYPES.md#reply-mapping).
+
+`Transaction` runs several commands atomically, like `MULTI`/`EXEC`, with optional `Watch`:
+
+```json
+{ "RequestId": "t1", "Operation": "Transaction", "Container": "shop",
+  "Body": {
+    "Watch": [ { "Key": "stock:42", "Version": 17 } ],
+    "Commands": [
+      { "Key": "stock:42", "Command": "DECRBY", "Arguments": [1] },
+      { "Key": "orders", "Command": "RPUSH", "Arguments": ["order-981"] }
+    ] } }
+```
+
+The result is `{ "Executed": true, "Replies": [6, 12] }`, or `{ "Executed": false, "Replies": null }`
+when a watched key changed and nothing ran. A `Watch` or `Commands` entry takes `KeyBase64` in place
+of `Key` for a key that is not valid UTF-8, and `"Key": ""` for the empty key. A watched `Version`
+of `0` means the key did not exist. A runtime error in one command (for example `WRONGTYPE`)
+appears in its place as `{ "Error": "..." }`
+and the others still run, as in Redis; a command that does not parse cancels the whole transaction
+with a `CommandError` whose message starts with `EXECABORT`. The number of commands is capped by
+`Resp.MaxTransactionCommands`. See [`DATA_TYPES.md`](DATA_TYPES.md#transactions).
+
+Blocking commands, pub/sub, connection, server, scripting, and `MULTI`/`EXEC`/`WATCH` are refused with
+`CommandNotAllowed`. A Redis error reply becomes a failed response with `StatusCode` `400`, `Error`
+`CommandError`, and the Redis text as the message.
 
 ---
 
@@ -158,39 +336,128 @@ Expiry works as on [REST](REST_API.md#expiry): set it on `ObjectWrite`, read it 
 clears it. `Condition` is `Always`, `IfNoExpiry`, `IfHasExpiry`, `IfGreater`, or `IfLess`, matching
 Redis `EXPIRE` `NX`/`XX`/`GT`/`LT`. The result is `{ ContainerName, Key, ExtentId, Applied,
 PreviousExpiresUtc, ExpiresUtc }`; `StatusCode` is `404` when the object is missing or has already
-expired. Expired objects are invisible to every operation at once, before the sweeper removes them.
+expired. Expired objects are invisible to every operation at once, before they are removed. Expiry
+applies to every value type and never changes the value. Hash-field and set-member expiry are set
+with `Command` (`HEXPIRE`, `SEXPIRE`, and the rest).
+
+---
+
+## Backups
+
+The `Backup*` operations are the WebSocket form of the backup routes; [`BACKUPS.md`](BACKUPS.md)
+explains what a backup is and what restoring does. The backup id travels in `Key`.
+
+```json
+{ "RequestId": "b1", "Operation": "BackupCreate", "Container": "orders", "Body": { "Name": "nightly", "RetentionDays": 7 } }
+```
+
+| Operation | Result |
+|---|---|
+| `BackupCreate` | The completed backup (`StatusCode` `201`). `Body.Container`, or the envelope's `Container`, scopes it to one container; with neither, the whole node is backed up. The operation waits for the backup to finish |
+| `BackupList` | One page of backups: `MaxResults` from 1 to 1000 (default 100), `ContinuationToken`, and an optional `Container` filter |
+| `BackupRead` | The backup record, with `State` (`Creating`, `Completed`, `Failed`) and `Progress` |
+| `BackupDelete` | `{ "Deleted": true }` with `StatusCode` `204`; extents only this backup kept are reclaimed |
+| `BackupRestore` | `{ BackupId, ObjectsRestored, StructuredRestored, ExpiredSkipped, Failed, BytesRestored, Registered, Containers, Warnings, DurationMs }` |
+
+A backup record carries `Id`, `Name`, `Scope`, `ContainerId`, `ContainerName`, `State`, `NodeId`,
+`CreatedUtc`, `CompletedUtc`, `ExpiresUtc`, `ObjectCount`, `TotalBytes`, `ExtentCount`,
+`PlannedObjects`, `ProcessedObjects`, `Progress`, `ExportLocation`, `Error`, and `LastUpdateUtc`. An
+unknown id fails with `404 NotFound`. A Memory-mode node refuses every backup operation with `409
+NotSupportedInMode`.
+
+---
+
+## Memory mode
+
+`Memory`, `MemoryTopKeys`, and `MemoryUpdate` report on and tune a Memory-mode node. What the fields
+mean, and how to size and configure the node, is in [`MEMORY_MODE.md`](MEMORY_MODE.md#configuration).
+
+| Operation | Memory mode | Durable mode |
+|---|---|---|
+| `Memory` | The memory report: `MaxMemoryBytes`, `UsedBytes`, `EntryBytes`, `StagedBytes`, `UsedMemoryRssBytes`, `BytesByType`, `KeysByType`, `EvictionPolicy`, `EvictionSampleSize`, `MaxObjectBytes`, `ActiveExpiryIntervalMs`, `ActiveExpirySampleSize`, `LockStripes`, per-container `Containers`, request-history counts, and the eviction, expiry, out-of-memory, and keyspace hit and miss counters | `{ "Applicable": false, "Mode": "Durable", ... }` |
+| `MemoryTopKeys` | `{ Applicable, Mode, KeysScanned, Keys }`, the largest keys by accounted bytes, largest first; each key has `Container`, `Key`, `ValueType`, `AccountedBytes`, `MemberCount`, `ExpiresUtc`, `IdleSeconds` | `Applicable: false`, empty `Keys` |
+| `MemoryUpdate` | Applies the changes live, saves them to the settings file, and returns the memory report | `409 NotSupportedInMode` |
+
+`MemoryTopKeys` takes `Count` (1 to 1000, default 20), `Container` (or the envelope's `Container`),
+and `ValueType`. `MemoryUpdate` takes any of `MaxMemoryBytes` (`0` for 75% of available memory, or 16
+MiB to 1 TiB), `EvictionPolicy` (one of Redis's eight names, such as `allkeys-lru`),
+`EvictionSampleSize`, `ActiveExpiryIntervalMs`, and `ActiveExpirySampleSize`:
+
+```json
+{ "RequestId": "m1", "Operation": "MemoryUpdate", "Body": { "MaxMemoryBytes": 1073741824, "EvictionPolicy": "allkeys-lru" } }
+```
+
+`Health` reports the node's `Mode` (`Durable` or `Memory`), and `AdminStats` carries `Mode`,
+`KeysByType`, the `Memory` section in Memory mode, and the `Snapshots` and `Backups` sections.
+
+---
+
+## Analytics
+
+One operation, `Analytics`, serves every analytics read. The body names the `View` and carries the
+REST query parameters as PascalCase fields with the same values; the `Result` is the body the REST
+route returns. What the data means is in [`ANALYTICS.md`](ANALYTICS.md).
+
+| `View` | REST route | View-specific fields |
+|---|---|---|
+| `Series` | `GET /v1.0/admin/analytics/series` | `Metric` (`requests`, `errors`, `latency`, `throughput`) |
+| `Breakdown` | `.../breakdown` | `GroupBy`, `OrderBy`, `Limit` |
+| `Histogram` | `.../histogram` | `Measure` (`ttfb`, `total`, `requestBytes`, `responseBytes`) |
+| `Gauges` | `.../gauges` | `Metric` (comma-separated gauge names) |
+| `Live` | `.../live` | `MaxUploads` |
+| `SlowRequests` | `.../slow-requests` | `Limit` |
+| `TopKeys` | `.../top-keys` | `Container`, `Limit` |
+| `Catalog` | `.../catalog` | |
+
+The common fields are `Range`, `FromUtc`, `ToUtc`, `BucketMinutes`, `Protocol`, `Operation`,
+`Container`, `Node`, `StatusClass`, `ExcludeStatus`, `GroupBy`, `Top`, `Latency`, and `ExcludeBlocking`.
+
+```json
+{ "RequestId": "a1", "Operation": "Analytics",
+  "Body": { "View": "Series", "Metric": "latency", "Range": "day", "Latency": "ttfb", "GroupBy": "protocol" } }
+```
+
+Field names match case-insensitively. Values are read as the query string reads them: a number or
+boolean may be sent as JSON or as a string, and a multi-valued filter (`Protocol`, `Operation`,
+`Container`, `Node`, `StatusClass`, `ExcludeStatus`) as a comma-joined string or an array. Fields the
+view does not use are ignored. Invalid parameters fail as on REST, with `400 BadRequest` naming the
+field. Clearing analytics (`DELETE /v1.0/admin/analytics?confirm=true`) is REST only.
 
 ---
 
 ## Notifications
 
-A connection can subscribe to changes to objects and have them pushed as they happen, from every node
-in the cluster.
+A connection can subscribe to changes to objects and have them pushed as they happen. In Durable mode
+that includes changes made on every node in the cluster; a Memory-mode node is a single node and
+delivers its own events only.
 
 ### Subscribing
 
 ```json
 { "RequestId": "s1", "Operation": "Subscribe",
-  "Body": { "Containers": ["sessions"], "KeyPrefix": "user-", "EventTypes": ["Written", "Deleted", "Expired"] } }
+  "Body": { "Containers": ["sessions"], "KeyPrefix": "user-", "EventTypes": ["Written", "Modified", "Deleted", "Expired"],
+            "ValueTypes": ["Hash"] } }
 ```
 
 | Filter field | Type | Notes |
 |---|---|---|
 | `Containers` | array | Container names to watch. Omit for all containers |
 | `KeyPrefix` | string | Only keys starting with this. Omit for all keys |
-| `EventTypes` | array | Any of `Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`. Omit for all |
+| `EventTypes` | array | Any of the event types below. Omit for all |
+| `ValueTypes` | array | Only events for keys of these data types (`String`, `Hash`, `List`, `Set`, `SortedSet`, `Stream`, `Json`, `BloomFilter`, `CuckooFilter`, `CountMinSketch`, `TopK`, `TDigest`, `TimeSeries`, `VectorSet`). Omit for all. An unknown name fails with `400` |
 
 The reply (`StatusCode` `201`) carries the subscription:
 
 ```json
 { "Type": "Response", "RequestId": "s1", "Success": true, "StatusCode": 201,
   "Result": { "SubscriptionId": "sub_mxap...", "Filter": { "Containers": ["sessions"], "KeyPrefix": "user-",
-              "EventTypes": ["Written", "Deleted", "Expired"] }, "ClusterWide": true } }
+              "EventTypes": ["Written", "Modified", "Deleted", "Expired"], "ValueTypes": ["Hash"] }, "ClusterWide": true } }
 ```
 
 A connection may hold several subscriptions (32 by default, `Notifications.MaxSubscriptionsPerConnection`),
 each with its own filter. `Subscribe` fails with `400` when the node has notifications disabled. The
-reply always arrives before the first notification for that subscription.
+reply always arrives before the first notification for that subscription. `ClusterWide` is `false` in
+Memory mode, which forces `Notifications.ClusterFanout` off.
 
 ### Notification messages
 
@@ -202,12 +469,16 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
   "SubscriptionId": "sub_mxap...",
   "Event": {
     "EventId": "evt_mxap...",
-    "EventType": "Written",
+    "EventType": "Modified",
     "ContainerId": "ctr_...",
     "ContainerName": "sessions",
     "Key": "user-42",
     "ExtentId": "ext_...",
     "SizeBytes": 812,
+    "ValueType": "Hash",
+    "Command": "hset",
+    "Version": 8,
+    "Created": false,
     "ExpiresUtc": "2026-12-05T18:44:16.800Z",
     "NodeId": "nod_...",
     "TimestampUtc": "2026-12-05T17:44:16.802Z"
@@ -217,14 +488,29 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
 
 | `EventType` | Raised when |
 |---|---|
-| `Written` | An object is created or replaced, on any protocol (including multipart completion) |
+| `Written` | A string is created or replaced on any protocol (including multipart completion), or a structured value is written whole (an envelope write, `RESTORE`) |
+| `Modified` | A structured value changes in place (`HSET`, `RPUSH`, `ZADD`, `JSON.SET`, `TS.ADD`, ...). `Command` names the change as Redis names it in keyspace notifications |
 | `MetadataUpdated` | Labels, tags, or the metadata object change |
-| `Deleted` | An object is deleted (including by container deletion and Redis `FLUSHDB`) |
+| `Deleted` | A key is deleted, including by container deletion, `FLUSHDB`, `FLUSHALL`, a command that empties a value, and Memory-mode eviction (`Reason` `Evicted`) |
 | `ExpiryChanged` | An expiry is set, changed, or cleared after the write (`ExpiresUtc` is the new value, absent when cleared). Not raised when a condition was not met |
-| `Expired` | The sweeper removed an expired object. The object became invisible at its expiry time; this event reports its removal, normally within one sweep interval |
+| `Expired` | An expired key was removed. The key became invisible at its expiry time; this event reports its removal |
+| `BackupCreated`, `BackupDeleted`, `BackupRestored` | A backup was taken, deleted, or restored. `BackupId` and `Key` are the backup id, `ContainerName` the container (empty for a whole node), and `SizeBytes` the bytes captured or restored. Each restored object also raises `Written` |
 
-`NodeId` is the node that made the change. `ExtentId`, `SizeBytes`, and `ExpiresUtc` are present
-when they apply.
+| Field | Notes |
+|---|---|
+| `ValueType` | The key's data type after the change (before it, for `Deleted` and `Expired`) |
+| `Command` | The keyspace event name of the change (for example `hset`, `lpush`, `json.set`), or null |
+| `Reason` | Why the key changed or went away when it was not the caller's own operation: `Evicted` for a Memory-mode eviction; `overwritten` or `type_changed` on a `RESTORE` over an existing key |
+| `Version` | The key's version after the change, when known |
+| `Created` | `true` on the first event of a new key |
+| `BackupId` | Set on backup events only |
+| `NodeId` | The node that made the change |
+
+For a key that is not valid UTF-8, `Key` is null and `KeyBase64` holds the key bytes; an event for
+the empty key has `"Key": ""`. The `KeyPrefix` filter is text and matches the key's UTF-8 bytes.
+
+`ExtentId`, `SizeBytes`, and `ExpiresUtc` are present when they apply. For a structured value,
+`SizeBytes` is the member byte total, not the size of its JSON envelope.
 
 ### Delivery guarantees
 
@@ -234,7 +520,7 @@ when they apply.
 - **Ordering** is preserved per subscription for events from one node. Events from different nodes
   may interleave in either order.
 - **Bounded queue.** Each subscription buffers up to `Notifications.SubscriberQueueSize` (1000)
-  events. A client that reads too slowly loses events beyond that rather than growing server memory,
+  events. A client that reads too slowly loses events beyond that instead of growing server memory,
   and is told so:
 
   ```json
@@ -242,10 +528,13 @@ when they apply.
   ```
 
   After an `Overflow`, resynchronize (re-list) before trusting your view again.
-- **Cluster-wide.** Nodes share events through PostgreSQL `LISTEN`/`NOTIFY`, so a subscriber on any
-  node sees changes made on every node (`ClusterWide` in the reply). If a node loses its database
-  listener connection it reconnects automatically; events published elsewhere while it was
-  disconnected are not delivered to its subscribers.
+- **Cluster-wide in Durable mode.** Nodes share events through PostgreSQL `LISTEN`/`NOTIFY`, so a
+  subscriber on any node sees changes made on every node (`ClusterWide` in the reply). If a node loses
+  its database listener connection it reconnects automatically; events published elsewhere while it
+  was disconnected are not delivered to its subscribers.
+
+These are PepperX object events. Redis keyspace notifications (`__keyspace@<db>__` channels) are a
+separate mechanism, available over RESP pub/sub; see [`RESP_API.md`](RESP_API.md).
 
 ### Unsubscribing
 
@@ -260,12 +549,13 @@ subscription on the connection. Closing the connection ends them all as well.
 
 ## Binary payloads
 
-Payloads are base64-encoded in both directions, because the envelope is JSON and JSON has no binary
-type. That costs about a third in transfer size and requires the whole payload in memory on both
-ends.
+String payloads are base64-encoded in both directions, because the envelope is JSON and JSON has no
+binary type. That costs about a third in transfer size and requires the whole payload in memory on
+both ends.
 
 For large objects use REST, which streams the body with no encoding overhead. `Websocket.MaxMessageBytes`
-(128 MiB by default) caps a single message and is the practical ceiling here.
+(128 MiB by default) caps a single message and is the practical ceiling here. Structured values that
+are too large for one message can be read a page at a time with `Offset` and `Count`.
 
 ---
 
@@ -310,6 +600,11 @@ await send({
 
 const read = await send({ Operation: 'ObjectRead', Container: 'telemetry', Key: 'metrics/cpu.json' });
 console.log(atob(read.DataBase64));
+
+// A data-type command and a structured read
+await send({ Operation: 'Command', Container: 'telemetry', Key: 'hosts', Body: { Command: 'SADD', Arguments: ['web-1', 'web-2'] } });
+const hosts = await send({ Operation: 'ObjectRead', Container: 'telemetry', Key: 'hosts' });
+console.log(hosts.Result.Value.Value); // ["web-1", "web-2"]
 ```
 
 ### Python
@@ -328,7 +623,7 @@ async def main():
 asyncio.run(main())
 ```
 
-The SDKs handle envelopes and correlation for you — see [`sdk/README.md`](sdk/README.md).
+The SDKs handle envelopes and correlation for you; see [`sdk/README.md`](sdk/README.md).
 
 ---
 
@@ -339,26 +634,46 @@ A failed operation returns a response envelope, not a closed connection:
 ```json
 {
   "RequestId": "req-7",
+  "Type": "Response",
   "Success": false,
   "StatusCode": 404,
-  "Result": null,
   "Error": {
     "Error": "NotFound",
-    "Message": "The specified object does not exist.",
+    "Message": "Object not found.",
     "StatusCode": 404
-  }
+  },
+  "Result": null,
+  "DataBase64": null
 }
 ```
 
-`Error.Error` uses the same vocabulary as REST — see [errors](REST_API.md#errors).
+`Error.Error` uses the same vocabulary as REST; see [errors](REST_API.md#errors). The codes added in
+0.2.0:
 
-Malformed JSON, or an envelope the server cannot parse at all, also produces an error response rather
-than a disconnect. The connection stays usable; only that request failed.
+| `Error` | `StatusCode` | When |
+|---|---|---|
+| `CommandError` | 400 | A command returned a Redis error (the message is the Redis text, for example `WRONGTYPE Operation against a key holding the wrong kind of value`), or a transaction was cancelled with `EXECABORT` |
+| `CommandNotAllowed` | 400 | `Command` or `Transaction` named a blocking, pub/sub, connection, server, scripting, or transaction-control command, or reached a key in another database |
+| `InvalidValueEnvelope` | 400 | A structured write's envelope is malformed; the message names the problem and its JSON path |
+| `TooLarge` | 413 | An envelope is larger than `Storage.MaxStructuredWriteBytes` (this code existed before 0.2.0 and now covers envelopes too) |
+| `InsufficientStorage` | 507 | Memory mode: the write would exceed `Storage.Memory.MaxMemoryBytes` and nothing can be evicted |
+| `NotSupportedInMode` | 409 | A backup operation on a Memory-mode node, or `MemoryUpdate` on a Durable node |
+
+An object operation on the empty key, key sources that name different keys, and invalid `KeyBase64` are
+`400 BadRequest`.
+
+Malformed JSON, or an envelope the server cannot parse, also produces an error response (`400`
+`BadRequest`) instead of a disconnect. An unknown `Operation` gets `400` with the message
+`Unsupported operation '<name>'.` and the request's own `RequestId`, so a client waiting on that id
+learns at once. A body of the wrong shape (an unknown enum name, a string where a number belongs) is
+`400` too. The connection stays usable; only that request failed.
 
 ---
 
 ## See also
 
-- [`REST_API.md`](REST_API.md) — the complete surface
+- [`REST_API.md`](REST_API.md): the complete surface
+- [`DATA_TYPES.md`](DATA_TYPES.md): envelopes, the command interface, and reply mapping
+- [`BACKUPS.md`](BACKUPS.md) · [`MEMORY_MODE.md`](MEMORY_MODE.md) · [`SEARCH.md`](SEARCH.md)
 - [`S3_API.md`](S3_API.md) · [`RESP_API.md`](RESP_API.md) · [`MCP_API.md`](MCP_API.md)
-- [`sdk/README.md`](sdk/README.md) — clients that implement this protocol
+- [`sdk/README.md`](sdk/README.md): clients that implement this protocol

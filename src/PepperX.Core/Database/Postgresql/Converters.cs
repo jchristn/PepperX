@@ -46,6 +46,31 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
+        /// Create a bytea parameter. Member values of structured values always travel as bytea parameters,
+        /// never interpolated into SQL text.
+        /// </summary>
+        /// <param name="name">Parameter name.</param>
+        /// <param name="value">Bytes.</param>
+        /// <returns>An Npgsql bytea parameter.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="value"/> is null.</exception>
+        public static NpgsqlParameter ByteaParam(string name, byte[] value)
+        {
+            if (value == null) throw new ArgumentNullException(nameof(value));
+            return new NpgsqlParameter(name, NpgsqlDbType.Bytea) { Value = value };
+        }
+
+        /// <summary>
+        /// Create a nullable timestamptz parameter.
+        /// </summary>
+        /// <param name="name">Parameter name.</param>
+        /// <param name="value">Timestamp, or null for SQL NULL.</param>
+        /// <returns>An Npgsql timestamptz parameter.</returns>
+        public static NpgsqlParameter TimestampParam(string name, DateTime? value)
+        {
+            return new NpgsqlParameter(name, NpgsqlDbType.TimestampTz) { Value = value.HasValue ? AsUtc(value.Value) : DBNull.Value };
+        }
+
+        /// <summary>
         /// Deserialize a jsonb string into a string dictionary.
         /// </summary>
         /// <param name="json">JSON text.</param>
@@ -145,7 +170,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 Id = reader.GetString(reader.GetOrdinal("id")),
                 ContainerId = reader.GetString(reader.GetOrdinal("container_id")),
-                Key = reader.GetString(reader.GetOrdinal("object_key")),
+                Key = PostgresqlKeys.Read(reader, reader.GetOrdinal("object_key")),
                 State = Enum.Parse<ExtentStateEnum>(reader.GetString(reader.GetOrdinal("state"))),
                 SizeBytes = reader.GetInt64(reader.GetOrdinal("size_bytes")),
                 Sha256 = reader.GetString(reader.GetOrdinal("sha256")),
@@ -174,6 +199,47 @@ namespace PepperX.Core.Database.Postgresql
             {
                 int etagOrdinal = reader.GetOrdinal("etag");
                 extent.Etag = reader.IsDBNull(etagOrdinal) ? null : reader.GetString(etagOrdinal);
+            }
+
+            // Native data type columns (migration v7). Guarded like the columns above; a row written before
+            // v7 reads as a string at version 0.
+            if (HasColumn(reader, "value_type"))
+            {
+                extent.ValueType = (ValueTypeEnum)reader.GetInt16(reader.GetOrdinal("value_type"));
+            }
+            if (HasColumn(reader, "version"))
+            {
+                extent.Version = reader.GetInt64(reader.GetOrdinal("version"));
+            }
+            if (HasColumn(reader, "member_count"))
+            {
+                extent.MemberCount = reader.GetInt64(reader.GetOrdinal("member_count"));
+            }
+            if (HasColumn(reader, "member_bytes"))
+            {
+                extent.MemberBytes = reader.GetInt64(reader.GetOrdinal("member_bytes"));
+            }
+            if (HasColumn(reader, "snapshot_utc"))
+            {
+                int snapOrdinal = reader.GetOrdinal("snapshot_utc");
+                extent.SnapshotUtc = reader.IsDBNull(snapOrdinal) ? (DateTime?)null : DateTime.SpecifyKind(reader.GetDateTime(snapOrdinal), DateTimeKind.Utc);
+            }
+            if (HasColumn(reader, "encoding_hint"))
+            {
+                int hintOrdinal = reader.GetOrdinal("encoding_hint");
+                extent.EncodingHint = reader.IsDBNull(hintOrdinal) ? null : reader.GetString(hintOrdinal);
+            }
+
+            // Extent references (D37, migration v7).
+            if (HasColumn(reader, "source_extent_id"))
+            {
+                int sourceOrdinal = reader.GetOrdinal("source_extent_id");
+                extent.SourceExtentId = reader.IsDBNull(sourceOrdinal) ? null : reader.GetString(sourceOrdinal);
+            }
+            if (HasColumn(reader, "file_extent_id"))
+            {
+                int fileOrdinal = reader.GetOrdinal("file_extent_id");
+                extent.FileExtentId = reader.IsDBNull(fileOrdinal) ? null : reader.GetString(fileOrdinal);
             }
 
             return extent;

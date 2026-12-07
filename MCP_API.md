@@ -1,13 +1,16 @@
 # PepperX MCP API
 
-PepperX is an MCP server, so an LLM agent can store, search, and retrieve objects as tool calls
-without anyone writing an integration. Built on [Voltaic](https://www.nuget.org/packages/Voltaic).
+PepperX is an MCP server, so an LLM agent can store, search, and retrieve objects, and run Redis
+data-type commands, as tool calls without anyone writing an integration. Built on
+[Voltaic](https://www.nuget.org/packages/Voltaic).
 
-Two transports, both serving the same 16 tools:
+This document describes PepperX 0.2.0, which is alpha software.
+
+Two transports, both serving the same 29 tools:
 
 | Transport | Default | Endpoint |
 |---|---|---|
-| Streamable HTTP | port **8003** | `http://localhost:8003/mcp/rpc` (events at `/mcp/events`) |
+| Streamable HTTP | port **8003** | `http://localhost:8003/mcp` (a session per `initialize`; also served at `/rpc`, events at `/events`) |
 | TCP JSON-RPC | port **8004** | JSON-RPC framed with a `Content-Length: N\r\n\r\n` header, as in LSP |
 
 ---
@@ -17,6 +20,11 @@ Two transports, both serving the same 16 tools:
 - [Binding](#binding)
 - [Connecting](#connecting)
 - [Tools](#tools)
+- [Structured values](#structured-values)
+- [Commands and transactions](#commands-and-transactions)
+- [Backups](#backups)
+- [Memory mode](#memory-mode)
+- [Analytics](#analytics)
 - [Arguments and results](#arguments-and-results)
 - [Limits](#limits)
 - [Errors](#errors)
@@ -26,8 +34,8 @@ Two transports, both serving the same 16 tools:
 ## Binding
 
 `Mcp.Hostname` defaults to `localhost`, which binds loopback only. That is the right default for a
-developer machine and wrong for a container: the port is published but nothing outside can reach the
-listener.
+developer machine and the wrong one for a container: the port is published but nothing outside can
+reach the listener.
 
 Set it to `*` to bind all interfaces:
 
@@ -36,8 +44,11 @@ Set it to `*` to bind all interfaces:
 ```
 
 The shipped Docker configuration already does this. On Windows, binding all interfaces needs a
-`netsh http add urlacl` reservation or an elevated process — which is why loopback remains the
-default rather than the other way around.
+`netsh http add urlacl` reservation or an elevated process, which is why loopback stays the default.
+
+The HTTP listener is built on `HttpListener`, which matches a request's `Host` header against the
+bound name. With `*` any `Host` is accepted; with a specific hostname the `Host` header must name it
+(another name gets `404`), as for the WebSocket listener. The TCP transport has no `Host` header.
 
 ---
 
@@ -46,7 +57,7 @@ default rather than the other way around.
 ### Claude Code / Claude Desktop
 
 ```bash
-claude mcp add --transport http pepperx http://localhost:8003/mcp/rpc
+claude mcp add --transport http pepperx http://localhost:8003/mcp
 ```
 
 Or in an MCP client configuration file:
@@ -56,7 +67,7 @@ Or in an MCP client configuration file:
   "mcpServers": {
     "pepperx": {
       "type": "http",
-      "url": "http://localhost:8003/mcp/rpc"
+      "url": "http://localhost:8003/mcp"
     }
   }
 }
@@ -64,10 +75,11 @@ Or in an MCP client configuration file:
 
 ### By hand
 
-MCP is JSON-RPC 2.0. Initialize, then call tools:
+MCP is JSON-RPC 2.0. Initialize first: the reply carries an `MCP-Session-Id` header, and every later
+request must send it back (a request without it gets `400` "Missing MCP-Session-Id header").
 
 ```bash
-curl -s http://localhost:8003/mcp/rpc \
+curl -s -D headers.txt http://localhost:8003/mcp \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
   -d '{
@@ -83,15 +95,19 @@ curl -s http://localhost:8003/mcp/rpc \
 The `Accept` header must include both `application/json` and `text/event-stream`; Streamable HTTP may
 answer either way and a request that accepts only one is rejected.
 
-List and call:
+List and call, with the session id from the `initialize` reply:
 
 ```bash
-curl -s http://localhost:8003/mcp/rpc \
+SESSION=$(grep -i '^mcp-session-id:' headers.txt | cut -d' ' -f2 | tr -d '\r')
+
+curl -s http://localhost:8003/mcp \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -H "MCP-Session-Id: $SESSION" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 
-curl -s http://localhost:8003/mcp/rpc \
+curl -s http://localhost:8003/mcp \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -H "MCP-Session-Id: $SESSION" \
   -d '{
     "jsonrpc": "2.0", "id": 3, "method": "tools/call",
     "params": {
@@ -120,8 +136,12 @@ Stateless requests must carry `MCP-Protocol-Version`, plus an `Mcp-Method` heade
 (and `Mcp-Name` for `tools/call`), and `params._meta` must name the revision
 (`io.modelcontextprotocol/protocolVersion`) and the client's capabilities
 (`io.modelcontextprotocol/clientCapabilities`); without them the request gets `-32602`. Conforming
-clients, Claude Code among them, send all of these. A missing or mismatched header returns HTTP 400 with error `-32020`.
-An unknown revision returns `-32022` with the list of supported revisions.
+clients, Claude Code among them, send all of these. A missing or mismatched header returns HTTP 400
+with error `-32020`. An unknown revision returns `-32022` with the list of supported revisions.
+
+**Capabilities.** `initialize` and `server/discover` advertise one capability, `tools`, because tools
+are all PepperX serves. The `prompts/*`, `resources/*`, `completion/complete`, and `logging/setLevel`
+methods answer `-32601` (method not found), as any method outside the declared capabilities does.
 
 ---
 
@@ -133,45 +153,278 @@ An unknown revision returns `-32022` with the list of supported revisions.
 |---|---|---|
 | `pepperx_container_create` | `name` | Optional `tags`, `defaultTtlSeconds` |
 | `pepperx_container_read` | `container` | |
-| `pepperx_container_list` | — | Optional `prefix` (container name), `maxResults`, `continuationToken` |
-| `pepperx_container_enumerate` | — | Same as list. Filters containers by name only; label and tag filters are refused |
+| `pepperx_container_list` | | Optional `prefix` (container name), `maxResults`, `continuationToken` |
+| `pepperx_container_enumerate` | | Same as list. Filters containers by name only; label and tag filters are refused |
 | `pepperx_container_update_tags` | `container`, `tags` | Replaces the whole tag map |
-| `pepperx_container_set_default_ttl` | `container` | `defaultTtlSeconds`; omit or `null` to clear. Applies to later writes that give no expiry |
+| `pepperx_container_set_default_ttl` | `container` | `defaultTtlSeconds`; omit or `null` to clear. Applies to later writes that give no expiry, structured values included |
 | `pepperx_container_delete` | `container` | `force: true` deletes its objects too |
 
 ### Objects
 
 | Tool | Required | Notes |
 |---|---|---|
-| `pepperx_object_write` | `container`, `key` | `dataBase64`, `contentType`, `labels`, `tags`, `object`, `noOverwrite`, and at most one of `ttlSeconds`, `expiresUtc`, `noExpiry` |
-| `pepperx_object_read` | `container`, `key` | Returns the payload base64-encoded |
-| `pepperx_object_read_metadata` | `container`, `key` | Metadata only, no payload |
+| `pepperx_object_write` | `container`, `key` | A string from `dataBase64` and `contentType`, or a structured value from `value` (with optional `valueType`); plus `labels`, `tags`, `object`, `noOverwrite`, and at most one of `ttlSeconds`, `expiresUtc`, `noExpiry` |
+| `pepperx_object_read` | `container`, `key` | A string returns its bytes as `DataBase64`; a structured value returns its envelope in `Value`. `offset` and `count` page a structured value |
+| `pepperx_object_read_metadata` | `container`, `key` | Metadata only, no payload. Includes `ValueType` and `Version` |
 | `pepperx_object_update_metadata` | `container`, `key` | `labels`, `tags`, `object` |
 | `pepperx_object_exists` | `container`, `key` | |
 | `pepperx_object_delete` | `container`, `key` | |
 | `pepperx_object_set_expiry` | `container`, `key` | `ttlSeconds` or `expiresUtc` to set (zero, negative, or past expires now), neither to clear; `condition`: `Always`, `IfNoExpiry`, `IfHasExpiry`, `IfGreater`, `IfLess` |
 | `pepperx_object_enumerate` | `container` | `prefix`, `labelsFilter`, `tagsFilter`, `maxResults`, `continuationToken` |
 
+Every object tool that takes `key` also takes `keyBase64`, the key bytes in standard base64, for a key
+that is not valid UTF-8; with both, they must name the same bytes. `key` is optional and may be `null`
+in every schema. The object tools cannot address the empty key `""` and refuse it with a tool error
+pointing to `pepperx_command`; see
+[binary keys and the empty key](#binary-keys-and-the-empty-key).
+
+### Data types
+
+| Tool | Required | Notes |
+|---|---|---|
+| `pepperx_command` | `container`, `command` | One data-type command on one key: `key` (or `keyBase64`), `arguments`, `argumentEncoding` |
+| `pepperx_transaction` | `container`, `commands` | Several commands atomically, like `MULTI`/`EXEC`, with optional `watch` |
+
 ### Search and admin
 
 | Tool | Required | Notes |
 |---|---|---|
-| `pepperx_search` | — | `containers`, `prefix`, `labelsFilter`, `tagsFilter`, `maxResults`, `continuationToken` |
-| `pepperx_stats` | — | Aggregate statistics |
-| `pepperx_nodes` | — | Cluster nodes and liveness |
+| `pepperx_search` | | `containers`, `prefix`, `labelsFilter`, `tagsFilter`, `maxResults`, `continuationToken` |
+| `pepperx_stats` | | Aggregate statistics, including `Mode`, `KeysByType`, and the `Memory`, `Snapshots`, and `Backups` sections |
+| `pepperx_nodes` | | Cluster nodes and liveness |
+
+### Backups
+
+| Tool | Required | Notes |
+|---|---|---|
+| `pepperx_backup_create` | | `name`, `container` (omit for the whole node), `retentionDays`. Waits for the backup to complete |
+| `pepperx_backup_list` | | `container`, `maxResults` (1 to 1000, default 100), `continuationToken`. Newest first |
+| `pepperx_backup_read` | `backupId` | State and progress |
+| `pepperx_backup_delete` | `backupId` | Extents only this backup kept are reclaimed |
+| `pepperx_backup_restore` | `backupId` | `targetContainer`, `sourceContainer`, `clearTarget` |
+
+### Memory mode
+
+| Tool | Required | Notes |
+|---|---|---|
+| `pepperx_memory_stats` | | The memory report; `Applicable: false` on a Durable node |
+| `pepperx_memory_top_keys` | | `count` (1 to 1000, default 20), `container`, `valueType`. Largest keys first |
+| `pepperx_memory_update` | | `maxMemoryBytes`, `evictionPolicy`, `evictionSampleSize`. Refused on a Durable node |
+
+### Analytics
+
+| Tool | Required | Notes |
+|---|---|---|
+| `pepperx_analytics` | `view` | Read-only. `view` is `series`, `breakdown`, `histogram`, `gauges`, `live`, `slowRequests`, `topKeys`, or `catalog`; the other arguments mirror the REST query parameters. See [Analytics](#analytics) |
 
 Objects carry `ExpiresUtc` in write results and metadata when they have an expiry, and an expired
 object is reported as not found by every tool at once, as on the other protocols. See
 [`REST_API.md`](REST_API.md#expiry) for the full expiry semantics.
 
-`tools/list` returns exactly these 18 tools. `ping` is an MCP protocol method, not a tool, and answers
+`tools/list` returns exactly these 29 tools. `ping` is an MCP protocol method, not a tool, and answers
 with an empty result (`{}`) on the handshake-era revisions; `2026-07-28` removed `ping`, so a stateless
 `ping` gets `-32601`. Tools are invoked only through `tools/call`; sending a tool name as the
 JSON-RPC method returns `-32601`.
 
-Every tool publishes a full JSON Schema with per-argument descriptions, so an agent can discover how
-to call it from `tools/list` alone. Prefer `pepperx_object_read_metadata` over `pepperx_object_read`
-when you only need to know what an object is — it avoids pulling the payload into the context window.
+Every tool publishes a full JSON Schema with per-argument descriptions, and the descriptions of the
+data-type, stats, and memory tools explain the data types and the node's mode (Durable or Memory), so
+an agent can learn how to call them from `tools/list` alone. Prefer `pepperx_object_read_metadata`
+over `pepperx_object_read` when you only need to know what an object is; it avoids pulling the payload
+into the context window.
+
+There are no tools for search indexes. Create, query, and drop them with `FT.*` commands through
+`pepperx_command`; see [`SEARCH.md`](SEARCH.md).
+
+---
+
+## Structured values
+
+Hashes, lists, sets, sorted sets, streams, JSON documents, the probabilistic types, time series, and
+vector sets are read and written as their JSON envelope. The format and its rules are in
+[`DATA_TYPES.md`](DATA_TYPES.md#envelopes-by-type).
+
+### Reading
+
+`pepperx_object_read` on a structured key returns:
+
+```json
+{
+  "Key": "user:1",
+  "ExtentId": "ext_...",
+  "ValueType": "Hash",
+  "Version": 7,
+  "MemberCount": 2,
+  "Truncated": false,
+  "ExpiresUtc": null,
+  "ContentType": "application/vnd.pepperx.value+json",
+  "Value": { "Type": "Hash", "Encoding": "Utf8", "Count": 2, "Value": { "name": "Ada", "visits": "42" } }
+}
+```
+
+`offset` and `count` page through the members. When the envelope is larger than `Mcp.MaxInlineBytes`
+the call fails with a message giving the envelope size and member count, so the agent can read it a
+page at a time. A string read returns `Key`, `ExtentId`, `SizeBytes`, `Sha256`, `ContentType`,
+`ValueType` (`String`), `Version`, and `DataBase64`. See
+[`DATA_TYPES.md`](DATA_TYPES.md#reading-a-structured-value).
+
+### Writing
+
+`pepperx_object_write` with `value` writes a structured value, replacing whatever the key held, the
+way Redis `SET` does. `value` can be the whole envelope as `pepperx_object_read` returned it:
+
+```json
+{ "container": "app", "key": "user:1",
+  "value": { "Type": "Hash", "Value": { "name": "Ada", "visits": "42" } } }
+```
+
+or, with `valueType`, only its inner value:
+
+```json
+{ "container": "app", "key": "queue", "valueType": "List", "value": ["job-1", "job-2"] }
+```
+
+The `valueType` argument accepts `Hash`, `List`, `Set`, `SortedSet`, `Stream`, and `Json`. To write a
+probabilistic type, time series, or vector set, send its whole envelope as `value` and leave
+`valueType` out. The result is the write response with `ValueType`, `Version`, and `MemberCount`; an
+envelope with no members deletes the key and the result has `Deleted: true`. Any write with
+`dataBase64` stores a string, whatever its `contentType`. See
+[`DATA_TYPES.md`](DATA_TYPES.md#writing-a-structured-value).
+
+To change part of a structured value, use `pepperx_command` (`HSET`, `RPUSH`, `ZADD`, `JSON.SET`, ...)
+instead of rewriting it.
+
+---
+
+## Commands and transactions
+
+`pepperx_command` runs one command against one key, atomically, through the same engine RESP uses.
+The container is created if it does not exist.
+
+```json
+{ "container": "app", "key": "user:1", "command": "HINCRBY", "arguments": ["visits", 1] }
+```
+
+returns `{ "Reply": 43 }`. The key goes in `key`, never in `arguments`, which hold the command's
+remaining arguments in Redis order as JSON strings or numbers. Extra keys of multi-key commands
+(`SMOVE`, `LMOVE`, `RENAME`, `ZUNIONSTORE`) are arguments and must be in the same container. Keyless
+commands (`KEYS`, `SCAN`, `DBSIZE`, `RANDOMKEY`, `FLUSHDB`, `FT.*`, `TS.MGET`, `TS.MRANGE`,
+`TS.MREVRANGE`, `TS.QUERYINDEX`) omit `key`. A subcommand is part of `command` (`"XGROUP CREATE"`).
+With `"argumentEncoding": "Base64"`, every string argument is base64 of the bytes to send. A reply
+holding bytes that are not UTF-8 adds `"ReplyEncoding": "Base64"`. The reply mapping is the table in
+[`DATA_TYPES.md`](DATA_TYPES.md#reply-mapping).
+
+`pepperx_transaction` runs several commands atomically and isolated:
+
+```json
+{ "container": "shop",
+  "watch": [ { "key": "stock:42", "version": 17 } ],
+  "commands": [
+    { "key": "stock:42", "command": "DECRBY", "arguments": [1] },
+    { "key": "orders", "command": "RPUSH", "arguments": ["order-981"] } ] }
+```
+
+It returns `{ "Executed": true, "Replies": [6, 12] }`, or `{ "Executed": false, "Replies": null }`
+when a watched key changed and nothing ran. `version` comes from `pepperx_object_read` or
+`pepperx_object_read_metadata`; `0` means the key did not exist. A runtime error in one command
+appears in its place as `{ "Error": "..." }` and the others still run, as in Redis; a command that
+does not parse cancels the whole transaction (`EXECABORT`). See
+[`DATA_TYPES.md`](DATA_TYPES.md#transactions).
+
+Blocking commands (`BLPOP` and the rest, and `XREAD`/`XREADGROUP` with `BLOCK`), pub/sub, connection,
+server, scripting, and `MULTI`/`EXEC`/`WATCH` are refused with `CommandNotAllowed`.
+
+### Binary keys and the empty key
+
+Keys are byte strings, as in Redis, and follow the REST rules
+([binary keys](REST_API.md#binary-keys-and-the-empty-key)):
+
+- A key that is not valid UTF-8 goes in `keyBase64` instead of `key`, on the object tools, on
+  `pepperx_command`, and in each `watch` and `commands` entry of `pepperx_transaction`. `key` and
+  `keyBase64` that name different keys, or `keyBase64` that is not valid base64, fail with a tool error.
+- Results that carry such a key have `Key` null and `KeyBase64` with its bytes.
+- `pepperx_command` and `pepperx_transaction` accept the empty key as `"key": ""`; an absent or null
+  `key` means a keyless command. The object tools refuse `""` with a tool error that points to
+  `pepperx_command`.
+
+```json
+{ "container": "app", "keyBase64": "dXNlcjr/AA==", "command": "GET" }
+{ "container": "app", "key": "", "command": "SET", "arguments": ["v"] }
+```
+
+---
+
+## Backups
+
+The backup tools are the MCP form of the backup routes; [`BACKUPS.md`](BACKUPS.md) explains what a
+backup holds and what restoring does.
+
+- `pepperx_backup_create` returns the completed backup record: `Id`, `Name`, `Scope`,
+  `ContainerId`, `ContainerName`, `State` (`Creating`, `Completed`, `Failed`), `NodeId`,
+  `CreatedUtc`, `CompletedUtc`, `ExpiresUtc`, `ObjectCount`, `TotalBytes`, `ExtentCount`,
+  `PlannedObjects`, `ProcessedObjects`, `Progress`, `ExportLocation`, `Error`, and `LastUpdateUtc`.
+  `retentionDays: 0` keeps it until deleted; omitted, `Backups.RetentionDays` applies.
+- `pepperx_backup_restore` restores into the original containers, or into `targetContainer`
+  (created when missing). For a whole-node backup holding several containers, `sourceContainer` picks
+  one. `clearTarget: true` deletes every object in each restored container first. The result is
+  `{ BackupId, ObjectsRestored, StructuredRestored, ExpiredSkipped, Failed, BytesRestored,
+  Registered, Containers, Warnings, DurationMs }`.
+
+A Memory-mode node refuses every backup tool with a `NotSupportedInMode` error.
+
+---
+
+## Memory mode
+
+`pepperx_memory_stats` returns the memory report of a Memory-mode node: `MaxMemoryBytes`,
+`UsedBytes`, `EntryBytes`, `StagedBytes`, `UsedMemoryRssBytes`, `BytesByType`, `KeysByType`,
+`EvictionPolicy`, `EvictionSampleSize`, `MaxObjectBytes`, the active-expiry settings, `LockStripes`,
+per-container `Containers`, request-history counts, and the eviction, expiry, out-of-memory, and
+keyspace hit and miss counters. `pepperx_memory_top_keys` returns `{ Applicable, Mode, KeysScanned,
+Keys }`, each key with `Container`, `Key`, `ValueType`, `AccountedBytes`, `MemberCount`, `ExpiresUtc`,
+and `IdleSeconds`.
+
+`pepperx_memory_update` changes the limit (`maxMemoryBytes`: `0` for 75% of available memory, or 16
+MiB to 1 TiB), the policy (`evictionPolicy`: `noeviction`, `allkeys-lru`, `allkeys-lfu`,
+`allkeys-random`, `volatile-lru`, `volatile-lfu`, `volatile-random`, `volatile-ttl`), or the sample
+size (`evictionSampleSize`, 1 to 64) at once, saves the change to the settings file, and returns the
+memory report. The active-expiry settings are not exposed here; change them over REST or WebSockets.
+
+On a Durable node the two reports return `Applicable: false` and `pepperx_memory_update` fails with
+`NotSupportedInMode`. See [`MEMORY_MODE.md`](MEMORY_MODE.md#configuration).
+
+---
+
+## Analytics
+
+`pepperx_analytics` reads the node's built-in analytics: request counts, errors, throughput, latency
+(time to first byte and total), gauges, slow requests, and top keys, for every protocol. Its
+`Result` is the body the matching REST route returns
+(`GET /v1.0/admin/analytics/{view}`); what the fields mean is in [`ANALYTICS.md`](ANALYTICS.md).
+
+| Argument | Views | Notes |
+|---|---|---|
+| `view` | | Required. `series`, `breakdown`, `histogram`, `gauges`, `live`, `slowRequests`, `topKeys`, `catalog` |
+| `range` | windowed views | `hour`, `day` (default), `week`, `month` |
+| `fromUtc`, `toUtc` | windowed views | A custom window instead of `range` |
+| `bucketMinutes` | windowed views | 1, 15, 60, or 360 |
+| `protocol` | windowed views | `Rest`, `S3`, `Resp`, `Websocket`, `McpHttp`, `McpTcp`, comma-separated |
+| `operation`, `container`, `node`, `statusClass` | windowed views | Filters |
+| `groupBy`, `top` | `series`, `breakdown`, `gauges` | Groups past `top` (default 8) merge into `(other)` |
+| `latency`, `excludeBlocking` | `series`, `breakdown` | `ttfb` or `total` (default); blocking RESP commands are left out of latency by default |
+| `metric` | `series`, `gauges` | `requests`, `errors`, `latency`, `throughput`; or gauge names for `gauges` |
+| `orderBy`, `limit` | `breakdown`, `slowRequests`, `topKeys` | `count`, `errors`, `errorRate`, `p99`, `bytes` |
+| `measure` | `histogram` | `ttfb`, `total`, `requestBytes`, `responseBytes` |
+| `maxUploads` | `live` | 1 to 100, default 20 |
+
+```json
+{ "name": "pepperx_analytics", "arguments": { "view": "breakdown", "groupBy": "operation", "orderBy": "p99", "range": "day" } }
+```
+
+The schema has `additionalProperties: false`, and the description explains each view, the ranges,
+what time to first byte means on each protocol, and that keys appear only while
+`Analytics.CaptureKeys` is on, so an agent can use the tool from `tools/list` alone. There is no reset
+tool; clearing analytics is REST only. MCP calls are themselves recorded, as protocol `McpHttp` or
+`McpTcp` with the tool name as the operation.
 
 ---
 
@@ -179,48 +432,55 @@ when you only need to know what an object is — it avoids pulling the payload i
 
 ### Argument names are camelCase
 
-The published schemas declare camelCase (`dataBase64`, `labelsFilter`, `noOverwrite`) and arguments
-are validated against them. An argument the schema does not declare is rejected before the tool runs,
-with a tool error (`isError: true`) naming the argument (`... has unexpected property 'labelsFilter'`),
-so the model can read the message and correct the call. This covers a typo, the
-wrong casing, or a filter the tool does not support. A missing required argument, a value of the wrong
-type, and a non-string tag value are rejected the same way. Either way the call fails loudly instead of
-running with part of its input silently ignored.
+The published schemas declare camelCase (`dataBase64`, `labelsFilter`, `noOverwrite`, `valueType`)
+and arguments are validated against them. An argument the schema does not declare (a typo, the
+wrong casing, or a filter the tool does not support) is rejected before the tool runs, with a tool
+error (`isError: true`) naming the argument (`... has unexpected property 'labelsFilter'`), so the
+model can read the message and correct the call. A missing required argument, a value of the wrong
+type, and a non-string tag value are rejected the same way. Either way the call fails instead of
+running with part of its input ignored.
+
+This follows MCP 2025-11-25 and 2026-07-28, the newest revisions the server negotiates, which list
+input validation errors among tool execution errors. It applies whatever revision a session
+negotiated (2025-06-18 and earlier listed invalid arguments as protocol errors).
 
 ### Filters are conjunctive
 
-`labelsFilter: ["metric","cpu"]` matches objects carrying **both** labels, and `tagsFilter` requires
-every listed pair to match. There is no "any of" — issue separate calls and merge if you need it.
+`labelsFilter: ["metric","cpu"]` matches objects carrying both labels, and `tagsFilter` requires
+every listed pair to match. There is no "any of"; issue separate calls and merge if you need it.
 
 ### Paging
 
 The enumerate, list, and search tools return one page at a time. When `EndOfResults` is `false`,
 pass the returned `ContinuationToken` back as `continuationToken`, with the same filters, to fetch the
-next page.
+next page. Enumeration results carry `ValueType` for every key; the MCP tools have no value-type
+filter (REST and WebSockets do).
 
 ### Results are structured
 
-Tool results carry the same JSON shapes the REST API returns, so
-[`REST_API.md`](REST_API.md) documents the fields. `pepperx_object_read` additionally returns
-`dataBase64` alongside the metadata.
+Tool results carry the same JSON shapes the REST API returns, with PascalCase property names and
+enums as their names (`"ValueType": "Hash"`), so [`REST_API.md`](REST_API.md) documents the fields.
+`pepperx_object_read` additionally returns `DataBase64` for a string, or `Value` for a structured
+value.
 
 ---
 
 ## Limits
 
-`Mcp.MaxInlineBytes` (8 MiB by default) caps what `pepperx_object_read` will return. Larger objects
-return an error directing you to the REST API rather than base64-encoding tens of megabytes into a
-JSON-RPC response — which would exhaust an agent's context window well before it exhausted the
-server's memory.
+`Mcp.MaxInlineBytes` (8 MiB by default) caps what `pepperx_object_read` will return, for a string
+payload and for a structured value's envelope. A larger string returns an error directing you to the
+REST API; a larger envelope returns an error asking you to page it with `offset` and `count`. Base64
+or JSON of tens of megabytes would fill an agent's context window long before it strained the server.
 
-Writes are bounded by the same limit, since the payload arrives base64-encoded in the request.
+Writes are bounded by the same limit, since the payload arrives in the request. A structured write is
+also capped by `Storage.MaxStructuredWriteBytes`.
 
 ---
 
 ## Errors
 
-Tool failures come back as MCP tool errors — a result with `isError: true` and a text explanation —
-rather than JSON-RPC protocol errors:
+Tool failures come back as MCP tool errors (a result with `isError: true` and a text explanation),
+not as JSON-RPC protocol errors:
 
 ```json
 {
@@ -233,13 +493,30 @@ rather than JSON-RPC protocol errors:
 }
 ```
 
-This is deliberate: an agent should see a failed tool call as something it can react to and retry
-differently, not as a transport fault. Genuine protocol problems — an unknown method, a malformed
-request, arguments that violate the schema — do return JSON-RPC errors.
+An agent should see a failed tool call as something it can react to and retry differently, not as a
+transport fault. Genuine protocol problems (an unknown method or tool, or a malformed request such as
+`tools/call` without a `name`) do return JSON-RPC errors. Arguments that violate a tool's schema are
+tool errors, as described under [Argument names are camelCase](#argument-names-are-camelcase).
+
+When the failure carries a PepperX error code, the text starts with it, as `<Error>: <message>`. The
+codes added in 0.2.0:
+
+| Code | When |
+|---|---|
+| `CommandError` | A command returned a Redis error; the message is the Redis text (`CommandError: WRONGTYPE Operation against a key holding the wrong kind of value`), or a transaction was cancelled with `EXECABORT` |
+| `CommandNotAllowed` | The command cannot run through `pepperx_command` or `pepperx_transaction` |
+| `InvalidValueEnvelope` | A structured write's envelope is malformed; the message names the problem and its JSON path |
+| `InsufficientStorage` | Memory mode: the write would exceed the memory limit and nothing can be evicted |
+| `NotSupportedInMode` | A backup tool on a Memory-mode node, or `pepperx_memory_update` on a Durable node |
+
+An envelope larger than `Storage.MaxStructuredWriteBytes` fails with `TooLarge`. The empty key on an
+object tool, `key` and `keyBase64` naming different keys, and invalid `keyBase64` fail with `BadRequest`.
 
 ---
 
 ## See also
 
-- [`REST_API.md`](REST_API.md) — result shapes and the complete surface
+- [`REST_API.md`](REST_API.md): result shapes and the complete surface
+- [`DATA_TYPES.md`](DATA_TYPES.md): envelopes, the command interface, and reply mapping
+- [`BACKUPS.md`](BACKUPS.md) · [`MEMORY_MODE.md`](MEMORY_MODE.md) · [`SEARCH.md`](SEARCH.md)
 - [`S3_API.md`](S3_API.md) · [`RESP_API.md`](RESP_API.md) · [`WEBSOCKETS_API.md`](WEBSOCKETS_API.md)

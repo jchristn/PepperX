@@ -4,7 +4,7 @@
  * Two ways to edit the node's settings, both persisting to its configuration file: a form of common
  * operational knobs for convenience, and a full JSON editor covering every field. Either way the
  * change takes effect after a restart, because the server captures its configuration into services at
- * startup rather than reading it live — the Restart button exits the process so a container restart
+ * startup rather than reading it live; the Restart button exits the process so a container restart
  * policy applies it. Theme and language are separate: those live only in this browser.
  */
 
@@ -14,7 +14,9 @@ import { useTranslation } from 'react-i18next';
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import AutoRefresh from '@components/AutoRefresh.jsx';
-import ConfirmModal from '@components/ConfirmModal.jsx';
+import RestartModal from '@components/RestartModal.jsx';
+import StorageSettings from '@components/StorageSettings.jsx';
+import AnalyticsSettings from '@components/AnalyticsSettings.jsx';
 import DataTable from '@components/DataTable.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import CopyButton, { CopyableId } from '@components/CopyButton.jsx';
@@ -39,7 +41,7 @@ function toDraft(settings) {
 
 export default function SettingsView() {
   const { t } = useTranslation();
-  const { client, serverInfo, endpoint, theme, setTheme, locale, locales, setLocale, dismissSetup, notify } = useApp();
+  const { client, serverInfo, endpoint, theme, setTheme, locale, locales, setLocale, dismissSetup, notify, mode } = useApp();
   const formatters = useFormatters();
 
   const [settings, setSettings] = useState(null);
@@ -47,8 +49,8 @@ export default function SettingsView() {
   const [saving, setSaving] = useState(false);
   const [restartOpen, setRestartOpen] = useState(false);
 
-  // The full configuration document, edited as raw JSON so every field — including ones with no form
-  // control — is editable.
+  // The full configuration document, edited as raw JSON so every field (including ones with no form
+  // control) is editable.
   const [rawText, setRawText] = useState('');
   const [rawError, setRawError] = useState(null);
   const [rawBusy, setRawBusy] = useState(false);
@@ -117,18 +119,6 @@ export default function SettingsView() {
     }
   };
 
-  const restartNode = async () => {
-    setRestartOpen(false);
-    try {
-      await client.restartServer();
-      notify(t('settings.restarting'), 'info');
-    } catch (caught) {
-      // The node may drop the connection mid-response as it exits; that is success, not failure.
-      if (!caught.isNetworkError) notify(caught.message, 'danger');
-      else notify(t('settings.restarting'), 'info');
-    }
-  };
-
   return (
     <div className="page">
       <PageHeader title={t('settings.title')} subtitle={t('settings.subtitle')} />
@@ -178,20 +168,38 @@ export default function SettingsView() {
 
       <Card title={t('settings.storage')}>
         <dl className="detail-grid">
+          <dt>{t('mode.label')}</dt>
+          <dd>
+            <Badge tone={mode === 'Memory' ? 'warning' : 'info'}>{mode === 'Memory' ? t('mode.memory') : t('mode.durable')}</Badge>{' '}
+            <span className="muted">{mode === 'Memory' ? t('settings.modeMemoryShort') : t('settings.modeDurableShort')}</span>
+          </dd>
           <dt>{t('settings.storageDriver')}</dt>
           <dd>{settings?.StorageDriver ?? '—'}</dd>
-          <dt>{t('settings.storageDirectory')}</dt>
-          <dd className="mono break-all">{settings?.StorageDirectory ?? '—'}</dd>
-          <dt>{t('settings.verifyChecksum')}</dt>
-          <dd>{settings ? (settings.VerifyChecksumOnRead ? t('common.yes') : t('common.no')) : '—'}</dd>
-          <dt>{t('settings.database')}</dt>
-          <dd className="mono break-all">
-            {settings
-              ? `${settings.DatabaseType} · ${settings.DatabaseHostname}:${settings.DatabasePort}/${settings.DatabaseName}`
-              : '—'}
-          </dd>
+          {mode === 'Memory' ? null : (
+            <>
+              <dt>{t('settings.storageDirectory')}</dt>
+              <dd className="mono break-all">{settings?.StorageDirectory ?? '—'}</dd>
+              <dt>{t('settings.verifyChecksum')}</dt>
+              <dd>{settings ? (settings.VerifyChecksumOnRead ? t('common.yes') : t('common.no')) : '—'}</dd>
+              <dt>{t('settings.database')}</dt>
+              <dd className="mono break-all">
+                {settings
+                  ? `${settings.DatabaseType} · ${settings.DatabaseHostname}:${settings.DatabasePort}/${settings.DatabaseName}`
+                  : '—'}
+              </dd>
+            </>
+          )}
         </dl>
       </Card>
+
+      <StorageSettings
+        settings={settings}
+        onSaved={(updated) => {
+          if (updated) setSettings(updated);
+        }}
+      />
+
+      <AnalyticsSettings />
 
       <Card title={t('settings.cluster')}>
         <dl className="detail-grid">
@@ -338,15 +346,7 @@ export default function SettingsView() {
         </div>
       </Card>
 
-      <ConfirmModal
-        open={restartOpen}
-        danger
-        title={t('settings.restart')}
-        message={t('settings.restartConfirm')}
-        confirmLabel={t('settings.restart')}
-        onConfirm={restartNode}
-        onCancel={() => setRestartOpen(false)}
-      />
+      <RestartModal open={restartOpen} onClose={() => setRestartOpen(false)} />
 
       <Card title={t('settings.appearance')}>
         <div className="form-field">

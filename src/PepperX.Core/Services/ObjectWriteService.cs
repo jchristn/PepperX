@@ -9,6 +9,7 @@ namespace PepperX.Core.Services
     using System.Threading.Tasks;
     using PepperX.Core.Caching;
     using PepperX.Core.Database;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
@@ -29,6 +30,16 @@ namespace PepperX.Core.Services
     /// </summary>
     public sealed class ObjectWriteService
     {
+        #region Public-Members
+
+        /// <summary>
+        /// The refusal the object operations of REST, S3, WebSockets, and MCP return for the empty key (D40), which
+        /// only RESP and the command interface can address.
+        /// </summary>
+        public static string EmptyKeyMessage => "The empty key is reachable only over RESP and the command interface.";
+
+        #endregion
+
         #region Private-Members
 
         private readonly PepperXSerializer _Serializer = new PepperXSerializer();
@@ -119,7 +130,7 @@ namespace PepperX.Core.Services
                 if (payload == null) throw new ArgumentNullException(nameof(payload));
 
                 Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
-                ValidateKey(key);
+                ValidateKey(key, false);
                 List<string> normalizedLabels = NormalizeLabels(labels);
                 Dictionary<string, string> normalizedTags = tags ?? new Dictionary<string, string>();
                 ValidateMetadata(normalizedLabels, normalizedTags, metadataObject);
@@ -138,41 +149,47 @@ namespace PepperX.Core.Services
                 Extent extent;
                 bool replaced;
                 byte[]? capturedPayload = null;
+
+                // D37: the intent row names the file before it exists, so no file is ever without a row.
+                string? intentLocation = await RecordIntentAsync(container.Id, key, header.ExtentId, token).ConfigureAwait(false);
+                bool committed = false;
+                string? writtenLocation = intentLocation;
                 try
                 {
                     ExtentWriteResult result = await _Storage.WriteAsync(header, capture ?? payload, token).ConfigureAwait(false);
+                    writtenLocation = result.Location;
 
                     if (result.SizeBytes > _StorageSettings.MaxObjectBytes)
                     {
-                        await _Storage.DeleteAsync(result.Location, token).ConfigureAwait(false);
                         throw new ObjectTooLargeException("Payload exceeds the maximum object size of " + _StorageSettings.MaxObjectBytes + " bytes.");
                     }
 
                     extent = BuildExtent(container, key, contentType, result, metadataObject != null, normalizedLabels, normalizedTags, header);
                     extent.Etag = etagOverride;
                     extent.ExpiresUtc = expiresUtc;
+                    if (intentLocation != null) extent.State = ExtentStateEnum.Pending;
 
-                    try
+                    string? oldId = null;
+                    if (noOverwrite)
                     {
-                        if (noOverwrite)
-                        {
-                            await _Db.Extents.CreateAsync(extent, token).ConfigureAwait(false);
-                            replaced = false;
-                        }
-                        else
-                        {
-                            string? oldId = await ReplaceWithRetryAsync(extent, token).ConfigureAwait(false);
-                            replaced = oldId != null;
-                            if (oldId != null) FinishOldExtent(oldId);
-                        }
+                        await _Db.Extents.CreateAsync(extent, token).ConfigureAwait(false);
+                        replaced = false;
                     }
-                    catch (Exception)
+                    else
                     {
-                        await SafeDeleteAsync(result.Location).ConfigureAwait(false);
-                        throw;
+                        oldId = await ReplaceWithRetryAsync(extent, token).ConfigureAwait(false);
+                        replaced = oldId != null;
                     }
+                    committed = true;
+                    extent.State = ExtentStateEnum.Active;
+                    if (oldId != null) FinishOldExtent(oldId);
 
                     if (capture != null && !capture.TryGetCapturedPayload(out capturedPayload)) capturedPayload = null;
+                }
+                catch (Exception) when (!committed)
+                {
+                    await AbandonWriteAsync(intentLocation != null, header.ExtentId, writtenLocation).ConfigureAwait(false);
+                    throw;
                 }
                 finally
                 {
@@ -180,7 +197,23 @@ namespace PepperX.Core.Services
                 }
 
                 PopulateCacheOnWrite(container, key, extent, capturedPayload, metadataObject);
-                _Events?.Publish(ObjectEventTypeEnum.Written, container.Id, container.Name, key, extent.Id, extent.SizeBytes, extent.ExpiresUtc);
+                if (_Events != null && _Events.Active)
+                {
+                    // Created and Version as documented for every Written event (a write that replaced nothing created the key).
+                    _Events.Publish(new ObjectEvent
+                    {
+                        EventType = ObjectEventTypeEnum.Written,
+                        ContainerId = container.Id,
+                        ContainerName = container.Name,
+                        Key = key,
+                        ExtentId = extent.Id,
+                        SizeBytes = extent.SizeBytes,
+                        ExpiresUtc = extent.ExpiresUtc,
+                        Version = extent.Version,
+                        Created = !replaced,
+                        TimestampUtc = DateTime.UtcNow
+                    });
+                }
                 ObjectWriteResponse __response = BuildResponse(extent, replaced);
                 PepperXTelemetry.AddObjectBytesWritten(__response.SizeBytes);
                 return __response;
@@ -194,6 +227,110 @@ namespace PepperX.Core.Services
             finally
             {
                 PepperXTelemetry.RecordObject("write", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+            }
+        }
+
+        /// <summary>
+        /// Create or replace a structured value from its JSON envelope (D12; REST <c>PUT /object</c> with
+        /// <c>Content-Type: application/vnd.pepperx.value+json</c>, S3 <c>PutObject</c>, WebSocket <c>ObjectWrite</c>,
+        /// MCP <c>pepperx_object_write</c>). The key's existing value of any type is replaced, as <c>SET</c> replaces
+        /// any value; labels, tags, and expiry are set as for a string write. An envelope with no members deletes the
+        /// key (a stream with groups is kept).
+        /// </summary>
+        /// <param name="engine">The data-type engine that stores the value.</param>
+        /// <param name="containerName">Container name; the container must exist.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="body">The envelope JSON, read to its end and capped by <c>Storage.MaxStructuredWriteBytes</c>.</param>
+        /// <param name="labels">Labels, or null.</param>
+        /// <param name="tags">Tags, or null.</param>
+        /// <param name="metadataObject">Freeform metadata object, or null.</param>
+        /// <param name="noOverwrite">When true, fail if the key already exists.</param>
+        /// <param name="source">Calling protocol.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <param name="expiry">Expiry, or null for <see cref="ObjectExpiry.Default"/>.</param>
+        /// <returns>The write result; <see cref="ObjectWriteResponse.Deleted"/> is true when the envelope was empty.</returns>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        /// <exception cref="ObjectTooLargeException">The envelope exceeds <c>Storage.MaxStructuredWriteBytes</c>, or a key or metadata limit is exceeded.</exception>
+        /// <exception cref="InvalidValueEnvelopeException">The envelope is malformed.</exception>
+        /// <exception cref="ObjectAlreadyExistsException">The key exists and no-overwrite was requested.</exception>
+        public async Task<ObjectWriteResponse> WriteStructuredAsync(
+            PepperX.Core.DataTypes.Engine.IValueEngine engine,
+            string containerName,
+            string key,
+            Stream body,
+            List<string>? labels,
+            Dictionary<string, string>? tags,
+            object? metadataObject,
+            bool noOverwrite,
+            CommandSourceEnum source,
+            CancellationToken token = default,
+            ObjectExpiry? expiry = null)
+        {
+            long __ts = Stopwatch.GetTimestamp();
+            using Activity? __act = PepperXTelemetry.StartActivity("object.write_structured", ActivityKind.Internal);
+            bool __ok = true;
+            try
+            {
+                if (engine == null) throw new ArgumentNullException(nameof(engine));
+                if (body == null) throw new ArgumentNullException(nameof(body));
+
+                Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
+                ValidateKey(key, false);
+                List<string> normalizedLabels = NormalizeLabels(labels);
+                Dictionary<string, string> normalizedTags = tags ?? new Dictionary<string, string>();
+                ValidateMetadata(normalizedLabels, normalizedTags, metadataObject);
+
+                long cap = _StorageSettings.MaxStructuredWriteBytes;
+                byte[] json = await ReadBoundedAsync(body, cap, token).ConfigureAwait(false);
+                PepperX.Core.DataTypes.Envelopes.ValueEnvelope envelope = PepperX.Core.DataTypes.Envelopes.ValueEnvelopeReader.Read(json, cap);
+                DateTime? expiresUtc = await ResolveExpiryAsync(container, key, expiry ?? ObjectExpiry.Default, token).ConfigureAwait(false);
+                bool existed = await _Db.Extents.ExistsActiveAsync(container.Id, key, token).ConfigureAwait(false);
+
+                PepperX.Core.DataTypes.Engine.DataTypeContext context = new PepperX.Core.DataTypes.Engine.DataTypeContext(
+                    new PepperX.Core.DataTypes.Engine.DataTypeContainer(container.Id, container.Name, container.RespDatabaseIndex));
+                context.Source = source;
+
+                // The expiry is resolved here (container default included), so the engine must not apply the default
+                // again: NoDefaultTtl keeps an explicit "never expires" from turning into the default TTL.
+                PepperX.Core.DataTypes.Engine.ValueReplaceRequest request = new PepperX.Core.DataTypes.Engine.ValueReplaceRequest
+                {
+                    Key = key,
+                    Envelope = envelope,
+                    Labels = normalizedLabels,
+                    Tags = normalizedTags,
+                    MetadataObject = metadataObject,
+                    ExpiresUtc = expiresUtc,
+                    NoDefaultTtl = true,
+                    NoOverwrite = noOverwrite
+                };
+                PepperX.Core.DataTypes.Engine.ValueReplaceResult result = await engine.ValueReplaceAsync(context, request, token).ConfigureAwait(false);
+
+                ObjectWriteResponse response = new ObjectWriteResponse
+                {
+                    ExtentId = result.ExtentId ?? String.Empty,
+                    Key = key,
+                    ContainerId = container.Id,
+                    SizeBytes = result.MemberBytes,
+                    ContentType = Constants.ValueEnvelopeContentType,
+                    Replaced = existed,
+                    ValueType = envelope.ValueType,
+                    Version = result.Version,
+                    ExpiresUtc = result.Deleted ? null : expiresUtc,
+                    MemberCount = result.MemberCount,
+                    Deleted = result.Deleted
+                };
+                PepperXTelemetry.AddObjectBytesWritten(json.LongLength);
+                return response;
+            }
+            catch (Exception __ex)
+            {
+                __ok = false;
+                PepperXTelemetry.RecordException(__act, __ex);
+                throw;
+            }
+            finally
+            {
+                PepperXTelemetry.RecordObject("write_structured", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
             }
         }
 
@@ -245,28 +382,31 @@ namespace PepperX.Core.Services
 
                     Extent newExtent;
                     byte[]? capturedPayload = null;
+                    string? intentLocation = await RecordIntentAsync(container.Id, key, header.ExtentId, token).ConfigureAwait(false);
+                    bool committed = false;
+                    string? writtenLocation = intentLocation;
                     try
                     {
                         ExtentWriteResult result = await _Storage.WriteAsync(header, (Stream?)capture ?? handle.Payload, token).ConfigureAwait(false);
+                        writtenLocation = result.Location;
                         newExtent = BuildExtent(container, key, existing.ContentType, result, metadataObject != null, labels, tags, header);
                         newExtent.Etag = existing.Etag;
                         newExtent.ExpiresUtc = existing.ExpiresUtc;
+                        if (intentLocation != null) newExtent.State = ExtentStateEnum.Pending;
 
                         await handle.DisposeAsync().ConfigureAwait(false);
 
-                        string? oldId;
-                        try
-                        {
-                            oldId = await ReplaceWithRetryAsync(newExtent, token).ConfigureAwait(false);
-                        }
-                        catch (Exception)
-                        {
-                            await SafeDeleteAsync(result.Location).ConfigureAwait(false);
-                            throw;
-                        }
+                        string? oldId = await ReplaceWithRetryAsync(newExtent, token).ConfigureAwait(false);
+                        committed = true;
+                        newExtent.State = ExtentStateEnum.Active;
 
                         if (oldId != null) FinishOldExtent(oldId);
                         if (capture != null && !capture.TryGetCapturedPayload(out capturedPayload)) capturedPayload = null;
+                    }
+                    catch (Exception) when (!committed)
+                    {
+                        await AbandonWriteAsync(intentLocation != null, header.ExtentId, writtenLocation).ConfigureAwait(false);
+                        throw;
                     }
                     finally
                     {
@@ -290,9 +430,173 @@ namespace PepperX.Core.Services
             }
         }
 
+        /// <summary>
+        /// Check a key exactly as an object write does (non-empty, within <c>Storage.MaxKeyBytes</c>), for a caller that
+        /// writes through another path (the S3 structured-value copy, which runs on the data-type engine).
+        /// </summary>
+        /// <param name="key">Object key.</param>
+        /// <exception cref="ArgumentException">The key is empty.</exception>
+        /// <exception cref="ObjectTooLargeException">The key exceeds <c>Storage.MaxKeyBytes</c>.</exception>
+        public void ValidateWriteKey(string key)
+        {
+            ValidateKey(key, false);
+        }
+
+        /// <summary>
+        /// Write a string's extent file without touching the database, for a caller that inserts the row inside
+        /// its own transaction (the Durable engine, which holds the key lock, D8 and D10). The key, metadata, and
+        /// size ceilings are checked as in <see cref="WriteAsync"/>, except that the empty key is allowed (D40). After the caller commits, call
+        /// <see cref="CompleteStaged"/>; if it rolls back, call <see cref="AbandonStagedAsync"/> (the janitor's
+        /// orphan pass is the backstop).
+        /// </summary>
+        /// <param name="container">Container (already resolved by the caller).</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="payload">Payload.</param>
+        /// <param name="contentType">Content type, or null.</param>
+        /// <param name="labels">Labels, or null.</param>
+        /// <param name="tags">Tags, or null.</param>
+        /// <param name="metadataObject">Freeform metadata object, or null.</param>
+        /// <param name="expiresUtc">Absolute expiry, or null for none (the caller resolves defaults and
+        /// <c>KEEPTTL</c>).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The staged write.</returns>
+        /// <exception cref="ObjectTooLargeException">The payload, key, or metadata exceeds a limit.</exception>
+        public Task<StagedObjectWrite> StageAsync(Container container, string key, byte[] payload, string? contentType, List<string>? labels, Dictionary<string, string>? tags, object? metadataObject, DateTime? expiresUtc, CancellationToken token = default)
+        {
+            return StageAsync(container, key, payload, contentType, labels, tags, metadataObject, expiresUtc, false, token);
+        }
+
+        /// <summary>
+        /// Stage a write as <see cref="StageAsync(Container, string, byte[], string?, List{string}?, Dictionary{string, string}?, object?, DateTime?, CancellationToken)"/>,
+        /// optionally leaving the file's flush to disk to the caller, which must call
+        /// <see cref="IExtentStorageDriver.FlushAsync"/> with <see cref="Extent.StorageLocation"/> before it commits the
+        /// row (the data-type engine flushes every string a command or transaction wrote at once).
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="payload">Payload.</param>
+        /// <param name="contentType">Content type, or null.</param>
+        /// <param name="labels">Labels, or null.</param>
+        /// <param name="tags">Tags, or null.</param>
+        /// <param name="metadataObject">Metadata object, or null.</param>
+        /// <param name="expiresUtc">Expiry, or null.</param>
+        /// <param name="deferFlush">Leave the flush to disk to the caller.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The staged write.</returns>
+        public async Task<StagedObjectWrite> StageAsync(Container container, string key, byte[] payload, string? contentType, List<string>? labels, Dictionary<string, string>? tags, object? metadataObject, DateTime? expiresUtc, bool deferFlush, CancellationToken token = default)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (payload == null) throw new ArgumentNullException(nameof(payload));
+            ValidateKey(key, true);
+            if (payload.LongLength > _StorageSettings.MaxObjectBytes)
+                throw new ObjectTooLargeException("Payload exceeds the maximum object size of " + _StorageSettings.MaxObjectBytes + " bytes.");
+
+            List<string> normalizedLabels = NormalizeLabels(labels);
+            Dictionary<string, string> normalizedTags = tags != null ? new Dictionary<string, string>(tags) : new Dictionary<string, string>();
+            ValidateMetadata(normalizedLabels, normalizedTags, metadataObject);
+
+            ExtentHeader header = BuildHeader(container, key, contentType, normalizedLabels, normalizedTags, metadataObject, null, expiresUtc);
+            string? intentLocation = await RecordIntentAsync(container.Id, key, header.ExtentId, token).ConfigureAwait(false);
+            ExtentWriteResult result;
+            try
+            {
+                using (MemoryStream ms = new MemoryStream(payload, false))
+                {
+                    result = await _Storage.WriteAsync(header, ms, deferFlush, token).ConfigureAwait(false);
+                }
+            }
+            catch (Exception)
+            {
+                await AbandonWriteAsync(intentLocation != null, header.ExtentId, intentLocation).ConfigureAwait(false);
+                throw;
+            }
+
+            Extent extent = BuildExtent(container, key, contentType, result, metadataObject != null, normalizedLabels, normalizedTags, header);
+            extent.ExpiresUtc = expiresUtc;
+
+            // The caller's transaction consumes the intent row as it inserts the extent (D37).
+            if (intentLocation != null) extent.State = ExtentStateEnum.Pending;
+            PepperXTelemetry.AddObjectBytesWritten(extent.SizeBytes);
+            return new StagedObjectWrite(container, extent, payload, metadataObject);
+        }
+
+        /// <summary>
+        /// Finish a staged write after its row committed: populate the container cache, publish <c>Written</c>,
+        /// and destroy the extents the write replaced (in the background, as <see cref="WriteAsync"/> does).
+        /// </summary>
+        /// <param name="staged">Staged write.</param>
+        /// <param name="replaced">Rows the write tombstoned in the caller's transaction, or null.</param>
+        public void CompleteStaged(StagedObjectWrite staged, IReadOnlyList<Extent>? replaced)
+        {
+            if (staged == null) throw new ArgumentNullException(nameof(staged));
+            staged.Extent.State = ExtentStateEnum.Active;
+            long ceiling = staged.Container.Cache.MaxCacheableObjectBytes;
+            byte[]? captured = staged.Container.Cache.Enabled && ceiling > 0 && staged.Payload.LongLength <= ceiling ? staged.Payload : null;
+            PopulateCacheOnWrite(staged.Container, staged.Extent.Key, staged.Extent, captured, staged.MetadataObject);
+            if (replaced != null)
+            {
+                foreach (Extent old in replaced) FinishOldExtent(old);
+            }
+            if (staged.Command == null)
+            {
+                _Events?.Publish(ObjectEventTypeEnum.Written, staged.Container.Id, staged.Container.Name, staged.Extent.Key, staged.Extent.Id, staged.Extent.SizeBytes, staged.Extent.ExpiresUtc);
+                return;
+            }
+            if (_Events == null || !_Events.Active) return;
+            _Events.Publish(StagedEvent(staged, ObjectEventTypeEnum.Written, staged.Command));
+            if (staged.ExpiryCommand != null) _Events.Publish(StagedEvent(staged, ObjectEventTypeEnum.ExpiryChanged, staged.ExpiryCommand));
+        }
+
+        /// <summary>
+        /// Remove the extent file of a staged write whose transaction rolled back.
+        /// </summary>
+        /// <param name="staged">Staged write.</param>
+        /// <returns>Task.</returns>
+        public Task AbandonStagedAsync(StagedObjectWrite staged)
+        {
+            if (staged == null) throw new ArgumentNullException(nameof(staged));
+            return AbandonWriteAsync(staged.Extent.State == ExtentStateEnum.Pending, staged.Extent.Id, staged.Extent.StorageLocation);
+        }
+
         #endregion
 
         #region Private-Methods
+
+        private static ObjectEvent StagedEvent(StagedObjectWrite staged, ObjectEventTypeEnum type, string command)
+        {
+            return new ObjectEvent
+            {
+                EventType = type,
+                ContainerId = staged.Container.Id,
+                ContainerName = staged.Container.Name,
+                Key = staged.Extent.Key,
+                ExtentId = staged.Extent.Id,
+                SizeBytes = staged.Extent.SizeBytes,
+                ValueType = ValueTypeEnum.String,
+                Command = command,
+                Reason = type == ObjectEventTypeEnum.Written ? staged.Reason : null,
+                Version = staged.Extent.Version,
+                ExpiresUtc = staged.Extent.ExpiresUtc,
+                Created = type == ObjectEventTypeEnum.Written && staged.Created,
+                TimestampUtc = DateTime.UtcNow
+            };
+        }
+
+        private void FinishOldExtent(Extent old)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await _DeleteService.FinishTombstonedAsync(old, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    // The janitor finishes tombstones it finds later.
+                    _Logging?.Debug(_Header + "finishing replaced extent " + old.Id + " failed: " + ex.Message);
+                }
+            });
+        }
 
         private void PopulateCacheOnWrite(Container container, string key, Extent extent, byte[]? capturedPayload, object? metadataObject)
         {
@@ -304,7 +608,9 @@ namespace PepperX.Core.Services
             // No usable capture (over-ceiling, or capture skipped for a 0 ceiling): drop any prior entry so a
             // stale extent id never lingers. The D1 coherence check would catch it on read regardless, but
             // dropping keeps the cache tidy.
-            if (capturedPayload == null)
+            // Structured values (M8-10) are never cached: they change in place under the same extent id, so the
+            // id-based coherence check cannot catch a stale copy.
+            if (capturedPayload == null || extent.ValueType != ValueTypeEnum.String)
             {
                 cache.Remove(key);
                 return;
@@ -326,7 +632,12 @@ namespace PepperX.Core.Services
                 Object = metadataObject,
                 HasMetadataObject = extent.HasMetadataObject,
                 CreatedUtc = extent.CreatedUtc,
-                ExpiresUtc = extent.ExpiresUtc
+                ExpiresUtc = extent.ExpiresUtc,
+                ValueType = extent.ValueType,
+                Version = extent.Version,
+                MemberCount = extent.MemberCount,
+                MemberBytes = extent.MemberBytes,
+                EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Public(extent.EncodingHint)
             };
 
             try
@@ -368,6 +679,39 @@ namespace PepperX.Core.Services
             });
         }
 
+        private async Task<string?> RecordIntentAsync(string containerId, string key, string extentId, CancellationToken token)
+        {
+            string? location = _Storage.ResolveLocation(containerId, extentId);
+            if (location == null) return null;
+            Extent intent = new Extent
+            {
+                Id = extentId,
+                ContainerId = containerId,
+                Key = key,
+                State = ExtentStateEnum.Pending,
+                StorageDriver = StorageDriverTypeEnum.Disk,
+                StorageLocation = location
+            };
+            bool recorded = await _Db.Extents.RecordPendingAsync(intent, token).ConfigureAwait(false);
+            return recorded ? location : null;
+        }
+
+        private async Task AbandonWriteAsync(bool intent, string extentId, string? location)
+        {
+            // File first, then the intent: a file never outlives the row naming it. If either step fails the
+            // intent stays and the janitor reclaims both after the pending timeout.
+            if (!String.IsNullOrEmpty(location)) await SafeDeleteAsync(location).ConfigureAwait(false);
+            if (!intent) return;
+            try
+            {
+                await _Db.Extents.DiscardPendingAsync(extentId, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _Logging?.Debug(_Header + "could not discard intent " + extentId + ", the janitor will: " + ex.Message);
+            }
+        }
+
         private async Task SafeDeleteAsync(string location)
         {
             try
@@ -380,10 +724,31 @@ namespace PepperX.Core.Services
             }
         }
 
-        private void ValidateKey(string key)
+        private static async Task<byte[]> ReadBoundedAsync(Stream body, long cap, CancellationToken token)
         {
-            if (String.IsNullOrEmpty(key)) throw new ArgumentException("Object key must not be empty.", nameof(key));
-            if (Encoding.UTF8.GetByteCount(key) > _StorageSettings.MaxKeyBytes)
+            // The envelope is parsed in memory (D25), so the body is read only up to the cap plus one byte: a larger
+            // body is refused without buffering the rest of it.
+            using (MemoryStream ms = new MemoryStream())
+            {
+                byte[] buffer = new byte[65536];
+                while (true)
+                {
+                    int read = await body.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false);
+                    if (read <= 0) break;
+                    ms.Write(buffer, 0, read);
+                    if (ms.Length > cap) throw new ObjectTooLargeException("The value envelope exceeds Storage.MaxStructuredWriteBytes (" + cap + " bytes).");
+                }
+                return ms.ToArray();
+            }
+        }
+
+        private void ValidateKey(string key, bool allowEmpty)
+        {
+            // The engine path (RESP and the command interface) allows the empty key (D40); the object operations do
+            // not, and their protocol handlers refuse it first with EmptyKeyMessage.
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (key.Length == 0 && !allowEmpty) throw new ArgumentException(EmptyKeyMessage);
+            if (RedisKeyCodec.GetByteCount(key) > _StorageSettings.MaxKeyBytes)
                 throw new ObjectTooLargeException("Object key exceeds the maximum of " + _StorageSettings.MaxKeyBytes + " bytes.");
         }
 
@@ -495,7 +860,9 @@ namespace PepperX.Core.Services
                 Md5 = extent.Md5,
                 ContentType = extent.ContentType,
                 Replaced = replaced,
-                ExpiresUtc = extent.ExpiresUtc
+                ExpiresUtc = extent.ExpiresUtc,
+                ValueType = extent.ValueType,
+                Version = extent.Version
             };
         }
 

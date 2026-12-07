@@ -31,6 +31,13 @@ export default function useFormatters() {
       percent: (value, digits) => format.formatPercent(value, locale, digits),
       list: (items, type) => format.formatList(items, locale, type),
       ttl: (seconds) => format.formatTtl(seconds, locale),
+      count: (value) => format.formatCount(value, locale),
+      score: (value) => format.formatScore(value, locale),
+      streamId: (id) => format.formatStreamId(id, locale),
+      latency: (milliseconds) => format.formatLatency(milliseconds, locale),
+      rate: (value) => format.formatRate(value, locale),
+      byteRate: (value) => format.formatByteRate(value, locale),
+      percentOne: (value, options) => format.formatPercentOne(value, locale, options),
     }),
     [locale],
   );

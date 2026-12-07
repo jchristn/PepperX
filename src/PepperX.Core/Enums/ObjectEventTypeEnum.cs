@@ -29,6 +29,28 @@ namespace PepperX.Core.Enums
         /// An expired object was removed by the expiry sweeper. The object stopped being visible at its
         /// expiry time; this event is emitted when its storage is reclaimed.
         /// </summary>
-        Expired
+        Expired,
+
+        /// <summary>
+        /// A structured value (hash, list, set, sorted set, stream, or a Redis 8 type) was changed in place by a
+        /// command. The event carries the value type and the command (for example <c>hset</c>). Strings keep
+        /// emitting <see cref="Written"/>.
+        /// </summary>
+        Modified,
+
+        /// <summary>
+        /// A backup completed (D37). <see cref="Events.ObjectEvent.BackupId"/> names it.
+        /// </summary>
+        BackupCreated,
+
+        /// <summary>
+        /// A backup was deleted, by request or by retention (D37).
+        /// </summary>
+        BackupDeleted,
+
+        /// <summary>
+        /// A backup was restored (D37). Each restored object also emits <see cref="Written"/>.
+        /// </summary>
+        BackupRestored
     }
 }

@@ -11,11 +11,15 @@ namespace PepperX.Server.Api.Websockets
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core;
+    using PepperX.Core.Analytics;
     using PepperX.Core.Database;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
@@ -23,6 +27,7 @@ namespace PepperX.Server.Api.Websockets
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
+    using PepperX.Server.Analytics;
     using SyslogLogging;
     using WatsonWebsocket;
     using WebsocketSettings = PepperX.Core.Settings.WebsocketSettings;
@@ -33,6 +38,27 @@ namespace PepperX.Server.Api.Websockets
     /// </summary>
     public sealed class WebsocketProtocolHandler
     {
+        #region Public-Members
+
+        /// <summary>
+        /// Backup service for the backup operations (D37), set by the host before <c>Start</c>; null answers them
+        /// with 501.
+        /// </summary>
+        public BackupService? Backups { get; set; } = null;
+
+        /// <summary>
+        /// Memory surface for the <c>Memory</c>, <c>MemoryTopKeys</c>, and <c>MemoryUpdate</c> operations (M14-02),
+        /// set by the host before <c>Start</c>; null answers them with 501.
+        /// </summary>
+        public MemoryAdminService? Memory { get; set; } = null;
+
+        /// <summary>
+        /// The node's storage mode, reported by the <c>Health</c> operation; set by the host before <c>Start</c>.
+        /// </summary>
+        public PepperX.Core.Enums.ServerModeEnum Mode { get; set; } = PepperX.Core.Enums.ServerModeEnum.Durable;
+
+        #endregion
+
         #region Private-Members
 
         private readonly PepperXSerializer _Serializer = new PepperXSerializer();
@@ -47,9 +73,11 @@ namespace PepperX.Server.Api.Websockets
         private readonly WebsocketSettings _Settings;
         private readonly NotificationSettings _Notifications;
         private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _PendingStarts = new ConcurrentDictionary<string, TaskCompletionSource<bool>>();
+        private AnalyticsHost? _Analytics = null;
         private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, ObjectEventSubscription>> _Subscriptions = new ConcurrentDictionary<Guid, ConcurrentDictionary<string, ObjectEventSubscription>>();
         private readonly string _Header = "[WebsocketProtocolHandler] ";
         private readonly LoggingModule? _Logging;
+        private readonly DataTypeService? _DataTypes;
 
         private WatsonWsServer? _Server;
 
@@ -71,9 +99,11 @@ namespace PepperX.Server.Api.Websockets
         /// <param name="settings">WebSocket settings.</param>
         /// <param name="notifications">Notification settings.</param>
         /// <param name="logging">Optional logging module.</param>
+        /// <param name="dataTypes">Data-type service for structured values and the command interface (D12, D13), or null.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public WebsocketProtocolHandler(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, SearchService search, StatisticsService statistics, ObjectEventBus? events, WebsocketSettings settings, NotificationSettings notifications, LoggingModule? logging)
+        public WebsocketProtocolHandler(ContainerService containers, ObjectWriteService writes, ObjectReadService reads, ObjectDeleteService deletes, ObjectExpiryService expiry, SearchService search, StatisticsService statistics, ObjectEventBus? events, WebsocketSettings settings, NotificationSettings notifications, LoggingModule? logging, DataTypeService? dataTypes = null)
         {
+            _DataTypes = dataTypes;
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
             _Writes = writes ?? throw new ArgumentNullException(nameof(writes));
             _Reads = reads ?? throw new ArgumentNullException(nameof(reads));
@@ -132,15 +162,43 @@ namespace PepperX.Server.Api.Websockets
 
         private void StartWith(List<string> hosts)
         {
+            // Analytics connection counts (M25.5) beside the telemetry ones.
             _Server = new WatsonWsServer(hosts, _Settings.Port, false);
             _Server.MessageReceived += OnMessageReceived;
-            _Server.ClientConnected += (_, _) => PepperXTelemetry.WsConnectionOpened();
+            _Server.ClientConnected += (_, _) =>
+            {
+                PepperXTelemetry.WsConnectionOpened();
+                _Analytics?.Recorder.ConnectionOpened(AnalyticsProtocolEnum.Websocket);
+            };
             _Server.ClientDisconnected += (_, args) =>
             {
                 PepperXTelemetry.WsConnectionClosed();
+                _Analytics?.Recorder.ConnectionClosed(AnalyticsProtocolEnum.Websocket);
                 EndSubscriptions(args.Client.Guid);
             };
             _Server.Start();
+        }
+
+        /// <summary>
+        /// Attach analytics (M25-03, M25-08): every message is recorded, and the <c>Analytics</c> operation answers.
+        /// </summary>
+        /// <param name="analytics">Analytics host.</param>
+        public void AttachAnalytics(AnalyticsHost analytics)
+        {
+            _Analytics = analytics ?? throw new ArgumentNullException(nameof(analytics));
+        }
+
+        /// <summary>
+        /// Event subscriptions open on this node.
+        /// </summary>
+        internal long SubscriptionCount
+        {
+            get
+            {
+                long count = 0;
+                foreach (ConcurrentDictionary<string, ObjectEventSubscription> mine in _Subscriptions.Values) count += mine.Count;
+                return count;
+            }
         }
 
         /// <summary>
@@ -160,9 +218,11 @@ namespace PepperX.Server.Api.Websockets
 
         private void OnMessageReceived(object? sender, MessageReceivedEventArgs e)
         {
+            long receivedTs = Stopwatch.GetTimestamp();
             Guid clientGuid = e.Client.Guid;
             byte[] data = e.Data.ToArray();
             PepperXTelemetry.WsMessageReceived();
+            string? clientIp = _Analytics != null ? e.Client.IpPort : null;
 
             _ = Task.Run(async () =>
             {
@@ -170,7 +230,16 @@ namespace PepperX.Server.Api.Websockets
                 try
                 {
                     string json = _Serializer.SerializeJson(response, false) ?? "{}";
+                    // Analytics (M25.2): first byte when the response is serialized and the send begins; total when
+                    // the send returns.
+                    long firstTs = Stopwatch.GetTimestamp();
                     if (_Server != null) await _Server.SendAsync(clientGuid, json, WebSocketMessageType.Text, CancellationToken.None).ConfigureAwait(false);
+                    AnalyticsHost? analytics = _Analytics;
+                    if (analytics != null && analytics.Recorder.Enabled && !String.Equals(response.AnalyticsOperation, "Analytics", StringComparison.Ordinal))
+                    {
+                        analytics.RecordRequest(AnalyticsProtocolEnum.Websocket, response.AnalyticsOperation ?? AnalyticsRecorder.UnknownOperation, response.StatusCode,
+                            receivedTs, firstTs, Stopwatch.GetTimestamp(), data.Length, Encoding.UTF8.GetByteCount(json), response.AnalyticsContainer, response.AnalyticsKey, clientIp);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -196,8 +265,17 @@ namespace PepperX.Server.Api.Websockets
             }
             catch (Exception ex)
             {
+                // Answer with the request's own RequestId whenever the JSON is readable, so a client waiting on
+                // that id (for example after sending an operation this node does not know) gets its error at once.
                 PepperXTelemetry.RecordWs("malformed", 0.0, false);
-                return Malformed("Unparseable request: " + ex.Message);
+                string? requestId;
+                string? unknownOperation;
+                ReadEnvelopeIds(data, out requestId, out unknownOperation);
+                WsResponseEnvelope malformed = unknownOperation != null
+                    ? Malformed("Unsupported operation '" + unknownOperation + "'.")
+                    : Malformed("Unparseable request: " + ex.Message);
+                malformed.RequestId = requestId;
+                return malformed;
             }
 
             string operation = request.Operation.ToString();
@@ -207,32 +285,38 @@ namespace PepperX.Server.Api.Websockets
             activity?.SetTag("pepperx.operation", operation);
             bool ok = true;
 
+            WsResponseEnvelope response;
             try
             {
-                return await DispatchAsync(clientGuid, request).ConfigureAwait(false);
+                response = await DispatchAsync(clientGuid, request).ConfigureAwait(false);
             }
             catch (PepperXException ex)
             {
                 ok = false;
                 if (ex.StatusCode >= 500) PepperXTelemetry.RecordException(activity, ex);
-                return Fail(request.RequestId, ex.ErrorType, ex.StatusCode, ex.Message);
+                response = Fail(request.RequestId, ex.ErrorType, ex.StatusCode, ex.Message);
             }
             catch (ArgumentException ex)
             {
                 ok = false;
-                return Fail(request.RequestId, ApiErrorEnum.BadRequest, 400, ex.Message);
+                response = Fail(request.RequestId, ApiErrorEnum.BadRequest, 400, ClientErrorText.Of(ex));
             }
             catch (Exception ex)
             {
                 ok = false;
                 PepperXTelemetry.RecordException(activity, ex);
-                return Fail(request.RequestId, ApiErrorEnum.InternalError, 500, ex.Message);
+                response = Fail(request.RequestId, ApiErrorEnum.InternalError, 500, ClientErrorText.Of(ex));
             }
             finally
             {
                 activity?.Dispose();
                 PepperXTelemetry.RecordWs(operation, Stopwatch.GetElapsedTime(startTs).TotalSeconds, ok);
             }
+
+            response.AnalyticsOperation = operation;
+            response.AnalyticsContainer = request.Container;
+            response.AnalyticsKey = request.Key;
+            return response;
         }
 
         private async Task<WsResponseEnvelope> DispatchAsync(Guid clientGuid, WsRequestEnvelope request)
@@ -242,7 +326,7 @@ namespace PepperX.Server.Api.Websockets
             switch (request.Operation)
             {
                 case WsOperationEnum.Health:
-                    return Ok(request, new { Name = Constants.ProductName, Version = Constants.ProductVersion });
+                    return Ok(request, new { Name = Constants.ProductName, Version = Constants.ProductVersion, Mode = Mode.ToString() });
 
                 case WsOperationEnum.ContainerCreate:
                     return Ok(request, await _Containers.CreateAsync(Bind<ContainerCreateRequest>(request.Body) ?? new ContainerCreateRequest(), ct).ConfigureAwait(false), 201);
@@ -313,6 +397,66 @@ namespace PepperX.Server.Api.Websockets
                 case WsOperationEnum.Unsubscribe:
                     return Unsubscribe(clientGuid, request);
 
+                case WsOperationEnum.Command:
+                {
+                    CommandRequest command = Bind<CommandRequest>(request.Body) ?? new CommandRequest();
+                    // The envelope's Key or KeyBase64 and the body's may all be given ("" is the empty key, D40); every
+                    // source given must name the same bytes (M24.6).
+                    command.Key = RequestKeys.Merge(RequestKeys.Resolve(request.Key, request.KeyBase64), RequestKeys.Resolve(command.Key, command.KeyBase64));
+                    command.KeyBase64 = null;
+                    CommandReply reply = await RequireDataTypes().ExecuteAsync(RequireContainer(request), command, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false);
+                    return Ok(request, DataTypeService.ToElement(CommandReplyJsonMapper.ToResponseJson(reply)));
+                }
+
+                case WsOperationEnum.Transaction:
+                {
+                    TransactionRequest transaction = Bind<TransactionRequest>(request.Body) ?? new TransactionRequest();
+                    DataTypeTransactionResult result = await RequireDataTypes().TransactionAsync(RequireContainer(request), transaction, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false);
+                    return Ok(request, DataTypeService.ToElement(CommandReplyJsonMapper.ToTransactionJson(result.Executed ? result.Replies : null)));
+                }
+
+                case WsOperationEnum.BackupCreate:
+                {
+                    BackupCreateRequest body = Bind<BackupCreateRequest>(request.Body) ?? new BackupCreateRequest();
+                    if (String.IsNullOrEmpty(body.Container) && !String.IsNullOrEmpty(request.Container)) body.Container = request.Container;
+                    return Ok(request, await RequireBackups().CreateAsync(body, ct).ConfigureAwait(false), 201);
+                }
+
+                case WsOperationEnum.BackupList:
+                {
+                    BackupListRequest body = Bind<BackupListRequest>(request.Body) ?? new BackupListRequest();
+                    if (body.MaxResults < 1 || body.MaxResults > 1000) throw new ArgumentException("MaxResults must be from 1 to 1000.");
+                    return Ok(request, await RequireBackups().ListAsync(body.MaxResults, body.ContinuationToken, body.Container ?? request.Container, ct).ConfigureAwait(false));
+                }
+
+                case WsOperationEnum.BackupRead:
+                    return Ok(request, await RequireBackups().ReadAsync(RequireBackupId(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.BackupDelete:
+                    await RequireBackups().DeleteAsync(RequireBackupId(request), ct).ConfigureAwait(false);
+                    return Ok(request, new { Deleted = true }, 204);
+
+                case WsOperationEnum.BackupRestore:
+                    return Ok(request, await RequireBackups().RestoreAsync(RequireBackupId(request), Bind<BackupRestoreRequest>(request.Body) ?? new BackupRestoreRequest(), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.Memory:
+                    return Ok(request, RequireMemory().GetMemory());
+
+                case WsOperationEnum.MemoryTopKeys:
+                {
+                    WsMemoryTopKeysRequest body = Bind<WsMemoryTopKeysRequest>(request.Body) ?? new WsMemoryTopKeysRequest();
+                    return Ok(request, RequireMemory().GetTopKeys(body.Count, body.Container ?? request.Container, body.ValueType));
+                }
+
+                case WsOperationEnum.MemoryUpdate:
+                    return Ok(request, RequireMemory().Update(Bind<MemoryUpdateRequest>(request.Body) ?? new MemoryUpdateRequest()));
+
+                case WsOperationEnum.Analytics:
+                {
+                    if (_Analytics == null) return Fail(request.RequestId, ApiErrorEnum.NotImplemented, 501, "Analytics is not available on this node.");
+                    return Ok(request, await _Analytics.Query.QueryAsync(WsAnalyticsRequest.FromBody(request.Body).ToQuery(), ct).ConfigureAwait(false));
+                }
+
                 default:
                     return Fail(request.RequestId, ApiErrorEnum.BadRequest, 400, "Unsupported operation.");
             }
@@ -321,6 +465,21 @@ namespace PepperX.Server.Api.Websockets
         private async Task<WsResponseEnvelope> ObjectWriteAsync(WsRequestEnvelope request, CancellationToken ct)
         {
             WriteObjectRequest body = Bind<WriteObjectRequest>(request.Body) ?? new WriteObjectRequest();
+            if (body.Value != null || DataTypeService.IsEnvelopeContentType(body.ContentType))
+            {
+                // D12: ValueType plus Value (or an envelope in DataBase64 with the envelope content type) writes a
+                // structured value.
+                byte[] envelope = body.Value != null
+                    ? DataTypeService.EnvelopeJson(body.ValueType, body.Value)
+                    : (String.IsNullOrEmpty(body.DataBase64) ? Array.Empty<byte>() : Convert.FromBase64String(body.DataBase64));
+                using (MemoryStream es = new MemoryStream(envelope, false))
+                {
+                    ObjectExpiry structuredExpiry = ObjectExpiry.FromRequest(body.TtlSeconds, body.ExpiresUtc, body.NoExpiry);
+                    ObjectWriteResponse structured = await RequireDataTypes().WriteValueAsync(RequireContainer(request), RequireKey(request), es, body.Labels, body.Tags, body.Object, body.NoOverwrite, structuredExpiry, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false);
+                    return Ok(request, structured, structured.Deleted ? 200 : 201);
+                }
+            }
+
             byte[] payload = String.IsNullOrEmpty(body.DataBase64) ? Array.Empty<byte>() : Convert.FromBase64String(body.DataBase64);
 
             using (MemoryStream ms = new MemoryStream(payload))
@@ -333,22 +492,48 @@ namespace PepperX.Server.Api.Websockets
 
         private async Task<WsResponseEnvelope> ObjectReadAsync(WsRequestEnvelope request, CancellationToken ct)
         {
-            await using (ObjectReadHandle? handle = await _Reads.ReadAsync(RequireContainer(request), RequireKey(request), null, null, ct).ConfigureAwait(false))
+            string container = RequireContainer(request);
+            string key = RequireKey(request);
+            await using (ObjectReadHandle? handle = await _Reads.ReadAsync(container, key, null, null, ct).ConfigureAwait(false))
             {
                 if (handle == null) return Fail(request.RequestId, ApiErrorEnum.NotFound, 404, "Object not found.");
+
+                if (handle.Extent.ValueType != ValueTypeEnum.String)
+                {
+                    // D12: a structured value reads as ValueType plus Value, the envelope REST returns, paged by the
+                    // optional Offset and Count in the body.
+                    WsObjectReadRequest paging = Bind<WsObjectReadRequest>(request.Body) ?? new WsObjectReadRequest();
+                    StructuredValueRead? value = await RequireDataTypes().ReadValueAsync(container, key, paging.Offset ?? 0, paging.Count, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false);
+                    if (value == null) return Fail(request.RequestId, ApiErrorEnum.NotFound, 404, "Object not found.");
+                    if (value.Body == null) return Fail(request.RequestId, ApiErrorEnum.Conflict, 409, "The value changed type during the read; retry.");
+                    return Ok(request, KeyJson.WithKey(new
+                    {
+                        Key = KeyJson.Text(key),
+                        value.ExtentId,
+                        ValueType = value.ValueType.ToString(),
+                        value.Version,
+                        value.MemberCount,
+                        value.Truncated,
+                        value.ExpiresUtc,
+                        ContentType = Constants.ValueEnvelopeContentType,
+                        Value = DataTypeService.ToElement(value.Body)
+                    }, key));
+                }
 
                 using (MemoryStream ms = new MemoryStream())
                 {
                     await handle.Payload.CopyToAsync(ms, ct).ConfigureAwait(false);
-                    WsResponseEnvelope response = Ok(request, new
+                    WsResponseEnvelope response = Ok(request, KeyJson.WithKey(new
                     {
-                        handle.Extent.Key,
+                        Key = KeyJson.Text(handle.Extent.Key),
                         ExtentId = handle.Extent.Id,
                         handle.Extent.SizeBytes,
                         handle.Extent.Sha256,
                         handle.Extent.ContentType,
-                        handle.Extent.ExpiresUtc
-                    });
+                        handle.Extent.ExpiresUtc,
+                        ValueType = ValueTypeEnum.String.ToString(),
+                        handle.Extent.Version
+                    }, handle.Extent.Key));
                     response.DataBase64 = Convert.ToBase64String(ms.ToArray());
                     return response;
                 }
@@ -466,7 +651,16 @@ namespace PepperX.Server.Api.Websockets
         {
             if (body == null) return null;
             string json = _Serializer.SerializeJson(body, false) ?? "null";
-            return _Serializer.DeserializeJson<T>(json);
+            try
+            {
+                return _Serializer.DeserializeJson<T>(json);
+            }
+            catch (System.Text.Json.JsonException ex)
+            {
+                // A body of the wrong shape (an unknown enum name such as a ValueTypes entry, a string where a number
+                // belongs) is the caller's error: 400, not 500.
+                throw new ArgumentException("Body is not a valid " + typeof(T).Name + ": " + ex.Message, ex);
+            }
         }
 
         private EnumerationQuery BindQuery(object? body)
@@ -474,6 +668,24 @@ namespace PepperX.Server.Api.Websockets
             EnumerationQuery query = Bind<EnumerationQuery>(body) ?? new EnumerationQuery();
             if (!query.Validate(out string? error)) throw new ArgumentException(error);
             return query;
+        }
+
+        private MemoryAdminService RequireMemory()
+        {
+            if (Memory == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "The memory surface is not available on this node.");
+            return Memory;
+        }
+
+        private DataTypeService RequireDataTypes()
+        {
+            if (_DataTypes == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Data types are not available on this node.");
+            return _DataTypes;
+        }
+
+        private BackupService RequireBackups()
+        {
+            if (Backups == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Backups are not wired on this listener.");
+            return Backups;
         }
 
         private static string RequireContainer(WsRequestEnvelope request)
@@ -484,7 +696,16 @@ namespace PepperX.Server.Api.Websockets
 
         private static string RequireKey(WsRequestEnvelope request)
         {
-            if (String.IsNullOrEmpty(request.Key)) throw new ArgumentException("Key is required.");
+            // Key or KeyBase64 (M24.6); the object operations cannot address the empty key (D40).
+            string? key = RequestKeys.Resolve(request.Key, request.KeyBase64);
+            if (key == null) throw new ArgumentException("Key or KeyBase64 is required.");
+            if (key.Length == 0) throw new ArgumentException(ObjectWriteService.EmptyKeyMessage);
+            return key;
+        }
+
+        private static string RequireBackupId(WsRequestEnvelope request)
+        {
+            if (String.IsNullOrEmpty(request.Key)) throw new ArgumentException("Key (the backup id) is required.");
             return request.Key;
         }
 
@@ -502,6 +723,34 @@ namespace PepperX.Server.Api.Websockets
                 StatusCode = statusCode,
                 Error = new ApiErrorResponse(error, message, statusCode)
             };
+        }
+
+        private static void ReadEnvelopeIds(byte[] data, out string? requestId, out string? unknownOperation)
+        {
+            requestId = null;
+            unknownOperation = null;
+            try
+            {
+                using (System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(data))
+                {
+                    if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) return;
+                    foreach (System.Text.Json.JsonProperty p in doc.RootElement.EnumerateObject())
+                    {
+                        if (String.Equals(p.Name, "RequestId", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == System.Text.Json.JsonValueKind.String)
+                            requestId = p.Value.GetString();
+                        if (String.Equals(p.Name, "Operation", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == System.Text.Json.JsonValueKind.String)
+                        {
+                            string name = p.Value.GetString() ?? String.Empty;
+                            WsOperationEnum known;
+                            if (!Enum.TryParse(name, true, out known) || !Enum.IsDefined(known)) unknownOperation = name;
+                        }
+                    }
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // Not JSON at all: there is no id to echo.
+            }
         }
 
         private static WsResponseEnvelope Malformed(string message)

@@ -29,15 +29,43 @@ namespace Test.Shared.Suites
             "pepperx_container_enumerate", "pepperx_container_update_tags", "pepperx_container_set_default_ttl", "pepperx_container_delete",
             "pepperx_object_write", "pepperx_object_read", "pepperx_object_read_metadata",
             "pepperx_object_update_metadata", "pepperx_object_delete", "pepperx_object_exists",
-            "pepperx_object_set_expiry", "pepperx_object_enumerate", "pepperx_search", "pepperx_stats", "pepperx_nodes"
+            "pepperx_object_set_expiry", "pepperx_object_enumerate", "pepperx_search", "pepperx_stats", "pepperx_nodes",
+            "pepperx_command", "pepperx_transaction",
+            "pepperx_backup_create", "pepperx_backup_list", "pepperx_backup_read", "pepperx_backup_delete", "pepperx_backup_restore",
+            "pepperx_memory_stats", "pepperx_memory_top_keys", "pepperx_memory_update", "pepperx_analytics"
         };
 
         // Published by Voltaic 1.x on every MCP server; Voltaic 2.x publishes none of them by default.
         private static readonly string[] _VoltaicDemoTools = new[] { "ping", "echo", "getTime", "getSessions", "getClients" };
 
         private static readonly SemaphoreSlim _McpGate = new SemaphoreSlim(1, 1);
-        private static HttpClient? _Http;
-        private static string? _SessionId;
+        private static readonly HttpClient?[] _HttpByTarget = new HttpClient?[2];
+
+        private static HttpClient? CachedHttp
+        {
+            get
+            {
+                return _HttpByTarget[(int)TestTarget.Current];
+            }
+            set
+            {
+                _HttpByTarget[(int)TestTarget.Current] = value;
+            }
+        }
+
+        private static readonly string?[] _SessionIdByTarget = new string?[2];
+
+        private static string? CachedSessionId
+        {
+            get
+            {
+                return _SessionIdByTarget[(int)TestTarget.Current];
+            }
+            set
+            {
+                _SessionIdByTarget[(int)TestTarget.Current] = value;
+            }
+        }
 
         /// <summary>
         /// Build the MCP protocol suite.
@@ -116,12 +144,12 @@ namespace Test.Shared.Suites
                         {
                             string viaToolsCall = await CallToolAsync(demo, "{}", ct);
                             Check.True(viaToolsCall.Contains("\"error\"", StringComparison.Ordinal) || viaToolsCall.Contains("\"isError\":true", StringComparison.Ordinal), "tools/call " + demo + " fails");
-                            Check.False(viaToolsCall.Contains(_SessionId ?? "\u0000", StringComparison.Ordinal), "tools/call " + demo + " discloses no session id");
+                            Check.False(viaToolsCall.Contains(CachedSessionId ?? "\u0000", StringComparison.Ordinal), "tools/call " + demo + " discloses no session id");
                         }
 
                         string sessions = await RpcAsync("getSessions", "{}", ct);
                         Check.True(sessions.Contains("-32601", StringComparison.Ordinal), "bare getSessions is method-not-found");
-                        Check.False(sessions.Contains(_SessionId ?? "\u0000", StringComparison.Ordinal), "getSessions discloses no session id");
+                        Check.False(sessions.Contains(CachedSessionId ?? "\u0000", StringComparison.Ordinal), "getSessions discloses no session id");
                     }),
 
                     new TestCaseDescriptor("McpProtocol", "ToolCallLifecycle", "Create a container and write/read an object via tools", async ct =>
@@ -361,6 +389,42 @@ namespace Test.Shared.Suites
                         }
                     }),
 
+                    new TestCaseDescriptor("McpProtocol", "AdvertisedCapabilities", "initialize and server/discover advertise only tools; prompts, resources, completions, and logging methods are not served", async ct =>
+                    {
+                        string init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"" + HandshakeVersion + "\",\"capabilities\":{},\"clientInfo\":{\"name\":\"touchstone\",\"version\":\"1\"}}}";
+                        HttpClient http = await HttpAsync(ct);
+                        using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, "/mcp"))
+                        {
+                            request.Content = new StringContent(init, Encoding.UTF8, "application/json");
+                            request.Headers.TryAddWithoutValidation("Accept", "application/json, text/event-stream");
+                            using (HttpResponseMessage response = await http.SendAsync(request, ct))
+                            {
+                                JsonObject capabilities = CapabilitiesOf(await response.Content.ReadAsStringAsync(ct), "result");
+                                Check.Equal("tools", String.Join(",", capabilities.Select(p => p.Key)), "HTTP initialize advertises only tools");
+                            }
+                        }
+
+                        string discover = await StatelessAsync("server/discover", "{}", null, ct);
+                        Check.Equal("tools", String.Join(",", CapabilitiesOf(discover, "result").Select(p => p.Key)), "server/discover advertises only tools");
+
+                        foreach (string method in new string[] { "prompts/list", "resources/list", "resources/templates/list", "completion/complete", "logging/setLevel" })
+                        {
+                            string reply = await RpcAsync(method, "{}", ct);
+                            Check.True(reply.Contains("-32601", StringComparison.Ordinal), method + " is method-not-found: " + reply);
+                        }
+
+                        RestTestServer server = await SharedServer.GetAsync(ct);
+                        using (TcpClient tcp = new TcpClient())
+                        {
+                            await tcp.ConnectAsync(IPAddress.Loopback, server.McpTcpPort, ct);
+                            NetworkStream stream = tcp.GetStream();
+                            string tcpInit = await TcpRpcAsync(stream, init, ct);
+                            Check.Equal("tools", String.Join(",", CapabilitiesOf(tcpInit, "result").Select(p => p.Key)), "TCP initialize advertises only tools");
+                            string prompts = await TcpRpcAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"prompts/list\",\"params\":{}}", ct);
+                            Check.True(prompts.Contains("-32601", StringComparison.Ordinal), "TCP prompts/list is method-not-found");
+                        }
+                    }),
+
                     new TestCaseDescriptor("McpProtocol", "TcpTransport", "The TCP transport serves and validates the same tools", async ct =>
                     {
                         RestTestServer server = await SharedServer.GetAsync(ct);
@@ -441,16 +505,16 @@ namespace Test.Shared.Suites
 
         private static async Task<HttpClient> HttpAsync(CancellationToken ct)
         {
-            if (_Http != null) return _Http;
+            if (CachedHttp != null) return CachedHttp;
 
             await _McpGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                if (_Http == null)
+                if (CachedHttp == null)
                 {
                     RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
                     HttpClient client = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + server.McpHttpPort), Timeout = TimeSpan.FromSeconds(30) };
-                    _Http = client;
+                    CachedHttp = client;
                     await InitializeAsync(ct).ConfigureAwait(false);
                 }
             }
@@ -459,35 +523,75 @@ namespace Test.Shared.Suites
                 _McpGate.Release();
             }
 
-            return _Http;
+            return CachedHttp;
+        }
+
+        private static JsonObject CapabilitiesOf(string body, string member)
+        {
+            // A Streamable HTTP reply can be an SSE stream; take its data line.
+            string json = body.Trim();
+            int data = json.IndexOf("data:", StringComparison.Ordinal);
+            if (!json.StartsWith("{", StringComparison.Ordinal) && data >= 0)
+            {
+                json = json.Substring(data + 5);
+                int end = json.IndexOf('\n');
+                if (end >= 0) json = json.Substring(0, end);
+            }
+
+            JsonObject root = JsonNode.Parse(json)!.AsObject();
+            return root[member]!["capabilities"]!.AsObject();
         }
 
         private static async Task InitializeAsync(CancellationToken ct)
         {
             string init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"" + HandshakeVersion + "\",\"capabilities\":{},\"clientInfo\":{\"name\":\"touchstone\",\"version\":\"1\"}}}";
             using (HttpRequestMessage request = NewRequest(init))
-            using (HttpResponseMessage response = await _Http!.SendAsync(request, ct).ConfigureAwait(false))
+            using (HttpResponseMessage response = await CachedHttp!.SendAsync(request, ct).ConfigureAwait(false))
             {
-                if (response.Headers.TryGetValues("MCP-Session-Id", out IEnumerable<string>? values)) _SessionId = values.FirstOrDefault();
+                if (response.Headers.TryGetValues("MCP-Session-Id", out IEnumerable<string>? values)) CachedSessionId = values.FirstOrDefault();
             }
 
             string initialized = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}";
             using (HttpRequestMessage request = NewRequest(initialized))
-            using (await _Http!.SendAsync(request, ct).ConfigureAwait(false)) { }
+            using (await CachedHttp!.SendAsync(request, ct).ConfigureAwait(false)) { }
         }
 
         private static async Task<string> RpcAsync(string method, string paramsJson, CancellationToken ct)
         {
             HttpClient http = await HttpAsync(ct).ConfigureAwait(false);
             string payload = "{\"jsonrpc\":\"2.0\",\"id\":" + Random.Shared.Next(2, 100000) + ",\"method\":\"" + method + "\",\"params\":" + paramsJson + "}";
-            using (HttpRequestMessage request = NewRequest(payload))
-            using (HttpResponseMessage response = await http.SendAsync(request, ct).ConfigureAwait(false))
+            for (int attempt = 0; ; attempt++)
             {
-                return await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                string text;
+                using (HttpRequestMessage request = NewRequest(payload))
+                using (HttpResponseMessage response = await http.SendAsync(request, ct).ConfigureAwait(false))
+                {
+                    text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                }
+                // The cached session can expire while a long run does other work; start a new one once.
+                if (attempt > 0 || !(text.Contains("\"code\":-32001", StringComparison.Ordinal) || text.Contains("Session not found", StringComparison.Ordinal))) return text;
+                await _McpGate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    // initialize must go without the expired MCP-Session-Id header.
+                    CachedSessionId = null;
+                    await InitializeAsync(ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _McpGate.Release();
+                }
             }
         }
 
-        private static Task<string> CallToolAsync(string tool, string argumentsJson, CancellationToken ct)
+        /// <summary>
+        /// Call a tool over the HTTP transport (session handshake) on the current target.
+        /// </summary>
+        /// <param name="tool">Tool name.</param>
+        /// <param name="argumentsJson">Arguments JSON.</param>
+        /// <param name="ct">Cancellation token.</param>
+        /// <returns>The raw JSON-RPC response.</returns>
+        internal static Task<string> CallToolAsync(string tool, string argumentsJson, CancellationToken ct)
         {
             return RpcAsync("tools/call", "{\"name\":\"" + tool + "\",\"arguments\":" + argumentsJson + "}", ct);
         }
@@ -525,6 +629,48 @@ namespace Test.Shared.Suites
             {
                 return await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Call a tool over a fresh TCP transport connection on the current target.
+        /// </summary>
+        /// <param name="tool">Tool name.</param>
+        /// <param name="argumentsJson">Arguments JSON.</param>
+        /// <param name="ct">Cancellation token.</param>
+        /// <returns>The raw JSON-RPC response.</returns>
+        internal static async Task<string> CallToolTcpAsync(string tool, string argumentsJson, CancellationToken ct)
+        {
+            RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
+            return await CallToolTcpAsync(server.McpTcpPort, tool, argumentsJson, ct).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Call a tool over a fresh TCP transport connection to a given MCP TCP port (a server of the test's own).
+        /// </summary>
+        /// <param name="port">MCP TCP port.</param>
+        /// <param name="tool">Tool name.</param>
+        /// <param name="argumentsJson">Arguments JSON.</param>
+        /// <param name="ct">Cancellation token.</param>
+        /// <returns>The raw JSON-RPC response.</returns>
+        internal static async Task<string> CallToolTcpAsync(int port, string tool, string argumentsJson, CancellationToken ct)
+        {
+            using (TcpClient tcp = new TcpClient())
+            {
+                await tcp.ConnectAsync(IPAddress.Loopback, port, ct).ConfigureAwait(false);
+                NetworkStream stream = tcp.GetStream();
+                await TcpRpcAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"" + HandshakeVersion + "\",\"capabilities\":{},\"clientInfo\":{\"name\":\"touchstone\",\"version\":\"1\"}}}", ct).ConfigureAwait(false);
+                return await TcpRpcAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"" + tool + "\",\"arguments\":" + argumentsJson + "}}", ct).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// The tools/list response over HTTP on the current target.
+        /// </summary>
+        /// <param name="ct">Cancellation token.</param>
+        /// <returns>The raw JSON-RPC response.</returns>
+        internal static Task<string> ToolsListAsync(CancellationToken ct)
+        {
+            return RpcAsync("tools/list", "{}", ct);
         }
 
         private static async Task<string> TcpRpcAsync(NetworkStream stream, string json, CancellationToken ct)
@@ -630,9 +776,9 @@ namespace Test.Shared.Suites
             HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, "/mcp");
             request.Content = new StringContent(json, Encoding.UTF8, "application/json");
             request.Headers.TryAddWithoutValidation("Accept", "application/json, text/event-stream");
-            if (!string.IsNullOrEmpty(_SessionId))
+            if (!string.IsNullOrEmpty(CachedSessionId))
             {
-                request.Headers.TryAddWithoutValidation("MCP-Session-Id", _SessionId);
+                request.Headers.TryAddWithoutValidation("MCP-Session-Id", CachedSessionId);
                 request.Headers.TryAddWithoutValidation("MCP-Protocol-Version", HandshakeVersion);
             }
             return request;

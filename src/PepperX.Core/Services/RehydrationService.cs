@@ -5,7 +5,11 @@ namespace PepperX.Core.Services
     using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
+    using System.IO;
     using PepperX.Core.Database;
+    using PepperX.Core.Database.Interfaces;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Envelopes;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
@@ -18,7 +22,11 @@ namespace PepperX.Core.Services
     /// <summary>
     /// Reconciles the metadata database with raw extent storage. Verify reports drift only; Repair and
     /// Rebuild add database rows for extents present in storage, remove rows whose backing file is gone, and
-    /// recompute container counters. On an empty database, Rebuild is a full reconstruction from storage.
+    /// recompute container counters. No file is ever deleted (D37): files no row names that cannot be adopted
+    /// (expired, or conflicting with a newer row) are kept and reported as unreferenced. On an empty database, Rebuild is a full reconstruction from storage.
+    /// In Durable mode, version 2 extents are snapshots of structured values: a missing value is restored
+    /// with its member rows as of the snapshot, a structured row without a snapshot file is kept (its member
+    /// rows are the truth) and marked for a new snapshot, and stale snapshots are reported.
     /// </summary>
     public sealed class RehydrationService
     {
@@ -28,6 +36,9 @@ namespace PepperX.Core.Services
         private readonly IMetadataDatabaseDriver _Db;
         private readonly IExtentStorageDriver _Storage;
         private readonly LoggingModule? _Logging;
+        private const int _StaleDriftLimit = 100;
+        private const int _MaxUnreferencedLocations = 1000;
+        private readonly ExtentReclaimer _Reclaimer;
 
         #endregion
 
@@ -45,6 +56,7 @@ namespace PepperX.Core.Services
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
             _Logging = logging;
+            _Reclaimer = new ExtentReclaimer(db, storage, logging);
         }
 
         #endregion
@@ -71,6 +83,7 @@ namespace PepperX.Core.Services
 
                 Dictionary<string, long> targetCount = new Dictionary<string, long>();
                 Dictionary<string, long> targetBytes = new Dictionary<string, long>();
+                HashSet<string> counted = new HashSet<string>(StringComparer.Ordinal);
 
                 IReadOnlyList<ContainerManifest> manifests = await _Storage.ReadAllContainerManifestsAsync(token).ConfigureAwait(false);
                 report.ContainersDiscovered = manifests.Count;
@@ -95,15 +108,18 @@ namespace PepperX.Core.Services
                     }
 
                     report.ExtentsDiscovered++;
-                    await EnsureContainerAsync(header.ContainerId, header.ContainerName, null, null, null, null, null, mutate, report, token).ConfigureAwait(false);
-
                     Extent? existing = await _Db.Extents.ReadByIdAsync(header.ExtentId, token).ConfigureAwait(false);
 
-                    // The current expiry is the sidecar's when the expiry was changed after the write, otherwise
-                    // the one stamped in the header. An extent the database no longer knows about whose expiry
-                    // has passed must not be resurrected: it would reappear as an object nobody can see but that
-                    // still holds space, or worse, come back to life under a cleared sidecar. Rows the database
-                    // still has are left to the sweeper.
+                    // A file a row names (live, retained for a backup, a snapshot, or an intent) is accounted for.
+                    if (existing != null && existing.State != ExtentStateEnum.Active && existing.State != ExtentStateEnum.Deleting)
+                    {
+                        continue;
+                    }
+
+                    // The current expiry is the sidecar's when the expiry was changed after the write (or the object
+                    // was deleted while a backup kept its file), otherwise the one stamped in the header. An extent
+                    // the database does not know whose expiry has passed is not resurrected. Its file is kept and
+                    // reported (D37): a missing row never proves a file is garbage.
                     DateTime? expiresUtc = header.ExpiresUtc;
                     ExtentExpiryRecord? sidecar = await _Storage.ReadExpiryRecordAsync(location, token).ConfigureAwait(false);
                     if (sidecar != null) expiresUtc = sidecar.ExpiresUtc;
@@ -111,20 +127,21 @@ namespace PepperX.Core.Services
                     if (existing == null && expiresUtc.HasValue && expiresUtc.Value <= DateTime.UtcNow)
                     {
                         report.ExpiredRemoved++;
-                        if (mutate)
+                        AddUnreferenced(report, location, header.SizeBytes);
+                        if (!mutate)
                         {
-                            await _Storage.DeleteAsync(location, token).ConfigureAwait(false);
-                        }
-                        else
-                        {
-                            report.Drift.Add("Extent " + header.ExtentId + " (" + header.Key + ") is in storage but expired at " + expiresUtc.Value.ToString("o") + "; Repair or Rebuild removes it rather than restoring it.");
+                            report.Drift.Add("Extent " + header.ExtentId + " (" + RedisKeyCodec.Display(header.Key) + ") is in storage but expired at " + expiresUtc.Value.ToString("o") + "; it is not restored and its file is kept.");
                         }
                         continue;
                     }
 
-                    if (!targetCount.ContainsKey(header.ContainerId)) { targetCount[header.ContainerId] = 0; targetBytes[header.ContainerId] = 0; }
-                    targetCount[header.ContainerId] += 1;
-                    targetBytes[header.ContainerId] += header.SizeBytes;
+                    await EnsureContainerAsync(header.ContainerId, header.ContainerName, null, null, null, null, null, mutate, report, token).ConfigureAwait(false);
+
+                    if (header.ValueType != ValueTypeEnum.String)
+                    {
+                        await RehydrateStructuredAsync(location, header, existing, expiresUtc, mutate, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
+                        continue;
+                    }
 
                     if (existing == null)
                     {
@@ -132,23 +149,41 @@ namespace PepperX.Core.Services
                         {
                             Extent rebuilt = BuildExtent(header, location);
                             rebuilt.ExpiresUtc = expiresUtc;
-                            await _Db.Extents.CreateAsync(rebuilt, token).ConfigureAwait(false);
-                            report.RowsAdded++;
+                            try
+                            {
+                                await _Db.Extents.CreateAsync(rebuilt, token).ConfigureAwait(false);
+                                report.RowsAdded++;
+                            }
+                            catch (Exception ex) when (ex is not OperationCanceledException)
+                            {
+                                // Typically a newer row for the same key (a database restored from an older copy, or
+                                // a key rewritten since): the database wins and the file is kept and reported.
+                                report.Drift.Add("Extent " + header.ExtentId + " (" + RedisKeyCodec.Display(header.Key) + ") could not be restored: " + ex.Message + " Its file is kept.");
+                                AddUnreferenced(report, location, header.SizeBytes);
+                                continue;
+                            }
                         }
                         else
                         {
-                            report.Drift.Add("Extent " + header.ExtentId + " (" + header.Key + ") present in storage but missing from database.");
+                            report.Drift.Add("Extent " + header.ExtentId + " (" + RedisKeyCodec.Display(header.Key) + ") present in storage but missing from database.");
+                            AddUnreferenced(report, location, header.SizeBytes);
                         }
                     }
+
+                    if (!targetCount.ContainsKey(header.ContainerId)) { targetCount[header.ContainerId] = 0; targetBytes[header.ContainerId] = 0; }
+                    targetCount[header.ContainerId] += 1;
+                    targetBytes[header.ContainerId] += header.SizeBytes;
+                    counted.Add(header.ExtentId);
                 }
 
-                await RemoveOrphansAsync(mutate, report, token).ConfigureAwait(false);
+                await RemoveOrphansAsync(mutate, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
+                await ReportStaleSnapshotsAsync(report, token).ConfigureAwait(false);
                 await ReconcileCountersAsync(targetCount, targetBytes, mutate, report, token).ConfigureAwait(false);
 
                 stopwatch.Stop();
                 report.DurationMs = stopwatch.Elapsed.TotalMilliseconds;
                 report.Success = true;
-                _Logging?.Info(_Header + "rehydration (" + mode + ") complete: +" + report.RowsAdded + " -" + report.RowsRemoved + " expired:" + report.ExpiredRemoved + " in " + report.DurationMs.ToString("F0") + "ms");
+                _Logging?.Info(_Header + "rehydration (" + mode + ") complete: +" + report.RowsAdded + " -" + report.RowsRemoved + " expired:" + report.ExpiredRemoved + " unreferenced:" + report.UnreferencedFiles + " in " + report.DurationMs.ToString("F0") + "ms");
                 return report;
             }
             catch (Exception __ex)
@@ -238,7 +273,146 @@ namespace PepperX.Core.Services
             }
         }
 
-        private async Task RemoveOrphansAsync(bool mutate, RehydrationReport report, CancellationToken token)
+        private async Task RehydrateStructuredAsync(string location, ExtentHeader header, Extent? existing, DateTime? expiresUtc, bool mutate, RehydrationReport report, Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, CancellationToken token)
+        {
+            IStructuredValueMethods? values = _Db.StructuredValues;
+
+            if (existing != null)
+            {
+                // The member rows are the truth; the snapshot only matters if they are lost. Count the row as it is.
+                if (existing.State == ExtentStateEnum.Active && counted.Add(existing.Id)) AddTarget(targetCount, targetBytes, existing.ContainerId, existing.SizeBytes);
+                return;
+            }
+
+            // One extent per snapshot (D37): the file is named after the snapshot, and its header names the live
+            // value. A snapshot of a value the database still has is an older one nothing references.
+            string liveId = String.IsNullOrEmpty(header.SourceExtentId) ? header.ExtentId : header.SourceExtentId;
+            if (!String.Equals(liveId, header.ExtentId, StringComparison.Ordinal))
+            {
+                Extent? live = await _Db.Extents.ReadByIdAsync(liveId, token).ConfigureAwait(false);
+                if (live != null)
+                {
+                    if (live.State == ExtentStateEnum.Active && counted.Add(live.Id)) AddTarget(targetCount, targetBytes, live.ContainerId, live.SizeBytes);
+                    report.Drift.Add("Snapshot " + header.ExtentId + " of " + RedisKeyCodec.Display(header.Key) + " has no row; the value is in the database, so the file is kept and reported.");
+                    AddUnreferenced(report, location, header.SizeBytes);
+                    return;
+                }
+            }
+
+            if (values == null)
+            {
+                report.Drift.Add("Extent " + header.ExtentId + " (" + RedisKeyCodec.Display(header.Key) + ") is a " + header.ValueType + " snapshot; this database driver has no member tables to restore it into.");
+                return;
+            }
+
+            if (!mutate)
+            {
+                AddTarget(targetCount, targetBytes, header.ContainerId, header.MemberBytes);
+                report.Drift.Add("Structured value " + liveId + " (" + RedisKeyCodec.Display(header.Key) + ", " + header.ValueType + ") present in storage but missing from database.");
+                AddUnreferenced(report, location, header.SizeBytes);
+                return;
+            }
+
+            ValueEnvelope value;
+            try
+            {
+                byte[] payload;
+                await using (ExtentPayloadStream stream = await _Storage.OpenReadAsync(location, true, token).ConfigureAwait(false))
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    await stream.CopyToAsync(ms, token).ConfigureAwait(false);
+                    payload = ms.ToArray();
+                }
+                value = ValueSnapshotCodec.Decode(payload);
+                if (value.ValueType != header.ValueType) throw new InvalidDataException("snapshot holds a " + value.ValueType + ", header says " + header.ValueType);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                report.Drift.Add("Snapshot " + header.ExtentId + " (" + RedisKeyCodec.Display(header.Key) + ") could not be decoded: " + ex.Message);
+                AddUnreferenced(report, location, header.SizeBytes);
+                return;
+            }
+
+            Extent rebuilt = BuildExtent(header, location);
+            rebuilt.Id = liveId;
+            rebuilt.ExpiresUtc = expiresUtc;
+            try
+            {
+                Extent restored = await values.RestoreAsync(rebuilt, value, token).ConfigureAwait(false);
+                counted.Add(restored.Id);
+                AddTarget(targetCount, targetBytes, restored.ContainerId, restored.SizeBytes);
+                report.RowsAdded++;
+                report.StructuredRestored++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                report.Drift.Add("Structured value " + liveId + " (" + RedisKeyCodec.Display(header.Key) + ") could not be restored: " + ex.Message + " Its file is kept.");
+                AddUnreferenced(report, location, header.SizeBytes);
+                return;
+            }
+
+            // Give the snapshot file its own row again, as the restored value's current snapshot.
+            IBackupMethods? backups = _Db.Backups;
+            if (backups != null && !String.Equals(liveId, header.ExtentId, StringComparison.Ordinal))
+            {
+                try
+                {
+                    Extent intent = new Extent
+                    {
+                        Id = header.ExtentId,
+                        ContainerId = header.ContainerId,
+                        Key = header.Key,
+                        State = ExtentStateEnum.Pending,
+                        StorageDriver = StorageDriverTypeEnum.Disk,
+                        StorageLocation = location,
+                        ValueType = header.ValueType,
+                        Version = rebuilt.Version,
+                        SourceExtentId = liveId
+                    };
+                    await _Db.Extents.RecordPendingAsync(intent, token).ConfigureAwait(false);
+                    ExtentWriteResult written = new ExtentWriteResult(header.SizeBytes, header.Sha256 ?? String.Empty, header.Md5 ?? String.Empty, location);
+                    SnapshotRecordResult recorded = await backups.RecordSnapshotAsync(liveId, rebuilt.Version, header.ExtentId, written, null, token).ConfigureAwait(false);
+                    if (!recorded.Current) report.Drift.Add("Snapshot " + header.ExtentId + " of " + RedisKeyCodec.Display(header.Key) + " could not be recorded as current; the value is marked for a new snapshot.");
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    report.Drift.Add("Snapshot " + header.ExtentId + " of " + RedisKeyCodec.Display(header.Key) + " could not be recorded: " + ex.Message);
+                }
+            }
+        }
+
+        private async Task ReportStaleSnapshotsAsync(RehydrationReport report, CancellationToken token)
+        {
+            IStructuredValueMethods? values = _Db.StructuredValues;
+            if (values == null) return;
+
+            report.StaleSnapshots = await values.CountStaleSnapshotsAsync(token).ConfigureAwait(false);
+            if (report.StaleSnapshots == 0) return;
+
+            IReadOnlyList<Extent> stale = await values.ListStaleSnapshotsAsync(TimeSpan.Zero, _StaleDriftLimit, token).ConfigureAwait(false);
+            foreach (Extent extent in stale)
+            {
+                string when = extent.SnapshotUtc.HasValue ? "last written " + extent.SnapshotUtc.Value.ToString("o") : "never written";
+                report.Drift.Add("Structured value " + extent.Id + " (" + extent.Key + ") has a stale snapshot (" + when + ", changed " + extent.LastUpdateUtc.ToString("o") + ").");
+            }
+            if (report.StaleSnapshots > stale.Count) report.Drift.Add((report.StaleSnapshots - stale.Count) + " more stale snapshot(s) not listed.");
+        }
+
+        private static void AddUnreferenced(RehydrationReport report, string location, long bytes)
+        {
+            report.UnreferencedFiles++;
+            report.UnreferencedBytes += bytes;
+            if (report.UnreferencedLocations.Count < _MaxUnreferencedLocations) report.UnreferencedLocations.Add(location);
+        }
+
+        private static void AddTarget(Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, string containerId, long bytes)
+        {
+            if (!targetCount.ContainsKey(containerId)) { targetCount[containerId] = 0; targetBytes[containerId] = 0; }
+            targetCount[containerId] += 1;
+            targetBytes[containerId] += bytes;
+        }
+
+        private async Task RemoveOrphansAsync(bool mutate, RehydrationReport report, Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, CancellationToken token)
         {
             string? continuation = null;
             while (true)
@@ -249,14 +423,36 @@ namespace PepperX.Core.Services
 
                 foreach (Extent extent in page.Objects)
                 {
+                    if (extent.ValueType != ValueTypeEnum.String)
+                    {
+                        // A structured value lives in its member rows; a missing snapshot file is not data loss.
+                        // Count it, and have the snapshot writer write it again.
+                        if (counted.Add(extent.Id)) AddTarget(targetCount, targetBytes, extent.ContainerId, extent.SizeBytes);
+                        bool hasFile = !String.IsNullOrEmpty(extent.StorageLocation) && await _Storage.ExistsAsync(extent.StorageLocation, token).ConfigureAwait(false);
+                        if (!hasFile)
+                        {
+                            report.Drift.Add("Structured value " + extent.Id + " (" + extent.Key + ") has no snapshot file" + (mutate ? "; marked for a new snapshot." : "."));
+                            if (mutate && _Db.StructuredValues != null) await _Db.StructuredValues.MarkSnapshotStaleAsync(extent.Id, token).ConfigureAwait(false);
+                        }
+                        continue;
+                    }
+
                     bool exists = await _Storage.ExistsAsync(extent.StorageLocation, token).ConfigureAwait(false);
-                    if (exists) continue;
+                    if (exists)
+                    {
+                        // A restored object shares its file with the extent the backup kept (D37); the file's header
+                        // names that extent, so the object is counted here.
+                        if (!String.IsNullOrEmpty(extent.FileExtentId) && counted.Add(extent.Id)) AddTarget(targetCount, targetBytes, extent.ContainerId, extent.SizeBytes);
+                        continue;
+                    }
 
                     if (mutate)
                     {
-                        await _Db.Extents.MarkDeletingAsync(extent.ContainerId, extent.Key, token).ConfigureAwait(false);
-                        await _Db.Extents.PurgeAsync(extent.Id, token).ConfigureAwait(false);
-                        report.RowsRemoved++;
+                        // Through the reclaimer: a row a backup references stays (retained) and is reported.
+                        Extent? tomb = await _Db.Extents.MarkDeletingAsync(extent.ContainerId, extent.Key, token).ConfigureAwait(false);
+                        ExtentReclaimOutcomeEnum outcome = await _Reclaimer.ReclaimAsync(tomb ?? extent, token).ConfigureAwait(false);
+                        if (outcome == ExtentReclaimOutcomeEnum.Destroyed) report.RowsRemoved++;
+                        else report.Drift.Add("Extent " + extent.Id + " (" + extent.Key + ") has no backing file but a backup references it; its row is kept as retained.");
                     }
                     else
                     {
@@ -306,7 +502,12 @@ namespace PepperX.Core.Services
                 Labels = new List<string>(header.Labels),
                 Tags = new Dictionary<string, string>(header.Tags),
                 CreatedUtc = header.CreatedUtc,
-                ExpiresUtc = header.ExpiresUtc
+                ExpiresUtc = header.ExpiresUtc,
+                ValueType = header.ValueType,
+                Version = header.Version,
+                MemberCount = header.MemberCount,
+                MemberBytes = header.MemberBytes,
+                EncodingHint = header.EncodingHint
             };
         }
 

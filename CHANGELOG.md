@@ -4,7 +4,382 @@ All notable changes to PepperX are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - Unreleased
+
+PepperX 0.2.0 adds native Redis data types and a second deployment mode. The release is alpha.
+
+### Upgrade notes
+
+- **Schema migration 7 ("Native data types") runs at startup**, in one transaction, on the first
+  0.2.0 node to start; the others find it applied. It adds columns to `extents` (`value_type`,
+  `version`, `member_count`, `member_bytes`, `snapshot_utc`, `encoding_hint`, and the extent-reference
+  columns), member tables for every data type, the Query Engine tables, and the `backups` and
+  `backup_extents` tables. Existing objects, RESP strings, TTLs, and container settings are unchanged
+  and read as strings.
+- **Upgrade all Durable nodes together.** Stop every node, then start every node on 0.2.0. Do not run
+  0.1.x and 0.2.0 nodes against the same database: a 0.1.x node does not know the member tables, and it
+  skips the version 2 snapshot files that 0.2.0 writes for structured values, so it would serve those
+  keys incorrectly and a rehydration it ran would leave them out.
+- **There is no downgrade.** Copy the PostgreSQL and extent volumes before upgrading; once migration 7
+  has run, the way back to 0.1.x is to restore that copy. See `docker/README.md`, "Upgrading a Durable
+  stack to 0.2.0".
+- **Keys become bytes, and migration 7 rewrites `extents`.** `extents.object_key`,
+  `search_changes.object_key`, and `ts_rules.destination_key` change from `varchar(1024)` to `bytea`,
+  converted with each key's exact UTF-8 bytes, so every existing key keeps its name. The conversion
+  rewrites the `extents` table under an exclusive lock, so the first start on a large database takes
+  longer; plan the upgrade window for it. Durable listings ordered by key change from the database's
+  locale order to byte order (uppercase before lowercase). REST `?key=%XX` is now read as octets: valid
+  UTF-8 percent-encoding means what it did, but an invalid sequence such as `%FF` now addresses that
+  byte instead of U+FFFD. All nodes must run 0.2.0 together: an older node would misread the
+  `KeyBase64` fields in events and extent headers.
+- **Settings files need no changes.** Every new setting has a default. `Resp.CasRetryCount` is still
+  accepted and ignored.
+- **.NET 10 is required** to build the server or use the C# SDK; .NET 8 is no longer targeted.
+- **Behavior changes to check** before upgrading: an in-place change to a structured value publishes
+  a `Modified` event, not `Written`; a `GET` over RESP on a key that holds a structured value replies
+  `WRONGTYPE`; and the janitor no longer deletes extent files that have no database row (it reports
+  them). Details are under Changed.
+
+### Added
+
+- **Native data types, in both modes.** Strings (with bitmaps, bitfields, and HyperLogLog in Redis's
+  exact representation), hashes with per-field expiry, lists, sets with per-member expiry, sorted sets,
+  geospatial indexes, and streams with consumer groups. Each is stored in a structure built for it:
+  PostgreSQL member tables in Durable mode, in-memory structures in Memory mode. A change touches only
+  the members it changes.
+- **Redis 8 types**: JSON documents (JSONPath and legacy paths, RedisJSON formatting), Bloom and Cuckoo
+  filters (with `SCANDUMP`/`LOADCHUNK` in Redis's chunk format), Count-min sketches, Top-K, t-digest,
+  time series (retention, duplicate policies, labels, compaction rules with every aggregator,
+  `TS.MRANGE` with `GROUPBY`/`REDUCE`), and vector sets (HNSW, `Q8`/`BIN`/`NOQUANT`, `REDUCE`, `FILTER`
+  expressions). `TYPE` replies with Redis's module type names.
+- **Query Engine**: `FT.CREATE`, `FT.ALTER`, `FT.DROPINDEX`, `FT.INFO`, `FT._LIST`, `FT.SEARCH`,
+  `FT.AGGREGATE`, `FT.CURSOR`, `FT.EXPLAIN`, `FT.EXPLAINCLI`, `FT.PROFILE`, aliases, dictionaries,
+  synonyms, `FT.TAGVALS`, `FT.SPELLCHECK`, and `FT.CONFIG`, over hashes and JSON documents, with text,
+  tag, numeric, geo, geoshape, and vector fields, query dialects 1 to 4, and Redis's scorers. The
+  index is updated in the same atomic step as the write that changes a key, on every protocol.
+- **RESP commands** for every type above, matching Redis 8.12.1 reply for reply, including error text,
+  in RESP2 and RESP3. Also the Redis 8.12 additions `DELEX`, `DIGEST`, `MSETEX`, `INCREX`, `SET IFEQ`
+  and related options, `LMOVEM`, `ZMOVE`, and `XNACK`; `SORT` and `SORT_RO`; `FLUSHALL`; the set-member
+  expiry commands (`SADDEX`, the `SEXPIRE` family, `STTL`, `SPERSIST`); `COPY`, `RENAME`, `OBJECT`,
+  `MEMORY USAGE`, `SCAN ... TYPE`; and `DUMP`/`RESTORE` in Redis's serialization format for every type,
+  so a value dumped from Redis restores into PepperX and the reverse.
+- **Transactions** (`MULTI`, `EXEC`, `DISCARD`, `WATCH`, `UNWATCH`), **pub/sub** (`SUBSCRIBE`,
+  `PSUBSCRIBE`, `PUBLISH`, `PUBSUB`), **keyspace notifications** (`Resp.NotifyKeyspaceEvents` or
+  `CONFIG SET notify-keyspace-events`, fired by writes on every protocol, expiry, and eviction), and
+  **blocking commands** (`BLPOP`, `BRPOP`, `BLMOVE`, `BLMPOP`, `BZPOPMIN`, `BZPOPMAX`, `BZMPOP`,
+  `XREAD BLOCK`, `XREADGROUP BLOCK`). In Durable mode all four work across nodes.
+- **Server commands with real values**: `INFO` (every section), `COMMAND`, `COMMAND INFO`, `COMMAND DOCS`,
+  `COMMAND COUNT`, and `COMMAND LIST` generated from Redis 8.12.1's command table, `CONFIG GET`/`SET`/
+  `RESETSTAT`, `CLIENT`, `HELLO`, `RESET`, `TIME`, and `LASTSAVE`.
+- **Structured values on every protocol.** REST `GET`/`HEAD /object`, S3 `GetObject`/`HeadObject`,
+  WebSocket `ObjectRead`, and MCP `pepperx_object_read` return a structured value as a JSON envelope
+  (`Content-Type: application/vnd.pepperx.value+json`); writing the same envelope with that content type
+  creates or replaces a structured value. Paging with `?offset=&count=`, truncation at
+  `Storage.MaxRenderMembers`, and the headers `x-pepperx-value-type`, `x-pepperx-member-count`,
+  `x-pepperx-version`, and `x-amz-meta-pepperx-value-type`. See `DATA_TYPES.md`.
+- **Command interface**: `POST /v1.0/containers/{container}/command` and
+  `POST /v1.0/containers/{container}/transaction` (with `Watch` on key versions), the WebSocket `Command`
+  and `Transaction` operations, and the MCP tools `pepperx_command` and `pepperx_transaction`. Arguments
+  may be sent as base64 (`ArgumentEncoding`).
+- **Search indexes over REST**: `GET /v1.0/containers/{container}/indexes` and
+  `GET /v1.0/containers/{container}/indexes/{name}` (the `FT.INFO` fields as JSON).
+- **Memory mode.** A single-node deployment that keeps everything in process memory and needs no
+  PostgreSQL or extent volume. It is selected by `Storage.Driver` and `Database.Type` both set to
+  `Memory`, or by `PEPPERX_MODE=Memory`; a mixed pair stops the node at startup. The `Storage.Memory`
+  block sets the memory limit (`MaxMemoryBytes`; `0` is 75% of available memory), Redis's eight
+  eviction policies, the eviction sample size, a per-object ceiling, active expiry, and lock stripes;
+  `PEPPERX_MEMORY_MAX_BYTES` and `PEPPERX_MEMORY_EVICTION_POLICY` override them. The limit and policy
+  change live through `PUT /v1.0/admin/settings`, `PUT /v1.0/admin/memory`, or `CONFIG SET`. Request
+  history is a ring buffer (`RequestHistory.MemoryMaxEntries`) that is not counted against the limit.
+  See `MEMORY_MODE.md`.
+- **Memory administration**: `GET`/`PUT /v1.0/admin/memory` and `GET /v1.0/admin/memory/top-keys`, the
+  WebSocket `Memory`, `MemoryTopKeys`, and `MemoryUpdate` operations, and the MCP tools
+  `pepperx_memory_stats`, `pepperx_memory_top_keys`, and `pepperx_memory_update`. A Durable node
+  answers `Applicable: false`.
+- **Backups** (Durable mode). A backup of a container or of the node is a database record that
+  references the extents of every object, copies no payloads, and keeps every extent it references
+  from being destroyed. `POST`/`GET /v1.0/backups`, `GET`/`DELETE /v1.0/backups/{id}`, and
+  `POST /v1.0/backups/{id}/restore` (into the same or a new container); the WebSocket `BackupCreate`,
+  `BackupList`, `BackupRead`, `BackupDelete`, and `BackupRestore` operations; the MCP tools
+  `pepperx_backup_create`, `_list`, `_read`, `_delete`, and `_restore`; `rehydrate --from-backup <id>
+  [--clear]`; retention by `Backups.RetentionDays` and `Backups.MaxBackups`; and the `BackupCreated`,
+  `BackupDeleted`, and `BackupRestored` events. See `BACKUPS.md`.
+- **Settings**: `Storage.StructuredSnapshotDelaySeconds`, `Storage.MaxStructuredWriteBytes`,
+  `Storage.MaxRenderMembers`, `Storage.MaxJsonDocumentBytes` (`PEPPERX_MAX_JSON_DOCUMENT_BYTES`),
+  `Storage.VectorExactScanThreshold` (`PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD`),
+  `Storage.PendingExtentTimeoutSeconds`, `Resp.NotifyKeyspaceEvents`, `Resp.MaxTransactionCommands`,
+  `Resp.MaxSubscriptionsPerConnection`, `Resp.PubSubOutputBufferBytes`, `Resp.StreamNodeMaxEntries`,
+  `Resp.StreamNodeMaxBytes`, and `RequestHistory.MemoryMaxEntries`. `GET /v1.0/admin/settings` gains
+  the `Memory`, `StructuredValues`, and `RespDataTypes` blocks, and `PUT` reports `AppliedLive` and
+  `RestartRequired`.
+- **Mode reporting**: `Mode` (`Durable` or `Memory`) in `GET /v1.0/api/health`, the WebSocket `Health`
+  reply, `GET /v1.0/admin/stats`, RESP `INFO server`, and the startup banner. The statistics gain
+  `KeysByType` and the `Memory`, `Snapshots`, and `Backups` sections.
+- **Errors**: `InsufficientStorage` (507), `NotSupportedInMode`, `DataLossConfirmationRequired`,
+  `InvalidValueEnvelope` (naming the JSON path), `CommandError` (with the Redis message), and
+  `CommandNotAllowed`. S3 answers `503 SlowDown` when a Memory node is out of memory.
+- **Events**: the `Modified` event type for in-place changes to structured values; `ValueType`,
+  `Command`, `Version`, and `Reason` on events; and a `ValueTypes` filter on WebSocket subscriptions.
+- **Telemetry**: the `pepperx.mode` resource attribute and instruments for data-type operations by
+  family and command, keys by type, transactions, pub/sub, blocked clients, Memory mode (used, limit,
+  RSS, keys, evictions, OOM rejections, keyspace hits and misses, expirations), snapshots, backups,
+  retained extents, and unreferenced files; spans for Durable data-type transactions, snapshot passes,
+  eviction passes, and active expiry passes; rate-limited log lines for eviction pressure, OOM refusals,
+  and snapshot lag. Grafana dashboards `PepperX - Memory` and `PepperX - Data Types`, a Mode row on
+  `PepperX - Overview`, and a Backups row on `PepperX - Storage`. See `TELEMETRY.md`.
+- **Dashboard**: a persistent Memory-mode banner; keys by type on Home, with a memory gauge, hit rate,
+  and evictions in Memory mode and snapshot lag in Durable mode; mode-aware Capacity; a `ValueType`
+  column and filter and a viewer for every type in Objects; an envelope editor and a command console;
+  a Query view for the Query Engine; a Backups page; a Connect page with client snippets; Memory,
+  snapshot, and keyspace notification settings with live-versus-restart labels; and typed
+  confirmations for a mode change and for restarting a Memory node.
+- **SDKs (C#, Python, JavaScript)**: models for every envelope type, typed reads with paging and typed
+  writes, `ExecuteCommand` and `ExecuteTransaction` with `Watch`, per-type convenience wrappers,
+  search wrappers, backups, memory statistics and top keys (filtered by value type, over REST and
+  WebSockets), live memory changes, settings reads and partial updates with the `Memory`,
+  `StructuredValues`, and `RespDataTypes` blocks and the `AppliedLive` and `RestartRequired` lists,
+  keys by type and snapshot counters in statistics, mode on health, restart with confirmation,
+  typed errors for the new error codes, and a data-types walkthrough console app in each language.
+- **Postman**: a `memoryBaseUrl` variable and the folders Data types, Redis 8 types and search, Memory
+  mode, Backups, and Binary and empty keys, with saved responses and `pm.test` assertions on every request.
+- **Docker**: `docker/compose.memory.yaml` (one Memory node and its dashboard, optional telemetry, no
+  PostgreSQL, `mem_limit` from `PEPPERX_MEMORY_LIMIT`), `docker/config/memory.json`,
+  `pepperx.memory.json`, the `PEPPERX_MEMORY_*` variables in `docker/.env`, and `--memory` for the
+  factory reset scripts.
+- **Tests**: suites per data type and per mode, Redis parity scripts that compare replies with Redis
+  8.12.1 in RESP2 and RESP3, multi-connection scripts for transactions, pub/sub, notifications, and
+  blocking, two-node cases for every cross-node behavior, a differential fuzz suite, and the
+  `tests/redis-py/interop.py`, `tests/ioredis/interop.mjs`, `tests/RedisBenchmark.sh`, and
+  `tests/newman.sh` scripts (with `.bat` versions where applicable). 5,384 cases on the console runner.
+- **Analytics** (D41). Every request on every protocol (REST, S3, RESP per command, WebSockets, MCP
+  over HTTP and TCP) is recorded into per-minute rollups: counts, errors by status class, bytes in and
+  out, and latency split into time to first byte and total time (p50, p95, p99, p99.9 within 3.2%,
+  exact average and maximum), plus request and response size distributions. Rollups are kept in four
+  tiers (1, 15, 60, and 360 minutes, retained 26 hours, 8, 35, and 90 days by default), with sampled
+  gauges for connections, multipart uploads, capacity, container and object counts, and keyspace and
+  cache counters, plus slow requests, top keys, and client names. Durable mode stores them in
+  PostgreSQL per node and merges every node at query time; Memory mode keeps them in memory under
+  `Analytics.MemoryMaxBytes` (64 MiB), not counted against `MaxMemoryBytes` and lost on restart.
+  Routes under `/v1.0/admin/analytics` (`series`, `breakdown`, `histogram`, `gauges`, `live`,
+  `slow-requests`, `top-keys`, `catalog`, and `DELETE ?confirm=true`), the WebSocket `Analytics`
+  operation, and the MCP tool `pepperx_analytics` (29 tools). Settings block `Analytics` (on by
+  default; keys captured by default with `CaptureKeys`), `PEPPERX_ANALYTICS_ENABLED`, and
+  `pepperx.analytics.*` instruments for the recorder. The dashboard gains an Analytics page.
+  The SDKs gain the analytics reads over REST and WebSockets with typed models, the reset over REST,
+  and the `Analytics` settings block; Postman gains an Analytics folder. See `ANALYTICS.md`.
+- **Binary keys and the empty key.** A key is a byte string, as in Redis, in both modes: keys that
+  are not valid UTF-8 round-trip exactly, `"\xff"`, `"\x80"`, and `"\xef\xbf\xbd"` are three keys,
+  Durable keys may contain NUL, and `""` is a valid key over RESP and the command interface. `SCAN`
+  and `KEYS` patterns match bytes, and keyspace notifications, blocking wake-ups, extent headers,
+  backups, and events keep the exact bytes. JSON carries a key that is not valid UTF-8 as `Key` null
+  plus `KeyBase64` (also `SourceKeyBase64`, `DestinationKeyBase64`, and `PrefixesBase64`); REST object
+  routes take `?keyBase64=`, the command interface `KeyBase64` (and `Watch[i].KeyBase64`), WebSocket
+  envelopes `KeyBase64`, and MCP tools `keyBase64`. The REST, S3, WebSocket, and MCP object operations
+  refuse the empty key with `400` "The empty key is reachable only over RESP and the command
+  interface."; listings show it as `"Key": ""`. S3 listings omit keys that are not valid UTF-8 or that
+  XML 1.0 cannot carry, and S3 refuses a key containing NUL. The dashboard shows such keys in quoted
+  form with a badge, and the SDKs accept byte keys and expose `KeyBytes`, `key_bytes`, and `keyBytes`.
+  See `RESP_API.md` and `REST_API.md`.
+- New documents: `DATA_TYPES.md`, `SEARCH.md`, `MEMORY_MODE.md`, `BACKUPS.md`, and `ANALYTICS.md`.
+
+### Changed
+
+- **Atomic commands in Durable mode.** Every command runs in one PostgreSQL transaction under a per-key
+  advisory lock, taken in ascending order for multi-key commands. `INCR`, `SETNX`, `GETSET`, `APPEND`,
+  `SETBIT`, and the other read-modify-write string commands are now atomic across nodes without the
+  compare-and-swap retry loop. `Resp.CasRetryCount` is obsolete and ignored.
+- **`Modified` events.** An in-place change to a structured value (`HSET`, `LPUSH`, `JSON.SET`, and so
+  on, on any protocol) publishes `Modified` with the value type and the command, where a subscriber to
+  0.1.x would only have seen `Written`. Strings still publish `Written`. Clients that switch on the
+  event type should handle `Modified` and the backup event types.
+- **`ValueType` and `Version` in responses.** Object metadata, write responses, enumeration and search
+  results, and events carry `ValueType`; metadata also carries `Version`, `MemberCount`, `MemberBytes`,
+  and `EncodingHint` (`geo`, `hyperloglog`). `SizeBytes` of a structured value is its member byte total.
+- **RESP replies follow Redis 8.12.1.** `GET` on a structured key replies `WRONGTYPE`; `INFO` and
+  `COMMAND` report real values instead of fixed ones; unknown and unsupported commands reply with
+  Redis's exact `unknown command` text.
+- **Extent format.** Structured values are snapshotted to typed extent files in PXE1 format version 2,
+  within `Storage.StructuredSnapshotDelaySeconds` of a change, and rehydration restores them from those
+  snapshots. Strings are still written in format version 1, so their files are unchanged.
+- **Unreferenced extent files are reported, not deleted** (D37). Every extent file write is preceded by
+  a `Pending` intent row, and the janitor reclaims only intents that never committed (after
+  `Storage.PendingExtentTimeoutSeconds`). A file that no database row names is logged at Warn, counted
+  in `pepperx.storage.unreferenced_files` and `_bytes`, and listed by `rehydrate --mode Verify`; it is
+  never deleted, because the database may be an older copy that does not know it. An extent that a
+  backup references is kept in the new `Retained` state after its object is deleted or replaced.
+- **Rehydration report.** It gains `StaleSnapshots` and `StructuredRestored`, and `ExpiredRemoved` now
+  counts expired objects that were not restored (their files are kept). A rebuild from storage alone
+  does not bring back `Retained` objects; restore those with `rehydrate --from-backup <id>`.
+- **Caching** applies to strings only in Durable mode; structured values bypass it. A Memory node has
+  no cache, and `GET /v1.0/containers/{container}/cache` answers `Applicable: false`.
+- A Memory-mode node refuses rehydration and backups with `409 NotSupportedInMode`, and
+  `POST /v1.0/admin/restart` requires `?confirmDataLoss=true`.
+- A WebSocket request with an unknown operation now gets a `400` reply carrying its `RequestId`.
+- **.NET 10 only.** The server, the test projects, the C# SDK, and the server image target `net10.0`
+  alone. The image is built on `mcr.microsoft.com/dotnet/sdk:10.0-alpine` and runs on
+  `mcr.microsoft.com/dotnet/runtime:10.0-alpine`.
+- **Npgsql 11.0.0** (from 10.0.4), possible now that .NET 8 is no longer targeted. The full regression
+  and two-node suites pass unchanged; no PepperX setting changes.
+- The reference Redis in `docker/compose.test.yaml` is `redis:8.12.1` (from `redis:7.4`), pinned to
+  `linux/amd64` so geospatial results match x86-64 Redis to the last digit.
+- Every protocol's write path, expiry, and eviction now bump a key's `Version`, which `WATCH` and the
+  transaction endpoint's `Watch` compare.
+- **Listings ordered by key use unsigned byte order** in both modes (Durable used the database's
+  locale order, Memory UTF-16 order), so the two modes list in the same order for the first time.
+- **REST `?key=` is percent-decoded to octets**, so `?key=%FF` addresses byte 0xFF instead of U+FFFD.
+- **SDK models: `Key` is nullable** (a breaking type change within the unreleased 0.2.0). Every
+  response model that carries a key (C# `string?`, Python `Optional[str]`, JavaScript `string | null`)
+  has `Key` null for a key that is not valid UTF-8; read `KeyBytes`, `key_bytes`, or `keyBytes` for the
+  exact bytes. The C# typed helpers (`HashSetAsync` and the rest) gain `byte[]` key overloads.
+- **Durable key length.** `Storage.MaxKeyBytes` is clamped to 1..2048 (default 1024, unchanged),
+  counted in bytes, and enforced on every Durable path that creates or renames a key, with
+  `ERR key exceeds Storage.MaxKeyBytes (1024 bytes) in Durable mode`. A long key on the Durable string
+  path no longer reports `StringTooLong`, and structured values no longer fail inside PostgreSQL. Memory
+  mode has no key limit over RESP, as in Redis. `GET /v1.0/admin/settings` reports it as `MaxKeyBytes`.
+- **Request History moved into Analytics.** In the dashboard, Request History is the first view of the
+  Analytics page and leaves the sidebar; the old `/requests` address redirects to
+  `/analytics/requests` with its query string. Its routes, storage, and REST-only capture are
+  unchanged.
+- **REST response sizes are recorded.** `pepperx.http.server.response.body.size` was always empty; it
+  is now recorded from the length of each response sent.
+
+### Removed
+
+- The `net8.0` target framework, everywhere.
+- The compare-and-swap retry loop for `INCR` and the other read-modify-write string commands (see
+  Changed).
+- The janitor's deletion of extent files with no database row (see Changed).
+
+### Fixed
+
+- Keys with invalid UTF-8 bytes collided: every invalid sequence decoded to U+FFFD, so `SET "\xff" a`
+  then `SET "\x80" b` made `GET "\xff"` return `b`. The empty key failed in Memory mode with the
+  internal message `Value cannot be null. (Parameter 'Key')`.
+- S3 `ListObjects` and `ListObjectsV2` ignored `delimiter` (no `CommonPrefixes`), sent `IsTruncated`
+  without `NextContinuationToken`, ignored an incoming `continuation-token`, `start-after`, and
+  `marker`, and reported `KeyCount` 0, so `aws s3 ls` of a prefix listed nested keys and clients could
+  not page past `max-keys`. Listing now follows Amazon S3: common prefixes, v2 tokens and v1
+  `NextMarker`, a correct `KeyCount`, and UTF-8 byte order in both modes (Durable listed keys in the
+  database collation's order).
+- S3 `GetBucketTagging` on a bucket without tags returned an empty `TagSet`; it now fails with
+  `404 NoSuchTagSet`, as Amazon S3 does.
+- The S3 error for a copy onto itself without `REPLACE` now carries Amazon S3's message.
+- A Durable `EXEC` of 1,000 `SET`s took 7 to 12 s and could pass a client's 30 s timeout while another
+  node read the same keys (T-TXN-24). The time was the transaction itself, not lock contention: each
+  string file was flushed to disk (about 4 ms) one after another, and every queued command took its
+  key's lock again. String files a command or transaction writes are now flushed together, in parallel,
+  just before it commits, and locks the transaction already holds are not taken again: 3.1 to 4.8 s per
+  `EXEC` run alone and 6.0 to 7.1 s inside a full suite run, with or without readers.
+- Durable `FT.AGGREGATE` over many matches read their documents on one connection: 1,000 documents of
+  a 1,000,000-document index took 15 ms on average (p99 46.5 ms for a `GROUPBY` on a non-sortable
+  tag). Document loads of more than 100 keys now run in up to 8 parallel chunks: 4.5 ms on average, p99
+  26.5 ms.
+- Typed Memory engine calls stored the caller's byte arrays and returned the stored ones, so code calling
+  the engine in process (and REST, WebSockets, and MCP) could change a stored value by changing an array
+  it passed in or got back. Every typed call now copies both ways, as envelopes already did; the RESP
+  handler sets the new `DataTypeContext.SharesBuffers` and skips the copies.
+- Lazily expired set members notified `sexpired` (and `del`) on every command that read the set, in both
+  modes, where Redis notifies only commands that name the member (`SISMEMBER`, `SMISMEMBER`, `SMOVE`) or
+  work on the whole set (`SADD`, `SPOP`, `SRANDMEMBER`, the `STORE` forms of set algebra). Reads such as
+  `SMEMBERS`, `SCARD`, `SSCAN`, `SINTER`, and `EXISTS` are now silent, and `SREM` counts expired members it
+  names and notifies `srem`, as Redis 8.12.1 does.
+- Lazily expired hash fields notified differently from Redis 8.12.1: Memory mode published `hexpired`
+  on every command that read the hash, including `HGETALL`, `HKEYS`, `HLEN`, `HSCAN`, and `EXISTS`, and
+  Durable mode published nothing when `HGET`, `HMGET`, `HEXISTS`, `HSTRLEN`, `HINCRBY`,
+  `HINCRBYFLOAT`, or `HSETNX` met an expired field. Both modes now publish what Redis does: `hexpired`
+  once for the named expired fields, or `del` when the field removed was the hash's last; `HGETDEL` and
+  `HGETEX` publish `hexpired` for the fields they name only; reads that do not name the field are silent;
+  and `HDEL` counts expired fields it names and publishes `hdel`.
+- `HSET` over a hash field whose expiry had passed but that no command had removed yet replied 1 (a new
+  field) in both modes; Redis 8.12.1 replies 0, because the field still exists until it is removed.
+  `HSET` now counts such a field as existing (`HSETNX` still treats it as absent, as Redis does). The
+  `HEXPIRE` family (`HEXPIRE`, `HPEXPIRE`, `HEXPIREAT`, `HPEXPIREAT`) replied -2 for such a field;
+  Redis treats it as present, so a future time revives it with its old value (reply 1, `hexpire`), a
+  past time deletes it (reply 2, `hdel`, then `del` when the hash empties), and `NX` and `LT` reply 0
+  because the field has an expiry earlier than the new one. Both modes now do the same. `HPERSIST` and
+  the `HTTL` family already replied -2, as Redis does.
+- `stream-node-max-bytes` was fixed at 4096 (`CONFIG SET` refused it). It is now `Resp.StreamNodeMaxBytes`,
+  settable live through `CONFIG SET` (memory units, Redis's range and errors) and
+  `PUT /v1.0/admin/settings` (`RespStreamNodeMaxBytes`), and both engines and `DUMP` lay out stream
+  nodes with it.
+- MCP `initialize` and `server/discover` advertised the prompts, resources, completions, and logging
+  capabilities, which PepperX does not serve; they now advertise only tools, and the methods behind the
+  others answer `-32601`. `MCP_API.md` no longer says a schema violation is a JSON-RPC error: it is a
+  tool error (`isError: true`), as MCP 2025-11-25 and later specify.
+- REST `HEAD` on a structured value sent no `Content-Length`; it now sends the length of the JSON
+  envelope a `GET` returns, and its `ETag`.
+- S3 `GetObject` with a suffix range (`Range: bytes=-N`, which `aws s3api get-object --range` and the SDKs
+  send) failed with `InternalError`; it now returns the last N bytes with `206` and `Content-Range`.
+- REST `HEAD` on a string object sent `Content-Length: 0`; it now sends the object's size, as a `GET`
+  would.
+- `GET /v1.0/containers/{container}/indexes/{name}` did not decode the index name, so a client that
+  percent-encoded `idx:users` got `404`.
+- A `Written` event for a string written over REST, S3, WebSockets, or MCP always carried
+  `Created: false` and no `Version`; it now reports both.
+- A read that missed the per-container cache cached the object's metadata without its labels and
+  tags.
+- `Local` delete coordination released its lock on another thread after an `await`; it now uses an
+  async-safe lock, and a local delete tombstones the extent before draining reads.
+- Extent ids minted in the same millisecond could sort out of order and break paging; ids are now
+  strictly increasing per process.
+- MCP error messages carried the wrong prefix, and MCP results showed enum values as numbers instead of
+  names.
+- A WebSocket request with an unknown operation got no reply, and an unknown enum value in a
+  WebSocket body produced a `500`.
+- The Postman request that writes an object through the JSON envelope sent `Data` instead of
+  `DataBase64`.
+- Every latency histogram (seconds) was exported with the SDK's default bucket boundaries, which are
+  meant for milliseconds, so every p50, p95, and p99 in Grafana read a fixed 2.5, 4.75, or 4.95
+  seconds. The histograms now advise second-scale buckets from 0.5 ms to 5 minutes.
+- Grafana: the overview's total request rate and HTTP error rates, and the data-types error rate,
+  showed no data until every summed series existed (for example before the first 5xx or the first
+  WebSocket request); they now count a missing series as zero.
+- Setting `Mode` back to the running mode through `PUT /v1.0/admin/settings` (after an earlier switch)
+  returned a data-loss warning that described the wrong mode; the warning is now judged against the
+  running mode and is absent when the file returns to it.
+- **S3 `UploadPartCopy`.** Since the S3Server 8 upgrade it answered 501 `NotImplemented`, because the
+  library routes copies to its own `UploadPartCopy` callback, which PepperX had not set. It is wired
+  again and now also honors the `x-amz-copy-source-if-*` conditions (412 `PreconditionFailed`), rejects
+  a range outside the source with 416 `InvalidRange`, and accepts only the `null` source version id.
+- **S3 `PutObject` ETag.** `PutObject` replied without an `ETag` header, so SDKs with checksum
+  validation, `rclone`, and `s3cmd` saw none. It now returns the quoted MD5 of the stored bytes (the
+  value `HeadObject`, `GetObject`, and `ListObjects` report), in both modes; an envelope `PutObject`
+  returns the MD5 of the envelope bytes the client sent.
+- **S3 `CopyObject`.** It answered 501 `NotImplemented`, because S3Server routes a copy to its own
+  `Copy` callback, which PepperX had not set. It now copies within and across buckets, honors
+  `x-amz-metadata-directive` and `x-amz-tagging-directive` (`COPY` or `REPLACE`) and the
+  `x-amz-copy-source-if-*` conditions, and replies with `CopyObjectResult` (`ETag`, `LastModified`). A
+  structured value copies as a structured value, as RESP `COPY` does; the module types `COPY` refuses
+  are refused with 501 `NotImplemented`.
+- **S3 `HeadObject` content type.** `HeadObject` of a string reported `application/octet-stream`
+  instead of the stored content type that `GetObject` returns.
+- **Memory-mode `COPY` keeps labels and tags.** A Memory-mode `COPY` dropped the source's labels and
+  tags, which a Durable-mode `COPY` keeps.
+- **Postman and CLI scripts.** The S3 folder gains Copy object and Get copied object, Put object
+  and Head object check the ETag, and Upload part (copy) no longer accepts a 501 as a known gap.
+  `tests/AwsCliTest.bat` runs `copy-object` (with and without `REPLACE`) and
+  `tests/MinioClientTest.bat` a server-side `mc cp`.
+
+### Known issues
+
+- Inline commands (plain text without RESP framing, as `telnet` and `redis-benchmark`'s `PING_INLINE`
+  test send) are not supported; the node does not answer them.
+- With `OtlpProtocol` set to `http`, the OTLP exporter still posts to the endpoint URL without the
+  `/v1/{signal}` path. Use `grpc`.
+- In Durable mode, `PUBSUB` counts and the reply of `PUBLISH` count only the receiving node's
+  subscribers, though delivery reaches every node. Keyspace flags `o`, `c`, and `m` are accepted and
+  produce no events. `INFO keyspace` reports `expires=0`.
+- Search indexes belong to one container, so `FT.*` commands sent from another RESP database do not see
+  the indexes of database 0. `FT.SUG*` is not supported, and Chinese word segmentation is not ported.
+- A structured value restored from a backup loses its metadata object.
+- The `lrm` eviction policies of Redis 8.x are not supported.
+- `HSETEX` over a hash field whose expiry has passed but that no command has removed yet differs from
+  Redis 8.12.1: with `FNX` or `FXX` PepperX publishes no `hexpired` (Redis does), and with `KEEPTTL` it
+  sets the field with no expiry, where Redis keeps the past expiry so the field stays expired.
+- With a specific `Websocket.Hostname` or `Mcp.Hostname` (not `*`), the WebSocket and MCP HTTP
+  listeners answer `404` to a request whose `Host` header names anything else, because both are built on
+  `HttpListener`, which matches `Host` against the bound name. The shipped `*` accepts any `Host`; REST
+  and S3 accept any `Host` either way.
 
 ## [0.1.4] - 2026-12-05
 
@@ -143,10 +518,10 @@ All notable changes to PepperX are documented here. The format follows
   in-progress) and `DELETE …/multipart-uploads/{uploadId}` (abort). Individual parts can be inspected and
   managed: `GET …/parts/{partNumber}` returns a part's metadata (size, MD5/ETag, SHA-256, timestamp) and
   `DELETE …/parts/{partNumber}` discards a single staged part; the parts list now includes each part's
-  SHA-256 alongside its MD5. In-progress uploads — and, per upload, their parts — are surfaced and
+  SHA-256 alongside its MD5. In-progress uploads (and, per upload, their parts) are surfaced and
   manageable in the dashboard (a dedicated Uploads page and an upload-detail parts modal).
 - **Per-container multipart-upload expiry.** A container may override the system-wide
-  `S3.MultipartUploadExpiryDays` with its own `MultipartUploadExpiryDays` (`1`–`365`, `null` inherits the
+  `S3.MultipartUploadExpiryDays` with its own `MultipartUploadExpiryDays` (`1` to `365`, `null` inherits the
   default). The value can be set on create (alongside `Cache` and `RespDatabaseIndex`) or changed later
   via the new `PUT /v1.0/containers/{container}/multipart-expiry` endpoint (body `{"Days": <int|null>}`,
   `null` clears the override); it is returned as `MultipartUploadExpiryDays` on every `ContainerResponse`.
@@ -178,8 +553,8 @@ All notable changes to PepperX are documented here. The format follows
   returns `-32601`; it used to run the tool and skip argument validation.
 - **MCP tool arguments the schema does not declare are rejected** before the tool runs, with a tool
   error (`isError: true`) naming the argument (`... has unexpected property '<name>'`), so the model
-  can correct the call. Misspelled or unsupported arguments used to be dropped
-  silently. Tag values must be strings.
+  can correct the call. Misspelled or unsupported arguments used to be dropped silently. Tag values
+  must be strings.
 - **`pepperx_container_list` and `pepperx_container_enumerate` publish their own schema** (`prefix`,
   `maxResults`, `continuationToken`). They used to advertise `container`, `labelsFilter`, and
   `tagsFilter` and then ignore them. An agent looking for labelled objects passed those filters and
@@ -189,7 +564,7 @@ All notable changes to PepperX are documented here. The format follows
 - **S3 ETag is now MD5-based and consistent across operations.** `GetObject`, `HeadObject`, and
   `ListObjects` all report the same ETag for a given object: a plain MD5 hex for a single-`PutObject`
   object, and the standard `hex(MD5(concat of part MD5s))-N` multipart form for a completed multipart
-  object. Previously `GetObject` returned an MD5 while `HeadObject`/`ListObjects` returned the SHA-256 —
+  object. Previously `GetObject` returned an MD5 while `HeadObject`/`ListObjects` returned the SHA-256;
   a client reading the SHA-256 out of the S3 ETag field will now see MD5.
 
 ### Fixed
@@ -212,14 +587,14 @@ format may still change before 1.0.
 
 ### Storage
 
-- Containers holding immutable **extents**. An object is a key, a binary payload, and metadata in
+- Containers holding immutable extents. An object is a key, a binary payload, and metadata in
   three forms: labels (flat list), tags (key-value), and a freeform JSON object.
 - **PXE1 self-describing extent format.** Each file carries its own key, labels, tags, metadata
   object, and SHA-256 checksum in a header ahead of the payload, so raw storage is sufficient to
   reconstruct the metadata database.
 - **Atomic replace.** Writing an existing key creates a new extent and repoints the key; last writer
   wins and in-flight readers finish safely against the old extent.
-- **Dual persistence** — PostgreSQL indexes metadata for search; extent files are the system of
+- **Dual persistence.** PostgreSQL indexes metadata for search; extent files are the system of
   record. `POST /v1.0/admin/rehydrate` verifies, repairs, or fully rebuilds the database from storage.
 - **Per-container caching.** An optional in-memory read/write-through cache per container (FIFO or
   LRU, bounded by object count and memory, with a per-object admission ceiling), enabled by default
@@ -230,12 +605,12 @@ format may still change before 1.0.
 
 ### Protocols
 
-- **REST** (8000) — the complete surface, with a generated OpenAPI document and Swagger UI.
-- **S3** (8001) — buckets, objects, and tags. Compatible with the AWS CLI and SDKs, including the
+- **REST** (8000): the complete surface, with a generated OpenAPI document and Swagger UI.
+- **S3** (8001): buckets, objects, and tags. Compatible with the AWS CLI and SDKs, including the
   AWS streaming-signature upload format.
-- **WebSockets** (8002) — REST-equivalent operations over one connection, correlated by `RequestId`.
-- **MCP** (8003 HTTP / 8004 TCP) — 16 tools for LLM agents, each publishing a full JSON Schema.
-- **RESP** (6379) — Redis string commands over durable storage. Any Redis client works. A database
+- **WebSockets** (8002): REST-equivalent operations over one connection, correlated by `RequestId`.
+- **MCP** (8003 HTTP / 8004 TCP): 16 tools for LLM agents, each publishing a full JSON Schema.
+- **RESP** (6379): Redis string commands over durable storage. Any Redis client works. A database
   index maps to the container `resp{n}` by default; a container may also claim a specific RESP database
   index (`PUT /v1.0/containers/{container}/resp-index`, unique across containers) so a numeric `SELECT`
   reaches an arbitrarily named container.
@@ -247,7 +622,7 @@ All five share one namespace: an object written over any protocol is readable ov
 - Stateless nodes coordinating only through PostgreSQL and shared extent storage.
 - Node heartbeats with liveness tracking and janitor-based reaping.
 - **Cluster-wide delete coordination.** Deletes tombstone the extent, drain in-flight read leases
-  across every node, and only then destroy the payload — so a read that has begun always completes.
+  across every node, and only then destroy the payload, so a read that has begun always completes.
 
 ### Operations
 
@@ -255,7 +630,7 @@ All five share one namespace: an object written over any protocol is readable ov
   cluster health, request history with a traffic chart, and an API explorer driven by the node's own
   OpenAPI document. Available in English, Spanish, French, German, Chinese, and Japanese.
 - Request history capture with time-bucketed summaries, body truncation limits, and path exclusions.
-- `GET /v1.0/admin/settings` — non-secret configuration view, deliberately omitting the database
+- `GET /v1.0/admin/settings`: non-secret configuration view, deliberately omitting the database
   password and S3 static keys.
 - Docker images for the server and dashboard, a two-node compose stack, and factory reset scripts for
   Windows and POSIX.
@@ -277,10 +652,11 @@ All five share one namespace: an object written over any protocol is readable ov
 
 ### Notes
 
-PepperX is **unauthenticated by design**. It is backend infrastructure meant to sit behind a service
+PepperX is unauthenticated by design. It is backend infrastructure meant to sit behind a service
 that performs its own access control. See [Security](README.md#security) before deploying.
 
-[Unreleased]: https://github.com/jchristn/PepperX/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/jchristn/PepperX/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/jchristn/PepperX/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/jchristn/PepperX/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/jchristn/PepperX/compare/v0.1.1...v0.1.3
 [0.1.1]: https://github.com/jchristn/PepperX/compare/v0.1.0...v0.1.1

@@ -114,7 +114,12 @@ namespace Test.Shared.Suites
                 });
         }
 
-        private static async Task<ClientWebSocket> ConnectAsync(CancellationToken ct)
+        /// <summary>
+        /// Connect to the shared server's WebSocket listener on the current target.
+        /// </summary>
+        /// <param name="ct">Cancellation token.</param>
+        /// <returns>Connected socket.</returns>
+        internal static async Task<ClientWebSocket> ConnectAsync(CancellationToken ct)
         {
             RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
             ClientWebSocket ws = new ClientWebSocket();
@@ -145,7 +150,14 @@ namespace Test.Shared.Suites
             }
         }
 
-        private static async Task<WsResponseEnvelope> SendReceiveAsync(ClientWebSocket ws, object request, CancellationToken ct)
+        /// <summary>
+        /// Send a request and receive the next message.
+        /// </summary>
+        /// <param name="ws">Socket.</param>
+        /// <param name="request">Request.</param>
+        /// <param name="ct">Cancellation token.</param>
+        /// <returns>Response.</returns>
+        internal static async Task<WsResponseEnvelope> SendReceiveAsync(ClientWebSocket ws, object request, CancellationToken ct)
         {
             await SendAsync(ws, request, ct).ConfigureAwait(false);
             return await ReceiveAsync(ws, ct).ConfigureAwait(false);

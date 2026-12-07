@@ -42,6 +42,30 @@ namespace Test.Shared
         }
 
         /// <summary>
+        /// Build a metadata-driver test case for a target (D26). Durable cases use the shared PostgreSQL driver
+        /// and skip when it is unavailable; Memory cases always run, each over a fresh Memory store and driver.
+        /// The suite identifier gets the target's suffix and the display name its tag.
+        /// </summary>
+        /// <param name="target">Target.</param>
+        /// <param name="suiteId">Base suite identifier.</param>
+        /// <param name="caseId">Case identifier.</param>
+        /// <param name="displayName">Display name.</param>
+        /// <param name="body">Case body receiving the driver and a token.</param>
+        /// <returns>A descriptor.</returns>
+        public static TestCaseDescriptor Case(TestTargetEnum target, string suiteId, string caseId, string displayName, Func<IMetadataDatabaseDriver, CancellationToken, Task> body)
+        {
+            if (target == TestTargetEnum.Durable) return Case(suiteId, caseId, displayName, body);
+
+            return new TestCaseDescriptor(TestTarget.SuiteId(suiteId, target), caseId, TestTarget.DisplayName(displayName, target), async ct =>
+            {
+                await using (IMetadataDatabaseDriver driver = TestTarget.NewMemoryMetadata(TestTarget.NewStore()))
+                {
+                    await body(driver, ct).ConfigureAwait(false);
+                }
+            });
+        }
+
+        /// <summary>
         /// Build a service-stack test case over the shared database and a fresh storage root, or a skipped
         /// case when the database is unavailable.
         /// </summary>
@@ -61,6 +85,16 @@ namespace Test.Shared
 
             return new TestCaseDescriptor(suiteId, caseId, displayName, async ct =>
             {
+                if (TestTarget.Current == TestTargetEnum.Memory)
+                {
+                    // A suite retargeted with TestTarget.Retarget: the same body over a Memory stack.
+                    using (ServiceStack memory = await ServiceStack.CreateMemoryAsync(null, null, ct).ConfigureAwait(false))
+                    {
+                        await body(memory, ct).ConfigureAwait(false);
+                    }
+                    return;
+                }
+
                 IMetadataDatabaseDriver driver = await PostgresTestFixture.GetSharedAsync(ct).ConfigureAwait(false);
                 string root = StorageTestHelper.NewRoot();
                 try
@@ -77,7 +111,7 @@ namespace Test.Shared
 
         /// <summary>
         /// Whether an exception is a transient, retryable conflict that a concurrent workload can produce
-        /// under contention — a concurrent-modification conflict, a PostgreSQL deadlock or serialization
+        /// under contention: a concurrent-modification conflict, a PostgreSQL deadlock or serialization
         /// failure, or any Npgsql exception flagged transient. Concurrency suites tolerate these (a real
         /// client retries them) so they do not mask themselves as coherence failures; every other exception
         /// is still surfaced.

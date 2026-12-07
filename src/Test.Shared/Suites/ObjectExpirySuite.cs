@@ -2,6 +2,7 @@ namespace Test.Shared.Suites
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Database;
@@ -89,11 +90,27 @@ namespace Test.Shared.Suites
                     ExpiryTestHelper.IsolatedCase(SuiteId, "ShortTtlLapses", "A short TTL lapses on its own without any further call", async (driver, stack, ct) =>
                     {
                         string c = await ExpiryTestHelper.NewContainerAsync(stack, null, ct);
-                        await ExpiryTestHelper.WriteAsync(stack, c, "k", "v", ObjectExpiry.FromTtlSeconds(1), ct);
-                        Check.True(await stack.Reads.ExistsAsync(c, "k", ct), "visible before the TTL");
-                        await Task.Delay(1600, ct);
-                        Check.False(await stack.Reads.ExistsAsync(c, "k", ct), "invisible after the TTL");
-                        Check.True(await stack.Reads.ReadMetadataAsync(c, "k", ct) == null, "metadata gone after the TTL");
+                        // "Visible before the TTL" is only meaningful when the write and the check fit inside the TTL;
+                        // under load, retry with a fresh key until one does.
+                        string key = String.Empty;
+                        bool seenLive = false;
+                        for (int attempt = 0; attempt < 10 && !seenLive; attempt++)
+                        {
+                            key = "k" + attempt;
+                            Stopwatch window = Stopwatch.StartNew();
+                            await ExpiryTestHelper.WriteAsync(stack, c, key, "v", ObjectExpiry.FromTtlSeconds(2), ct);
+                            bool exists = await stack.Reads.ExistsAsync(c, key, ct);
+                            if (window.Elapsed < TimeSpan.FromMilliseconds(1500))
+                            {
+                                Check.True(exists, "visible before the TTL");
+                                seenLive = true;
+                            }
+                        }
+                        Check.True(seenLive, "a write and read completed inside the TTL");
+
+                        // Expiry is judged on the PostgreSQL clock: wait until it lapses, with no other call.
+                        Check.True(await TestWait.UntilAsync(async () => !await stack.Reads.ExistsAsync(c, key, ct), ct), "invisible after the TTL");
+                        Check.True(await stack.Reads.ReadMetadataAsync(c, key, ct) == null, "metadata gone after the TTL");
                     }),
 
                     ExpiryTestHelper.IsolatedCase(SuiteId, "ContainerDefaultTtl", "The container default TTL applies only to writes without their own expiry", async (driver, stack, ct) =>

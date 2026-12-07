@@ -1,0 +1,185 @@
+namespace PepperX.Server.Api.Resp
+{
+    using System;
+    using System.Collections.Concurrent;
+    using System.Collections.Generic;
+    using System.Threading;
+
+    /// <summary>
+    /// Node-wide RESP counters behind <c>INFO stats</c>, <c>INFO commandstats</c>, and <c>INFO errorstats</c>:
+    /// calls, time, rejected and failed calls per command (subcommands by their full name), error replies by
+    /// prefix, connections, and bytes. <c>CONFIG RESETSTAT</c> clears them. Thread-safe.
+    /// </summary>
+    public sealed class RespCommandStatistics
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// Connections accepted since start or the last reset.
+        /// </summary>
+        public long ConnectionsReceived => Interlocked.Read(ref _ConnectionsReceived);
+
+        /// <summary>
+        /// Commands processed since start or the last reset.
+        /// </summary>
+        public long CommandsProcessed => Interlocked.Read(ref _CommandsProcessed);
+
+        /// <summary>
+        /// Error replies sent since start or the last reset.
+        /// </summary>
+        public long ErrorReplies => Interlocked.Read(ref _ErrorReplies);
+
+        /// <summary>
+        /// Bytes read from clients.
+        /// </summary>
+        public long BytesIn => Interlocked.Read(ref _BytesIn);
+
+        /// <summary>
+        /// Bytes written to clients.
+        /// </summary>
+        public long BytesOut => Interlocked.Read(ref _BytesOut);
+
+        #endregion
+
+        #region Private-Members
+
+        private readonly ConcurrentDictionary<string, CommandCounter> _Commands = new ConcurrentDictionary<string, CommandCounter>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, ErrorCounter> _Errors = new ConcurrentDictionary<string, ErrorCounter>(StringComparer.Ordinal);
+        private long _ConnectionsReceived = 0;
+        private long _CommandsProcessed = 0;
+        private long _ErrorReplies = 0;
+        private long _BytesIn = 0;
+        private long _BytesOut = 0;
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Count an accepted connection.
+        /// </summary>
+        public void RecordConnection()
+        {
+            Interlocked.Increment(ref _ConnectionsReceived);
+        }
+
+        /// <summary>
+        /// Count bytes in and out.
+        /// </summary>
+        /// <param name="bytesIn">Bytes read.</param>
+        /// <param name="bytesOut">Bytes written.</param>
+        public void RecordBytes(long bytesIn, long bytesOut)
+        {
+            if (bytesIn != 0) Interlocked.Add(ref _BytesIn, bytesIn);
+            if (bytesOut != 0) Interlocked.Add(ref _BytesOut, bytesOut);
+        }
+
+        /// <summary>
+        /// Count one executed command.
+        /// </summary>
+        /// <param name="name">Lower-case full name (<c>client|info</c>).</param>
+        /// <param name="microseconds">Execution time.</param>
+        /// <param name="failed">Whether it replied with an error while executing.</param>
+        public void RecordCall(string name, long microseconds, bool failed)
+        {
+            Interlocked.Increment(ref _CommandsProcessed);
+            CommandCounter counter = _Commands.GetOrAdd(name, _ => new CommandCounter());
+            Interlocked.Increment(ref counter.Calls);
+            Interlocked.Add(ref counter.Microseconds, microseconds);
+            if (failed) Interlocked.Increment(ref counter.Failed);
+        }
+
+        /// <summary>
+        /// Count a command rejected before it ran (arity, unknown subcommand, out of memory).
+        /// </summary>
+        /// <param name="name">Lower-case full name.</param>
+        public void RecordRejected(string name)
+        {
+            Interlocked.Increment(ref _CommandsProcessed);
+            CommandCounter counter = _Commands.GetOrAdd(name, _ => new CommandCounter());
+            Interlocked.Increment(ref counter.Rejected);
+        }
+
+        /// <summary>
+        /// Count an error reply by its prefix (the first word, as Redis's <c>errorstat_</c> lines use it).
+        /// </summary>
+        /// <param name="message">Error text.</param>
+        public void RecordError(string message)
+        {
+            Interlocked.Increment(ref _ErrorReplies);
+            string prefix = message ?? String.Empty;
+            int space = prefix.IndexOf(' ');
+            if (space >= 0) prefix = prefix.Substring(0, space);
+            if (prefix.Length == 0) prefix = "ERR";
+            ErrorCounter counter = _Errors.GetOrAdd(prefix, _ => new ErrorCounter());
+            Interlocked.Increment(ref counter.Count);
+        }
+
+        /// <summary>
+        /// Per-command counters, sorted by name.
+        /// </summary>
+        /// <returns>Lines in Redis's <c>cmdstat_</c> form, without the prefix: name and values.</returns>
+        public List<KeyValuePair<string, long[]>> SnapshotCommands()
+        {
+            List<KeyValuePair<string, long[]>> list = new List<KeyValuePair<string, long[]>>();
+            foreach (KeyValuePair<string, CommandCounter> e in _Commands)
+            {
+                long[] values = new long[]
+                {
+                    Interlocked.Read(ref e.Value.Calls),
+                    Interlocked.Read(ref e.Value.Microseconds),
+                    Interlocked.Read(ref e.Value.Rejected),
+                    Interlocked.Read(ref e.Value.Failed)
+                };
+                list.Add(new KeyValuePair<string, long[]>(e.Key, values));
+            }
+            list.Sort((KeyValuePair<string, long[]> a, KeyValuePair<string, long[]> b) => String.CompareOrdinal(a.Key, b.Key));
+            return list;
+        }
+
+        /// <summary>
+        /// Error counts by prefix, sorted by prefix.
+        /// </summary>
+        /// <returns>Prefix and count.</returns>
+        public List<KeyValuePair<string, long>> SnapshotErrors()
+        {
+            List<KeyValuePair<string, long>> list = new List<KeyValuePair<string, long>>();
+            foreach (KeyValuePair<string, ErrorCounter> e in _Errors) list.Add(new KeyValuePair<string, long>(e.Key, Interlocked.Read(ref e.Value.Count)));
+            list.Sort((KeyValuePair<string, long> a, KeyValuePair<string, long> b) => String.CompareOrdinal(a.Key, b.Key));
+            return list;
+        }
+
+        /// <summary>
+        /// Clear every counter (<c>CONFIG RESETSTAT</c>).
+        /// </summary>
+        public void Reset()
+        {
+            _Commands.Clear();
+            _Errors.Clear();
+            Interlocked.Exchange(ref _ConnectionsReceived, 0);
+            Interlocked.Exchange(ref _CommandsProcessed, 0);
+            Interlocked.Exchange(ref _ErrorReplies, 0);
+            Interlocked.Exchange(ref _BytesIn, 0);
+            Interlocked.Exchange(ref _BytesOut, 0);
+        }
+
+        #endregion
+
+        #region Private-Classes
+
+        private sealed class CommandCounter
+        {
+            public long Calls;
+            public long Microseconds;
+            public long Rejected;
+            public long Failed;
+        }
+
+        private sealed class ErrorCounter
+        {
+            public long Count;
+        }
+
+        #endregion
+    }
+}

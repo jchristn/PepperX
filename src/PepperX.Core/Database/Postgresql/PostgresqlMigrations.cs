@@ -185,7 +185,526 @@ namespace PepperX.Core.Database.Postgresql
                     @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS object_ttl_seconds bigint;",
                     @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS object_expires_utc timestamptz;",
                     @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS object_no_expiry boolean NOT NULL DEFAULT false;"
-                })
+                }),
+
+                new SchemaMigration(7, "Native data types", NativeDataTypesWithBackups())
+            };
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static List<string> NativeDataTypesWithBackups()
+        {
+            List<string> statements = NativeDataTypes();
+            statements.AddRange(BinaryKeyColumns());
+            statements.AddRange(BackupsAndReferences());
+            statements.AddRange(QueryEngineChangeLog());
+            statements.AddRange(AnalyticsTables());
+            return statements;
+        }
+
+        private static List<string> QueryEngineChangeLog()
+        {
+            // D32 (M11E-08). Migration 7 is unreleased, so the Query Engine's catalog version and change log join it;
+            // every statement is idempotent. Triggers on extents log each hash or JSON key a transaction writes,
+            // renames, expires, or deletes (when its container has an index), with the transaction id, so every
+            // node's index cache sees every committed write on any protocol without the write paths knowing.
+            return new List<string>
+            {
+                @"ALTER TABLE search_synonyms ADD COLUMN IF NOT EXISTS ordinal bigserial;",
+                @"CREATE TABLE IF NOT EXISTS search_catalog (
+                    container_id varchar(64) PRIMARY KEY,
+                    version bigint NOT NULL DEFAULT 0
+                );",
+                @"CREATE TABLE IF NOT EXISTS search_changes (
+                    container_id varchar(64) NOT NULL,
+                    object_key bytea NOT NULL,
+                    xid xid8 NOT NULL,
+                    changed_utc timestamptz NOT NULL DEFAULT now(),
+                    PRIMARY KEY (container_id, object_key)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_search_changes_xid ON search_changes (container_id, xid);",
+                @"CREATE INDEX IF NOT EXISTS ix_search_changes_age ON search_changes (changed_utc);",
+                @"CREATE OR REPLACE FUNCTION pepperx_search_log() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF TG_OP = 'INSERT' OR TG_OP = 'UPDATE' THEN
+                        IF EXISTS (SELECT 1 FROM search_indexes WHERE container_id = NEW.container_id) THEN
+                            INSERT INTO search_changes (container_id, object_key, xid, changed_utc)
+                            VALUES (NEW.container_id, NEW.object_key, pg_current_xact_id(), now())
+                            ON CONFLICT (container_id, object_key) DO UPDATE SET xid = EXCLUDED.xid, changed_utc = EXCLUDED.changed_utc;
+                        END IF;
+                    END IF;
+                    IF TG_OP = 'DELETE' OR (TG_OP = 'UPDATE' AND (OLD.object_key <> NEW.object_key OR OLD.container_id <> NEW.container_id)) THEN
+                        IF EXISTS (SELECT 1 FROM search_indexes WHERE container_id = OLD.container_id) THEN
+                            INSERT INTO search_changes (container_id, object_key, xid, changed_utc)
+                            VALUES (OLD.container_id, OLD.object_key, pg_current_xact_id(), now())
+                            ON CONFLICT (container_id, object_key) DO UPDATE SET xid = EXCLUDED.xid, changed_utc = EXCLUDED.changed_utc;
+                        END IF;
+                    END IF;
+                    RETURN NULL;
+                END;
+                $$;",
+                @"CREATE OR REPLACE TRIGGER trg_extents_search_insert AFTER INSERT ON extents FOR EACH ROW
+                    WHEN (NEW.value_type IN (1, 6)) EXECUTE FUNCTION pepperx_search_log();",
+                @"CREATE OR REPLACE TRIGGER trg_extents_search_delete AFTER DELETE ON extents FOR EACH ROW
+                    WHEN (OLD.value_type IN (1, 6)) EXECUTE FUNCTION pepperx_search_log();",
+                @"CREATE OR REPLACE TRIGGER trg_extents_search_update AFTER UPDATE OF state, version, object_key, container_id, expires_utc, value_type ON extents FOR EACH ROW
+                    WHEN (OLD.value_type IN (1, 6) OR NEW.value_type IN (1, 6)) EXECUTE FUNCTION pepperx_search_log();"
+            };
+        }
+
+        private static List<string> BinaryKeyColumns()
+        {
+            // D39 (M24-04). Keys are byte strings: extents.object_key becomes bytea (search_changes.object_key and
+            // ts_rules.destination_key are created as bytea). v0.1.4 keys keep their exact bytes through
+            // convert_to(..., 'UTF8'). The two indexes that cannot take bytea (text_pattern_ops, hashtext(text)) are
+            // dropped first and recreated over bytea. This runs before QueryEngineChangeLog: PostgreSQL refuses to
+            // change the type of a column named in a trigger's column list. The ALTER rewrites extents under an
+            // exclusive lock on upgrade. Every statement is idempotent.
+            return new List<string>
+            {
+                @"DROP INDEX IF EXISTS ix_extents_container_state_key;",
+                @"DROP INDEX IF EXISTS ix_extents_scan;",
+                @"DO $$ BEGIN
+                    IF (SELECT data_type FROM information_schema.columns
+                        WHERE table_schema = current_schema() AND table_name = 'extents' AND column_name = 'object_key') <> 'bytea' THEN
+                        ALTER TABLE extents ALTER COLUMN object_key TYPE bytea USING convert_to(object_key, 'UTF8');
+                    END IF;
+                END $$;",
+                // Listing, prefix ranges, and ORDER BY object_key (unsigned byte order).
+                @"CREATE INDEX IF NOT EXISTS ix_extents_container_state_key ON extents (container_id, state, object_key);",
+                // Key-space SCAN and RANDOMKEY: the cursor is a 32-bit hash of the key's bytes, so a page is an index
+                // range read rather than a pass over the container. The expression must match EngineQueries exactly.
+                @"CREATE INDEX IF NOT EXISTS ix_extents_scan ON extents (container_id, ((hashtext(encode(object_key, 'hex'))::bigint & 4294967295)), object_key) WHERE state = 'Active';"
+            };
+        }
+
+        private static List<string> BackupsAndReferences()
+        {
+            // D37 (M8A-01). Migration 7 is unreleased, so backups and extent references join it. Every statement is
+            // idempotent, so a database already at an earlier build of migration 7 is not re-run; the version
+            // gate applies them to fresh and v0.1.4 databases alike.
+            return new List<string>
+            {
+                // An extent row can outlive its container: a backup may still reference the extent after the
+                // container is deleted. The application checks the container when it makes a row live instead
+                // (PostgresqlExtentMethods.InsertExtentAsync), so no live row ever points at a missing container.
+                @"ALTER TABLE extents DROP CONSTRAINT IF EXISTS extents_container_id_fkey;",
+
+                // Snapshot extents: one row per snapshot of a structured value (state 'Snapshot' while it is the
+                // value's current snapshot), naming the live value it was taken from.
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS source_extent_id varchar(64);",
+                @"CREATE INDEX IF NOT EXISTS ix_extents_source ON extents (source_extent_id) WHERE source_extent_id IS NOT NULL;",
+
+                // A row restored from a backup shares the file of the extent it was restored from. The owner cannot
+                // be dropped while a sharing row exists, and the reference check finds sharing rows by this index.
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS file_extent_id varchar(64) REFERENCES extents(id) ON DELETE RESTRICT;",
+                @"CREATE INDEX IF NOT EXISTS ix_extents_file_extent ON extents (file_extent_id) WHERE file_extent_id IS NOT NULL;",
+
+                // The janitor's two scans: intent rows past their timeout, and retained extents whose last reference
+                // went away.
+                @"CREATE INDEX IF NOT EXISTS ix_extents_pending ON extents (last_update_utc) WHERE state = 'Pending';",
+                @"CREATE INDEX IF NOT EXISTS ix_extents_retained ON extents (id) WHERE state = 'Retained';",
+
+                @"CREATE TABLE IF NOT EXISTS backups (
+                    id varchar(64) PRIMARY KEY,
+                    name varchar(255) NOT NULL,
+                    container_id varchar(64),
+                    container_name varchar(255),
+                    state varchar(16) NOT NULL,
+                    node_id varchar(64),
+                    created_utc timestamptz NOT NULL DEFAULT now(),
+                    completed_utc timestamptz,
+                    expires_utc timestamptz,
+                    object_count bigint NOT NULL DEFAULT 0,
+                    total_bytes bigint NOT NULL DEFAULT 0,
+                    extent_count bigint NOT NULL DEFAULT 0,
+                    planned_objects bigint NOT NULL DEFAULT 0,
+                    processed_objects bigint NOT NULL DEFAULT 0,
+                    export_location text,
+                    error text,
+                    last_update_utc timestamptz NOT NULL DEFAULT now()
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_backups_created ON backups (created_utc DESC, id DESC);",
+                @"CREATE INDEX IF NOT EXISTS ix_backups_expires ON backups (expires_utc) WHERE expires_utc IS NOT NULL;",
+
+                // Deleting a backup releases its references (CASCADE); the database refuses to drop an extent a
+                // backup still needs (RESTRICT). Whether an extent is referenced is computed with indexed EXISTS
+                // checks, never stored, so it cannot drift after a crash.
+                @"CREATE TABLE IF NOT EXISTS backup_extents (
+                    backup_id varchar(64) NOT NULL REFERENCES backups(id) ON DELETE CASCADE,
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE RESTRICT,
+                    PRIMARY KEY (backup_id, extent_id)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_backup_extents_extent ON backup_extents (extent_id);"
+            };
+        }
+
+        private static List<string> NativeDataTypes()
+        {
+            return new List<string>
+            {
+                // Every existing row is a string (value_type 0) at version 0, so the migration is a pure
+                // addition for a v0.1.4 database. size_bytes of a structured value carries its member bytes,
+                // so container byte counters keep meaning "bytes held".
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS value_type smallint NOT NULL DEFAULT 0;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS version bigint NOT NULL DEFAULT 0;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS member_count bigint NOT NULL DEFAULT 0;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS member_bytes bigint NOT NULL DEFAULT 0;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS snapshot_utc timestamptz;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS encoding_hint varchar(16);",
+                // Snapshot pickup: live structured values whose snapshot is missing or older than their last
+                // change. Proportional to the dirty set, not to the table.
+                @"CREATE INDEX IF NOT EXISTS ix_extents_snapshot_stale ON extents (last_update_utc) WHERE state = 'Active' AND value_type <> 0 AND (snapshot_utc IS NULL OR snapshot_utc < last_update_utc);",
+                // The key-space SCAN index (ix_extents_scan) is created in BinaryKeyColumns, once object_key is bytea.
+
+                // Core Redis types. Member values are bytea and binary-safe; every table is keyed by the
+                // extent id of the value's extents row and cascades from it, so purging the row purges the value.
+                @"CREATE TABLE IF NOT EXISTS hash_fields (
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    field bytea NOT NULL,
+                    value bytea NOT NULL,
+                    expires_utc timestamptz,
+                    ordinal bigserial,
+                    PRIMARY KEY (extent_id, field)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_hash_fields_expiry ON hash_fields (expires_utc) WHERE expires_utc IS NOT NULL;",
+
+                @"CREATE TABLE IF NOT EXISTS list_items (
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    position bigint NOT NULL,
+                    value bytea NOT NULL,
+                    PRIMARY KEY (extent_id, position)
+                );",
+
+                @"CREATE TABLE IF NOT EXISTS set_members (
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    member bytea NOT NULL,
+                    PRIMARY KEY (extent_id, member)
+                );",
+                // Set-member expiry (D36): null when the member does not expire. The first index serves the
+                // sweeper's due-member scan, the second the per-set purge on access.
+                @"ALTER TABLE set_members ADD COLUMN IF NOT EXISTS expires_utc timestamptz NULL;",
+                @"CREATE INDEX IF NOT EXISTS ix_set_members_expiry ON set_members (expires_utc) WHERE expires_utc IS NOT NULL;",
+                @"CREATE INDEX IF NOT EXISTS ix_set_members_expiring ON set_members (extent_id) WHERE expires_utc IS NOT NULL;",
+
+                @"CREATE TABLE IF NOT EXISTS zset_members (
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    member bytea NOT NULL,
+                    score double precision NOT NULL,
+                    PRIMARY KEY (extent_id, member)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_zset_order ON zset_members (extent_id, score, member);",
+
+                // Stream ids are two unsigned 64-bit parts. Each part is stored order-preserving in a signed
+                // bigint with its sign bit flipped (see PostgresqlStreamMethods), so ORDER BY matches Redis.
+                @"CREATE TABLE IF NOT EXISTS stream_entries (
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    id_ms bigint NOT NULL,
+                    id_seq bigint NOT NULL,
+                    fields bytea NOT NULL,
+                    PRIMARY KEY (extent_id, id_ms, id_seq)
+                );",
+                @"CREATE TABLE IF NOT EXISTS stream_meta (
+                    extent_id varchar(64) PRIMARY KEY REFERENCES extents(id) ON DELETE CASCADE,
+                    last_id_ms bigint NOT NULL,
+                    last_id_seq bigint NOT NULL,
+                    max_deleted_ms bigint NOT NULL,
+                    max_deleted_seq bigint NOT NULL,
+                    entries_added bigint NOT NULL DEFAULT 0
+                );",
+                @"CREATE TABLE IF NOT EXISTS stream_groups (
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    name bytea NOT NULL,
+                    last_delivered_ms bigint NOT NULL,
+                    last_delivered_seq bigint NOT NULL,
+                    entries_read bigint,
+                    PRIMARY KEY (extent_id, name)
+                );",
+                @"CREATE TABLE IF NOT EXISTS stream_consumers (
+                    extent_id varchar(64) NOT NULL,
+                    group_name bytea NOT NULL,
+                    name bytea NOT NULL,
+                    seen_utc timestamptz NOT NULL DEFAULT now(),
+                    active_utc timestamptz,
+                    PRIMARY KEY (extent_id, group_name, name),
+                    FOREIGN KEY (extent_id, group_name) REFERENCES stream_groups(extent_id, name) ON DELETE CASCADE
+                );",
+                // A pending entry belongs to a consumer: deleting the consumer (XGROUP DELCONSUMER) or its group
+                // deletes its pending entries, as Redis does.
+                @"CREATE TABLE IF NOT EXISTS stream_pending (
+                    extent_id varchar(64) NOT NULL,
+                    group_name bytea NOT NULL,
+                    id_ms bigint NOT NULL,
+                    id_seq bigint NOT NULL,
+                    consumer bytea NOT NULL,
+                    delivered_unix_ms bigint NOT NULL,
+                    delivery_count bigint NOT NULL DEFAULT 1,
+                    PRIMARY KEY (extent_id, group_name, id_ms, id_seq),
+                    FOREIGN KEY (extent_id, group_name, consumer) REFERENCES stream_consumers(extent_id, group_name, name) ON DELETE CASCADE
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_stream_pending_consumer ON stream_pending (extent_id, group_name, consumer, id_ms, id_seq);",
+
+                // JSON (D28): the canonical document text.
+                @"CREATE TABLE IF NOT EXISTS json_documents (
+                    extent_id varchar(64) PRIMARY KEY REFERENCES extents(id) ON DELETE CASCADE,
+                    document bytea NOT NULL
+                );",
+
+                // Probabilistic types (D29): parameters and counters, and the sketch bytes in 1 MiB pages.
+                @"CREATE TABLE IF NOT EXISTS sketch_meta (
+                    extent_id varchar(64) PRIMARY KEY REFERENCES extents(id) ON DELETE CASCADE,
+                    kind smallint NOT NULL,
+                    parameters jsonb NOT NULL DEFAULT '{}',
+                    counters jsonb NOT NULL DEFAULT '{}',
+                    page_size_bytes integer NOT NULL DEFAULT 1048576,
+                    total_bytes bigint NOT NULL DEFAULT 0
+                );",
+                @"CREATE TABLE IF NOT EXISTS sketch_pages (
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    page_number integer NOT NULL,
+                    page bytea NOT NULL,
+                    PRIMARY KEY (extent_id, page_number)
+                );",
+
+                // Time series (D30).
+                @"CREATE TABLE IF NOT EXISTS ts_samples (
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    ts bigint NOT NULL,
+                    value double precision NOT NULL,
+                    PRIMARY KEY (extent_id, ts)
+                );",
+                @"CREATE TABLE IF NOT EXISTS ts_meta (
+                    extent_id varchar(64) PRIMARY KEY REFERENCES extents(id) ON DELETE CASCADE,
+                    retention_ms bigint NOT NULL DEFAULT 0,
+                    chunk_size_bytes integer NOT NULL DEFAULT 4096,
+                    duplicate_policy varchar(16),
+                    ignore_max_time_diff_ms bigint NOT NULL DEFAULT 0,
+                    ignore_max_val_diff double precision NOT NULL DEFAULT 0,
+                    encoding varchar(16) NOT NULL DEFAULT 'COMPRESSED',
+                    total_samples bigint NOT NULL DEFAULT 0,
+                    first_ts bigint,
+                    last_ts bigint
+                );",
+                @"CREATE TABLE IF NOT EXISTS ts_labels (
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    container_id varchar(64) NOT NULL,
+                    name text NOT NULL,
+                    value text NOT NULL,
+                    PRIMARY KEY (extent_id, name)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_ts_labels_lookup ON ts_labels (container_id, name, value, extent_id);",
+                @"CREATE TABLE IF NOT EXISTS ts_rules (
+                    source_extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    destination_key bytea NOT NULL,
+                    aggregator varchar(16) NOT NULL,
+                    bucket_duration_ms bigint NOT NULL,
+                    alignment_ms bigint NOT NULL DEFAULT 0,
+                    PRIMARY KEY (source_extent_id, destination_key)
+                );",
+                // M11C-02: a rule's open-bucket state (CompactionRule.WriteState) so compaction continues across
+                // commands and nodes, and the order labels and rules were given in (TS.INFO lists them that way).
+                @"ALTER TABLE ts_rules ADD COLUMN IF NOT EXISTS state bytea;",
+                @"ALTER TABLE ts_rules ADD COLUMN IF NOT EXISTS position integer NOT NULL DEFAULT 0;",
+                @"ALTER TABLE ts_labels ADD COLUMN IF NOT EXISTS position integer NOT NULL DEFAULT 0;",
+                @"CREATE INDEX IF NOT EXISTS ix_ts_rules_destination ON ts_rules (destination_key);",
+
+                // Vector sets (D31).
+                @"CREATE TABLE IF NOT EXISTS vset_meta (
+                    extent_id varchar(64) PRIMARY KEY REFERENCES extents(id) ON DELETE CASCADE,
+                    dimensions integer NOT NULL,
+                    reduced_dimensions integer,
+                    quantization varchar(8) NOT NULL DEFAULT 'Q8',
+                    projection bytea,
+                    m integer NOT NULL DEFAULT 16,
+                    ef_construction integer NOT NULL DEFAULT 200
+                );",
+                @"CREATE TABLE IF NOT EXISTS vset_elements (
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    element bytea NOT NULL,
+                    vector bytea NOT NULL,
+                    attributes bytea,
+                    PRIMARY KEY (extent_id, element)
+                );",
+
+                // Query Engine (D32). Index rows cascade from their container; posting rows cascade from both the
+                // index and the indexed value.
+                @"CREATE TABLE IF NOT EXISTS search_indexes (
+                    id varchar(64) PRIMARY KEY,
+                    container_id varchar(64) NOT NULL REFERENCES containers(id) ON DELETE CASCADE,
+                    name varchar(512) NOT NULL,
+                    definition jsonb NOT NULL DEFAULT '{}',
+                    state varchar(16) NOT NULL DEFAULT 'Indexing',
+                    aliases text[] NOT NULL DEFAULT '{}',
+                    created_utc timestamptz NOT NULL DEFAULT now(),
+                    last_update_utc timestamptz NOT NULL DEFAULT now()
+                );",
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_search_indexes_name ON search_indexes (container_id, name);",
+                @"CREATE TABLE IF NOT EXISTS search_terms (
+                    index_id varchar(64) NOT NULL REFERENCES search_indexes(id) ON DELETE CASCADE,
+                    field varchar(512) NOT NULL,
+                    term text NOT NULL,
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    frequency integer NOT NULL DEFAULT 1,
+                    positions integer[] NOT NULL DEFAULT '{}',
+                    PRIMARY KEY (index_id, field, term, extent_id)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_search_terms_extent ON search_terms (extent_id);",
+                @"CREATE TABLE IF NOT EXISTS search_numeric (
+                    index_id varchar(64) NOT NULL REFERENCES search_indexes(id) ON DELETE CASCADE,
+                    field varchar(512) NOT NULL,
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    value double precision NOT NULL
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_search_numeric_value ON search_numeric (index_id, field, value);",
+                @"CREATE INDEX IF NOT EXISTS ix_search_numeric_extent ON search_numeric (extent_id);",
+                @"CREATE TABLE IF NOT EXISTS search_tags (
+                    index_id varchar(64) NOT NULL REFERENCES search_indexes(id) ON DELETE CASCADE,
+                    field varchar(512) NOT NULL,
+                    tag text NOT NULL,
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    PRIMARY KEY (index_id, field, tag, extent_id)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_search_tags_extent ON search_tags (extent_id);",
+                @"CREATE TABLE IF NOT EXISTS search_geo (
+                    index_id varchar(64) NOT NULL REFERENCES search_indexes(id) ON DELETE CASCADE,
+                    field varchar(512) NOT NULL,
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    geohash bigint NOT NULL,
+                    longitude double precision NOT NULL,
+                    latitude double precision NOT NULL
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_search_geo_hash ON search_geo (index_id, field, geohash);",
+                @"CREATE INDEX IF NOT EXISTS ix_search_geo_extent ON search_geo (extent_id);",
+                @"CREATE TABLE IF NOT EXISTS search_vectors (
+                    index_id varchar(64) NOT NULL REFERENCES search_indexes(id) ON DELETE CASCADE,
+                    field varchar(512) NOT NULL,
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    vector bytea NOT NULL,
+                    PRIMARY KEY (index_id, field, extent_id)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_search_vectors_extent ON search_vectors (extent_id);",
+                @"CREATE TABLE IF NOT EXISTS search_documents (
+                    index_id varchar(64) NOT NULL REFERENCES search_indexes(id) ON DELETE CASCADE,
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    document_length integer NOT NULL DEFAULT 0,
+                    score double precision NOT NULL DEFAULT 1,
+                    payload bytea,
+                    PRIMARY KEY (index_id, extent_id)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_search_documents_extent ON search_documents (extent_id);",
+                @"CREATE TABLE IF NOT EXISTS search_dictionaries (
+                    container_id varchar(64) NOT NULL REFERENCES containers(id) ON DELETE CASCADE,
+                    dictionary varchar(512) NOT NULL,
+                    term text NOT NULL,
+                    PRIMARY KEY (container_id, dictionary, term)
+                );",
+                @"CREATE TABLE IF NOT EXISTS search_synonyms (
+                    index_id varchar(64) NOT NULL REFERENCES search_indexes(id) ON DELETE CASCADE,
+                    group_id varchar(512) NOT NULL,
+                    term text NOT NULL,
+                    PRIMARY KEY (index_id, group_id, term)
+                );"
+            };
+        }
+
+        private static List<string> AnalyticsTables()
+        {
+            // M25-04. Analytics rollups of every tier (1, 15, 60, 360 minutes), one row set per node and bucket,
+            // written only by the owning node. Each flush also writes cube rows: per protocol with operation '' and
+            // all protocols with protocol 0 (always present for a flushed minute, so it marks the node's last
+            // flush). No foreign keys: a container id can be "(other)" and rows outlive deleted containers until
+            // retention removes them. Histograms use AnalyticsHistogramCodec. Every statement is idempotent.
+            return new List<string>
+            {
+                @"CREATE TABLE IF NOT EXISTS analytics_rollups (
+                    tier smallint NOT NULL,
+                    bucket_utc timestamptz NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    protocol smallint NOT NULL,
+                    operation varchar(160) NOT NULL,
+                    status_class smallint NOT NULL,
+                    request_count bigint NOT NULL,
+                    bytes_in bigint NOT NULL,
+                    bytes_out bigint NOT NULL,
+                    ttfb_sum_us bigint NOT NULL,
+                    total_sum_us bigint NOT NULL,
+                    total_max_us bigint NOT NULL,
+                    ttfb_histogram bytea NOT NULL,
+                    total_histogram bytea NOT NULL,
+                    request_size_histogram bytea NOT NULL,
+                    response_size_histogram bytea NOT NULL,
+                    PRIMARY KEY (tier, bucket_utc, node_id, protocol, operation, status_class)
+                );",
+                @"CREATE TABLE IF NOT EXISTS analytics_container_rollups (
+                    tier smallint NOT NULL,
+                    bucket_utc timestamptz NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    container_id varchar(64) NOT NULL,
+                    protocol smallint NOT NULL,
+                    request_count bigint NOT NULL,
+                    error_count bigint NOT NULL,
+                    server_error_count bigint NOT NULL DEFAULT 0,
+                    bytes_in bigint NOT NULL,
+                    bytes_out bigint NOT NULL,
+                    total_sum_us bigint NOT NULL,
+                    total_histogram bytea NOT NULL,
+                    PRIMARY KEY (tier, bucket_utc, node_id, container_id, protocol)
+                );",
+                @"CREATE TABLE IF NOT EXISTS analytics_samples (
+                    tier smallint NOT NULL,
+                    bucket_utc timestamptz NOT NULL,
+                    scope_node_id varchar(64) NOT NULL,
+                    metric smallint NOT NULL,
+                    dimension varchar(160) NOT NULL DEFAULT '',
+                    value_last bigint NOT NULL,
+                    value_min bigint NOT NULL,
+                    value_max bigint NOT NULL,
+                    value_sum bigint NOT NULL,
+                    sample_count int NOT NULL,
+                    PRIMARY KEY (tier, bucket_utc, scope_node_id, metric, dimension)
+                );",
+                @"CREATE TABLE IF NOT EXISTS analytics_dimension_counts (
+                    tier smallint NOT NULL,
+                    bucket_utc timestamptz NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    kind smallint NOT NULL,
+                    protocol smallint NOT NULL,
+                    value varchar(160) NOT NULL,
+                    count bigint NOT NULL,
+                    PRIMARY KEY (tier, bucket_utc, node_id, kind, protocol, value)
+                );",
+                @"CREATE TABLE IF NOT EXISTS analytics_slow_requests (
+                    id varchar(64) PRIMARY KEY,
+                    node_id varchar(64) NOT NULL,
+                    created_utc timestamptz NOT NULL,
+                    protocol smallint NOT NULL,
+                    operation varchar(160) NOT NULL,
+                    container_id varchar(64),
+                    container_name varchar(160),
+                    object_key bytea,
+                    status_class smallint NOT NULL,
+                    status_code int NOT NULL,
+                    ttfb_us bigint NOT NULL,
+                    total_us bigint NOT NULL,
+                    bytes_in bigint NOT NULL,
+                    bytes_out bigint NOT NULL,
+                    client varchar(160)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_analytics_slow_created ON analytics_slow_requests (created_utc DESC);",
+                @"CREATE TABLE IF NOT EXISTS analytics_top_keys (
+                    tier smallint NOT NULL,
+                    bucket_utc timestamptz NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    container_id varchar(64) NOT NULL,
+                    object_key bytea NOT NULL,
+                    count bigint NOT NULL,
+                    error_bound bigint NOT NULL,
+                    complete boolean NOT NULL DEFAULT false,
+                    PRIMARY KEY (tier, bucket_utc, node_id, container_id, object_key)
+                );"
             };
         }
 

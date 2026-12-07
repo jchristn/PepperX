@@ -2,7 +2,7 @@
  * Primary navigation.
  *
  * Grouped rather than flat because the nine routes split cleanly into what you store, what you
- * observe, and what you configure — and a flat list of nine is where scanning starts to cost time.
+ * observe, and what you configure, and a flat list of nine is where scanning starts to cost time.
  */
 
 import React from 'react';
@@ -11,16 +11,19 @@ import { useTranslation } from 'react-i18next';
 
 import {
   ActivityIcon,
+  AnalyticsIcon,
+  BackupIcon,
   CapacityIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ContainerIcon,
   ExplorerIcon,
   FileIcon,
-  HistoryIcon,
   HomeIcon,
+  QueryIcon,
   SearchIcon,
   SettingsIcon,
+  TerminalIcon,
   UploadIcon,
 } from './Icons.jsx';
 
@@ -33,23 +36,30 @@ const GROUPS = [
       { to: '/objects', labelKey: 'nav.objects', Icon: FileIcon },
       { to: '/uploads', labelKey: 'nav.uploads', Icon: UploadIcon },
       { to: '/search', labelKey: 'nav.search', Icon: SearchIcon },
+      { to: '/query', labelKey: 'nav.query', Icon: QueryIcon },
     ],
   },
   {
     labelKey: 'nav.groupObservability',
     items: [
       { to: '/capacity', labelKey: 'nav.capacity', Icon: CapacityIcon },
-      { to: '/requests', labelKey: 'nav.requests', Icon: HistoryIcon },
+      { to: '/analytics', labelKey: 'nav.analytics', Icon: AnalyticsIcon },
       { to: '/observability', labelKey: 'nav.observability', Icon: ActivityIcon },
     ],
   },
   {
     labelKey: 'nav.groupDeveloper',
-    items: [{ to: '/explorer', labelKey: 'nav.explorer', Icon: ExplorerIcon }],
+    items: [
+      { to: '/explorer', labelKey: 'nav.explorer', Icon: ExplorerIcon },
+      { to: '/clients', labelKey: 'nav.clients', Icon: TerminalIcon },
+    ],
   },
   {
     labelKey: 'nav.groupSystem',
-    items: [{ to: '/settings', labelKey: 'nav.settings', Icon: SettingsIcon }],
+    items: [
+      { to: '/backups', labelKey: 'nav.backups', Icon: BackupIcon },
+      { to: '/settings', labelKey: 'nav.settings', Icon: SettingsIcon },
+    ],
   },
 ];
 

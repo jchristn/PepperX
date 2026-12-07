@@ -2,6 +2,9 @@
  * Typed models mirroring the PepperX wire contracts.
  */
 
+import type { AnalyticsSettings, AnalyticsSettingsUpdate } from './analytics.js';
+import type { ValueType } from './values.js';
+
 /** Machine-readable error classification returned by the server. */
 export type ApiError =
   | 'BadRequest'
@@ -11,7 +14,16 @@ export type ApiError =
   | 'TooLarge'
   | 'Deleting'
   | 'NotImplemented'
-  | 'InternalError';
+  | 'InternalError'
+  | 'InsufficientStorage'
+  | 'NotSupportedInMode'
+  | 'DataLossConfirmationRequired'
+  | 'InvalidValueEnvelope'
+  | 'CommandError'
+  | 'CommandNotAllowed';
+
+/** The node's mode: `Durable` (PostgreSQL and extent files) or `Memory` (in memory, not persisted). */
+export type ServerMode = 'Durable' | 'Memory';
 
 /** Sort ordering for an enumeration result set. */
 export type EnumerationOrder =
@@ -51,6 +63,8 @@ export interface EnumerationQuery {
   caseInsensitive?: boolean;
   /** Restrict a cross-container search to these container names. */
   containers?: string[];
+  /** Keep only keys holding these value types. */
+  valueTypes?: ValueType[];
 }
 
 /** A container: the top-level scope that holds objects. */
@@ -90,8 +104,10 @@ export interface CreateContainerOptions {
  * listings omit it for performance, so read an object's metadata directly to retrieve it.
  */
 export interface ObjectMetadata {
-  /** Object key. */
-  key: string;
+  /** Object key, or null when it is not valid UTF-8 (its bytes are then in `keyBytes`). `""` is the empty key. */
+  key: string | null;
+  /** The key's bytes: from `KeyBase64` for a non-text key, otherwise the UTF-8 of `key`. */
+  keyBytes: Uint8Array | null;
   /** Backing extent identifier. */
   extentId: string;
   /** Owning container identifier. */
@@ -119,14 +135,30 @@ export interface ObjectMetadata {
    * enumeration and search results.
    */
   expiresUtc: Date | null;
+  /** Value type the key holds. */
+  valueType: ValueType;
+  /** Value version, usable as a transaction `watch` version. */
+  version: number;
+  /** Member count of a structured value (0 for strings). */
+  memberCount: number;
+  /** Member byte total of a structured value (0 for strings). */
+  memberBytes: number;
+  /** Encoding hint, for example `geo` or `hyperloglog`, or null. */
+  encodingHint: string | null;
+  /** Lowercase hex MD5 of the payload, when computed. */
+  md5: string | null;
+  /** ETag, when reported. */
+  etag: string | null;
 }
 
 /** The result of writing (creating or replacing) an object. */
 export interface ObjectWriteResult {
   /** Identifier of the extent that now backs the key. */
   extentId: string;
-  /** Object key. */
-  key: string;
+  /** Object key, or null when it is not valid UTF-8 (its bytes are then in `keyBytes`). `""` is the empty key. */
+  key: string | null;
+  /** The key's bytes: from `KeyBase64` for a non-text key, otherwise the UTF-8 of `key`. */
+  keyBytes: Uint8Array | null;
   /** Owning container identifier. */
   containerId: string;
   /** Payload size in bytes. */
@@ -139,6 +171,16 @@ export interface ObjectWriteResult {
   replaced: boolean;
   /** Absolute UTC expiry assigned to the object, or null when it never expires. */
   expiresUtc: Date | null;
+  /** Value type now stored at the key. */
+  valueType: ValueType;
+  /** Value version after the write. */
+  version: number;
+  /** Member count of a structured value (0 for strings). */
+  memberCount: number;
+  /** True when an empty structured value deleted the key instead of storing it. */
+  deleted: boolean;
+  /** Lowercase hex MD5 of the payload, when computed. */
+  md5: string | null;
 }
 
 /** An object's payload plus the identifying headers the server returned. */
@@ -155,6 +197,12 @@ export interface ObjectReadResult {
   hasMetadataObject: boolean;
   /** Absolute UTC expiry, or null when the object never expires. */
   expiresUtc: Date | null;
+  /** Value type, from `x-pepperx-value-type`. */
+  valueType: ValueType;
+  /** Value version, from `x-pepperx-version`. */
+  version: number;
+  /** Member count, from `x-pepperx-member-count` (0 for strings). */
+  memberCount: number;
 }
 
 /** Metadata to attach when writing an object. */
@@ -252,6 +300,281 @@ export interface Statistics {
   databaseSizeBytes: number;
   /** Cluster nodes. */
   nodes: Node[];
+  /** Server mode. */
+  mode: ServerMode;
+  /** Memory section on a Memory-mode node; null in Durable mode. */
+  memory: MemoryStatistics | null;
+  /** Backup and extent-reference statistics. */
+  backups: BackupStatistics | null;
+  /** Keys by value type name across the node, for example `Hash`. */
+  keysByType: Record<string, number>;
+  /** Structured-value snapshot counters; `applicable` is false in Memory mode. Null before v0.2.0. */
+  snapshots: SnapshotStatistics | null;
+}
+
+/** Structured-value snapshot counters. Durable mode only; a Memory node reports `applicable` false. */
+export interface SnapshotStatistics {
+  /** False in Memory mode, where no snapshots are written. */
+  applicable: boolean;
+  /** Seconds a changed structured value waits before its snapshot is written. */
+  delaySeconds: number;
+  /** Structured values changed since their last snapshot. */
+  dirty: number;
+  /** Age in seconds of the oldest unsnapshotted change. */
+  lagSeconds: number;
+  /** Largest lag observed since start, in seconds. */
+  maxLagSeconds: number;
+  /** Structured values whose snapshot is older than their current version. */
+  stale: number;
+  /** Snapshots written since start. */
+  written: number;
+  /** Snapshot passes skipped because nothing changed. */
+  skipped: number;
+  /** Snapshots abandoned because a newer version arrived while writing. */
+  superseded: number;
+  /** Snapshot writes that failed. */
+  failed: number;
+}
+
+/** Memory used by one container on a Memory-mode node. */
+export interface MemoryContainerUsage {
+  /** Container name. */
+  name: string;
+  /** RESP database index mapped to the container, or null. */
+  respDatabaseIndex: number | null;
+  /** Keys in the container. */
+  keys: number;
+  /** Bytes the container's keys account for. */
+  accountedBytes: number;
+  /** Keys by value type name. */
+  keysByType: Record<string, number>;
+}
+
+/** Health details. */
+export interface HealthInfo {
+  /** `Healthy` when the node is serving. */
+  status: string;
+  /** Product name. */
+  product: string;
+  /** Server version. */
+  version: string;
+  /** Server mode. */
+  mode: ServerMode;
+}
+
+/**
+ * Memory-mode accounting and counters. A Durable node answers `GET /v1.0/admin/memory` with
+ * `applicable` false and zero counters: Durable mode has no memory limit.
+ */
+export interface MemoryStatistics {
+  /** False on a Durable node, where the report does not apply. */
+  applicable: boolean;
+  /** The node's mode as the server reports it (`Memory` or `Durable`), or null when absent. */
+  mode: string | null;
+  /** Memory limit in bytes. */
+  maxMemoryBytes: number;
+  /** Accounted bytes in use. */
+  usedBytes: number;
+  /** Bytes held by entries. */
+  entryBytes: number;
+  /** Bytes staged by in-flight writes. */
+  stagedBytes: number;
+  /** Process resident set size in bytes. */
+  usedMemoryRssBytes: number;
+  /** Accounted bytes per value type. */
+  bytesByType: Record<string, number>;
+  /** Eviction policy, for example `noeviction` or `allkeys-lru`. */
+  evictionPolicy: string;
+  /** Keys sampled per eviction decision. */
+  evictionSampleSize: number;
+  /** Largest single value in bytes. */
+  maxObjectBytes: number;
+  /** Milliseconds between active expiry passes. */
+  activeExpiryIntervalMs: number;
+  /** Keys sampled per active expiry pass. */
+  activeExpirySampleSize: number;
+  /** Lock stripes. */
+  lockStripes: number;
+  /** Keys per value type. */
+  keysByType: Record<string, number>;
+  /** Memory used per container (on the memory route; empty inside statistics). */
+  containers: MemoryContainerUsage[];
+  /** Entries in the request history ring. */
+  requestHistoryEntries: number;
+  /** Capacity of the request history ring. */
+  requestHistoryCapacity: number;
+  /** Eviction passes run since start. */
+  evictionPasses: number;
+  /** Active expiry passes run since start. */
+  activeExpiryPasses: number;
+  /** Keys held. */
+  keys: number;
+  /** Keys with an expiry. */
+  expiringKeys: number;
+  /** Keys evicted. */
+  evictedKeys: number;
+  /** Bytes evicted. */
+  evictedBytes: number;
+  /** Keys expired. */
+  expiredKeys: number;
+  /** Hash fields expired. */
+  expiredFields: number;
+  /** Writes refused because memory was full. */
+  oomRejections: number;
+  /** Reads that found their key. */
+  keyspaceHits: number;
+  /** Reads that did not. */
+  keyspaceMisses: number;
+}
+
+/** Backup and extent-reference statistics. */
+export interface BackupStatistics {
+  /** False in Memory mode, where backups are not available. */
+  applicable: boolean;
+  /** Backups recorded. */
+  backupCount: number;
+  /** Completed backups. */
+  completedBackups: number;
+  /** Time of the last backup, or null. */
+  lastBackupUtc: Date | null;
+  /** Extents referenced by backups. */
+  referencedExtents: number;
+  /** Extents kept only for backups. */
+  retainedExtents: number;
+  /** Bytes kept only for backups. */
+  retainedBytes: number;
+  /** Extent writes still pending. */
+  pendingExtents: number;
+  /** Structured-value snapshot extents. */
+  snapshotExtents: number;
+  /** Files with no database row (reported, never deleted). */
+  unreferencedFiles: number;
+  /** Bytes in unreferenced files. */
+  unreferencedBytes: number;
+}
+
+/** One key in a top-keys report. */
+export interface TopKeyEntry {
+  /** Container name. */
+  containerName: string;
+  /** Object key, or null when it is not valid UTF-8 (its bytes are then in `keyBytes`). `""` is the empty key. */
+  key: string | null;
+  /** The key's bytes: from `KeyBase64` for a non-text key, otherwise the UTF-8 of `key`. */
+  keyBytes: Uint8Array | null;
+  /** Value type. */
+  valueType: ValueType;
+  /** Accounted bytes. */
+  bytes: number;
+  /** Member count. */
+  memberCount: number;
+  /** When the key expires, or null when it has no expiry. */
+  expiresUtc: Date | null;
+  /** Seconds since the key was last read or written. */
+  idleSeconds: number;
+}
+
+/**
+ * The largest keys on a Memory-mode node. A Durable node answers with `applicable` false and no
+ * keys.
+ */
+export interface TopKeysResponse {
+  /** False on a Durable node, where the report does not apply. */
+  applicable: boolean;
+  /** The node's mode as the server reports it (`Memory` or `Durable`), or null when absent. */
+  mode: string | null;
+  /** Keys the server scanned to build the report. */
+  keysScanned: number;
+  /** Keys, largest first. */
+  keys: TopKeyEntry[];
+}
+
+/** Backup state. */
+export type BackupState = 'Creating' | 'Completed' | 'Failed';
+
+/** A backup: a point-in-time reference to the extents of a container or the whole node. */
+export interface Backup {
+  /** Backup identifier. */
+  id: string;
+  /** Name. */
+  name: string;
+  /** `Container` or `Node`. */
+  scope: string;
+  /** Backed-up container identifier, or null for a node backup. */
+  containerId: string | null;
+  /** Backed-up container name, or null for a node backup. */
+  containerName: string | null;
+  /** State. */
+  state: BackupState;
+  /** Node that took the backup. */
+  nodeId: string | null;
+  /** Start time. */
+  createdUtc: Date;
+  /** Completion time, or null. */
+  completedUtc: Date | null;
+  /** Retention expiry, or null. */
+  expiresUtc: Date | null;
+  /** Objects captured. */
+  objectCount: number;
+  /** Bytes captured. */
+  totalBytes: number;
+  /** Extents referenced. */
+  extentCount: number;
+  /** Objects planned. */
+  plannedObjects: number;
+  /** Objects processed. */
+  processedObjects: number;
+  /** Progress, 0 to 100. */
+  progress: number;
+  /** Metadata export location, or null. */
+  exportLocation: string | null;
+  /** Failure text, or null. */
+  error: string | null;
+  /** Last update time. */
+  lastUpdateUtc: Date;
+}
+
+/** A backup request. Omit `container` to back up the whole node. */
+export interface BackupCreateRequest {
+  /** Name. */
+  name?: string;
+  /** Container to back up. */
+  container?: string;
+  /** Days to keep the backup. */
+  retentionDays?: number;
+}
+
+/** Options for restoring a backup. */
+export interface BackupRestoreRequest {
+  /** Restore into this container (created when missing) instead of the original. */
+  targetContainer?: string;
+  /** From a node backup, restore only this container. */
+  sourceContainer?: string;
+  /** Delete the target's objects first. */
+  clearTarget?: boolean;
+}
+
+/** The outcome of a restore. */
+export interface BackupRestoreResult {
+  /** Backup identifier. */
+  backupId: string;
+  /** Objects restored. */
+  objectsRestored: number;
+  /** Structured values restored. */
+  structuredRestored: number;
+  /** Objects skipped because they had expired. */
+  expiredSkipped: number;
+  /** Objects that failed. */
+  failed: number;
+  /** Bytes restored. */
+  bytesRestored: number;
+  /** Whether the backup was registered from its export. */
+  registered: boolean;
+  /** Containers restored into. */
+  containers: string[];
+  /** Warnings. */
+  warnings: string[];
+  /** Duration in milliseconds. */
+  durationMs: number;
 }
 
 /**
@@ -283,8 +606,10 @@ export interface UpdateExpiryOptions {
 export interface ObjectExpiryResult {
   /** Owning container name. */
   containerName: string;
-  /** Object key. */
-  key: string;
+  /** Object key, or null when it is not valid UTF-8 (its bytes are then in `keyBytes`). `""` is the empty key. */
+  key: string | null;
+  /** The key's bytes: from `KeyBase64` for a non-text key, otherwise the UTF-8 of `key`. */
+  keyBytes: Uint8Array | null;
   /** Identifier of the extent that backs the key. */
   extentId: string;
   /** Whether the change was applied; false when the condition was not met. */
@@ -301,7 +626,8 @@ export type ObjectEventType =
   | 'MetadataUpdated'
   | 'Deleted'
   | 'ExpiryChanged'
-  | 'Expired';
+  | 'Expired'
+  | 'Modified';
 
 /** A change to an object, delivered to WebSocket subscribers. */
 export interface ObjectEvent {
@@ -313,8 +639,10 @@ export interface ObjectEvent {
   containerId: string;
   /** Owning container name. */
   containerName: string;
-  /** Object key. */
-  key: string;
+  /** Object key, or null when it is not valid UTF-8 (its bytes are then in `keyBytes`). `""` is the empty key. */
+  key: string | null;
+  /** The key's bytes: from `KeyBase64` for a non-text key, otherwise the UTF-8 of `key`. */
+  keyBytes: Uint8Array | null;
   /** Backing extent identifier, when applicable. */
   extentId: string | null;
   /** Payload size in bytes, when applicable. */
@@ -325,6 +653,12 @@ export interface ObjectEvent {
   nodeId: string;
   /** Time the event occurred. */
   timestampUtc: Date;
+  /** Value type at the key, when reported. */
+  valueType: ValueType | null;
+  /** Command that changed a structured value (`Modified` events), for example `hset`. */
+  command: string | null;
+  /** Value version after the change, when reported. */
+  version: number | null;
 }
 
 /** Selects which events a subscription receives. Every field is optional; omitted fields match all. */
@@ -335,6 +669,8 @@ export interface ObjectEventFilter {
   keyPrefix?: string;
   /** Keep only these event types. */
   eventTypes?: ObjectEventType[];
+  /** Keep only events for these value types (pending M14-02; older servers ignore it). */
+  valueTypes?: ValueType[];
 }
 
 /** An event pushed to a subscription. */
@@ -354,4 +690,173 @@ export interface OverflowNotification {
   subscriptionId: string;
   /** Number of events dropped. */
   droppedEvents: number;
+}
+
+/**
+ * A live change to a Memory-mode node's limit, eviction policy, or sampling (`PUT /v1.0/admin/memory`
+ * or the WebSocket `MemoryUpdate` operation). Only the fields that are set are sent. A Durable node
+ * refuses it with `NotSupportedInMode`.
+ */
+export interface MemoryUpdateRequest {
+  /** Memory limit in bytes: 0 (75% of available memory) or 16 MiB to 1 TiB. */
+  maxMemoryBytes?: number;
+  /** Eviction policy, for example `allkeys-lru`. */
+  evictionPolicy?: string;
+  /** Keys sampled per eviction decision, 1 to 64. */
+  evictionSampleSize?: number;
+  /** Milliseconds between active expiry passes, 10 to 10000. */
+  activeExpiryIntervalMs?: number;
+  /** Keys sampled per active expiry pass, 1 to 1000. */
+  activeExpirySampleSize?: number;
+}
+
+/** One protocol listener in the settings response. */
+export interface ProtocolSettings {
+  /** `REST`, `S3`, `RESP`, `WebSockets`, or `MCP`. */
+  name: string;
+  /** Whether the listener is enabled. */
+  enabled: boolean;
+  /** Hostname the listener binds to. */
+  hostname: string;
+  /** Port the listener binds to. */
+  port: number;
+  /** URL scheme, for example `http` or `redis`. */
+  scheme: string;
+}
+
+/** The `Memory` block of the settings response. */
+export interface MemorySettings {
+  /** Memory limit in bytes; 0 means 75% of available memory. */
+  maxMemoryBytes: number;
+  /** Eviction policy. */
+  evictionPolicy: string;
+  /** Keys sampled per eviction decision. */
+  evictionSampleSize: number;
+  /** Largest single value in bytes. */
+  maxObjectBytes: number;
+  /** Milliseconds between active expiry passes. */
+  activeExpiryIntervalMs: number;
+  /** Keys sampled per active expiry pass. */
+  activeExpirySampleSize: number;
+  /** Lock stripes (next start). */
+  lockStripes: number;
+}
+
+/** The `StructuredValues` block of the settings response. */
+export interface StructuredValueSettings {
+  /** Seconds a changed structured value waits before its Durable snapshot is written. */
+  structuredSnapshotDelaySeconds: number;
+  /** Largest envelope write in bytes. */
+  maxStructuredWriteBytes: number;
+  /** Most members rendered in one envelope read. */
+  maxRenderMembers: number;
+  /** Largest JSON document in bytes. */
+  maxJsonDocumentBytes: number;
+  /** Vector sets at or below this size are searched exactly. */
+  vectorExactScanThreshold: number;
+}
+
+/** The `RespDataTypes` block of the settings response. */
+export interface RespDataTypeSettings {
+  /** Keyspace notification flags, as in Redis `notify-keyspace-events`; empty means off. */
+  notifyKeyspaceEvents: string;
+  /** Most commands queued in one MULTI transaction. */
+  maxTransactionCommands: number;
+  /** Most pub/sub subscriptions per connection. */
+  maxSubscriptionsPerConnection: number;
+  /** Pub/sub output buffer per connection in bytes. */
+  pubSubOutputBufferBytes: number;
+  /** Entries per stream node; 0 means no limit. */
+  streamNodeMaxEntries: number;
+}
+
+/**
+ * Node settings from `GET` and `PUT /v1.0/admin/settings`. `mode` is the mode in the settings file,
+ * which applies at the next start. After an update, `appliedLive` names the settings that took effect
+ * at once (by settings-file path, for example `Storage.Memory.EvictionPolicy`), `restartRequired` the
+ * ones that wait for the next start, and `warnings` carries only mode-switch data-loss notices.
+ */
+export interface ServerSettings {
+  /** Protocol listeners. */
+  protocols: ProtocolSettings[];
+  /** Storage driver, `Disk` or `Memory`. */
+  storageDriver: string;
+  /** Extent directory for the disk driver, or null. */
+  storageDirectory: string | null;
+  /** Whether reads verify extent checksums. */
+  verifyChecksumOnRead: boolean;
+  /** Metadata database type, `Postgresql` or `Memory`. */
+  databaseType: string;
+  /** Database hostname. */
+  databaseHostname: string;
+  /** Database port. */
+  databasePort: number;
+  /** Database name. */
+  databaseName: string;
+  /** This node's identifier. */
+  nodeId: string;
+  /** `Cluster` or `Local`. */
+  deleteCoordinationMode: string;
+  /** Whether request history is recorded. */
+  requestHistoryEnabled: boolean;
+  /** Days request history is kept. */
+  requestHistoryRetentionDays: number;
+  /** Most request-body bytes captured per entry. */
+  requestHistoryMaxRequestBodyBytes: number;
+  /** Most response-body bytes captured per entry. */
+  requestHistoryMaxResponseBodyBytes: number;
+  /** Request history ring size in Memory mode. */
+  requestHistoryMemoryMaxEntries: number;
+  /** Minimum log severity. */
+  logMinimumSeverity: string;
+  /** Mode in the settings file (applies at the next start). */
+  mode: ServerMode;
+  /** Memory-mode storage settings. */
+  memory: MemorySettings;
+  /** Structured-value limits and timing. */
+  structuredValues: StructuredValueSettings;
+  /** RESP settings that concern data types. */
+  respDataTypes: RespDataTypeSettings;
+  /** Analytics recording, retention, bounds, and privacy (the `Analytics` block). */
+  analytics: AnalyticsSettings;
+  /** After an update, settings that took effect at once. Empty on a read. */
+  appliedLive: string[];
+  /** After an update, settings that apply at the next start. Empty on a read. */
+  restartRequired: string[];
+  /** Mode-switch data-loss notices. */
+  warnings: string[];
+}
+
+/**
+ * A partial settings update for `PUT /v1.0/admin/settings`. Only the fields that are set are sent;
+ * out-of-range values are refused with 400 naming the field.
+ */
+export interface SettingsUpdateRequest extends AnalyticsSettingsUpdate {
+  logMinimumSeverity?: string;
+  verifyChecksumOnRead?: boolean;
+  deleteCoordinationMode?: 'Cluster' | 'Local';
+  requestHistoryEnabled?: boolean;
+  requestHistoryRetentionDays?: number;
+  requestHistoryMaxRequestBodyBytes?: number;
+  requestHistoryMaxResponseBodyBytes?: number;
+  requestHistoryMemoryMaxEntries?: number;
+  /** Mode for the next start; a switch carries a data-loss warning. */
+  mode?: ServerMode;
+  memoryMaxMemoryBytes?: number;
+  memoryEvictionPolicy?: string;
+  memoryEvictionSampleSize?: number;
+  memoryActiveExpiryIntervalMs?: number;
+  memoryActiveExpirySampleSize?: number;
+  memoryMaxObjectBytes?: number;
+  memoryLockStripes?: number;
+  structuredSnapshotDelaySeconds?: number;
+  maxStructuredWriteBytes?: number;
+  maxRenderMembers?: number;
+  maxJsonDocumentBytes?: number;
+  vectorExactScanThreshold?: number;
+  respNotifyKeyspaceEvents?: string;
+  respMaxTransactionCommands?: number;
+  respMaxSubscriptionsPerConnection?: number;
+  respPubSubOutputBufferBytes?: number;
+  respStreamNodeMaxEntries?: number;
 }

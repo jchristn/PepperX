@@ -12,18 +12,29 @@ import inspect
 import json
 import logging
 import uuid
+from collections.abc import AsyncIterator
 from datetime import datetime
-from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Set, Union
+from typing import Any, Callable, TypeVar, Union
 
 import websockets
 
-from .errors import PepperXError
+from .analytics import AnalyticsWebsocketMethods
+from .datatypes import DataTypeCommands
+from .errors import PepperXError, create_error
+from .keys import KeyLike, key_fields, key_text, key_to_bytes
 from .models import (
     ApiError,
+    Backup,
+    BackupCreateRequest,
+    BackupRestoreRequest,
+    BackupRestoreResult,
     Container,
     EnumerationQuery,
     EnumerationResult,
     ExpiryCondition,
+    HealthInfo,
+    MemoryStatistics,
+    MemoryUpdateRequest,
     ObjectEventFilter,
     ObjectEventType,
     ObjectExpiryResult,
@@ -32,12 +43,27 @@ from .models import (
     ObjectReadResult,
     ObjectWriteResult,
     OverflowNotification,
+    ServerMode,
     Statistics,
     Subscription,
+    TopKeysResponse,
     UpdateExpiryRequest,
+    ValueType,
     _parse_optional_datetime,
     format_expiry,
 )
+from .values import (
+    Argument,
+    CommandReply,
+    CommandRequest,
+    TransactionRequest,
+    TransactionResult,
+    ValueEnvelope,
+    ValueReadResult,
+)
+
+E = TypeVar("E", bound=ValueEnvelope)
+R = TypeVar("R")
 
 _DEFAULT_TIMEOUT = 100.0
 _DEFAULT_NOTIFICATION_QUEUE_SIZE = 1000
@@ -49,7 +75,7 @@ NotificationCallback = Callable[[ObjectNotification], Any]
 OverflowCallback = Callable[[OverflowNotification], Any]
 
 
-class AsyncPepperXWebsocketClient:
+class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
     """Asynchronous client for the PepperX WebSocket surface.
 
     Call :meth:`connect` before issuing operations, then :meth:`close` when finished, or use the
@@ -72,16 +98,16 @@ class AsyncPepperXWebsocketClient:
             raise ValueError("url is required.")
         self.url = url
         self.timeout = timeout
-        self._socket: Optional[Any] = None
-        self._pending: Dict[str, asyncio.Future] = {}
-        self._reader: Optional[asyncio.Task] = None
-        self._notification_callbacks: List[NotificationCallback] = []
-        self._overflow_callbacks: List[OverflowCallback] = []
-        self._callback_tasks: Set["asyncio.Future[Any]"] = set()
+        self._socket: Any | None = None
+        self._pending: dict[str, asyncio.Future] = {}
+        self._reader: asyncio.Task | None = None
+        self._notification_callbacks: list[NotificationCallback] = []
+        self._overflow_callbacks: list[OverflowCallback] = []
+        self._callback_tasks: set[asyncio.Future[Any]] = set()
         self._queue_size = max(0, notification_queue_size)
-        self._queue: Optional[asyncio.Queue] = None
+        self._queue: asyncio.Queue | None = None
 
-    async def __aenter__(self) -> "AsyncPepperXWebsocketClient":
+    async def __aenter__(self) -> AsyncPepperXWebsocketClient:
         await self.connect()
         return self
 
@@ -135,11 +161,11 @@ class AsyncPepperXWebsocketClient:
     async def create_container(
         self,
         name: str,
-        tags: Optional[Dict[str, str]] = None,
-        default_ttl_seconds: Optional[int] = None,
+        tags: dict[str, str] | None = None,
+        default_ttl_seconds: int | None = None,
     ) -> Container:
         """Create a container, optionally with a default TTL for objects written into it."""
-        body: Dict[str, Any] = {"Name": name}
+        body: dict[str, Any] = {"Name": name}
         if tags:
             body["Tags"] = tags
         if default_ttl_seconds is not None:
@@ -147,7 +173,7 @@ class AsyncPepperXWebsocketClient:
         response = await self._send("ContainerCreate", body=body)
         return Container.from_wire(self._require(response))
 
-    async def read_container(self, name: str) -> Optional[Container]:
+    async def read_container(self, name: str) -> Container | None:
         """Read a container, or return None when it does not exist."""
         response = await self._send("ContainerRead", container=name)
         if response.get("StatusCode") == 404:
@@ -161,23 +187,24 @@ class AsyncPepperXWebsocketClient:
     async def write_object(
         self,
         container: str,
-        key: str,
+        key: KeyLike,
         data: bytes,
-        content_type: Optional[str] = None,
-        labels: Optional[List[str]] = None,
-        tags: Optional[Dict[str, str]] = None,
-        metadata_object: Optional[Any] = None,
+        content_type: str | None = None,
+        labels: list[str] | None = None,
+        tags: dict[str, str] | None = None,
+        metadata_object: Any | None = None,
         no_overwrite: bool = False,
-        ttl_seconds: Optional[int] = None,
-        expires_utc: Optional[Union[datetime, str]] = None,
+        ttl_seconds: int | None = None,
+        expires_utc: datetime | str | None = None,
         no_expiry: bool = False,
     ) -> ObjectWriteResult:
-        """Write an object.
+        """Write an object. A key is ``str`` or ``bytes``; a key that is not valid UTF-8 travels as the
+        envelope's ``KeyBase64``. Object operations refuse the empty key (use :meth:`execute_command`).
 
         Pass at most one of ``ttl_seconds``, ``expires_utc``, and ``no_expiry``; with none, the
         container's default TTL applies, if it has one.
         """
-        body: Dict[str, Any] = {
+        body: dict[str, Any] = {
             "DataBase64": base64.b64encode(data).decode("ascii"),
             "NoOverwrite": no_overwrite,
         }
@@ -199,7 +226,7 @@ class AsyncPepperXWebsocketClient:
         response = await self._send("ObjectWrite", container=container, key=key, body=body)
         return ObjectWriteResult.from_wire(self._require(response))
 
-    async def read_object(self, container: str, key: str) -> Optional[bytes]:
+    async def read_object(self, container: str, key: KeyLike) -> bytes | None:
         """Read an object's payload, or return None when it does not exist."""
         response = await self._send("ObjectRead", container=container, key=key)
         if response.get("StatusCode") == 404:
@@ -208,7 +235,7 @@ class AsyncPepperXWebsocketClient:
         payload = response.get("DataBase64")
         return base64.b64decode(payload) if payload else b""
 
-    async def read_object_result(self, container: str, key: str) -> Optional[ObjectReadResult]:
+    async def read_object_result(self, container: str, key: KeyLike) -> ObjectReadResult | None:
         """Read an object's payload with its identifiers and expiry, or return None when it does not exist."""
         response = await self._send("ObjectRead", container=container, key=key)
         if response.get("StatusCode") == 404:
@@ -225,7 +252,7 @@ class AsyncPepperXWebsocketClient:
             expires_utc=_parse_optional_datetime(result.get("ExpiresUtc")),
         )
 
-    async def read_object_metadata(self, container: str, key: str) -> Optional[ObjectMetadata]:
+    async def read_object_metadata(self, container: str, key: KeyLike) -> ObjectMetadata | None:
         """Read an object's metadata, or return None when it does not exist."""
         response = await self._send("ObjectReadMetadata", container=container, key=key)
         if response.get("StatusCode") == 404:
@@ -235,11 +262,11 @@ class AsyncPepperXWebsocketClient:
     async def update_expiry(
         self,
         container: str,
-        key: str,
-        ttl_seconds: Optional[int] = None,
-        expires_utc: Optional[Union[datetime, str]] = None,
+        key: KeyLike,
+        ttl_seconds: int | None = None,
+        expires_utc: datetime | str | None = None,
         condition: ExpiryCondition = ExpiryCondition.ALWAYS,
-    ) -> Optional[ObjectExpiryResult]:
+    ) -> ObjectExpiryResult | None:
         """Set, change, or clear an object's expiry, or return None when it does not exist.
 
         Pass ``ttl_seconds`` or ``expires_utc`` (not both); pass neither to clear the expiry. The
@@ -251,7 +278,7 @@ class AsyncPepperXWebsocketClient:
             return None
         return ObjectExpiryResult.from_wire(self._require(response))
 
-    async def delete_object(self, container: str, key: str) -> bool:
+    async def delete_object(self, container: str, key: KeyLike) -> bool:
         """Delete an object. Returns False when it did not exist."""
         response = await self._send("ObjectDelete", container=container, key=key)
         if response.get("StatusCode") == 404:
@@ -260,7 +287,7 @@ class AsyncPepperXWebsocketClient:
         return True
 
     async def enumerate_objects(
-        self, container: str, query: Optional[EnumerationQuery] = None
+        self, container: str, query: EnumerationQuery | None = None
     ) -> EnumerationResult[ObjectMetadata]:
         """Enumerate or search objects within a container."""
         response = await self._send(
@@ -282,13 +309,235 @@ class AsyncPepperXWebsocketClient:
         response = await self._send("AdminStats")
         return Statistics.from_wire(self._require(response))
 
+    # ---------------------------------------------------------------- mode and memory
+
+    async def health_info(self) -> HealthInfo:
+        """Read the node's name, version, and mode (the mode comes from the statistics operation)."""
+        info = HealthInfo.from_wire(self._require(await self._send("Health")))
+        info.status = "Healthy"
+        info.mode = (await self.statistics()).mode
+        return info
+
+    async def server_mode(self) -> ServerMode:
+        """Return the mode the node runs in."""
+        return (await self.statistics()).mode
+
+    async def memory_statistics(self) -> MemoryStatistics:
+        """Read memory accounting from a Memory-mode node with the ``Memory`` operation.
+
+        A Durable node answers with ``applicable`` False and zero counters; it does not raise.
+        """
+        return MemoryStatistics.from_wire(self._require(await self._send("Memory")))
+
+    async def top_keys(
+        self,
+        count: int | None = None,
+        container: str | None = None,
+        value_type: ValueType | str | None = None,
+    ) -> TopKeysResponse:
+        """List the largest keys on a Memory-mode node with the ``MemoryTopKeys`` operation.
+
+        A Durable node answers with ``applicable`` False and no keys; it does not raise.
+        """
+        body: dict[str, Any] = {}
+        if count is not None:
+            body["Count"] = count
+        if container:
+            body["Container"] = container
+        if value_type is not None:
+            body["ValueType"] = ValueType(value_type).value
+        return TopKeysResponse.from_wire(self._require(await self._send("MemoryTopKeys", body=body)))
+
+    async def update_memory(self, update: MemoryUpdateRequest) -> MemoryStatistics:
+        """Change a Memory-mode node's memory limit, eviction policy, or sampling with the
+        ``MemoryUpdate`` operation. Raises :class:`~pepperx.NotSupportedInModeError` on a Durable node."""
+        return MemoryStatistics.from_wire(self._require(await self._send("MemoryUpdate", body=update.to_wire())))
+
+    # ------------------------------------------------------------- structured values
+
+    async def read_value(
+        self, container: str, key: KeyLike, offset: int | None = None, count: int | None = None
+    ) -> ValueReadResult | None:
+        """Read a key as a value, or return None when it does not exist.
+
+        A structured value arrives as its typed envelope in ``value``, paged by ``offset`` and
+        ``count``; a string arrives as bytes in ``data``.
+        """
+        body: dict[str, Any] = {}
+        if offset is not None:
+            body["Offset"] = offset
+        if count is not None:
+            body["Count"] = count
+        response = await self._send("ObjectRead", container=container, key=key, body=body or None)
+        if response.get("StatusCode") == 404:
+            return None
+        self._raise(response)
+        result = response.get("Result") or {}
+        read = ValueReadResult(
+            key=key_text(key),
+            key_bytes=key_to_bytes(key),
+            value_type=ValueType.parse(result.get("ValueType")),
+            version=result.get("Version", 0),
+            member_count=result.get("MemberCount", 0),
+            truncated=result.get("Truncated", False),
+            expires_utc=_parse_optional_datetime(result.get("ExpiresUtc")),
+            extent_id=result.get("ExtentId"),
+        )
+        envelope = result.get("Value")
+        if read.value_type == ValueType.STRING or not isinstance(envelope, dict):
+            payload = response.get("DataBase64")
+            read.data = base64.b64decode(payload) if payload else b""
+            return read
+        read.value = ValueEnvelope.parse(envelope)
+        read.truncated = read.truncated or read.value.truncated
+        return read
+
+    async def read_value_as(
+        self, container: str, key: KeyLike, cls: type[E], offset: int | None = None, count: int | None = None
+    ) -> E | None:
+        """Read a key as a specific envelope class; None when missing, TypeError for another type."""
+        result = await self.read_value(container, key, offset, count)
+        if result is None:
+            return None
+        if not isinstance(result.value, cls):
+            raise TypeError(f"The key holds a {result.value_type.value}, not a {cls.TYPE.value}.")
+        return result.value
+
+    async def read_value_pages(
+        self, container: str, key: KeyLike, page_size: int = 100
+    ) -> AsyncIterator[ValueReadResult]:
+        """Yield successive pages of a structured value's members until every member was read."""
+        offset = 0
+        while True:
+            page = await self.read_value(container, key, offset, page_size)
+            if page is None or page.value is None:
+                return
+            yield page
+            offset += page_size
+            if offset >= page.member_count:
+                return
+
+    async def write_value(
+        self,
+        container: str,
+        key: KeyLike,
+        value: ValueEnvelope,
+        labels: list[str] | None = None,
+        tags: dict[str, str] | None = None,
+        metadata_object: Any | None = None,
+        no_overwrite: bool = False,
+        ttl_seconds: int | None = None,
+        expires_utc: datetime | str | None = None,
+        no_expiry: bool = False,
+    ) -> ObjectWriteResult:
+        """Create or replace a key with a structured value; an empty envelope deletes the key."""
+        body: dict[str, Any] = {"ValueType": value.type.value, "Value": value.to_wire(), "NoOverwrite": no_overwrite}
+        if labels:
+            body["Labels"] = labels
+        if tags:
+            body["Tags"] = tags
+        if metadata_object is not None:
+            body["Object"] = metadata_object
+        if ttl_seconds is not None:
+            body["TtlSeconds"] = ttl_seconds
+        if expires_utc is not None:
+            body["ExpiresUtc"] = format_expiry(expires_utc)
+        if no_expiry:
+            body["NoExpiry"] = True
+        response = await self._send("ObjectWrite", container=container, key=key, body=body)
+        return ObjectWriteResult.from_wire(self._require(response))
+
+    # ------------------------------------------------------------- command interface
+
+    async def execute_command(
+        self,
+        container: str,
+        key: KeyLike | None,
+        command: str | CommandRequest,
+        *arguments: Argument,
+        argument_encoding: str | None = None,
+    ) -> CommandReply:
+        """Run one data-type command against one key: ``str`` or ``bytes``, ``""`` for the empty key, and
+        None for keyless commands."""
+        if isinstance(command, CommandRequest):
+            request = command
+            if key is not None:
+                request.key = key
+        else:
+            request = CommandRequest(
+                command=command, arguments=list(arguments), key=key, argument_encoding=argument_encoding
+            )
+        response = await self._send("Command", container=container, key=request.key, body=request.to_wire())
+        return CommandReply.from_wire(self._require(response))
+
+    async def execute_transaction(self, container: str, transaction: TransactionRequest) -> TransactionResult:
+        """Run commands atomically. ``executed`` is False when a watched key changed."""
+        response = await self._send("Transaction", container=container, body=transaction.to_wire())
+        return TransactionResult.from_wire(self._require(response))
+
+    def _run(self, container: str, request: CommandRequest, convert: Callable[[CommandReply], R]) -> Any:
+        return self._run_async(container, request, convert)
+
+    async def _run_async(self, container: str, request: CommandRequest, convert: Callable[[CommandReply], R]) -> R:
+        return convert(await self.execute_command(container, request.key, request))
+
+    # ------------------------------------------------------------------------ backups
+
+    async def create_backup(self, request: BackupCreateRequest | None = None) -> Backup:
+        """Back up one container or the whole node and wait for completion."""
+        response = await self._send("BackupCreate", body=(request or BackupCreateRequest()).to_wire())
+        return Backup.from_wire(self._require(response))
+
+    async def list_backups(
+        self, max_results: int = 100, continuation_token: str | None = None, container: str | None = None
+    ) -> EnumerationResult[Backup]:
+        """List backups, newest first."""
+        body: dict[str, Any] = {"MaxResults": max_results}
+        if continuation_token:
+            body["ContinuationToken"] = continuation_token
+        if container:
+            body["Container"] = container
+        payload = self._require(await self._send("BackupList", body=body))
+        return EnumerationResult(
+            success=payload.get("Success", True),
+            max_results=payload.get("MaxResults", 100),
+            continuation_token=payload.get("ContinuationToken"),
+            end_of_results=payload.get("EndOfResults", True),
+            total_records=payload.get("TotalRecords", 0),
+            records_remaining=payload.get("RecordsRemaining", 0),
+            objects=[Backup.from_wire(b) for b in (payload.get("Objects") or [])],
+        )
+
+    async def read_backup(self, backup_id: str) -> Backup | None:
+        """Read a backup, or return None when it does not exist."""
+        response = await self._send("BackupRead", key=backup_id)
+        if response.get("StatusCode") == 404:
+            return None
+        return Backup.from_wire(self._require(response))
+
+    async def delete_backup(self, backup_id: str) -> bool:
+        """Delete a backup. Returns False when it did not exist."""
+        response = await self._send("BackupDelete", key=backup_id)
+        if response.get("StatusCode") == 404:
+            return False
+        self._raise(response)
+        return True
+
+    async def restore_backup(
+        self, backup_id: str, request: BackupRestoreRequest | None = None
+    ) -> BackupRestoreResult:
+        """Restore a backup into its containers or into ``request.target_container``."""
+        response = await self._send("BackupRestore", key=backup_id, body=(request or BackupRestoreRequest()).to_wire())
+        return BackupRestoreResult.from_wire(self._require(response))
+
     # ----------------------------------------------------------- notifications
 
     async def subscribe(
         self,
-        containers: Optional[List[str]] = None,
-        key_prefix: Optional[str] = None,
-        event_types: Optional[List[Union[ObjectEventType, str]]] = None,
+        containers: list[str] | None = None,
+        key_prefix: str | None = None,
+        event_types: list[ObjectEventType | str] | None = None,
+        value_types: list[ValueType | str] | None = None,
     ) -> str:
         """Subscribe to object change events on this connection and return the subscription id.
 
@@ -299,11 +548,12 @@ class AsyncPepperXWebsocketClient:
             containers=containers,
             key_prefix=key_prefix,
             event_types=[ObjectEventType(t) for t in event_types] if event_types else None,
+            value_types=[ValueType(t) for t in value_types] if value_types else None,
         )
         response = await self._send("Subscribe", body=event_filter.to_wire())
         return Subscription.from_wire(self._require(response)).subscription_id
 
-    async def unsubscribe(self, subscription_id: Optional[str] = None) -> int:
+    async def unsubscribe(self, subscription_id: str | None = None) -> int:
         """End one subscription, or every subscription on the connection when no id is given.
 
         Returns how many subscriptions ended, which is 0 when the id is unknown.
@@ -346,7 +596,7 @@ class AsyncPepperXWebsocketClient:
                 return
             yield item
 
-    async def next_notification(self, timeout: Optional[float] = None) -> Optional[PushMessage]:
+    async def next_notification(self, timeout: float | None = None) -> PushMessage | None:
         """Wait for the next pushed message, or return None on timeout or when the connection closes."""
         if self._queue is None:
             raise RuntimeError("The notification queue is disabled or the client is not connected.")
@@ -364,20 +614,19 @@ class AsyncPepperXWebsocketClient:
     async def _send(
         self,
         operation: str,
-        container: Optional[str] = None,
-        key: Optional[str] = None,
-        body: Optional[Any] = None,
-    ) -> Dict[str, Any]:
+        container: str | None = None,
+        key: KeyLike | None = None,
+        body: Any | None = None,
+    ) -> dict[str, Any]:
         """Send one envelope and await its correlated response."""
         if self._socket is None:
             raise RuntimeError("The client is not connected; call connect() first.")
 
         request_id = uuid.uuid4().hex
-        envelope: Dict[str, Any] = {"RequestId": request_id, "Operation": operation}
+        envelope: dict[str, Any] = {"RequestId": request_id, "Operation": operation}
         if container is not None:
             envelope["Container"] = container
-        if key is not None:
-            envelope["Key"] = key
+        envelope.update(key_fields(key))
         if body is not None:
             envelope["Body"] = body
 
@@ -420,10 +669,10 @@ class AsyncPepperXWebsocketClient:
             self._pending.clear()
             self._end_notifications()
 
-    def _dispatch_push(self, envelope: Dict[str, Any]) -> None:
+    def _dispatch_push(self, envelope: dict[str, Any]) -> None:
         """Route a server-pushed message to callbacks and the queue without disturbing the loop."""
         message: PushMessage
-        callbacks: List[Callable[[Any], Any]]
+        callbacks: list[Callable[[Any], Any]]
         try:
             if envelope.get("Type") == "Notification":
                 message = ObjectNotification.from_wire(envelope)
@@ -453,7 +702,7 @@ class AsyncPepperXWebsocketClient:
             except Exception:
                 _LOGGER.exception("A PepperX notification callback raised.")
 
-    def _callback_done(self, task: "asyncio.Future[Any]") -> None:
+    def _callback_done(self, task: asyncio.Future[Any]) -> None:
         """Log a failed asynchronous callback and release its task."""
         self._callback_tasks.discard(task)
         if not task.cancelled() and task.exception() is not None:
@@ -468,24 +717,19 @@ class AsyncPepperXWebsocketClient:
                 pass
 
     @staticmethod
-    def _raise(response: Dict[str, Any]) -> None:
+    def _raise(response: dict[str, Any]) -> None:
         """Raise when the server reported a failure."""
         if response.get("Success"):
             return
 
         error = response.get("Error") or {}
-        raw = error.get("Error")
-        try:
-            error_type = ApiError(raw) if raw else ApiError.INTERNAL_ERROR
-        except ValueError:
-            error_type = ApiError.INTERNAL_ERROR
-
+        error_type = ApiError.parse(error.get("Error"))
         status = response.get("StatusCode", 500)
         message = error.get("Message") or f"The operation failed with status {status}."
-        raise PepperXError(error_type, status, message)
+        raise create_error(error_type, status, message)
 
     @classmethod
-    def _require(cls, response: Dict[str, Any]) -> Dict[str, Any]:
+    def _require(cls, response: dict[str, Any]) -> dict[str, Any]:
         """Raise on failure, then return the result payload."""
         cls._raise(response)
         result = response.get("Result")

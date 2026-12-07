@@ -1,6 +1,7 @@
 namespace PepperX.Core.Settings
 {
     using System;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// Root application settings aggregating every subsystem. All sub-settings are non-null.
@@ -86,6 +87,21 @@ namespace PepperX.Core.Settings
             set
             {
                 _Expiry = value ?? new ExpirySettings();
+            }
+        }
+
+        /// <summary>
+        /// Backup retention settings (D37). Never null.
+        /// </summary>
+        public BackupSettings Backups
+        {
+            get
+            {
+                return _Backups;
+            }
+            set
+            {
+                _Backups = value ?? new BackupSettings();
             }
         }
 
@@ -209,15 +225,33 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// Analytics settings (D41, M25.8): the request recorder, rollup tiers and retention, bounds, and capture
+        /// options. Never null.
+        /// </summary>
+        public AnalyticsSettings Analytics
+        {
+            get
+            {
+                return _Analytics;
+            }
+            set
+            {
+                _Analytics = value ?? new AnalyticsSettings();
+            }
+        }
+
         #endregion
 
         #region Private-Members
 
+        private AnalyticsSettings _Analytics = new AnalyticsSettings();
         private LoggingSettings _Logging = new LoggingSettings();
         private DatabaseSettings _Database = new DatabaseSettings();
         private StorageSettings _Storage = new StorageSettings();
         private ClusterSettings _Cluster = new ClusterSettings();
         private ExpirySettings _Expiry = new ExpirySettings();
+        private BackupSettings _Backups = new BackupSettings();
         private NotificationSettings _Notifications = new NotificationSettings();
         private RestSettings _Rest = new RestSettings();
         private S3Settings _S3 = new S3Settings();
@@ -236,6 +270,79 @@ namespace PepperX.Core.Settings
         /// </summary>
         public PepperXSettings()
         {
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// The deployment mode these settings select: <see cref="ServerModeEnum.Memory"/> when both
+        /// <c>Storage.Driver</c> and <c>Database.Type</c> are Memory, otherwise
+        /// <see cref="ServerModeEnum.Durable"/>. A mixed pair is reported by <see cref="ValidateMode"/>.
+        /// </summary>
+        /// <returns>Server mode.</returns>
+        public ServerModeEnum GetMode()
+        {
+            bool memoryStorage = _Storage.Driver == StorageDriverTypeEnum.Memory;
+            bool memoryDatabase = _Database.Type == DatabaseTypeEnum.Memory;
+            return memoryStorage && memoryDatabase ? ServerModeEnum.Memory : ServerModeEnum.Durable;
+        }
+
+        /// <summary>
+        /// Select a mode by setting both <c>Storage.Driver</c> and <c>Database.Type</c>.
+        /// </summary>
+        /// <param name="mode">Mode to select.</param>
+        public void SetMode(ServerModeEnum mode)
+        {
+            if (mode == ServerModeEnum.Memory)
+            {
+                _Storage.Driver = StorageDriverTypeEnum.Memory;
+                _Database.Type = DatabaseTypeEnum.Memory;
+            }
+            else
+            {
+                _Storage.Driver = StorageDriverTypeEnum.Disk;
+                _Database.Type = DatabaseTypeEnum.Postgresql;
+            }
+        }
+
+        /// <summary>
+        /// Check that <c>Storage.Driver</c> and <c>Database.Type</c> form a valid pair: Memory with Memory
+        /// (Memory mode) or Disk with Postgresql (Durable mode). A mixed pair is refused so a durable node
+        /// can never be switched to memory by editing one field.
+        /// </summary>
+        /// <param name="error">One-line reason naming the fix, when the result is false.</param>
+        /// <returns>True when the pair is valid.</returns>
+        public bool ValidateMode(out string? error)
+        {
+            bool memoryStorage = _Storage.Driver == StorageDriverTypeEnum.Memory;
+            bool memoryDatabase = _Database.Type == DatabaseTypeEnum.Memory;
+            if (memoryStorage == memoryDatabase)
+            {
+                error = null;
+                return true;
+            }
+
+            error = "Storage.Driver is " + _Storage.Driver + " but Database.Type is " + _Database.Type
+                + ": set both to Memory for Memory mode, or Storage.Driver to Disk and Database.Type to Postgresql for Durable mode (or set PEPPERX_MODE to Memory or Durable).";
+            return false;
+        }
+
+        /// <summary>
+        /// Validate the mode and every block that has cross-field rules.
+        /// </summary>
+        /// <param name="error">One-line reason naming the field, when the result is false.</param>
+        /// <returns>True when valid.</returns>
+        public bool Validate(out string? error)
+        {
+            if (!ValidateMode(out error)) return false;
+            if (!_Storage.Memory.Validate(_Storage.MaxObjectBytes, out error)) return false;
+            if (!_Resp.Validate(out error)) return false;
+            if (!_Backups.Validate(out error)) return false;
+            if (!_Analytics.Validate(out error)) return false;
+            error = null;
+            return true;
         }
 
         #endregion

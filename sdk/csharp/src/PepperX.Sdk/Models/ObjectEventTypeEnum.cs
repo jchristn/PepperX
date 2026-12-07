@@ -18,6 +18,12 @@ namespace PepperX.Sdk.Models
         ExpiryChanged,
 
         /// <summary>An object reached its expiry and was removed.</summary>
-        Expired
+        Expired,
+
+        /// <summary>A structured value was changed in place by a command, for example HSET or XADD.</summary>
+        Modified,
+
+        /// <summary>An event type this version of the SDK does not recognize.</summary>
+        Unknown
     }
 }

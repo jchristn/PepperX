@@ -2,7 +2,7 @@
  * Object view and edit modals.
  *
  * Shared between the container's object list and cross-container search, which is why they live here
- * rather than beside one view — both take an explicit container name, so the same components serve a
+ * rather than beside one view; both take an explicit container name, so the same components serve a
  * scoped listing and a search result identically.
  */
 
@@ -17,6 +17,8 @@ import { CopyableId } from './CopyButton.jsx';
 import { ChipInput, Field, TagEditor, cleanTags } from './FilterBar.jsx';
 import { DownloadIcon } from './Icons.jsx';
 import { Badge } from './Badges.jsx';
+import KeyLabel from './KeyLabel.jsx';
+import { emptyKeyGate, formatKeyRef, keyId, objectKeyOf } from '@utils/keys.js';
 import { expiryStatus } from '../i18n/formatters.js';
 import { EXPIRY_CONDITIONS, buildExpiryRequest, toDateTimeLocal } from '@utils/expiry.js';
 
@@ -63,6 +65,8 @@ export function ObjectExpiryEditor({ container, objectKey, currentExpiresUtc = n
   const [condition, setCondition] = useState('Always');
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  // Expiry goes through an object route, which cannot address the empty key (D40).
+  const gate = emptyKeyGate(objectKey, t);
 
   const apply = async (requestMode) => {
     const built = buildExpiryRequest({ mode: requestMode, ttlSeconds, expiresAt, condition });
@@ -148,13 +152,14 @@ export function ObjectExpiryEditor({ container, objectKey, currentExpiresUtc = n
       </div>
 
       <div className="row">
-        <button type="button" className="button-primary" onClick={() => void apply(mode)} disabled={busy}>
+        <button type="button" className="button-primary" onClick={() => void apply(mode)} disabled={busy || gate.disabled} title={gate.title}>
           {t('expiry.set')}
         </button>
-        <button type="button" className="button-secondary" onClick={() => void apply('never')} disabled={busy}>
+        <button type="button" className="button-secondary" onClick={() => void apply('never')} disabled={busy || gate.disabled} title={gate.title}>
           {t('expiry.clear')}
         </button>
       </div>
+      {gate.disabled ? <p className="field-hint">{t('keys.emptyActionHint')}</p> : null}
     </div>
   );
 }
@@ -163,39 +168,60 @@ export function ObjectExpiryEditor({ container, objectKey, currentExpiresUtc = n
 export function ObjectDetailModal({ detail, container, onClose, onDelete = null, onExpiryChanged = null }) {
   const { t } = useTranslation();
   const { client } = useApp();
-  const formatters = useFormatters();
 
   if (!detail) return null;
+
+  const objectKey = objectKeyOf(detail);
+  const gate = emptyKeyGate(objectKey, t);
 
   return (
     <Modal
       open={Boolean(detail)}
       onClose={onClose}
       title={t('objects.detailTitle')}
-      subtitle={<CopyableId value={detail.Key} />}
-      size="large"
+      subtitle={formatKeyRef(objectKey).kind === 'text' ? <CopyableId value={detail.Key} /> : <KeyLabel item={objectKey} />}
+      size="full"
       footer={
         <>
-          <a
-            className="button-secondary"
-            href={client.objectUrl(container, detail.Key)}
-            target="_blank"
-            rel="noreferrer"
-          >
-            <DownloadIcon size={16} />
-            {t('objects.downloadPayload')}
-          </a>
+          {gate.disabled ? (
+            <button type="button" className="button-secondary" {...gate}>
+              <DownloadIcon size={16} />
+              {t('objects.downloadPayload')}
+            </button>
+          ) : (
+            <a className="button-secondary" href={client.objectUrl(container, objectKey)} target="_blank" rel="noreferrer">
+              <DownloadIcon size={16} />
+              {t('objects.downloadPayload')}
+            </a>
+          )}
           {onDelete ? (
-            <button type="button" className="button-danger" onClick={() => onDelete(detail)}>
+            <button type="button" className="button-danger" onClick={() => onDelete(detail)} {...gate}>
               {t('common.delete')}
             </button>
           ) : null}
         </>
       }
     >
+      <ObjectDetailBody detail={detail} container={container} onExpiryChanged={onExpiryChanged} />
+    </Modal>
+  );
+}
+
+/**
+ * The body of the object detail: identity, size, checksum, expiry (with its editor), labels, tags, and
+ * the metadata object. Shared by the detail modal and the value modal's Details tab.
+ */
+export function ObjectDetailBody({ detail, container, onExpiryChanged = null }) {
+  const { t } = useTranslation();
+  const formatters = useFormatters();
+
+  return (
+    <>
       <dl className="detail-grid">
         <dt>{t('objects.key')}</dt>
-        <dd className="mono">{detail.Key}</dd>
+        <dd>
+          <KeyLabel item={detail} />
+        </dd>
         <dt>{t('search.container')}</dt>
         <dd>{detail.ContainerName || container}</dd>
         <dt>{t('objects.size')}</dt>
@@ -221,9 +247,9 @@ export function ObjectDetailModal({ detail, container, onClose, onDelete = null,
       <h3 className="detail-heading">{t('expiry.section')}</h3>
       <ObjectExpiryEditor
         // Remount per object so the form never carries one object's draft over to another.
-        key={`${detail.ContainerName || container}/${detail.Key}`}
+        key={`${detail.ContainerName || container}/${keyId(objectKeyOf(detail))}`}
         container={detail.ContainerName || container}
-        objectKey={detail.Key}
+        objectKey={objectKeyOf(detail)}
         currentExpiresUtc={detail.ExpiresUtc}
         onChanged={onExpiryChanged}
       />
@@ -256,7 +282,7 @@ export function ObjectDetailModal({ detail, container, onClose, onDelete = null,
 
       <h3 className="detail-heading">{t('objects.metadataObject')}</h3>
       <JsonViewer value={detail.Object} emptyMessage={t('objects.noMetadataObject')} maxHeight="320px" />
-    </Modal>
+    </>
   );
 }
 
@@ -264,7 +290,7 @@ export function ObjectDetailModal({ detail, container, onClose, onDelete = null,
  * Metadata-only update, which the server implements as a rewrite of the same payload.
  *
  * This is the Edit counterpart of {@link ObjectDetailModal}: same object, same layout intent, with
- * the fields that can change — labels, tags, and the freeform object — made writable.
+ * the fields that can change (labels, tags, and the freeform object) made writable.
  */
 export function EditMetadataModal({ target, container, onClose, onSaved }) {
   const { t } = useTranslation();
@@ -299,7 +325,7 @@ export function EditMetadataModal({ target, container, onClose, onSaved }) {
 
     setBusy(true);
     try {
-      await client.updateObjectMetadata(container, target.Key, {
+      await client.updateObjectMetadata(container, objectKeyOf(target), {
         Labels: labels,
         Tags: cleanTags(tags),
         Object: metadataObject,
@@ -320,7 +346,7 @@ export function EditMetadataModal({ target, container, onClose, onSaved }) {
     <Modal
       open={Boolean(target)}
       onClose={onClose}
-      title={t('objects.editMetadataTitle', { key: target.Key })}
+      title={t('objects.editMetadataTitle', { key: formatKeyRef(objectKeyOf(target)).text })}
       subtitle={t('objects.editMetadataHint')}
       size="large"
       footer={

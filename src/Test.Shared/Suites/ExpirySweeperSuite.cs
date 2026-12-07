@@ -66,8 +66,12 @@ namespace Test.Shared.Suites
                         string c = await ExpiryTestHelper.NewContainerAsync(stack, null, ct);
                         stack.Settings.Expiry.SweepBatchSize = 7;
                         stack.Settings.Expiry.MaxBatchesPerPass = 100;
-                        foreach (string key in ExpiryTestHelper.Keys("k", 40)) await ExpiryTestHelper.WriteAsync(stack, c, key, "v", ObjectExpiry.At(DateTime.UtcNow.AddSeconds(1)), ct);
-                        await Task.Delay(1500, ct);
+                        // Write with a distant expiry (a near one could pass mid-loop under load and be refused as a
+                        // past expiry), move it into the past, and wait until PostgreSQL's clock sees all forty expired.
+                        foreach (string key in ExpiryTestHelper.Keys("k", 40)) await ExpiryTestHelper.WriteAsync(stack, c, key, "v", ObjectExpiry.At(DateTime.UtcNow.AddHours(1)), ct);
+                        foreach (string key in ExpiryTestHelper.Keys("k", 40)) await ExpiryTestHelper.ExpireNowAsync(stack, c, key, ct);
+                        Container expiring = await stack.Containers.RequireAsync(c, ct);
+                        Check.True(await TestWait.UntilAsync(async () => await driver.Extents.CountExpiredAsync(expiring.Id, ct) == 40, ct), "forty expired");
 
                         Check.Equal(40, await stack.Sweeper.RunOnceAsync(ct), "all forty swept across batches");
                         Container after = await stack.Containers.RequireAsync(c, ct);
@@ -114,7 +118,9 @@ namespace Test.Shared.Suites
                             {
                                 const int total = 300;
                                 string c = await ExpiryTestHelper.NewContainerAsync(node1, null, ct);
-                                DateTime at = DateTime.UtcNow.AddSeconds(3);
+                                // A distant expiry on write (a near one could pass mid-batch under load and be refused),
+                                // moved into the past once every write is done.
+                                DateTime at = DateTime.UtcNow.AddHours(1);
                                 List<Task> writes = new List<Task>();
                                 foreach (string key in ExpiryTestHelper.Keys("obj", total))
                                 {
@@ -124,14 +130,20 @@ namespace Test.Shared.Suites
                                 }
                                 await Task.WhenAll(writes);
                                 await ExpiryTestHelper.WriteAsync(node1, c, "survivor", "s", null, ct);
+                                List<Task> expiries = new List<Task>();
+                                foreach (string key in ExpiryTestHelper.Keys("obj", total))
+                                {
+                                    expiries.Add(ExpiryTestHelper.ExpireNowAsync(expiries.Count % 2 == 0 ? node1 : node2, c, key, ct));
+                                    if (expiries.Count % 32 == 0) await Task.WhenAll(expiries);
+                                }
+                                await Task.WhenAll(expiries);
+                                Container expiring = await node1.Containers.RequireAsync(c, ct);
+                                Check.True(await TestWait.UntilAsync(async () => await driver.Extents.CountExpiredAsync(expiring.Id, ct) == total, ct), "every object expired on the database clock");
 
                                 ConcurrentDictionary<string, int> seen = new ConcurrentDictionary<string, int>();
                                 using (ObjectEventSubscription sub1 = node1.Events.Subscribe(new ObjectEventFilter { EventTypes = new List<ObjectEventTypeEnum> { ObjectEventTypeEnum.Expired } }))
                                 using (ObjectEventSubscription sub2 = node2.Events.Subscribe(new ObjectEventFilter { EventTypes = new List<ObjectEventTypeEnum> { ObjectEventTypeEnum.Expired } }))
                                 {
-                                    TimeSpan wait = at - DateTime.UtcNow;
-                                    if (wait > TimeSpan.Zero) await Task.Delay(wait + TimeSpan.FromMilliseconds(500), ct);
-
                                     node1.Settings.Expiry.SweepBatchSize = 10;
                                     node2.Settings.Expiry.SweepBatchSize = 10;
                                     node1.Settings.Expiry.MaxBatchesPerPass = 1000;

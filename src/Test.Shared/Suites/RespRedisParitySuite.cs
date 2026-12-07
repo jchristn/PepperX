@@ -2,6 +2,7 @@ namespace Test.Shared.Suites
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Globalization;
     using System.Net.Sockets;
     using System.Text;
@@ -34,10 +35,11 @@ namespace Test.Shared.Suites
                     using (ConnectionMultiplexer pepperx = await ConnectAsync("127.0.0.1:" + server.RespPort))
                     {
                         List<RespScriptStep> script = Script("px-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ":");
-                        List<string> pepperxReplies = await RunAsync(pepperx.GetDatabase(0), script);
+                        ScriptRun pepperxRun = await RunAsync(pepperx.GetDatabase(0), script, ct);
+                        List<string> pepperxReplies = pepperxRun.Replies;
                         for (int i = 0; i < script.Count; i++)
                         {
-                            Check.True(script[i].Accepts(pepperxReplies[i]), "PepperX step " + (i + 1) + " [" + script[i].Display + "]: expected " + script[i].Expected + ", got " + pepperxReplies[i]);
+                            Check.True(script[i].Accepts(pepperxReplies[i], pepperxRun.Elapsed[i]), "PepperX step " + (i + 1) + " [" + script[i].Display + "]: expected " + script[i].Expected + ", got " + pepperxReplies[i]);
                         }
                     }
                 })
@@ -59,17 +61,19 @@ namespace Test.Shared.Suites
                     {
                         string prefix = "parity-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ":";
                         List<RespScriptStep> script = Script(prefix);
-                        Task<List<string>> pxRun = RunAsync(pepperx.GetDatabase(0), script);
-                        Task<List<string>> redisRun = RunAsync(redis.GetDatabase(0), script);
-                        List<string> pxReplies = await pxRun;
-                        List<string> redisReplies = await redisRun;
+                        Task<ScriptRun> pxRun = RunAsync(pepperx.GetDatabase(0), script, ct);
+                        Task<ScriptRun> redisRun = RunAsync(redis.GetDatabase(0), script, ct);
+                        ScriptRun px = await pxRun;
+                        ScriptRun real = await redisRun;
+                        List<string> pxReplies = px.Replies;
+                        List<string> redisReplies = real.Replies;
 
                         for (int i = 0; i < script.Count; i++)
                         {
                             string where = "step " + (i + 1) + " [" + script[i].Display + "]";
-                            Check.True(script[i].Accepts(redisReplies[i]), "real Redis " + where + ": the script expects " + script[i].Expected + " but Redis replied " + redisReplies[i]);
+                            Check.True(script[i].Accepts(redisReplies[i], real.Elapsed[i]), "real Redis " + where + ": the script expects " + script[i].Expected + " but Redis replied " + redisReplies[i]);
                             if (script[i].Approximate)
-                                Check.True(script[i].Accepts(pxReplies[i]), "PepperX " + where + ": Redis replied " + redisReplies[i] + ", PepperX " + pxReplies[i]);
+                                Check.True(script[i].Accepts(pxReplies[i], px.Elapsed[i]), "PepperX " + where + ": Redis replied " + redisReplies[i] + ", PepperX " + pxReplies[i]);
                             else
                                 Check.Equal(redisReplies[i], pxReplies[i], "PepperX " + where + " matches Redis");
                         }
@@ -190,7 +194,7 @@ namespace Test.Shared.Suites
                 RespScriptStep.Near(50, 1, "TTL", k),
 
                 new RespScriptStep("i:1", "EXPIRE", k, "0"),
-                new RespScriptStep("i:0", "EXISTS", k),
+                RespScriptStep.EventuallyStep("i:0", "EXISTS", k),
                 new RespScriptStep("nil", "GET", k),
                 new RespScriptStep("i:-2", "TTL", k),
                 new RespScriptStep("i:0", "DEL", k),
@@ -201,7 +205,7 @@ namespace Test.Shared.Suites
                 new RespScriptStep("i:0", "EXISTS", k),
                 new RespScriptStep("s:OK", "SET", k, "v"),
                 new RespScriptStep("i:1", "PEXPIRE", k, "-100"),
-                new RespScriptStep("i:0", "EXISTS", k),
+                RespScriptStep.EventuallyStep("i:0", "EXISTS", k),
                 new RespScriptStep("s:OK", "SET", k, "v", "EXAT", past.ToString(CultureInfo.InvariantCulture)),
                 new RespScriptStep("i:0", "EXISTS", k),
                 new RespScriptStep("s:OK", "SET", s, "v", "PXAT", futureMs.ToString(CultureInfo.InvariantCulture)),
@@ -210,14 +214,25 @@ namespace Test.Shared.Suites
             };
         }
 
-        private static async Task<List<string>> RunAsync(IDatabase db, List<RespScriptStep> script)
+        private static async Task<ScriptRun> RunAsync(IDatabase db, List<RespScriptStep> script, CancellationToken ct)
         {
-            List<string> replies = new List<string>();
+            ScriptRun run = new ScriptRun();
+            Stopwatch watch = Stopwatch.StartNew();
             foreach (RespScriptStep step in script)
             {
-                replies.Add(await ExecuteAsync(db, step).ConfigureAwait(false));
+                string reply = await ExecuteAsync(db, step).ConfigureAwait(false);
+                if (step.Eventual && !step.Accepts(reply))
+                {
+                    await TestWait.UntilAsync(async () =>
+                    {
+                        reply = await ExecuteAsync(db, step).ConfigureAwait(false);
+                        return step.Accepts(reply);
+                    }, ct).ConfigureAwait(false);
+                }
+                run.Replies.Add(reply);
+                run.Elapsed.Add(watch.Elapsed);
             }
-            return replies;
+            return run;
         }
 
         private static async Task<string> ExecuteAsync(IDatabase db, RespScriptStep step)

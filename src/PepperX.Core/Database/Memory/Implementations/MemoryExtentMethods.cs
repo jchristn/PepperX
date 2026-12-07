@@ -1,0 +1,738 @@
+namespace PepperX.Core.Database.Memory.Implementations
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.Database.Interfaces;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.Enumeration;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Memory;
+    using PepperX.Core.Models;
+
+    /// <summary>
+    /// Memory-mode extent data access over a <see cref="MemoryStore"/>: the full active and deleting state
+    /// machine with the PostgreSQL implementation's semantics and counter maintenance. Every change to a key
+    /// holds the key's stripe, which plays the role of the PostgreSQL advisory lock. Expiry follows Redis: an
+    /// expired entry met on any access path is removed on the spot (lazy expiry) and reported once through
+    /// <see cref="MemoryStore.EntryRemoved"/>.
+    /// </summary>
+    public sealed class MemoryExtentMethods : IExtentMethods
+    {
+        #region Private-Members
+
+        private readonly MemoryStore _Store;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate over a store.
+        /// </summary>
+        /// <param name="store">Store.</param>
+        public MemoryExtentMethods(MemoryStore store)
+        {
+            _Store = store ?? throw new ArgumentNullException(nameof(store));
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Create an extent and increment the container counters. An expired entry under the key is removed
+        /// first (lazy expiry); a live one is a conflict.
+        /// </summary>
+        /// <param name="extent">Extent to create, with labels and tags populated.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The created extent.</returns>
+        /// <exception cref="ObjectAlreadyExistsException">A live extent exists for the key.</exception>
+        /// <exception cref="InsufficientStorageException">The entry does not fit under the memory limit.</exception>
+        public async Task<Extent> CreateAsync(Extent extent, CancellationToken token = default)
+        {
+            if (extent == null) throw new ArgumentNullException(nameof(extent));
+            MemoryContainer container = RequireContainer(extent.ContainerId);
+            int stripe = _Store.Locks.GetStripe(extent.ContainerId, extent.Key);
+            await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+            try
+            {
+                if (_Store.GetEntryForWrite(container, extent.Key) != null) throw new ObjectAlreadyExistsException(extent.ContainerId, extent.Key);
+                MemoryEntry entry = Insert(container, extent, null);
+                extent.Version = entry.Version;
+            }
+            finally
+            {
+                _Store.Locks.Release(stripe);
+            }
+
+            return extent;
+        }
+
+        /// <summary>
+        /// Read the live extent for a container and key, with labels and tags. An expired entry is removed and
+        /// null returned.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The active extent, or null if none.</returns>
+        public async Task<Extent?> ReadActiveAsync(string containerId, string key, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return null;
+            MemoryEntry? entry = await _Store.GetLiveEntryAsync(container, key, token).ConfigureAwait(false);
+            if (entry == null) return null;
+            _Store.TouchEntry(entry);
+            return entry.ToExtent();
+        }
+
+        /// <summary>
+        /// Read an extent by identifier regardless of state.
+        /// </summary>
+        /// <param name="id">Extent identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The extent, or null if not found.</returns>
+        public Task<Extent?> ReadByIdAsync(string id, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+            MemoryEntry? entry = _Store.GetEntryById(id);
+            if (entry != null && !entry.Removed) return Task.FromResult<Extent?>(entry.ToExtent());
+            return Task.FromResult(_Store.GetTombstone(id));
+        }
+
+        /// <summary>
+        /// Determine whether a live extent exists for a container and key.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True if a live extent exists.</returns>
+        public async Task<bool> ExistsActiveAsync(string containerId, string key, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return false;
+            MemoryEntry? entry = await _Store.GetLiveEntryAsync(container, key, token).ConfigureAwait(false);
+            return entry != null;
+        }
+
+        /// <summary>
+        /// Tombstone the active extent for a key and decrement the container counters.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The tombstoned extent, or null if there was no active extent.</returns>
+        public Task<Extent?> MarkDeletingAsync(string containerId, string key, CancellationToken token = default)
+        {
+            return MarkDeletingAsync(containerId, key, false, token);
+        }
+
+        /// <summary>
+        /// Tombstone the active extent for a key and decrement the container counters. With
+        /// <paramref name="liveOnly"/>, an expired entry is expired instead (removed and reported as expired) and
+        /// the call returns null, so a client delete of an expired key reports that it did not exist.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="liveOnly">When true, only an unexpired extent is tombstoned.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The tombstoned extent, or null if there was none.</returns>
+        public async Task<Extent?> MarkDeletingAsync(string containerId, string key, bool liveOnly, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return null;
+
+            int stripe = _Store.Locks.GetStripe(containerId, key);
+            await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+            try
+            {
+                MemoryEntry? entry = _Store.GetEntryIncludingExpired(container, key);
+                if (entry == null) return null;
+                if (liveOnly && _Store.ExpireIfDue(container, entry)) return null;
+                return _Store.TombstoneEntry(container, entry);
+            }
+            finally
+            {
+                _Store.Locks.Release(stripe);
+            }
+        }
+
+        /// <summary>
+        /// Create a new active extent and tombstone any active extent under the key (expired or not), adjusting
+        /// the counters by the byte delta. The new entry is admitted before the old one is touched, so a refused
+        /// replacement changes nothing.
+        /// </summary>
+        /// <param name="newExtent">New extent, with labels and tags populated.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The identifier of the tombstoned prior extent, or null if there was none.</returns>
+        public async Task<string?> ReplaceAsync(Extent newExtent, CancellationToken token = default)
+        {
+            if (newExtent == null) throw new ArgumentNullException(nameof(newExtent));
+            MemoryContainer container = RequireContainer(newExtent.ContainerId);
+            int stripe = _Store.Locks.GetStripe(newExtent.ContainerId, newExtent.Key);
+            await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+            try
+            {
+                MemoryEntry? old = _Store.GetEntryIncludingExpired(container, newExtent.Key);
+                MemoryEntry entry = Insert(container, newExtent, old);
+                newExtent.Version = entry.Version;
+                return old?.ExtentId;
+            }
+            finally
+            {
+                _Store.Locks.Release(stripe);
+            }
+        }
+
+        /// <summary>
+        /// Physically remove an extent. Container counters are not changed.
+        /// </summary>
+        /// <param name="id">Extent identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public async Task PurgeAsync(string id, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+            _Store.RemoveTombstone(id);
+
+            MemoryEntry? entry = _Store.GetEntryById(id);
+            if (entry == null) return;
+            MemoryContainer? container = _Store.GetContainer(entry.ContainerId);
+            if (container == null) return;
+
+            int stripe = _Store.Locks.GetStripe(entry.ContainerId, entry.Key);
+            await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+            try
+            {
+                _Store.RemoveEntry(container, entry, MemoryRemovalReasonEnum.Deleted, false, false);
+            }
+            finally
+            {
+                _Store.Locks.Release(stripe);
+            }
+        }
+
+        /// <summary>
+        /// Enumerate live extents with every <see cref="EnumerationQuery"/> filter, ordering, and paging.
+        /// </summary>
+        /// <param name="containerId">Container identifier to scope to, or null for cross-container.</param>
+        /// <param name="query">Enumeration query.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A page of extents.</returns>
+        public Task<EnumerationResult<Extent>> EnumerateAsync(string? containerId, EnumerationQuery query, CancellationToken token = default)
+        {
+            return EnumerateAsync(containerId, query, false, token);
+        }
+
+        /// <summary>
+        /// Enumerate active extents, optionally including expired entries not yet removed.
+        /// </summary>
+        /// <param name="containerId">Container identifier to scope to, or null for cross-container.</param>
+        /// <param name="query">Enumeration query.</param>
+        /// <param name="includeExpired">When true, expired entries still present are included.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A page of extents.</returns>
+        public Task<EnumerationResult<Extent>> EnumerateAsync(string? containerId, EnumerationQuery query, bool includeExpired, CancellationToken token = default)
+        {
+            if (query == null) throw new ArgumentNullException(nameof(query));
+            DateTime start = DateTime.UtcNow;
+            DateTime now = _Store.Clock.UtcNow;
+
+            List<MemoryContainer> scope = ResolveScope(containerId, query);
+            bool keyOrdered = query.Ordering == EnumerationOrderEnum.KeyAscending || query.Ordering == EnumerationOrderEnum.KeyDescending;
+            QueryFilter filter = new QueryFilter(query);
+
+            List<MemoryEntry> matched = new List<MemoryEntry>();
+            bool presorted = false;
+            foreach (MemoryContainer container in scope)
+            {
+                token.ThrowIfCancellationRequested();
+                List<MemoryEntry> candidates = Candidates(container, query, keyOrdered && scope.Count == 1, out presorted);
+                foreach (MemoryEntry entry in candidates)
+                {
+                    if (entry.Removed) continue;
+                    if (!includeExpired && entry.IsExpiredAt(now)) continue;
+                    if (filter.Matches(entry)) matched.Add(entry);
+                }
+            }
+
+            if (!(presorted && scope.Count == 1 && query.Ordering == EnumerationOrderEnum.KeyAscending))
+                matched.Sort(Comparer(query.Ordering));
+
+            MemoryPage<MemoryEntry> page = MemoryPage<MemoryEntry>.Build(matched, query, e => e.ExtentId);
+            List<Extent> extents = new List<Extent>(page.Items.Count);
+            foreach (MemoryEntry entry in page.Items) extents.Add(entry.ToExtent());
+
+            EnumerationResult<Extent> result = new EnumerationResult<Extent>
+            {
+                MaxResults = query.MaxResults,
+                TotalRecords = page.Total,
+                Objects = extents,
+                StartUtc = start
+            };
+            long remaining = page.Available - extents.Count;
+            result.RecordsRemaining = remaining > 0 ? remaining : 0;
+            result.EndOfResults = extents.Count < query.MaxResults || remaining <= 0;
+            if (!result.EndOfResults && MemoryPage<MemoryEntry>.IsCreatedOrdered(query.Ordering) && extents.Count > 0)
+                result.ContinuationToken = extents[extents.Count - 1].Id;
+            result.EndUtc = DateTime.UtcNow;
+            return Task.FromResult(result);
+        }
+
+        /// <summary>
+        /// Set, change, or clear the expiry of the live extent for a key, in place, serialized with overwrites of
+        /// the key by its stripe. <paramref name="beforeCommit"/> runs after the change and before it is final;
+        /// if it throws, the change is undone and the exception propagates.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="expiresUtc">New absolute UTC expiry, or null to clear it.</param>
+        /// <param name="condition">Condition under which the change applies.</param>
+        /// <param name="beforeCommit">Optional callback run before the change is final.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Whether a live extent was found and whether the change was applied.</returns>
+        public async Task<ExpiryUpdateResult> UpdateExpiryAsync(string containerId, string key, DateTime? expiresUtc, ExpiryConditionEnum condition, Func<Extent, DateTime?, CancellationToken, Task>? beforeCommit, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            ExpiryUpdateResult result = new ExpiryUpdateResult();
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return result;
+
+            int stripe = _Store.Locks.GetStripe(containerId, key);
+            await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+            try
+            {
+                MemoryEntry? entry = _Store.GetEntryForWrite(container, key);
+                if (entry == null) return result;
+
+                Extent extent = entry.ToExtent();
+                result.Found = true;
+                result.Extent = extent;
+                result.PreviousExpiresUtc = extent.ExpiresUtc;
+                result.ExpiresUtc = extent.ExpiresUtc;
+                if (!ConditionMet(condition, extent.ExpiresUtc, expiresUtc)) return result;
+
+                DateTime? previous = entry.ExpiresUtc;
+                DateTime previousUpdate = entry.Metadata.LastUpdateUtc;
+                _Store.SetEntryExpiry(entry, expiresUtc);
+                if (beforeCommit != null)
+                {
+                    try
+                    {
+                        await beforeCommit(extent, expiresUtc, token).ConfigureAwait(false);
+                    }
+                    catch (Exception)
+                    {
+                        _Store.SetEntryExpiry(entry, previous);
+                        entry.Metadata.LastUpdateUtc = previousUpdate;
+                        throw;
+                    }
+                }
+
+                result.Applied = true;
+                result.ExpiresUtc = expiresUtc;
+                extent.ExpiresUtc = expiresUtc;
+                extent.Version = entry.Version;
+                return result;
+            }
+            finally
+            {
+                _Store.Locks.Release(stripe);
+            }
+        }
+
+        /// <summary>
+        /// Claim up to <paramref name="limit"/> expired entries for reclamation, earliest expiry first: tombstone
+        /// them and release their counters. An entry whose stripe is busy is skipped (the equivalent of
+        /// <c>SKIP LOCKED</c>), so concurrent claimers never claim the same entry.
+        /// </summary>
+        /// <param name="limit">Maximum extents to claim.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The claimed extents.</returns>
+        public Task<IReadOnlyList<Extent>> ClaimExpiredAsync(int limit, CancellationToken token = default)
+        {
+            if (limit < 1) limit = 1;
+            List<MemoryEntry> due = ExpiredEntries(null);
+            due.Sort((a, b) => a.ExpiresAtMs.CompareTo(b.ExpiresAtMs));
+
+            List<Extent> claimed = new List<Extent>();
+            DateTime now = _Store.Clock.UtcNow;
+            foreach (MemoryEntry entry in due)
+            {
+                if (claimed.Count >= limit) break;
+                token.ThrowIfCancellationRequested();
+                MemoryContainer? container = _Store.GetContainer(entry.ContainerId);
+                if (container == null) continue;
+                int stripe = _Store.Locks.GetStripe(entry.ContainerId, entry.Key);
+                if (!_Store.Locks.TryWait(stripe)) continue;
+                try
+                {
+                    if (entry.Removed || !entry.IsExpiredAt(now)) continue;
+                    Extent? tomb = _Store.TombstoneEntry(container, entry);
+                    if (tomb != null) claimed.Add(tomb);
+                }
+                finally
+                {
+                    _Store.Locks.Release(stripe);
+                }
+            }
+
+            IReadOnlyList<Extent> list = claimed;
+            return Task.FromResult(list);
+        }
+
+        /// <summary>
+        /// Count entries whose expiry has passed but which have not been removed yet.
+        /// </summary>
+        /// <param name="containerId">Container identifier, or null for all containers.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Count.</returns>
+        public Task<long> CountExpiredAsync(string? containerId, CancellationToken token = default)
+        {
+            return Task.FromResult((long)ExpiredEntries(containerId).Count);
+        }
+
+        /// <summary>
+        /// List tombstoned extents, in identifier order.
+        /// </summary>
+        /// <param name="limit">Maximum rows to return.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Extents in the Deleting state.</returns>
+        public Task<IReadOnlyList<Extent>> ListDeletingAsync(int limit, CancellationToken token = default)
+        {
+            if (limit < 1) limit = 1;
+            IReadOnlyList<Extent> list = _Store.ListTombstones(limit);
+            return Task.FromResult(list);
+        }
+
+        /// <summary>
+        /// Count live (unexpired) extents, optionally within one container.
+        /// </summary>
+        /// <param name="containerId">Container identifier, or null for all containers.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Count.</returns>
+        public Task<long> CountActiveAsync(string? containerId, CancellationToken token = default)
+        {
+            long total = 0;
+            if (String.IsNullOrEmpty(containerId))
+            {
+                foreach (MemoryContainer container in _Store.GetContainers()) total += container.EntryCount;
+            }
+            else
+            {
+                MemoryContainer? container = _Store.GetContainer(containerId);
+                if (container != null) total = container.EntryCount;
+            }
+
+            total -= ExpiredEntries(containerId).Count;
+            return Task.FromResult(total < 0 ? 0 : total);
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private MemoryContainer RequireContainer(string containerId)
+        {
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) throw new PepperXException(ApiErrorEnum.NotFound, 404, "Container '" + containerId + "' does not exist.");
+            return container;
+        }
+
+        private MemoryEntry Insert(MemoryContainer container, Extent extent, MemoryEntry? replacing)
+        {
+            Extent metadata = MemoryStore.CopyExtent(extent);
+            metadata.State = ExtentStateEnum.Active;
+
+            long objectBytes = 0;
+            MemoryValue value;
+            MemoryPayloadRecord record;
+            if (extent.ValueType == ValueTypeEnum.String)
+            {
+                if (_Store.TryGetPayloadRecord(extent.StorageLocation, out record) && record.Header != null)
+                {
+                    value = new MemoryStringValue(record);
+                    objectBytes = record.ObjectBytes;
+                }
+                else
+                {
+                    value = new MemoryStringValue(extent.SizeBytes);
+                }
+            }
+            else
+            {
+                value = EmptyValue(extent.ValueType);
+            }
+
+            MemoryEntry entry = _Store.PrepareEntry(metadata, value, objectBytes, 0);
+            if (replacing != null)
+            {
+                MemoryRemovalReasonEnum reason = replacing.IsExpiredAt(_Store.Clock.UtcNow) ? MemoryRemovalReasonEnum.Expired : MemoryRemovalReasonEnum.Deleted;
+                _Store.TombstoneEntry(container, replacing, reason);
+            }
+
+            _Store.CommitEntry(container, entry);
+            return entry;
+        }
+
+        private static MemoryValue EmptyValue(ValueTypeEnum valueType)
+        {
+            switch (valueType)
+            {
+                case ValueTypeEnum.Hash:
+                    return new MemoryHashValue();
+                case ValueTypeEnum.List:
+                    return new MemoryListValue();
+                case ValueTypeEnum.Set:
+                    return new MemorySetValue();
+                case ValueTypeEnum.SortedSet:
+                    return new MemorySortedSetValue();
+                case ValueTypeEnum.Stream:
+                    return new MemoryStreamValue();
+                case ValueTypeEnum.Json:
+                    return new MemoryJsonValue();
+                case ValueTypeEnum.TimeSeries:
+                    return new MemoryTimeSeriesValue();
+                case ValueTypeEnum.VectorSet:
+                    return new MemoryVectorSetValue();
+                case ValueTypeEnum.BloomFilter:
+                case ValueTypeEnum.CuckooFilter:
+                case ValueTypeEnum.CountMinSketch:
+                case ValueTypeEnum.TopK:
+                case ValueTypeEnum.TDigest:
+                    return new MemorySketchValue(valueType);
+                default:
+                    return new MemoryStringValue(0);
+            }
+        }
+
+        private List<MemoryContainer> ResolveScope(string? containerId, EnumerationQuery query)
+        {
+            List<MemoryContainer> scope = new List<MemoryContainer>();
+            if (!String.IsNullOrEmpty(containerId))
+            {
+                MemoryContainer? one = _Store.GetContainer(containerId);
+                if (one != null) scope.Add(one);
+                return scope;
+            }
+
+            if (query.Containers != null && query.Containers.Count > 0)
+            {
+                HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string name in query.Containers)
+                {
+                    MemoryContainer? named = name == null ? null : _Store.GetContainerByName(name);
+                    if (named != null && seen.Add(named.Id)) scope.Add(named);
+                }
+                return scope;
+            }
+
+            return _Store.GetContainers();
+        }
+
+        private static List<MemoryEntry> Candidates(MemoryContainer container, EnumerationQuery query, bool wantKeyOrder, out bool presorted)
+        {
+            presorted = false;
+            if (!query.CaseInsensitive && query.Labels != null && query.Labels.Count > 0)
+            {
+                string rarest = query.Labels[0];
+                int best = Int32.MaxValue;
+                foreach (string label in query.Labels)
+                {
+                    if (label == null) continue;
+                    int count = container.CountByLabel(label);
+                    if (count < best)
+                    {
+                        best = count;
+                        rarest = label;
+                    }
+                }
+                return rarest == null ? new List<MemoryEntry>() : container.SnapshotByLabel(rarest);
+            }
+
+            if (!query.CaseInsensitive && query.Tags != null && query.Tags.Count > 0)
+            {
+                string? rarest = null;
+                int best = Int32.MaxValue;
+                foreach (string tagKey in query.Tags.Keys)
+                {
+                    int count = container.CountByTagKey(tagKey);
+                    if (count < best)
+                    {
+                        best = count;
+                        rarest = tagKey;
+                    }
+                }
+                return rarest == null ? new List<MemoryEntry>() : container.SnapshotByTagKey(rarest);
+            }
+
+            if (wantKeyOrder)
+            {
+                presorted = true;
+                return container.SnapshotByKey();
+            }
+
+            return container.SnapshotEntries();
+        }
+
+        private static Comparison<MemoryEntry> Comparer(EnumerationOrderEnum ordering)
+        {
+            switch (ordering)
+            {
+                case EnumerationOrderEnum.CreatedAscending:
+                    return (a, b) => String.CompareOrdinal(a.ExtentId, b.ExtentId);
+                case EnumerationOrderEnum.KeyAscending:
+                    return (a, b) =>
+                    {
+                        int c = RedisKeyComparer.Instance.Compare(a.Key, b.Key);
+                        return c != 0 ? c : String.CompareOrdinal(a.ExtentId, b.ExtentId);
+                    };
+                case EnumerationOrderEnum.KeyDescending:
+                    return (a, b) =>
+                    {
+                        int c = RedisKeyComparer.Instance.Compare(b.Key, a.Key);
+                        return c != 0 ? c : String.CompareOrdinal(b.ExtentId, a.ExtentId);
+                    };
+                default:
+                    return (a, b) => String.CompareOrdinal(b.ExtentId, a.ExtentId);
+            }
+        }
+
+        private List<MemoryEntry> ExpiredEntries(string? containerId)
+        {
+            List<MemoryEntry> all = new List<MemoryEntry>();
+            _Store.Expiring.CopyTo(all);
+            DateTime now = _Store.Clock.UtcNow;
+            List<MemoryEntry> due = new List<MemoryEntry>();
+            foreach (MemoryEntry entry in all)
+            {
+                if (entry.Removed || !entry.IsExpiredAt(now)) continue;
+                if (!String.IsNullOrEmpty(containerId) && !String.Equals(entry.ContainerId, containerId, StringComparison.Ordinal)) continue;
+                due.Add(entry);
+            }
+
+            return due;
+        }
+
+        private static bool ConditionMet(ExpiryConditionEnum condition, DateTime? current, DateTime? requested)
+        {
+            switch (condition)
+            {
+                case ExpiryConditionEnum.IfNoExpiry:
+                    return !current.HasValue;
+                case ExpiryConditionEnum.IfHasExpiry:
+                    return current.HasValue;
+                case ExpiryConditionEnum.IfGreater:
+                    // No current expiry is an infinite TTL: nothing is greater, so GT never applies to it.
+                    if (!current.HasValue) return false;
+                    if (!requested.HasValue) return true;
+                    return requested.Value > current.Value;
+                case ExpiryConditionEnum.IfLess:
+                    // No current expiry is an infinite TTL: any finite expiry is less.
+                    if (!requested.HasValue) return false;
+                    if (!current.HasValue) return true;
+                    return requested.Value < current.Value;
+                default:
+                    return true;
+            }
+        }
+
+        #endregion
+
+        #region Private-Classes
+
+        private sealed class QueryFilter
+        {
+            private readonly EnumerationQuery _Query;
+            private readonly List<string>? _Labels;
+            private readonly List<KeyValuePair<string, string>>? _Tags;
+            private readonly HashSet<ValueTypeEnum>? _Types;
+
+            public QueryFilter(EnumerationQuery query)
+            {
+                _Query = query;
+                bool ci = query.CaseInsensitive;
+                if (query.Labels != null && query.Labels.Count > 0)
+                {
+                    _Labels = new List<string>();
+                    foreach (string label in query.Labels) _Labels.Add(ci ? (label ?? String.Empty).ToLowerInvariant() : (label ?? String.Empty));
+                }
+
+                if (query.Tags != null && query.Tags.Count > 0)
+                {
+                    _Tags = new List<KeyValuePair<string, string>>();
+                    foreach (KeyValuePair<string, string> tag in query.Tags)
+                        _Tags.Add(new KeyValuePair<string, string>(ci ? tag.Key.ToLowerInvariant() : tag.Key, ci ? (tag.Value ?? String.Empty).ToLowerInvariant() : (tag.Value ?? String.Empty)));
+                }
+
+                if (query.ValueTypes != null && query.ValueTypes.Count > 0) _Types = new HashSet<ValueTypeEnum>(query.ValueTypes);
+            }
+
+            public bool Matches(MemoryEntry entry)
+            {
+                Extent m = entry.Metadata;
+                if (!String.IsNullOrEmpty(_Query.Prefix) && !entry.Key.StartsWith(_Query.Prefix, StringComparison.Ordinal)) return false;
+                if (!String.IsNullOrEmpty(_Query.Suffix) && !entry.Key.EndsWith(_Query.Suffix, StringComparison.Ordinal)) return false;
+                if (_Query.KeyAfter != null && RedisKeyComparer.Instance.Compare(entry.Key, _Query.KeyAfter) <= 0) return false;
+                if (_Query.KeyAtOrAfter != null && RedisKeyComparer.Instance.Compare(entry.Key, _Query.KeyAtOrAfter) < 0) return false;
+                if (_Query.CreatedAfterUtc.HasValue && !(m.CreatedUtc > _Query.CreatedAfterUtc.Value)) return false;
+                if (_Query.CreatedBeforeUtc.HasValue && !(m.CreatedUtc < _Query.CreatedBeforeUtc.Value)) return false;
+                if (_Types != null && !_Types.Contains(entry.ValueType)) return false;
+                if (_Labels != null && !LabelsMatch(m.Labels)) return false;
+                if (_Tags != null && !TagsMatch(m.Tags)) return false;
+                return true;
+            }
+
+            private bool LabelsMatch(List<string> labels)
+            {
+                // PostgreSQL: COUNT(DISTINCT label) over labels in the requested set must equal the number of
+                // requested labels (duplicates in the request therefore never match).
+                bool ci = _Query.CaseInsensitive;
+                HashSet<string> wanted = new HashSet<string>(_Labels!, StringComparer.Ordinal);
+                HashSet<string> found = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string label in labels)
+                {
+                    string candidate = ci ? label.ToLowerInvariant() : label;
+                    if (wanted.Contains(candidate)) found.Add(candidate);
+                }
+
+                return found.Count == _Labels!.Count;
+            }
+
+            private bool TagsMatch(Dictionary<string, string> tags)
+            {
+                // PostgreSQL: COUNT(DISTINCT tag_key) over tags matching any requested (key, value) pair must equal
+                // the number of requested tags.
+                bool ci = _Query.CaseInsensitive;
+                HashSet<string> found = new HashSet<string>(StringComparer.Ordinal);
+                foreach (KeyValuePair<string, string> tag in tags)
+                {
+                    string k = ci ? tag.Key.ToLowerInvariant() : tag.Key;
+                    string v = ci ? (tag.Value ?? String.Empty).ToLowerInvariant() : (tag.Value ?? String.Empty);
+                    foreach (KeyValuePair<string, string> want in _Tags!)
+                    {
+                        if (String.Equals(want.Key, k, StringComparison.Ordinal) && String.Equals(want.Value, v, StringComparison.Ordinal))
+                        {
+                            found.Add(k);
+                            break;
+                        }
+                    }
+                }
+
+                return found.Count == _Tags!.Count;
+            }
+        }
+
+        #endregion
+    }
+}

@@ -236,6 +236,49 @@ export const ActivityIcon = (props) => (
   </Icon>
 );
 
+/** A bar chart with a trend line, for Analytics. */
+export const AnalyticsIcon = (props) => (
+  <Icon {...props}>
+    <path d="M3 3v18h18" />
+    <path d="M7 16v-3M11 16v-6M15 16v-4M19 16V8" />
+  </Icon>
+);
+
+/** Share or download: a tray with an arrow out of it. */
+export const ShareIcon = (props) => (
+  <Icon {...props}>
+    <path d="M12 3v12" />
+    <path d="m7 8 5-5 5 5" />
+    <path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
+  </Icon>
+);
+
+/** Search indexes: a magnifier over lines of text. */
+export const QueryIcon = (props) => (
+  <Icon {...props}>
+    <path d="M4 6h10M4 10h6M4 14h5" />
+    <circle cx="16" cy="15" r="4" />
+    <path d="m21 20-2.2-2.2" />
+  </Icon>
+);
+
+/** Backups: an archive box. */
+export const BackupIcon = (props) => (
+  <Icon {...props}>
+    <rect x="3" y="4" width="18" height="5" rx="1" />
+    <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9" />
+    <path d="M10 13h4" />
+  </Icon>
+);
+
+/** Client snippets: a terminal prompt. */
+export const TerminalIcon = (props) => (
+  <Icon {...props}>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="m7 9 3 3-3 3M13 15h4" />
+  </Icon>
+);
+
 /**
  * Discord wordmark glyph. Unlike the stroked line icons above it is a solid shape, so it draws with
  * `fill` from `currentColor` and no stroke.
