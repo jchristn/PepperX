@@ -1,10 +1,10 @@
 # Dashboard QA scripts
 
-Three Playwright sweeps that catch the class of regression unit tests cannot: layout that breaks at a
-particular width, a theme that renders unreadable text, a locale whose longer strings overflow their
-container, and console errors that only appear against a live server.
+Four Playwright sweeps that catch regressions unit tests cannot: layout that breaks at a particular
+width, a theme that renders unreadable text, a locale whose longer strings overflow their container,
+and console errors that only appear against a live server.
 
-Both need a PepperX node and the dev server running:
+All of them need a PepperX node and the dev server running:
 
 ```bash
 # terminal 1, a node with some data in it
@@ -21,7 +21,7 @@ npm install --no-save playwright
 npx playwright install chromium
 ```
 
-Every script reads three environment variables:
+The scripts read these environment variables:
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -71,9 +71,9 @@ problems show up there first.
 
 The dialogs added in v0.2.0, in both themes: the value viewer for every value type, its command
 console, the envelope editor, the restart confirmation, the mode-switch confirmation (cancelled, never
-confirmed), and the backup form (Durable only). For each it checks that focus starts inside the dialog,
-Tab and Shift+Tab stay inside it, Escape closes it, and focus returns to the control that opened it, and
-it records the Tab order in the report.
+confirmed), and the backup form (Durable only). For each it checks that focus starts inside the
+dialog, Tab and Shift+Tab stay inside it, Escape closes it, and focus returns to the control that
+opened it. It records the Tab order in the report.
 
 Binary and empty keys (M24): load `SET "\xff\x00abc" bin`, `HSET "h:\xff" f v`, and `SET "" empty` over
 RESP into the same container. The sweep opens the binary string and the binary hash through

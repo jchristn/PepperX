@@ -12,7 +12,7 @@ npm run dev      # http://localhost:3000
 
 The dashboard is a static single-page app. It talks to a node directly from the browser and has no
 backend of its own. The node address is entered on the connect screen at runtime, not baked in at
-build time, which is what lets one build point at any node.
+build time, so one build can point at any node.
 
 ---
 
@@ -67,7 +67,7 @@ a test asserts the key sets match exactly, so a missing translation fails the bu
 silently falling back to English.
 
 **Formatters take an explicit locale.** `i18n/formatters.js` never calls `toLocaleString` without
-one: the browser default would drift from the language the operator actually selected. `useFormatters()`
+one: the browser default would drift from the language the operator selected. `useFormatters()`
 binds the active locale so components do not have to thread it through.
 
 **Tables use `TableFrame`.** It composes the pagination strip, optional bulk-action bar, and table so
@@ -80,16 +80,16 @@ escape the table's `overflow: auto` wrapper. The same applies to `Modal` and the
 
 ## The chart
 
-`components/ActivityChart.jsx` is hand-rolled SVG rather than a charting library, because the library would
-be the larger part of the bundle for one chart. Two techniques in it are worth understanding before
-modifying it:
+`components/ActivityChart.jsx` is hand-rolled SVG rather than a charting library, because the
+library would be the larger part of the bundle for one chart. Before modifying it, know the two
+techniques it relies on:
 
 - **The bucket skeleton is generated client-side** and the server's buckets are merged onto it, so a
   time window always renders the same number of bars regardless of what the server returns.
 - **A fixed internal coordinate space with `width="100%"`** makes it fluid with no resize observer.
 
 Axis labels are thinned by measuring a real rendered label rather than guessing a character count,
-because label width varies enormously across locales.
+because label width varies widely across locales.
 
 The last hour / day / week / month control is `components/TimeRangeControl.jsx`, an `aria-pressed`
 button group inside `role="group"`. `ActivityChart` renders it by default (`showRangeControl`), so Home
@@ -225,7 +225,7 @@ node qa/downloads.mjs ./qa-output-dl      # CSV and PNG downloads on every Analy
 ```
 
 Both fail on console errors and horizontal overflow. Review the screenshots even when the report is
-clean, they catch things assertions do not, like colliding axis labels or an unbalanced card header.
+clean: they catch things assertions do not, like colliding axis labels or an unbalanced card header.
 
 ---
 
@@ -244,12 +244,12 @@ for a working configuration.
 ## Per-container caching
 
 Each container has an in-memory read cache for strings in Durable mode (a Memory-mode node has no
-cache, and the panel says so), configured from the Containers view. The **create**
+cache, and the panel says so), configured from the Containers view. The create
 modal exposes a Caching section that mirrors the server's defaults (enabled, LRU, 1,000 objects, a
 256 MiB memory cap, evict 10, and a 1 MiB per-object ceiling); leaving it on creates the container
-exactly as the server would by default. The container **detail** modal reads the live settings and
+exactly as the server would by default. The container detail modal reads the live settings and
 per-node statistics through `ApiClient.containerCache(name)` (hit rate, cached-object count, cache
-memory, hits, misses, and evictions), and its **edit** mode saves changes via
+memory, hits, misses, and evictions), and its edit mode saves changes via
 `ApiClient.updateContainerCache(name, settings)` and refreshes the displayed stats. A memory cap or
 per-object ceiling of `0` means no limit. All labels live under the `cache.*` translation keys.
 
@@ -259,7 +259,7 @@ A container can be addressed over the RESP protocol by an explicit database inde
 that issues `SELECT n` with a container's assigned index reaches that container instead of the
 default `resp{n}`. The index is unique across all containers and must fall within the node's
 `Resp.DatabaseCount` (16 by default) to be reachable. The Containers view exposes this in both the
-**create** modal (an optional field, blank means unset) and the container **detail** modal, read in
+create modal (an optional field, blank means unset) and the container detail modal, read in
 view mode ("Not set" when unassigned) and editable in edit mode, where clearing the field releases
 the index. Edits save through `ApiClient.updateContainerRespIndex(name, index)` (`null` to clear); a
 `409` means the index is already claimed by another container and a `400` means it was negative. The
@@ -269,17 +269,17 @@ translation keys.
 
 ## In-progress multipart uploads
 
-The container **detail** modal lists the container's in-progress multipart uploads: uploads that
+The container detail modal lists the container's in-progress multipart uploads: uploads that
 were initiated but never completed or aborted, which hold storage until they finish or expire. The
 list loads when the modal opens through `ApiClient.containerMultipartUploads(name)` (which caps at
 `maxUploads=1000`) and shows the object key, upload ID, and initiated/expires times. An **Abort**
 action on each row calls `ApiClient.abortMultipartUpload(name, uploadId)` behind a confirmation, then
-refreshes the list; the abort is idempotent server-side. When there are none, the panel shows a clear
+refreshes the list; the abort is idempotent server-side. When there are none, the panel shows an
 empty state. All strings live under the `multipart.*` translation keys.
 
 ## Objects and Uploads pages
 
-Two discrete Store-group pages sit alongside the container drill-down.
+Two separate Store-group pages sit alongside the container drill-down.
 
 **Objects** (`/objects`) is the same object manager as the `containers/:container` drill-down;
 `ObjectsView` serves both. Mounted on the route param it behaves exactly as before; mounted at
@@ -288,7 +288,7 @@ refresh or a shared link reopens the same container. Selecting one reveals the i
 list/filter/upload/download/view/edit/delete UI (`ObjectModals`, `TableFrame`); with none selected it
 shows an `EmptyState` prompting a choice. The drill-down path is unchanged.
 
-**Uploads** (`/uploads`, `UploadsView`) is a discrete page over the same in-progress multipart-upload
+**Uploads** (`/uploads`, `UploadsView`) is a separate page over the same in-progress multipart-upload
 list the container detail modal shows. A container `<select>` (reflected in `?container=`) drives a
 `DataTable` with the object key, upload ID, and initiated/expires times; each row has an **Abort**
 action behind a `ConfirmModal` that calls `ApiClient.abortMultipartUpload(name, uploadId)`, refreshes,
@@ -345,12 +345,12 @@ in `components/__tests__/datatypes*.test.*`.
 
 ## Analytics
 
-The **Analytics** page (OBSERVABILITY group, `/analytics`) charts the node's built-in analytics: requests,
-errors, latency (time to first byte and total), throughput, connections, capacity, keyspace counters,
-and hot spots, over the last hour, day, week, or month. It reads only the
+The Analytics page (OBSERVABILITY group, `/analytics`) charts the node's built-in analytics:
+requests, errors, latency (time to first byte and total), throughput, connections, capacity,
+keyspace counters, and hot spots, over the last hour, day, week, or month. It reads only the
 `/v1.0/admin/analytics/*` routes, and the catalog (`/v1.0/admin/analytics/catalog`) fills its
-filters. Request History is the first view in the page's View selector; the old `/requests` address redirects to
-`/analytics/requests` with its query string. What the numbers mean, per protocol, is in
+filters. Request History is the first view in the page's View selector; the old `/requests` address
+redirects to `/analytics/requests` with its query string. What the numbers mean, per protocol, is in
 [`ANALYTICS.md`](../ANALYTICS.md).
 
 ## Known gaps
