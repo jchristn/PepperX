@@ -18,6 +18,7 @@ from pepperx import (
     EMPTY_KEY_MESSAGE,
     AsyncPepperXWebsocketClient,
     CommandRequest,
+    EnumerationOrder,
     EnumerationQuery,
     ObjectNotification,
     PepperXClient,
@@ -86,13 +87,15 @@ def test_binary_keys_over_rest_objects_and_listing(client: PepperXClient, contai
         metadata = client.read_object_metadata(container, key)
         assert metadata is not None and metadata.key_bytes == key
 
-    page = client.enumerate_objects(container, EnumerationQuery(max_results=1000))
+    page = client.enumerate_objects(
+        container, EnumerationQuery(max_results=1000, ordering=EnumerationOrder.KEY_ASCENDING)
+    )
     listed = sorted(o.key_bytes or b"" for o in page.objects)
     assert listed == sorted(NASTY)
     for o in page.objects:
         if o.key is None:
             assert o.key_bytes is not None
-    # Listing order is unsigned byte order.
+    # KeyAscending is unsigned byte order.
     assert [o.key_bytes or b"" for o in page.objects] == sorted(NASTY)
 
     for key in NASTY:

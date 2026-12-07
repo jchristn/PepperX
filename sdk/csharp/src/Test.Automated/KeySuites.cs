@@ -327,16 +327,10 @@ namespace PepperX.Sdk.Test.Automated
                         SdkSuites.AssertEqual("/v1.0/containers/c/object?key=", handler.LastPathAndQuery, "empty key sent as is");
                         SdkSuites.Assert(refused, "the server's empty-key refusal surfaces with its message");
 
-                        bool both = false;
-                        try
-                        {
-                            await client.ExecuteCommandAsync("c", new CommandRequest { Key = "a", KeyBase64 = "YQ==", Command = "GET" });
-                        }
-                        catch (ArgumentException)
-                        {
-                            both = true;
-                        }
-                        SdkSuites.Assert(both, "Key and KeyBase64 together refused before sending");
+                        // Key and KeyBase64 may both be sent; the server checks that they name the same bytes (M24.6).
+                        handler.Respond(HttpStatusCode.OK, "{\"Reply\":\"v\"}");
+                        await client.ExecuteCommandAsync("c", new CommandRequest { Key = "a", KeyBase64 = "YQ==", Command = "GET" });
+                        SdkSuites.Assert(handler.LastBody.Contains("\"Key\":\"a\"") && handler.LastBody.Contains("\"KeyBase64\":\"YQ==\""), "both key fields sent as given: " + handler.LastBody);
                     }
                 }),
 
@@ -521,6 +515,8 @@ namespace PepperX.Sdk.Test.Automated
                         }
                         finally
                         {
+                            // The empty key is reachable only through Command, so it is deleted there before the container.
+                            await client.ExecuteCommandAsync(container, "", "DEL");
                             await client.DeleteContainerAsync(container, ct);
                         }
                     }

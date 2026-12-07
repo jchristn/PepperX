@@ -858,6 +858,8 @@ describe('CSV downloads', () => {
     expect(lines).toHaveLength(61);
     expect(lines[1]).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:00\.000Z,\d+$/);
     click.mockRestore();
+    // The export revokes its object URL on the next tick; let that run before removing the stub.
+    await new Promise((resolve) => setTimeout(resolve, 10));
     delete URL.createObjectURL;
     delete URL.revokeObjectURL;
   });
