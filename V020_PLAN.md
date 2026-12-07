@@ -4895,7 +4895,7 @@ deviation from this plan (new decisions go into §2 as well).
   merged into `main` (`410c6a2`, no conflicts: `main` had no commits of its own) and both pushed.
   `build-all.sh v0.2.0` from `main` published `jchristn77/pepperx-server` and
   `jchristn77/pepperx-dashboard` at `v0.2.0` and `latest` (Docker Hub shows each `latest` digest equal
-  to its `v0.2.0`). `PepperX.Sdk` 0.2.0 and its symbols package pushed to NuGet. The Python (`pepperx`)
-  and JavaScript (`@pepperx/sdk`) packages were not published: this machine has no npm login or PyPI
-  credentials. The owner's local stack runs the published `v0.2.0` images with its volumes kept. The
+  to its `v0.2.0`). `PepperX.Sdk` 0.2.0 and its symbols package pushed to NuGet. The Python SDK `pepperx`
+  0.2.0 (wheel and sdist) published to PyPI with an owner-supplied token, and confirmed by a clean
+  install. The JavaScript SDK (`@pepperx/sdk`) is not published: this machine has no npm login. The owner's local stack runs the published `v0.2.0` images with its volumes kept. The
   owner was reminded to integrate v0.2.0 into Switchboard.
