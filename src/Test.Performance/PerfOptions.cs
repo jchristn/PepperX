@@ -153,6 +153,9 @@ namespace Test.Performance
         /// <summary>Report the best run by throughput instead of the median (for a host shared with other load). Default false.</summary>
         public bool PickBest { get; set; } = false;
 
+        /// <summary>In-process node analytics (M25-17): true for <c>--analytics on</c>, false for <c>off</c>, null to keep the settings default.</summary>
+        public bool? Analytics { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -213,6 +216,7 @@ namespace Test.Performance
                     case "--soak-sample-seconds": if (next != null && Int32.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out int ss)) { options.SoakSampleSeconds = Math.Clamp(ss, 1, 3600); i++; } break;
                     case "--memory-limit-mb": if (next != null && Int64.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out long mb)) { options.MemoryLimitBytes = Math.Max(16, mb) * 1024L * 1024L; i++; } break;
                     case "--flush-reference": options.FlushReference = true; break;
+                    case "--analytics": if (next != null) { options.Analytics = String.Equals(next, "on", StringComparison.OrdinalIgnoreCase) || String.Equals(next, "true", StringComparison.OrdinalIgnoreCase); i++; } break;
                     case "--pick": if (next != null) { options.PickBest = String.Equals(next, "best", StringComparison.OrdinalIgnoreCase); i++; } break;
                 }
             }
