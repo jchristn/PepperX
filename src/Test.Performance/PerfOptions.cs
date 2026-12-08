@@ -153,6 +153,25 @@ namespace Test.Performance
         /// <summary>Report the best run by throughput instead of the median (for a host shared with other load). Default false.</summary>
         public bool PickBest { get; set; } = false;
 
+        /// <summary>
+        /// Open-loop request rate across all workers, in calls per second; zero (the default) runs closed loop.
+        /// With a rate each worker sends on a fixed schedule and latency is measured from the scheduled send time,
+        /// so a stalled server is charged for the requests that queued behind the stall (no coordinated omission).
+        /// </summary>
+        public double Rate { get; set; } = 0;
+
+        /// <summary>Mounted cgroup v2 root of the Docker host, for server CPU and memory accounting. Null disables it.</summary>
+        public string? CgroupRoot { get; set; } = null;
+
+        /// <summary>Target name to container id, for server CPU and memory accounting (<c>--container PepperX=id</c>).</summary>
+        public Dictionary<string, string> Containers { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Expected configuration of the reference Redis: <c>nopersist</c>, <c>iothreads</c>, <c>aof-everysec</c>, or
+        /// <c>aof-always</c>. When set, the harness checks the server's CONFIG before running and refuses a mismatch.
+        /// </summary>
+        public string? RedisProfile { get; set; } = null;
+
         /// <summary>In-process node analytics (M25-17): true for <c>--analytics on</c>, false for <c>off</c>, null to keep the settings default.</summary>
         public bool? Analytics { get; set; } = null;
 
@@ -217,6 +236,17 @@ namespace Test.Performance
                     case "--memory-limit-mb": if (next != null && Int64.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out long mb)) { options.MemoryLimitBytes = Math.Max(16, mb) * 1024L * 1024L; i++; } break;
                     case "--flush-reference": options.FlushReference = true; break;
                     case "--analytics": if (next != null) { options.Analytics = String.Equals(next, "on", StringComparison.OrdinalIgnoreCase) || String.Equals(next, "true", StringComparison.OrdinalIgnoreCase); i++; } break;
+                    case "--rate": if (next != null && Double.TryParse(next, NumberStyles.Float, CultureInfo.InvariantCulture, out double rate)) { options.Rate = Math.Max(0, rate); i++; } break;
+                    case "--cgroup-root": if (next != null) { options.CgroupRoot = next; i++; } break;
+                    case "--container":
+                        if (next != null)
+                        {
+                            int eq = next.IndexOf('=');
+                            if (eq > 0) options.Containers[next.Substring(0, eq)] = next.Substring(eq + 1);
+                            i++;
+                        }
+                        break;
+                    case "--redis-profile": if (next != null) { options.RedisProfile = next.ToLowerInvariant(); i++; } break;
                     case "--pick": if (next != null) { options.PickBest = String.Equals(next, "best", StringComparison.OrdinalIgnoreCase); i++; } break;
                 }
             }

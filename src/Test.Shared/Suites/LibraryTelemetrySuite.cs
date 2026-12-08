@@ -10,14 +10,13 @@ namespace Test.Shared.Suites
     using System.Threading.Tasks;
     using Amazon.Runtime;
     using Amazon.S3;
-    using RedisResp;
     using S3ServerLibrary;
     using StackExchange.Redis;
     using Touchstone.Core;
     using Voltaic.Core;
 
     /// <summary>
-    /// Verifies that the protocol libraries PepperX hosts (S3Server, RedisRespServer, Voltaic) emit metrics
+    /// Verifies that the protocol libraries PepperX hosts (S3Server, Voltaic) and its own RESP listener emit metrics
     /// and spans under the names TelemetryModule subscribes to. A library renaming its meter or activity
     /// source would otherwise silently empty those panels, because Radiant subscribes by name.
     /// </summary>
@@ -65,9 +64,9 @@ namespace Test.Shared.Suites
                         }
                     }),
 
-                    new TestCaseDescriptor("LibraryTelemetry", "RedisRespServer", "RedisRespServer emits on the subscribed meter and activity source", async ct =>
+                    new TestCaseDescriptor("LibraryTelemetry", "RedisRespServer", "RESP connections and commands emit on PepperX's meter and activity source (the listener is PepperX's own since the RESP performance work)", async ct =>
                     {
-                        using (Capture capture = new Capture(RespTelemetry.MeterName, RespTelemetry.ActivitySourceName))
+                        using (Capture capture = new Capture(PepperX.Core.Telemetry.PepperXTelemetry.SourceName, PepperX.Core.Telemetry.PepperXTelemetry.SourceName))
                         {
                             RestTestServer server = await SharedServer.GetAsync(ct);
                             ConfigurationOptions options = ConfigurationOptions.Parse("127.0.0.1:" + server.RespPort);
@@ -79,8 +78,8 @@ namespace Test.Shared.Suites
                             }
 
                             await capture.WaitAsync(ct);
-                            Check.True(capture.Measurements > 0, "RedisRespServer meter recorded measurements");
-                            Check.True(capture.Activities > 0, "RedisRespServer activity source started spans");
+                            Check.True(capture.Measurements > 0, "PepperX meter recorded RESP measurements");
+                            Check.True(capture.Activities > 0, "PepperX activity source started RESP spans");
                         }
                     }),
 

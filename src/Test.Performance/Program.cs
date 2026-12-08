@@ -91,10 +91,27 @@ namespace Test.Performance
                     return 2;
                 }
 
+                BenchTarget? reference = targets.FirstOrDefault(t => !t.IsPepperX);
+                if (reference != null && !String.IsNullOrEmpty(options.RedisProfile))
+                {
+                    string? mismatch = await BenchEnvironment.CheckRedisProfileAsync(reference, options.RedisProfile!, token).ConfigureAwait(false);
+                    if (mismatch != null)
+                    {
+                        Console.WriteLine("Refusing to run: " + mismatch + ".");
+                        return 2;
+                    }
+                }
+                Dictionary<string, object> environment = await BenchEnvironment.CaptureAsync(targets, token).ConfigureAwait(false);
+                ServerResources? resources = !String.IsNullOrEmpty(options.CgroupRoot) && options.Containers.Count > 0
+                    ? new ServerResources(options.CgroupRoot!, options.Containers)
+                    : null;
+
                 Console.WriteLine();
                 Console.WriteLine("PepperX performance harness (M21): mode " + options.Mode + ", " + options.Concurrency + " connections, "
                     + options.WarmupSeconds + " s warmup, " + options.DurationSeconds + " s measured, " + options.Runs + " run(s), scale " + options.Scale
-                    + ", server GC " + GCSettings.IsServerGC + ", .NET " + Environment.Version);
+                    + ", server GC " + GCSettings.IsServerGC + ", .NET " + Environment.Version
+                    + (options.Rate > 0 ? ", open loop at " + options.Rate + " calls/s" : ", closed loop")
+                    + (options.RedisProfile != null ? ", Redis profile " + options.RedisProfile : String.Empty));
                 foreach (BenchTarget t in targets) Console.WriteLine("  target " + t.Name + " at " + t.Host + ":" + t.Port + (t.InProcess ? " (in-process)" : String.Empty));
                 Console.WriteLine();
 
@@ -110,7 +127,7 @@ namespace Test.Performance
                     workloads.Add(w);
                 }
 
-                WorkloadRunner runner = new WorkloadRunner(options);
+                WorkloadRunner runner = new WorkloadRunner(options, resources);
                 List<ComparisonRow> rows = new List<ComparisonRow>();
                 long totalOps = 0;
                 long totalErrors = 0;
@@ -167,6 +184,9 @@ namespace Test.Performance
                         { "Runs", options.Runs },
                         { "Pick", options.PickBest ? "best" : "median" },
                         { "Scale", options.Scale },
+                        { "Rate", options.Rate },
+                        { "RedisProfile", options.RedisProfile ?? String.Empty },
+                        { "Environment", environment },
                         { "Runtime", ".NET " + Environment.Version + ", server GC " + GCSettings.IsServerGC + ", " + Environment.ProcessorCount + " logical CPUs, " + System.Runtime.InteropServices.RuntimeInformation.OSDescription },
                         { "Rows", rows }
                     };
@@ -218,6 +238,9 @@ namespace Test.Performance
             Console.WriteLine("  --results path.json                   archive the results");
             Console.WriteLine("  --flush-reference                     allow FLUSHALL on the reference Redis (a dedicated instance only)");
             Console.WriteLine("  --analytics on|off                    in-process node analytics (M25-17 gate; on captures keys); default: settings default");
+            Console.WriteLine("  --rate N                              open loop: N calls/s across all workers, latency from the scheduled send");
+            Console.WriteLine("  --cgroup-root dir --container Name=id server CPU and memory from the Docker host's cgroups (bench/ stack)");
+            Console.WriteLine("  --redis-profile P                     nopersist|iothreads|aof-everysec|aof-always: refuse to run if Redis differs");
             Console.WriteLine("  --soak-minutes M [--memory-limit-mb N] [--soak-sample-seconds S]   run the M21-05 soak for the mode");
             Console.WriteLine();
             Console.WriteLine("Workloads: " + String.Join(", ", WorkloadCatalog.All().Select(w => w.Name)));

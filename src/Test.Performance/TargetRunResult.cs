@@ -82,6 +82,33 @@ namespace Test.Performance
         /// <summary>Server process resident memory after the run, in bytes (INFO used_memory_rss, or this process).</summary>
         public long? RssBytes { get; set; } = null;
 
+        /// <summary>Server CPU seconds used in the measured window (cgroup accounting), or null when not tracked.</summary>
+        public double? ServerCpuSeconds { get; set; } = null;
+
+        /// <summary>Average server cores busy in the measured window.</summary>
+        public double? ServerCores
+        {
+            get
+            {
+                return ServerCpuSeconds.HasValue && DurationSeconds > 0 ? ServerCpuSeconds.Value / DurationSeconds : null;
+            }
+        }
+
+        /// <summary>Server CPU seconds per million operations: the efficiency figure, independent of core count.</summary>
+        public double? CpuSecondsPerMillionOps
+        {
+            get
+            {
+                return ServerCpuSeconds.HasValue && Operations > 0 ? ServerCpuSeconds.Value * 1000000.0 / Operations : null;
+            }
+        }
+
+        /// <summary>Server container memory charge (cgroup memory.current) after the run, in bytes.</summary>
+        public long? ServerMemoryBytes { get; set; } = null;
+
+        /// <summary>Open-loop target rate in calls per second, or zero for closed loop.</summary>
+        public double OfferedRate { get; set; } = 0;
+
         /// <summary>Seconds spent loading the dataset.</summary>
         public double SetupSeconds { get; set; } = 0;
 

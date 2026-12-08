@@ -162,10 +162,12 @@ RedisValue next = await db.ListLeftPopAsync("jobs");
 
 - **RESP2 and RESP3.** A connection starts in RESP2; `HELLO 3` switches it to RESP3. Replies use the
   RESP3 types (maps, sets, doubles, verbatim strings, push frames) exactly where Redis does.
-- **Requests must be RESP arrays of bulk strings** (multibulk), which is what every client library
-  and `redis-cli` send. Inline commands are not supported yet: a plain-text line such as `PING`
-  typed over `telnet` or `nc`, or `redis-benchmark`'s `PING_INLINE` test, gets no reply. The fix
-  belongs in the RESP server library PepperX uses and is planned.
+- **Requests** are RESP arrays of bulk strings (multibulk), which is what every client library and
+  `redis-cli` send, or inline commands: a plain-text line such as `PING` typed over `telnet` or
+  `nc`, or `redis-benchmark`'s `PING_INLINE` test. Inline lines split on whitespace with Redis's
+  quoting rules (`"a b\n"` with escapes, `'it\'s'`) and are limited to 64 KiB. A malformed request
+  is answered with `-ERR Protocol error: ...` after the replies to earlier requests, and the
+  connection is closed, as Redis does.
 - **No authentication.** `AUTH` answers as a Redis server with no password configured. Run PepperX
   on a trusted network.
 - **Handshakes.** `HELLO`, `CLIENT SETNAME`, `CLIENT SETINFO`, `COMMAND`, `COMMAND DOCS`,
@@ -703,7 +705,6 @@ beginning with: ...`:
   and `TRACKING` (unknown subcommand), the legacy search commands Redis 8.12.1 no longer ships
   (`FT.ADD`, `FT.GET`, and the like), and the Redis 8.12 additions PepperX leaves out (`AR*` arrays,
   `HIMPORT`, `HOTKEYS`, `XCFGSET`, `XIDMPRECORD`).
-- **Inline commands** (see [Protocol notes](#protocol-notes)).
 
 ---
 
@@ -751,7 +752,6 @@ Everything not listed here is intended to match Redis 8.12.1, and the parity sui
 
 Both modes:
 
-- Inline commands are not supported yet.
 - `INCRBYFLOAT` and `HINCRBYFLOAT` use 64-bit doubles.
 - `WAIT`, `EVAL`, and the rest of [Not supported](#not-supported).
 - `FT.*` indexes are per container: they are created in database 0 and only visible from database 0.

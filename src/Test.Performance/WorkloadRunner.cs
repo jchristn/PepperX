@@ -16,6 +16,7 @@ namespace Test.Performance
         #region Private-Members
 
         private readonly PerfOptions _Options;
+        private readonly ServerResources? _Resources;
 
         #endregion
 
@@ -25,9 +26,11 @@ namespace Test.Performance
         /// Instantiate the runner.
         /// </summary>
         /// <param name="options">Options.</param>
-        public WorkloadRunner(PerfOptions options)
+        /// <param name="resources">Server CPU and memory accounting, or null.</param>
+        public WorkloadRunner(PerfOptions options, ServerResources? resources = null)
         {
             _Options = options ?? throw new ArgumentNullException(nameof(options));
+            _Resources = resources;
         }
 
         #endregion
@@ -53,8 +56,11 @@ namespace Test.Performance
                 Target = target.Name,
                 Mode = target.Mode,
                 Run = run,
-                Connections = connections
+                Connections = connections,
+                OfferedRate = workload.EndToEnd ? 0 : _Options.Rate
             };
+            // Open loop: each worker's share of the offered rate, as a fixed interval between scheduled sends.
+            long intervalTicks = result.OfferedRate > 0 ? (long)(Stopwatch.Frequency * connections / result.OfferedRate) : 0;
 
             HttpClient? http = null;
             if (workload.UsesRest && target.RestBaseUrl != null)
@@ -97,7 +103,7 @@ namespace Test.Performance
                     for (int i = 0; i < connections; i++)
                     {
                         int index = i;
-                        tasks[i] = Task.Run(() => WorkerLoopAsync(workload, ctx, workers[index], histograms[index], operations, errors, lastErrors, stop.Token), stop.Token);
+                        tasks[i] = Task.Run(() => WorkerLoopAsync(workload, ctx, workers[index], histograms[index], operations, errors, lastErrors, intervalTicks, stop.Token), stop.Token);
                     }
 
                     if (_Options.WarmupSeconds > 0) await Task.Delay(TimeSpan.FromSeconds(_Options.WarmupSeconds), token).ConfigureAwait(false);
@@ -112,6 +118,7 @@ namespace Test.Performance
                     long allocated = GC.GetTotalAllocatedBytes(false);
                     AllocationSampler? sampler = AllocationSampler.Requested ? new AllocationSampler() : null;
                     sampler?.Start();
+                    long? cpuStart = _Resources?.CpuMicroseconds(target.Name);
                     ctx.Measuring = true;
                     Stopwatch window = Stopwatch.StartNew();
 
@@ -119,6 +126,9 @@ namespace Test.Performance
 
                     ctx.Measuring = false;
                     window.Stop();
+                    long? cpuEnd = _Resources?.CpuMicroseconds(target.Name);
+                    if (cpuStart.HasValue && cpuEnd.HasValue) result.ServerCpuSeconds = (cpuEnd.Value - cpuStart.Value) / 1000000.0;
+                    result.ServerMemoryBytes = _Resources?.MemoryBytes(target.Name);
                     long allocatedAfter = GC.GetTotalAllocatedBytes(false);
                     if (sampler != null)
                     {
@@ -167,7 +177,8 @@ namespace Test.Performance
                     result.P99Ms = merged.Percentile(99);
                     result.P999Ms = merged.Percentile(99.9);
                     result.MaxMs = merged.MaxMs;
-                    if (ops > 0)
+                    // Allocation and GC counts describe this process: the server's only when it runs in-process.
+                    if (ops > 0 && (target.InProcess || !target.IsPepperX))
                     {
                         result.AllocatedBytesPerOp = (allocatedAfter - allocated) / (double)ops;
                         result.Gen0 = g0After - g0;
@@ -202,11 +213,38 @@ namespace Test.Performance
 
         #region Private-Methods
 
-        private static async Task WorkerLoopAsync(Workload workload, WorkloadContext ctx, WorkerState worker, LatencyHistogram histogram, long[] operations, long[] errors, string?[] lastErrors, CancellationToken token)
+        private static async Task WorkerLoopAsync(Workload workload, WorkloadContext ctx, WorkerState worker, LatencyHistogram histogram, long[] operations, long[] errors, string?[] lastErrors, long intervalTicks, CancellationToken token)
         {
+            // Stagger open-loop workers across one interval so their sends do not arrive in bursts.
+            long scheduled = Stopwatch.GetTimestamp() + (intervalTicks > 0 ? intervalTicks * worker.Index / Math.Max(1, operations.Length) : 0);
             while (!token.IsCancellationRequested)
             {
-                long start = Stopwatch.GetTimestamp();
+                long start;
+                if (intervalTicks > 0)
+                {
+                    // Wait for the scheduled send time; when behind schedule, send at once. Latency counts from the
+                    // scheduled time either way, so time spent queued behind a slow reply is included.
+                    long wait = scheduled - Stopwatch.GetTimestamp();
+                    long waitMs = wait * 1000 / Stopwatch.Frequency;
+                    if (waitMs >= 1)
+                    {
+                        try
+                        {
+                            await Task.Delay((int)waitMs, token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            break;
+                        }
+                    }
+                    // A send up to a millisecond early (timer resolution) counts from when it was sent.
+                    start = Math.Min(scheduled, Stopwatch.GetTimestamp());
+                    scheduled += intervalTicks;
+                }
+                else
+                {
+                    start = Stopwatch.GetTimestamp();
+                }
                 long errorsBefore = worker.Errors;
                 try
                 {

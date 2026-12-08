@@ -50,7 +50,7 @@ and Loki (logs), all visualized in Grafana.
 - **Mode** (`pepperx.mode`): `Durable` or `Memory`, so one collector can tell the two kinds of node
   apart (see [The `pepperx.mode` attribute](#the-pepperxmode-attribute))
 - **Meter / ActivitySource name**: `PepperX` (plus `Npgsql` for database instrumentation, and
-  `S3Server`, `RedisRespServer`, and `Voltaic` for the protocol libraries)
+  `S3Server` and `Voltaic` for the protocol libraries; RESP reports under `PepperX`)
 
 ---
 
@@ -358,8 +358,7 @@ rate by command and status, p95 query latency by command, documents indexed by s
 - **PostgreSQL** (Npgsql's built-in OTel instrumentation, meter `Npgsql`): connection pool and command
   metrics (`db_client_*`), plus per-command spans in Tempo.
 - **Protocol libraries** (built-in BCL instrumentation, subscribed by name): S3Server (meter and source
-  `S3Server`: requests, pipeline stages, signature validation, callbacks), RedisRespServer
-  (`RedisRespServer`: connections, messages, dispatch latency, one `resp.dispatch` span per command), and
+  `S3Server`: requests, pipeline stages, signature validation, callbacks) and
   Voltaic (`Voltaic`: MCP request duration, tool calls per stage, schema validation, sessions). Their
   spans nest under PepperX's protocol server spans, so a trace shows where time went inside the library.
 

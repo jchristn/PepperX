@@ -5,7 +5,6 @@ namespace PepperX.Server.Services
     using PepperX.Core.Enums;
     using PepperX.Core.Settings;
     using Radiant;
-    using RedisResp;
     using S3ServerLibrary;
     using SyslogLogging;
     using Voltaic.Core;
@@ -14,7 +13,7 @@ namespace PepperX.Server.Services
     /// Owns the process telemetry pipeline. Translates <see cref="TelemetrySettings"/> into a
     /// <see cref="RadiantSettings"/> and starts a single <see cref="RadiantHost"/>, which subscribes to the
     /// PepperX meter/activity source (by service name), to Npgsql's built-in instrumentation, and to the
-    /// S3Server, RedisRespServer, and Voltaic protocol libraries' instrumentation, then exports
+    /// S3Server and Voltaic protocol libraries' instrumentation, then exports
     /// metrics, traces, and logs over OTLP to a collector.
     /// <para>
     /// Logs: Radiant exports only records written to its own <c>ILoggerFactory</c>, while PepperX writes every
@@ -215,13 +214,12 @@ namespace PepperX.Server.Services
             radiant.Sources.AddMeter("Npgsql");
             radiant.Sources.AddActivitySource("Npgsql");
 
-            // The protocol libraries carry their own BCL instrumentation (S3Server 8.1, RedisRespServer 0.2,
-            // Voltaic 2.2), a no-op until subscribed. Their spans nest under PepperX's request spans, so a
-            // trace shows time spent in signature validation, RESP dispatch, or MCP validation and execution.
+            // The protocol libraries carry their own BCL instrumentation (S3Server 8.1, Voltaic 2.2), a no-op
+            // until subscribed. Their spans nest under PepperX's request spans, so a trace shows time spent in
+            // signature validation or MCP validation and execution. The RESP listener is PepperX's own
+            // (RespConnectionListener) and reports on the PepperX meter and activity source.
             radiant.Sources.AddMeter(S3ServerTelemetryNames.DefaultSourceName);
             radiant.Sources.AddActivitySource(S3ServerTelemetryNames.DefaultSourceName);
-            radiant.Sources.AddMeter(RespTelemetry.MeterName);
-            radiant.Sources.AddActivitySource(RespTelemetry.ActivitySourceName);
             radiant.Sources.AddMeter(VoltaicTelemetryNames.MeterName);
             radiant.Sources.AddActivitySource(VoltaicTelemetryNames.ActivitySourceName);
 

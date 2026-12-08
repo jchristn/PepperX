@@ -22,6 +22,8 @@ namespace Test.Performance
             sb.Append("  ").Append(r.Workload.PadRight(22)).Append(r.Target.PadRight(8)).Append(" run ").Append(r.Run);
             sb.Append(Num(r.OpsPerSecond, "F0").PadLeft(11)).Append("/s");
             sb.Append("  p50 ").Append(Ms(r.P50Ms)).Append("  p99 ").Append(Ms(r.P99Ms)).Append("  p99.9 ").Append(Ms(r.P999Ms));
+            if (r.CpuSecondsPerMillionOps.HasValue) sb.Append("  cpu ").Append(Num(r.ServerCores ?? 0, "F2")).Append(" cores, ").Append(Num(r.CpuSecondsPerMillionOps.Value, "F1")).Append(" s/Mop");
+            if (r.ServerMemoryBytes.HasValue) sb.Append("  mem ").Append(Mib(r.ServerMemoryBytes)).Append(" MiB");
             if (r.AllocatedBytesPerOp.HasValue) sb.Append("  alloc/op ").Append(Num(r.AllocatedBytesPerOp.Value, "F0"));
             if (r.Errors > 0) sb.Append("  errors ").Append(r.Errors).Append(" (").Append(r.LastError).Append(')');
             if (r.VerifyFailure != null) sb.Append("  VERIFY: ").Append(r.VerifyFailure);

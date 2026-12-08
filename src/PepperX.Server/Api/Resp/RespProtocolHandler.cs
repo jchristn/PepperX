@@ -164,8 +164,8 @@ namespace PepperX.Server.Api.Resp
         private readonly ConcurrentDictionary<string, bool> _KnownContainers = new ConcurrentDictionary<string, bool>();
         private long _NextClientId = 0;
 
-        private RespListener? _Listener;
-        private RespInterface? _Interface;
+        private RespConnectionListener? _Listener;
+        private static readonly List<byte[]> ProtocolErrorMarker = new List<byte[]>();
         private CancellationTokenSource? _Cts;
 
         #endregion
@@ -254,56 +254,47 @@ namespace PepperX.Server.Api.Resp
         public void Start()
         {
             _Cts = new CancellationTokenSource();
-            _Listener = new RespListener(_RespSettings.Port);
             PepperX.Core.Settings.ProxyProtocolSettings proxy = _RespSettings.ProxyProtocol;
-            _Listener.ProxyProtocol = new RedisResp.ProxyProtocolSettings
+            _Listener = new RespConnectionListener(_RespSettings.Port, new RedisResp.ProxyProtocolSettings
             {
                 Enabled = proxy.Enabled,
                 TrustedProxies = new List<string>(proxy.TrustedProxies),
                 HeaderTimeoutMs = proxy.HeaderTimeoutMs
-            };
-            _Interface = new RespInterface(_Listener);
+            });
+            _Listener.Log = message => _Logging?.Debug("[RespProtocolHandler] " + message);
 
-            _Interface.ClientConnectedAction = args =>
+            _Listener.Connected = connection =>
             {
                 RespConnectionState state = new RespConnectionState();
                 state.Id = Interlocked.Increment(ref _NextClientId);
-                state.RemoteAddress = args.RemoteEndPoint?.ToString() ?? String.Empty;
-                try
-                {
-                    ClientInfo? info = _Listener?.RetrieveClientByGuid(args.GUID);
-                    // Behind a load balancer that sends a PROXY header, laddr is the address the client connected to.
-                    state.LocalAddress = args.ProxyHeader?.DestinationEndPoint?.ToString()
-                        ?? info?.TcpClient?.Client?.LocalEndPoint?.ToString()
-                        ?? String.Empty;
-                }
-                catch (Exception)
-                {
-                }
-                state.ClientGuid = args.GUID;
+                state.RemoteAddress = connection.RemoteEndPoint?.ToString() ?? String.Empty;
+                // Behind a load balancer that sends a PROXY header, laddr is the address the client connected to.
+                state.LocalAddress = connection.LocalEndPoint?.ToString() ?? String.Empty;
+                state.ClientGuid = connection.Guid;
                 AttachOutbound(state);
-                _States[args.GUID] = state;
+                _States[connection.Guid] = state;
                 _Statistics.RecordConnection();
-                StartQueue(args.GUID);
+                StartQueue(connection.Guid);
                 PepperXTelemetry.RespConnectionOpened();
                 _Analytics?.Recorder.ConnectionOpened(AnalyticsProtocolEnum.Resp);
             };
 
-            _Interface.ClientDisconnectedAction = args =>
+            _Listener.Disconnected = connection =>
             {
-                if (_States.TryRemove(args.GUID, out RespConnectionState? closed)) CloseConnection(closed);
-                if (_Queues.TryRemove(args.GUID, out Channel<List<byte[]>>? queue)) queue.Writer.TryComplete();
+                if (_States.TryRemove(connection.Guid, out RespConnectionState? closed)) CloseConnection(closed);
+                if (_Queues.TryRemove(connection.Guid, out Channel<List<byte[]>>? queue)) queue.Writer.TryComplete();
                 PepperXTelemetry.RespConnectionClosed();
                 _Analytics?.Recorder.ConnectionClosed(AnalyticsProtocolEnum.Resp);
             };
 
-            _Interface.ArrayHandler = e =>
+            _Listener.Request = Enqueue;
+            _Listener.ProtocolError = (connection, message) =>
             {
-                Enqueue(e);
-                return null!;
+                // Queued behind the connection's earlier commands, so their replies leave first.
+                if (_States.TryGetValue(connection.Guid, out RespConnectionState? errored)) errored.ProtocolError = message;
+                StartQueue(connection.Guid).Writer.TryWrite(ProtocolErrorMarker);
             };
-
-            _ = _Listener.StartAsync(_Cts.Token);
+            _Listener.Start();
         }
 
         /// <summary>
@@ -319,7 +310,6 @@ namespace PepperX.Server.Api.Resp
             if (_OwnsBlocking) _Blocking.Dispose();
             if (_OwnsBroker) _Broker.Dispose();
             try { _Listener?.Stop(); } catch (Exception) { }
-            _Interface?.Dispose();
             _Listener?.Dispose();
             _Cts?.Dispose();
         }
@@ -970,7 +960,7 @@ namespace PepperX.Server.Api.Resp
                 {
                     try
                     {
-                        return _Listener?.RetrieveClientByGuid(guid)?.TcpClient;
+                        return _Listener?.Find(guid)?.TcpClient;
                     }
                     catch (Exception)
                     {
@@ -981,8 +971,8 @@ namespace PepperX.Server.Api.Resp
                 {
                     // Release the subscriptions first: the listener may not notice the disconnect while a write is stuck.
                     CloseConnection(state);
-                    try { _Listener?.DisconnectClientByGuid(guid); } catch (Exception) { }
-                    try { _Listener?.RetrieveClientByGuid(guid)?.TcpClient?.Close(); } catch (Exception) { }
+                    try { _Listener?.Find(guid)?.TcpClient?.Close(); } catch (Exception) { }
+                    try { _Listener?.Disconnect(guid); } catch (Exception) { }
                 },
                 (string message) => _Logging?.Debug("[RespProtocolHandler] client " + state.Id + ": " + message));
             outbound.LimitBytes = _RespSettings.PubSubOutputBufferBytes;
@@ -1059,14 +1049,12 @@ namespace PepperX.Server.Api.Resp
             });
         }
 
-        private void Enqueue(RespDataReceivedEventArgs e)
+        private void Enqueue(RespConnection connection, List<byte[]> args, long size)
         {
-            List<byte[]> args = ExtractArgs(e.Value);
             if (args.Count == 0) return;
-            long size = e.MessageBytes != null ? e.MessageBytes.Length : 0;
             _Statistics.RecordBytes(size, 0);
             RespConnectionState? state;
-            if (_States.TryGetValue(e.ClientGUID, out state))
+            if (_States.TryGetValue(connection.Guid, out state))
             {
                 state.BytesIn += size;
                 if (_Analytics != null && _Analytics.Recorder.Enabled) (state.Analytics ??= new RespAnalyticsState()).Arrived(args, Stopwatch.GetTimestamp(), size);
@@ -1075,7 +1063,7 @@ namespace PepperX.Server.Api.Resp
             // Commands are queued and executed by one pump per connection: the listener's read loop is never
             // blocked by database or storage work, while replies still leave in the order the commands
             // arrived, as the protocol requires.
-            StartQueue(e.ClientGUID).Writer.TryWrite(args);
+            StartQueue(connection.Guid).Writer.TryWrite(args);
         }
 
         private async Task PumpAsync(Guid clientGuid, Channel<List<byte[]>> channel)
@@ -1092,6 +1080,16 @@ namespace PepperX.Server.Api.Resp
                 while (channel.Reader.TryRead(out List<byte[]>? args))
                 {
                     state = _States.GetOrAdd(clientGuid, _ => new RespConnectionState { Id = Interlocked.Increment(ref _NextClientId), ClientGuid = clientGuid });
+
+                    if (ReferenceEquals(args, ProtocolErrorMarker))
+                    {
+                        // A malformed request: answer after every earlier reply, then close, as Redis does.
+                        RespReplyWriter.Write(output, CommandReply.Error("ERR " + (state.ProtocolError ?? "Protocol error")), state.Resp3);
+                        Flush(state, output);
+                        if (state.Outbound != null) await state.Outbound.DrainAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                        try { _Listener?.Disconnect(clientGuid); } catch (Exception) { }
+                        return;
+                    }
 
                     string command = RespCommandNames.Upper(args[0]);
                     long startTs = Stopwatch.GetTimestamp();
@@ -1168,7 +1166,7 @@ namespace PepperX.Server.Api.Resp
                     if (state.CloseRequested)
                     {
                         if (state.Outbound != null) await state.Outbound.DrainAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-                        try { _Listener?.DisconnectClientByGuid(clientGuid); } catch (Exception) { }
+                        try { _Listener?.Disconnect(clientGuid); } catch (Exception) { }
                         return;
                     }
                 }
@@ -1260,22 +1258,6 @@ namespace PepperX.Server.Api.Resp
                 default:
                     return false;
             }
-        }
-
-        private static List<byte[]> ExtractArgs(object? value)
-        {
-            // The listener decodes payloads as Latin-1, a lossless byte mapping, so each argument's original bytes
-            // come back by encoding it again as Latin-1.
-            List<byte[]> args = new List<byte[]>();
-            if (value is object[] array)
-            {
-                foreach (object? element in array) args.Add(Encoding.Latin1.GetBytes(element?.ToString() ?? string.Empty));
-            }
-            else if (value is System.Collections.IEnumerable enumerable && value is not string)
-            {
-                foreach (object? element in enumerable) args.Add(Encoding.Latin1.GetBytes(element?.ToString() ?? string.Empty));
-            }
-            return args;
         }
 
         #endregion

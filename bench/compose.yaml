@@ -1,0 +1,111 @@
+# Benchmark stack for REDIS_PERFORMANCE_COMPARISON.md. Not a deployment: use bench/run.sh.
+#
+# Every server and the load generator run as containers on one bridge network, so PepperX and Redis are
+# reached over the same network path. Each container gets its own cpuset: the servers never share cores
+# with each other or with the harness. Nothing publishes a host port.
+#
+# Images are native to the host architecture. (docker/compose.test.yaml pins Redis to linux/amd64 for
+# reply parity in the last digits of geo math; under emulation on Apple silicon that Redis runs several
+# times slower, so it must never be used as a performance baseline.)
+#
+# Variables (bench/run.sh sets them; defaults are the 4-core dev profile on an 18-CPU Docker VM):
+#   BENCH_PX_CPUS      PepperX cpuset              default 0-3
+#   BENCH_REDIS_CPUS   Redis cpuset                default 4-7
+#   BENCH_PG_CPUS      PostgreSQL cpuset (Durable) default 8-11
+#   BENCH_HARNESS_CPUS harness cpuset              default 12-17
+#   BENCH_REDIS_ARGS   redis-server arguments for the scenario's Redis profile
+#   BENCH_PX_MODE      Memory or Durable
+
+name: pepperx-bench
+
+services:
+  pepperx:
+    build:
+      context: ..
+      dockerfile: docker/server/Dockerfile
+    image: pepperx-server:bench
+    container_name: pepperx-bench-pepperx
+    cpuset: "${BENCH_PX_CPUS:-0-3}"
+    mem_limit: 6g
+    environment:
+      PEPPERX_MODE: "${BENCH_PX_MODE:-Memory}"
+      PEPPERX_TELEMETRY_ENABLED: "false"
+      PEPPERX_DB_HOSTNAME: postgres
+      PEPPERX_DB_PORT: "5432"
+      PEPPERX_DB_DATABASE: pepperx
+      PEPPERX_DB_USERNAME: pepperx
+      PEPPERX_DB_PASSWORD: pepperx
+    volumes:
+      - ./config/${BENCH_PX_CONFIG:-memory.json}:/app/pepperx.json:ro
+      - extent-data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/v1.0/api/health"]
+      interval: 2s
+      timeout: 5s
+      start_period: 10s
+      retries: 30
+    networks: [bench]
+
+  redis:
+    image: redis:8.12.1
+    container_name: pepperx-bench-redis
+    cpuset: "${BENCH_REDIS_CPUS:-4-7}"
+    mem_limit: 6g
+    command: ["sh", "-c", "exec redis-server --protected-mode no ${BENCH_REDIS_ARGS:---save '' --appendonly no}"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [bench]
+
+  postgres:
+    profiles: ["durable"]
+    image: postgres:17
+    container_name: pepperx-bench-postgres
+    cpuset: "${BENCH_PG_CPUS:-8-11}"
+    mem_limit: 4g
+    environment:
+      POSTGRES_USER: pepperx
+      POSTGRES_PASSWORD: pepperx
+      POSTGRES_DB: pepperx
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pepperx -d pepperx"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [bench]
+
+  harness:
+    profiles: ["harness"]
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    container_name: pepperx-bench-harness
+    cpuset: "${BENCH_HARNESS_CPUS:-12-17}"
+    working_dir: /work
+    environment:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    volumes:
+      - ../src:/repo/src:ro
+      - ./results:/results
+      - nuget-cache:/root/.nuget/packages
+      - harness-build:/work
+      # The Docker host's cgroup tree, read-only: the harness charges server CPU time to each workload.
+      - /sys/fs/cgroup:/host-cgroup:ro
+    entrypoint: ["/bin/bash", "-c"]
+    networks: [bench]
+
+volumes:
+  extent-data:
+  redis-data:
+  pg-data:
+  nuget-cache:
+  harness-build:
+
+networks:
+  bench:
+    driver: bridge

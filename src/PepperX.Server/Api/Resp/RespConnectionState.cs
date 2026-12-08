@@ -108,6 +108,9 @@ namespace PepperX.Server.Api.Resp
         /// </summary>
         public int ResolvedForIndex { get; set; } = -1;
 
+        /// <summary>Protocol error text of the malformed request that ends this connection, set by the listener.</summary>
+        public string? ProtocolError { get; set; } = null;
+
         /// <summary>
         /// Whether the client asked to close the connection (<c>QUIT</c>).
         /// </summary>

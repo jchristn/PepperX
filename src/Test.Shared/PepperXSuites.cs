@@ -30,6 +30,7 @@ namespace Test.Shared
                     SettingsSuite.Build(),
                     ModeSettingsSuite.Build(),
                     ProxyProtocolSuite.Build(),
+                    RespWireSuite.Build(),
                     DataTypeAlgorithmSuite.Build(),
                     AnalyticsHistogramSuite.Build(),
                     AnalyticsRecorderSuite.Build(),
