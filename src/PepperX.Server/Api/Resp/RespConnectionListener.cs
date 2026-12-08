@@ -36,6 +36,12 @@ namespace PepperX.Server.Api.Resp
         public Action<RespConnection, List<byte[]>, long>? Request { get; set; } = null;
 
         /// <summary>
+        /// Called on the read loop after the requests of one read have been passed to <see cref="Request"/>: the
+        /// moment to run them, so a pipeline's replies can leave in one write.
+        /// </summary>
+        public Action<RespConnection>? RequestsParsed { get; set; } = null;
+
+        /// <summary>
         /// Called when a request is malformed, from the connection's read loop, which then stops reading. The handler
         /// answers with the error after the replies to earlier requests and closes the connection; without a handler
         /// the listener writes the error and closes at once.
@@ -244,7 +250,8 @@ namespace PepperX.Server.Api.Resp
                 while (_Listening)
                 {
                     {
-                        // Parse every complete request in the buffer, in order.
+                        // Parse every complete request in the buffer, in order, then run them.
+                        bool parsed = false;
                         while (start < end)
                         {
                             RespParseStatusEnum status = RespRequestParser.TryParse(
@@ -254,6 +261,7 @@ namespace PepperX.Server.Api.Resp
                             if (status == RespParseStatusEnum.Error)
                             {
                                 // As Redis does: answer with the protocol error, after every earlier reply, and close.
+                                if (parsed) RequestsParsed?.Invoke(connection);
                                 if (ProtocolError != null)
                                 {
                                     ProtocolError(connection, error ?? "Protocol error");
@@ -268,8 +276,13 @@ namespace PepperX.Server.Api.Resp
                             }
                             start += consumed;
                             needed = 0;
-                            if (args.Count > 0) Request?.Invoke(connection, args, consumed);
+                            if (args.Count > 0)
+                            {
+                                Request?.Invoke(connection, args, consumed);
+                                parsed = true;
+                            }
                         }
+                        if (parsed) RequestsParsed?.Invoke(connection);
                         if (start == end)
                         {
                             start = 0;

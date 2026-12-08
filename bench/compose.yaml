@@ -99,6 +99,15 @@ services:
     entrypoint: ["/bin/bash", "-c"]
     networks: [bench]
 
+  memtier:
+    profiles: ["memtier"]
+    image: redislabs/memtier_benchmark:latest
+    container_name: pepperx-bench-memtier
+    cpuset: "${BENCH_HARNESS_CPUS:-12-17}"
+    volumes:
+      - ./results:/results
+    networks: [bench]
+
 volumes:
   extent-data:
   redis-data:

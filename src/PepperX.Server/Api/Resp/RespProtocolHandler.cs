@@ -160,7 +160,7 @@ namespace PepperX.Server.Api.Resp
         };
 
         private readonly ConcurrentDictionary<Guid, RespConnectionState> _States = new ConcurrentDictionary<Guid, RespConnectionState>();
-        private readonly ConcurrentDictionary<Guid, Channel<List<byte[]>>> _Queues = new ConcurrentDictionary<Guid, Channel<List<byte[]>>>();
+        private readonly ConcurrentDictionary<Guid, RespCommandQueue> _Queues = new ConcurrentDictionary<Guid, RespCommandQueue>();
         private readonly ConcurrentDictionary<string, bool> _KnownContainers = new ConcurrentDictionary<string, bool>();
         private long _NextClientId = 0;
 
@@ -282,17 +282,19 @@ namespace PepperX.Server.Api.Resp
             _Listener.Disconnected = connection =>
             {
                 if (_States.TryRemove(connection.Guid, out RespConnectionState? closed)) CloseConnection(closed);
-                if (_Queues.TryRemove(connection.Guid, out Channel<List<byte[]>>? queue)) queue.Writer.TryComplete();
+                if (_Queues.TryRemove(connection.Guid, out RespCommandQueue? queue)) queue.Complete();
                 PepperXTelemetry.RespConnectionClosed();
                 _Analytics?.Recorder.ConnectionClosed(AnalyticsProtocolEnum.Resp);
             };
 
             _Listener.Request = Enqueue;
+            _Listener.RequestsParsed = connection => Drain(connection.Guid);
             _Listener.ProtocolError = (connection, message) =>
             {
                 // Queued behind the connection's earlier commands, so their replies leave first.
                 if (_States.TryGetValue(connection.Guid, out RespConnectionState? errored)) errored.ProtocolError = message;
-                StartQueue(connection.Guid).Writer.TryWrite(ProtocolErrorMarker);
+                StartQueue(connection.Guid).Add(ProtocolErrorMarker);
+                Drain(connection.Guid);
             };
             _Listener.Start();
         }
@@ -1034,19 +1036,17 @@ namespace PepperX.Server.Api.Resp
             return new ByteArrayMemoryList(args);
         }
 
-        private Channel<List<byte[]>> StartQueue(Guid clientGuid)
+        private RespCommandQueue StartQueue(Guid clientGuid)
         {
-            return _Queues.GetOrAdd(clientGuid, guid =>
-            {
-                Channel<List<byte[]>> channel = Channel.CreateUnbounded<List<byte[]>>(new UnboundedChannelOptions
-                {
-                    SingleReader = true,
-                    SingleWriter = false
-                });
+            return _Queues.GetOrAdd(clientGuid, _ => new RespCommandQueue());
+        }
 
-                _ = Task.Run(() => PumpAsync(guid, channel));
-                return channel;
-            });
+        private void Drain(Guid clientGuid)
+        {
+            if (!_Queues.TryGetValue(clientGuid, out RespCommandQueue? queue) || queue.IsEmpty || !queue.TryEnter()) return;
+            // Runs on the read loop's thread until a command waits; the read loop then goes back to reading.
+            Task drain = DrainAsync(clientGuid, queue);
+            if (!drain.IsCompleted) _ = drain.ContinueWith(t => _Logging?.Warn("[RespProtocolHandler] drain failed: " + t.Exception?.GetBaseException().Message), TaskContinuationOptions.OnlyOnFaulted);
         }
 
         private void Enqueue(RespConnection connection, List<byte[]> args, long size)
@@ -1060,24 +1060,24 @@ namespace PepperX.Server.Api.Resp
                 if (_Analytics != null && _Analytics.Recorder.Enabled) (state.Analytics ??= new RespAnalyticsState()).Arrived(args, Stopwatch.GetTimestamp(), size);
             }
 
-            // Commands are queued and executed by one pump per connection: the listener's read loop is never
-            // blocked by database or storage work, while replies still leave in the order the commands
-            // arrived, as the protocol requires.
-            StartQueue(connection.Guid).Writer.TryWrite(args);
+            // Commands are queued and run by one drainer per connection (RespCommandQueue), started by the read
+            // loop once the read's requests are parsed: replies leave in the order the commands arrived, as the
+            // protocol requires, and a command that waits never stops the connection from being read.
+            StartQueue(connection.Guid).Add(args);
         }
 
-        private async Task PumpAsync(Guid clientGuid, Channel<List<byte[]>> channel)
+        private async Task DrainAsync(Guid clientGuid, RespCommandQueue queue)
         {
             CancellationToken token = _Cts?.Token ?? CancellationToken.None;
             // Replies are rendered into one buffer per connection and written once per burst: when the pump has
             // drained every queued command (the end of a client's pipeline), before any command that does not
             // complete synchronously (so no reply waits behind a slow or blocking command), and before commands
             // that write to the connection themselves (subscribe confirmations, queued pub/sub output).
-            ArrayBufferWriter<byte> output = new ArrayBufferWriter<byte>(4096);
+            ArrayBufferWriter<byte> output = queue.Output;
             RespConnectionState? state = null;
-            while (await channel.Reader.WaitToReadAsync().ConfigureAwait(false))
+            while (true)
             {
-                while (channel.Reader.TryRead(out List<byte[]>? args))
+                while (queue.TryTake(out List<byte[]> args))
                 {
                     state = _States.GetOrAdd(clientGuid, _ => new RespConnectionState { Id = Interlocked.Increment(ref _NextClientId), ClientGuid = clientGuid });
 
@@ -1172,6 +1172,11 @@ namespace PepperX.Server.Api.Resp
                 }
 
                 if (state != null && (output.WrittenCount > 0 || (state.Analytics != null && state.Analytics.Count > 0))) Flush(state, output);
+
+                // Release, then look again: a request queued after the last TryTake but before the release would
+                // otherwise wait for the next read.
+                queue.Exit();
+                if (queue.IsEmpty || !queue.TryEnter()) return;
             }
         }
 

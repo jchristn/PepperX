@@ -105,6 +105,13 @@ namespace Test.Performance
             d["ft-search-text"] = T(0.3, null, 25);
             d["ft-search-hybrid"] = T(0.3, null, 25);
             d["ft-aggregate"] = T(0.3, null, 25);
+            // REDIS_PERFORMANCE_COMPARISON.md section 6.2 additions.
+            d["rate-limit-window"] = T(0.5, null, 2);
+            d["cache-aside-realistic"] = T(0.5, null, 2);
+            d["value-size-1k"] = T(0.5, null, 2);
+            d["value-size-16k"] = T(0.5, null, 3);
+            d["value-size-256k"] = T(0.5, null, 10);
+            d["value-size-1m"] = T(0.5, null, 25);
             d["rest-command"] = T(null, 1, 5);
             d["rest-envelope-read"] = T(null, 1, 5);
             return d;

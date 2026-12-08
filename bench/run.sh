@@ -11,6 +11,8 @@
 #   bench/run.sh s1 -- --rate 50000                   # open loop at 50,000 calls/s
 #   bench/run.sh down                                 # remove the stack and its volumes
 #
+# Each run starts the stack fresh and removes it afterwards: run one bench script at a time.
+#
 # Options before "--":
 #   --cores N     cores for each server (default 4). PepperX gets cores 0..N-1, Redis the next N, PostgreSQL
 #                 (Durable scenarios) the next N, and the harness the rest. Needs at least 4 cores left over.
@@ -27,7 +29,7 @@ ROOT="$(cd "$HERE/.." && pwd)"
 COMPOSE=(docker compose -f "$HERE/compose.yaml")
 
 SCENARIO="${1:-}"
-[ -z "$SCENARIO" ] && { sed -n '2,24p' "${BASH_SOURCE[0]}"; exit 2; }
+[ -z "$SCENARIO" ] && { sed -n '2,27p' "${BASH_SOURCE[0]}"; exit 2; }
 shift
 
 if [ "$SCENARIO" = "down" ]; then

@@ -21,6 +21,8 @@ namespace Test.Performance
         private static readonly byte[] _Value64 = Filled(64);
         private static readonly byte[] _Value1K = Filled(1024);
         private static readonly byte[] _Value64K = Filled(65536);
+        private static readonly int[] _SweepSizes = { 1024, 16384, 262144, 1048576 };
+        private static readonly byte[][] _CacheValues = CacheValues();
         private const string _RestContainer = "resp0";
         private static readonly ConcurrentDictionary<string, string> _Datasets = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         private static readonly SemaphoreSlim _DatasetGate = new SemaphoreSlim(1, 1);
@@ -60,6 +62,9 @@ namespace Test.Performance
             list.Add(PubsubFanout());
             list.Add(MultiExec());
             list.Add(CacheEviction());
+            list.Add(RateLimitWindow());
+            list.Add(CacheAsideRealistic());
+            foreach (int size in _SweepSizes) list.Add(ValueSize(size));
             list.Add(RestCommand());
             list.Add(RestEnvelopeRead());
             list.Add(MixedProtocol());
@@ -137,6 +142,70 @@ namespace Test.Performance
                         else w.Connection!.Builder.Begin(2).Arg("GET").Key(ctx.Key("k"), id);
                     }
                     return SendAsync(w, 16, t);
+                }
+            };
+        }
+
+        private static Workload RateLimitWindow()
+        {
+            // The common fixed-window rate limiter: INCR the client's counter and give it a TTL the first time, in
+            // one pipeline. Client ids follow a skewed (hot clients) distribution over 100,000.
+            return new Workload
+            {
+                Name = "rate-limit-window",
+                Description = "INCR + EXPIRE 60 NX pipelined per call, skewed over 100,000 client ids",
+                OperationAsync = (ctx, w, t) =>
+                {
+                    long id = w.Skewed(ctx.Scaled(100000, 1000));
+                    w.Connection!.Builder.Begin(2).Arg("INCR").Key(ctx.Key("rl"), id);
+                    w.Connection!.Builder.Begin(4).Arg("EXPIRE").Key(ctx.Key("rl"), id).Arg("60").Arg("NX");
+                    return SendAsync(w, 2, t);
+                }
+            };
+        }
+
+        private static Workload CacheAsideRealistic()
+        {
+            // Closer to a production cache than get-set-small: 90% reads, skewed keys, values from 100 B to 4 KiB.
+            return new Workload
+            {
+                Name = "cache-aside-realistic",
+                Description = "90% GET / 10% SET, skewed over 200,000 keys, values 100 B to 4 KiB (log-uniform)",
+                SetupAsync = (ctx, t) => ctx.LoadAsync(ctx.Scaled(200000, 1000), (b, i) =>
+                {
+                    b.Begin(3).Arg("SET").Key(ctx.Key("ca"), i).Arg(_CacheValues[i % _CacheValues.Length]);
+                    return 1;
+                }, t),
+                OperationAsync = (ctx, w, t) =>
+                {
+                    long id = w.Skewed(ctx.Scaled(200000, 1000));
+                    if (w.Random.Next(10) == 0) w.Connection!.Builder.Begin(3).Arg("SET").Key(ctx.Key("ca"), id).Arg(_CacheValues[id % _CacheValues.Length]);
+                    else w.Connection!.Builder.Begin(2).Arg("GET").Key(ctx.Key("ca"), id);
+                    return SendAsync(w, 1, t);
+                }
+            };
+        }
+
+        private static Workload ValueSize(int size)
+        {
+            // The value-size sweep: where a large-value cliff begins. SET and GET alternate over 256 keys.
+            byte[] value = Filled(size);
+            string label = size >= 1048576 ? (size / 1048576) + "m" : (size / 1024) + "k";
+            return new Workload
+            {
+                Name = "value-size-" + label,
+                Description = "SET and GET alternating, " + label.ToUpperInvariant() + "iB values, 256 keys",
+                SetupAsync = (ctx, t) => ctx.LoadAsync(256, (b, i) =>
+                {
+                    b.Begin(3).Arg("SET").Key(ctx.Key("vs"), i).Arg(value);
+                    return 1;
+                }, t, 4, 4),
+                OperationAsync = (ctx, w, t) =>
+                {
+                    long id = w.Uniform(256);
+                    if ((w.Iteration & 1) == 0) w.Connection!.Builder.Begin(3).Arg("SET").Key(ctx.Key("vs"), id).Arg(value);
+                    else w.Connection!.Builder.Begin(2).Arg("GET").Key(ctx.Key("vs"), id);
+                    return SendAsync(w, 1, t);
                 }
             };
         }
@@ -1044,6 +1113,20 @@ namespace Test.Performance
         private static string Field(int i)
         {
             return _Fields[i];
+        }
+
+        private static byte[][] CacheValues()
+        {
+            // 64 values with sizes spread log-uniformly from 100 B to 4 KiB; a key's value is chosen by its id, so it
+            // keeps one size.
+            Random r = new Random(42);
+            byte[][] values = new byte[64][];
+            for (int i = 0; i < values.Length; i++)
+            {
+                int size = (int)Math.Round(100 * Math.Pow(4096.0 / 100, r.NextDouble()));
+                values[i] = Filled(size);
+            }
+            return values;
         }
 
         private static byte[] Filled(int size)
