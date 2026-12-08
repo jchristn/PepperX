@@ -29,6 +29,7 @@ namespace Test.Shared
                     KeyCodecSuite.Build(),
                     SettingsSuite.Build(),
                     ModeSettingsSuite.Build(),
+                    ProxyProtocolSuite.Build(),
                     DataTypeAlgorithmSuite.Build(),
                     AnalyticsHistogramSuite.Build(),
                     AnalyticsRecorderSuite.Build(),

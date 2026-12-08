@@ -3,6 +3,7 @@ namespace PepperX.Core.Settings
     using System;
     using System.Globalization;
     using System.IO;
+    using System.Linq;
     using PepperX.Core.Enums;
     using PepperX.Core.Serialization;
 
@@ -192,6 +193,9 @@ namespace PepperX.Core.Settings
 
             string? notificationsEnabled = Environment.GetEnvironmentVariable("PEPPERX_NOTIFICATIONS_ENABLED");
             if (!String.IsNullOrEmpty(notificationsEnabled)) settings.Notifications.Enabled = IsTruthy(notificationsEnabled);
+
+            OverrideProxyProtocol("PEPPERX_RESP_PROXY_PROTOCOL", "PEPPERX_RESP_TRUSTED_PROXIES", settings.Resp.ProxyProtocol);
+            OverrideProxyProtocol("PEPPERX_MCP_TCP_PROXY_PROTOCOL", "PEPPERX_MCP_TCP_TRUSTED_PROXIES", settings.Mcp.ProxyProtocol);
         }
 
         #endregion
@@ -233,6 +237,20 @@ namespace PepperX.Core.Settings
             if (String.IsNullOrEmpty(value)) return current;
             if (Int32.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed)) return parsed;
             return current;
+        }
+
+        private static void OverrideProxyProtocol(string enabledVariable, string trustedVariable, ProxyProtocolSettings target)
+        {
+            string? enabled = Environment.GetEnvironmentVariable(enabledVariable);
+            if (!String.IsNullOrEmpty(enabled)) target.Enabled = IsTruthy(enabled.Trim());
+
+            string? trusted = Environment.GetEnvironmentVariable(trustedVariable);
+            if (!String.IsNullOrWhiteSpace(trusted))
+            {
+                target.TrustedProxies = trusted
+                    .Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .ToList();
+            }
         }
 
         private static bool IsTruthy(string value)

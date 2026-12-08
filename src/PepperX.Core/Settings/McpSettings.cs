@@ -77,6 +77,31 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// PROXY protocol v2 on the MCP over TCP (TcpPort) listener, for clients behind a TCP load balancer. Off by default.
+        /// </summary>
+        public ProxyProtocolSettings ProxyProtocol
+        {
+            get
+            {
+                return _ProxyProtocol;
+            }
+            set
+            {
+                _ProxyProtocol = value ?? new ProxyProtocolSettings();
+            }
+        }
+
+        /// <summary>
+        /// Report invalid values, naming the field.
+        /// </summary>
+        /// <param name="error">Reason when the result is false.</param>
+        /// <returns>True when valid.</returns>
+        public bool Validate(out string? error)
+        {
+            return _ProxyProtocol.Validate("Mcp.ProxyProtocol", out error);
+        }
+
         #endregion
 
         #region Private-Members
@@ -85,6 +110,7 @@ namespace PepperX.Core.Settings
         private int _HttpPort = 8003;
         private int _TcpPort = 8004;
         private int _MaxInlineBytes = 8388608;
+        private ProxyProtocolSettings _ProxyProtocol = new ProxyProtocolSettings();
 
         #endregion
 

@@ -13,10 +13,10 @@
 
   <ItemGroup>
     <PackageReference Include="Radiant" Version="0.1.4" />
-    <PackageReference Include="RedisRespServer" Version="0.2.2" />
+    <PackageReference Include="RedisRespServer" Version="0.3.0" />
     <PackageReference Include="S3Server" Version="8.1.2" />
     <PackageReference Include="SyslogLogging" Version="2.4.2" />
-    <PackageReference Include="Voltaic" Version="2.4.1" />
+    <PackageReference Include="Voltaic" Version="2.5.0" />
     <PackageReference Include="Watson" Version="8.0.0" />
     <PackageReference Include="WatsonWebsocket" Version="4.1.8" />
   </ItemGroup>
@@ -29,12 +29,6 @@
     <!-- COMMAND INFO and COMMAND DOCS of the pinned Redis, captured by tests/resp/capture_command_table.py. -->
     <EmbeddedResource Include="Api\Resp\Metadata\command-info.resp3" LogicalName="PepperX.Server.Resp.command-info.resp3" />
     <EmbeddedResource Include="Api\Resp\Metadata\command-docs.resp3" LogicalName="PepperX.Server.Resp.command-docs.resp3" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <None Include="..\..\pepperx.json" Link="pepperx.json">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
   </ItemGroup>
 
 </Project>

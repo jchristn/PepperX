@@ -192,6 +192,12 @@ namespace PepperX.Server.Api.Mcp
             // Voltaic's diagnostic tools (echo, getTime) stay off so tools/list carries only PepperX tools.
             _Http = new McpHttpServer(httpHost, _Settings.HttpPort, "/rpc", "/events", includeDiagnosticTools: false, mcpPath: "/mcp");
             _Tcp = new McpTcpServer(bindAll ? IPAddress.Any : IPAddress.Loopback, _Settings.TcpPort, includeDiagnosticTools: false);
+            _Tcp.ProxyProtocol = new Voltaic.Core.ProxyProtocolSettings
+            {
+                Enabled = _Settings.ProxyProtocol.Enabled,
+                TrustedProxies = new System.Collections.Generic.List<string>(_Settings.ProxyProtocol.TrustedProxies),
+                HeaderTimeoutMs = _Settings.ProxyProtocol.HeaderTimeoutMs
+            };
             _Http.ServerName = Constants.ProductName;
             _Tcp.ServerName = Constants.ProductName;
             _Http.ServerVersion = Constants.ProductVersion;

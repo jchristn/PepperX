@@ -339,6 +339,7 @@ namespace PepperX.Core.Settings
             if (!ValidateMode(out error)) return false;
             if (!_Storage.Memory.Validate(_Storage.MaxObjectBytes, out error)) return false;
             if (!_Resp.Validate(out error)) return false;
+            if (!_Mcp.Validate(out error)) return false;
             if (!_Backups.Validate(out error)) return false;
             if (!_Analytics.Validate(out error)) return false;
             error = null;

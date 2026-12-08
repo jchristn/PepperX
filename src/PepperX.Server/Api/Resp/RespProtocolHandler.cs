@@ -255,6 +255,13 @@ namespace PepperX.Server.Api.Resp
         {
             _Cts = new CancellationTokenSource();
             _Listener = new RespListener(_RespSettings.Port);
+            PepperX.Core.Settings.ProxyProtocolSettings proxy = _RespSettings.ProxyProtocol;
+            _Listener.ProxyProtocol = new RedisResp.ProxyProtocolSettings
+            {
+                Enabled = proxy.Enabled,
+                TrustedProxies = new List<string>(proxy.TrustedProxies),
+                HeaderTimeoutMs = proxy.HeaderTimeoutMs
+            };
             _Interface = new RespInterface(_Listener);
 
             _Interface.ClientConnectedAction = args =>
@@ -265,7 +272,10 @@ namespace PepperX.Server.Api.Resp
                 try
                 {
                     ClientInfo? info = _Listener?.RetrieveClientByGuid(args.GUID);
-                    state.LocalAddress = info?.TcpClient?.Client?.LocalEndPoint?.ToString() ?? String.Empty;
+                    // Behind a load balancer that sends a PROXY header, laddr is the address the client connected to.
+                    state.LocalAddress = args.ProxyHeader?.DestinationEndPoint?.ToString()
+                        ?? info?.TcpClient?.Client?.LocalEndPoint?.ToString()
+                        ?? String.Empty;
                 }
                 catch (Exception)
                 {

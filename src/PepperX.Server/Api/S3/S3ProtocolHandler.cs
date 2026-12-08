@@ -87,6 +87,17 @@ namespace PepperX.Server.Api.S3
 
         #endregion
 
+        #region Public-Members
+
+        /// <summary>
+        /// The largest single PutObject, in bytes; larger objects need a multipart upload. Set it before
+        /// <see cref="Start"/>. Zero or less keeps S3Server's own default (128 MiB). PepperX sets it to
+        /// <c>Storage.MaxObjectBytes</c>, so a single PutObject may be as large as any object.
+        /// </summary>
+        public long MaxPutObjectBytes { get; set; } = 0;
+
+        #endregion
+
         #region Public-Methods
 
         /// <summary>
@@ -106,6 +117,7 @@ namespace PepperX.Server.Api.S3
         {
             S3ServerSettings settings = new S3ServerSettings();
             settings.Webserver = new WebserverSettings(_Settings.Hostname, _Settings.Port, _Settings.Ssl);
+            if (MaxPutObjectBytes > 0) settings.OperationLimits.MaxPutObjectSize = MaxPutObjectBytes;
             if (_Analytics != null) settings.PostRequestHandler = PostRequestAsync;
 
             settings.AuthenticatedRequestHandler = AuthenticatedRequestAsync;

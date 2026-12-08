@@ -135,6 +135,29 @@ namespace Test.Shared.Suites
                 }, ct);
             }));
 
+            cases.Add(new TestCaseDescriptor("S3Protocol", "PutObjectAbove128MiB", "A single PutObject larger than S3Server's 128 MiB default is accepted up to Storage.MaxObjectBytes", async ct =>
+            {
+                await WithBucketsAsync(1, async (buckets, s3) =>
+                {
+                    string bucket = buckets[0];
+                    byte[] body = new byte[129 * 1024 * 1024];
+                    new Random(129).NextBytes(body);
+                    RestTestServer server = await SharedServer.GetAsync(ct);
+                    using (HttpClient http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) })
+                    {
+                        HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Put, server.S3ServiceUrl + "/" + bucket + "/large");
+                        req.Content = new ByteArrayContent(body);
+                        using (HttpResponseMessage resp = await http.SendAsync(req, ct))
+                        {
+                            Check.Equal(200, (int)resp.StatusCode, "a 129 MiB single PutObject is accepted");
+                            Check.Equal("\"" + Md5Hex(body) + "\"", resp.Headers.ETag?.Tag, "its ETag is the MD5 of the whole body");
+                        }
+                    }
+
+                    Check.Equal((long)body.Length, (await s3.GetObjectMetadataAsync(bucket, "large", ct)).ContentLength, "HeadObject reports the full length");
+                }, ct);
+            }));
+
             cases.Add(new TestCaseDescriptor("S3Protocol", "PutObjectEnvelopeEtag", "An envelope PutObject returns the MD5 of the bytes sent; HeadObject and GetObject agree when the envelope is canonical", async ct =>
             {
                 await WithBucketsAsync(1, async (buckets, s3) =>
@@ -312,7 +335,7 @@ namespace Test.Shared.Suites
                         using (HttpResponseMessage resp = await http.GetAsync(server.S3ServiceUrl + "/" + bucket + "?list-type=2&max-keys=abc", ct))
                         {
                             string xml = await resp.Content.ReadAsStringAsync(ct);
-                            Check.Equal(400, (int)resp.StatusCode, "malformed max-keys status (S3_API.md: malformed request)");
+                            Check.Equal(400, (int)resp.StatusCode, "malformed max-keys status (docs/S3_API.md: malformed request)");
                             Check.True(xml.Contains("<Code>InvalidArgument</Code>"), "malformed max-keys code: " + xml);
                         }
                     }

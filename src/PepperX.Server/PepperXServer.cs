@@ -399,6 +399,7 @@ namespace PepperX.Server
             if (_Settings.S3.Enabled)
             {
                 _S3Handler = new S3ProtocolHandler(containers, writes, reads, deletes, search, multipart, _Db, _Settings.S3, _Logging, dataTypeService);
+                _S3Handler.MaxPutObjectBytes = _Settings.Storage.MaxObjectBytes;
                 _S3Handler.AttachAnalytics(analyticsHost);
                 _S3Handler.Start();
                 _Logging.Info(_Header + "S3 listener started on port " + _Settings.S3.Port);

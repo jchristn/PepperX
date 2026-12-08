@@ -200,6 +200,21 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// PROXY protocol v2 on the RESP listener, for clients behind a TCP load balancer. Off by default.
+        /// </summary>
+        public ProxyProtocolSettings ProxyProtocol
+        {
+            get
+            {
+                return _ProxyProtocol;
+            }
+            set
+            {
+                _ProxyProtocol = value ?? new ProxyProtocolSettings();
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -215,6 +230,7 @@ namespace PepperX.Core.Settings
         private long _PubSubOutputBufferBytes = 33554432L;
         private int _StreamNodeMaxEntries = 100;
         private long _StreamNodeMaxBytes = 4096;
+        private ProxyProtocolSettings _ProxyProtocol = new ProxyProtocolSettings();
 
         #endregion
 
@@ -254,6 +270,8 @@ namespace PepperX.Core.Settings
                 error = "Resp.NotifyKeyspaceEvents: " + KeyspaceEventFlags.InvalidCharacterMessage;
                 return false;
             }
+
+            if (!_ProxyProtocol.Validate("Resp.ProxyProtocol", out error)) return false;
 
             error = null;
             return true;
