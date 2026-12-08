@@ -478,7 +478,7 @@
   "observability": {
     "title": "Observability",
     "subtitle": "Metrics, traces, and logs for this deployment.",
-    "intro": "Telemetry is off by default. Bring it up with the docker compose stack, then open Grafana, the main entry point for dashboards, metrics, traces, and logs. The credentials below are the stack defaults; change them for anything beyond local use. See TELEMETRY.md for setup details.",
+    "intro": "Telemetry is off by default. Bring it up with the docker compose stack, then open Grafana, the main entry point for dashboards, metrics, traces, and logs. The credentials below are the stack defaults; change them for anything beyond local use. See docs/TELEMETRY.md for setup details.",
     "primaryTag": "Start here",
     "credentials": "Default credentials",
     "noAuth": "None (no authentication)",

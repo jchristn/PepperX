@@ -44,7 +44,7 @@ namespace Test.Shared
             {
                 if (Image == null) return "Docker smoke test: set PEPPERX_DOCKER_SMOKE_IMAGE to a locally built server image (M19)";
                 if (!_DockerAvailable.Value) return "Docker smoke test: docker is not available";
-                if (FindRepositoryFile(Path.Combine("docker", "config", "node1.json")) == null) return "Docker smoke test: docker/config/node1.json not found above the test binaries";
+                if (FindRepositoryFile(Path.Combine("docker", "config", "node.json")) == null) return "Docker smoke test: docker/config/node.json not found above the test binaries";
                 return null;
             }
         }
@@ -82,12 +82,12 @@ namespace Test.Shared
         public static async Task RunAsync(CancellationToken token)
         {
             string image = Image ?? throw new InvalidOperationException("PEPPERX_DOCKER_SMOKE_IMAGE is not set");
-            string settings = FindRepositoryFile(Path.Combine("docker", "config", "node1.json")) ?? throw new InvalidOperationException("docker/config/node1.json not found");
+            string settings = FindRepositoryFile(Path.Combine("docker", "config", "node.json")) ?? throw new InvalidOperationException("docker/config/node.json not found");
             string name = "pepperx-smoke-" + Guid.NewGuid().ToString("N").Substring(0, 10);
             int restPort = FreePort();
             int respPort = FreePort();
 
-            // node1.json is the Durable node file (Database.Type Postgresql, Storage.Driver Disk). PEPPERX_MODE must
+            // node.json is the Durable node file (Database.Type Postgresql, Storage.Driver Disk). PEPPERX_MODE must
             // override both, and the node must start without the database the file names.
             DockerResult started = Run(new string[]
             {

@@ -724,7 +724,7 @@ The reads exist on both the REST and the WebSocket clients. Each takes an option
 window, bucket, filters, excluded status codes, grouping, top, latency measure, blocking) plus the
 view's own parameters.
 Key-bearing models expose the key as bytes (`KeyBytes`, `key_bytes`, `keyBytes`). See the SDK READMEs
-under [`sdk/`](sdk/README.md).
+under [`sdk/`](../sdk/README.md).
 
 ---
 
@@ -833,4 +833,4 @@ When `StoredBytes` reaches `MaxBytes`, the oldest 1-minute buckets are dropped f
 - [`TELEMETRY.md`](TELEMETRY.md): Prometheus, Grafana, and the recorder's own instruments
 - [`MEMORY_MODE.md`](MEMORY_MODE.md): Memory mode, where analytics memory is kept apart from data
 - [`WEBSOCKETS_API.md`](WEBSOCKETS_API.md) and [`MCP_API.md`](MCP_API.md): the other two entry points
-- [`dashboard/README.md`](dashboard/README.md): the Analytics page
+- [`dashboard/README.md`](../dashboard/README.md): the Analytics page

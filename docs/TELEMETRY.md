@@ -97,8 +97,8 @@ editing the committed node config; see `docker/compose.yaml`.
 ## The bundled observability stack
 
 `docker/compose.yaml` ships a complete LGTM stack (Loki, Grafana, Tempo, Metrics) plus an
-OpenTelemetry Collector. Both PepperX nodes are pre-configured (via environment variables) to push OTLP
-to the collector.
+OpenTelemetry Collector, under the `telemetry` profile (on by default). Every PepperX node and
+Switchboard push OTLP to the collector.
 
 ```bash
 cd docker
@@ -109,24 +109,28 @@ open http://localhost:3001      # login admin / admin
 
 ### Services and ports
 
-| Service | Container | Host URL | Default credentials | Purpose |
+| Service | Container | Reachable at | Default credentials | Purpose |
 |---|---|---|---|---|
-| **Grafana** | `pepperx-grafana` | http://localhost:3001 | `admin` / `admin` | Dashboards & exploration (the main UI) |
-| **Prometheus** | `pepperx-prometheus` | http://localhost:9090 | none | Metrics store & query |
-| **Tempo** | `pepperx-tempo` | http://localhost:3200 | none | Trace store (query via Grafana) |
-| **Loki** | `pepperx-loki` | http://localhost:3100 | none | Log store (query via Grafana) |
-| **OTel Collector** | `pepperx-otel-collector` | grpc `:4317`, http `:4318` | none | OTLP ingest; fans out to the three backends |
+| **Grafana** | `pepperx-grafana` | http://localhost:3001, through Switchboard | `admin` / `admin` | Dashboards and exploration (the main UI) |
+| **Prometheus** | `pepperx-prometheus` | `prometheus:9090` on the compose network | none | Metrics store and query |
+| **Tempo** | `pepperx-tempo` | `tempo:3200` on the compose network | none | Trace store (query through Grafana) |
+| **Loki** | `pepperx-loki` | `loki:3100` on the compose network | none | Log store (query through Grafana) |
+| **OTel Collector** | `pepperx-otel-collector` | `otel-collector:4317` (gRPC), `:4318` (HTTP) on the compose network | none | OTLP ingest; fans out to the three backends |
 
-Ports were chosen to avoid every port the data plane already uses (`5442` Postgres; `8000-8004` /
-`6379` node1; `8010-8014` / `6380` node2; `3000` dashboard). Grafana is on `3001`, not its default
-`3000`, because the PepperX dashboard already owns `3000`. The same links, with their credentials, are
-listed on the dashboard's **Observability** page.
+In the highly available stack only Switchboard publishes ports, so Grafana is the one telemetry UI
+reachable from outside; Prometheus, Tempo, and Loki are queried through it. Grafana is on `3001`,
+not its default `3000`, because the PepperX dashboard owns `3000`. To reach Prometheus directly, run
+`docker compose exec prometheus wget -qO- 'localhost:9090/api/v1/query?query=up'`, or add a port
+mapping in a `compose.override.yaml`. The same links, with their credentials, are listed on the
+dashboard's **Observability** page.
 
 The Memory-mode stack (`docker/compose.memory.yaml`) runs its own copy of these services under the
 `telemetry` profile, provisioned from the same files, on shifted ports: Grafana `3011`, Prometheus
-`9091`, Loki `3101`, Tempo `3201`, and the collector on `4327`/`4328`. To see both modes in one Grafana,
-start the Memory stack without the profile and point `PEPPERX_MEMORY_OTLP_ENDPOINT` at the Durable
-stack's collector; see [docker/README.md](docker/README.md#running-memory-mode-beside-the-durable-stack).
+`9091`, Loki `3101`, Tempo `3201`, and the collector on `4327`/`4328`. The Memory stack publishes its
+collector on the host, so to see both modes in one Grafana, do it the other way round: start the
+highly available stack without the `telemetry` profile and point `PEPPERX_OTLP_ENDPOINT` (and
+Switchboard's `Telemetry.Otlp.Endpoint`) at `http://host.docker.internal:4327`. See
+[docker/README.md](../docker/README.md#memory-mode).
 
 > **Security:** like the rest of the PepperX docker stack, this observability stack has no real
 > authentication and is intended for local or trusted-network use. Change the Grafana credentials and
@@ -534,8 +538,10 @@ series limits are too low for the workload; see [ANALYTICS.md](ANALYTICS.md#trou
 
 ## Grafana dashboards
 
-Dashboards are provisioned automatically into a single top-level Grafana folder named `PepperX` (no
-subfolders; dashboards are separated by domain through their titles):
+Dashboards are provisioned automatically. PepperX's own are in the `PepperX` folder (no subfolders;
+dashboards are separated by domain through their titles). Switchboard's are in four folders,
+`Switchboard` (start with its overview), `Switchboard / HTTP`, `Switchboard / TCP`, and
+`Switchboard / Shared`, copied from the Switchboard repository for the version in `compose.yaml`:
 
 | Dashboard | Covers |
 |---|---|
@@ -567,7 +573,7 @@ and `PepperX - Memory` stays empty on a Durable node; that is expected. Eviction
 passes appear as spans in Tempo rather than as panels.
 
 A dashboard variable `instance` filters by `service_instance_id` (node). To add your own, drop JSON into
-`docker/grafana/dashboards/`; it is picked up within 30s.
+`docker/grafana/dashboards/pepperx/`; it is picked up within 30s.
 
 ---
 

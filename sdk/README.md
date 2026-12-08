@@ -50,12 +50,12 @@ also reads and updates node settings (`GET` and `PUT /v1.0/admin/settings`), wit
 `StructuredValues`, and `RespDataTypes` blocks and the `AppliedLive` and `RestartRequired` lists.
 
 The C# SDK targets `net10.0`, the Python SDK needs Python 3.9 or newer, and the JavaScript SDK needs
-Node 18 or newer or a modern browser. See [DATA_TYPES.md](../DATA_TYPES.md) for the envelope of each
-type and the command interface, and [BACKUPS.md](../BACKUPS.md) for backups.
+Node 18 or newer or a modern browser. See [DATA_TYPES.md](../docs/DATA_TYPES.md) for the envelope of each
+type and the command interface, and [BACKUPS.md](../docs/BACKUPS.md) for backups.
 
 ## Analytics
 
-Since 0.2.0 every SDK reads the node's built-in analytics (see [ANALYTICS.md](../ANALYTICS.md)) over
+Since 0.2.0 every SDK reads the node's built-in analytics (see [ANALYTICS.md](../docs/ANALYTICS.md)) over
 REST and WebSockets, with the same names adjusted to each language:
 
 | View | C# | Python | JavaScript |
@@ -94,4 +94,4 @@ SDK is provided for them. Use the standard clients:
 | MCP | any MCP client | any MCP client | any MCP client |
 
 Point them at the relevant PepperX port and use path-style addressing for S3. See
-[S3_API.md](../S3_API.md), [RESP_API.md](../RESP_API.md), and [MCP_API.md](../MCP_API.md).
+[S3_API.md](../docs/S3_API.md), [RESP_API.md](../docs/RESP_API.md), and [MCP_API.md](../docs/MCP_API.md).

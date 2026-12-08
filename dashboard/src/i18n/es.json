@@ -478,7 +478,7 @@
   "observability": {
     "title": "Observabilidad",
     "subtitle": "Métricas, trazas y registros de este despliegue.",
-    "intro": "La telemetría está desactivada de forma predeterminada. Actívala con el stack de docker compose y luego abre Grafana, el punto de entrada principal para paneles, métricas, trazas y registros. Las credenciales que aparecen abajo son las predeterminadas del stack; cámbialas para cualquier uso que no sea local. Consulta TELEMETRY.md para los detalles de configuración.",
+    "intro": "La telemetría está desactivada de forma predeterminada. Actívala con el stack de docker compose y luego abre Grafana, el punto de entrada principal para paneles, métricas, trazas y registros. Las credenciales que aparecen abajo son las predeterminadas del stack; cámbialas para cualquier uso que no sea local. Consulta docs/TELEMETRY.md para los detalles de configuración.",
     "primaryTag": "Empieza aquí",
     "credentials": "Credenciales predeterminadas",
     "noAuth": "Ninguna (sin autenticación)",

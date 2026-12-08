@@ -18,19 +18,19 @@ live two-node stack fire-drilled. See the [Progress Log](#appendix-a-progress-lo
 
 ## Multipart in v0.2.0
 
-v0.2.0 added native data types and Memory mode ([`V020_PLAN.md`](archive/V020_PLAN.md)). Two rules apply to
+v0.2.0 added native data types and Memory mode ([`V020_PLAN.md`](V020_PLAN.md)). Two rules apply to
 multipart uploads:
 
 - **A multipart upload always produces a string.** The completed object holds the assembled bytes,
   whatever `Content-Type` the upload was initiated with. Initiating with
   `application/vnd.pepperx.value+json`, the content type that makes a single `PutObject` write a
-  structured value ([DATA_TYPES.md](DATA_TYPES.md)), still stores the envelope's bytes as a string.
+  structured value ([DATA_TYPES.md](../docs/DATA_TYPES.md)), still stores the envelope's bytes as a string.
   To write a structured value over S3, send the envelope in one `PutObject`.
 - **Memory mode supports multipart.** Parts are staged in process memory instead of on the extent
   volume, and their bytes count against `Storage.Memory.MaxMemoryBytes`. A part that does not fit is
   refused with `503 SlowDown`, and a refused `CompleteMultipartUpload` leaves the upload in place so
   the client can retry or abort it. The janitor still purges abandoned uploads. See
-  [MEMORY_MODE.md](MEMORY_MODE.md).
+  [MEMORY_MODE.md](../docs/MEMORY_MODE.md).
 
 ---
 
@@ -41,7 +41,7 @@ multipart uploads:
   at each phase gate.
 - Every phase ends with Conformance gates; do not close the phase until they pass.
 - All C# conforms to the Non-Negotiable Code Conformance Rules in
-  [`PEPPERX_PLAN.md` §6](archive/PEPPERX_PLAN.md) (distilled from `c:\code\agents\requirements\CODE_STYLE.md`
+  [`PEPPERX_PLAN.md` §6](PEPPERX_PLAN.md) (distilled from `c:\code\agents\requirements\CODE_STYLE.md`
   and `BACKEND_ARCHITECTURE.md`). The rules that bite hardest here are called out in
   [§8](#8-conformance-rules-that-apply-most-here).
 - Reference implementation: `c:\code\less3\less3-2.1` (S3Server-based, single-node). Read
@@ -382,7 +382,7 @@ normal `WriteAsync` pass. Full dispose pattern; documented as not thread-safe (s
 
 ## 8. Conformance rules that apply most here
 
-From [`PEPPERX_PLAN.md` §6](archive/PEPPERX_PLAN.md), all 20 apply; the ones this feature trips on:
+From [`PEPPERX_PLAN.md` §6](PEPPERX_PLAN.md), all 20 apply; the ones this feature trips on:
 
 - **No `var`; no tuples** (Rules 2, 3), `MultipartStageResult`, `MultipartStage`, and every service
   return is a named type, not a tuple. The part MD5 + size + location travel as a class.

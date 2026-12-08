@@ -14440,7 +14440,7 @@
         },
         {
           "name": "Analytics",
-          "description": "Request counts, latency (time to first byte and total), errors, throughput, connections, multipart uploads, capacity, and hot spots from the built-in analytics rollups (`/v1.0/admin/analytics`). See ANALYTICS.md. Every route answers on both modes; `Mode` in each response says which. Watching analytics does not change it: `Analytics.ExcludePaths` excludes these routes by default. The folder ends by clearing analytics on the node.",
+          "description": "Request counts, latency (time to first byte and total), errors, throughput, connections, multipart uploads, capacity, and hot spots from the built-in analytics rollups (`/v1.0/admin/analytics`). See docs/ANALYTICS.md. Every route answers on both modes; `Mode` in each response says which. Watching analytics does not change it: `Analytics.ExcludePaths` excludes these routes by default. The folder ends by clearing analytics on the node.",
           "item": [
             {
               "name": "Catalog",
@@ -16825,7 +16825,7 @@
         },
         {
           "name": "Binary and empty keys",
-          "description": "Keys are byte strings, as in Redis, and `\"\"` is a valid key. JSON carries a key that is not valid UTF-8 as `Key` null plus `KeyBase64` (standard base64); requests may give both `Key` and `KeyBase64` only when they name the same bytes (otherwise `400`). The REST object routes take `?keyBase64=` (standard or URL-safe, padding optional) or `?key=` percent-decoded to octets, and refuse the empty key with `400`; the command interface reaches it with `\"Key\": \"\"`. See REST_API.md, Binary keys and the empty key. The folder deletes the keys it writes.",
+          "description": "Keys are byte strings, as in Redis, and `\"\"` is a valid key. JSON carries a key that is not valid UTF-8 as `Key` null plus `KeyBase64` (standard base64); requests may give both `Key` and `KeyBase64` only when they name the same bytes (otherwise `400`). The REST object routes take `?keyBase64=` (standard or URL-safe, padding optional) or `?key=` percent-decoded to octets, and refuse the empty key with `400`; the command interface reaches it with `\"Key\": \"\"`. See docs/REST_API.md, Binary keys and the empty key. The folder deletes the keys it writes.",
           "item": [
             {
               "name": "Create container (when missing)",
@@ -21341,7 +21341,7 @@
                     "{{objectKey}}"
                   ]
                 },
-                "description": "PutObject. Streams the body; the SDKs' AWS streaming-signature format is decoded before storage. Replies with an ETag header: the quoted MD5 hex of the stored bytes, the value HeadObject, GetObject, and ListObjects report. Expiry is set through user metadata (see S3_API.md#object-expiry); GetObject and HeadObject return it as x-amz-meta-pepperx-expires-utc.",
+                "description": "PutObject. Streams the body; the SDKs' AWS streaming-signature format is decoded before storage. Replies with an ETag header: the quoted MD5 hex of the stored bytes, the value HeadObject, GetObject, and ListObjects report. Expiry is set through user metadata (see docs/S3_API.md#object-expiry); GetObject and HeadObject return it as x-amz-meta-pepperx-expires-utc.",
                 "body": {
                   "mode": "raw",
                   "raw": "hello from PepperX over S3",
@@ -21489,7 +21489,7 @@
                     "{{objectKey}}-copy"
                   ]
                 },
-                "description": "CopyObject. Server-side copy of the object named by x-amz-copy-source, within or across buckets. Replies 200 with CopyObjectResult (ETag and LastModified). A structured value copies as a structured value, as RESP COPY does. See S3_API.md#copyobject."
+                "description": "CopyObject. Server-side copy of the object named by x-amz-copy-source, within or across buckets. Replies 200 with CopyObjectResult (ETag and LastModified). A structured value copies as a structured value, as RESP COPY does. See docs/S3_API.md#copyobject."
               },
               "response": [],
               "event": [

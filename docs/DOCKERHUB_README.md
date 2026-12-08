@@ -80,7 +80,7 @@ services:
       - "8004:8004"   # MCP over TCP
       - "6379:6379"   # Redis RESP
     volumes:
-      - ./pepperx.json:/app/pepperx.json:ro
+      - ./node.json:/app/pepperx.json:ro
       - extent-data:/app/data/extents
 
   dashboard:
@@ -97,12 +97,16 @@ volumes:
 ```
 
 ```bash
-curl -O https://raw.githubusercontent.com/jchristn/PepperX/main/pepperx.json
-# edit Database.Hostname to "postgres"
+curl -O https://raw.githubusercontent.com/jchristn/PepperX/main/docker/config/node.json   # Database.Hostname is already "postgres"
 docker compose up -d
 ```
 
 Then open http://localhost:3000 and connect the dashboard to `http://localhost:8000`.
+
+For several nodes behind a load balancer, with failover, use the highly available stack in the
+repository's [`docker/`](https://github.com/jchristn/PepperX/tree/main/docker) directory (PepperX nodes
+behind Switchboard) and read
+[High availability](https://github.com/jchristn/PepperX/blob/main/docs/HIGH_AVAILABILITY.md).
 
 ## Quick start: Memory mode
 
@@ -129,7 +133,7 @@ services:
       - "8004:8004"
       - "6379:6379"
     volumes:
-      - ./pepperx.memory.json:/app/pepperx.json:ro
+      - ./memory.json:/app/pepperx.json:ro
 
   dashboard:
     image: jchristn77/pepperx-dashboard:v0.2.0
@@ -140,7 +144,7 @@ services:
 ```
 
 ```bash
-curl -O https://raw.githubusercontent.com/jchristn/PepperX/main/pepperx.memory.json
+curl -O https://raw.githubusercontent.com/jchristn/PepperX/main/docker/config/memory.json
 docker compose up -d
 ```
 
@@ -161,8 +165,8 @@ volumes:
 
 Configuration is file-based: the settings are nested and typed, and flattening them into dozens of
 variables would make a full configuration harder to read. Start from the
-[Durable default file](https://raw.githubusercontent.com/jchristn/PepperX/main/pepperx.json) or the
-[Memory default file](https://raw.githubusercontent.com/jchristn/PepperX/main/pepperx.memory.json).
+[Durable file](https://raw.githubusercontent.com/jchristn/PepperX/main/docker/config/node.json) or the
+[Memory file](https://raw.githubusercontent.com/jchristn/PepperX/main/docker/config/memory.json).
 
 The settings you must change for a container deployment:
 
@@ -299,16 +303,16 @@ Bind these ports to a private network and put your own authenticated service in 
 ## Documentation
 
 - [README](https://github.com/jchristn/PepperX#readme)
-- [Data types](https://github.com/jchristn/PepperX/blob/main/DATA_TYPES.md) ·
-  [Search](https://github.com/jchristn/PepperX/blob/main/SEARCH.md) ·
-  [Memory mode](https://github.com/jchristn/PepperX/blob/main/MEMORY_MODE.md) ·
-  [Backups](https://github.com/jchristn/PepperX/blob/main/BACKUPS.md) ·
-  [Telemetry](https://github.com/jchristn/PepperX/blob/main/TELEMETRY.md)
-- [REST API](https://github.com/jchristn/PepperX/blob/main/REST_API.md) ·
-  [S3](https://github.com/jchristn/PepperX/blob/main/S3_API.md) ·
-  [RESP](https://github.com/jchristn/PepperX/blob/main/RESP_API.md) ·
-  [WebSockets](https://github.com/jchristn/PepperX/blob/main/WEBSOCKETS_API.md) ·
-  [MCP](https://github.com/jchristn/PepperX/blob/main/MCP_API.md)
+- [Data types](https://github.com/jchristn/PepperX/blob/main/docs/DATA_TYPES.md) ·
+  [Search](https://github.com/jchristn/PepperX/blob/main/docs/SEARCH.md) ·
+  [Memory mode](https://github.com/jchristn/PepperX/blob/main/docs/MEMORY_MODE.md) ·
+  [Backups](https://github.com/jchristn/PepperX/blob/main/docs/BACKUPS.md) ·
+  [Telemetry](https://github.com/jchristn/PepperX/blob/main/docs/TELEMETRY.md)
+- [REST API](https://github.com/jchristn/PepperX/blob/main/docs/REST_API.md) ·
+  [S3](https://github.com/jchristn/PepperX/blob/main/docs/S3_API.md) ·
+  [RESP](https://github.com/jchristn/PepperX/blob/main/docs/RESP_API.md) ·
+  [WebSockets](https://github.com/jchristn/PepperX/blob/main/docs/WEBSOCKETS_API.md) ·
+  [MCP](https://github.com/jchristn/PepperX/blob/main/docs/MCP_API.md)
 - [Docker](https://github.com/jchristn/PepperX/blob/main/docker/README.md)
 - [SDKs](https://github.com/jchristn/PepperX/blob/main/sdk/README.md) for C#, Python, and JavaScript
 - [Changelog](https://github.com/jchristn/PepperX/blob/main/CHANGELOG.md)

@@ -1,56 +1,59 @@
-# A complete PepperX deployment: PostgreSQL, PepperX nodes, the dashboard, and an observability stack.
+# PepperX, highly available: PepperX nodes behind Switchboard v7, PostgreSQL, the PepperX dashboard,
+# the Switchboard dashboard, and an observability stack.
 #
 #   cd docker && docker compose up -d
 #   open http://localhost:3000  and connect to  http://localhost:8000
 #
-# The images are pulled from Docker Hub rather than built here, so this file works from a bare
-# checkout of just docker/. To build and publish them yourself, run build-all.sh (or .bat) from the
-# repository root -- it produces multi-architecture images for linux/amd64 and linux/arm64/v8.
+# Only Switchboard publishes ports. Every client-facing surface, both dashboards, Grafana, and the
+# Switchboard management API go through it; PostgreSQL, the nodes, and the telemetry containers are
+# reachable only on the compose network.
 #
-# Every published port, the image version, the OTLP endpoint, and which parts of the stack start are
-# read from docker/.env, which ships with defaults that reproduce the stack exactly as it has always
-# been: two nodes, the dashboard, and the LGTM telemetry containers, on the ports below. Edit .env (or
-# override any variable in the shell) to change them; see docker/README.md for the full list.
+#   8000  REST                     8004  MCP over TCP             3000  PepperX dashboard
+#   8001  S3                       6379  RESP                     3001  Grafana (telemetry profile)
+#   8002  WebSockets               9000  Switchboard management   3002  Switchboard dashboard
+#   8003  MCP over HTTP
 #
-# Which services start is controlled by compose profiles, set through COMPOSE_PROFILES in .env:
+# The PepperX nodes are one scalable service, "node". Every replica reads the same settings file and
+# mounts the same extent volume, so any node can serve any object; each generates its own cluster node
+# ID at startup and registers it in the database. Switchboard resolves the service name "node" into one
+# origin instance per replica (Connection.ExpandAddresses in switchboard/sb.json), health-checks each,
+# and fails over between them, so:
 #
-#   cluster     the second node (node2). Without it you get a supported single-node deployment.
+#   docker compose up -d --scale node=3      # add a node; nothing else changes
+#   switchboard/rolling-restart.sh           # restart every node without dropping HTTP requests
+#
+# The images are pulled from Docker Hub, so this file works from a bare checkout of just docker/.
+# Every published port, image, and the replica count come from docker/.env; override any of them in
+# the shell or with --env-file. docker/README.md describes the stack, docs/HIGH_AVAILABILITY.md the
+# design and the failure behavior.
+#
+# Compose profiles (COMPOSE_PROFILES in .env):
 #   telemetry   otel-collector, Prometheus, Tempo, Loki, and Grafana. Leave it out to send OTLP to a
 #               collector you already run (set PEPPERX_OTLP_ENDPOINT) or to run with no telemetry.
 #
-#   COMPOSE_PROFILES=cluster,telemetry   two nodes + own telemetry (the default)
-#   COMPOSE_PROFILES=telemetry           one node + own telemetry
-#   COMPOSE_PROFILES=                    one node, telemetry to an external collector (or none)
-#
-# Two nodes are the default on purpose. PepperX nodes are stateless and coordinate through the
-# database and shared storage, and a single-node stack hides the mistakes that only appear with more
-# than one -- notably that both nodes must see the same extent storage. One node is fully supported
-# all the same; README.md lists what it gives up (no failover, no rolling restarts, all load on one
-# process).
-#
-# There is no authentication anywhere in this stack. That is by design: PepperX is backend
-# infrastructure meant to sit behind a service that does its own access control. Do not publish
-# these ports to a public network.
+# PepperX has no authentication of its own: it is backend infrastructure meant to sit behind a service
+# that does its own access control. Switchboard's management API is protected by its admin token
+# (Management.AdminToken in switchboard/sb.json, "sbadmin" here). Change it, and do not publish these
+# ports to a public network without adding authentication in Switchboard.
 
 name: ${PEPPERX_PROJECT_NAME:-pepperx}
 
 services:
+
+  # PostgreSQL: PepperX's metadata (database pepperx) and Switchboard's configuration (database
+  # switchboard, created by postgres-init/10-switchboard.sql on a fresh volume). Not published; inspect
+  # it with: docker exec -it pepperx-postgres psql -U pepperx
   postgres:
     image: postgres:17
-    container_name: pepperx-postgres
+    container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: pepperx
       POSTGRES_PASSWORD: pepperx
       POSTGRES_DB: pepperx
-    ports:
-      # Published on 5442, not 5432. The nodes reach Postgres over the compose network and do not
-      # need this at all; it is here so you can inspect the metadata with psql. Using the default
-      # port would collide with the PostgreSQL most developers already run locally, and the stack
-      # would refuse to start for a mapping nothing depends on.
-      - "${PEPPERX_POSTGRES_PORT:-5442}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U pepperx -d pepperx"]
       interval: 5s
@@ -59,39 +62,39 @@ services:
     networks:
       - pepperx
 
-  node1:
+  # PepperX nodes (Durable mode). Container names are chosen by compose: <project>-node-<n>.
+  node:
     image: ${PEPPERX_SERVER_IMAGE:-jchristn77/pepperx-server}:${PEPPERX_VERSION:-v0.2.0}
-    container_name: pepperx-node1
     restart: unless-stopped
+    deploy:
+      replicas: ${PEPPERX_NODES:-2}
     depends_on:
       postgres:
         condition: service_healthy
     environment:
-      # Telemetry is off in the committed node config; the stack turns it on here and points every node
-      # at the collector. By default metrics, traces, and logs are pushed over OTLP/gRPC to the bundled
-      # otel-collector:4317, which fans them out to Prometheus, Tempo, and Loki. To use a collector you
-      # already run, drop the telemetry profile and set PEPPERX_OTLP_ENDPOINT in .env. See TELEMETRY.md.
+      # Telemetry is off in the committed node config; the stack turns it on here. By default metrics,
+      # traces, and logs go over OTLP/gRPC to the bundled otel-collector. See docs/TELEMETRY.md.
       PEPPERX_TELEMETRY_ENABLED: "${PEPPERX_TELEMETRY_ENABLED:-true}"
       PEPPERX_TELEMETRY_OTLP_ENDPOINT: "${PEPPERX_OTLP_ENDPOINT:-http://otel-collector:4317}"
       PEPPERX_TELEMETRY_OTLP_PROTOCOL: "${PEPPERX_OTLP_PROTOCOL:-grpc}"
-    ports:
-      - "${PEPPERX_NODE1_REST_PORT:-8000}:8000"       # REST
-      - "${PEPPERX_NODE1_S3_PORT:-8001}:8001"         # S3
-      - "${PEPPERX_NODE1_WS_PORT:-8002}:8002"         # WebSockets
-      - "${PEPPERX_NODE1_MCP_HTTP_PORT:-8003}:8003"   # MCP over HTTP
-      - "${PEPPERX_NODE1_MCP_TCP_PORT:-8004}:8004"    # MCP over TCP
-      - "${PEPPERX_NODE1_RESP_PORT:-6379}:6379"       # Redis RESP
+      # PROXY protocol v2 on RESP and MCP over TCP, from the compose network only (where Switchboard
+      # is). With it, CLIENT LIST and MCP rate limits see each client's own address instead of
+      # Switchboard's. Accepting the header does nothing until Switchboard sends it: set ProxyProtocol
+      # to V2 on the two TCP endpoints in switchboard/sb.json (docs/HIGH_AVAILABILITY.md). Needs a
+      # PepperX server newer than v0.2.0; older servers ignore these variables.
+      PEPPERX_RESP_PROXY_PROTOCOL: "${PEPPERX_PROXY_PROTOCOL:-true}"
+      PEPPERX_RESP_TRUSTED_PROXIES: "${PEPPERX_TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}"
+      PEPPERX_MCP_TCP_PROXY_PROTOCOL: "${PEPPERX_PROXY_PROTOCOL:-true}"
+      PEPPERX_MCP_TCP_TRUSTED_PROXIES: "${PEPPERX_TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}"
     volumes:
-      # Read-write, not :ro, so the Settings page can persist edits: the update endpoint writes to
-      # /app/pepperx.json, and the node re-reads it on the restart that applies the change. This does
-      # mean the committed config/node1.json is modified in place when you save settings.
-      - ./config/node1.json:/app/pepperx.json
-      # Both nodes mount the same extent volume. This is the requirement that makes them
-      # interchangeable: any node must be able to serve any object.
+      # One settings file for every node. Read-write so the dashboard's Settings page can save edits:
+      # a node writes /app/pepperx.json and applies the change on its next restart, so restart every
+      # node (switchboard/rolling-restart.sh) to apply it cluster-wide.
+      - ./config/node.json:/app/pepperx.json
+      # Every node mounts the same extent volume: any node must be able to serve any object.
       - extent-data:/app/data/extents
     extra_hosts:
-      # Lets PEPPERX_OTLP_ENDPOINT=http://host.docker.internal:4317 reach a collector published on the
-      # host by another stack, on Linux as well as Docker Desktop.
+      # Lets PEPPERX_OTLP_ENDPOINT=http://host.docker.internal:4317 reach a collector on the host.
       - "host.docker.internal:host-gateway"
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/v1.0/api/health"]
@@ -102,91 +105,78 @@ services:
     networks:
       - pepperx
 
-  node2:
-    # Part of the "cluster" profile: omit it from COMPOSE_PROFILES for a single-node deployment.
-    profiles: ["cluster"]
-    image: ${PEPPERX_SERVER_IMAGE:-jchristn77/pepperx-server}:${PEPPERX_VERSION:-v0.2.0}
-    container_name: pepperx-node2
+  # Switchboard v7: one listener per PepperX port (four HTTP, two TCP), three for the web UIs, and the
+  # management API. Origins, endpoints, and TCP endpoints are in switchboard/sb.json.
+  switchboard:
+    image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.0.0}
+    container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-switchboard
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
-      node1:
-        # Not a runtime dependency -- only so one node creates the schema before the other starts,
-        # which keeps the first run's logs free of harmless migration races.
-        condition: service_started
-    environment:
-      PEPPERX_TELEMETRY_ENABLED: "${PEPPERX_TELEMETRY_ENABLED:-true}"
-      PEPPERX_TELEMETRY_OTLP_ENDPOINT: "${PEPPERX_OTLP_ENDPOINT:-http://otel-collector:4317}"
-      PEPPERX_TELEMETRY_OTLP_PROTOCOL: "${PEPPERX_OTLP_PROTOCOL:-grpc}"
     ports:
-      - "${PEPPERX_NODE2_REST_PORT:-8010}:8000"
-      - "${PEPPERX_NODE2_S3_PORT:-8011}:8001"
-      - "${PEPPERX_NODE2_WS_PORT:-8012}:8002"
-      - "${PEPPERX_NODE2_MCP_HTTP_PORT:-8013}:8003"
-      - "${PEPPERX_NODE2_MCP_TCP_PORT:-8014}:8004"
-      - "${PEPPERX_NODE2_RESP_PORT:-6380}:6379"
+      - "${PEPPERX_REST_PORT:-8000}:8000"                   # REST
+      - "${PEPPERX_S3_PORT:-8001}:8001"                     # S3
+      - "${PEPPERX_WS_PORT:-8002}:8002"                     # WebSockets
+      - "${PEPPERX_MCP_HTTP_PORT:-8003}:8003"               # MCP over HTTP
+      - "${PEPPERX_MCP_TCP_PORT:-8004}:8004"                # MCP over TCP
+      - "${PEPPERX_RESP_PORT:-6379}:6379"                   # RESP
+      - "${PEPPERX_MANAGEMENT_PORT:-9000}:9000"             # Switchboard management API
+      - "${PEPPERX_DASHBOARD_PORT:-3000}:3000"              # PepperX dashboard
+      - "${PEPPERX_GRAFANA_PORT:-3001}:3001"                # Grafana
+      - "${PEPPERX_SWITCHBOARD_UI_PORT:-3002}:3002"         # Switchboard dashboard
     volumes:
-      - ./config/node2.json:/app/pepperx.json
-      - extent-data:/app/data/extents
+      - ./switchboard/sb.json:/app/sb.json:ro
+      - switchboard-logs:/app/logs
     extra_hosts:
-      # Lets PEPPERX_OTLP_ENDPOINT=http://host.docker.internal:4317 reach a collector published on the
-      # host by another stack, on Linux as well as Docker Desktop.
+      # Lets Telemetry.Otlp.Endpoint in sb.json point at a collector on the host.
       - "host.docker.internal:host-gateway"
     healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/v1.0/api/health"]
+      # The image's own check: the liveness URL Switchboard writes at startup.
+      test: ["CMD-SHELL", "curl -fsk \"$$(cat /tmp/switchboard-health-url 2>/dev/null || echo http://127.0.0.1:9000/_sb/health)\" || exit 1"]
       interval: 5s
       timeout: 5s
-      start_period: 20s
       retries: 2
     networks:
       - pepperx
 
+  # Switchboard's dashboard, served through Switchboard on 3002. Sign in with the management URL
+  # (http://localhost:9000) and the admin token.
+  switchboard-ui:
+    image: ${SWITCHBOARD_UI_IMAGE:-jchristn77/switchboard-ui}:${SWITCHBOARD_VERSION:-v7.0.0}
+    container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-switchboard-ui
+    restart: unless-stopped
+    networks:
+      - pepperx
+
+  # PepperX's dashboard, served through Switchboard on 3000.
   dashboard:
     image: ${PEPPERX_DASHBOARD_IMAGE:-jchristn77/pepperx-dashboard}:${PEPPERX_VERSION:-v0.2.0}
-    container_name: pepperx-dashboard
+    container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-dashboard
     restart: unless-stopped
     environment:
-      # Pre-filled on the connect screen. This is node1's REST port -- 8000, not the 6379 that also
-      # appears in `docker ps` for the same container, which is the Redis RESP listener and speaks a
-      # different protocol entirely.
-      #
-      # The browser resolves this, not the container, so it has to be an address reachable from
-      # wherever the operator is: a compose service name like http://node1:8000 would resolve inside
-      # the network and nowhere else.
-      #
-      # 127.0.0.1 rather than localhost: on Windows the browser prefers IPv6 (::1) for localhost, and
-      # WSL2's port relay can wedge the ::1 forward after a container recreate, leaving every call
-      # pending. Pinning IPv4 sidesteps that; operators on other hosts can still override this.
+      # Pre-filled on the connect screen: Switchboard's REST port. The browser resolves it, so it must
+      # be reachable from wherever the operator is. 127.0.0.1 rather than localhost: on Windows the
+      # browser prefers ::1, and WSL2's port relay can wedge that forward after a recreate.
       PEPPERX_SERVER_URL: "${PEPPERX_DASHBOARD_SERVER_URL:-http://127.0.0.1:8000}"
-    ports:
-      - "${PEPPERX_DASHBOARD_PORT:-3000}:80"
     networks:
       - pepperx
 
   # ---------------------------------------------------------------------------------------------------
-  # Observability stack (LGTM), the "telemetry" profile: the nodes push OTLP to the collector, which
-  # fans metrics out to Prometheus, traces to Tempo, and logs to Loki. Grafana reads all three. See
-  # TELEMETRY.md. Leave the profile out to use an external collector instead.
-  #
-  # Default port map (host side, each overridable in .env), chosen to avoid every port the data plane already uses (5442, 8000-8004,
-  # 8010-8014, 6379, 6380, 3000):
-  #   4317  otel-collector OTLP/gRPC        4318  otel-collector OTLP/HTTP
-  #   9090  prometheus                      3001  grafana (NOT 3000 -- the dashboard owns that)
-  #   3100  loki                            3200  tempo
+  # Observability (the "telemetry" profile): the nodes and Switchboard push OTLP to the collector,
+  # which feeds metrics to Prometheus, traces to Tempo, and logs to Loki. Grafana reads all three and
+  # is served through Switchboard on 3001, with the PepperX and Switchboard dashboard folders. None of
+  # these publish ports. See docs/TELEMETRY.md.
   # ---------------------------------------------------------------------------------------------------
 
   otel-collector:
     profiles: ["telemetry"]
     image: otel/opentelemetry-collector-contrib:0.115.1
-    container_name: pepperx-otel-collector
+    container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-otel-collector
     restart: unless-stopped
     command: ["--config=/etc/otelcol/config.yaml"]
     volumes:
       - ./otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
-    ports:
-      - "${PEPPERX_OTLP_GRPC_PORT:-4317}:4317"   # OTLP gRPC (also reachable in-network as otel-collector:4317)
-      - "${PEPPERX_OTLP_HTTP_PORT:-4318}:4318"   # OTLP HTTP
     depends_on:
       - prometheus
       - tempo
@@ -197,7 +187,7 @@ services:
   prometheus:
     profiles: ["telemetry"]
     image: prom/prometheus:v3.1.0
-    container_name: pepperx-prometheus
+    container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-prometheus
     restart: unless-stopped
     command:
       - "--config.file=/etc/prometheus/prometheus.yaml"
@@ -206,59 +196,48 @@ services:
     volumes:
       - ./prometheus/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
       - prometheus-data:/prometheus
-    ports:
-      - "${PEPPERX_PROMETHEUS_PORT:-9090}:9090"
     networks:
       - pepperx
 
   tempo:
     profiles: ["telemetry"]
     image: grafana/tempo:2.7.0
-    container_name: pepperx-tempo
+    container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-tempo
     restart: unless-stopped
     command: ["-config.file=/etc/tempo/tempo.yaml"]
     volumes:
       - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
       - tempo-data:/var/tempo
-    ports:
-      - "${PEPPERX_TEMPO_PORT:-3200}:3200"   # Tempo query API (Grafana reads this in-network as tempo:3200)
     networks:
       - pepperx
 
   loki:
     profiles: ["telemetry"]
     image: grafana/loki:3.3.2
-    container_name: pepperx-loki
+    container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-loki
     restart: unless-stopped
     command: ["-config.file=/etc/loki/loki.yaml"]
     volumes:
       - ./loki/loki.yaml:/etc/loki/loki.yaml:ro
       - loki-data:/loki
-    ports:
-      - "${PEPPERX_LOKI_PORT:-3100}:3100"
     networks:
       - pepperx
 
   grafana:
     profiles: ["telemetry"]
     image: grafana/grafana:11.4.0
-    container_name: pepperx-grafana
+    container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-grafana
     restart: unless-stopped
     environment:
-      # Default credentials shown on the dashboard's Observability page. Change them for anything but a
-      # local stack.
+      # Default credentials. Change them for anything but a local stack.
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: admin
       GF_USERS_DEFAULT_THEME: dark
-      # The datasources and the PepperX dashboard folder are provisioned from files below; no manual
-      # setup is needed on first boot.
       GF_INSTALL_PLUGINS: ""
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
-    ports:
-      - "${PEPPERX_GRAFANA_PORT:-3001}:3000"   # 3001 on the host: the PepperX dashboard already owns 3000.
     depends_on:
       - prometheus
       - tempo
@@ -269,6 +248,7 @@ services:
 volumes:
   postgres-data:
   extent-data:
+  switchboard-logs:
   prometheus-data:
   tempo-data:
   loki-data:

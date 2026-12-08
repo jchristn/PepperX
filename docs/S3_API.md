@@ -251,6 +251,10 @@ The AWS CLI and every AWS SDK switch to multipart automatically once an upload c
 aws --endpoint-url http://localhost:8001 s3 cp ./4gb.bin s3://telemetry/4gb.bin
 ```
 
+A single `PutObject` may be as large as any object, `Storage.MaxObjectBytes` (5 GiB by default);
+larger requests fail with `EntityTooLarge`. (PepperX v0.2.0 capped a single `PutObject` at 128 MiB,
+S3Server's default.)
+
 Semantics:
 
 - **Always a string.** A multipart upload produces a string, whatever its content type. To write a

@@ -3,7 +3,7 @@
 The REST and WebSocket clients gain the methods here through :class:`AnalyticsRestMethods`,
 :class:`AsyncAnalyticsRestMethods`, and :class:`AnalyticsWebsocketMethods`. Every read takes an
 optional :class:`AnalyticsQuery` (window and filters) plus the view's own parameters, and returns the
-typed response. See ``ANALYTICS.md`` for what each view measures.
+typed response. See ``docs/ANALYTICS.md`` for what each view measures.
 """
 
 from __future__ import annotations

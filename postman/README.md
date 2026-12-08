@@ -82,7 +82,7 @@ later folders depend on.
   read and reports `AppliedLive` and `RestartRequired`; an out-of-range update refused with `400`.
 
 - **Analytics**: the built-in analytics routes under `/v1.0/admin/analytics` (see
-  [ANALYTICS.md](../ANALYTICS.md)): the catalog, a series for each metric over each preset range
+  [ANALYTICS.md](../docs/ANALYTICS.md)): the catalog, a series for each metric over each preset range
   (requests over the last hour, errors over the day, latency with time to first byte over the week,
   throughput over the month), a custom `fromUtc`/`toUtc` window, breakdowns by operation and by
   status code, the latency histogram, connection and capacity gauges (the capacity gauge is

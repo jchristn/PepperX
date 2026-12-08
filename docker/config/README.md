@@ -1,21 +1,29 @@
 # Node configuration
 
-`node1.json` and `node2.json` are mounted read-only into the two nodes in `compose.yaml`. They are
-identical except that neither pins a `Cluster.NodeId`: a node generates one at startup and registers
-it in the database, so two nodes from the same file still appear as two distinct cluster members.
+| File | Used by |
+|---|---|
+| `node.json` | Every node of `compose.yaml` (Durable mode). All replicas mount the same file |
+| `memory.json` | The node of `compose.memory.yaml` (Memory mode) |
 
-Both differ from the repository's root `pepperx.json` in two ways:
+`node.json` pins no `Cluster.NodeId`: each node generates one at startup and registers it in the
+database, so every replica started from the one file is a distinct cluster member. Two settings differ
+from what a node writes for itself when it starts with no settings file:
 
 - `Database.Hostname` is `postgres`, the compose service name, rather than `localhost`.
 - `Logging.FileLogging` is off. Container logs belong on stdout where `docker logs` and any log
   collector can see them; writing to a file inside a container hides them.
 
+Settings that `compose.yaml` sets through environment variables (telemetry, and the PROXY protocol
+on RESP and MCP over TCP) override the file. See
+[docs/OPERATIONS.md](../../docs/OPERATIONS.md#configuration) for the variables.
+
 ## Changing configuration
 
-Edit the file and restart that node:
+Edit the file and restart the nodes, one at a time so the cluster stays up:
 
 ```bash
-docker compose restart node1
+cd docker
+SB=http://localhost:9000 ./switchboard/rolling-restart.sh
 ```
 
 Settings are read once at startup. The dashboard's Settings page can edit a curated subset (log
@@ -23,7 +31,8 @@ level, checksum verification, delete-coordination mode, request-history options)
 via `PUT /v1.0/admin/settings`; its **Restart node** button then exits the process so the container's
 `restart: unless-stopped` policy brings it back up on the new file. For that write to succeed the
 config file is bind-mounted read-write in `compose.yaml`, so saving settings modifies the
-committed `config/nodeN.json` in place. Ports, hostnames, and database details are intentionally not
+committed `config/node.json` in place. Every node shares the file, so the change reaches the other
+nodes on their next restart; restart them all (the rolling restart above) to apply it everywhere. Ports, hostnames, and database details are intentionally not
 editable from the console: a wrong value would leave the node unable to start after the restart.
 
 ## Object expiry and notifications

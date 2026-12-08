@@ -37,7 +37,7 @@ This document covers PepperX v0.2.0, which is alpha software. The design is deci
 A backup recovers from mistakes: a deleted container, an overwritten or deleted key, a bad bulk
 update, a flushed database. It lives on the same extent volume and the same PostgreSQL database as the
 data it protects, so it does not protect against losing that volume or that database. For those,
-copy the volumes as described in [`docker/README.md`](docker/README.md).
+copy the volumes as described in [`docker/README.md`](../docker/README.md).
 
 ---
 
@@ -465,4 +465,4 @@ The WebSocket operations and MCP tools return the same error, `POST /v1.0/admin/
 - [`DATA_TYPES.md`](DATA_TYPES.md): structured values and their snapshots
 - [`MEMORY_MODE.md`](MEMORY_MODE.md): why Memory mode refuses backups
 - [`TELEMETRY.md`](TELEMETRY.md): metrics and dashboards
-- [`docker/README.md`](docker/README.md): copying volumes for disaster recovery
+- [`docker/README.md`](../docker/README.md): copying volumes for disaster recovery

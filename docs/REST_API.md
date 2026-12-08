@@ -285,7 +285,7 @@ rest reflect only the node that answered the request.
 `Applicable` says whether the cache does anything on this node. In Durable mode it is `true`, and the
 cache holds strings only: structured values bypass it, because their reads are member queries rather
 than extent reads. In Memory mode it is `false`: no cache is built, and cache settings are accepted,
-stored, and ignored. See [`CACHING.md`](CACHING.md).
+stored, and ignored. See [`CACHING.md`](../archive/CACHING_PLAN.md).
 
 ### `PUT /v1.0/containers/{container}/cache`
 
@@ -1827,4 +1827,4 @@ call for different handling, and `Deleting` (410) is retryable in a way `NotFoun
 - [`RESP_API.md`](RESP_API.md): Redis wire protocol
 - [`WEBSOCKETS_API.md`](WEBSOCKETS_API.md): WebSocket request/response protocol
 - [`MCP_API.md`](MCP_API.md): Model Context Protocol tools
-- [`sdk/README.md`](sdk/README.md): C#, Python, and JavaScript clients
+- [`sdk/README.md`](../sdk/README.md): C#, Python, and JavaScript clients

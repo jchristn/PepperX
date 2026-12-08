@@ -20,8 +20,7 @@ if errorlevel 1 (
     )
 )
 
-rem The build context is the repository root, not docker/server: the Dockerfile copies src/ and
-rem pepperx.json. .dockerignore keeps the uploaded context small.
+rem The build context is the repository root, not docker/server: the Dockerfile copies src/. .dockerignore keeps the uploaded context small.
 docker buildx build ^
     --builder "%DOCKER_BUILD_CLOUD_BUILDER%" ^
     --platform linux/amd64,linux/arm64/v8 ^

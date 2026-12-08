@@ -7,7 +7,7 @@
 #
 # A Memory-mode node does not persist anything. Stopping, restarting, or recreating the node container
 # loses every object, hash, stream, and the rest. Use compose.yaml (Durable mode) for data you need to
-# keep. See MEMORY_MODE.md and docker/README.md.
+# keep. See docs/MEMORY_MODE.md and docker/README.md.
 #
 # Memory mode is single node by design (D2 in V020_PLAN.md): with no shared database a Memory node has
 # no peers to coordinate with. Two Memory nodes behind a load balancer are two unrelated datasets,

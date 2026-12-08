@@ -31,15 +31,15 @@ pushd "%COMPOSE_DIR%" || exit /b 1
 
 rem Ports come from docker\.env unless already set in the environment (compose honors both), so a
 rem stack running on shifted ports is reset and seeded on the ports it actually uses.
-for %%V in (PEPPERX_NODE1_REST_PORT PEPPERX_NODE1_S3_PORT PEPPERX_NODE1_RESP_PORT PEPPERX_NODE2_REST_PORT PEPPERX_DASHBOARD_PORT PEPPERX_MEMORY_REST_PORT PEPPERX_MEMORY_S3_PORT PEPPERX_MEMORY_RESP_PORT PEPPERX_MEMORY_DASHBOARD_PORT) do (
+for %%V in (PEPPERX_REST_PORT PEPPERX_S3_PORT PEPPERX_RESP_PORT PEPPERX_MANAGEMENT_PORT PEPPERX_DASHBOARD_PORT PEPPERX_MEMORY_REST_PORT PEPPERX_MEMORY_S3_PORT PEPPERX_MEMORY_RESP_PORT PEPPERX_MEMORY_DASHBOARD_PORT) do (
     if not defined %%V if exist .env (
         for /f "usebackq tokens=1,* delims==" %%A in (".env") do if /I "%%A"=="%%V" set "%%V=%%B"
     )
 )
-if not defined PEPPERX_NODE1_REST_PORT set "PEPPERX_NODE1_REST_PORT=8000"
-if not defined PEPPERX_NODE1_S3_PORT set "PEPPERX_NODE1_S3_PORT=8001"
-if not defined PEPPERX_NODE1_RESP_PORT set "PEPPERX_NODE1_RESP_PORT=6379"
-if not defined PEPPERX_NODE2_REST_PORT set "PEPPERX_NODE2_REST_PORT=8010"
+if not defined PEPPERX_REST_PORT set "PEPPERX_REST_PORT=8000"
+if not defined PEPPERX_S3_PORT set "PEPPERX_S3_PORT=8001"
+if not defined PEPPERX_RESP_PORT set "PEPPERX_RESP_PORT=6379"
+if not defined PEPPERX_MANAGEMENT_PORT set "PEPPERX_MANAGEMENT_PORT=9000"
 if not defined PEPPERX_DASHBOARD_PORT set "PEPPERX_DASHBOARD_PORT=3000"
 if not defined PEPPERX_MEMORY_REST_PORT set "PEPPERX_MEMORY_REST_PORT=8100"
 if not defined PEPPERX_MEMORY_S3_PORT set "PEPPERX_MEMORY_S3_PORT=8101"
@@ -47,18 +47,18 @@ if not defined PEPPERX_MEMORY_RESP_PORT set "PEPPERX_MEMORY_RESP_PORT=6381"
 if not defined PEPPERX_MEMORY_DASHBOARD_PORT set "PEPPERX_MEMORY_DASHBOARD_PORT=3010"
 
 rem Memory mode: one node, its own compose file and ports (see compose.memory.yaml). The rest of the
-rem script uses the node1 names for whichever stack is being reset.
+rem script uses the same names for whichever stack is being reset.
 set "COMPOSE_FILE_ARG="
-set "NODE=node1"
+set "NODE=node"
 if "%MEMORY%"=="1" (
     set "COMPOSE_FILE_ARG=-f compose.memory.yaml"
     set "NODE=node"
-    set "PEPPERX_NODE1_REST_PORT=!PEPPERX_MEMORY_REST_PORT!"
-    set "PEPPERX_NODE1_S3_PORT=!PEPPERX_MEMORY_S3_PORT!"
-    set "PEPPERX_NODE1_RESP_PORT=!PEPPERX_MEMORY_RESP_PORT!"
+    set "PEPPERX_REST_PORT=!PEPPERX_MEMORY_REST_PORT!"
+    set "PEPPERX_S3_PORT=!PEPPERX_MEMORY_S3_PORT!"
+    set "PEPPERX_RESP_PORT=!PEPPERX_MEMORY_RESP_PORT!"
     set "PEPPERX_DASHBOARD_PORT=!PEPPERX_MEMORY_DASHBOARD_PORT!"
 )
-set "HEALTH_URL=http://localhost:%PEPPERX_NODE1_REST_PORT%/v1.0/api/health"
+set "HEALTH_URL=http://localhost:%PEPPERX_REST_PORT%/v1.0/api/health"
 
 echo ==^> Stopping the stack and removing its volumes
 rem -v is what makes this a factory reset rather than a restart: without it the Postgres data and the
@@ -101,20 +101,21 @@ if "%MEMORY%"=="1" (
 
 if "%SEED%"=="1" (
     echo ==^> Seeding sample data
-    python "%SCRIPT_DIR%seed.py" http://localhost:%PEPPERX_NODE1_REST_PORT%
+    python "%SCRIPT_DIR%seed.py" http://localhost:%PEPPERX_REST_PORT%
     if errorlevel 1 goto :fail
 )
 
 echo.
 echo Ready.
-echo   Dashboard  http://localhost:%PEPPERX_DASHBOARD_PORT%  (connect to http://localhost:%PEPPERX_NODE1_REST_PORT%^)
+echo   Dashboard  http://localhost:%PEPPERX_DASHBOARD_PORT%  (connect to http://localhost:%PEPPERX_REST_PORT%^)
 if "%MEMORY%"=="1" (
-    echo   node REST  http://localhost:%PEPPERX_NODE1_REST_PORT%
+    echo   node REST  http://localhost:%PEPPERX_REST_PORT%
     echo   Memory mode keeps nothing: restarting the node container empties it.
 ) else (
-    echo   node1 REST http://localhost:%PEPPERX_NODE1_REST_PORT%    node2 REST http://localhost:%PEPPERX_NODE2_REST_PORT% (cluster profile^)
+    echo   REST       http://localhost:%PEPPERX_REST_PORT% ^(Switchboard, every node^)
+    echo   Switchboard management  http://localhost:%PEPPERX_MANAGEMENT_PORT%
 )
-echo   S3         http://localhost:%PEPPERX_NODE1_S3_PORT%    RESP  localhost:%PEPPERX_NODE1_RESP_PORT%
+echo   S3         http://localhost:%PEPPERX_S3_PORT%    RESP  localhost:%PEPPERX_RESP_PORT%
 popd
 exit /b 0
 

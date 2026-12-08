@@ -488,7 +488,7 @@ connection.
 
 ## Analytics
 
-The node's built-in analytics (see [ANALYTICS.md](../../ANALYTICS.md)): request counts, errors,
+The node's built-in analytics (see [ANALYTICS.md](../../docs/ANALYTICS.md)): request counts, errors,
 throughput, and latency split into time to first byte and total, for every protocol, plus gauges,
 slow requests, and top keys. `PepperXClient` has `analyticsSeries`, `analyticsBreakdown`,
 `analyticsHistogram`, `analyticsGauges`, `analyticsLive`, `analyticsSlowRequests`,

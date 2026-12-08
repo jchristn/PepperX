@@ -172,6 +172,36 @@ RedisValue next = await db.ListLeftPopAsync("jobs");
   `CONFIG GET`, and `INFO` return real values, so clients that probe the server at connect time work
   unchanged.
 
+### Behind a TCP load balancer (PROXY protocol v2)
+
+Behind a TCP load balancer such as Switchboard or HAProxy, every connection comes from the load balancer, so
+`CLIENT LIST` and analytics would show its address for every client. A load balancer that sends a PROXY
+protocol v2 header can carry the client's real address instead. It is off by default:
+
+```json
+"Resp": {
+  "ProxyProtocol": {
+    "Enabled": true,
+    "TrustedProxies": [ "172.16.0.0/12" ],
+    "HeaderTimeoutMs": 5000
+  }
+}
+```
+
+The environment variables `PEPPERX_RESP_PROXY_PROTOCOL` (`true` or `false`) and
+`PEPPERX_RESP_TRUSTED_PROXIES` (addresses or CIDR ranges, comma-separated) set the same values.
+
+- The header is honoured only from an address in `TrustedProxies` (addresses or CIDR ranges). A connection from
+  anywhere else is read as plain RESP, so a client cannot claim another address. Enabling it with an empty list
+  is a settings error.
+- A trusted address may connect without a header, for example a health check; its own address is used.
+- With a header, `CLIENT INFO` and `CLIENT LIST` show the client's address as `addr` and the address it connected
+  to on the load balancer as `laddr`, and analytics records the client's address.
+- A malformed header, or one that does not finish within `HeaderTimeoutMs`, closes the connection. Version 1
+  (text) headers are not accepted.
+- A PROXY header the node does not honour (the feature is off, or the peer is not trusted) is read as malformed
+  RESP, so the connection gets no reply and is closed.
+
 ---
 
 ## Keys and values
@@ -274,7 +304,7 @@ lists the top-level commands PepperX answers; subcommands are in parentheses. `C
 - **Durable mode:** a string is an immutable extent file. Every change (`APPEND`, `SETRANGE`, `INCR`,
   `SETBIT`, and the rest) writes a new file of the whole value, so repeatedly appending to a large
   string costs the full length each time. Strings are cached per container; see
-  [`CACHING.md`](CACHING.md).
+  [`CACHING.md`](../archive/CACHING_PLAN.md).
 - **Memory mode:** a string is an immutable buffer, replaced on each change.
 
 ### Bitmaps and bitfields

@@ -1,9 +1,17 @@
 # Grafana dashboard provisioning for the PepperX observability stack.
 #
-# Every JSON dashboard under /var/lib/grafana/dashboards is loaded into a single top-level folder named
-# "PepperX". There are no subfolders; dashboards are separated by domain via their titles
-# ("PepperX - HTTP", "PepperX - S3", and so on). foldersFromFilesStructure is false so the flat file
-# layout does not create subfolders.
+# Grafana reads a provider's path recursively, so each folder below is its own directory and the
+# directories do not nest:
+#
+#   PepperX               dashboards/pepperx                 PepperX nodes (HTTP, S3, RESP, MCP, ...)
+#   Switchboard           dashboards/switchboard/overview    the load balancer in compose.yaml; start here
+#   Switchboard / HTTP    dashboards/switchboard/http        HTTP traffic, latency, gateway, WebSockets
+#   Switchboard / TCP     dashboards/switchboard/tcp         RESP and MCP over TCP connections
+#   Switchboard / Shared  dashboards/switchboard/shared      origins, failover, policies, traces and logs
+#
+# The Switchboard dashboards come from the Switchboard repository (Docker/telemetry/grafana/dashboards)
+# for the version in compose.yaml. In compose.memory.yaml, which has no Switchboard, their folders stay
+# empty of data.
 
 apiVersion: 1
 
@@ -11,10 +19,59 @@ providers:
   - name: PepperX
     orgId: 1
     folder: PepperX
+    folderUid: pepperx
     type: file
     disableDeletion: false
     allowUiUpdates: true
     updateIntervalSeconds: 30
     options:
-      path: /var/lib/grafana/dashboards
+      path: /var/lib/grafana/dashboards/pepperx
+      foldersFromFilesStructure: false
+
+  - name: Switchboard
+    orgId: 1
+    folder: Switchboard
+    folderUid: switchboard
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards/switchboard/overview
+      foldersFromFilesStructure: false
+
+  - name: Switchboard HTTP
+    orgId: 1
+    folder: Switchboard / HTTP
+    folderUid: switchboard-http
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards/switchboard/http
+      foldersFromFilesStructure: false
+
+  - name: Switchboard TCP
+    orgId: 1
+    folder: Switchboard / TCP
+    folderUid: switchboard-tcp
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards/switchboard/tcp
+      foldersFromFilesStructure: false
+
+  - name: Switchboard Shared
+    orgId: 1
+    folder: Switchboard / Shared
+    folderUid: switchboard-shared
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards/switchboard/shared
       foldersFromFilesStructure: false

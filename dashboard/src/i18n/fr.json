@@ -478,7 +478,7 @@
   "observability": {
     "title": "Observabilité",
     "subtitle": "Métriques, traces et journaux de ce déploiement.",
-    "intro": "La télémétrie est désactivée par défaut. Activez-la avec la stack docker compose, puis ouvrez Grafana, le point d'entrée principal pour les tableaux de bord, les métriques, les traces et les journaux. Les identifiants ci-dessous sont ceux par défaut de la stack ; changez-les pour tout usage autre que local. Consultez TELEMETRY.md pour les détails de configuration.",
+    "intro": "La télémétrie est désactivée par défaut. Activez-la avec la stack docker compose, puis ouvrez Grafana, le point d'entrée principal pour les tableaux de bord, les métriques, les traces et les journaux. Les identifiants ci-dessous sont ceux par défaut de la stack ; changez-les pour tout usage autre que local. Consultez docs/TELEMETRY.md pour les détails de configuration.",
     "primaryTag": "Commencez ici",
     "credentials": "Identifiants par défaut",
     "noAuth": "Aucun (pas d'authentification)",

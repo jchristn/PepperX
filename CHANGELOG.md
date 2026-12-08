@@ -429,7 +429,7 @@ PepperX 0.2.0 adds native Redis data types and a second deployment mode. The rel
 ### Known issues
 
 - With `OtlpProtocol` set to `http`, the OTLP exporter posts to the endpoint URL as given, without the
-  `/v1/{signal}` path, and the collector answers `404`. Use `grpc`. See [TELEMETRY.md](TELEMETRY.md).
+  `/v1/{signal}` path, and the collector answers `404`. Use `grpc`. See [TELEMETRY.md](docs/TELEMETRY.md).
 
 ## [0.1.3] - 2026-12-05
 

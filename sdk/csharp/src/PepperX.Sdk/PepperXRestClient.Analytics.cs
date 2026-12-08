@@ -8,7 +8,7 @@ namespace PepperX.Sdk
     using PepperX.Sdk.Models;
 
     /// <summary>
-    /// Analytics reads (<c>/v1.0/admin/analytics</c>). See ANALYTICS.md for what each view measures.
+    /// Analytics reads (<c>/v1.0/admin/analytics</c>). See docs/ANALYTICS.md for what each view measures.
     /// </summary>
     public sealed partial class PepperXRestClient
     {

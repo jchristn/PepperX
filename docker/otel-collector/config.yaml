@@ -9,7 +9,7 @@
 # Metric names: add_metric_suffixes is false, so the Prometheus names are just the OpenTelemetry
 # instrument names with dots turned into underscores (pepperx_http_server_requests, not
 # ..._requests_total). Histograms still expose _bucket / _sum / _count. This keeps the names stable and
-# predictable for the provisioned dashboards. See TELEMETRY.md.
+# predictable for the provisioned dashboards. See docs/TELEMETRY.md.
 
 receivers:
   otlp:

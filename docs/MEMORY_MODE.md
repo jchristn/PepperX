@@ -103,11 +103,11 @@ mode by accident.
 `PEPPERX_MODE=Memory` (or `Durable`) sets both fields at once and wins over the settings file. Any
 other value stops the node with `PEPPERX_MODE '<value>' is not valid: use Memory or Durable.`
 
-The repository ships `pepperx.memory.json`, a complete Memory-mode settings file. Point the server at
-it with `PEPPERX_SETTINGS_FILE`:
+The repository ships [`docker/config/memory.json`](../docker/config/memory.json), a complete
+Memory-mode settings file. Point the server at it with `PEPPERX_SETTINGS_FILE`:
 
 ```bash
-PEPPERX_SETTINGS_FILE=pepperx.memory.json dotnet run --project src/PepperX.Server
+PEPPERX_SETTINGS_FILE=docker/config/memory.json dotnet run --project src/PepperX.Server
 ```
 
 On start, the node logs a banner such as:
@@ -403,7 +403,7 @@ and the `Backups` section of `GET /v1.0/admin/stats` reports `"Applicable": fals
 
 **Container cache.** Values already live in memory, so no per-container read cache is built. Cache
 settings are accepted and stored but ignored, and `GET /v1.0/containers/{container}/cache` reports
-`"Applicable": false`. See [`CACHING.md`](CACHING.md).
+`"Applicable": false`. See [`CACHING.md`](../archive/CACHING_PLAN.md).
 
 **Snapshots.** The structured-value snapshot writer does not run; the `Snapshots` section of
 `GET /v1.0/admin/stats` reports `"Applicable": false`.
@@ -566,7 +566,7 @@ It sets `PEPPERX_MODE=Memory`, mounts `docker/config/memory.json`, and sizes the
 `mem_limit` from `PEPPERX_MEMORY_LIMIT` (default `2g`). `PEPPERX_MEMORY_MAX_BYTES` and
 `PEPPERX_MEMORY_EVICTION_POLICY` pass through to the node. The `telemetry` profile starts the stack's
 own collector, Prometheus, Tempo, Loki, and Grafana. Ports, variables, and running beside the Durable
-stack are in [`docker/README.md`](docker/README.md#memory-mode).
+stack are in [`docker/README.md`](../docker/README.md#memory-mode).
 
 ---
 
@@ -646,4 +646,4 @@ Durable mode has its own list of differences in [`RESP_API.md`](RESP_API.md) and
 - [`REST_API.md`](REST_API.md): the memory, settings, and restart routes
 - [`BACKUPS.md`](BACKUPS.md): backups (Durable mode)
 - [`TELEMETRY.md`](TELEMETRY.md): metrics, traces, and dashboards
-- [`docker/README.md`](docker/README.md): the Memory-mode compose stack
+- [`docker/README.md`](../docker/README.md): the Memory-mode compose stack

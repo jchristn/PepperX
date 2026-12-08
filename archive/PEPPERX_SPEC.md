@@ -64,8 +64,8 @@ Ask any questions necessary before writing an EXHAUSTIVE PLAN in PEPPERX_PLAN.md
 
 This file is the original brief and is kept as written. Later decisions that change it are recorded in the plans:
 
-- [PEPPERX_PLAN.md](archive/PEPPERX_PLAN.md) is the v0.1 implementation plan and decision log.
-- [V020_PLAN.md](archive/V020_PLAN.md) is the v0.2.0 plan: native Redis data types (including the Redis 8 types and the Query Engine) in two modes, Durable (PostgreSQL and extent files, as described above) and Memory (one node, everything in process memory, no persistence), plus backups.
+- [PEPPERX_PLAN.md](PEPPERX_PLAN.md) is the v0.1 implementation plan and decision log.
+- [V020_PLAN.md](V020_PLAN.md) is the v0.2.0 plan: native Redis data types (including the Redis 8 types and the Query Engine) in two modes, Durable (PostgreSQL and extent files, as described above) and Memory (one node, everything in process memory, no persistence), plus backups.
 - [HA_PLAN.md](HA_PLAN.md) evaluates Switchboard as the load balancer for a high-availability compose variant (not started).
 
 Three v0.2.0 decisions amend the brief above:

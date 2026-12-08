@@ -1,0 +1,195 @@
+# PepperX High Availability
+
+A Durable-mode PepperX cluster is a set of stateless nodes that share one PostgreSQL database and one
+extent store. Any node can serve any request for any object, so the nodes are interchangeable: put a
+load balancer in front of them and losing a node costs capacity, not data or availability.
+
+This document describes the highly available deployment in [`docker/compose.yaml`](../docker/compose.yaml):
+PepperX nodes behind [Switchboard](https://github.com/jchristn/switchboard) v7. It covers how each
+protocol is balanced, what happens when a node fails, what is shared across nodes and what stays on
+one node, and what to change for production. For day-to-day procedures (scaling, rolling restarts,
+upgrades) see [OPERATIONS.md](OPERATIONS.md).
+
+Memory mode is not covered here: a Memory-mode node shares nothing and must run alone
+([MEMORY_MODE.md](MEMORY_MODE.md)).
+
+## Topology
+
+```
+             clients, browsers, operators
+                           │
+   8000 REST  8001 S3  8002 WS  8003 MCP  8004 MCP/TCP  6379 RESP     (data plane)
+   9000 Switchboard management   3000 / 3001 / 3002 web UIs           (management)
+                           │
+                  ┌────────┴────────┐
+                  │   Switchboard   │
+                  └────────┬────────┘
+           ┌───────────────┼───────────────┐
+        node-1          node-2   ...    node-N        PepperX, Durable mode, stateless
+           └───────────────┼───────────────┘
+        PostgreSQL: metadata, coordination, pub/sub      extent store: payloads, shared
+```
+
+| Component | Role | Shared state |
+|---|---|---|
+| **PepperX nodes** | Serve REST, S3, WebSockets, MCP (HTTP and TCP), and RESP | None of their own. Connection state (a RESP `MULTI`, a subscription, an MCP session) lives on the node holding the connection |
+| **PostgreSQL** | Container and object metadata, data-type members, cluster membership, read leases, pub/sub fan-out (`LISTEN`/`NOTIFY`), and Switchboard's configuration in its own database | Authoritative |
+| **Extent store** | Object payloads and data-type snapshots, as self-describing extent files | Every node mounts the same store |
+| **Switchboard** | One listener per PepperX port. Health checks, load balancing, failover, draining, PROXY protocol | Its configuration is in `sb.json` and its database |
+
+Clients keep PepperX's own port layout and only change the host name, so SDKs, Redis clients, S3 tools,
+and MCP clients need no other change.
+
+## How each protocol is balanced
+
+| Surface | Switchboard listener | Balancing | Notes |
+|---|---|---|---|
+| REST | `rest`, HTTP 8000 | Round robin per request | No body limit; 60-second idle timeout instead of a total timeout, so large uploads stream |
+| S3 | `s3`, HTTP 8001 | Round robin per request | As REST. A multipart upload's parts may land on different nodes; that is fine, because parts are staged on the shared extent store |
+| WebSockets | `ws`, HTTP 8002 | Round robin per connection | A connection stays on one node; its subscriptions receive events from every node |
+| MCP over HTTP | `mcp`, HTTP 8003 | Round robin, with affinity learned from `MCP-Session-Id` | A session lives on the node that issued it at `initialize`. Switchboard records which node issued each session ID and sends that session's requests back to it |
+| MCP over TCP | `mcp-tcp`, TCP 8004 | Least connections, per connection | No idle timeout |
+| RESP | `resp`, TCP 6379 | Least connections, per connection | No idle timeout, so subscribers and `BLPOP` callers are not cut |
+
+Balancing per connection is correct for the stateful protocols. A RESP connection's `SELECT`, `MULTI`,
+`WATCH`, subscriptions, and blocked commands, and an MCP over TCP session, all stay on the node the
+connection reached, for the life of the connection.
+
+### What is shared across nodes
+
+These work the same whichever node a client reaches:
+
+- **Every read and write.** Metadata is in PostgreSQL and payloads are in the shared extent store, so a
+  write through one node is visible at once through every other.
+- **RESP pub/sub.** A `PUBLISH` on one node reaches subscribers on every node, through PostgreSQL
+  `LISTEN`/`NOTIFY`.
+- **`WATCH`** sees writes from every node and every protocol.
+- **Blocking commands** (`BLPOP`, `BRPOP`, `XREAD BLOCK`, and the others) wake for a push made on any
+  node.
+- **Object notifications** over WebSockets fan out across nodes (`Notifications.ClusterFanout`).
+- **Deletes** wait for reads in progress on every node before the payload is destroyed, through read
+  leases in the database (`Cluster.DeleteCoordinationMode` `Cluster`).
+- **The object cache** is per node but never stale: a cached hit is checked against the database
+  before it is served ([CACHING.md](CACHING.md)).
+- **Analytics** are recorded by each node into PostgreSQL and merged at query time, so the dashboard
+  shows the whole cluster ([ANALYTICS.md](ANALYTICS.md#clusters)).
+
+### What stays on one node
+
+- `CONFIG SET` changes the node that received it only and is not saved. Use the settings file for
+  lasting changes.
+- `CLIENT LIST`, `CLIENT KILL`, `CLIENT UNBLOCK`, and `CLIENT INFO` see the connections of one node.
+- `GET /v1.0/containers/{container}/cache` statistics are those of the node that answered.
+- MCP over HTTP sessions, as described above.
+
+## Health checks and failover
+
+Switchboard checks `GET /v1.0/api/health` on each node every 2 seconds. Two failures in a row mark the
+node unhealthy, and two passes mark it healthy again. A node's S3, WebSockets, MCP, and RESP instances
+take their health from its REST check (`HealthFrom`), so a node leaves and rejoins every surface
+together.
+
+When a node stops:
+
+| What | What happens |
+|---|---|
+| A new HTTP request | Goes to another node. A request that could not connect to a node at all is retried on another node, whatever its method; an idempotent request is also retried after other failures (`MaxRetries` 1). Detection takes no health check: the failed connect fails over at once |
+| An HTTP request in progress on the stopped node | Fails if it is not idempotent and the node had already received it. The client retries it |
+| A WebSocket connection to that node | Closes. The client reconnects, reaches another node, and subscribes again |
+| An MCP over HTTP session issued by that node | Is lost. The client's next request fails, and it runs `initialize` again |
+| A RESP or MCP over TCP connection to that node | Closes. Redis clients and MCP clients reconnect, and Switchboard connects them to a healthy node |
+| Data | Nothing is lost. Everything committed is in PostgreSQL and the extent store |
+| Cluster state | The node's read leases expire after `Cluster.ReadLeaseTtlSeconds` (30), so a delete waiting on a read the node was serving goes ahead. After `Cluster.NodeDeadAfterSeconds` (60) with no heartbeat, `GET /v1.0/admin/nodes` lists it as dead until the janitor reaps it |
+
+When the node comes back, it passes two health checks (about 4 seconds) and takes traffic again.
+
+A new node works the same way: Switchboard resolves the compose service name `node` every 5 seconds,
+adds one origin instance per address, and sends it traffic once it passes two health checks.
+
+## PROXY protocol
+
+At the TCP level, a node sees Switchboard as the source of every RESP and MCP over TCP connection.
+`CLIENT LIST`, per-client rate limits on MCP over TCP, and RESP analytics would then all show one client.
+PROXY protocol v2 fixes this: Switchboard sends a short binary header with the real client address
+before the first byte of data, and the node uses that address.
+
+PepperX's side, in the settings file or environment:
+
+```json
+"Resp": { "ProxyProtocol": { "Enabled": true, "TrustedProxies": [ "172.16.0.0/12" ], "HeaderTimeoutMs": 5000 } },
+"Mcp":  { "ProxyProtocol": { "Enabled": true, "TrustedProxies": [ "172.16.0.0/12" ], "HeaderTimeoutMs": 5000 } }
+```
+
+```bash
+PEPPERX_RESP_PROXY_PROTOCOL=true      PEPPERX_RESP_TRUSTED_PROXIES=172.16.0.0/12
+PEPPERX_MCP_TCP_PROXY_PROTOCOL=true   PEPPERX_MCP_TCP_TRUSTED_PROXIES=172.16.0.0/12
+```
+
+Switchboard's side, on each TCP endpoint in `sb.json`: `"ProxyProtocol": "V2"`.
+
+The header is honoured only from addresses in `TrustedProxies`, so a client cannot claim another
+address. A trusted peer may still connect without a header, as a health check does. A malformed header,
+or one that does not arrive within `HeaderTimeoutMs`, closes the connection. Turning it on in PepperX
+first and in Switchboard second is safe in that order. The reverse order is not: a node that does not
+accept the header closes every connection that starts with one. PepperX v0.2.0 does not accept it, so
+`docker/switchboard/sb.json` ships with `None`. The protocol details are in
+[RESP_API.md](RESP_API.md#behind-a-tcp-load-balancer-proxy-protocol-v2).
+
+HTTP surfaces do not need it: Switchboard adds `X-Forwarded-For` to proxied HTTP requests.
+
+## Single points of failure
+
+The compose stack makes the PepperX tier highly available. It runs on one Docker host, so these are
+still single:
+
+| Component | In compose | For production |
+|---|---|---|
+| **PostgreSQL** | One container | A replicated PostgreSQL with automatic failover (a managed service, or Patroni with a virtual IP or a proxy in front). Point `Database.Hostname` at its writer endpoint. Requests made during a failover fail, and clients retry them |
+| **Extent store** | One Docker volume | A shared file system that every node mounts at the same path, on storage that survives a host (NFS, Amazon EFS, Azure Files, CephFS). Every node must see every other node's writes. Run the smoke and load tests against it before trusting it |
+| **Switchboard** | One container, restarted automatically | Two or more instances on one Switchboard database, with the same `SecretEncryptionKey`, behind a virtual IP (keepalived), DNS, or a cloud TCP load balancer. Set `SharedState.Store` so instances share learned MCP session affinity. See Switchboard's `docs/HIGH_AVAILABILITY.md` |
+| **The host** | One | Run nodes on several hosts. With no shared DNS name, list one origin per node in `sb.json` instead of `ExpandAddresses` |
+
+Losing the database is recoverable: the extent files are self-describing, and a rehydrate rebuilds the
+metadata from them. Losing the extent store loses the data. Protect it first ([BACKUPS.md](BACKUPS.md),
+[OPERATIONS.md](OPERATIONS.md#backups)).
+
+## Switchboard configuration
+
+[`docker/switchboard/sb.json`](../docker/switchboard/sb.json) is the complete configuration. The choices
+that matter for PepperX:
+
+| Setting | Value | Why |
+|---|---|---|
+| `Origins[].Hostname` | `node` with `Connection.ExpandAddresses` and `DnsRefreshSeconds` 5 | One origin instance per replica of the compose service; scaling needs no change |
+| `pepperx-rest` health check | `GET /v1.0/api/health` every 2000 ms, thresholds 2 and 2 | Answers only when the node can serve |
+| `HealthFrom` on the other five origins | `pepperx-rest` | A node's surfaces fail over and drain together |
+| `MaxParallelRequests` | 256 per instance | The default of 10 would queue S3 and REST traffic |
+| `MaxRequestBodySize` (REST, S3) | `0` (no limit) | PepperX enforces `Storage.MaxObjectBytes` itself |
+| `Timeouts.IdleTimeoutMs` (REST, S3) | 60000 | Large transfers are limited by inactivity, not total time |
+| `MaxRetries` | 1 | Connect failures retry on another node for every method |
+| `OPTIONS` routes (REST, S3, MCP) | Proxied | PepperX answers its own CORS preflights; Switchboard's CORS policy stays off |
+| MCP `Affinity` | Learned from the `MCP-Session-Id` response header, TTL 3600 s | Sessions stay on the issuing node |
+| TCP endpoints | `LeastConnections`, `IdleTimeoutMs` 0, `DrainTimeoutMs` 300000 | Long-lived connections are never cut by Switchboard, and a drain waits up to 5 minutes for them |
+| `dashboard`, `grafana`, `switchboard-ui` listeners | 3000, 3001, 3002 | The web UIs are reachable from outside, through Switchboard, with no other published port |
+
+## Validation
+
+The stack was validated on 2026-12-08 with Switchboard v7.0.0 and a PepperX server built from `main`
+(PROXY protocol support, and the S3 single-upload limit raised to `Storage.MaxObjectBytes`). It ran on
+custom ports (18000-18004, 16379, 19000, 13000-13002) under its own project name, beside other stacks:
+
+| Test | Result |
+|---|---|
+| `smoke.py smoke --s3-mib 256`: every surface, plus 256 MiB S3 single, S3 multipart, and REST uploads checked by SHA-256 | All passed |
+| `smoke.py load` for 150 s while one node was stopped for 30 s and started again, then the cluster was scaled from 2 to 3 nodes | 0 failures in about 11,600 operations on 8 surfaces |
+| PROXY protocol v2 turned on in Switchboard; `smoke.py client-list` | `CLIENT LIST` showed the client's own address, not Switchboard's |
+| `smoke.py load` for 240 s while the node holding the most RESP connections was killed (`docker kill`) and started 40 s later, then `rolling-restart.sh` restarted all 3 nodes | 0 failed operations in about 18,000. MCP over TCP reconnected twice, each within 1 second, when its node restarted; RESP clients reconnected without an error |
+| MCP over TCP sessions under load for longer than 40 seconds | Stayed open (the test client answers the server's pings; see [MCP_API.md](MCP_API.md#keepalive-pings)) |
+| Grafana through Switchboard | The `PepperX` folder and the four `Switchboard` folders provisioned, with metrics from both |
+
+## See also
+
+- [OPERATIONS.md](OPERATIONS.md): scaling, rolling restarts, upgrades, backups, monitoring
+- [`docker/README.md`](../docker/README.md): the stack, its variables, and the smoke tests
+- [CACHING.md](CACHING.md): the per-node object cache and its coherence
+- [`archive/HA_PLAN.md`](../archive/HA_PLAN.md): the evaluation and plan this deployment came from

@@ -181,7 +181,7 @@ px_eq "--scan --pattern" "scan:1 scan:2 scan:3" "$OUT"
 # --- mass insert from stdin ----------------------------------------------------
 # redis-cli --pipe is not used: it ends its stream with a bare CRLF (an empty
 # inline command) that PepperX answers by closing the connection, because inline
-# commands are not supported yet (RESP_API.md). Plain stdin mode sends each line
+# commands are not supported yet (docs/RESP_API.md). Plain stdin mode sends each line
 # as a RESP array.
 : > "$PX_WORK/mass.txt"
 for i in $(seq 1 1000); do printf 'SET pipe:%d %d\n' "$i" "$i" >> "$PX_WORK/mass.txt"; done

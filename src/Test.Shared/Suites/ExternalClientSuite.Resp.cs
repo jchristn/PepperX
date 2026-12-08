@@ -69,7 +69,7 @@ namespace Test.Shared.Suites
                 if (!await BlankLinesIgnoredAsync(c))
                 {
                     // D38: redis-cli ends --pipe with "\r\n" before its closing ECHO, and Redis ignores the blank line.
-                    // RedisRespServer 0.2.2 does not (RESP_API.md, protocol notes): it drops the connection, and with it
+                    // RedisRespServer 0.2.2 does not (docs/RESP_API.md, protocol notes): it drops the connection, and with it
                     // the commands still queued. Until the library release lands, assert exactly that, so the case flips
                     // to the full check below on its own.
                     Check.Equal(1, pipe.ExitCode, "--pipe fails while blank lines are not ignored (D38): " + pipe.Describe());

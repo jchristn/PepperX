@@ -1,0 +1,399 @@
+# PepperX Operations
+
+How to run PepperX day to day: deploying it, configuring it, scaling, restarting and upgrading nodes
+without downtime, backing up, monitoring, and troubleshooting. The commands use the Docker stack in
+[`docker/`](../docker/), but every procedure also applies to nodes you run another way.
+
+For the cluster design and its failure behavior, see [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md).
+
+## Contents
+
+- [Deployment shapes](#deployment-shapes)
+- [Configuration](#configuration)
+- [Health and cluster membership](#health-and-cluster-membership)
+- [Scaling](#scaling)
+- [Rolling restarts and draining](#rolling-restarts-and-draining)
+- [Upgrading](#upgrading)
+- [Backups](#backups)
+- [Persistence and recovery](#persistence-and-recovery)
+- [Monitoring](#monitoring)
+- [Factory reset](#factory-reset)
+- [Verifying protocol reachability](#verifying-protocol-reachability)
+- [Release checks](#release-checks)
+- [Troubleshooting](#troubleshooting)
+- [Security](#security)
+
+---
+
+## Deployment shapes
+
+| Shape | How | Use it for |
+|---|---|---|
+| **Highly available, Durable** | `docker/compose.yaml`: Switchboard in front of `PEPPERX_NODES` nodes (2 by default), PostgreSQL, and the shared extent volume | The default. Anything you want to keep running |
+| **Single Durable node** | `PEPPERX_NODES=1` in `docker/.env` (Switchboard stays in front), or one node of your own against PostgreSQL | Small installations. No failover, and no rolling restarts |
+| **Memory** | `docker/compose.memory.yaml`: one node, nothing persisted | Caches, tests, and data you can lose ([MEMORY_MODE.md](MEMORY_MODE.md)) |
+| **From source** | `dotnet run --project src/PepperX.Server` | Development |
+
+A node started from source with no settings file writes `pepperx.json` with the defaults (Durable mode,
+PostgreSQL on `localhost:5432`, database, user, and password `pepperx`) and then starts on it. Edit
+that file, or point `PEPPERX_SETTINGS_FILE` at another one.
+
+Growing from one node to several needs no migration: start more nodes against the same database and
+extent store. Every node must see the same extent store; nodes on separate volumes serve `404`s for
+each other's objects.
+
+---
+
+## Configuration
+
+### The settings file
+
+A node reads `pepperx.json` from its working directory once, at startup (`/app/pepperx.json` in the
+image), or the file named by `PEPPERX_SETTINGS_FILE`. In `docker/compose.yaml` every node mounts
+[`docker/config/node.json`](../docker/config/node.json); see
+[`docker/config/README.md`](../docker/config/README.md).
+
+Settings that can change without editing the file:
+
+- **The dashboard's Settings page** (`PUT /v1.0/admin/settings`) edits a curated subset (log level,
+  checksum verification, delete coordination, request history, analytics, memory limits) and saves it
+  to the file. Most apply at once on the node that received the change; the response lists the ones
+  that need a restart. In the compose stack every node shares the file, so restart all of them (a
+  [rolling restart](#rolling-restarts-and-draining)) to apply a change everywhere.
+- **RESP `CONFIG SET`** changes the node that received it only and is lost on restart.
+
+Keep production settings out of the repository and mount your own file:
+
+```yaml
+volumes:
+  - /etc/pepperx/production.json:/app/pepperx.json
+```
+
+### Environment variables
+
+Each overrides the matching setting at startup.
+
+| Variable | Setting |
+|---|---|
+| `PEPPERX_SETTINGS_FILE` | The settings file path |
+| `PEPPERX_MODE` | `Memory` or `Durable`: sets `Storage.Driver` and `Database.Type` together |
+| `PEPPERX_NODE_ID` | `Cluster.NodeId` (leave unset; each node generates one) |
+| `PEPPERX_DB_HOSTNAME`, `PEPPERX_DB_PORT`, `PEPPERX_DB_DATABASE`, `PEPPERX_DB_USERNAME`, `PEPPERX_DB_PASSWORD` | `Database.*` |
+| `PEPPERX_STORAGE_ROOT` | `Storage.Disk.RootDirectory` |
+| `PEPPERX_REST_PORT`, `PEPPERX_S3_PORT`, `PEPPERX_WS_PORT`, `PEPPERX_MCP_HTTP_PORT`, `PEPPERX_MCP_TCP_PORT`, `PEPPERX_RESP_PORT` | Listener ports |
+| `PEPPERX_RESP_PROXY_PROTOCOL`, `PEPPERX_RESP_TRUSTED_PROXIES` | `Resp.ProxyProtocol` ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol)) |
+| `PEPPERX_MCP_TCP_PROXY_PROTOCOL`, `PEPPERX_MCP_TCP_TRUSTED_PROXIES` | `Mcp.ProxyProtocol` |
+| `PEPPERX_TELEMETRY_ENABLED`, `PEPPERX_TELEMETRY_OTLP_ENDPOINT`, `PEPPERX_TELEMETRY_OTLP_PROTOCOL` | `Telemetry.*` ([TELEMETRY.md](TELEMETRY.md)) |
+| `PEPPERX_ANALYTICS_ENABLED` | `Analytics.Enabled` ([ANALYTICS.md](ANALYTICS.md)) |
+| `PEPPERX_EXPIRY_SWEEPER_ENABLED`, `PEPPERX_EXPIRY_SWEEP_INTERVAL_SECONDS`, `PEPPERX_EXPIRY_SWEEP_BATCH_SIZE` | `Expiry.*` |
+| `PEPPERX_NOTIFICATIONS_ENABLED` | `Notifications.Enabled` |
+| `PEPPERX_BACKUP_RETENTION_DAYS`, `PEPPERX_BACKUP_MAX_BACKUPS` | `Backups.*` ([BACKUPS.md](BACKUPS.md)) |
+| `PEPPERX_MEMORY_MAX_BYTES`, `PEPPERX_MEMORY_EVICTION_POLICY` | `Storage.Memory.*` ([MEMORY_MODE.md](MEMORY_MODE.md)) |
+| `PEPPERX_MAX_JSON_DOCUMENT_BYTES`, `PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD`, `PEPPERX_PENDING_EXTENT_TIMEOUT_SECONDS` | `Storage.*` limits |
+
+Invalid settings stop the node at startup with a line naming the field and the fix.
+
+### Limits worth knowing
+
+| Setting | Default | Effect |
+|---|---|---|
+| `Storage.MaxObjectBytes` | 5 GiB | Largest object on every protocol, including an S3 single `PutObject`; larger S3 objects need a multipart upload |
+| `Resp.MaxValueBytes` | 64 MiB | Largest value a RESP command may write |
+| `Websocket.MaxMessageBytes` | 128 MiB | Largest WebSocket message |
+| `Mcp.MaxInlineBytes` | 8 MiB | Largest object an MCP tool returns inline |
+| `Database.MaxPoolSize` | 100 | PostgreSQL connections per node. Nodes × pool size must fit within PostgreSQL's `max_connections` |
+
+---
+
+## Health and cluster membership
+
+| Check | What it tells you |
+|---|---|
+| `GET /v1.0/api/health` | The node can serve: `200` with its mode. This is what Switchboard and the compose health check use |
+| `GET /v1.0/admin/nodes` | Every node registered in the database, with its last heartbeat and `IsAlive` |
+| Switchboard `GET /_sb/v1.0/origins/pepperx-rest/health` | Each node as Switchboard sees it: health, latency, connections, drain state |
+
+```bash
+curl -s http://localhost:8000/v1.0/api/health
+curl -s http://localhost:8000/v1.0/admin/nodes
+curl -s -H 'Authorization: Bearer sbadmin' http://localhost:9000/_sb/v1.0/origins/pepperx-rest/health
+```
+
+Nodes send a heartbeat every `Cluster.HeartbeatIntervalSeconds` (5). A node with no heartbeat for
+`Cluster.NodeDeadAfterSeconds` (60) is listed as dead until the janitor removes it. The dashboard's
+Capacity view shows the same list.
+
+---
+
+## Scaling
+
+```bash
+cd docker
+docker compose up -d --scale node=3     # add a node
+docker compose up -d --scale node=2     # remove the highest-numbered node
+```
+
+A new node registers itself, and Switchboard adds it within 5 seconds, once it passes two health
+checks. Nothing else changes: no settings, no Switchboard configuration. Running `docker compose up -d`
+without `--scale` returns to `PEPPERX_NODES`.
+
+Removing a node closes its open TCP connections, and their clients reconnect to another node. HTTP
+requests sent to it while it stops are retried on another node. To remove one with no failed attempts
+at all, [drain it](#draining-one-node) first.
+
+Each node is a separate PostgreSQL client. Check `Database.MaxPoolSize` against `max_connections`
+before adding many.
+
+---
+
+## Rolling restarts and draining
+
+```bash
+cd docker
+SB=http://localhost:9000 ./switchboard/rolling-restart.sh
+```
+
+For each node in turn, the script:
+
+1. Drains the node in Switchboard. New requests and connections go to the other nodes.
+2. Waits until it has no HTTP requests in flight and its MCP session pins have moved, or for
+   `MAX_WAIT` seconds.
+3. Restarts the container.
+4. Waits for the node's health check and a passing Switchboard check, then returns it to rotation.
+
+Open RESP and MCP over TCP connections do not hold the restart back: they close when the node restarts,
+and their clients reconnect to another node. Set `MAX_WAIT` to the TCP endpoints' `DrainTimeoutMs`
+(300 seconds) to wait for them instead. `PROJECT` names the compose project (default `pepperx`), and
+`SB_TOKEN` names the admin token (default `sbadmin`). The script requires `jq`.
+
+Use a rolling restart after editing `config/node.json`, after saving settings that need a restart, and
+to move to a new image of the same minor version ([Upgrading](#upgrading)).
+
+### Draining one node
+
+```bash
+ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' pepperx-node-2)
+curl -s -X POST -H 'Authorization: Bearer sbadmin' "http://localhost:9000/_sb/v1.0/origins/pepperx-rest%40$ip/drain"
+curl -s -H 'Authorization: Bearer sbadmin' "http://localhost:9000/_sb/v1.0/origins/pepperx-rest%40$ip/drain"   # status
+curl -s -X POST -H 'Authorization: Bearer sbadmin' "http://localhost:9000/_sb/v1.0/origins/pepperx-rest%40$ip/undrain"
+```
+
+Draining the node's REST instance drains its other surfaces with it. A drain is held by the Switchboard
+instance that received it, so with several Switchboard instances, drain on each.
+
+---
+
+## Upgrading
+
+Read the release's CHANGELOG entry first. It says whether the release changes the database schema or
+the extent format.
+
+**A release with no schema or format change** (a patch release) can be applied while the cluster
+serves:
+
+```bash
+cd docker
+# set PEPPERX_VERSION in .env
+docker compose pull node
+docker compose up -d --no-deps node
+```
+
+`docker restart`, and so `rolling-restart.sh`, keeps a container's image, so the nodes must be
+recreated to move to the pulled one. Compose recreates them all together, without waiting on health
+checks. Measured under load with two nodes: 5 of about 4,300 HTTP requests failed with `502`, and an
+MCP over TCP client reconnected after 6 seconds. RESP clients reconnected without an error. For an
+image upgrade with no failed requests, run the nodes under an orchestrator that replaces them one at a
+time and waits for health (Docker Swarm's `update_config`, a Kubernetes Deployment), behind the same
+Switchboard configuration.
+
+**A release that changes the schema or the extent format** (for example 0.1.x to 0.2.0) needs every
+node stopped first. Never run two versions against the same database at once: an older node does not
+know the newer data, and would serve it incorrectly.
+
+1. Copy both volumes ([Backups](#backups)). There is no supported downgrade: once a migration has run,
+   the way back is to restore this copy.
+2. Stop the nodes and keep the volumes: `docker compose stop node`.
+3. Set `PEPPERX_VERSION` in `.env`, then `docker compose pull` and `docker compose up -d --wait`.
+4. The first node to start applies the migrations in one transaction; the others find them applied.
+   Check:
+
+   ```bash
+   docker compose logs node | grep 'applied migration'
+   docker exec pepperx-postgres psql -U pepperx -d pepperx \
+     -c 'SELECT version, description FROM schema_migrations ORDER BY version'
+   ```
+
+New settings always have defaults, so the settings file needs no change unless you want a different
+value. `update.sh` (`update.bat` on Windows) runs `down`, `pull`, and `up` in one step.
+
+Switchboard is upgraded the same way, with `SWITCHBOARD_VERSION`. Restarting it closes every client
+connection, so do it in a maintenance window or run two Switchboard instances
+([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#single-points-of-failure)).
+
+---
+
+## Backups
+
+PepperX backups and volume copies protect against different failures.
+
+**PepperX backups** are records in the database that pin a point-in-time view of a container or the
+whole node. They copy no payloads: the extents they reference are kept on disk while any backup needs
+them. They recover from mistakes such as a deleted container or an overwritten key. They do not
+protect against losing a volume, because they live on the same volumes.
+
+```bash
+curl -X POST http://localhost:8000/v1.0/backups -H 'Content-Type: application/json' \
+  -d '{"Name":"before-cleanup","Container":"documents"}'
+curl http://localhost:8000/v1.0/backups
+curl -X POST http://localhost:8000/v1.0/backups/<id>/restore -H 'Content-Type: application/json' \
+  -d '{"TargetContainer":"documents-restored"}'
+```
+
+See [BACKUPS.md](BACKUPS.md) for the reference, retention, and restoring into a fresh database.
+
+**Volume copies** protect against losing a disk or a host. Stop writes, then copy both stores:
+
+```bash
+cd docker
+docker compose stop node
+docker exec pepperx-postgres pg_dump -U pepperx -d pepperx -Fc > pepperx-metadata.dump
+docker run --rm -v pepperx_extent-data:/data:ro -v "$PWD":/out alpine tar czf /out/pepperx-extents.tgz -C /data .
+docker compose start node
+```
+
+The extent store matters most. From it alone, a rehydrate rebuilds the database. The database dump
+alone cannot bring back payloads.
+
+---
+
+## Persistence and recovery
+
+| Volume | Contents | If it is lost |
+|---|---|---|
+| `extent-data` | Object payloads and data-type snapshots | The data is gone. Restore from a copy |
+| `postgres-data` | Metadata, members, cluster state, analytics, Switchboard's database | Recoverable: `POST /v1.0/admin/rehydrate` with `{"Mode":"Rebuild"}` reconstructs PepperX's metadata from the extent headers, with structured values as of their last snapshot. Retained extents need `rehydrate --from-backup <id>`. Switchboard's database is rebuilt from `sb.json` |
+
+`docker compose down` keeps both volumes; `docker compose down -v` destroys them. Extent files that no
+database row names are reported by the janitor and never deleted automatically. A Memory-mode node
+keeps nothing on disk.
+
+The rehydrate modes are `Verify` (report differences), `Repair` (fix them), and `Rebuild` (start from
+storage alone). They run through the REST endpoint, or on the command line in a one-off container:
+`docker compose run --rm node rehydrate --mode Verify`.
+
+---
+
+## Monitoring
+
+| Tool | What | Where |
+|---|---|---|
+| **Grafana** | PepperX dashboards (HTTP, S3, RESP, MCP, storage, database, runtime, logs, and more) and Switchboard dashboards (traffic, latency, TCP connections, origins, failover) | http://localhost:3001 ([TELEMETRY.md](TELEMETRY.md)) |
+| **Analytics** | Requests, errors, latency, throughput, top keys, and capacity from the last hour to the last month, with no telemetry stack needed | The dashboard's Analytics page, or `GET /v1.0/admin/analytics/*` ([ANALYTICS.md](ANALYTICS.md)) |
+| **Request history** | Every REST request with its status and timings | The dashboard's Request history page |
+| **Switchboard dashboard** | Origins, health, drain state, live traffic | http://localhost:3002 |
+| **Logs** | `docker compose logs -f node`, `docker compose logs -f switchboard`, or Loki in Grafana | |
+
+What to alert on:
+
+- A node not healthy in Switchboard, or `IsAlive` false in `GET /v1.0/admin/nodes`.
+- A rise in 5xx responses or in p99 latency (`PepperX - Overview`, Switchboard's `00 Overview`).
+- Free space on the extent store (`DiskFreeBytes` in analytics, `PepperX - Storage`).
+- PostgreSQL connections close to `max_connections`, and slow queries (`PepperX - Database`).
+- Snapshot lag for structured values (`PepperX - Data Types`).
+- In Memory mode, memory used against the limit and out-of-memory rejections (`PepperX - Memory`).
+
+---
+
+## Factory reset
+
+```bash
+cd docker
+./factory/reset.sh                    # destroy the stack and its volumes, start it empty, and seed sample data
+./factory/reset.sh --empty            # the same, without the seed data
+./factory/reset.sh --memory           # the Memory stack
+```
+
+`reset.bat` takes the same options on Windows. This deletes every object. It is for development and
+demonstrations.
+
+---
+
+## Verifying protocol reachability
+
+Run this after changing any listener configuration. Ports come from `docker/.env`.
+
+```bash
+curl -fsS http://localhost:8000/v1.0/api/health && echo "REST ok"
+curl -fsS -o /dev/null http://localhost:8001/ && echo "S3 ok"
+redis-cli -p 6379 PING
+curl -fsS http://localhost:8003/mcp \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' | head -c 80
+curl -s -o /dev/null -w '%{http_code}\n' --max-time 3 \
+  -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+  -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+  http://localhost:8002/                                           # expects 101
+```
+
+`docker/smoke/smoke.py smoke` checks every surface end to end, including large uploads
+([`docker/README.md`](../docker/README.md#smoke-and-load-tests)).
+
+A refused connection on one surface while REST answers usually means that listener's `Hostname` is not
+`"*"` in the node's settings: in a container it must be.
+
+---
+
+## Release checks
+
+Checked by hand before a release, against the highly available stack and the Memory stack.
+
+**Highly available stack:** `smoke.py smoke` passes. `smoke.py load` shows no failures while one node is
+stopped and started, while the stack scales from 2 to 3 nodes, and during `rolling-restart.sh`.
+
+**RedisInsight**, connected to `localhost:6379` (through Switchboard) and `localhost:6381` (Memory):
+
+- [ ] The connection opens without warnings, and the database list shows `db0` to `db15`.
+- [ ] The browser lists keys, filters by pattern and by type, and shows TTLs.
+- [ ] Strings: view, edit, set and remove a TTL.
+- [ ] Hashes: add, edit, and delete fields; per-field TTLs show and can be set.
+- [ ] Lists: push at both ends, edit an element, remove elements.
+- [ ] Sets and sorted sets: add and remove members; edit a score.
+- [ ] Streams: entries show with their IDs; consumer groups and pending entries show.
+- [ ] JSON: the tree view loads, edits a nested value, adds and removes a key.
+- [ ] Bloom, Cuckoo, Count-min, Top-K, t-digest, time series, and vector sets show their type and
+  their `INFO`.
+- [ ] The workbench runs `FT.CREATE`, `FT.SEARCH`, and `FT.INFO`, and the search view lists the index.
+- [ ] Deleting a key of each type works, and a key written over REST appears after a refresh.
+
+---
+
+## Troubleshooting
+
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| Reads `404` intermittently behind the load balancer | Nodes on different extent stores | Mount the same store on every node |
+| A node exits at startup with a settings error | An invalid or contradictory setting | The log line names the field and the fix |
+| `502` from Switchboard on every request | No healthy node | `docker compose ps`, then `docker compose logs node` |
+| `CLIENT LIST` shows one address for every client | PROXY protocol is off | [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol) |
+| Every RESP connection closes at once after turning on PROXY protocol | Switchboard sends the header and the node does not accept it (PepperX v0.2.0, or `Enabled` false, or Switchboard's address not in `TrustedProxies`) | Turn it on in PepperX first, then in Switchboard |
+| An MCP over TCP client is disconnected about 40 seconds after `initialize` | The client does not answer the server's pings | Answer `ping` requests ([MCP_API.md](MCP_API.md#keepalive-pings)) |
+| An MCP over HTTP client gets "session not found" | Its session's node was restarted | The client runs `initialize` again; MCP SDKs do this |
+| S3 upload refused with `EntityTooLarge` | The object is larger than `Storage.MaxObjectBytes` (or 128 MiB on PepperX v0.2.0) | Use a multipart upload, or raise the limit |
+| The dashboard's connect screen cannot reach the server | `PEPPERX_DASHBOARD_SERVER_URL` is not reachable from the browser | Use the REST address the browser can reach (`http://127.0.0.1:8000`) |
+| PostgreSQL `too many clients` | Nodes × `Database.MaxPoolSize` exceeds `max_connections` | Lower the pool size or raise `max_connections` |
+
+---
+
+## Security
+
+PepperX has no authentication of its own: it is backend infrastructure meant to sit behind a service
+that does its own access control. In the Docker stack:
+
+- Only Switchboard publishes ports. Put authentication there (API keys or JWT validation on the
+  endpoints) before exposing the data plane, or keep it on a private network.
+- Change Switchboard's `AdminToken` and `SecretEncryptionKey` in `switchboard/sb.json`, the PostgreSQL
+  passwords (in `compose.yaml`, `config/node.json`, `postgres-init/`, and `sb.json`), and Grafana's
+  admin password. The committed values are public.
+- Trust only your load balancers' addresses in `TrustedProxies`.
+
+See [Security](../README.md#security).

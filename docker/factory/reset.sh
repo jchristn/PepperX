@@ -46,12 +46,13 @@ if [ "$MEMORY" -eq 1 ]; then
   NODE1_RESP="$(env_value PEPPERX_MEMORY_RESP_PORT 6381)"
   DASHBOARD="$(env_value PEPPERX_MEMORY_DASHBOARD_PORT 3010)"
 else
+  # Durable: the nodes behind Switchboard; every port below is a Switchboard listener.
   COMPOSE=(docker compose)
-  NODE="node1"
-  NODE1_REST="$(env_value PEPPERX_NODE1_REST_PORT 8000)"
-  NODE1_S3="$(env_value PEPPERX_NODE1_S3_PORT 8001)"
-  NODE1_RESP="$(env_value PEPPERX_NODE1_RESP_PORT 6379)"
-  NODE2_REST="$(env_value PEPPERX_NODE2_REST_PORT 8010)"
+  NODE="node"
+  NODE1_REST="$(env_value PEPPERX_REST_PORT 8000)"
+  NODE1_S3="$(env_value PEPPERX_S3_PORT 8001)"
+  NODE1_RESP="$(env_value PEPPERX_RESP_PORT 6379)"
+  MANAGEMENT="$(env_value PEPPERX_MANAGEMENT_PORT 9000)"
   DASHBOARD="$(env_value PEPPERX_DASHBOARD_PORT 3000)"
 fi
 HEALTH_URL="http://localhost:${NODE1_REST}/v1.0/api/health"
@@ -98,6 +99,7 @@ if [ "$MEMORY" -eq 1 ]; then
   echo "  node REST  http://localhost:${NODE1_REST}"
   echo "  Memory mode keeps nothing: restarting the node container empties it."
 else
-  echo "  node1 REST http://localhost:${NODE1_REST}    node2 REST http://localhost:${NODE2_REST} (cluster profile)"
+  echo "  REST       http://localhost:${NODE1_REST} (Switchboard, every node)"
+  echo "  Switchboard management  http://localhost:${MANAGEMENT}"
 fi
 echo "  S3         http://localhost:${NODE1_S3}    RESP  localhost:${NODE1_RESP}"

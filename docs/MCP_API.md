@@ -18,7 +18,7 @@ Two transports, both serving the same 29 tools:
 ## Contents
 
 - [Binding](#binding)
-- [Connecting](#connecting)
+- [Connecting](#connecting) ([keepalive pings](#keepalive-pings))
 - [Tools](#tools)
 - [Structured values](#structured-values)
 - [Commands and transactions](#commands-and-transactions)
@@ -49,6 +49,21 @@ The shipped Docker configuration already does this. On Windows, binding all inte
 The HTTP listener is built on `HttpListener`, which matches a request's `Host` header against the
 bound name. With `*` any `Host` is accepted; with a specific hostname the `Host` header must name it
 (another name gets `404`), as for the WebSocket listener. The TCP transport has no `Host` header.
+
+### Behind a TCP load balancer (PROXY protocol v2)
+
+Behind a TCP load balancer, every MCP over TCP connection comes from the load balancer, so the per-address rate
+limits would treat all clients as one. A load balancer that sends a PROXY protocol v2 header can carry the
+client's real address. It is off by default and applies to the TCP transport only:
+
+```json
+"Mcp": { "ProxyProtocol": { "Enabled": true, "TrustedProxies": [ "172.16.0.0/12" ], "HeaderTimeoutMs": 5000 } }
+```
+
+`PEPPERX_MCP_TCP_PROXY_PROTOCOL` and `PEPPERX_MCP_TCP_TRUSTED_PROXIES` set the same values. The header is honoured
+only from an address in `TrustedProxies`; a trusted address may connect without one; a malformed or incomplete
+header closes the connection. See the RESP API's
+[Behind a TCP load balancer](RESP_API.md#behind-a-tcp-load-balancer-proxy-protocol-v2) for the full rules.
 
 ---
 
@@ -143,6 +158,16 @@ with error `-32020`. An unknown revision returns `-32022` with the list of suppo
 are all PepperX serves. The `prompts/*`, `resources/*`, `completion/complete`, and `logging/setLevel`
 methods answer `-32601` (method not found), as any method outside the declared capabilities does.
 
+
+### Keepalive pings
+
+On MCP over TCP, the server sends a `ping` request to each client that completed `initialize` every
+30 seconds, and closes the connection when a ping is not answered within 10 seconds (MCP treats a ping
+timeout as a connection failure). A client must answer `{"jsonrpc":"2.0","id":<the ping's id>,"result":{}}`
+even while it is waiting for the reply to one of its own requests: the ping can arrive between its
+request and the reply. MCP SDKs do this for you. A hand-written client that reads only the reply it is
+waiting for, and drops everything else, is closed about 40 seconds after `initialize`, however busy it is.
+The smoke test in [`docker/smoke/smoke.py`](../docker/smoke/smoke.py) shows the loop.
 ---
 
 ## Tools

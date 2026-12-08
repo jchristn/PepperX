@@ -105,7 +105,7 @@ total), throughput, connections, capacity, keyspace counters, and hot spots, ove
 week, or month. It reads only the rollups of Phase M25 from `GET /v1.0/admin/analytics/{series,
 breakdown,histogram,gauges,live,slow-requests,top-keys,catalog}` through `ApiClient.analytics*()`
 methods, one per route, with the field names of the M25.6 contract; the catalog fills the filters.
-What the numbers mean, per protocol, is in [`ANALYTICS.md`](../ANALYTICS.md).
+What the numbers mean, per protocol, is in [`ANALYTICS.md`](../docs/ANALYTICS.md).
 
 **Routes.** `/analytics` redirects to `/analytics/protocols`, and an unknown view does too. `/requests`
 redirects to `/analytics/requests`; both keep the query string, so old links land on the same data.

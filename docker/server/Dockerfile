@@ -15,7 +15,6 @@ WORKDIR /build
 COPY src/Directory.Build.props ./src/
 COPY src/PepperX.Core/PepperX.Core.csproj ./src/PepperX.Core/
 COPY src/PepperX.Server/PepperX.Server.csproj ./src/PepperX.Server/
-COPY pepperx.json ./
 
 RUN dotnet restore src/PepperX.Server/PepperX.Server.csproj
 

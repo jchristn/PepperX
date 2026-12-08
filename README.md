@@ -45,15 +45,15 @@ copy, so there is nothing to synchronize.
 
 | Protocol | Port | Use it for |
 |---|---|---|
-| [**REST**](REST_API.md) | 8000 | The complete surface. Application backends, admin tooling, and anything that speaks HTTP and JSON. Reads and writes every data type as JSON, and runs data-type commands and transactions without a Redis client. Ships an OpenAPI document and Swagger UI. |
-| [**S3**](S3_API.md) | 8001 | Object storage for anything already built on S3 (data pipelines, backup and archive targets, existing S3 applications), using the AWS CLI and SDKs unchanged, including multipart upload for large objects. |
-| [**Redis RESP**](RESP_API.md) | 6379 | Code that already speaks Redis: strings, every core and Redis 8 data type, the Query Engine, transactions, pub/sub, keyspace notifications, and blocking commands. |
-| [**WebSockets**](WEBSOCKETS_API.md) | 8002 | REST-equivalent operations over one long-lived connection, plus change notifications, for services doing high request volume without per-call HTTP overhead. |
-| [**MCP**](MCP_API.md) | 8003 / 8004 | Tool access for LLM agents: store, read, search, and run data-type commands as discoverable tool calls, each with a full JSON Schema. |
+| [**REST**](docs/REST_API.md) | 8000 | The complete surface. Application backends, admin tooling, and anything that speaks HTTP and JSON. Reads and writes every data type as JSON, and runs data-type commands and transactions without a Redis client. Ships an OpenAPI document and Swagger UI. |
+| [**S3**](docs/S3_API.md) | 8001 | Object storage for anything already built on S3 (data pipelines, backup and archive targets, existing S3 applications), using the AWS CLI and SDKs unchanged, including multipart upload for large objects. |
+| [**Redis RESP**](docs/RESP_API.md) | 6379 | Code that already speaks Redis: strings, every core and Redis 8 data type, the Query Engine, transactions, pub/sub, keyspace notifications, and blocking commands. |
+| [**WebSockets**](docs/WEBSOCKETS_API.md) | 8002 | REST-equivalent operations over one long-lived connection, plus change notifications, for services doing high request volume without per-call HTTP overhead. |
+| [**MCP**](docs/MCP_API.md) | 8003 / 8004 | Tool access for LLM agents: store, read, search, and run data-type commands as discoverable tool calls, each with a full JSON Schema. |
 
 ### Two modes
 
-Every node runs in one of two modes, chosen at startup. See [MEMORY_MODE.md](MEMORY_MODE.md).
+Every node runs in one of two modes, chosen at startup. See [MEMORY_MODE.md](docs/MEMORY_MODE.md).
 
 | | **Durable mode** | **Memory mode** |
 |---|---|---|
@@ -61,7 +61,7 @@ Every node runs in one of two modes, chosen at startup. See [MEMORY_MODE.md](MEM
 | Nodes | Any number, interchangeable behind a load balancer | One |
 | Persistence | Full. Survives restarts; the database can be rebuilt from the extent files | **None. Data is lost when the process stops** |
 | Limits | Disk and PostgreSQL capacity | A memory limit with Redis's eight eviction policies |
-| Backups | Yes ([BACKUPS.md](BACKUPS.md)) | Refused |
+| Backups | Yes ([BACKUPS.md](docs/BACKUPS.md)) | Refused |
 | Use it for | Data you need to keep, shared by several nodes | A cache, session store, rate limiter, queue, or leaderboard on one node, at lower latency |
 
 Both modes run the same data types, commands, and protocols with the same replies. A Memory node
@@ -119,7 +119,7 @@ access control and business logic.
   mode, but it is one node with no persistence. Neither mode supports Lua scripting or functions
   (`EVAL`, `FUNCTION`), ACLs, loading third-party modules (`MODULE LOAD`), the Redis Cluster protocol,
   replication, sharded pub/sub, `MONITOR`, or `WAIT`. Memory-mode persistence is not available in
-  0.2.0. [RESP_API.md](RESP_API.md) lists every command and every known difference.
+  0.2.0. [RESP_API.md](docs/RESP_API.md) lists every command and every known difference.
 - **Not a full S3.** Buckets and objects, with ranged and large-object reads, multi-object delete,
   server-side `CopyObject`, bucket and object tags, and the full multipart lifecycle. No versioning,
   ACLs, or lifecycle rules.
@@ -130,24 +130,24 @@ access control and business logic.
 
 | Capability | What it does |
 |---|---|
-| **Native data types** | Strings (with bitmaps, bitfields, and HyperLogLog), hashes with per-field expiry, lists, sets with per-member expiry, sorted sets, geospatial indexes, and streams with consumer groups, each stored in a structure built for it, in both modes. See [DATA_TYPES.md](DATA_TYPES.md). |
+| **Native data types** | Strings (with bitmaps, bitfields, and HyperLogLog), hashes with per-field expiry, lists, sets with per-member expiry, sorted sets, geospatial indexes, and streams with consumer groups, each stored in a structure built for it, in both modes. See [DATA_TYPES.md](docs/DATA_TYPES.md). |
 | **Redis 8 types** | JSON documents (JSONPath and legacy paths), Bloom and Cuckoo filters, Count-min sketches, Top-K, t-digest, time series with labels and compaction rules, and vector sets with quantization and filtered similarity search. `DUMP` and `RESTORE` use Redis's format for every type, so values move between Redis and PepperX. |
-| **Query Engine** | `FT.CREATE`, `FT.SEARCH`, `FT.AGGREGATE`, and the rest of `FT.*` over hashes and JSON documents: text, tag, numeric, geo, and vector fields. The index is updated in the same atomic step as the write that changes a key, on every protocol. See [SEARCH.md](SEARCH.md). |
+| **Query Engine** | `FT.CREATE`, `FT.SEARCH`, `FT.AGGREGATE`, and the rest of `FT.*` over hashes and JSON documents: text, tag, numeric, geo, and vector fields. The index is updated in the same atomic step as the write that changes a key, on every protocol. See [SEARCH.md](docs/SEARCH.md). |
 | **Server features** | `MULTI`/`EXEC`/`WATCH` transactions, pub/sub, keyspace notifications (also fired by REST, S3, WebSocket, and MCP writes, expiry, and eviction), and blocking commands. In Durable mode all four work across nodes. |
-| **Binary-safe keys** | A key is a byte string, as in Redis: keys that are not valid UTF-8 and the empty key work over RESP and the command interface in both modes, and the JSON protocols carry such keys as `KeyBase64`. See [RESP_API.md](RESP_API.md#keys-and-values). |
+| **Binary-safe keys** | A key is a byte string, as in Redis: keys that are not valid UTF-8 and the empty key work over RESP and the command interface in both modes, and the JSON protocols carry such keys as `KeyBase64`. See [RESP_API.md](docs/RESP_API.md#keys-and-values). |
 | **JSON on every protocol** | REST, S3, WebSockets, and MCP read any structured value as a JSON envelope and write one by sending the same envelope. REST, WebSockets, and MCP also run single commands and atomic transactions through a command interface. |
 | **Memory mode** | One node, everything in memory, with `Storage.Memory.MaxMemoryBytes` and Redis's eviction policies (`noeviction`, `allkeys-lru`, `allkeys-lfu`, `allkeys-random`, `volatile-lru`, `volatile-lfu`, `volatile-random`, `volatile-ttl`), changeable without a restart. |
-| **Backups** | Durable mode: a backup of a container or of the node is a database record that references the extents of every object. Nothing a backup references is destroyed, and a restore copies no payloads. See [BACKUPS.md](BACKUPS.md). |
+| **Backups** | Durable mode: a backup of a container or of the node is a database record that references the extents of every object. Nothing a backup references is destroyed, and a restore copies no payloads. See [BACKUPS.md](docs/BACKUPS.md). |
 | **Immutable string extents** | A string write never mutates: a replace writes a new extent and atomically repoints the key, so readers already streaming the old one finish safely. Structured values change in place under a per-key lock. |
 | **Metadata search** | Filter by label, tag, key prefix, suffix, value type, and creation window, within a container or across all of them. |
 | **Rehydration** | `POST /v1.0/admin/rehydrate` verifies, repairs, or rebuilds the metadata database from raw storage, including structured values as of their last snapshot. |
 | **Safe deletes** | Deletes tombstone, drain in-flight read leases cluster-wide, then destroy. A read that has begun always completes. |
-| **Per-container caching** | Durable mode: an optional in-memory read and write-through cache per container for strings (FIFO or LRU, size- and memory-bounded). See [CACHING.md](CACHING.md). |
+| **Per-container caching** | Durable mode: an optional in-memory read and write-through cache per container for strings (FIFO or LRU, size- and memory-bounded). See [CACHING.md](archive/CACHING_PLAN.md). |
 | **Object expiry** | An expiry per key on every protocol (REST, S3 user metadata, Redis `EXPIRE`/`SET EX`, WebSockets, MCP), with an optional per-container default TTL. Expired keys are invisible at once. |
 | **Change notifications** | WebSocket clients subscribe to writes, in-place modifications, metadata updates, deletes, expiry changes, expirations, and backup events, filtered by container, key prefix, event type, and value type, from every node in the cluster. |
 | **Checksums** | SHA-256 on every string payload, returned on every read, optionally verified on read. |
-| **Observability** | OpenTelemetry metrics, traces, and logs with provisioned Grafana dashboards, including Memory and Data Types dashboards. See [TELEMETRY.md](TELEMETRY.md). Every request is also captured with timing, headers, and bodies. |
-| **Analytics** | Built in, with no telemetry stack needed: request counts, errors, throughput, and latency split into time to first byte and total (p50 to p99.9) for every protocol and operation, plus connections, multipart uploads, capacity, slow requests, and top keys, over the last hour, day, week, or month. Merged across nodes in Durable mode, bounded in memory in Memory mode. See [ANALYTICS.md](ANALYTICS.md). |
+| **Observability** | OpenTelemetry metrics, traces, and logs with provisioned Grafana dashboards, including Memory and Data Types dashboards. See [TELEMETRY.md](docs/TELEMETRY.md). Every request is also captured with timing, headers, and bodies. |
+| **Analytics** | Built in, with no telemetry stack needed: request counts, errors, throughput, and latency split into time to first byte and total (p50 to p99.9) for every protocol and operation, plus connections, multipart uploads, capacity, slow requests, and top keys, over the last hour, day, week, or month. Merged across nodes in Durable mode, bounded in memory in Memory mode. See [ANALYTICS.md](docs/ANALYTICS.md). |
 | **Admin dashboard** | React console in six languages (English, Spanish, French, German, Chinese, Japanese), with light and dark themes, a viewer and editor for every data type, a command console, a Query Engine view, and backups. |
 
 ---
@@ -166,17 +166,23 @@ cd PepperX/docker
 docker compose up -d
 ```
 
-That brings up PostgreSQL, two PepperX nodes, the dashboard, and an OpenTelemetry stack (collector,
-Prometheus, Tempo, Loki, Grafana). Two nodes are the default because a single-node stack hides the
-mistakes that only appear in a cluster.
+That brings up a highly available cluster: two PepperX nodes behind
+[Switchboard](https://github.com/jchristn/switchboard) v7, which health-checks them, spreads requests
+across them, and fails over when one stops. It also starts PostgreSQL, the PepperX and Switchboard
+dashboards, and an OpenTelemetry stack (collector, Prometheus, Tempo, Loki, Grafana). Only Switchboard
+publishes ports, on PepperX's usual port layout:
 
 | | |
 |---|---|
 | **Dashboard** | http://localhost:3000 (connect it to `http://localhost:8000`) |
-| node1 REST | http://localhost:8000, Swagger UI at `/swagger` |
-| node2 REST | http://localhost:8010 |
-| RESP | `redis-cli -p 6379` (node1), `-p 6380` (node2) |
+| REST | http://localhost:8000, Swagger UI at `/swagger` |
+| S3, WebSockets, MCP | `:8001`, `:8002`, `:8003` (HTTP) and `:8004` (TCP) |
+| RESP | `redis-cli -p 6379` |
+| Switchboard management | http://localhost:9000 (API), http://localhost:3002 (dashboard) |
 | Grafana | http://localhost:3001 (`admin` / `admin`) |
+
+Add a node with `docker compose up -d --scale node=3`. See
+[High availability](docs/HIGH_AVAILABILITY.md) and [Operations](docs/OPERATIONS.md).
 
 ### Memory mode
 
@@ -204,40 +210,29 @@ Memory stack.
 
 ### Deployment shapes
 
-Every published port, the image version, the OTLP endpoint, and which services start come from
-[`docker/.env`](docker/.env). Change them there or override any of them in the shell. Which services
-of the Durable stack start is set by `COMPOSE_PROFILES`:
+Every published port, image version, the node count, and the OTLP endpoint come from
+[`docker/.env`](docker/.env). Change them there or override any of them in the shell.
 
-| `COMPOSE_PROFILES` | What runs |
+| Shape | How |
 |---|---|
-| `cluster,telemetry` (default) | Two nodes, dashboard, bundled telemetry |
-| `telemetry` | One node, dashboard, bundled telemetry |
-| *(empty)* | One node and dashboard; telemetry goes to the collector at `PEPPERX_OTLP_ENDPOINT`, or nowhere with `PEPPERX_TELEMETRY_ENABLED=false` |
+| **Highly available** (default) | `docker compose up -d`: `PEPPERX_NODES` nodes (2) behind Switchboard |
+| **Single Durable node** | `PEPPERX_NODES=1` |
+| **Memory** | `docker compose -f compose.memory.yaml up -d` |
+| **No bundled telemetry** | `COMPOSE_PROFILES=` and `PEPPERX_OTLP_ENDPOINT` pointing at your collector |
 
-**A single Durable node is a supported production configuration.** Everything works the same:
-every protocol and data type, expiry and the sweeper, notifications, backups, rehydration. What you
-give up is what a second node buys:
+**A single Durable node is a supported production configuration.** Everything works the same: every
+protocol and data type, expiry, notifications, backups, rehydration. What you give up is failover and
+rolling restarts: when the node stops, every protocol is down until it is back. Nothing acknowledged is
+lost, because PostgreSQL and the extent files are the record. A single Durable node is not Memory mode:
+it keeps everything on disk and can grow to more nodes later with no migration.
 
-- **No failover.** When the node restarts or dies, every protocol is down until it is back. Writes in
-  flight fail; nothing acknowledged is lost, because PostgreSQL and the extent files are the record.
-- **No rolling upgrades.** Upgrading means a short outage rather than draining one node at a time.
-- **One process carries all the load**: every connection, the cache, the expiry sweeper, the snapshot
-  writer, and the janitor. Scale up rather than out.
-- **Cluster bugs stay hidden.** Shared-storage mistakes (two nodes mounting different volumes) only
-  show up with two nodes; add one in a test environment before you rely on scaling out later.
+**Upgrading.** Read the release's CHANGELOG entry. A release that changes the schema (0.1.x to 0.2.0)
+needs every node stopped first; do not mix versions against one database. See
+[Operations: Upgrading](docs/OPERATIONS.md#upgrading).
 
-PostgreSQL remains a separate dependency either way. A single Durable node is not Memory mode: it
-keeps everything on disk and can grow to more nodes later.
-
-**Upgrading from 0.1.x.** Stop every node and start every node on 0.2.0; do not mix versions against
-one database. The first node applies schema migration 7 at startup. See
-[`docker/README.md`](docker/README.md#upgrading-a-durable-stack-to-020) and the
-[CHANGELOG](CHANGELOG.md).
-
-**Running beside another stack.** To fit PepperX into a host that already uses some of these ports
-or already runs an OpenTelemetry collector, set the `PEPPERX_*_PORT` variables in `.env` to free
-ports, drop `telemetry` from `COMPOSE_PROFILES`, and point `PEPPERX_OTLP_ENDPOINT` at the existing
-collector (`http://host.docker.internal:4317` for one published on the host). See
+**Running beside another stack.** Set the `PEPPERX_*_PORT` variables and `PEPPERX_PROJECT_NAME` to free
+values (an `--env-file` works well), drop `telemetry` from `COMPOSE_PROFILES`, and point
+`PEPPERX_OTLP_ENDPOINT` at the existing collector. See
 [`docker/README.md`](docker/README.md#running-beside-another-stack).
 
 ### Store and find something
@@ -282,7 +277,7 @@ curl -X POST 'http://localhost:8000/v1.0/containers/resp0/command?key=session:42
 # {"Reply":2}
 ```
 
-[DATA_TYPES.md](DATA_TYPES.md) describes the envelope for every type, how each protocol reads and
+[DATA_TYPES.md](docs/DATA_TYPES.md) describes the envelope for every type, how each protocol reads and
 writes it, and the command and transaction interfaces.
 
 ### Using an SDK
@@ -368,20 +363,24 @@ The one thing PepperX does protect is credentials in its own configuration:
 
 | | |
 |---|---|
-| [REST API](REST_API.md) | The complete surface |
-| [S3](S3_API.md) · [RESP](RESP_API.md) · [WebSockets](WEBSOCKETS_API.md) · [MCP](MCP_API.md) | Per-protocol references |
-| [Data types](DATA_TYPES.md) | Every type, the JSON envelope, how each protocol reads and writes it, and the command interface |
-| [Search](SEARCH.md) | The Query Engine (`FT.*`) |
-| [Memory mode](MEMORY_MODE.md) | Choosing a mode, memory limits and eviction, sizing, and moving from Redis |
-| [Backups](BACKUPS.md) | Backups, restores, and extent references in Durable mode |
-| [Telemetry](TELEMETRY.md) | Metrics, traces, logs, and the Grafana dashboards |
-| [Analytics](ANALYTICS.md) | Built-in request, latency, and capacity analytics: what is measured, tiers, privacy, and the routes |
-| [Caching](CACHING.md) · [Multipart](MULTIPART.md) | Per-container caching and S3 multipart design |
+| [REST API](docs/REST_API.md) | The complete surface |
+| [S3](docs/S3_API.md) · [RESP](docs/RESP_API.md) · [WebSockets](docs/WEBSOCKETS_API.md) · [MCP](docs/MCP_API.md) | Per-protocol references |
+| [Data types](docs/DATA_TYPES.md) | Every type, the JSON envelope, how each protocol reads and writes it, and the command interface |
+| [Search](docs/SEARCH.md) | The Query Engine (`FT.*`) |
+| [Memory mode](docs/MEMORY_MODE.md) | Choosing a mode, memory limits and eviction, sizing, and moving from Redis |
+| [Backups](docs/BACKUPS.md) | Backups, restores, and extent references in Durable mode |
+| [Telemetry](docs/TELEMETRY.md) | Metrics, traces, logs, and the Grafana dashboards |
+| [Analytics](docs/ANALYTICS.md) | Built-in request, latency, and capacity analytics: what is measured, tiers, privacy, and the routes |
+| [Caching](docs/CACHING.md) | The per-container object cache: settings, coherence across nodes, tuning |
+| [High availability](docs/HIGH_AVAILABILITY.md) | Running nodes behind Switchboard: balancing, failover, PROXY protocol, single points of failure |
+| [Operations](docs/OPERATIONS.md) | Configuration, scaling, rolling restarts, upgrades, backups, monitoring, troubleshooting |
 | [`sdk/`](sdk/) | C#, Python, and JavaScript clients |
-| [`docker/`](docker/) | Compose stacks, images, upgrades, factory reset |
+| [`docker/`](docker/) | The highly available and Memory compose stacks, smoke tests, images |
 | [`dashboard/`](dashboard/) | Console architecture and conventions |
 | [`postman/`](postman/) | Postman collection and environment |
 | [CHANGELOG](CHANGELOG.md) | Release history |
+| [`docs/`](docs/) | Every document above, indexed |
+| [`archive/`](archive/) | Completed design plans (caching, multipart, HA, 0.2.0) |
 
 A running node always serves its own contract at `/openapi.json`, with Swagger UI at `/swagger`.
 

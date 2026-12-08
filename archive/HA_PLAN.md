@@ -1,10 +1,26 @@
 # HA_PLAN.md: PepperX behind Switchboard
 
-Status: **evaluation / not started** (2026-12-07). Nothing in this document has been built yet. It records the
-current state, the findings from evaluating [Switchboard](https://github.com/jchristn/switchboard) v6.0.0
-(`~/Code/Switchboard`, images `jchristn77/switchboard` and `jchristn77/switchboard-ui`) as PepperX's load
-balancer / application delivery controller, the open decisions, and the Switchboard enhancements that would
-make it a better fit.
+Status: **done** (2026-12-08). Archived. The deployment this plan led to is `docker/compose.yaml`
+(PepperX nodes behind Switchboard v7.0.0), documented in
+[`docs/HIGH_AVAILABILITY.md`](../docs/HIGH_AVAILABILITY.md) and [`docs/OPERATIONS.md`](../docs/OPERATIONS.md).
+
+How it ended:
+
+- Switchboard v7 shipped what H-07 waited for (E1 listeners per port, E2 TCP proxy, E3 learned MCP
+  affinity, E4 DNS expansion, E5 PROXY v2 for TCP, E6 drain, E10 labels, E12, E13). Option A (one port,
+  path rules) was never built; the stack uses one Switchboard listener per PepperX port.
+- H-08's PepperX work is done: PROXY protocol v2 on RESP and MCP over TCP (`Resp.ProxyProtocol`,
+  `Mcp.ProxyProtocol`, through RedisRespServer 0.3.0 and Voltaic 2.5.0); the S3 single `PutObject` limit
+  is `Storage.MaxObjectBytes` instead of S3Server's 128 MiB default; and the "busy MCP over TCP connection
+  closed after about 40 seconds" was the test client not answering the server's keepalive pings, which
+  MCP requires. The client was fixed and the behavior documented (`docs/MCP_API.md`, "Keepalive pings").
+- The stack, `sb.json`, the smoke tests, and the rolling-restart script were adapted from Switchboard's
+  `Docker/pepperx-ha/` into `docker/`. Only Switchboard publishes ports; the PepperX dashboard, the
+  Switchboard dashboard, and Grafana are served through it.
+- Validated with failover, scaling, and rolling restarts under load: see
+  `docs/HIGH_AVAILABILITY.md`, "Validation".
+
+The rest of this document is the evaluation as written, for its findings and decisions.
 
 ---
 
@@ -172,32 +188,60 @@ and a second cache layer would add coherence problems.
 
 ## 6. Open questions
 
-- [ ] Are PepperX MCP Streamable HTTP sessions held in node memory or shared? This decides constraint 3 and
-      the priority of E3.
-- [ ] Does PepperX use Watson for HTTP, so that `http.server.request.duration` is duplicated (constraint 6)?
-- [ ] Do settings-file endpoints get written into the shared Switchboard database (§4.1 B)?
-- [ ] Do any PepperX responses carry absolute URLs or a `Location` with the node's host (S3 multipart,
-      redirects) that would leak `node1:8001` through the proxy?
-- [ ] One Switchboard, or active and standby? (§3.2 item 7)
-- [ ] Should the PepperX dashboard default to the Switchboard URL in this variant? Recommended: yes.
+- [x] Are PepperX MCP Streamable HTTP sessions held in node memory or shared? **In node memory.** Solved by
+      Switchboard's affinity learned from `MCP-Session-Id` (E3), which load-balances sessions and keeps each on
+      its node.
+- [x] Is `http.server.request.duration` duplicated (constraint 6)? **No.** PepperX's metrics are prefixed
+      `pepperx_` and Switchboard's `switchboard_`, so the two sets do not collide in Prometheus.
+- [x] Do settings-file endpoints get written into the shared Switchboard database (§4.1 B)? Moot: option B
+      was not built. v7 reports them with `Source` `SettingsFile`.
+- [x] Do PepperX responses leak a node's host through absolute URLs or `Location`? Not observed: S3 multipart
+      (create, parts, complete, read back) and every other smoke test pass through Switchboard.
+- [x] One Switchboard, or active and standby? **One** in compose, restarted automatically; several
+      instances behind a virtual IP or a cloud load balancer for production (`docs/HIGH_AVAILABILITY.md`).
+- [x] Should the PepperX dashboard default to the Switchboard URL? **Yes**: `http://127.0.0.1:8000` is
+      Switchboard's REST listener.
 
 ## 7. Task list (option A, no Switchboard changes)
 
-- [ ] H-01 `docker/postgres-init/10-switchboard.sql`: create the `switchboard` role and database; mount it
+- [x] H-01 `docker/postgres-init/10-switchboard.sql`: create the `switchboard` role and database; mount it
       into `docker-entrypoint-initdb.d`. Document the manual steps for an existing volume.
-- [ ] H-02 `docker/switchboard/sb.json`: Postgres database; telemetry to `otel-collector:4317`;
+- [x] H-02 `docker/switchboard/sb.json`: Postgres database; telemetry to `otel-collector:4317`;
       `Webserver.Port` 8000 inside the container, published on 8080; origins `node1`/`node2` at 8000-8003;
       endpoints per §4.1 A with health check `/v1.0/api/health`, raised body limits and timeouts, WS
       idle timeout, and MCP `ClientIp` affinity.
-- [ ] H-03 `docker/compose.switchboard.yaml`: postgres, node1, node2, switchboard, switchboard-ui (3002),
+- [x] H-03 `docker/compose.switchboard.yaml`: postgres, node1, node2, switchboard, switchboard-ui (3002),
       the PepperX dashboard pointed at `http://127.0.0.1:8080`, and the telemetry profile unchanged.
       Variables in `.env` (`PEPPERX_SWITCHBOARD_PORT`, `PEPPERX_SWITCHBOARD_UI_PORT`,
       `SWITCHBOARD_VERSION`).
-- [ ] H-04 Grafana: provision Switchboard's dashboards into a `Switchboard` folder next to PepperX's.
+- [x] H-04 Grafana: provision Switchboard's dashboards into a `Switchboard` folder next to PepperX's.
       Check that Switchboard's dashboard queries match the labels PepperX's collector produces.
-- [ ] H-05 Smoke tests through 8080: REST CRUD, S3 put/get (single and multipart, ≥1 GiB), WS round trip,
+- [x] H-05 Smoke tests through 8080: REST CRUD, S3 put/get (single and multipart, ≥1 GiB), WS round trip,
       MCP initialize → tools/call, then `docker stop pepperx-node1` mid-run and confirm failover.
-- [ ] H-06 `docker/README.md`: new section for the HA variant, the port map, and the RESP and MCP TCP
+- [x] H-06 `docker/README.md`: new section for the HA variant, the port map, and the RESP and MCP TCP
       caveats (direct per node until E2).
-- [ ] H-07 Re-evaluate once Switchboard ships E1 and E2. Then move to listeners per port and route every
+- [x] H-07 Re-evaluate once Switchboard ships E1 and E2. Then move to listeners per port and route every
       surface through Switchboard.
+- [x] H-08 Coordinate with Switchboard v7 (its `V7_PLAN.md` R3 and P1.5). v7 ships what H-07 waits for:
+      E1 (one listener per port, endpoints bound to listeners), E2 (TCP proxy with least connections, connect-time
+      failover, no idle timeout, keepalive, half-close, drain), E3 (affinity learned from `MCP-Session-Id`),
+      E4 (origins expanded from DNS), E6 (origin drain through the API), E10 (origin labels), E12 (`PreserveHost`),
+      E13 (readiness and graceful shutdown), `HealthFrom` (a node's S3, WS, MCP, and RESP origins follow its REST
+      health check), and E5 for TCP only: `ProxyProtocol` `V2` on a TCP endpoint sends the binary PROXY v2
+      header (TCP4/TCP6, TLV `0xE0` with the listener `Id`) before the first byte. HTTP origins get the client
+      address from `X-Forwarded-For` / `Forwarded` (PROXY on HTTP origins is deferred in v7, its D28).
+      The compose file and `sb.json` live in the Switchboard repository at `Docker/pepperx-ha/` (`compose.yaml`,
+      `sb.json`, `smoke/smoke.py` for H-05, `rolling-restart.sh`, `README.md`): two Durable nodes, Switchboard on
+      8000-8004 and 6379 with management on 9000, shared PostgreSQL, and the telemetry stack. Copy them into
+      `docker/compose.switchboard.yaml` and `docker/switchboard/` here, replacing H-02 and H-03.
+      PepperX work this needs:
+      - [x] Accept PROXY protocol v2 on the RESP and MCP TCP listeners (E5), behind a setting that is off by
+            default, with trusted source addresses; then `CLIENT LIST`, request history, and logs show the real
+            client. Today a node closes a RESP connection that starts with the v2 header at once (Switchboard
+            R3, 2026-12-08), so Switchboard runs with `ProxyProtocol` `None` and `CLIENT LIST` shows Switchboard's
+            address for every client. Once accepted, set `ProxyProtocol` `V2` on
+            `pepperx-resp` and `pepperx-mcp-tcp` and re-run Switchboard's R3 `CLIENT LIST` check.
+      - [x] S3 single `PutObject` is capped at 128 MiB (S3Server's default `MaxPutObjectSize`, not set in
+            `S3ProtocolHandler`); H-05's "single ≥ 1 GiB" needs it raised (for example to `Storage.MaxObjectBytes`).
+      - [x] A busy MCP over TCP connection is closed by the node after about 40 seconds (an idle one stays open),
+            with or without Switchboard. Find out why (Voltaic `McpTcpServer`) and keep busy sessions open.

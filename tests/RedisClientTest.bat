@@ -270,7 +270,7 @@ call "%PXLIB%" :eq "--scan --pattern"
 :: --- mass insert from stdin -------------------------------------------------
 :: redis-cli --pipe is not used: it ends its stream with a bare CRLF (an empty
 :: inline command) that PepperX answers by closing the connection, because inline
-:: commands are not supported yet (RESP_API.md). Plain stdin mode sends each line
+:: commands are not supported yet (docs/RESP_API.md). Plain stdin mode sends each line
 :: as a RESP array.
 type nul > mass.txt
 for /l %%i in (1,1,1000) do >> mass.txt echo SET pipe:%%i %%i

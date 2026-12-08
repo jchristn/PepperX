@@ -1,5 +1,5 @@
-# Both Dockerfiles take the repository root as their build context — the server image needs src/ and
-# pepperx.json, the dashboard image needs dashboard/ and docker/dashboard/nginx.conf. That makes this
+# Both Dockerfiles take the repository root as their build context — the server image needs src/, the
+# dashboard image needs dashboard/ and docker/dashboard/nginx.conf. That makes this
 # file worth keeping tight: the whole context is uploaded to the Docker Build Cloud builder on every
 # build, so excluding what the images never read is the difference between a fast build and a slow one.
 
@@ -40,7 +40,7 @@ perf-baseline.json
 .dockerignore
 sdk/
 postman/
-memory/
+archive/
 assets/
 dashboard/qa/
 dashboard/qa-output*/

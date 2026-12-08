@@ -131,7 +131,7 @@ Match responses to requests by `RequestId`. Generate one per request; the server
 opaque string and only echoes it. A request sent without a `RequestId` still gets a response, but with
 several in flight you will not be able to tell which one it belongs to.
 
-The reference SDK clients ([C#](sdk/csharp), [Python](sdk/python), [JavaScript](sdk/js)) implement
+The reference SDK clients ([C#](../sdk/csharp), [Python](../sdk/python), [JavaScript](../sdk/js)) implement
 this with a pending-request map keyed by `RequestId`, which is the pattern to copy.
 
 ---
@@ -623,7 +623,7 @@ async def main():
 asyncio.run(main())
 ```
 
-The SDKs handle envelopes and correlation for you; see [`sdk/README.md`](sdk/README.md).
+The SDKs handle envelopes and correlation for you; see [`sdk/README.md`](../sdk/README.md).
 
 ---
 
@@ -676,4 +676,4 @@ learns at once. A body of the wrong shape (an unknown enum name, a string where 
 - [`DATA_TYPES.md`](DATA_TYPES.md): envelopes, the command interface, and reply mapping
 - [`BACKUPS.md`](BACKUPS.md) · [`MEMORY_MODE.md`](MEMORY_MODE.md) · [`SEARCH.md`](SEARCH.md)
 - [`S3_API.md`](S3_API.md) · [`RESP_API.md`](RESP_API.md) · [`MCP_API.md`](MCP_API.md)
-- [`sdk/README.md`](sdk/README.md): clients that implement this protocol
+- [`sdk/README.md`](../sdk/README.md): clients that implement this protocol

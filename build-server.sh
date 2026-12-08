@@ -20,8 +20,7 @@ if ! docker buildx inspect "${DOCKER_BUILD_CLOUD_BUILDER}" >/dev/null 2>&1; then
     docker buildx create --driver cloud "${DOCKER_BUILD_CLOUD_REF}" >/dev/null
 fi
 
-# The build context is the repository root, not docker/server: the Dockerfile copies src/ and
-# pepperx.json. .dockerignore keeps the uploaded context small.
+# The build context is the repository root, not docker/server: the Dockerfile copies src/. .dockerignore keeps the uploaded context small.
 docker buildx build \
     --builder "${DOCKER_BUILD_CLOUD_BUILDER}" \
     --platform linux/amd64,linux/arm64/v8 \

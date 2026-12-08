@@ -760,7 +760,7 @@ atomic across all nodes. A mutation touches only the members it changes.
 
 **Consistency across nodes (Durable).** A structured value is in PostgreSQL the moment the command
 returns, so the next read on any node sees it. Structured values bypass the per-container cache,
-which caches strings only. See [`CACHING.md`](CACHING.md).
+which caches strings only. See [`CACHING.md`](../archive/CACHING_PLAN.md).
 
 **Memory mode** is single-node and does not persist. See [`MEMORY_MODE.md`](MEMORY_MODE.md).
 

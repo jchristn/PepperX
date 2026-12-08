@@ -2,7 +2,7 @@
  * Analytics (`/v1.0/admin/analytics`): types, request building, and response mappers.
  *
  * The REST and WebSocket clients expose `analyticsSeries` and the other reads; each takes an optional
- * {@link AnalyticsQuery} (window and filters) plus the view's own parameters. See `ANALYTICS.md` for
+ * {@link AnalyticsQuery} (window and filters) plus the view's own parameters. See `docs/ANALYTICS.md` for
  * what each view measures.
  */
 

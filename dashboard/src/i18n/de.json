@@ -478,7 +478,7 @@
   "observability": {
     "title": "Observability",
     "subtitle": "Metriken, Traces und Logs für diese Bereitstellung.",
-    "intro": "Telemetrie ist standardmäßig deaktiviert. Starten Sie sie mit dem docker-compose-Stack und öffnen Sie dann Grafana – den zentralen Einstiegspunkt für Dashboards, Metriken, Traces und Logs. Die unten angezeigten Anmeldedaten sind die Standardwerte des Stacks; ändern Sie sie für alles, was über den lokalen Einsatz hinausgeht. Details zur Einrichtung finden Sie in TELEMETRY.md.",
+    "intro": "Telemetrie ist standardmäßig deaktiviert. Starten Sie sie mit dem docker-compose-Stack und öffnen Sie dann Grafana – den zentralen Einstiegspunkt für Dashboards, Metriken, Traces und Logs. Die unten angezeigten Anmeldedaten sind die Standardwerte des Stacks; ändern Sie sie für alles, was über den lokalen Einsatz hinausgeht. Details zur Einrichtung finden Sie in docs/TELEMETRY.md.",
     "primaryTag": "Hier starten",
     "credentials": "Standard-Anmeldedaten",
     "noAuth": "Keine (keine Authentifizierung)",

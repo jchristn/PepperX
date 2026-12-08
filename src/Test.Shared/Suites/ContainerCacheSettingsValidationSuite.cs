@@ -8,7 +8,7 @@ namespace Test.Shared.Suites
 
     /// <summary>
     /// Verifies the null-safety, clamping, and cross-field validation contract for cache settings (§5.3 of
-    /// CACHING.md). Pure; no database required.
+    /// docs/CACHING.md). Pure; no database required.
     /// </summary>
     public static class ContainerCacheSettingsValidationSuite
     {
