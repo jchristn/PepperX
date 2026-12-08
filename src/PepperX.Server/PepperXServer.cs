@@ -2,6 +2,8 @@ namespace PepperX.Server
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
+    using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core;
@@ -743,13 +745,48 @@ namespace PepperX.Server
             }
 
             context.Response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, HEAD");
-            context.Response.Headers.Add("Access-Control-Allow-Headers", "Content-Type, Authorization, Range, X-Api-Key, x-pepperx-labels, x-pepperx-tags, x-pepperx-object, "
-                + Constants.TtlSecondsHeader + ", " + Constants.ExpiresUtcHeader + ", " + Constants.NoExpiryHeader);
+            context.Response.Headers.Add("Access-Control-Allow-Headers", AllowedHeaders(context.Request.Headers.Get("Access-Control-Request-Headers")));
             // Without this, browser code cannot read the PepperX response headers (only the CORS-safelisted
             // ones such as Content-Type are visible to fetch by default).
             context.Response.Headers.Add("Access-Control-Expose-Headers", "Content-Range, Content-Length, ETag, x-pepperx-labels, x-pepperx-tags, x-pepperx-object, "
                 + Constants.ExtentIdHeader + ", " + Constants.Sha256Header + ", " + Constants.Md5Header + ", " + Constants.ObjectAvailableHeader + ", " + Constants.ExpiresUtcHeader + ", "
                 + Constants.ValueTypeHeader + ", " + Constants.MemberCountHeader + ", " + Constants.VersionHeader);
+        }
+
+        private const string FixedAllowedHeaders = "Content-Type, Authorization, Range, X-Api-Key, x-pepperx-labels, x-pepperx-tags, x-pepperx-object, "
+            + Constants.TtlSecondsHeader + ", " + Constants.ExpiresUtcHeader + ", " + Constants.NoExpiryHeader;
+
+        /// <summary>
+        /// The preflight's allowed headers: PepperX's own, plus any header the browser asks for, so a
+        /// gateway credential in a custom header (for example a Switchboard API key header) reaches the node.
+        /// Only valid header-name tokens are echoed. Allowing a header grants nothing on PepperX, which
+        /// has no authentication, and with a wildcard origin browsers send no cookies.
+        /// </summary>
+        /// <param name="requested">The Access-Control-Request-Headers value, or null.</param>
+        /// <returns>The Access-Control-Allow-Headers value.</returns>
+        public static string AllowedHeaders(string? requested)
+        {
+            if (String.IsNullOrWhiteSpace(requested)) return FixedAllowedHeaders;
+
+            HashSet<string> present = new HashSet<string>(FixedAllowedHeaders.Split(',').Select(h => h.Trim()), StringComparer.OrdinalIgnoreCase);
+            StringBuilder result = new StringBuilder(FixedAllowedHeaders);
+            foreach (string part in requested.Split(','))
+            {
+                string name = part.Trim();
+                if (name.Length == 0 || name.Length > 128 || !IsHeaderToken(name) || !present.Add(name)) continue;
+                result.Append(", ").Append(name);
+            }
+            return result.ToString();
+        }
+
+        private static bool IsHeaderToken(string name)
+        {
+            foreach (char c in name)
+            {
+                bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || "!#$%&'*+-.^_`|~".IndexOf(c) >= 0;
+                if (!ok) return false;
+            }
+            return true;
         }
 
         private static bool IsOpenApiDocument(HttpContextBase context)

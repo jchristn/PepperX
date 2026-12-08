@@ -534,7 +534,28 @@
     "history": "Zuletzt ausgeführt",
     "historyEmpty": "Ausgeführte Anfragen erscheinen hier.",
     "load": "Laden",
-    "invalidJson": "Der Text ist kein gültiges JSON."
+    "invalidJson": "Der Text ist kein gültiges JSON.",
+    "selectContainer": "Container auswählen",
+    "enterContainer": "Namen eingeben…",
+    "pickContainer": "Aus Liste wählen",
+    "auth": {
+      "title": "Anmeldedaten",
+      "help": "PepperX benötigt keine Anmeldedaten, ein vorgeschaltetes Gateway wie Switchboard aber möglicherweise schon. Sie werden mit jeder hier ausgeführten Anfrage gesendet; Header im Feld „Header“ haben Vorrang.",
+      "type": "Typ",
+      "none": "Keine",
+      "bearer": "Bearer-Token",
+      "basic": "Basic (Benutzername und Passwort)",
+      "apiKeyHeader": "API-Schlüssel im Header",
+      "apiKeyQuery": "API-Schlüssel im Query-String",
+      "token": "Token",
+      "username": "Benutzername",
+      "password": "Passwort",
+      "headerName": "Header-Name",
+      "queryName": "Query-Parameter",
+      "keyValue": "Schlüssel",
+      "active": "Angehängt",
+      "stored": "Nur in diesem Browser-Tab gespeichert und beim Schließen gelöscht."
+    }
   },
   "settings": {
     "title": "Einstellungen",

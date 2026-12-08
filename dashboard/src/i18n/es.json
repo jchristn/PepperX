@@ -534,7 +534,28 @@
     "history": "Solicitudes recientes",
     "historyEmpty": "Las solicitudes que ejecutes aparecerán aquí.",
     "load": "Cargar",
-    "invalidJson": "El cuerpo no es JSON válido."
+    "invalidJson": "El cuerpo no es JSON válido.",
+    "selectContainer": "Selecciona un contenedor",
+    "enterContainer": "Escribir un nombre…",
+    "pickContainer": "Elegir de la lista",
+    "auth": {
+      "title": "Credencial",
+      "help": "PepperX no necesita credenciales, pero un gateway delante de él, como Switchboard, puede necesitarlas. Se envía con cada solicitud que ejecutes aquí; los encabezados del cuadro Encabezados tienen prioridad.",
+      "type": "Tipo",
+      "none": "Ninguna",
+      "bearer": "Token bearer",
+      "basic": "Basic (usuario y contraseña)",
+      "apiKeyHeader": "Clave de API en un encabezado",
+      "apiKeyQuery": "Clave de API en la cadena de consulta",
+      "token": "Token",
+      "username": "Usuario",
+      "password": "Contraseña",
+      "headerName": "Nombre del encabezado",
+      "queryName": "Parámetro de consulta",
+      "keyValue": "Clave",
+      "active": "Adjunta",
+      "stored": "Se guarda solo en esta pestaña del navegador y se borra al cerrarla."
+    }
   },
   "settings": {
     "title": "Configuración",

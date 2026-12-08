@@ -400,6 +400,25 @@ namespace Test.Shared.Suites
                         }
                     }),
 
+                    new TestCaseDescriptor("RestApi", "CorsRequestedHeaders", "A preflight allows the headers the browser asks for, such as a gateway API key header", async ct =>
+                    {
+                        // The dashboard's API Explorer can send a gateway credential in any header (a
+                        // Switchboard API key header, for example). The preflight must allow it, or the
+                        // browser never sends the request.
+                        HttpRequestMessage preflight = new HttpRequestMessage(HttpMethod.Options, "/v1.0/containers");
+                        preflight.Headers.TryAddWithoutValidation("Origin", "http://localhost:3000");
+                        preflight.Headers.TryAddWithoutValidation("Access-Control-Request-Method", "GET");
+                        preflight.Headers.TryAddWithoutValidation("Access-Control-Request-Headers", "x-gateway-key, authorization");
+                        HttpResponseMessage response = await (await ClientAsync(ct)).SendAsync(preflight, ct);
+                        string allowed = response.Headers.TryGetValues("Access-Control-Allow-Headers", out IEnumerable<string>? values) ? String.Join(",", values) : String.Empty;
+                        Check.True(allowed.Contains("x-gateway-key", StringComparison.OrdinalIgnoreCase), "requested custom header allowed");
+                        Check.True(allowed.Contains("x-pepperx-ttl-seconds", StringComparison.OrdinalIgnoreCase), "PepperX's own headers still allowed");
+
+                        string fixedOnly = PepperX.Server.PepperXServer.AllowedHeaders(null);
+                        Check.Equal(fixedOnly, PepperX.Server.PepperXServer.AllowedHeaders("Authorization, content-type"), "already-allowed headers are not repeated");
+                        Check.Equal(fixedOnly + ", x-a", PepperX.Server.PepperXServer.AllowedHeaders("x-a, x-a, bad header, x\r\ny, " + new string('h', 129)), "only valid, new, distinct header names are added");
+                    }),
+
                     new TestCaseDescriptor("RestApi", "ResponseHeaders", "Responses do not echo request headers", async ct =>
                     {
                         // Watson seeds responses with default headers that are request headers by

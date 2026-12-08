@@ -332,7 +332,7 @@ interchangeable nodes it is the only thing telling you where a destructive actio
 | **Capacity** | Where storage or memory is going, per container and per type, and which cluster nodes are alive. Rehydration lives here. |
 | **Backups** | Durable mode: create, restore, and delete backups. |
 | **Analytics** | Request history (every REST request, with full detail and success/failure filters) and traffic, latency, errors, connections, uploads, capacity, and inventory over time on every protocol. Click a bar in a chart to narrow to that moment. At the bottom, links to Grafana, Prometheus, Tempo, and Loki, including the Memory and Data Types dashboards. |
-| **API Explorer** | Run any endpoint against the live node. Operations come from the node's own OpenAPI document. |
+| **API Explorer** | Run any endpoint against the live node. Operations come from the node's own OpenAPI document. Container parameters are chosen from a list, and a credential (bearer token, Basic, or an API key in a header or the query string) can be attached for a gateway in front of PepperX, such as Switchboard. |
 | **Connect** | Where each protocol listens, what the mode means for a client, and client snippets for hashes, streams, transactions, pub/sub, and the command endpoint. |
 | **Settings** | How this node is configured, including the mode, memory limit and eviction policy, snapshot delay, and keyspace notifications; which changes apply live and which need a restart. |
 

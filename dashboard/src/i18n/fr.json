@@ -534,7 +534,28 @@
     "history": "Requêtes récentes",
     "historyEmpty": "Les requêtes que vous exécutez apparaissent ici.",
     "load": "Charger",
-    "invalidJson": "Le corps n'est pas du JSON valide."
+    "invalidJson": "Le corps n'est pas du JSON valide.",
+    "selectContainer": "Choisir un conteneur",
+    "enterContainer": "Saisir un nom…",
+    "pickContainer": "Choisir dans la liste",
+    "auth": {
+      "title": "Identifiants",
+      "help": "PepperX n'exige aucun identifiant, mais une passerelle placée devant lui, comme Switchboard, peut en exiger. Ils sont envoyés avec chaque requête exécutée ici ; les en-têtes saisis dans le champ En-têtes sont prioritaires.",
+      "type": "Type",
+      "none": "Aucun",
+      "bearer": "Jeton bearer",
+      "basic": "Basic (nom d'utilisateur et mot de passe)",
+      "apiKeyHeader": "Clé d'API dans un en-tête",
+      "apiKeyQuery": "Clé d'API dans la chaîne de requête",
+      "token": "Jeton",
+      "username": "Nom d'utilisateur",
+      "password": "Mot de passe",
+      "headerName": "Nom de l'en-tête",
+      "queryName": "Paramètre de requête",
+      "keyValue": "Clé",
+      "active": "Joint",
+      "stored": "Conservé uniquement dans cet onglet du navigateur et effacé à sa fermeture."
+    }
   },
   "settings": {
     "title": "Paramètres",

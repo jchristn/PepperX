@@ -325,6 +325,12 @@
   padding-top: 0;
 }
 
+/* A section heading placed straight in a card (the API Explorer's "Path parameters", "Query
+   parameters") lines up with the padded fields below it instead of touching the card's edge. */
+.card > .detail-heading {
+  padding: 0 var(--spacing-lg);
+}
+
 .card-padded {
   padding: var(--spacing-lg);
   margin: 0;
@@ -1811,6 +1817,28 @@ a.observability-open {
 }
 
 .explorer-url code {
+  flex: 1;
+  min-width: 0;
+}
+
+.explorer-auth {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--spacing-md);
+  padding: var(--spacing-lg);
+}
+
+/* Side by side in a grid, so no stacked-field gap: every field starts on the same line. */
+.explorer-auth .form-field + .form-field {
+  margin-top: 0;
+}
+
+.explorer-auth-note {
+  margin: 0;
+  padding: 0 var(--spacing-lg) var(--spacing-lg);
+}
+
+.explorer-param-row > input {
   flex: 1;
   min-width: 0;
 }

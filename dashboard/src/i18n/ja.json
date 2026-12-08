@@ -534,7 +534,28 @@
     "history": "最近のリクエスト",
     "historyEmpty": "実行したリクエストがここに表示されます。",
     "load": "読み込む",
-    "invalidJson": "ボディが有効な JSON ではありません。"
+    "invalidJson": "ボディが有効な JSON ではありません。",
+    "selectContainer": "コンテナーを選択",
+    "enterContainer": "名前を入力…",
+    "pickContainer": "一覧から選択",
+    "auth": {
+      "title": "認証情報",
+      "help": "PepperX 自体に認証情報は不要ですが、前段の Switchboard などのゲートウェイでは必要な場合があります。ここで実行するすべてのリクエストに付加されます。ヘッダー欄に入力したヘッダーが優先されます。",
+      "type": "種類",
+      "none": "なし",
+      "bearer": "Bearer トークン",
+      "basic": "Basic（ユーザー名とパスワード）",
+      "apiKeyHeader": "ヘッダーの API キー",
+      "apiKeyQuery": "クエリ文字列の API キー",
+      "token": "トークン",
+      "username": "ユーザー名",
+      "password": "パスワード",
+      "headerName": "ヘッダー名",
+      "queryName": "クエリパラメーター",
+      "keyValue": "キー",
+      "active": "付加中",
+      "stored": "このブラウザータブにのみ保持され、タブを閉じると消去されます。"
+    }
   },
   "settings": {
     "title": "設定",

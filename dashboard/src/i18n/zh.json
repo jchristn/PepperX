@@ -534,7 +534,28 @@
     "history": "最近的请求",
     "historyEmpty": "你执行的请求会显示在此处。",
     "load": "加载",
-    "invalidJson": "请求体不是有效的 JSON。"
+    "invalidJson": "请求体不是有效的 JSON。",
+    "selectContainer": "选择容器",
+    "enterContainer": "输入名称…",
+    "pickContainer": "从列表中选择",
+    "auth": {
+      "title": "凭据",
+      "help": "PepperX 本身不需要凭据，但位于其前面的网关（例如 Switchboard）可能需要。凭据会随在此运行的每个请求一起发送；“标头”框中填写的标头优先。",
+      "type": "类型",
+      "none": "无",
+      "bearer": "Bearer 令牌",
+      "basic": "Basic（用户名和密码）",
+      "apiKeyHeader": "标头中的 API 密钥",
+      "apiKeyQuery": "查询字符串中的 API 密钥",
+      "token": "令牌",
+      "username": "用户名",
+      "password": "密码",
+      "headerName": "标头名称",
+      "queryName": "查询参数",
+      "keyValue": "密钥",
+      "active": "已附加",
+      "stored": "仅保存在此浏览器标签页中，关闭后即清除。"
+    }
   },
   "settings": {
     "title": "设置",

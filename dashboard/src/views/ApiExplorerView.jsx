@@ -19,9 +19,13 @@ import { LoadingState } from '@components/EmptyState.jsx';
 import { Field } from '@components/FilterBar.jsx';
 import { MethodBadge, StatusBadge } from '@components/Badges.jsx';
 import { PlayIcon } from '@components/Icons.jsx';
+import { applyAuth, isAuthActive, loadAuth, saveAuth } from '@utils/explorerAuth.js';
 
 const DESTRUCTIVE = new Set(['DELETE', 'PUT', 'POST', 'PATCH']);
 const METHOD_ORDER = ['get', 'head', 'post', 'put', 'patch', 'delete'];
+
+/** The dropdown value that switches a container parameter to a typed name. */
+export const CUSTOM_CONTAINER = '\u0000custom';
 
 /**
  * Starting bodies for the v0.2.0 routes, so the explorer shows a working request for the command
@@ -90,6 +94,24 @@ export default function ApiExplorerView() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [responseTab, setResponseTab] = useState('body');
 
+  const [auth, setAuth] = useState(() => loadAuth());
+  const [containers, setContainers] = useState([]);
+  const [customParams, setCustomParams] = useState({});
+
+  const updateAuth = (changes) => {
+    const next = { ...auth, ...changes };
+    setAuth(next);
+    saveAuth(next);
+  };
+
+  const loadContainers = useCallback(() => {
+    if (!client) return;
+    client
+      .enumerateContainers({ pageSize: 1000 })
+      .then((page) => setContainers(page.items.map((item) => item.Name).filter(Boolean).sort()))
+      .catch(() => setContainers([]));
+  }, [client]);
+
   useEffect(() => {
     if (!client) return;
     setLoading(true);
@@ -119,11 +141,14 @@ export default function ApiExplorerView() {
   const selectOperation = useCallback((operation) => {
     setSelectedId(operation?.id ?? null);
     setPathValues({});
+    setCustomParams({});
     setQueryValues({});
     setBodyText(exampleBody(operation));
     setResult(null);
     setResponseTab('body');
-  }, []);
+    // Refreshed on every selection, so a container created a moment ago is in the dropdown.
+    if (operation?.path.includes('{container}')) loadContainers();
+  }, [loadContainers]);
 
   const resolvedPath = selected
     ? selected.path.replace(/\{([^}]+)\}/g, (match, name) => encodeURIComponent(pathValues[name] ?? match))
@@ -146,11 +171,13 @@ export default function ApiExplorerView() {
     setRunning(true);
     const started = performance.now();
     try {
+      // Headers typed in the Headers box, and query values, win over the credential.
+      const withAuth = applyAuth(auth, parsedHeaders, queryValues);
       const response = await client.executeExplorer({
         method: selected.method,
         path: resolvedPath,
-        query: queryValues,
-        headers: parsedHeaders,
+        query: withAuth.query,
+        headers: withAuth.headers,
         body: bodyText.trim() || undefined,
       });
 
@@ -212,6 +239,90 @@ export default function ApiExplorerView() {
         </div>
       </Card>
 
+      <Card
+        title={t('explorer.auth.title')}
+        help={t('explorer.auth.help')}
+        actions={isAuthActive(auth) ? <span className="badge badge-success">{t('explorer.auth.active')}</span> : null}
+      >
+        <div className="explorer-auth">
+          <Field id="explorer-auth-type" label={t('explorer.auth.type')}>
+            <select id="explorer-auth-type" value={auth.type} onChange={(event) => updateAuth({ type: event.target.value })}>
+              <option value="none">{t('explorer.auth.none')}</option>
+              <option value="bearer">{t('explorer.auth.bearer')}</option>
+              <option value="basic">{t('explorer.auth.basic')}</option>
+              <option value="apiKeyHeader">{t('explorer.auth.apiKeyHeader')}</option>
+              <option value="apiKeyQuery">{t('explorer.auth.apiKeyQuery')}</option>
+            </select>
+          </Field>
+
+          {auth.type === 'bearer' ? (
+            <Field id="explorer-auth-token" label={t('explorer.auth.token')}>
+              <input
+                id="explorer-auth-token"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                value={auth.token}
+                onChange={(event) => updateAuth({ token: event.target.value })}
+              />
+            </Field>
+          ) : null}
+
+          {auth.type === 'basic' ? (
+            <>
+              <Field id="explorer-auth-username" label={t('explorer.auth.username')}>
+                <input
+                  id="explorer-auth-username"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={auth.username}
+                  onChange={(event) => updateAuth({ username: event.target.value })}
+                />
+              </Field>
+              <Field id="explorer-auth-password" label={t('explorer.auth.password')}>
+                <input
+                  id="explorer-auth-password"
+                  type="password"
+                  autoComplete="off"
+                  value={auth.password}
+                  onChange={(event) => updateAuth({ password: event.target.value })}
+                />
+              </Field>
+            </>
+          ) : null}
+
+          {auth.type === 'apiKeyHeader' || auth.type === 'apiKeyQuery' ? (
+            <>
+              <Field
+                id="explorer-auth-key-name"
+                label={auth.type === 'apiKeyHeader' ? t('explorer.auth.headerName') : t('explorer.auth.queryName')}
+              >
+                <input
+                  id="explorer-auth-key-name"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={auth.keyName}
+                  onChange={(event) => updateAuth({ keyName: event.target.value })}
+                />
+              </Field>
+              <Field id="explorer-auth-key-value" label={t('explorer.auth.keyValue')}>
+                <input
+                  id="explorer-auth-key-value"
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={auth.keyValue}
+                  onChange={(event) => updateAuth({ keyValue: event.target.value })}
+                />
+              </Field>
+            </>
+          ) : null}
+        </div>
+        {auth.type !== 'none' ? <p className="field-hint explorer-auth-note">{t('explorer.auth.stored')}</p> : null}
+      </Card>
+
       {!selected ? null : (
         <>
           <Card
@@ -237,17 +348,56 @@ export default function ApiExplorerView() {
             {pathParams.length > 0 ? (
               <>
                 <h3 className="detail-heading">{t('explorer.pathParams')}</h3>
-                {pathParams.map((parameter) => (
-                  <Field key={parameter.name} id={`path-${parameter.name}`} label={parameter.name} hint={parameter.description}>
-                    <input
-                      id={`path-${parameter.name}`}
-                      type="text"
-                      spellCheck={false}
-                      value={pathValues[parameter.name] ?? ''}
-                      onChange={(event) => setPathValues({ ...pathValues, [parameter.name]: event.target.value })}
-                    />
-                  </Field>
-                ))}
+                {pathParams.map((parameter) =>
+                  parameter.name === 'container' && !customParams.container ? (
+                    <Field key={parameter.name} id={`path-${parameter.name}`} label={parameter.name} hint={parameter.description}>
+                      <select
+                        id={`path-${parameter.name}`}
+                        value={pathValues.container ?? ''}
+                        onChange={(event) => {
+                          if (event.target.value === CUSTOM_CONTAINER) {
+                            setCustomParams({ ...customParams, container: true });
+                            setPathValues({ ...pathValues, container: '' });
+                          } else {
+                            setPathValues({ ...pathValues, container: event.target.value });
+                          }
+                        }}
+                      >
+                        <option value="">{t('explorer.selectContainer')}</option>
+                        {containers.map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                        <option value={CUSTOM_CONTAINER}>{t('explorer.enterContainer')}</option>
+                      </select>
+                    </Field>
+                  ) : (
+                    <Field key={parameter.name} id={`path-${parameter.name}`} label={parameter.name} hint={parameter.description}>
+                      <div className="row explorer-param-row">
+                        <input
+                          id={`path-${parameter.name}`}
+                          type="text"
+                          spellCheck={false}
+                          value={pathValues[parameter.name] ?? ''}
+                          onChange={(event) => setPathValues({ ...pathValues, [parameter.name]: event.target.value })}
+                        />
+                        {parameter.name === 'container' ? (
+                          <button
+                            type="button"
+                            className="button-secondary"
+                            onClick={() => {
+                              setCustomParams({ ...customParams, container: false });
+                              setPathValues({ ...pathValues, container: '' });
+                            }}
+                          >
+                            {t('explorer.pickContainer')}
+                          </button>
+                        ) : null}
+                      </div>
+                    </Field>
+                  ),
+                )}
               </>
             ) : null}
 
