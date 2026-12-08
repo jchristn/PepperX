@@ -37,7 +37,7 @@ rolling restarts, upgrades, backups, and troubleshooting.
 
 | Path | Contents |
 |---|---|
-| `compose.yaml` | The highly available stack |
+| `compose.yaml` | The highly available stack ([Services, ports, and credentials](#services-ports-and-credentials)) |
 | `compose.memory.yaml` | The single-node Memory-mode stack ([Memory mode](#memory-mode)) |
 | `compose.test.yaml` | Test dependencies ([Test dependencies](#test-dependencies)) |
 | `.env` | Every variable both stacks read, with its default |
@@ -50,6 +50,69 @@ rolling restarts, upgrades, backups, and troubleshooting.
 | `otel-collector/`, `prometheus/`, `tempo/`, `loki/`, `grafana/` | The observability stack. Grafana has a `PepperX` folder and four `Switchboard` folders |
 | `factory/` | Reset-and-seed scripts |
 | `update.sh`, `update.bat` | Pull the latest images and restart, keeping data |
+
+---
+
+## Services, ports, and credentials
+
+### The highly available stack (`compose.yaml`)
+
+Only `switchboard` publishes ports. Every other container is reachable only on the compose network, by
+its service name. Host ports are the defaults in `.env`.
+
+| Container | Image | Host port(s), through Switchboard | Inside the network | What it is |
+|---|---|---|---|---|
+| `pepperx-switchboard` | `jchristn77/switchboard:v7.0.0` | all of those below | | Load balancer and the only published container |
+| `pepperx-node-<n>` | `jchristn77/pepperx-server:v0.2.0` | `8000` REST, `8001` S3, `8002` WebSockets, `8003` MCP over HTTP, `8004` MCP over TCP, `6379` RESP | `node:8000`-`8004`, `node:6379` | PepperX nodes (`PEPPERX_NODES`, 2 by default) |
+| `pepperx-switchboard` | | `9000` management API | `switchboard:9000` | Switchboard's management API (`/_sb/v1.0/`) |
+| `pepperx-dashboard` | `jchristn77/pepperx-dashboard:v0.2.0` | `3000` | `dashboard:80` | PepperX dashboard |
+| `pepperx-grafana` | `grafana/grafana:11.4.0` | `3001` | `grafana:3000` | Grafana (`telemetry` profile) |
+| `pepperx-switchboard-ui` | `jchristn77/switchboard-ui:v7.0.0` | `3002` | `switchboard-ui:80` | Switchboard dashboard |
+| `pepperx-postgres` | `postgres:17` | none | `postgres:5432` | Databases `pepperx` and `switchboard` |
+| `pepperx-otel-collector` | `otel/opentelemetry-collector-contrib:0.115.1` | none | `otel-collector:4317` (gRPC), `:4318` (HTTP) | OTLP collector (`telemetry`) |
+| `pepperx-prometheus` | `prom/prometheus:v3.1.0` | none | `prometheus:9090` | Metrics (`telemetry`) |
+| `pepperx-tempo` | `grafana/tempo:2.7.0` | none | `tempo:3200` | Traces (`telemetry`) |
+| `pepperx-loki` | `grafana/loki:3.3.2` | none | `loki:3100` | Logs (`telemetry`) |
+
+Volumes: `postgres-data`, `extent-data` (shared by every node), `switchboard-logs`, `prometheus-data`,
+`tempo-data`, `loki-data`, `grafana-data`. `docker compose down -v` deletes them.
+
+### Credentials
+
+**Every credential here is a public default.** Change them before the stack is reachable by anyone
+else; see [Security](../docs/OPERATIONS.md#security).
+
+| What | Where you use it | Credential | Set in |
+|---|---|---|---|
+| Switchboard dashboard (http://localhost:3002), password sign-in | Server URL `http://localhost:9000` | `admin@switchboard` (or `admin`) / `password` | Switchboard's database, on first start. Change it on the **Users** page |
+| Switchboard dashboard, token sign-in, and the management API | `Authorization: Bearer sbadmin` on `http://localhost:9000/_sb/v1.0/...` | `sbadmin` | `switchboard/sb.json`, `Management.AdminToken` |
+| Switchboard secret encryption | Encrypts secrets Switchboard stores in its database | all-zero key | `switchboard/sb.json`, `Management.SecretEncryptionKey` |
+| Grafana (http://localhost:3001) | Sign-in | `admin` / `admin` | `compose.yaml`, `GF_SECURITY_ADMIN_USER` / `_PASSWORD` |
+| PostgreSQL, PepperX database | `docker exec -it pepperx-postgres psql -U pepperx` | `pepperx` / `pepperx`, database `pepperx` | `compose.yaml` (`POSTGRES_*`) and `config/node.json` (`Database`) |
+| PostgreSQL, Switchboard database | `docker exec -it pepperx-postgres psql -U switchboard -d switchboard` | `switchboard` / `switchboard`, database `switchboard` | `postgres-init/10-switchboard.sql` and `switchboard/sb.json` (`Database`) |
+| S3 (`http://localhost:8001`) | AWS CLI and SDKs | access key `pepperx`, secret key `pepperx`, region `us-west-1`; anonymous requests are also accepted | `config/node.json`, `S3` |
+| PepperX REST, WebSockets, MCP, RESP, dashboard (http://localhost:3000) | | none: PepperX has no authentication. Connect the dashboard to `http://localhost:8000` | |
+
+### The Memory-mode stack (`compose.memory.yaml`)
+
+One container per service; each publishes its own port.
+
+| Container | Host port | Credentials |
+|---|---|---|
+| `pepperx-memory-node` | `8100` REST, `8101` S3, `8102` WebSockets, `8103` MCP over HTTP, `8104` MCP over TCP, `6381` RESP | S3 `pepperx` / `pepperx` (`config/memory.json`); otherwise none |
+| `pepperx-memory-dashboard` | `3010` (connect to `http://localhost:8100`) | none |
+| `pepperx-memory-grafana` | `3011` | `admin` / `admin` |
+| `pepperx-memory-otel-collector` | `4327` (gRPC), `4328` (HTTP) | none |
+| `pepperx-memory-prometheus`, `-tempo`, `-loki` | `9091`, `3201`, `3101` | none |
+
+The telemetry containers run only with the `telemetry` profile.
+
+### Test dependencies (`compose.test.yaml`)
+
+| Container | Image | Host port | Credentials |
+|---|---|---|---|
+| `pepperx-test-postgres` | `postgres:17` | `5433` | `pepperx_test` / `pepperx_test`, database `pepperx_test` |
+| `pepperx-test-redis` | `redis:8.12.1` | `6391` | none |
 
 ---
 
