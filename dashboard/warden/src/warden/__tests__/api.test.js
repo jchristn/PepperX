@@ -13,6 +13,7 @@ import { loginErrorKey } from '../views/LoginView.jsx';
 import { changedBody, flattenSettings } from '../views/SettingsView.jsx';
 import { curlFor, previewPath } from '../views/ApiExplorerView.jsx';
 import { requestWindow } from '../views/RequestHistoryView.jsx';
+import SERVER_ROUTES from './fixtures/management-routes.json';
 
 const BASE = 'http://127.0.0.1:9000';
 
@@ -100,12 +101,46 @@ describe('enumeration', () => {
 });
 
 describe('route table', () => {
-  it('marks every W15 route as assumed and nothing else', () => {
+  it('matches the live server: every confirmed route exists, every assumed one does not', () => {
+    const server = new Set(SERVER_ROUTES.routes);
     for (const [id, route] of Object.entries(WARDEN_ROUTES)) {
-      expect(route.assumed, id).toBe(route.source === 'W15');
       expect(route.path.startsWith('/'), id).toBe(true);
+      expect(server.has(`${route.method} ${route.path}`), `${id} ${route.method} ${route.path}`).toBe(!route.assumed);
     }
-    expect(ASSUMED_ROUTE_IDS.length).toBeGreaterThan(0);
+    expect(ASSUMED_ROUTE_IDS).toEqual(['proxyNodes', 'proxyInstances', 'proxyDrain', 'proxyUndrain']);
+  });
+
+  it('has a route for everything the server offers except the Swagger page', () => {
+    const ours = new Set(Object.values(WARDEN_ROUTES).map((route) => `${route.method} ${route.path}`));
+    const unused = SERVER_ROUTES.routes.filter((route) => !ours.has(route));
+    expect(unused).toEqual(['GET /swagger']);
+  });
+
+  it('confirms a tenant nuke with the tenant ID and reports an incomplete nuke', async () => {
+    const partial = { tenantId: 'ten1', completed: false, remainingContainers: [{ name: 'images', reason: 'backend down' }] };
+    const fetchImpl = vi.fn(async () => reply(503, { error: 'TenantNukeIncomplete', message: '1 backend container(s) could not be deleted.', details: partial }));
+    const api = new WardenApi({ baseUrl: BASE, getToken: () => 't', fetchImpl });
+    const error = await api.nukeTenant('ten1', 'ten1').catch((caught) => caught);
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe(`${BASE}/v1.0/tenants/ten1/nuke?confirm=ten1`);
+    expect(init.method).toBe('DELETE');
+    expect(error.code).toBe('TenantNukeIncomplete');
+    expect(error.details.remainingContainers).toHaveLength(1);
+  });
+
+  it('nukes a user, clones a role with a name, and sets a RESP index', async () => {
+    const fetchImpl = vi.fn(async () => reply(200, {}));
+    const api = new WardenApi({ baseUrl: BASE, getToken: () => 't', fetchImpl });
+    await api.nukeUser('ten1', 'usr1');
+    await api.cloneRole('ten1', 'rol1', { name: 'Copy' });
+    await api.setRespIndex('ten1', 'wct1', '4');
+    await api.pruneAudit(null, '2026-01-01T00:00:00Z');
+    expect(fetchImpl.mock.calls.map(([url, init]) => `${init.method} ${url.replace(BASE, '')} ${init.body || ''}`)).toEqual([
+      'DELETE /v1.0/tenants/ten1/users/usr1/nuke ',
+      'POST /v1.0/tenants/ten1/roles/rol1/clone {"name":"Copy"}',
+      'PUT /v1.0/tenants/ten1/containers/wct1/resp-index {"index":4}',
+      'POST /v1.0/audit/prune {"olderThanUtc":"2026-01-01T00:00:00Z"}',
+    ]);
   });
 
   it('points every collection operation at a known route', () => {

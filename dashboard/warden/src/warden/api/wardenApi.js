@@ -1,16 +1,17 @@
 /**
  * The typed Warden management API client: every route the dashboard calls, in one table, with the response shapes.
  *
- * Routes marked `assumed: true` belong to W15 (management REST API), which is not built yet. Their methods and paths
- * come from the provisional management table in `src/PepperX.Warden.Core/Security/OperationScopeMap.cs` (collections
- * are `GET` list, `POST .../enumerate`, `PUT` create on the collection, `GET`/`PUT`/`DELETE` on the item); their
- * request and response shapes are this module's best reading of the plan and the Core models. When W15 lands,
- * reconcile here: `WARDEN_ROUTES` and the typedefs below are the whole contract the dashboard depends on, and
- * `HANDOFF.md` lists the same assumptions for review.
+ * Reconciled on 2026-12-09 against the `/openapi.json` of a live Warden (W15): every route below exists on the
+ * management port with the method, path, and shapes shown, except the four `proxy*` routes, which stay
+ * `assumed: true` because W14's proxy routes are not registered yet (they answer 404 "No route matches" and the
+ * Proxy page shows "not available on this server"). `__tests__/fixtures/management-routes.json` is the server's
+ * route list at reconciliation; a test keeps this table and that list in step. Collections are `GET` list,
+ * `POST .../enumerate`, `PUT` create on the collection, and `GET`/`PUT`/`DELETE` on the item.
  *
- * Wire format: camelCase JSON, string enums (`WardenSerializer`). Enum values arrive either PascalCase (fields the
- * server fills with `ToString()`, such as `principalType` on token responses) or camelCase (enum-typed model
- * properties); display code goes through `enumLabel` in `../format.js`, which accepts both.
+ * Wire format: camelCase JSON, string enums (`WardenSerializer`). Enum values arrive camelCase on records (`hybrid`,
+ * `permit`, `tenant`, `active`) and PascalCase where the server fills them with `ToString()` (`principalType` on
+ * token responses, `type` and `scope` on permission summaries). Requests may send either case. Display code goes
+ * through `enumLabel` in `../format.js`, which accepts both.
  */
 
 import { createTransport, fillPath } from './transport.js';
@@ -138,8 +139,8 @@ import { toEnumerationQuery, toPage } from './enumeration.js';
  */
 
 /**
- * W15 (assumed): the Core models (`PepperX.Warden.Core.Models`) as returned by the management routes, without
- * password hashes, salts, or encrypted secrets.
+ * W15: the Core models (`PepperX.Warden.Core.Models`) as the management routes return them, without password hashes,
+ * salts, or encrypted secrets. Every record also carries `isProtected`, `active`, `createdUtc`, and `lastUpdateUtc`.
  *
  * @typedef {object} Tenant
  * @property {string} id `ten_...`
@@ -148,10 +149,13 @@ import { toEnumerationQuery, toPage } from './enumeration.js';
  * @property {string} name
  * @property {string} [region]
  * @property {string} [restBaseDomain]
+ * @property {string} [s3BaseDomain]
  * @property {boolean} isProtected
  * @property {boolean} active
  * @property {string} createdUtc
  * @property {string} lastUpdateUtc
+ * Create and update take `TenantRequest`: `name`, `accountId`, `parentId`, `region`, `restBaseDomain`, `s3BaseDomain`,
+ * `active`. Only system administrators may change `active` or `accountId`.
  *
  * @typedef {object} Account
  * @property {string} id `acc_...`
@@ -168,11 +172,12 @@ import { toEnumerationQuery, toPage } from './enumeration.js';
  * @property {string} lastName
  * @property {string} email
  * @property {string} [telephone]
+ * @property {string} [additionalData]
  * @property {boolean} isProtected
  * @property {boolean} active
  * @property {string} createdUtc
  * @property {string} lastUpdateUtc
- * Create and update accept `password` (write only, assumed).
+ * Create and update take `AdministratorRequest`, which adds a write-only `password`.
  *
  * @typedef {object} User
  * @property {string} id `usr_...`
@@ -180,13 +185,14 @@ import { toEnumerationQuery, toPage } from './enumeration.js';
  * @property {string} firstName
  * @property {string} lastName
  * @property {string} email
- * @property {boolean} isAdmin
- * @property {boolean} isTenantAdmin
+ * @property {boolean} isAdmin System administrator. Only a system administrator sets or clears it, or edits a user that has it.
+ * @property {boolean} isTenantAdmin Tenant administrator. A system administrator or a tenant administrator of the same tenant sets it.
  * @property {boolean} isProtected
  * @property {boolean} active
  * @property {string} createdUtc
  * @property {string} lastUpdateUtc
- * Create and update accept `password` (write only, assumed).
+ * Create and update take `UserRequest`, which adds a write-only `password`. A refused flag change answers 403
+ * `Forbidden`.
  *
  * @typedef {object} Credential
  * @property {string} id `crd_...`
@@ -194,27 +200,29 @@ import { toEnumerationQuery, toPage } from './enumeration.js';
  * @property {string} userId Owner.
  * @property {string} name
  * @property {string} accessKey
- * @property {string} authMode `AuthModeEnum`: `DirectHeader`, `SignedRequest`, `SessionExchange`, or `Hybrid`.
- * @property {string} [secretKeyLast4] Assumed: the redacted secret (D10 says the last 4 characters).
+ * @property {string} authMode `directHeader`, `signedRequest`, `sessionExchange`, or `hybrid`.
+ * @property {string} [secretKeyLast4] The redacted secret (D10).
  * @property {string} [lastUsedUtc]
  * @property {string} [expiresUtc]
  * @property {boolean} isProtected
  * @property {boolean} active
  * @property {string} createdUtc
  * @property {string} lastUpdateUtc
+ * Create and update take `CredentialRequest`: `userId`, `name`, `authMode`, `expiresUtc`, `active`.
  *
- * @typedef {object} CredentialSecret Assumed answer to create and rotate: the record plus the secret, shown once.
+ * @typedef {object} CredentialSecret The answer to create and rotate: the record plus the secret, shown once.
  * @property {Credential} credential
  * @property {string} secretKey
  *
  * @typedef {object} AuthSession
  * @property {string} id `ses_...`
  * @property {string} [tenantId]
+ * @property {string} [accountId]
  * @property {string} [administratorId]
  * @property {string} [userId]
  * @property {string} [credentialId]
- * @property {string} principalType
- * @property {string} authScheme
+ * @property {string} principalType `administrator`, `user`, or `credential`.
+ * @property {string} authScheme `bearerToken`, `xToken`, `passwordHeaders`, `accessKeySecret`, `accessKeySignature`, `adminApiKey`.
  * @property {string} [sourceIp]
  * @property {string} [userAgent]
  * @property {string} expiresUtc
@@ -233,14 +241,15 @@ import { toEnumerationQuery, toPage } from './enumeration.js';
  * @property {boolean} isProtected
  * @property {boolean} active
  * @property {string} createdUtc
+ * Create, update, and clone take `RoleRequest`: `name` (required on clone too), `description`, `active`.
  *
  * @typedef {object} Permission
  * @property {string} id `prm_...`
  * @property {string} [tenantId]
  * @property {string} name
- * @property {string} permissionType `Permit` or `Deny`.
- * @property {string[]} resourceTypes Assumed: W2.4 child rows flattened onto the record.
- * @property {string[]} operationTypes Assumed, as above.
+ * @property {string} permissionType `permit` or `deny`.
+ * @property {string[]} resourceTypes `ResourceTypeEnum` names, camelCase.
+ * @property {string[]} operationTypes `OperationTypeEnum` names, camelCase.
  * @property {boolean} isProtected
  * @property {boolean} active
  * @property {string} createdUtc
@@ -258,7 +267,7 @@ import { toEnumerationQuery, toPage } from './enumeration.js';
  * @property {string} userId
  * @property {string} [roleId]
  * @property {string} [roleName]
- * @property {string} resourceScope `Tenant` or `Resource`.
+ * @property {string} resourceScope `tenant` or `resource`.
  * @property {string} [resourceId]
  * @property {boolean} inheritsToChildren
  * @property {string} createdUtc
@@ -278,23 +287,34 @@ import { toEnumerationQuery, toPage } from './enumeration.js';
  * @property {string} [roleName]
  * @property {string} resourceScope
  * @property {string} [resourceId]
+ * @property {string[]} [resourceTypes] Optional narrowing of the role.
+ * @property {string[]} [operationTypes] Optional narrowing of the role.
  * @property {string} createdUtc
  *
- * @typedef {object} EffectivePermissions Assumed: the same summary `whoami` carries.
+ * @typedef {object} EffectivePermissions `EffectivePermissionsResponse`: the `whoami` summary for another principal.
+ * @property {string} tenantId
+ * @property {string} principalType `User` or `Credential`.
+ * @property {string} principalId
  * @property {boolean} fullAccess
+ * @property {string} [bypass] Why the principal skips the checks (`IsAdmin`, `IsTenantAdmin`), when it does.
  * @property {string[]} roles
  * @property {PermissionSummary[]} permissions
  *
  * @typedef {object} AuditRecord
  * @property {string} id `aud_...`
- * @property {string} eventType `AuditEventTypeEnum`.
+ * @property {string} eventType `AuditEventTypeEnum`, camelCase (`authFailure`, `tenantNuked`, ...).
  * @property {string} [requestId]
  * @property {string} [correlationId]
+ * @property {string} [traceId]
  * @property {string} [protocol]
+ * @property {string} [authScheme]
  * @property {string} [principalType]
  * @property {string} [principalId]
+ * @property {string} [sessionId]
  * @property {string} [tenantId]
  * @property {string} [resourceId]
+ * @property {string} [userId]
+ * @property {string} [credentialId]
  * @property {string} [requestType]
  * @property {string} [httpMethod]
  * @property {string} [urlPath]
@@ -304,28 +324,64 @@ import { toEnumerationQuery, toPage } from './enumeration.js';
  * @property {string} [denialReason]
  * @property {string} [bypassReason]
  * @property {string} [requiredPermission]
+ * @property {string} [resourceType]
  * @property {number} [statusCode]
+ * @property {string} [statusDescription]
  * @property {string} createdUtc
  *
- * @typedef {object} FrontendContainer Assumed (W7 registry): a tenant's container and the PepperX container behind it.
+ * @typedef {object} ContainerRegistryEntry The W7 registry: a tenant's container and the PepperX container behind it.
  * @property {string} id `wct_...`
  * @property {string} tenantId
  * @property {string} name
  * @property {string} backendName `wx-...`
- * @property {number} [respIndex]
+ * @property {string} [createdBy]
+ * @property {string} state `provisioning`, `active`, or `deleting`.
+ * @property {number} [respIndex] The tenant's RESP database index, when one is mapped (absent otherwise).
  * @property {boolean} active
  * @property {string} createdUtc
  *
- * @typedef {object} ReconcileFinding Assumed (W7.7).
- * @property {string} id
- * @property {string} kind For example `Unmapped`, `Orphaned`, `Missing`.
+ * @typedef {object} ReconcileFinding (W7.7)
+ * @property {string} kind `orphaned`, `missingBackend`, `provisionCompleted`, `provisionRolledBack`, `deleteCompleted`, `deleteRolledBack`.
  * @property {string} [backendName]
  * @property {string} [tenantId]
- * @property {string} [frontendName]
- * @property {string} [detail]
- * @property {string} createdUtc
+ * @property {string} [containerId]
+ * @property {string} [name]
+ * @property {string} detectedUtc
  *
- * @typedef {object} ProxyNode Assumed (W14): a PepperX origin as the embedded Switchboard sees it.
+ * @typedef {object} TenantNukeResult `DELETE /v1.0/tenants/{t}/nuke`: 200 when `completed`; a 503
+ *   `TenantNukeIncomplete` carries the same object in `ErrorResponse.details`, with `remainingContainers`.
+ * @property {string} tenantId
+ * @property {string} [tenantName]
+ * @property {boolean} completed
+ * @property {number} containersDeleted
+ * @property {{containerId: string, name: string, backendName: string, state: string, reason: string}[]} remainingContainers
+ * @property {number} respIndexesDeleted
+ * @property {number} usersDeleted
+ * @property {number} credentialsDeleted
+ * @property {number} sessionsDeleted
+ * @property {number} rolesDeleted
+ * @property {number} permissionsDeleted
+ * @property {number} rolePermissionMapsDeleted
+ * @property {number} userRoleAssignmentsDeleted
+ * @property {number} userRoleMapsDeleted
+ * @property {number} credentialScopeAssignmentsDeleted
+ * @property {number} requestHistoryDeleted
+ * @property {number} auditRecordsDeleted
+ * @property {string} [auditRecordId] The one system audit record that survives.
+ *
+ * @typedef {object} UserNukeResult `DELETE /v1.0/tenants/{t}/users/{u}/nuke`.
+ * @property {string} tenantId
+ * @property {string} userId
+ * @property {string} [email]
+ * @property {number} credentialsDeleted
+ * @property {number} credentialScopeAssignmentsDeleted
+ * @property {number} sessionsDeleted
+ * @property {number} userRoleAssignmentsDeleted
+ * @property {number} userRoleMapsDeleted
+ * @property {number} requestHistoryDeleted
+ * @property {string} [auditRecordId]
+ *
+ * @typedef {object} ProxyNode Assumed (W14, not registered yet): a PepperX origin as the embedded Switchboard sees it.
  * @property {string} id
  * @property {string} [hostname]
  * @property {number} [port]
@@ -333,7 +389,7 @@ import { toEnumerationQuery, toPage } from './enumeration.js';
  * @property {boolean} draining
  * @property {string} [lastCheckUtc]
  *
- * @typedef {object} WardenInstance Assumed (W14): a Warden replica.
+ * @typedef {object} WardenInstance Assumed (W14, not registered yet): a Warden replica.
  * @property {string} id
  * @property {string} [hostname]
  * @property {string} [version]
@@ -341,11 +397,13 @@ import { toEnumerationQuery, toPage } from './enumeration.js';
  * @property {string} [startedUtc]
  * @property {string} [lastHeartbeatUtc]
  *
- * @typedef {object} SettingsUpdateResult Assumed (W15.2: "per-field errors and live or restart-required metadata").
+ * @typedef {object} SettingsUpdateResult `PUT /v1.0/settings`. A 400 `InvalidSettings` changes nothing and carries
+ *   the per-field errors, `[{ field, message }]`, as `ErrorResponse.details`.
  * @property {object} settings The redacted settings after the update.
- * @property {string[]} appliedLive Dotted paths applied without a restart.
- * @property {string[]} restartRequired Dotted paths that need a restart.
- * @property {{field: string, message: string}[]} [errors]
+ * @property {string[]} appliedLive Dotted paths (PascalCase) applied without a restart.
+ * @property {string[]} restartRequired Dotted paths (PascalCase) that need a restart.
+ * @property {string[]} warnings For example a field that an environment variable overrides.
+ * @property {boolean} persisted Whether the settings file was written.
  */
 
 // ------------------------------------------------------------------------------------------------ routes
@@ -353,16 +411,16 @@ import { toEnumerationQuery, toPage } from './enumeration.js';
 const T = '/v1.0/tenants/{tenantGuid}';
 
 /**
- * Every route the dashboard calls. `source` names the plan item that owns it; `assumed` marks W15 routes that do not
- * exist yet. `returns` names the typedef above.
+ * Every route the dashboard calls. `source` names the plan item that owns it; `assumed` marks routes the server does
+ * not register yet (the W14 proxy routes). `returns` names the typedef above.
  */
 export const WARDEN_ROUTES = Object.freeze({
-  // Health and OpenAPI (W1, exists).
+  // Health and OpenAPI (W1).
   health: { method: 'GET', path: '/v1.0/api/health', source: 'W1', assumed: false, anonymous: true, returns: 'HealthReport' },
   ready: { method: 'GET', path: '/v1.0/api/ready', source: 'W1', assumed: false, anonymous: true, returns: 'ReadinessReport' },
   openApi: { method: 'GET', path: '/openapi.json', source: 'W1', assumed: false, anonymous: true, returns: 'OpenAPI 3 document' },
 
-  // Token routes (W4, exist).
+  // Token routes (W4).
   tokenIssue: { method: 'POST', path: '/v1.0/token', source: 'W4', assumed: false, anonymous: true, returns: 'TokenResponse' },
   tokenRefresh: { method: 'POST', path: '/v1.0/token/refresh', source: 'W4', assumed: false, returns: 'TokenResponse' },
   tokenValidate: { method: 'GET', path: '/v1.0/token', source: 'W4', assumed: false, returns: '{ valid: boolean }' },
@@ -370,7 +428,7 @@ export const WARDEN_ROUTES = Object.freeze({
   tokenRevoke: { method: 'DELETE', path: '/v1.0/token', source: 'W4', assumed: false, returns: '204' },
   whoami: { method: 'GET', path: '/v1.0/whoami', source: 'W4', assumed: false, returns: 'WhoAmI' },
 
-  // Request history (W6, exists).
+  // Request history (W6).
   requestHistoryList: { method: 'GET', path: '/v1.0/api/request-history', source: 'W6', assumed: false, returns: 'EnumerationResult<RequestHistoryEntry>' },
   requestHistoryEnumerate: { method: 'POST', path: '/v1.0/api/request-history/enumerate', source: 'W6', assumed: false, returns: 'EnumerationResult<RequestHistoryEntry>' },
   requestHistorySummary: { method: 'GET', path: '/v1.0/api/request-history/summary', source: 'W6', assumed: false, returns: 'RequestHistorySummary' },
@@ -378,108 +436,117 @@ export const WARDEN_ROUTES = Object.freeze({
   requestHistoryDelete: { method: 'DELETE', path: '/v1.0/api/request-history/{id}', source: 'W6', assumed: false, returns: '204' },
   requestHistoryDeleteMany: { method: 'DELETE', path: '/v1.0/api/request-history', source: 'W6', assumed: false, returns: '{ deletedCount: number }' },
 
-  // System administrators (W15, assumed).
-  accountList: { method: 'GET', path: '/v1.0/accounts', source: 'W15', assumed: true, returns: 'EnumerationResult<Account>' },
-  accountEnumerate: { method: 'POST', path: '/v1.0/accounts/enumerate', source: 'W15', assumed: true, returns: 'EnumerationResult<Account>' },
-  accountCreate: { method: 'PUT', path: '/v1.0/accounts', source: 'W15', assumed: true, returns: 'Account' },
-  accountRead: { method: 'GET', path: '/v1.0/accounts/{accountGuid}', source: 'W15', assumed: true, returns: 'Account' },
-  accountUpdate: { method: 'PUT', path: '/v1.0/accounts/{accountGuid}', source: 'W15', assumed: true, returns: 'Account' },
-  accountDelete: { method: 'DELETE', path: '/v1.0/accounts/{accountGuid}', source: 'W15', assumed: true, returns: '204' },
-  adminList: { method: 'GET', path: '/v1.0/admins', source: 'W15', assumed: true, returns: 'EnumerationResult<Administrator>' },
-  adminEnumerate: { method: 'POST', path: '/v1.0/admins/enumerate', source: 'W15', assumed: true, returns: 'EnumerationResult<Administrator>' },
-  adminCreate: { method: 'PUT', path: '/v1.0/admins', source: 'W15', assumed: true, returns: 'Administrator' },
-  adminRead: { method: 'GET', path: '/v1.0/admins/{adminGuid}', source: 'W15', assumed: true, returns: 'Administrator' },
-  adminUpdate: { method: 'PUT', path: '/v1.0/admins/{adminGuid}', source: 'W15', assumed: true, returns: 'Administrator' },
-  adminDelete: { method: 'DELETE', path: '/v1.0/admins/{adminGuid}', source: 'W15', assumed: true, returns: '204' },
-  tenantList: { method: 'GET', path: '/v1.0/tenants', source: 'W15', assumed: true, returns: 'EnumerationResult<Tenant>' },
-  tenantEnumerate: { method: 'POST', path: '/v1.0/tenants/enumerate', source: 'W15', assumed: true, returns: 'EnumerationResult<Tenant>' },
-  tenantCreate: { method: 'PUT', path: '/v1.0/tenants', source: 'W15', assumed: true, returns: 'Tenant' },
-  tenantRead: { method: 'GET', path: T, source: 'W15', assumed: true, returns: 'Tenant' },
-  tenantUpdate: { method: 'PUT', path: T, source: 'W15', assumed: true, returns: 'Tenant' },
-  tenantDelete: { method: 'DELETE', path: T, source: 'W15', assumed: true, returns: '204' },
-  auditListAll: { method: 'GET', path: '/v1.0/audit', source: 'W15', assumed: true, returns: 'EnumerationResult<AuditRecord>' },
-  auditEnumerateAll: { method: 'POST', path: '/v1.0/audit/enumerate', source: 'W15', assumed: true, returns: 'EnumerationResult<AuditRecord>' },
-  proxyNodes: { method: 'GET', path: '/v1.0/proxy/nodes', source: 'W15', assumed: true, returns: 'ProxyNode[]' },
-  proxyInstances: { method: 'GET', path: '/v1.0/proxy/instances', source: 'W15', assumed: true, returns: 'WardenInstance[]' },
-  proxyDrain: { method: 'POST', path: '/v1.0/proxy/nodes/{nodeId}/drain', source: 'W15', assumed: true, returns: 'ProxyNode' },
-  proxyUndrain: { method: 'POST', path: '/v1.0/proxy/nodes/{nodeId}/undrain', source: 'W15', assumed: true, returns: 'ProxyNode' },
-  settingsRead: { method: 'GET', path: '/v1.0/settings', source: 'W15', assumed: true, returns: 'WardenSettings (redacted, with overriddenFields)' },
-  settingsUpdate: { method: 'PUT', path: '/v1.0/settings', source: 'W15', assumed: true, returns: 'SettingsUpdateResult' },
-  restart: { method: 'POST', path: '/v1.0/restart', source: 'W15', assumed: true, returns: '202' },
-  containerFindings: { method: 'GET', path: '/v1.0/containers/findings', source: 'W15', assumed: true, returns: 'EnumerationResult<ReconcileFinding>' },
-  containerAdopt: { method: 'POST', path: `${T}/containers/adopt`, source: 'W15', assumed: true, returns: 'FrontendContainer' },
-  containerRelease: { method: 'POST', path: `${T}/containers/{containerGuid}/release`, source: 'W15', assumed: true, returns: '204' },
+  // System administrators (W15).
+  accountList: { method: 'GET', path: '/v1.0/accounts', source: 'W15', assumed: false, returns: 'EnumerationResult<Account>' },
+  accountEnumerate: { method: 'POST', path: '/v1.0/accounts/enumerate', source: 'W15', assumed: false, returns: 'EnumerationResult<Account>' },
+  accountCreate: { method: 'PUT', path: '/v1.0/accounts', source: 'W15', assumed: false, returns: 'Account' },
+  accountRead: { method: 'GET', path: '/v1.0/accounts/{accountGuid}', source: 'W15', assumed: false, returns: 'Account' },
+  accountUpdate: { method: 'PUT', path: '/v1.0/accounts/{accountGuid}', source: 'W15', assumed: false, returns: 'Account' },
+  accountDelete: { method: 'DELETE', path: '/v1.0/accounts/{accountGuid}', source: 'W15', assumed: false, returns: '204' },
+  adminList: { method: 'GET', path: '/v1.0/admins', source: 'W15', assumed: false, returns: 'EnumerationResult<Administrator>' },
+  adminEnumerate: { method: 'POST', path: '/v1.0/admins/enumerate', source: 'W15', assumed: false, returns: 'EnumerationResult<Administrator>' },
+  adminCreate: { method: 'PUT', path: '/v1.0/admins', source: 'W15', assumed: false, returns: 'Administrator' },
+  adminRead: { method: 'GET', path: '/v1.0/admins/{adminGuid}', source: 'W15', assumed: false, returns: 'Administrator' },
+  adminUpdate: { method: 'PUT', path: '/v1.0/admins/{adminGuid}', source: 'W15', assumed: false, returns: 'Administrator' },
+  adminDelete: { method: 'DELETE', path: '/v1.0/admins/{adminGuid}', source: 'W15', assumed: false, returns: '204' },
+  tenantList: { method: 'GET', path: '/v1.0/tenants', source: 'W15', assumed: false, returns: 'EnumerationResult<Tenant>' },
+  tenantEnumerate: { method: 'POST', path: '/v1.0/tenants/enumerate', source: 'W15', assumed: false, returns: 'EnumerationResult<Tenant>' },
+  tenantCreate: { method: 'PUT', path: '/v1.0/tenants', source: 'W15', assumed: false, returns: 'Tenant' },
+  tenantRead: { method: 'GET', path: T, source: 'W15', assumed: false, returns: 'Tenant' },
+  tenantUpdate: { method: 'PUT', path: T, source: 'W15', assumed: false, returns: 'Tenant' },
+  tenantDelete: { method: 'DELETE', path: T, source: 'W15', assumed: false, returns: '204; 409 TenantHasContainers (details.containerCount) or Protected' },
+  tenantNuke: { method: 'DELETE', path: `${T}/nuke`, source: 'W15', assumed: false, returns: 'TenantNukeResult; 503 TenantNukeIncomplete (details: TenantNukeResult)' },
+  auditListAll: { method: 'GET', path: '/v1.0/audit', source: 'W15', assumed: false, returns: 'EnumerationResult<AuditRecord>' },
+  auditEnumerateAll: { method: 'POST', path: '/v1.0/audit/enumerate', source: 'W15', assumed: false, returns: 'EnumerationResult<AuditRecord>' },
+  auditReadAll: { method: 'GET', path: '/v1.0/audit/{auditGuid}', source: 'W15', assumed: false, returns: 'AuditRecord' },
+  auditDeleteAll: { method: 'DELETE', path: '/v1.0/audit/{auditGuid}', source: 'W15', assumed: false, returns: '204' },
+  auditDeleteManyAll: { method: 'POST', path: '/v1.0/audit/delete', source: 'W15', assumed: false, returns: '{ deletedCount: number }' },
+  auditPruneAll: { method: 'POST', path: '/v1.0/audit/prune', source: 'W15', assumed: false, returns: '{ deletedCount: number }' },
+  settingsRead: { method: 'GET', path: '/v1.0/settings', source: 'W15', assumed: false, returns: 'WardenSettings (redacted, with overriddenFields)' },
+  settingsUpdate: { method: 'PUT', path: '/v1.0/settings', source: 'W15', assumed: false, returns: 'SettingsUpdateResult' },
+  restart: { method: 'POST', path: '/v1.0/restart', source: 'W15', assumed: false, returns: '202' },
+  containerFindings: { method: 'GET', path: '/v1.0/containers/findings', source: 'W15', assumed: false, returns: 'EnumerationResult<ReconcileFinding>' },
 
-  // Tenant-scoped (W15, assumed).
-  userList: { method: 'GET', path: `${T}/users`, source: 'W15', assumed: true, returns: 'EnumerationResult<User>' },
-  userEnumerate: { method: 'POST', path: `${T}/users/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<User>' },
-  userCreate: { method: 'PUT', path: `${T}/users`, source: 'W15', assumed: true, returns: 'User' },
-  userRead: { method: 'GET', path: `${T}/users/{userGuid}`, source: 'W15', assumed: true, returns: 'User' },
-  userUpdate: { method: 'PUT', path: `${T}/users/{userGuid}`, source: 'W15', assumed: true, returns: 'User' },
-  userDelete: { method: 'DELETE', path: `${T}/users/{userGuid}`, source: 'W15', assumed: true, returns: '204' },
-  userPermissions: { method: 'GET', path: `${T}/users/{userGuid}/permissions`, source: 'W15', assumed: true, returns: 'EffectivePermissions' },
-  userSessionsRevoke: { method: 'DELETE', path: `${T}/users/{userGuid}/sessions`, source: 'W15', assumed: true, returns: '204' },
-  credentialList: { method: 'GET', path: `${T}/credentials`, source: 'W15', assumed: true, returns: 'EnumerationResult<Credential>' },
-  credentialEnumerate: { method: 'POST', path: `${T}/credentials/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<Credential>' },
-  credentialCreate: { method: 'PUT', path: `${T}/credentials`, source: 'W15', assumed: true, returns: 'CredentialSecret' },
-  credentialRead: { method: 'GET', path: `${T}/credentials/{credentialGuid}`, source: 'W15', assumed: true, returns: 'Credential' },
-  credentialUpdate: { method: 'PUT', path: `${T}/credentials/{credentialGuid}`, source: 'W15', assumed: true, returns: 'Credential' },
-  credentialDelete: { method: 'DELETE', path: `${T}/credentials/{credentialGuid}`, source: 'W15', assumed: true, returns: '204' },
-  credentialRotate: { method: 'POST', path: `${T}/credentials/{credentialGuid}/rotate`, source: 'W15', assumed: true, returns: 'CredentialSecret' },
-  credentialPermissions: { method: 'GET', path: `${T}/credentials/{credentialGuid}/permissions`, source: 'W15', assumed: true, returns: 'EffectivePermissions' },
-  sessionList: { method: 'GET', path: `${T}/sessions`, source: 'W15', assumed: true, returns: 'EnumerationResult<AuthSession>' },
-  sessionEnumerate: { method: 'POST', path: `${T}/sessions/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<AuthSession>' },
-  sessionRevoke: { method: 'DELETE', path: `${T}/sessions/{sessionGuid}`, source: 'W15', assumed: true, returns: '204' },
-  roleList: { method: 'GET', path: `${T}/roles`, source: 'W15', assumed: true, returns: 'EnumerationResult<Role>' },
-  roleEnumerate: { method: 'POST', path: `${T}/roles/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<Role>' },
-  roleCreate: { method: 'PUT', path: `${T}/roles`, source: 'W15', assumed: true, returns: 'Role' },
-  roleRead: { method: 'GET', path: `${T}/roles/{roleGuid}`, source: 'W15', assumed: true, returns: 'Role' },
-  roleUpdate: { method: 'PUT', path: `${T}/roles/{roleGuid}`, source: 'W15', assumed: true, returns: 'Role' },
-  roleDelete: { method: 'DELETE', path: `${T}/roles/{roleGuid}`, source: 'W15', assumed: true, returns: '204' },
-  roleBuiltIn: { method: 'GET', path: `${T}/roles/builtin`, source: 'W15', assumed: true, returns: 'Role[]' },
-  roleClone: { method: 'POST', path: `${T}/roles/{roleGuid}/clone`, source: 'W15', assumed: true, returns: 'Role' },
-  permissionList: { method: 'GET', path: `${T}/permissions`, source: 'W15', assumed: true, returns: 'EnumerationResult<Permission>' },
-  permissionEnumerate: { method: 'POST', path: `${T}/permissions/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<Permission>' },
-  permissionCreate: { method: 'PUT', path: `${T}/permissions`, source: 'W15', assumed: true, returns: 'Permission' },
-  permissionRead: { method: 'GET', path: `${T}/permissions/{permissionGuid}`, source: 'W15', assumed: true, returns: 'Permission' },
-  permissionUpdate: { method: 'PUT', path: `${T}/permissions/{permissionGuid}`, source: 'W15', assumed: true, returns: 'Permission' },
-  permissionDelete: { method: 'DELETE', path: `${T}/permissions/{permissionGuid}`, source: 'W15', assumed: true, returns: '204' },
-  rolePermissionMapList: { method: 'GET', path: `${T}/rolepermissionmaps`, source: 'W15', assumed: true, returns: 'EnumerationResult<RolePermissionMap>' },
-  rolePermissionMapEnumerate: { method: 'POST', path: `${T}/rolepermissionmaps/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<RolePermissionMap>' },
-  rolePermissionMapCreate: { method: 'PUT', path: `${T}/rolepermissionmaps`, source: 'W15', assumed: true, returns: 'RolePermissionMap' },
-  rolePermissionMapRead: { method: 'GET', path: `${T}/rolepermissionmaps/{mapGuid}`, source: 'W15', assumed: true, returns: 'RolePermissionMap' },
-  rolePermissionMapUpdate: { method: 'PUT', path: `${T}/rolepermissionmaps/{mapGuid}`, source: 'W15', assumed: true, returns: 'RolePermissionMap' },
-  rolePermissionMapDelete: { method: 'DELETE', path: `${T}/rolepermissionmaps/{mapGuid}`, source: 'W15', assumed: true, returns: '204' },
-  userRoleAssignmentList: { method: 'GET', path: `${T}/userroleassignments`, source: 'W15', assumed: true, returns: 'EnumerationResult<UserRoleAssignment>' },
-  userRoleAssignmentEnumerate: { method: 'POST', path: `${T}/userroleassignments/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<UserRoleAssignment>' },
-  userRoleAssignmentCreate: { method: 'PUT', path: `${T}/userroleassignments`, source: 'W15', assumed: true, returns: 'UserRoleAssignment' },
-  userRoleAssignmentRead: { method: 'GET', path: `${T}/userroleassignments/{assignmentGuid}`, source: 'W15', assumed: true, returns: 'UserRoleAssignment' },
-  userRoleAssignmentUpdate: { method: 'PUT', path: `${T}/userroleassignments/{assignmentGuid}`, source: 'W15', assumed: true, returns: 'UserRoleAssignment' },
-  userRoleAssignmentDelete: { method: 'DELETE', path: `${T}/userroleassignments/{assignmentGuid}`, source: 'W15', assumed: true, returns: '204' },
-  userRoleMapList: { method: 'GET', path: `${T}/userrolemaps`, source: 'W15', assumed: true, returns: 'EnumerationResult<UserRoleMap>' },
-  userRoleMapEnumerate: { method: 'POST', path: `${T}/userrolemaps/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<UserRoleMap>' },
-  userRoleMapCreate: { method: 'PUT', path: `${T}/userrolemaps`, source: 'W15', assumed: true, returns: 'UserRoleMap' },
-  userRoleMapRead: { method: 'GET', path: `${T}/userrolemaps/{mapGuid}`, source: 'W15', assumed: true, returns: 'UserRoleMap' },
-  userRoleMapUpdate: { method: 'PUT', path: `${T}/userrolemaps/{mapGuid}`, source: 'W15', assumed: true, returns: 'UserRoleMap' },
-  userRoleMapDelete: { method: 'DELETE', path: `${T}/userrolemaps/{mapGuid}`, source: 'W15', assumed: true, returns: '204' },
-  credentialScopeAssignmentList: { method: 'GET', path: `${T}/credentialscopeassignments`, source: 'W15', assumed: true, returns: 'EnumerationResult<CredentialScopeAssignment>' },
-  credentialScopeAssignmentEnumerate: { method: 'POST', path: `${T}/credentialscopeassignments/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<CredentialScopeAssignment>' },
-  credentialScopeAssignmentCreate: { method: 'PUT', path: `${T}/credentialscopeassignments`, source: 'W15', assumed: true, returns: 'CredentialScopeAssignment' },
-  credentialScopeAssignmentRead: { method: 'GET', path: `${T}/credentialscopeassignments/{assignmentGuid}`, source: 'W15', assumed: true, returns: 'CredentialScopeAssignment' },
-  credentialScopeAssignmentUpdate: { method: 'PUT', path: `${T}/credentialscopeassignments/{assignmentGuid}`, source: 'W15', assumed: true, returns: 'CredentialScopeAssignment' },
-  credentialScopeAssignmentDelete: { method: 'DELETE', path: `${T}/credentialscopeassignments/{assignmentGuid}`, source: 'W15', assumed: true, returns: '204' },
-  auditList: { method: 'GET', path: `${T}/audit`, source: 'W15', assumed: true, returns: 'EnumerationResult<AuditRecord>' },
-  auditEnumerate: { method: 'POST', path: `${T}/audit/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<AuditRecord>' },
-  auditRead: { method: 'GET', path: `${T}/audit/{auditGuid}`, source: 'W15', assumed: true, returns: 'AuditRecord' },
-  auditDelete: { method: 'DELETE', path: `${T}/audit/{auditGuid}`, source: 'W15', assumed: true, returns: '204' },
-  auditDeleteMany: { method: 'POST', path: `${T}/audit/delete`, source: 'W15', assumed: true, returns: '{ deletedCount: number }' },
-  auditPrune: { method: 'POST', path: `${T}/audit/prune`, source: 'W15', assumed: true, returns: '{ deletedCount: number }' },
-  registryList: { method: 'GET', path: `${T}/containers`, source: 'W15', assumed: true, returns: 'EnumerationResult<FrontendContainer>' },
-  registryEnumerate: { method: 'POST', path: `${T}/containers/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<FrontendContainer>' },
-  registryRead: { method: 'GET', path: `${T}/containers/{containerGuid}`, source: 'W15', assumed: true, returns: 'FrontendContainer' },
+  // W14 proxy routes: not registered by the server yet.
+  proxyNodes: { method: 'GET', path: '/v1.0/proxy/nodes', source: 'W14', assumed: true, returns: 'ProxyNode[]' },
+  proxyInstances: { method: 'GET', path: '/v1.0/proxy/instances', source: 'W14', assumed: true, returns: 'WardenInstance[]' },
+  proxyDrain: { method: 'POST', path: '/v1.0/proxy/nodes/{nodeId}/drain', source: 'W14', assumed: true, returns: 'ProxyNode' },
+  proxyUndrain: { method: 'POST', path: '/v1.0/proxy/nodes/{nodeId}/undrain', source: 'W14', assumed: true, returns: 'ProxyNode' },
+
+  // Tenant-scoped (W15).
+  userList: { method: 'GET', path: `${T}/users`, source: 'W15', assumed: false, returns: 'EnumerationResult<User>' },
+  userEnumerate: { method: 'POST', path: `${T}/users/enumerate`, source: 'W15', assumed: false, returns: 'EnumerationResult<User>' },
+  userCreate: { method: 'PUT', path: `${T}/users`, source: 'W15', assumed: false, returns: 'User' },
+  userRead: { method: 'GET', path: `${T}/users/{userGuid}`, source: 'W15', assumed: false, returns: 'User' },
+  userUpdate: { method: 'PUT', path: `${T}/users/{userGuid}`, source: 'W15', assumed: false, returns: 'User' },
+  userDelete: { method: 'DELETE', path: `${T}/users/{userGuid}`, source: 'W15', assumed: false, returns: '204' },
+  userNuke: { method: 'DELETE', path: `${T}/users/{userGuid}/nuke`, source: 'W15', assumed: false, returns: 'UserNukeResult' },
+  userPermissions: { method: 'GET', path: `${T}/users/{userGuid}/permissions`, source: 'W15', assumed: false, returns: 'EffectivePermissions' },
+  userSessionsRevoke: { method: 'DELETE', path: `${T}/users/{userGuid}/sessions`, source: 'W15', assumed: false, returns: '204' },
+  credentialList: { method: 'GET', path: `${T}/credentials`, source: 'W15', assumed: false, returns: 'EnumerationResult<Credential>' },
+  credentialEnumerate: { method: 'POST', path: `${T}/credentials/enumerate`, source: 'W15', assumed: false, returns: 'EnumerationResult<Credential>' },
+  credentialCreate: { method: 'PUT', path: `${T}/credentials`, source: 'W15', assumed: false, returns: 'CredentialSecret' },
+  credentialRead: { method: 'GET', path: `${T}/credentials/{credentialGuid}`, source: 'W15', assumed: false, returns: 'Credential' },
+  credentialUpdate: { method: 'PUT', path: `${T}/credentials/{credentialGuid}`, source: 'W15', assumed: false, returns: 'Credential' },
+  credentialDelete: { method: 'DELETE', path: `${T}/credentials/{credentialGuid}`, source: 'W15', assumed: false, returns: '204' },
+  credentialRotate: { method: 'POST', path: `${T}/credentials/{credentialGuid}/rotate`, source: 'W15', assumed: false, returns: 'CredentialSecret' },
+  credentialPermissions: { method: 'GET', path: `${T}/credentials/{credentialGuid}/permissions`, source: 'W15', assumed: false, returns: 'EffectivePermissions' },
+  sessionList: { method: 'GET', path: `${T}/sessions`, source: 'W15', assumed: false, returns: 'EnumerationResult<AuthSession>' },
+  sessionEnumerate: { method: 'POST', path: `${T}/sessions/enumerate`, source: 'W15', assumed: false, returns: 'EnumerationResult<AuthSession>' },
+  sessionRevoke: { method: 'DELETE', path: `${T}/sessions/{sessionGuid}`, source: 'W15', assumed: false, returns: '204' },
+  roleList: { method: 'GET', path: `${T}/roles`, source: 'W15', assumed: false, returns: 'EnumerationResult<Role>' },
+  roleEnumerate: { method: 'POST', path: `${T}/roles/enumerate`, source: 'W15', assumed: false, returns: 'EnumerationResult<Role>' },
+  roleCreate: { method: 'PUT', path: `${T}/roles`, source: 'W15', assumed: false, returns: 'Role' },
+  roleRead: { method: 'GET', path: `${T}/roles/{roleGuid}`, source: 'W15', assumed: false, returns: 'Role' },
+  roleUpdate: { method: 'PUT', path: `${T}/roles/{roleGuid}`, source: 'W15', assumed: false, returns: 'Role' },
+  roleDelete: { method: 'DELETE', path: `${T}/roles/{roleGuid}`, source: 'W15', assumed: false, returns: '204' },
+  roleBuiltIn: { method: 'GET', path: `${T}/roles/builtin`, source: 'W15', assumed: false, returns: 'Role[]' },
+  roleClone: { method: 'POST', path: `${T}/roles/{roleGuid}/clone`, source: 'W15', assumed: false, returns: 'Role (body RoleRequest, name required)' },
+  permissionList: { method: 'GET', path: `${T}/permissions`, source: 'W15', assumed: false, returns: 'EnumerationResult<Permission>' },
+  permissionEnumerate: { method: 'POST', path: `${T}/permissions/enumerate`, source: 'W15', assumed: false, returns: 'EnumerationResult<Permission>' },
+  permissionCreate: { method: 'PUT', path: `${T}/permissions`, source: 'W15', assumed: false, returns: 'Permission' },
+  permissionRead: { method: 'GET', path: `${T}/permissions/{permissionGuid}`, source: 'W15', assumed: false, returns: 'Permission' },
+  permissionUpdate: { method: 'PUT', path: `${T}/permissions/{permissionGuid}`, source: 'W15', assumed: false, returns: 'Permission' },
+  permissionDelete: { method: 'DELETE', path: `${T}/permissions/{permissionGuid}`, source: 'W15', assumed: false, returns: '204' },
+  rolePermissionMapList: { method: 'GET', path: `${T}/rolepermissionmaps`, source: 'W15', assumed: false, returns: 'EnumerationResult<RolePermissionMap>' },
+  rolePermissionMapEnumerate: { method: 'POST', path: `${T}/rolepermissionmaps/enumerate`, source: 'W15', assumed: false, returns: 'EnumerationResult<RolePermissionMap>' },
+  rolePermissionMapCreate: { method: 'PUT', path: `${T}/rolepermissionmaps`, source: 'W15', assumed: false, returns: 'RolePermissionMap' },
+  rolePermissionMapRead: { method: 'GET', path: `${T}/rolepermissionmaps/{mapGuid}`, source: 'W15', assumed: false, returns: 'RolePermissionMap' },
+  rolePermissionMapUpdate: { method: 'PUT', path: `${T}/rolepermissionmaps/{mapGuid}`, source: 'W15', assumed: false, returns: 'RolePermissionMap' },
+  rolePermissionMapDelete: { method: 'DELETE', path: `${T}/rolepermissionmaps/{mapGuid}`, source: 'W15', assumed: false, returns: '204' },
+  userRoleAssignmentList: { method: 'GET', path: `${T}/userroleassignments`, source: 'W15', assumed: false, returns: 'EnumerationResult<UserRoleAssignment>' },
+  userRoleAssignmentEnumerate: { method: 'POST', path: `${T}/userroleassignments/enumerate`, source: 'W15', assumed: false, returns: 'EnumerationResult<UserRoleAssignment>' },
+  userRoleAssignmentCreate: { method: 'PUT', path: `${T}/userroleassignments`, source: 'W15', assumed: false, returns: 'UserRoleAssignment' },
+  userRoleAssignmentRead: { method: 'GET', path: `${T}/userroleassignments/{assignmentGuid}`, source: 'W15', assumed: false, returns: 'UserRoleAssignment' },
+  userRoleAssignmentUpdate: { method: 'PUT', path: `${T}/userroleassignments/{assignmentGuid}`, source: 'W15', assumed: false, returns: 'UserRoleAssignment' },
+  userRoleAssignmentDelete: { method: 'DELETE', path: `${T}/userroleassignments/{assignmentGuid}`, source: 'W15', assumed: false, returns: '204' },
+  userRoleMapList: { method: 'GET', path: `${T}/userrolemaps`, source: 'W15', assumed: false, returns: 'EnumerationResult<UserRoleMap>' },
+  userRoleMapEnumerate: { method: 'POST', path: `${T}/userrolemaps/enumerate`, source: 'W15', assumed: false, returns: 'EnumerationResult<UserRoleMap>' },
+  userRoleMapCreate: { method: 'PUT', path: `${T}/userrolemaps`, source: 'W15', assumed: false, returns: 'UserRoleMap' },
+  userRoleMapRead: { method: 'GET', path: `${T}/userrolemaps/{mapGuid}`, source: 'W15', assumed: false, returns: 'UserRoleMap' },
+  userRoleMapUpdate: { method: 'PUT', path: `${T}/userrolemaps/{mapGuid}`, source: 'W15', assumed: false, returns: 'UserRoleMap' },
+  userRoleMapDelete: { method: 'DELETE', path: `${T}/userrolemaps/{mapGuid}`, source: 'W15', assumed: false, returns: '204' },
+  credentialScopeAssignmentList: { method: 'GET', path: `${T}/credentialscopeassignments`, source: 'W15', assumed: false, returns: 'EnumerationResult<CredentialScopeAssignment>' },
+  credentialScopeAssignmentEnumerate: { method: 'POST', path: `${T}/credentialscopeassignments/enumerate`, source: 'W15', assumed: false, returns: 'EnumerationResult<CredentialScopeAssignment>' },
+  credentialScopeAssignmentCreate: { method: 'PUT', path: `${T}/credentialscopeassignments`, source: 'W15', assumed: false, returns: 'CredentialScopeAssignment' },
+  credentialScopeAssignmentRead: { method: 'GET', path: `${T}/credentialscopeassignments/{assignmentGuid}`, source: 'W15', assumed: false, returns: 'CredentialScopeAssignment' },
+  credentialScopeAssignmentUpdate: { method: 'PUT', path: `${T}/credentialscopeassignments/{assignmentGuid}`, source: 'W15', assumed: false, returns: 'CredentialScopeAssignment' },
+  credentialScopeAssignmentDelete: { method: 'DELETE', path: `${T}/credentialscopeassignments/{assignmentGuid}`, source: 'W15', assumed: false, returns: '204' },
+  auditList: { method: 'GET', path: `${T}/audit`, source: 'W15', assumed: false, returns: 'EnumerationResult<AuditRecord>' },
+  auditEnumerate: { method: 'POST', path: `${T}/audit/enumerate`, source: 'W15', assumed: false, returns: 'EnumerationResult<AuditRecord>' },
+  auditRead: { method: 'GET', path: `${T}/audit/{auditGuid}`, source: 'W15', assumed: false, returns: 'AuditRecord' },
+  auditDelete: { method: 'DELETE', path: `${T}/audit/{auditGuid}`, source: 'W15', assumed: false, returns: '204' },
+  auditDeleteMany: { method: 'POST', path: `${T}/audit/delete`, source: 'W15', assumed: false, returns: '{ deletedCount: number }' },
+  auditPrune: { method: 'POST', path: `${T}/audit/prune`, source: 'W15', assumed: false, returns: '{ deletedCount: number }' },
+  registryList: { method: 'GET', path: `${T}/containers`, source: 'W15', assumed: false, returns: 'EnumerationResult<ContainerRegistryEntry>' },
+  registryEnumerate: { method: 'POST', path: `${T}/containers/enumerate`, source: 'W15', assumed: false, returns: 'EnumerationResult<ContainerRegistryEntry>' },
+  registryRead: { method: 'GET', path: `${T}/containers/{containerGuid}`, source: 'W15', assumed: false, returns: 'ContainerRegistryEntry' },
+  containerAdopt: { method: 'POST', path: `${T}/containers/adopt`, source: 'W15', assumed: false, returns: 'ContainerRegistryEntry' },
+  containerRelease: { method: 'POST', path: `${T}/containers/{containerGuid}/release`, source: 'W15', assumed: false, returns: '204' },
+  containerRespIndex: { method: 'PUT', path: `${T}/containers/{containerGuid}/resp-index`, source: 'W15', assumed: false, returns: 'ContainerRegistryEntry (body { index })' },
 });
 
-/** Route IDs whose backing W15 route is assumed. */
+/** Route IDs the server does not register yet (W14 proxy routes). */
 export const ASSUMED_ROUTE_IDS = Object.freeze(Object.keys(WARDEN_ROUTES).filter((id) => WARDEN_ROUTES[id].assumed));
 
 // ----------------------------------------------------------------------------------------- collections
@@ -502,7 +569,7 @@ export const COLLECTIONS = Object.freeze({
   userRoleMaps: { scope: 'tenant', idParam: 'mapGuid', routes: { list: 'userRoleMapList', enumerate: 'userRoleMapEnumerate', create: 'userRoleMapCreate', read: 'userRoleMapRead', update: 'userRoleMapUpdate', remove: 'userRoleMapDelete' } },
   credentialScopeAssignments: { scope: 'tenant', idParam: 'assignmentGuid', routes: { list: 'credentialScopeAssignmentList', enumerate: 'credentialScopeAssignmentEnumerate', create: 'credentialScopeAssignmentCreate', read: 'credentialScopeAssignmentRead', update: 'credentialScopeAssignmentUpdate', remove: 'credentialScopeAssignmentDelete' } },
   audit: { scope: 'tenant', idParam: 'auditGuid', routes: { list: 'auditList', enumerate: 'auditEnumerate', read: 'auditRead', remove: 'auditDelete' } },
-  auditAll: { scope: 'system', idParam: 'auditGuid', routes: { list: 'auditListAll', enumerate: 'auditEnumerateAll' } },
+  auditAll: { scope: 'system', idParam: 'auditGuid', routes: { list: 'auditListAll', enumerate: 'auditEnumerateAll', read: 'auditReadAll', remove: 'auditDeleteAll' } },
   registry: { scope: 'tenant', idParam: 'containerGuid', routes: { list: 'registryList', enumerate: 'registryEnumerate', read: 'registryRead' } },
   findings: { scope: 'system', idParam: 'id', routes: { list: 'containerFindings' } },
 });
@@ -645,7 +712,7 @@ export default class WardenApi {
     return this.call('requestHistoryDeleteMany', { query: filters });
   }
 
-  // ------------------------------------------------------------------ collections (W15, assumed)
+  // ------------------------------------------------------------------ collections (W15)
 
   /**
    * Operations on a standard collection.
@@ -681,8 +748,12 @@ export default class WardenApi {
     return this.call('credentialRotate', { params: { tenantGuid: tenantId, credentialGuid: credentialId } });
   }
 
-  /** @returns {Promise<Role>} */
-  cloneRole(tenantId, roleId, body = {}) {
+  /**
+   * Copy a role (built-in or custom) with its permissions into a new tenant role.
+   * @param {{name: string, description?: string}} body The server requires `name`.
+   * @returns {Promise<Role>}
+   */
+  cloneRole(tenantId, roleId, body) {
     return this.call('roleClone', { params: { tenantGuid: tenantId, roleGuid: roleId }, body });
   }
 
@@ -702,18 +773,66 @@ export default class WardenApi {
       : this.call('userPermissions', { params: { tenantGuid: tenantId, userGuid: principalId } });
   }
 
-  /** @returns {Promise<{deletedCount: number}>} Body is assumed: `{ olderThanUtc }`. */
+  /**
+   * Delete audit records older than a moment: one tenant's, or with no tenant, every record (system administrators).
+   * @returns {Promise<{deletedCount: number}>}
+   */
   pruneAudit(tenantId, olderThanUtc) {
-    return this.call('auditPrune', { params: { tenantGuid: tenantId }, body: { olderThanUtc } });
+    return tenantId
+      ? this.call('auditPrune', { params: { tenantGuid: tenantId }, body: { olderThanUtc } })
+      : this.call('auditPruneAll', { body: { olderThanUtc } });
   }
 
-  /** @returns {Promise<FrontendContainer>} Body is assumed: `{ backendName, name }`. */
+  /**
+   * Delete every audit record that matches an `AuditQuery` filter (`eventTypes`, `principalId`, `fromUtc`, `toUtc`,
+   * ...). With no tenant, the system route (any tenant, or `tenantId` in the filter).
+   * @returns {Promise<{deletedCount: number}>}
+   */
+  deleteAudit(tenantId, filter = {}) {
+    return tenantId ? this.call('auditDeleteMany', { params: { tenantGuid: tenantId }, body: filter }) : this.call('auditDeleteManyAll', { body: filter });
+  }
+
+  /** @returns {Promise<ContainerRegistryEntry>} */
   adoptContainer(tenantId, { backendName, name }) {
     return this.call('containerAdopt', { params: { tenantGuid: tenantId }, body: { backendName, name } });
   }
 
   releaseContainer(tenantId, containerId) {
     return this.call('containerRelease', { params: { tenantGuid: tenantId, containerGuid: containerId } });
+  }
+
+  /**
+   * Map a container to one of the tenant's RESP database indexes.
+   * @returns {Promise<ContainerRegistryEntry>}
+   */
+  setRespIndex(tenantId, containerId, index) {
+    return this.call('containerRespIndex', { params: { tenantGuid: tenantId, containerGuid: containerId }, body: { index: Number(index) } });
+  }
+
+  /**
+   * Reconcile findings; `refresh` runs a reconcile pass first.
+   * @returns {Promise<EnumerationResult<ReconcileFinding>>}
+   */
+  findings({ refresh = false } = {}) {
+    return this.call('containerFindings', { query: refresh ? { refresh: true } : undefined });
+  }
+
+  /**
+   * Delete a tenant and everything it owns (system administrators only, D18). The confirmation is the tenant ID.
+   * Resolves with the `TenantNukeResult`; rejects with a `WardenApiError` whose `code` is `TenantNukeIncomplete` (503,
+   * `details` is the partial result) when some backend containers could not be deleted. Running it again resumes.
+   * @returns {Promise<TenantNukeResult>}
+   */
+  nukeTenant(tenantId, confirm) {
+    return this.call('tenantNuke', { params: { tenantGuid: tenantId }, query: { confirm } });
+  }
+
+  /**
+   * Delete a user and everything it owns (system administrators, or a tenant administrator in its own tenant).
+   * @returns {Promise<UserNukeResult>}
+   */
+  nukeUser(tenantId, userId) {
+    return this.call('userNuke', { params: { tenantGuid: tenantId, userGuid: userId } });
   }
 
   /** @returns {Promise<ProxyNode[]>} */
