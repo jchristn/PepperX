@@ -16,7 +16,8 @@ envelopes for every Redis type, the command interface with typed replies and wra
 and backups. See [Data types](#data-types).
 
 PepperX is unauthenticated by design. It is backend infrastructure, and access control belongs to
-the application in front of it. There are no credentials to configure.
+the application in front of it. Against a bare node there are no credentials to configure; to reach
+PepperX through PepperX.Warden, see [Authenticating through Warden](#authenticating-through-warden).
 
 ## Install
 
@@ -542,6 +543,34 @@ does not know read as None instead of failing. The settings block is `ServerSett
 updated = client.update_settings(SettingsUpdateRequest(analytics_capture_keys=False))
 print(updated.applied_live)          # ['Analytics.CaptureKeys']
 ```
+
+## Authenticating through Warden
+
+PepperX.Warden adds authentication, roles, and tenants in front of PepperX. Authentication is off by
+default; pass `auth` (a `PepperXAuth`, or the keyword arguments to build one) to turn it on:
+
+```python
+from pepperx import AsyncPepperXWebsocketClient, PepperXClient
+
+# A user session: signs in with POST /v1.0/token and refreshes before the token expires.
+client = PepperXClient("http://127.0.0.1:8000", auth={"email": "ada@example.com", "password": password, "tenant_id": tenant_id})
+
+# Other modes.
+{"token": token, "tenant_id": tenant_id}                                       # fixed bearer token
+{"access_key": ak, "secret_key": sk, "exchange": True}                         # credential exchanged for a session
+{"access_key": ak, "secret_key": sk, "tenant_id": tenant_id}                   # x-access-key and x-secret-key
+{"access_key": ak, "secret_key": sk, "tenant_id": tenant_id, "sign": True}     # HMAC-SHA256 signed requests
+
+# The WebSocket client can share the REST client's session; credentials travel as upgrade headers
+# (or as access_token in the query with token_in_query=True).
+ws = AsyncPepperXWebsocketClient("ws://127.0.0.1:8002/", auth=client.auth)
+```
+
+`tenant_id` is sent as `x-tenant-guid`. Token helpers call Warden's token routes directly:
+`issue_token`, `issue_credential_token`, `refresh_token`, `revoke_token`, `validate_token`,
+`token_details`, `who_am_i`, and `logout`. `signature_headers` and `canonical_for_url` expose the
+signing function on its own; it matches Warden's signer byte for byte (checked against
+`sdk/fixtures/auth/signing-vectors.json`, which Warden's test suite generates).
 
 ## Other protocols
 

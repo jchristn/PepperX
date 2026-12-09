@@ -30,6 +30,8 @@ class ApiError(str, Enum):
     INVALID_VALUE_ENVELOPE = "InvalidValueEnvelope"
     COMMAND_ERROR = "CommandError"
     COMMAND_NOT_ALLOWED = "CommandNotAllowed"
+    NOT_AUTHORIZED = "NotAuthorized"
+    TOO_MANY_REQUESTS = "TooManyRequests"
 
     @staticmethod
     def parse(value: str | None) -> ApiError:
