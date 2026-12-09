@@ -199,7 +199,13 @@ namespace Test.Shared.Suites.Warden
                         Check.True(status == 401 || status == 403, "the REST surface (W8) refuses an anonymous request: " + status);
                     }
 
-                    await ExpectUnavailableAsync(http, "http://127.0.0.1:" + settings.DataPlane.S3.Port + "/").ConfigureAwait(false);
+                    using (HttpResponseMessage anonymous = await http.GetAsync("http://127.0.0.1:" + settings.DataPlane.S3.Port + "/").ConfigureAwait(false))
+                    {
+                        string body = await anonymous.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        Check.Equal(403, (int)anonymous.StatusCode, "the S3 surface (W9, over the W7 namespace by default) refuses an anonymous request: " + body);
+                        Check.True(body.Contains("<Code>AccessDenied</Code>", StringComparison.Ordinal), "S3 XML: " + body);
+                    }
+
                     await ExpectUnavailableAsync(http, "http://127.0.0.1:" + settings.DataPlane.Websockets.Port + "/").ConfigureAwait(false);
                     await ExpectUnavailableAsync(http, "http://127.0.0.1:" + settings.DataPlane.McpHttp.Port + "/mcp").ConfigureAwait(false);
                     await ExpectRespPreAuthAsync(settings.DataPlane.Resp.Port).ConfigureAwait(false);
