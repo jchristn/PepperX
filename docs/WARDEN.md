@@ -60,7 +60,8 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 | S3 data plane (W9) | Built: see [Through Warden](S3_API.md#through-warden) in `S3_API.md` |
 | WebSocket data plane (W11) | Built: see [Through Warden](WEBSOCKETS_API.md#through-warden) in `WEBSOCKETS_API.md` |
 | RESP data plane (W12) | Built: see [Through Warden](RESP_API.md#through-warden) in `RESP_API.md` |
-| MCP over HTTP and MCP over TCP data planes (W10, W13) | Built: see [Through Warden](MCP_API.md#through-warden) in `MCP_API.md` |
+| MCP over HTTP data plane (W10) | Built: see [Through Warden](MCP_API.md#through-warden) in `MCP_API.md` |
+| MCP over TCP data plane (W13) | Built: see [MCP over TCP through Warden](MCP_API.md#mcp-over-tcp-through-warden) in `MCP_API.md` |
 | Management API: accounts, administrators, tenants (with delete and nuke), users (with the admin flags and user nuke), credentials, sessions, roles, permissions, assignments, audit, request history, the container registry, settings, and restart (W15) | Built: see [`WARDEN_REST_API.md`](WARDEN_REST_API.md) |
 | Node status and drain through the API, rolling restarts, failover drills (W14.5 to W14.7) | Not yet available in this version |
 | Warden dashboard (W16) | In progress under `dashboard/warden`; not finished |
@@ -449,9 +450,9 @@ own form:
 |---|---|---|
 | S3 | AWS Signature Version 4 (header and presigned), with the tenant found from the globally unique access key; 15 minutes of clock skew, as AWS allows. Streaming uploads have their seed signature checked, not each chunk. | Built (W9): [S3_API.md](S3_API.md#through-warden) |
 | RESP | `AUTH <token>` for a session token, `AUTH <accessKey> <secretKey>` for a credential, and `HELLO 3 AUTH` with the same two forms. Email and password are not accepted. Before authenticating, only `AUTH`, `HELLO`, `PING`, `QUIT`, and `RESET` are answered. | Built (W12): [RESP_API.md](RESP_API.md#through-warden) |
-| MCP over HTTP | Bearer token or access key on every request; the `MCP-Session-Id` issued at `initialize` is bound to its principal and tenant. | Not yet available in this version (W10) |
-| WebSockets | Bearer token at the upgrade, or an `access_token` query parameter for browsers. | Not yet available in this version (W11) |
-| MCP over TCP | The first request must be `warden/authenticate` with a token or an access and secret key pair. | Not yet available in this version (W13) |
+| MCP over HTTP | Bearer token or access key on every request; the `MCP-Session-Id` issued at `initialize` is bound to its principal and tenant. | Built: see [Through Warden](MCP_API.md#through-warden) (W10) |
+| WebSockets | Bearer token at the upgrade, or an `access_token` query parameter for browsers. | Built: see [Through Warden](WEBSOCKETS_API.md#through-warden) (W11) |
+| MCP over TCP | The first request must be `warden/authenticate` with a token or an access and secret key pair. | Built: see [MCP over TCP through Warden](MCP_API.md#mcp-over-tcp-through-warden) (W13) |
 
 ---
 
@@ -737,8 +738,7 @@ curl -H "x-api-key: dev-admin-key" http://127.0.0.1:9000/v1.0/whoami
 
 The same key on the REST data port is refused with a `400`, by design: API keys are management-only. From there,
 create a tenant and a user with the management API ([WARDEN_REST_API.md](WARDEN_REST_API.md)), sign in as that user,
-and use the REST, S3, or RESP port. The WebSocket and MCP over HTTP ports answer `503 SurfaceUnavailable` in this
-version, and MCP over TCP connections are closed as soon as they open.
+and use any data port: REST, S3, WebSockets, MCP over HTTP, RESP, or MCP over TCP.
 
 ---
 

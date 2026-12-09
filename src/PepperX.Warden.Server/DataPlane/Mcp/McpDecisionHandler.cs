@@ -42,8 +42,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         private const string _Header = "[McpDecisionHandler] ";
         private static readonly OperationScope _SessionScope = new OperationScope("McpSession", ResourceTypeEnum.Session, OperationTypeEnum.Read, OperationGateEnum.Authenticated, false, false, null, true);
         private readonly McpProtocolSettings _Options;
-        private readonly McpToolRouter _Router;
-        private readonly McpToolCatalog _Catalog;
+        private readonly McpMessageClassifier _Classifier;
         private readonly McpResponseRewriter _Replies;
 
         /// <summary>
@@ -58,8 +57,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             Surface = surface ?? throw new ArgumentNullException(nameof(surface));
             Sessions = sessions ?? throw new ArgumentNullException(nameof(sessions));
             _Options = options ?? throw new ArgumentNullException(nameof(options));
-            _Router = new McpToolRouter(surface);
-            _Catalog = new McpToolCatalog(surface);
+            _Classifier = new McpMessageClassifier(surface, "Name the tenant with the x-tenant-guid header.");
             _Replies = new McpResponseRewriter(surface.Rewriter);
         }
 
@@ -206,7 +204,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             if (!post && !stream && !end)
             {
                 AuthorizationDecision unmapped = await AuthorizeAsync(context, OperationScopeMap.Unmapped, null, token).ConfigureAwait(false);
-                return Reply(state, context, 403, _Router.Denied(McpMessage.From(null), context, OperationScopeMap.Unmapped, unmapped).Reply!, null);
+                return Reply(state, context, 403, _Classifier.Router.Denied(McpMessage.From(null), context, OperationScopeMap.Unmapped, unmapped).Reply!, null);
             }
 
             string? session = gateway.Headers.Get(McpBodyRoutes.SessionHeader);
@@ -335,77 +333,9 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             return decision;
         }
 
-        private async Task<McpOutcome> MessageAsync(McpMessage message, McpRequestState state, RequestContext context, CancellationToken token)
+        private Task<McpOutcome> MessageAsync(McpMessage message, McpRequestState state, RequestContext context, CancellationToken token)
         {
-            switch (message.Kind)
-            {
-                case McpMessageKindEnum.Invalid:
-                    return McpOutcome.Answer(McpJsonRpc.Error(message.Id, McpErrorCodes.InvalidRequest, "Invalid request."));
-                case McpMessageKindEnum.Response:
-                    // PepperX sends no server requests, so a client response has nowhere to go.
-                    return McpOutcome.Drop();
-            }
-
-            bool call = String.Equals(message.Method, "tools/call", StringComparison.Ordinal);
-            OperationScope scope = OperationScopeMap.ClassifyMcp(message.Method, message.ToolName);
-            if (call && (message.ToolName == null || message.Arguments == null))
-            {
-                return McpOutcome.Answer(McpJsonRpc.Error(message.Id, McpErrorCodes.InvalidParams, "Invalid params: tools/call needs a name and an arguments object."));
-            }
-
-            if (!scope.IsMapped || scope.Gate == OperationGateEnum.Anonymous)
-            {
-                await AuthorizeAsync(context, OperationScopeMap.Unmapped, null, token).ConfigureAwait(false);
-                if (call) return McpOutcome.Answer(McpJsonRpc.Error(message.Id, McpErrorCodes.InvalidParams, "Unknown tool: " + message.ToolName));
-                return McpOutcome.Answer(McpJsonRpc.Error(message.Id, McpErrorCodes.MethodNotFound, "Method not found: " + message.Method));
-            }
-
-            if (!call)
-            {
-                if (String.Equals(message.Method, "initialize", StringComparison.Ordinal)) state.BindSession = true;
-                if (String.Equals(message.Method, "tools/list", StringComparison.Ordinal))
-                {
-                    state.AllowedTools = await _Catalog.AllowedAsync(context, token).ConfigureAwait(false);
-                    return McpOutcome.Send(McpReplyPlanEnum.ToolsList);
-                }
-
-                return McpOutcome.Send(McpReplyPlanEnum.None);
-            }
-
-            if (String.Equals(message.ToolName, "pepperx_analytics", StringComparison.Ordinal))
-            {
-                OperationScope view = OperationScopeMap.ClassifyAnalyticsView(RestPayload.GetString(message.Arguments!, "view"));
-                if (view.IsMapped && view.Gate == OperationGateEnum.SystemOnly) scope = view;
-            }
-
-            if (scope.Gate == OperationGateEnum.SystemOnly)
-            {
-                AuthorizationDecision system = await AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
-                if (!system.IsPermitted) return _Router.Denied(message, context, scope, system);
-                return McpOutcome.Send(McpReplyPlanEnum.None);
-            }
-
-            if (String.IsNullOrEmpty(context.TenantId))
-            {
-                if (state.Raw)
-                {
-                    AuthorizationDecision raw = await AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
-                    if (!raw.IsPermitted) return _Router.Denied(message, context, scope, raw);
-                    return McpOutcome.Send(McpReplyPlanEnum.None);
-                }
-
-                return McpOutcome.Answer(McpJsonRpc.Error(message.Id, McpErrorCodes.TenantRequired, "Name the tenant with the x-tenant-guid header."));
-            }
-
-            Stopwatch rewrite = Stopwatch.StartNew();
-            McpOutcome routed;
-            using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.RewriteIn))
-            {
-                routed = await _Router.RouteAsync(message, scope, state, context, token).ConfigureAwait(false);
-            }
-
-            WardenTelemetry.RecordStage(ProtocolEnum.McpHttp, RequestStageEnum.Rewrite, rewrite.Elapsed.TotalSeconds);
-            return routed;
+            return _Classifier.ClassifyAsync(message, state, context, token);
         }
 
         private static string? RoutingMismatch(GatewayDecisionContext gateway, McpEnvelope envelope)
