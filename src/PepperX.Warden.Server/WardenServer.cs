@@ -2,11 +2,15 @@ namespace PepperX.Warden.Server
 {
     using System;
     using System.Collections.Generic;
+    using System.IO;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core;
+    using PepperX.Warden.Core.Backend;
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Requests;
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.S3;
     using PepperX.Warden.Core.Security;
@@ -125,6 +129,48 @@ namespace PepperX.Warden.Server
         }
 
         /// <summary>
+        /// The settings file that <c>PUT /v1.0/settings</c> saves to, or null to keep changes in memory. Set by the
+        /// bootstrapper before <see cref="RunAsync"/>.
+        /// </summary>
+        public string? SettingsFilePath { get; set; } = null;
+
+        /// <summary>
+        /// The PepperX container client for provisioning, the reconciler, and the tenant nuke. Set before
+        /// <see cref="RunAsync"/> to replace the default <see cref="RestBackendContainerClient"/> on
+        /// <c>Backend.NodeHostname</c> and <c>Backend.RestPort</c>.
+        /// </summary>
+        public IBackendContainerClient? ContainerBackend { get; set; } = null;
+
+        /// <summary>
+        /// Whether <see cref="RunAsync"/> returned because <c>POST /v1.0/restart</c> asked for a restart; the bootstrapper
+        /// then exits with <see cref="SettingsRoutes.RestartExitCode"/>.
+        /// </summary>
+        public bool RestartRequested
+        {
+            get
+            {
+                return _RestartRequested;
+            }
+        }
+
+        /// <summary>
+        /// What the first-run bootstrap created at this start, or null before <see cref="RunAsync"/> runs it or when
+        /// <c>Bootstrap.Enabled</c> is false. Never carries a password.
+        /// </summary>
+        public FirstRunResult? FirstRun { get; private set; } = null;
+
+        /// <summary>
+        /// The management routes' shared services (W15), built by <see cref="RunAsync"/>. Null before then.
+        /// </summary>
+        public ManagementApi? ManagementRoutes
+        {
+            get
+            {
+                return _Api;
+            }
+        }
+
+        /// <summary>
         /// Raised once the management listener accepts requests. Used by tests and the bootstrapper.
         /// </summary>
         public event EventHandler? Started;
@@ -146,6 +192,17 @@ namespace PepperX.Warden.Server
         private ManagementRequestCapture? _Capture = null;
         private AccountingPruner? _Pruner = null;
         private WardenTelemetryExporter? _Telemetry = null;
+        private ManagementApi? _Api = null;
+        private CancellationTokenSource? _Run = null;
+        private volatile bool _RestartRequested = false;
+        private bool _ContainerServicesBuilt = false;
+        private ContainerNamespaceService? _ContainerNamespace = null;
+        private IBackendContainerClient? _ContainerBackend = null;
+        private ContainerProvisioningService? _ContainerProvisioning = null;
+        private RespIndexService? _ContainerRespIndexes = null;
+        private ContainerReconciler? _ContainerReconciler = null;
+        private SharedStoreContainerChannel? _ContainerChannel = null;
+        private static readonly HashSet<string> _SelfAuthorizing = new HashSet<string>(StringComparer.Ordinal) { "ContainerAdopt", "ContainerRelease", "ContainerRegistryRespIndex" };
         private bool _Disposed = false;
 
         /// <summary>
@@ -175,6 +232,8 @@ namespace PepperX.Warden.Server
         public async Task RunAsync(CancellationToken token)
         {
             ObjectDisposedException.ThrowIf(_Disposed, this);
+            _Run = CancellationTokenSource.CreateLinkedTokenSource(token);
+            token = _Run.Token;
 
             _Telemetry = WardenTelemetryExporter.Start(_Settings.Telemetry, Environment.MachineName, _Logging);
             Database = await DatabaseDriverFactory.CreateAndInitializeAsync(_Settings.Database, _Logging, token).ConfigureAwait(false);
@@ -201,6 +260,8 @@ namespace PepperX.Warden.Server
             _AuthzMonitor.Start();
             _Resolver = new EffectivePermissionResolver(Database, authorizationOptions, _AuthzMonitor, new AuthorizationCache(authorizationOptions.CacheMaxEntries));
             Authorization = new AuthorizationEvaluator(_Resolver, Audit != null ? new AuditAuthorizationSink(Audit) : null, _Logging);
+            if (_Settings.Bootstrap.Enabled) await SeedFirstRunAsync(Database, token).ConfigureAwait(false);
+            BuildContainerServices();
 
             StartManagement();
             if (SwitchboardSettingsBuilder.AnyEnabled(_Settings))
@@ -226,6 +287,7 @@ namespace PepperX.Warden.Server
 
                 await host.StartAsync(token).ConfigureAwait(false);
                 DataPlane = host;
+                if (_Api != null) _Api.DataPlane = host;
                 Readiness.Add(host);
             }
 
@@ -258,10 +320,15 @@ namespace PepperX.Warden.Server
             _NodeCheck.Dispose();
             _AuthzMonitor?.Dispose();
             _AuthzChannel?.Dispose();
+            _ContainerReconciler?.Dispose();
+            _ContainerNamespace?.Dispose();
+            _ContainerChannel?.Dispose();
+            if (ContainerBackend == null) (_ContainerBackend as IDisposable)?.Dispose();
             _Pruner?.Dispose();
             RequestHistory?.Dispose();
             Interlocked.Exchange(ref _Telemetry, null)?.Dispose();
             Database?.Dispose();
+            _Run?.Dispose();
         }
 
         private void StartManagement()
@@ -272,23 +339,193 @@ namespace PepperX.Warden.Server
 
             _Management = new Webserver(webserverSettings, DefaultRouteAsync);
             _Management.Serializer = new WardenWatsonSerializer();
+            _Management.Routes.Preflight = PreflightAsync;
             _Management.Routes.PreRouting = PreRoutingAsync;
             _Management.Routes.PostRouting = PostRoutingAsync;
             _Management.UseOpenApi(api =>
             {
                 api.Info.Title = Constants.ProductName + " Management API";
                 api.Info.Version = Constants.ProductVersion;
-                api.Info.Description = "Tenants, identity, RBAC, audit, and proxy status for PepperX.Warden.";
+                api.Info.Description = "Tenants, identity, RBAC, audit, containers, settings, and request history for PepperX.Warden. Authenticate with a bearer token (POST /v1.0/token), x-token, x-email and x-password, an access key, or the admin API key.";
                 api.EnableSwaggerUi = true;
-                api.Tags.Add(new OpenApiTag { Name = "Health", Description = "Liveness and readiness" });
-                api.Tags.Add(new OpenApiTag { Name = "Authentication", Description = "Session tokens and the current caller" });
-                api.Tags.Add(new OpenApiTag { Name = "Request History", Description = "Captured requests and summaries" });
+                foreach (string[] tag in _Tags) api.Tags.Add(new OpenApiTag { Name = tag[0], Description = tag[1] });
+                AddSchemas(api.Schemas);
             });
 
             _HealthRoutes.Register(_Management);
             if (Authentication != null) new TokenRoutes(new TokenApi(Authentication, _Resolver), _Settings.Management.Ssl).Register(_Management);
             if (Database != null) new RequestHistoryRoutes(Database, _Settings.RequestHistory, ContextOf).Register(_Management);
+            if (_Api != null)
+            {
+                new AccountRoutes(_Api).Register(_Management);
+                new TenantRoutes(_Api).Register(_Management);
+                new IdentityRoutes(_Api).Register(_Management);
+                new RbacRoutes(_Api).Register(_Management);
+                new AuditRoutes(_Api).Register(_Management);
+                new ContainerRoutes(_Api).Register(_Management);
+                new SettingsRoutes(_Api).Register(_Management);
+                List<string> unmapped = _Api.UnmappedRoutes();
+                if (unmapped.Count > 0) throw new InvalidOperationException("Management routes without an operation scope map row (they could never be authorized): " + String.Join(", ", unmapped));
+            }
+
             _Management.Start();
+        }
+
+        private static readonly string[][] _Tags = new string[][]
+        {
+            new string[] { "Health", "Liveness and readiness" },
+            new string[] { "Authentication", "Session tokens and the current caller" },
+            new string[] { "Accounts", "Accounts (system administrators)" },
+            new string[] { "Administrators", "Administrators (system administrators)" },
+            new string[] { "Tenants", "Tenants, tenant delete, and the tenant nuke" },
+            new string[] { "Users", "Users, their admin flags, effective permissions, and the user nuke" },
+            new string[] { "Credentials", "Access keys and secrets" },
+            new string[] { "Sessions", "Sessions and revocation" },
+            new string[] { "Roles", "Roles, built-in roles, clone, and role-permission maps" },
+            new string[] { "Permissions", "Permissions" },
+            new string[] { "Assignments", "User role assignments, user role maps, and credential scopes" },
+            new string[] { "Audit", "Audit records" },
+            new string[] { "Containers", "The container registry, RESP indexes, findings, adopt, and release" },
+            new string[] { "Settings", "Settings and restart" },
+            new string[] { "Request History", "Captured requests and summaries" }
+        };
+
+        private static void AddSchemas(Dictionary<string, OpenApiSchemaMetadata> schemas)
+        {
+            ManagementOpenApi.AddSchema(schemas, typeof(ErrorResponse), ManagementOpenApi.ErrorSchema);
+            Type[] listed = new Type[]
+            {
+                typeof(Account), typeof(Administrator), typeof(Tenant), typeof(User), typeof(Credential), typeof(AuthSession), typeof(UserRole),
+                typeof(Permission), typeof(RolePermissionMap), typeof(UserRoleAssignment), typeof(UserRoleMap), typeof(CredentialScopeAssignment),
+                typeof(AuditRecord), typeof(ContainerRegistryEntry), typeof(ReconcileFinding)
+            };
+            foreach (Type type in listed)
+            {
+                ManagementOpenApi.AddSchema(schemas, type);
+                ManagementOpenApi.AddEnumeration(schemas, type.Name);
+            }
+
+            Type[] others = new Type[]
+            {
+                typeof(EnumerationQuery), typeof(AuditQuery), typeof(AccountRequest), typeof(AdministratorRequest), typeof(TenantRequest), typeof(UserRequest),
+                typeof(CredentialRequest), typeof(RoleRequest), typeof(PermissionRequest), typeof(RolePermissionMapRequest), typeof(UserRoleAssignmentRequest),
+                typeof(UserRoleMapRequest), typeof(CredentialScopeAssignmentRequest), typeof(ContainerAdoptRequest), typeof(RespIndexRequest),
+                typeof(AuditPruneRequest), typeof(TenantNukeRequest), typeof(CredentialSecret), typeof(EffectivePermissionsResponse), typeof(TenantNukeResult),
+                typeof(UserNukeResult), typeof(DeleteCountResponse), typeof(SettingsUpdateResult)
+            };
+            foreach (Type type in others) ManagementOpenApi.AddSchema(schemas, type);
+        }
+
+        private ManagementApi BuildManagementApi(DatabaseDriverBase database)
+        {
+            byte[]? secretKey;
+            if (!KeyMaterial.TryDecode(_Settings.Auth.SecretEncryptionKey, out secretKey) || secretKey == null) throw new WardenConfigurationException("Auth.SecretEncryptionKey is not a valid key.");
+            ManagementApi api = new ManagementApi(_Settings, database, Authorization!, new IdentityOptions(), new SecretProtector(secretKey), Audit, _AuthzMonitor, _Logging);
+            api.Namespace = _ContainerNamespace;
+            api.Provisioning = _ContainerProvisioning;
+            api.RespIndexes = _ContainerRespIndexes;
+            api.Reconciler = _ContainerReconciler;
+            if (_ContainerBackend != null) api.TenantNuke = new TenantNukeService(database, _ContainerBackend, _ContainerNamespace, Audit, _AuthzMonitor, _Logging);
+            api.DataPlane = DataPlane;
+            api.SettingsFilePath = SettingsFilePath;
+            api.RequestRestart = RequestRestart;
+            return api;
+        }
+
+        private void RequestRestart()
+        {
+            _RestartRequested = true;
+            _Logging.Info(_Header + "restart requested through the management API");
+            try
+            {
+                _Run?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        /// <summary>
+        /// Build the W7 container services once: the namespace (with the shared-store invalidation channel when shared
+        /// state is on), the PepperX container client, provisioning, RESP indexes, and the reconciler, which runs only on
+        /// the replica holding the <c>reconciler</c> lease. Then the management routes' shared services.
+        /// </summary>
+        private void BuildContainerServices()
+        {
+            if (_ContainerServicesBuilt || Database == null || Authorization == null) return;
+            _ContainerServicesBuilt = true;
+            NamespaceOptions options = _Settings.Namespace.ToOptions();
+            if (SharedStore != null) _ContainerChannel = new SharedStoreContainerChannel(SharedStore, _Settings.SharedState.ContainerChannel);
+            _ContainerNamespace = new ContainerNamespaceService(Database, options, _ContainerChannel);
+            _ContainerBackend = ContainerBackend ?? new RestBackendContainerClient("http://" + _Settings.Backend.NodeHostname + ":" + _Settings.Backend.RestPort);
+            _ContainerProvisioning = new ContainerProvisioningService(_ContainerNamespace, _ContainerBackend, Authorization, Audit, _Logging);
+            _ContainerRespIndexes = new RespIndexService(_ContainerProvisioning, Authorization);
+            _ContainerReconciler = new ContainerReconciler(Database, _ContainerBackend, options, _ContainerNamespace, Audit, _Logging);
+            Leases?.Track(ContainerReconciler.LeaseName);
+            _ContainerReconciler.ShouldRun = () => Leases == null || Leases.IsHeld(ContainerReconciler.LeaseName);
+            _ContainerReconciler.Start();
+            _Api = BuildManagementApi(Database);
+        }
+
+        private async Task SeedFirstRunAsync(DatabaseDriverBase database, CancellationToken token)
+        {
+            BootstrapSettings bootstrap = _Settings.Bootstrap;
+            FirstRunOptions options = new FirstRunOptions();
+            options.AccountName = bootstrap.AccountName;
+            options.TenantName = bootstrap.TenantName;
+            options.AdministratorEmail = bootstrap.AdministratorEmail;
+            options.AdministratorPassword = bootstrap.AdministratorPassword;
+
+            // A generated password is written to its file before the administrator exists, so a failed write can never
+            // leave an administrator nobody can sign in as. The password itself is never logged.
+            string? passwordFile = null;
+            if (String.IsNullOrEmpty(options.AdministratorPassword))
+            {
+                EnumerationQuery one = new EnumerationQuery();
+                one.MaxResults = 1;
+                options.CreateAdministrator = false;
+                if ((await database.Administrators.EnumerateAsync(one, token).ConfigureAwait(false)).TotalRecords == 0)
+                {
+                    string generated = FirstRunSeeder.Generate(24);
+                    string target = Path.GetFullPath(bootstrap.PasswordFile);
+                    try
+                    {
+                        string? directory = Path.GetDirectoryName(target);
+                        if (!String.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+                        File.WriteAllText(target, String.Empty);
+                        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                        File.WriteAllText(target, "email: " + options.AdministratorEmail + Environment.NewLine + "password: " + generated + Environment.NewLine);
+                        options.AdministratorPassword = generated;
+                        options.CreateAdministrator = true;
+                        passwordFile = target;
+                    }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                    {
+                        _Logging.Warn(_Header + "the bootstrap administrator was not created: its generated password could not be written to " + target + " (" + ex.Message + "). Set Bootstrap.AdministratorPassword (PEPPERX_WARDEN_BOOTSTRAP_PASSWORD) or fix the path.");
+                    }
+                }
+            }
+
+            FirstRunResult result = await new FirstRunSeeder(database, new IdentityOptions(), _Logging).SeedAsync(options, token).ConfigureAwait(false);
+            if (passwordFile != null && !result.AdministratorCreated)
+            {
+                try
+                {
+                    File.Delete(passwordFile);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    _Logging.Debug(_Header + "could not remove the unused password file: " + ex.Message);
+                }
+            }
+
+            result.GeneratedPassword = null;
+            FirstRun = result;
+            if (result.AdministratorCreated)
+            {
+                if (passwordFile != null) _Logging.Info(_Header + "bootstrap administrator " + result.AdministratorEmail + " created; its generated password is in " + passwordFile + " (readable only by this user). Sign in, change it, and delete the file.");
+                else _Logging.Info(_Header + "bootstrap administrator " + result.AdministratorEmail + " created with the configured password");
+            }
         }
 
         private async Task ShutdownAsync()
@@ -305,6 +542,7 @@ namespace PepperX.Warden.Server
             StopManagement();
             _AuthzMonitor?.Dispose();
             _AuthzChannel?.Dispose();
+            if (_ContainerReconciler != null) await _ContainerReconciler.DisposeAsync().ConfigureAwait(false);
             if (_Maintenance != null)
             {
                 try
@@ -468,28 +706,142 @@ namespace PepperX.Warden.Server
             return Task.CompletedTask;
         }
 
+        private Task PreflightAsync(HttpContextBase context)
+        {
+            return CorsPolicy.PreflightAsync(context, _Settings.Management.CorsOrigins);
+        }
+
+        /// <summary>
+        /// Authentication and authorization for every management request (W15.1, W15.3): CORS headers, then the
+        /// operation scope map classifies the route. Anonymous routes pass; token routes authenticate themselves; an
+        /// unmapped path is authenticated and falls through to 404. Every other route is authenticated (failures answer
+        /// with the outcome's status), bound to the route's tenant (another tenant's routes answer 404 unless the caller
+        /// is a system administrator), and authorized through <see cref="AuthorizationEvaluator"/> with the W5.6 map,
+        /// so admin-class routes never use the unassigned fallback (W5.7). Adopt, release, and the RESP index are left
+        /// to the W7 services, which authorize themselves.
+        /// </summary>
         private async Task PreRoutingAsync(HttpContextBase context)
         {
             context.Timestamp.Start = DateTime.UtcNow;
             context.Response.ContentType = Constants.JsonContentType;
-            context.Response.Headers.Add("Access-Control-Allow-Origin", "*");
+            CorsPolicy.Apply(context, _Settings.Management.CorsOrigins);
             AuthenticationService? auth = Authentication;
             if (auth == null) return;
             string method = context.Request.Method.ToString().ToUpperInvariant();
             string path = context.Request.Url.RawWithoutQuery;
-            if (method == "OPTIONS" || TokenApi.IsTokenRoute(method, path)) return;
-            if (path.StartsWith(Constants.HealthPath, StringComparison.OrdinalIgnoreCase) || path.StartsWith(Constants.ReadyPath, StringComparison.OrdinalIgnoreCase)) return;
+            if (method == "OPTIONS") return;
+            Dictionary<string, string>? parameters;
+            OperationScope scope = OperationScopeMap.ClassifyManagement(method, path, out parameters);
+            if (scope.IsMapped && scope.Gate == OperationGateEnum.Anonymous) return;
+            if (TokenApi.IsTokenRoute(method, path)) return;
+
             RequestContext request = ManagementRequestBuilder.Context(context);
+            AuthenticationRequest authRequest = ManagementRequestBuilder.Authentication(context, _Settings.Management.Ssl);
+            string? routeTenant = authRequest.RouteTenantId;
+            authRequest.RouteTenantId = null;
+            AuthenticationOutcome outcome;
             try
             {
-                await auth.AuthenticateAsync(ManagementRequestBuilder.Authentication(context, _Settings.Management.Ssl), request, context.Token).ConfigureAwait(false);
+                outcome = await auth.AuthenticateAsync(authRequest, request, context.Token).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
                 _Logging.Warn(_Header + "authentication raised " + ex.GetType().Name + ": " + ex.Message);
+                context.Metadata = request;
+                await RefuseAsync(context, 500, new ErrorResponse("InternalError", "Authentication failed unexpectedly.", request.RequestId)).ConfigureAwait(false);
+                return;
             }
 
             context.Metadata = request;
+            if (!scope.IsMapped) return;
+            if (!outcome.Continue)
+            {
+                if (outcome.RetryAfterSeconds != null) context.Response.Headers.Add("Retry-After", outcome.RetryAfterSeconds.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                string code = outcome.StatusCode == 401 ? "NotAuthorized" : outcome.StatusCode == 404 ? "NotFound" : outcome.StatusCode == 429 ? "TooManyRequests" : "BadRequest";
+                await RefuseAsync(context, outcome.StatusCode, new ErrorResponse(code, outcome.Message ?? "Authentication failed.", request.RequestId)).ConfigureAwait(false);
+                return;
+            }
+
+            if (!request.IsAuthenticated)
+            {
+                await RefuseAsync(context, 401, new ErrorResponse("NotAuthorized", "Authentication is required.", request.RequestId)).ConfigureAwait(false);
+                return;
+            }
+
+            if (routeTenant != null && !await BindTenantAsync(request, routeTenant, context.Token).ConfigureAwait(false))
+            {
+                await RefuseAsync(context, 404, new ErrorResponse("NotFound", "Not found.", request.RequestId)).ConfigureAwait(false);
+                return;
+            }
+
+            if (scope.RequestType != null && _SelfAuthorizing.Contains(scope.RequestType)) return;
+
+            AuthorizationEvaluator? authorization = Authorization;
+            if (authorization == null)
+            {
+                await RefuseAsync(context, 503, new ErrorResponse("Unavailable", "Authorization is not ready.", request.RequestId)).ConfigureAwait(false);
+                return;
+            }
+
+            string? resourceId = null;
+            if (scope.ResourceParameter != null && parameters != null)
+            {
+                string? value;
+                if (parameters.TryGetValue(scope.ResourceParameter, out value) && value != null) resourceId = Uri.UnescapeDataString(value);
+            }
+
+            // The nuke's own records are system-level (no tenant), so they survive the purge of the tenant's audit.
+            bool nuke = String.Equals(scope.RequestType, "TenantNuke", StringComparison.Ordinal);
+            if (nuke) request.TenantId = null;
+            AuthorizationDecision decision = await authorization.AuthorizeAsync(request, scope, resourceId, context.Token).ConfigureAwait(false);
+            if (nuke) request.TenantId = routeTenant;
+            if (!decision.IsPermitted)
+            {
+                await RefuseAsync(context, AuthorizationFailure.StatusCode(request, decision), AuthorizationFailure.Build(request, scope, decision)).ConfigureAwait(false);
+            }
+        }
+
+        private async Task<bool> BindTenantAsync(RequestContext request, string routeTenant, CancellationToken token)
+        {
+            AuthenticationContext a = request.Authentication;
+            if (a.PrincipalType == PrincipalTypeEnum.Administrator || (request.IsAdmin && !String.Equals(request.TenantId, routeTenant, StringComparison.Ordinal)))
+            {
+                Tenant? tenant = await Database!.Tenants.ReadAsync(routeTenant, token).ConfigureAwait(false);
+                if (tenant == null) return false;
+                if (a.PrincipalType == PrincipalTypeEnum.Administrator) a.Tenant = tenant;
+                request.TenantId = tenant.Id;
+                return true;
+            }
+
+            if (String.Equals(request.TenantId, routeTenant, StringComparison.Ordinal)) return true;
+            AuditService? audit = Audit;
+            if (audit != null)
+            {
+                string? home = request.TenantId;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await audit.RecordAsync(AuditEventTypeEnum.TenantConflict, request, "the route names tenant " + routeTenant + ", not the caller's tenant " + home, 404, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        _Logging.Debug(_Header + "tenant conflict audit failed: " + ex.Message);
+                    }
+                });
+            }
+
+            return false;
+        }
+
+        private static async Task RefuseAsync(HttpContextBase context, int status, ErrorResponse error)
+        {
+            RequestContext? request = context.Metadata as RequestContext;
+            error.RequestId ??= request?.RequestId;
+            error.TraceId ??= request?.TraceId;
+            context.Response.StatusCode = status;
+            context.Response.ContentType = Constants.JsonContentType;
+            await context.Response.Send(new WardenSerializer().SerializeJson(error)).ConfigureAwait(false);
         }
 
         private async Task DefaultRouteAsync(HttpContextBase context)

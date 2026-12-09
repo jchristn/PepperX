@@ -376,7 +376,7 @@ namespace Test.Shared.Suites.Warden
                     while (server.RequestHistory!.Written < 2 && DateTime.UtcNow < deadline) await Task.Delay(50).ConfigureAwait(false);
                     await Task.Delay(300).ConfigureAwait(false);
 
-                    EnumerationResult<RequestHistoryEntry> all = await server.Database!.RequestHistory.EnumerateAsync(null, null).ConfigureAwait(false);
+                    EnumerationResult<RequestHistoryEntry> all = await server.Database!.RequestHistory.EnumerateAsync(new RequestHistoryFilter { Protocol = ProtocolEnum.Management }, null).ConfigureAwait(false);
                     Check.Equal(2L, all.TotalRecords, "two requests recorded, the health probe skipped");
                     EnumerationResult<RequestHistoryEntry> missing = await server.Database.RequestHistory.EnumerateAsync(new RequestHistoryFilter { PathContains = "/v1.0/nothing" }, null).ConfigureAwait(false);
                     Check.Equal(1L, missing.TotalRecords, "unknown route recorded");

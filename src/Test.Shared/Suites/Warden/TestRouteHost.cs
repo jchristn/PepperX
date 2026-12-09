@@ -3,6 +3,7 @@ namespace Test.Shared.Suites.Warden
     using System;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Database;
+    using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Server.Routes;
     using PepperX.Warden.Server.Serialization;
@@ -64,6 +65,19 @@ namespace Test.Shared.Suites.Warden
             else if (identity == "a-admin") context.Metadata = WardenTestContexts.User("ten_a", "usr_a_admin", true);
             else if (identity == "b") context.Metadata = WardenTestContexts.User("ten_b", "usr_b");
             else if (identity == "admin") context.Metadata = WardenTestContexts.Administrator();
+
+            // Stand-in for the server's PreRouting authorization (WardenServer), which these routes now rely on: the
+            // test principals have no RBAC rows, so plain users are treated as holding RequestHistory Read only, and
+            // the map's Delete rows need a bypass (system or tenant administrator). WardenManagement covers the real
+            // gate end to end.
+            RequestContext? caller = context.Metadata as RequestContext;
+            OperationScope scope = OperationScopeMap.ClassifyManagement(context.Request.Method.ToString().ToUpperInvariant(), context.Request.Url.RawWithoutQuery, out _);
+            if (caller != null && scope.IsMapped && scope.OperationType == OperationTypeEnum.Delete && !caller.IsAdmin && !caller.IsTenantAdmin)
+            {
+                context.Response.StatusCode = 403;
+                return context.Response.Send("{\"error\":\"AuthorizationDenied\"}");
+            }
+
             return Task.CompletedTask;
         }
 

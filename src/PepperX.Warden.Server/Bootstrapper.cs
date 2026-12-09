@@ -8,6 +8,7 @@ namespace PepperX.Warden.Server
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core;
+    using PepperX.Warden.Server.Routes;
     using PepperX.Warden.Server.Settings;
     using SyslogLogging;
 
@@ -20,7 +21,7 @@ namespace PepperX.Warden.Server
         /// Run Warden.
         /// </summary>
         /// <param name="args">Command-line arguments (none are defined yet).</param>
-        /// <returns>Process exit code: 0 on a clean stop, 1 on a fatal error, 2 on invalid configuration.</returns>
+        /// <returns>Process exit code: 0 on a clean stop, 1 on a fatal error, 2 on invalid configuration, 3 after a restart requested through <c>POST /v1.0/restart</c> (the supervisor restarts the process).</returns>
         public static async Task<int> Run(string[] args)
         {
             WardenSettings settings;
@@ -50,10 +51,11 @@ namespace PepperX.Warden.Server
             {
                 using (WardenServer server = new WardenServer(settings, logging))
                 {
+                    server.SettingsFilePath = WardenSettingsManager.ResolveSettingsPath();
                     try
                     {
                         await server.RunAsync(cts.Token).ConfigureAwait(false);
-                        return 0;
+                        return server.RestartRequested ? SettingsRoutes.RestartExitCode : 0;
                     }
                     catch (Exception ex)
                     {

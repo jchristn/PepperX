@@ -118,6 +118,8 @@ namespace PepperX.Warden.Server.Settings
             Apply(settings, read, "PEPPERX_WARDEN_ADMIN_API_KEY", "Auth.AdminApiKeys", v => settings.Auth.AdminApiKeys = new List<string> { v });
             Apply(settings, read, "PEPPERX_WARDEN_NODE_HOSTNAME", "Backend.NodeHostname", v => settings.Backend.NodeHostname = v);
             Apply(settings, read, "PEPPERX_WARDEN_OTLP_ENDPOINT", "Telemetry.OtlpEndpoint", v => settings.Telemetry.OtlpEndpoint = v);
+            Apply(settings, read, "PEPPERX_WARDEN_BOOTSTRAP_EMAIL", "Bootstrap.AdministratorEmail", v => settings.Bootstrap.AdministratorEmail = v);
+            Apply(settings, read, "PEPPERX_WARDEN_BOOTSTRAP_PASSWORD", "Bootstrap.AdministratorPassword", v => settings.Bootstrap.AdministratorPassword = v);
         }
 
         /// <summary>
@@ -167,6 +169,17 @@ namespace PepperX.Warden.Server.Settings
             }
 
             return warnings;
+        }
+
+        /// <summary>
+        /// The settings file a load with this path would use: the path, else <see cref="SettingsFileVariable"/>, else
+        /// <see cref="DefaultSettingsFile"/>.
+        /// </summary>
+        /// <param name="path">File path, or null.</param>
+        /// <returns>The path. Never null.</returns>
+        public static string ResolveSettingsPath(string? path = null)
+        {
+            return ResolvePath(path);
         }
 
         private static string ResolvePath(string? path)
