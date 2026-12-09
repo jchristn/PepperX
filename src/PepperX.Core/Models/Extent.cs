@@ -2,6 +2,8 @@ namespace PepperX.Core.Models
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics.CodeAnalysis;
+    using System.Threading;
     using PepperX.Core.Enums;
     using PepperX.Core.Helpers;
 
@@ -145,30 +147,61 @@ namespace PepperX.Core.Models
         /// Labels attached to the extent. Never null. Not persisted on this object by the database layer
         /// unless explicitly hydrated.
         /// </summary>
+        [AllowNull]
         public List<string> Labels
         {
             get
             {
-                return _Labels;
+                List<string>? labels = _Labels;
+                if (labels != null) return labels;
+                labels = new List<string>();
+                return Interlocked.CompareExchange(ref _Labels, labels, null) ?? labels;
             }
             set
             {
-                _Labels = value ?? new List<string>();
+                _Labels = value;
             }
         }
 
         /// <summary>
         /// Tags attached to the extent. Never null.
         /// </summary>
+        [AllowNull]
         public Dictionary<string, string> Tags
         {
             get
             {
-                return _Tags;
+                Dictionary<string, string>? tags = _Tags;
+                if (tags != null) return tags;
+                tags = new Dictionary<string, string>();
+                return Interlocked.CompareExchange(ref _Tags, tags, null) ?? tags;
             }
             set
             {
-                _Tags = value ?? new Dictionary<string, string>();
+                _Tags = value;
+            }
+        }
+
+        /// <summary>
+        /// The labels, or null while none were ever set or read: lets a store holding millions of extents skip an
+        /// empty list per extent (read <see cref="Labels"/> to get one).
+        /// </summary>
+        internal List<string>? LabelsIfAny
+        {
+            get
+            {
+                return _Labels;
+            }
+        }
+
+        /// <summary>
+        /// The tags, or null while none were ever set or read (see <see cref="LabelsIfAny"/>).
+        /// </summary>
+        internal Dictionary<string, string>? TagsIfAny
+        {
+            get
+            {
+                return _Tags;
             }
         }
 
@@ -285,8 +318,9 @@ namespace PepperX.Core.Models
         private long _MemberBytes = 0;
         private string _Sha256 = String.Empty;
         private string _StorageLocation = String.Empty;
-        private List<string> _Labels = new List<string>();
-        private Dictionary<string, string> _Tags = new Dictionary<string, string>();
+        // Created on first use: most keys of a Memory-mode store never have labels or tags.
+        private List<string>? _Labels = null;
+        private Dictionary<string, string>? _Tags = null;
 
         #endregion
 

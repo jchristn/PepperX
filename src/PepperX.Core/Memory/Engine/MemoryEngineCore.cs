@@ -917,8 +917,8 @@ namespace PepperX.Core.Memory.Engine
             Extent metadata = NewExtent(container, key, value.ValueType, SizeOf(value), expiresUtc);
             if (labelsAndTagsFrom != null)
             {
-                metadata.Labels = new List<string>(labelsAndTagsFrom.Labels);
-                metadata.Tags = new Dictionary<string, string>(labelsAndTagsFrom.Tags);
+                metadata.Labels = labelsAndTagsFrom.LabelsIfAny != null ? new List<string>(labelsAndTagsFrom.LabelsIfAny) : null;
+                metadata.Tags = labelsAndTagsFrom.TagsIfAny != null ? new Dictionary<string, string>(labelsAndTagsFrom.TagsIfAny) : null;
             }
             MemoryEntry entry = Store.PrepareEntry(metadata, value, 0, reservedBytes);
             if (value.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = value.ValueBytes;

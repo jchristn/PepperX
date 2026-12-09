@@ -772,7 +772,7 @@ namespace PepperX.Core.Memory.Engine
             metadata.Key = newKey;
             metadata.ContainerId = to.Id;
 
-            long newBase = MemoryAccountant.EntryBaseBytes(newKey, metadata.Labels, metadata.Tags, source.MetadataObjectBytes);
+            long newBase = MemoryAccountant.EntryBaseBytes(newKey, metadata.LabelsIfAny, metadata.TagsIfAny, source.MetadataObjectBytes);
             long growth = newBase - source.BaseBytes;
             long reserved = growth > 0 ? store.ReserveBytes(growth) : 0;
             long released = source.BaseBytes + (source.OwnsRecord ? 0 : source.ChargedValueBytes);

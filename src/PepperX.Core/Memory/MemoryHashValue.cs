@@ -47,7 +47,7 @@ namespace PepperX.Core.Memory
         {
             get
             {
-                return _Expiries.Count;
+                return _Expiries != null ? _Expiries.Count : 0;
             }
         }
 
@@ -106,7 +106,7 @@ namespace PepperX.Core.Memory
         {
             get
             {
-                return _Expiries;
+                return (IReadOnlyDictionary<ByteKey, long>?)_Expiries ?? _NoExpiries;
             }
         }
 
@@ -120,7 +120,10 @@ namespace PepperX.Core.Memory
         private Dictionary<ByteKey, byte[]> _Fields = new Dictionary<ByteKey, byte[]>();
         private bool _Hashtable = false;
         private bool _Holes = false;
-        private readonly Dictionary<ByteKey, long> _Expiries = new Dictionary<ByteKey, long>();
+        // Allocated with the first field expiry: most hashes never have one, and an empty dictionary per hash was
+        // 80 bytes of every indexed document (a million-document search dataset).
+        private Dictionary<ByteKey, long>? _Expiries = null;
+        private static readonly IReadOnlyDictionary<ByteKey, long> _NoExpiries = new Dictionary<ByteKey, long>();
         private long _ValueBytes = 0;
 
         #endregion
@@ -200,7 +203,7 @@ namespace PepperX.Core.Memory
             _Fields.Remove(field);
             _Holes = true;
             _ValueBytes -= MemoryAccountant.HashFieldBytes(field.Length, existing.Length);
-            if (_Expiries.Remove(field)) _ValueBytes -= MemoryAccountant.HashFieldExpiryBytes;
+            if (_Expiries != null && _Expiries.Remove(field)) _ValueBytes -= MemoryAccountant.HashFieldExpiryBytes;
             return true;
         }
 
@@ -213,6 +216,7 @@ namespace PepperX.Core.Memory
         public bool SetFieldExpiry(ByteKey field, long expiresAtMs)
         {
             if (!_Fields.ContainsKey(field)) return false;
+            if (_Expiries == null) _Expiries = new Dictionary<ByteKey, long>();
             if (!_Expiries.ContainsKey(field)) _ValueBytes += MemoryAccountant.HashFieldExpiryBytes;
             _Expiries[field] = expiresAtMs;
             return true;
@@ -225,7 +229,7 @@ namespace PepperX.Core.Memory
         /// <returns>True when the field had one.</returns>
         public bool ClearFieldExpiry(ByteKey field)
         {
-            if (!_Expiries.Remove(field)) return false;
+            if (_Expiries == null || !_Expiries.Remove(field)) return false;
             _ValueBytes -= MemoryAccountant.HashFieldExpiryBytes;
             return true;
         }
@@ -238,6 +242,11 @@ namespace PepperX.Core.Memory
         /// <returns>True when the field has an expiry.</returns>
         public bool TryGetFieldExpiry(ByteKey field, out long expiresAtMs)
         {
+            if (_Expiries == null)
+            {
+                expiresAtMs = 0;
+                return false;
+            }
             return _Expiries.TryGetValue(field, out expiresAtMs);
         }
 
@@ -250,7 +259,7 @@ namespace PepperX.Core.Memory
         /// <returns>Fields removed.</returns>
         public int RemoveExpiredFields(long nowMs, int limit, List<ByteKey>? removed)
         {
-            if (_Expiries.Count == 0 || limit <= 0) return 0;
+            if (_Expiries == null || _Expiries.Count == 0 || limit <= 0) return 0;
             List<ByteKey> due = new List<ByteKey>();
             foreach (KeyValuePair<ByteKey, long> pair in _Expiries)
             {
@@ -277,6 +286,7 @@ namespace PepperX.Core.Memory
         public long EarliestFieldExpiry()
         {
             long earliest = Int64.MaxValue;
+            if (_Expiries == null) return earliest;
             foreach (KeyValuePair<ByteKey, long> pair in _Expiries) if (pair.Value < earliest) earliest = pair.Value;
             return earliest;
         }
