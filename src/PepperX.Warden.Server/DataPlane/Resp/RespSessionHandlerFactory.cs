@@ -126,6 +126,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         internal void Track(RespSessionHandler session)
         {
             _Sessions.TryAdd(session, 0);
+            _Monitor?.Watch(session.TenantId);
         }
 
         internal void Untrack(RespSessionHandler session)

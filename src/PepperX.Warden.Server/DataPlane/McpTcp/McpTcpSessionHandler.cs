@@ -11,6 +11,7 @@ namespace PepperX.Warden.Server.DataPlane.McpTcp
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Helpers;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Core.Telemetry;
@@ -316,7 +317,7 @@ namespace PepperX.Warden.Server.DataPlane.McpTcp
             JsonObject result = new JsonObject();
             result["authenticated"] = true;
             result["tenantGuid"] = context.TenantId;
-            result["principalType"] = context.Authentication.PrincipalType?.ToString();
+            result["principalType"] = EnumText.OfNullable(context.Authentication.PrincipalType);
             result["isAdmin"] = context.IsAdmin;
             WardenTelemetry.RecordRequest(ProtocolEnum.McpTcp, RequestOutcomeEnum.Success);
             await WriteClientAsync(McpJsonRpc.Result(message.Id, result), token).ConfigureAwait(false);

@@ -329,8 +329,8 @@ namespace Test.Shared.Suites.Warden
             Check.Equal("ses_usr_1", bypass.SessionId, "session");
             Check.Equal("IsTenantAdmin", bypass.BypassReason, "bypass reason");
             Check.Equal("/v1.0/containers/photos", bypass.UrlPath, "path without the query");
-            Check.Equal("Container", bypass.ResourceType, "resource type");
-            Check.Equal("Read", bypass.RequiredPermission, "operation");
+            Check.Equal("container", bypass.ResourceType, "resource type (camelCase, like every JSON enum)");
+            Check.Equal("container:read", bypass.RequiredPermission, "resourceType:operationType, the same text as a denial's requiredPermission");
             Check.Equal("wct_1", bypass.ResourceId, "resource");
             Check.Equal((AuthenticationResultEnum?)AuthenticationResultEnum.Success, bypass.AuthenticationResult, "authn result");
 

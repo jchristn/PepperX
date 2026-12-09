@@ -13,6 +13,7 @@ namespace Test.Shared.Suites.Warden
     using Amazon.S3.Model;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Requests;
     using PepperX.Warden.Core.S3;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
@@ -48,6 +49,13 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenS3EndToEnd", "AwsSdk", "AWS SDK through Warden to PepperX: tenants, RBAC, rewrites, presigned URLs", ct => AwsSdkAsync(false, ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "AwsSdkNamespace", "The same through Warden's own container namespace (W7): buckets are frontend containers", ct => AwsSdkAsync(true, ct))
                 });
+        }
+
+        private static async Task<List<AuditRecord>> ContainerEventsAsync(WardenServer server, string tenantId, CancellationToken ct)
+        {
+            AuditFilter filter = new AuditFilter { EventTypes = new List<AuditEventTypeEnum> { AuditEventTypeEnum.ContainerProvisioned, AuditEventTypeEnum.ContainerDeleted } };
+            PepperX.Warden.Core.Responses.EnumerationResult<AuditRecord> page = await server.Audit!.EnumerateAsync(tenantId, filter, null, ct).ConfigureAwait(false);
+            return page.Objects;
         }
 
         private static async Task<string?> StateOfAsync(WardenServer server, InMemoryS3ContainerResolver fake, bool useNamespace, string tenantId, string name, CancellationToken ct)
@@ -263,6 +271,11 @@ namespace Test.Shared.Suites.Warden
                         await s3a.DeleteBucketAsync("archive", ct).ConfigureAwait(false);
                         Check.Equal(null, await StateOfAsync(server, containers, useNamespace, a.Id, "archive", ct).ConfigureAwait(false), "the mapping is gone");
                         Check.Equal("images", Names((await s3a.ListBucketsAsync(ct).ConfigureAwait(false)).Buckets), "archive no longer listed");
+
+                        // CreateBucket and DeleteBucket write the same container audit events as the REST container routes.
+                        List<AuditRecord> events = await ContainerEventsAsync(server, a.Id, ct).ConfigureAwait(false);
+                        Check.True(events.Exists(r => r.EventType == AuditEventTypeEnum.ContainerProvisioned && r.ResourceId == archive.ContainerId && r.Protocol == ProtocolEnum.S3), "CreateBucket is audited as ContainerProvisioned");
+                        Check.True(events.Exists(r => r.EventType == AuditEventTypeEnum.ContainerDeleted && r.ResourceId == archive.ContainerId && r.Protocol == ProtocolEnum.S3 && r.ResourceType == "container"), "DeleteBucket is audited as ContainerDeleted");
                         if (useNamespace)
                         {
                             using (HttpResponseMessage gone = await http.GetAsync(node.BaseUrl.TrimEnd('/') + "/v1.0/containers/" + archive.BackendName, ct).ConfigureAwait(false))

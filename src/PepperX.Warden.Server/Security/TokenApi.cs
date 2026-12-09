@@ -5,6 +5,7 @@ namespace PepperX.Warden.Server.Security
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Helpers;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
@@ -44,7 +45,7 @@ namespace PepperX.Warden.Server.Security
         /// Instantiate.
         /// </summary>
         /// <param name="auth">Authentication service.</param>
-        /// <param name="permissions">Effective permission resolver for the <c>whoami</c> summary, or null.</param>
+        /// <param name="permissions">Effective permission resolver for the <c>whoami</c> and <c>token/details</c> summary, or null.</param>
         /// <exception cref="ArgumentNullException"><paramref name="auth"/> is null.</exception>
         public TokenApi(AuthenticationService auth, EffectivePermissionResolver? permissions = null)
         {
@@ -120,7 +121,13 @@ namespace PepperX.Warden.Server.Security
             }
 
             if (!hasSession) return Failure(context, SessionRequired());
-            if (path == DetailsPath) return Ok(await DescribeAsync(context, token).ConfigureAwait(false));
+            if (path == DetailsPath)
+            {
+                TokenDetailsResponse details = await DescribeAsync(context, token).ConfigureAwait(false);
+                await SummarizeAsync(context, details, token).ConfigureAwait(false);
+                return Ok(details);
+            }
+
             return Ok(new TokenValidResponse());
         }
 
@@ -128,9 +135,9 @@ namespace PepperX.Warden.Server.Security
         {
             AuthenticationContext a = context.Authentication;
             TokenDetailsResponse details = new TokenDetailsResponse();
-            details.PrincipalType = a.PrincipalType?.ToString();
+            details.PrincipalType = EnumText.OfNullable(a.PrincipalType);
             details.PrincipalId = a.PrincipalId;
-            details.Scheme = a.Scheme?.ToString();
+            details.Scheme = EnumText.OfNullable(a.Scheme);
             details.SessionId = a.SessionId;
             details.UserId = context.UserId;
             details.Email = a.User?.Email ?? a.Administrator?.Email;
@@ -166,15 +173,7 @@ namespace PepperX.Warden.Server.Security
             me.FullAccess = set.FullAccess;
             foreach (EffectiveGrant grant in set.Grants)
             {
-                PermissionSummary summary = new PermissionSummary();
-                summary.Name = grant.PermissionName;
-                summary.Type = grant.PermissionType.ToString();
-                foreach (ResourceTypeEnum r in grant.ResourceTypes) summary.ResourceTypes.Add(r.ToString());
-                foreach (OperationTypeEnum o in grant.OperationTypes) summary.OperationTypes.Add(o.ToString());
-                summary.Scope = grant.ResourceScope.ToString();
-                summary.ResourceId = grant.ResourceId;
-                summary.Role = grant.RoleName;
-                me.Permissions.Add(summary);
+                me.Permissions.Add(PermissionSummary.From(grant));
                 if (grant.RoleName != null && !me.Roles.Contains(grant.RoleName)) me.Roles.Add(grant.RoleName);
             }
         }
@@ -197,7 +196,7 @@ namespace PepperX.Warden.Server.Security
             response.Token = issue.Token;
             response.ExpiresUtc = issue.ExpiresUtc;
             response.SessionId = issue.Session.Id;
-            response.PrincipalType = issue.Session.PrincipalType.ToString();
+            response.PrincipalType = EnumText.Of(issue.Session.PrincipalType);
             response.TenantId = issue.Session.TenantId;
             return response;
         }

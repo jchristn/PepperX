@@ -198,6 +198,16 @@ describe('access', () => {
     expect(can(denied, 'Container', 'Create')).toBe(true);
   });
 
+  it('reads camelCase permission summaries the same as PascalCase ones', () => {
+    const camelOperator = { principalType: 'user', permissions: [{ type: 'permit', resourceTypes: ['container'], operationTypes: ['write'], scope: 'tenant' }] };
+    expect(roleBadge(camelOperator)).toBe('operator');
+    expect(can(camelOperator, 'Container', 'Delete')).toBe(true);
+    expect(can(camelOperator, 'Container', 'Read')).toBe(false);
+    const denied = { permissions: [...camelOperator.permissions, { type: 'deny', resourceTypes: ['container'], operationTypes: ['delete'], scope: 'tenant' }] };
+    expect(can(denied, 'Container', 'Delete')).toBe(false);
+    expect(can(denied, 'Container', 'Create')).toBe(true);
+  });
+
   it('gates navigation requirements', () => {
     expect(allows(null, 'any')).toBe(false);
     expect(allows(viewer, 'any')).toBe(true);

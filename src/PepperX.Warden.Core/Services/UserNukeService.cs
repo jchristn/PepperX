@@ -7,6 +7,7 @@ namespace PepperX.Warden.Core.Services
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Helpers;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Requests;
     using PepperX.Warden.Core.Responses;
@@ -110,7 +111,7 @@ namespace PepperX.Warden.Core.Services
                 AuditRecord record = AuditRecordFactory.FromContext(AuditEventTypeEnum.UserNuked, caller);
                 record.TenantId = tenantId;
                 record.ResourceId = user.Id;
-                record.ResourceType = ResourceTypeEnum.User.ToString();
+                record.ResourceType = EnumText.Of(ResourceTypeEnum.User);
                 record.StatusCode = 200;
                 record.StatusDescription = Describe(result);
                 if (await _Audit.RecordAsync(record, token).ConfigureAwait(false)) result.AuditRecordId = record.Id;

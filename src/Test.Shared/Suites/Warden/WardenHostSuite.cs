@@ -2,7 +2,9 @@ namespace Test.Shared.Suites.Warden
 {
     using System;
     using System.Collections.Generic;
+    using System.Net;
     using System.Net.Http;
+    using System.Net.Sockets;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Security;
@@ -87,6 +89,44 @@ namespace Test.Shared.Suites.Warden
 
                                 await Task.WhenAny(run, Task.Delay(10000)).ConfigureAwait(false);
                                 Check.True(run.IsCompleted, "server stopped after the grace period");
+                            }
+                        }
+                    }),
+                    new TestCaseDescriptor("WardenHost", "BusyManagementPort", "A busy management port is logged and exits 1; disposing the never-started server does not throw", async _ =>
+                    {
+                        using (FakeNode node = new FakeNode())
+                        {
+                            WardenSettings settings = NewSettings(node.Port);
+                            settings.Management.Hostname = "127.0.0.1";
+                            TcpListener squatter = new TcpListener(IPAddress.Loopback, settings.Management.Port);
+                            squatter.Start();
+                            try
+                            {
+                                LoggingModule logging = new LoggingModule();
+                                logging.Settings.EnableConsole = false;
+                                using (CancellationTokenSource cts = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+                                {
+                                    int code = await Bootstrapper.RunServerAsync(settings, logging, null, cts.Token).ConfigureAwait(false);
+                                    Check.Equal(1, code, "a busy management port exits 1");
+                                }
+
+                                WardenServer server = new WardenServer(settings, logging);
+                                bool threw = false;
+                                try
+                                {
+                                    await server.RunAsync(CancellationToken.None).ConfigureAwait(false);
+                                }
+                                catch (Exception)
+                                {
+                                    threw = true;
+                                }
+
+                                Check.True(threw, "RunAsync fails on a busy port");
+                                server.Dispose();
+                            }
+                            finally
+                            {
+                                squatter.Stop();
                             }
                         }
                     })

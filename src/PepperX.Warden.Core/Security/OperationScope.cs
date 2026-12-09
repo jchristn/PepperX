@@ -2,6 +2,7 @@ namespace PepperX.Warden.Core.Security
 {
     using System;
     using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Helpers;
 
     /// <summary>
     /// What one operation costs in permission terms (<c>AUTHENTICATION.md</c>, Operation Scope Mapping; W5.6): a
@@ -103,12 +104,13 @@ namespace PepperX.Warden.Core.Security
         }
 
         /// <summary>
-        /// The permission the operation needs, as shown in denials: <c>ResourceType:OperationType</c>.
+        /// The permission the operation needs, as shown in denials and audit records: <c>resourceType:operationType</c>,
+        /// camelCase (for example <c>tenant:admin</c>).
         /// </summary>
         /// <returns>The text. Never null.</returns>
         public string RequiredPermission()
         {
-            return ResourceType + ":" + OperationType;
+            return EnumText.Permission(ResourceType, OperationType);
         }
 
         /// <inheritdoc />

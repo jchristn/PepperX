@@ -243,6 +243,7 @@ namespace PepperX.Warden.Server
         public event EventHandler? Started;
 
         private const string _Header = "[WardenServer] ";
+        private const string _OpenApiDocumentPath = "/openapi.json";
         private readonly WardenSettings _Settings;
         private readonly LoggingModule _Logging;
         private readonly DateTime _StartUtc = DateTime.UtcNow;
@@ -339,12 +340,15 @@ namespace PepperX.Warden.Server
             StartManagement();
             if (SwitchboardSettingsBuilder.AnyEnabled(_Settings))
             {
-                SwitchboardHost host = new SwitchboardHost(_Settings, _Logging, new DataPlaneGate(new TokenApi(Authentication, _Resolver), _HealthRoutes));
+                DataPlaneGate gate = new DataPlaneGate(new TokenApi(Authentication, _Resolver), _HealthRoutes);
+                gate.CorsOrigins = () => _Settings.Management.CorsOrigins;
+                SwitchboardHost host = new SwitchboardHost(_Settings, _Logging, gate);
                 host.RequestCompleted = summary => RequestHistory?.RecordRequestCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
                 host.TcpSessionCompleted = summary => RequestHistory?.RecordTcpSessionCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
                 if (S3Containers != null && Authorization != null && _Settings.DataPlane.S3.Enabled)
                 {
                     S3 = new S3DecisionHandler(Authentication, Authorization, S3Containers, _Settings.DataPlane.S3Protocol, _Logging);
+                    S3.Audit = Audit;
                     S3.Register(host.Gate);
                 }
 
@@ -354,6 +358,7 @@ namespace PepperX.Warden.Server
                     string nodeUrl = "http://" + HostForUrl(_Settings.Backend.NodeHostname) + ":" + _Settings.Backend.RestPort;
                     _RestNode = new RestNodeClient(nodeUrl, TimeSpan.FromMilliseconds(_Settings.Backend.RequestTimeoutMs));
                     surface = new RestSurface(Authentication, Authorization, Namespace, Provisioning, RespIndexes, _RestNode, _Settings.DataPlane.RestProtocol, _Settings.Security.RequireTenantHeaderForAdmins, _Logging);
+                    surface.CorsOrigins = () => _Settings.Management.CorsOrigins;
                 }
 
                 if (_Settings.DataPlane.Rest.Enabled && surface != null)
@@ -458,6 +463,7 @@ namespace PepperX.Warden.Server
                 api.Info.Version = Constants.ProductVersion;
                 api.Info.Description = "Tenants, identity, RBAC, audit, containers, settings, and request history for PepperX.Warden. Authenticate with a bearer token (POST /v1.0/token), x-token, x-email and x-password, an access key, or the admin API key.";
                 api.EnableSwaggerUi = true;
+                api.DocumentPath = _OpenApiDocumentPath;
                 foreach (string[] tag in _Tags) api.Tags.Add(new OpenApiTag { Name = tag[0], Description = tag[1] });
                 AddSchemas(api.Schemas);
             });
@@ -698,13 +704,25 @@ namespace PepperX.Warden.Server
             if (management == null) return;
             try
             {
-                management.Stop();
+                // A server that never started (its port was busy) is not listening; Stop would throw.
+                if (management.IsListening) management.Stop();
             }
             catch (ObjectDisposedException)
             {
             }
+            catch (InvalidOperationException ex)
+            {
+                _Logging.Debug(_Header + "management stop: " + ex.Message);
+            }
 
-            management.Dispose();
+            try
+            {
+                management.Dispose();
+            }
+            catch (Exception ex)
+            {
+                _Logging.Debug(_Header + "management dispose raised " + ex.GetType().Name + ": " + ex.Message);
+            }
         }
 
         private void StartNamespace(DatabaseDriverBase database, AuthorizationEvaluator authorization)
@@ -883,6 +901,12 @@ namespace PepperX.Warden.Server
             return Task.CompletedTask;
         }
 
+        private static bool IsOpenApiDocument(HttpContextBase context)
+        {
+            return context.Request.Method == HttpMethod.GET
+                && String.Equals(context.Request.Url.RawWithoutQuery, _OpenApiDocumentPath, StringComparison.OrdinalIgnoreCase);
+        }
+
         private Task PreflightAsync(HttpContextBase context)
         {
             return CorsPolicy.PreflightAsync(context, _Settings.Management.CorsOrigins);
@@ -901,7 +925,10 @@ namespace PepperX.Warden.Server
         {
             context.Timestamp.Start = DateTime.UtcNow;
             context.Response.ContentType = Constants.JsonContentType;
-            CorsPolicy.Apply(context, _Settings.Management.CorsOrigins);
+
+            // Watson's OpenAPI document handler adds its own "Access-Control-Allow-Origin: *" after pre-routing;
+            // adding ours as well would send the header twice, which browsers reject. The document is public.
+            if (!IsOpenApiDocument(context)) CorsPolicy.Apply(context, _Settings.Management.CorsOrigins);
             AuthenticationService? auth = Authentication;
             if (auth == null) return;
             string method = context.Request.Method.ToString().ToUpperInvariant();

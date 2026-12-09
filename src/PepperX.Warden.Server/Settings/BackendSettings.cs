@@ -8,6 +8,12 @@ namespace PepperX.Warden.Server.Settings
     public class BackendSettings
     {
         /// <summary>
+        /// The smallest <see cref="HealthCheckIntervalMs"/>: the embedded Switchboard refuses an origin health check
+        /// interval below 1000 milliseconds.
+        /// </summary>
+        public const int MinHealthCheckIntervalMs = 1000;
+
+        /// <summary>
         /// Node hostname or address. Default <c>node</c> (the compose service). Never null or empty.
         /// </summary>
         /// <exception cref="ArgumentNullException">The value is null or empty.</exception>
@@ -72,9 +78,10 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
-        /// Interval between node health checks, in milliseconds. Default 2000, minimum 250, maximum 60000.
+        /// Interval between node health checks, in milliseconds. Default 2000, minimum 1000 (the embedded Switchboard's
+        /// own minimum for an origin's health check interval), maximum 60000.
         /// </summary>
-        /// <exception cref="ArgumentOutOfRangeException">The value is outside 250 to 60000.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 1000 to 60000.</exception>
         public int HealthCheckIntervalMs
         {
             get
@@ -83,7 +90,7 @@ namespace PepperX.Warden.Server.Settings
             }
             set
             {
-                if (value < 250 || value > 60000) throw new ArgumentOutOfRangeException(nameof(HealthCheckIntervalMs), "HealthCheckIntervalMs must be between 250 and 60000.");
+                if (value < MinHealthCheckIntervalMs || value > 60000) throw new ArgumentOutOfRangeException(nameof(HealthCheckIntervalMs), "HealthCheckIntervalMs must be between " + MinHealthCheckIntervalMs + " and 60000.");
                 _HealthCheckIntervalMs = value;
             }
         }

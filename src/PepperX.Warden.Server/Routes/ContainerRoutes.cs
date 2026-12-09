@@ -81,7 +81,7 @@ namespace PepperX.Warden.Server.Routes
             ContainerAdoptRequest body = ManagementApi.ReadBody<ContainerAdoptRequest>(request);
             string tenantId = ManagementApi.Tenant(request);
             ContainerOperationResult result = await provisioning.AdoptAsync(context, tenantId, body.BackendName ?? String.Empty, body.Name ?? String.Empty, request.CancellationToken).ConfigureAwait(false);
-            if (!result.IsSuccess) throw Failure(result);
+            if (!result.IsSuccess) throw Failure(context, ContainerProvisioningService.AdoptScope, result);
             return ManagementApi.Created(request, ContainerRegistryEntry.From(result.Container!, null));
         }
 
@@ -91,7 +91,7 @@ namespace PepperX.Warden.Server.Routes
             string tenantId = ManagementApi.Tenant(request);
             string containerId = ManagementApi.Parameter(request, "containerGuid");
             ContainerOperationResult result = await provisioning.ReleaseAsync(context, tenantId, containerId, request.CancellationToken).ConfigureAwait(false);
-            if (!result.IsSuccess) throw Failure(result);
+            if (!result.IsSuccess) throw Failure(context, ContainerProvisioningService.ReleaseScope, result);
             return ManagementApi.NoContent(request);
         }
 
@@ -105,7 +105,7 @@ namespace PepperX.Warden.Server.Routes
             if (container == null) throw new IdentityRuleException(IdentityRuleEnum.NotFound, "Container not found.");
             OperationScope scope = OperationScopeMap.ClassifyManagement("PUT", "/v1.0/tenants/t/containers/c/resp-index", out Dictionary<string, string>? _);
             ContainerOperationResult result = await indexes.SetIndexAsync(context, container.Name, body.Index, scope, request.CancellationToken).ConfigureAwait(false);
-            if (!result.IsSuccess) throw Failure(result);
+            if (!result.IsSuccess) throw Failure(context, scope, result);
             return ContainerRegistryEntry.From(result.Container ?? container, result.RespIndex);
         }
 
@@ -163,8 +163,15 @@ namespace PepperX.Warden.Server.Routes
             return _Api.Provisioning ?? throw new ManagementException(503, "BackendUnavailable", "The container services are not available.");
         }
 
-        private static ManagementException Failure(ContainerOperationResult result)
+        private static ManagementException Failure(RequestContext context, OperationScope scope, ContainerOperationResult result)
         {
+            if (result.Outcome == ContainerOperationResultEnum.Denied && result.Decision != null)
+            {
+                // The same body as every other denial: AuthorizationDenied with what was needed in the details.
+                ErrorResponse denied = AuthorizationFailure.Build(context, scope, result.Decision);
+                return new ManagementException(AuthorizationFailure.StatusCode(context, result.Decision), denied.Error, denied.Message, denied.Details);
+            }
+
             return new ManagementException(result.StatusCode, result.Error ?? "Error", result.Message);
         }
     }

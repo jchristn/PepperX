@@ -195,7 +195,17 @@ namespace Test.Shared.Suites.Warden
                 // Spot checks that pin the semantics, not just the wiring.
                 await f.ExpectAsync(HttpMethod.Get, "/v1.0/tenants/" + a + "/users", headers["unassigned"], null, 403, "admin-class routes never fall back for an unassigned user (W5.7)").ConfigureAwait(false);
                 await f.ExpectAsync(HttpMethod.Get, "/v1.0/tenants/" + a + "/users", headers[BuiltInRoles.Auditor], null, 200, "an auditor lists users").ConfigureAwait(false);
-                await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants/" + a + "/users", headers[BuiltInRoles.Auditor], "{}", 403, "an auditor cannot create users").ConfigureAwait(false);
+                ManagementAnswer auditorCreate = await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants/" + a + "/users", headers[BuiltInRoles.Auditor], "{}", 403, "an auditor cannot create users").ConfigureAwait(false);
+                Check.Equal("user:admin", auditorCreate.Json.GetProperty("details").GetProperty("requiredPermission").GetString(), "requiredPermission is camelCase resourceType:operationType");
+
+                // Every enum in JSON is camelCase, effective-permission summaries included.
+                ManagementAnswer viewerMe = await f.ExpectAsync(HttpMethod.Get, "/v1.0/whoami", headers[BuiltInRoles.Viewer], null, 200, "whoami as a viewer").ConfigureAwait(false);
+                Check.Equal("user", viewerMe.Get("principalType"), "principalType camelCase: " + viewerMe.Text);
+                JsonElement grant = viewerMe.Json.GetProperty("permissions")[0];
+                Check.Equal("permit", grant.GetProperty("type").GetString(), "permission type camelCase: " + viewerMe.Text);
+                foreach (JsonElement r in grant.GetProperty("resourceTypes").EnumerateArray()) Check.True(Char.IsLower(r.GetString()![0]), "resource types camelCase: " + viewerMe.Text);
+                foreach (JsonElement o in grant.GetProperty("operationTypes").EnumerateArray()) Check.True(Char.IsLower(o.GetString()![0]), "operation types camelCase: " + viewerMe.Text);
+                Check.True(Char.IsLower(grant.GetProperty("scope").GetString()![0]), "scope camelCase: " + viewerMe.Text);
                 await f.ExpectAsync(HttpMethod.Get, "/v1.0/tenants/" + a + "/users", headers[BuiltInRoles.Viewer], null, 403, "a viewer cannot list users").ConfigureAwait(false);
                 await f.ExpectAsync(HttpMethod.Get, "/v1.0/tenants", headers["tenantAdminFlag"], null, 403, "a tenant administrator cannot list tenants").ConfigureAwait(false);
                 await f.ExpectAsync(HttpMethod.Get, "/v1.0/tenants", headers["isAdminUser"], null, 200, "an IsAdmin user lists tenants").ConfigureAwait(false);
@@ -364,6 +374,7 @@ namespace Test.Shared.Suites.Warden
                     ManagementAnswer invalid = await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "{\"audit\":{\"retentionDays\":0}}", 400, "an invalid value is refused").ConfigureAwait(false);
                     Check.Equal("InvalidSettings", invalid.ErrorCode, "error code");
                     Check.True(invalid.Json.GetProperty("details")[0].GetProperty("field").GetString()!.StartsWith("Audit", StringComparison.Ordinal), "the field is named: " + invalid.Text);
+                    Check.False(invalid.Text.Contains("(Parameter", StringComparison.Ordinal), "no .NET parameter suffix in the message: " + invalid.Text);
                     Check.Equal(100, f.Settings.Audit.RetentionDays, "nothing changed");
                     await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "{\"auth\":{\"tokenEncryptionKey\":\"short\"}}", 400, "a bad key is refused").ConfigureAwait(false);
                     await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "[1]", 400, "a body that is not an object is refused").ConfigureAwait(false);
@@ -374,6 +385,12 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal(204, star.Status, "preflight answered");
                     Check.Equal("*", star.Headers.GetValueOrDefault("Access-Control-Allow-Origin"), "any origin by default");
                     Check.True((star.Headers.GetValueOrDefault("Access-Control-Allow-Methods") ?? String.Empty).Contains("PUT", StringComparison.Ordinal), "methods listed");
+                    ManagementAnswer document = await f.SendAsync(HttpMethod.Get, "/openapi.json", new Dictionary<string, string> { { "Origin", "http://127.0.0.1:5173" } }).ConfigureAwait(false);
+                    Check.Equal(200, document.Status, "OpenAPI document served");
+                    Check.Equal("*", document.Headers.GetValueOrDefault("Access-Control-Allow-Origin"), "the OpenAPI document sends Access-Control-Allow-Origin once");
+                    ManagementAnswer tenants = await f.SendAsync(HttpMethod.Get, "/v1.0/tenants", new Dictionary<string, string>(f.AdminKeyHeaders) { { "Origin", "http://127.0.0.1:5173" } }).ConfigureAwait(false);
+                    Check.Equal("*", tenants.Headers.GetValueOrDefault("Access-Control-Allow-Origin"), "other answers keep their CORS header");
+                    Check.True((tenants.Headers.GetValueOrDefault("Access-Control-Expose-Headers") ?? String.Empty).Contains("Retry-After", StringComparison.Ordinal), "and their exposed headers");
                     await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "{\"management\":{\"corsOrigins\":[\"http://127.0.0.1:5173\"]}}", 200, "allow-list set").ConfigureAwait(false);
                     ManagementAnswer echoed = await f.SendAsync(HttpMethod.Options, "/v1.0/tenants", preflight).ConfigureAwait(false);
                     Check.Equal(204, echoed.Status, "an allowed origin passes the preflight");
@@ -410,6 +427,15 @@ namespace Test.Shared.Suites.Warden
             return await f.LoginAsync(tenant, email).ConfigureAwait(false);
         }
 
+        private static List<string> Parameters(JsonElement paths, string path, string method)
+        {
+            List<string> names = new List<string>();
+            JsonElement operation = paths.GetProperty(path).GetProperty(method);
+            if (!operation.TryGetProperty("parameters", out JsonElement parameters)) return names;
+            foreach (JsonElement parameter in parameters.EnumerateArray()) names.Add(parameter.GetProperty("name").GetString() ?? String.Empty);
+            return names;
+        }
+
         private static List<string> Strings(JsonElement array)
         {
             List<string> values = new List<string>();
@@ -428,6 +454,17 @@ namespace Test.Shared.Suites.Warden
                 Check.Equal("TenantHasContainers", refused.ErrorCode, "error code");
                 Check.Equal(1L, refused.Json.GetProperty("details").GetProperty("containerCount").GetInt64(), "the count is reported");
                 Check.NotNull(await f.Server.Database!.Tenants.ReadAsync(a).ConfigureAwait(false), "the tenant is still there");
+
+                // Adopt and release by a caller that is not a system administrator answer the standard denial body.
+                await f.CreateUserAsync(a, "owner@delete.test", false, true).ConfigureAwait(false);
+                Dictionary<string, string> owner = await f.LoginAsync(a, "owner@delete.test").ConfigureAwait(false);
+                ManagementAnswer release = await f.ExpectAsync(HttpMethod.Post, "/v1.0/tenants/" + a + "/containers/" + c.Id + "/release", owner, null, 403, "a tenant administrator cannot release").ConfigureAwait(false);
+                Check.Equal("AuthorizationDenied", release.ErrorCode, "release denial code: " + release.Text);
+                Check.True(release.Json.GetProperty("details").TryGetProperty("requiredPermission", out JsonElement _), "release denial details: " + release.Text);
+                Check.True(!String.IsNullOrEmpty(release.Get("requestId")), "release denial carries the request ID");
+                ManagementAnswer adopt = await f.ExpectAsync(HttpMethod.Post, "/v1.0/tenants/" + a + "/containers/adopt", owner, "{\"backendName\":\"someone-else\",\"name\":\"taken\"}", 403, "a tenant administrator cannot adopt").ConfigureAwait(false);
+                Check.Equal("AuthorizationDenied", adopt.ErrorCode, "adopt denial code: " + adopt.Text);
+                Check.Equal("ContainerAdopt", adopt.Json.GetProperty("details").GetProperty("requestType").GetString(), "adopt denial names the request type: " + adopt.Text);
 
                 await f.ExpectAsync(HttpMethod.Post, "/v1.0/tenants/" + a + "/containers/" + c.Id + "/release", f.AdminKeyHeaders, null, 204, "released").ConfigureAwait(false);
                 Check.True((await f.Backend.Inner.ExistsAsync(c.BackendName).ConfigureAwait(false)).IsSuccess, "a release keeps the backend container");
@@ -708,7 +745,10 @@ namespace Test.Shared.Suites.Warden
                     Check.True(paths.TryGetProperty(path, out JsonElement item) && item.TryGetProperty(method, out _), "documented: " + route);
                 }
 
-                Check.True(paths.TryGetProperty("/v1.0/tenants/{tenantGuid}/nuke", out _), "the tenant nuke is documented");
+                Check.True(paths.TryGetProperty("/v1.0/tenants/{tenantGuid}/nuke", out JsonElement nukePath), "the tenant nuke is documented");
+                string nukeText = nukePath.GetProperty("delete").GetProperty("description").GetString() ?? String.Empty;
+                Check.False(nukeText.Contains("Idempotent", StringComparison.Ordinal), "the nuke is not described as idempotent: " + nukeText);
+                Check.True(nukeText.Contains("404", StringComparison.Ordinal), "the nuke says a repeat answers 404: " + nukeText);
                 Check.True(paths.TryGetProperty("/v1.0/tenants/{tenantGuid}/users/{userGuid}/nuke", out _), "the user nuke is documented");
                 JsonElement schemas = doc.Json.GetProperty("components").GetProperty("schemas");
                 foreach (string schema in new string[] { "User", "Credential", "Tenant", "TenantNukeResult", "UserNukeResult", "ErrorResponse", "UserEnumerationResult", "CredentialSecret" })
@@ -717,6 +757,23 @@ namespace Test.Shared.Suites.Warden
                 }
 
                 Check.True(schemas.GetProperty("User").GetProperty("properties").TryGetProperty("isAdmin", out _), "User has isAdmin");
+
+                // List filters, orderings, array and create-response shapes, and articles.
+                Check.True(Parameters(paths, "/v1.0/tenants/{tenantGuid}/credentials", "get").Contains("userId"), "credentials list documents userId");
+                Check.True(Parameters(paths, "/v1.0/tenants/{tenantGuid}/userroleassignments", "get").Contains("userId"), "assignments list documents userId");
+                Check.True(Parameters(paths, "/v1.0/tenants/{tenantGuid}/userrolemaps", "get").Contains("userId"), "user role maps list documents userId");
+                List<string> mapFilters = Parameters(paths, "/v1.0/tenants/{tenantGuid}/rolepermissionmaps", "get");
+                Check.True(mapFilters.Contains("roleId") && mapFilters.Contains("permissionId"), "role permission maps list documents roleId and permissionId");
+                Check.True(Parameters(paths, "/v1.0/tenants/{tenantGuid}/credentialscopeassignments", "get").Contains("credentialId"), "credential scopes list documents credentialId");
+                List<string> userFilters = Parameters(paths, "/v1.0/tenants/{tenantGuid}/users", "get");
+                Check.True(userFilters.Contains("createdAfterUtc") && userFilters.Contains("createdBeforeUtc"), "lists document the creation-time range");
+                Check.True(doc.Text.Contains("NameAscending", StringComparison.Ordinal) && doc.Text.Contains("NameDescending", StringComparison.Ordinal), "the name orderings are documented");
+                JsonElement builtIn = paths.GetProperty("/v1.0/tenants/{tenantGuid}/roles/builtin").GetProperty("get").GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema");
+                Check.Equal("array", builtIn.GetProperty("type").GetString(), "the built-in roles answer an array");
+                JsonElement credentialCreate = paths.GetProperty("/v1.0/tenants/{tenantGuid}/credentials").GetProperty("put").GetProperty("responses").GetProperty("201").GetProperty("content").GetProperty("application/json").GetProperty("schema");
+                Check.Equal("#/components/schemas/CredentialSecret", credentialCreate.GetProperty("$ref").GetString(), "credential create answers {credential, secretKey}");
+                Check.False(doc.Text.Contains("Create a Account", StringComparison.Ordinal) || doc.Text.Contains("Create a Administrator", StringComparison.Ordinal), "an before a vowel");
+                Check.True(doc.Text.Contains("Create an Account", StringComparison.Ordinal), "Create an Account");
                 Check.False(doc.Text.Contains("passwordHash", StringComparison.Ordinal) || doc.Text.Contains("secretKeyEncrypted", StringComparison.Ordinal), "no secret fields in the document");
                 Check.Equal(0, f.Server.ManagementRoutes.UnmappedRoutes().Count, "every route is in the operation scope map");
             }

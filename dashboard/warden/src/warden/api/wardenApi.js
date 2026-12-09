@@ -8,10 +8,10 @@
  * route list at reconciliation; a test keeps this table and that list in step. Collections are `GET` list,
  * `POST .../enumerate`, `PUT` create on the collection, and `GET`/`PUT`/`DELETE` on the item.
  *
- * Wire format: camelCase JSON, string enums (`WardenSerializer`). Enum values arrive camelCase on records (`hybrid`,
- * `permit`, `tenant`, `active`) and PascalCase where the server fills them with `ToString()` (`principalType` on
- * token responses, `type` and `scope` on permission summaries). Requests may send either case. Display code goes
- * through `enumLabel` in `../format.js`, which accepts both.
+ * Wire format: camelCase JSON, string enums (`WardenSerializer`). Enum values arrive camelCase everywhere (`hybrid`,
+ * `permit`, `tenant`, `active`, `principalType` on token responses, `type` and `scope` on permission summaries,
+ * `requiredPermission` as `resourceType:operationType`); earlier builds sent some of them PascalCase.
+ * Requests may send either case. Display code goes through `enumLabel` in `../format.js`, which accepts both.
  */
 
 import { createTransport, fillPath } from './transport.js';
@@ -34,7 +34,7 @@ import { toEnumerationQuery, toPage } from './enumeration.js';
  * @property {string} token `wt1.` plus base64url.
  * @property {string} expiresUtc
  * @property {string} sessionId
- * @property {string} principalType `Administrator`, `User`, or `Credential`.
+ * @property {string} principalType `administrator`, `user`, or `credential`.
  * @property {string} [tenantId]
  */
 
@@ -42,21 +42,21 @@ import { toEnumerationQuery, toPage } from './enumeration.js';
  * One effective grant in `whoami` (W4 and W5, exists: `PermissionSummary`).
  * @typedef {object} PermissionSummary
  * @property {string} name
- * @property {string} type `Permit` or `Deny`.
- * @property {string[]} resourceTypes `ResourceTypeEnum` names, `All` included.
- * @property {string[]} operationTypes `OperationTypeEnum` names, `All` and `Write` included.
- * @property {string} scope `Tenant` or `Resource`.
+ * @property {string} type `permit` or `deny`.
+ * @property {string[]} resourceTypes `ResourceTypeEnum` names, camelCase, `all` included.
+ * @property {string[]} operationTypes `OperationTypeEnum` names, camelCase, `all` and `write` included.
+ * @property {string} scope `tenant` or `resource`.
  * @property {string} [resourceId]
  * @property {string} [role]
  */
 
 /**
- * `GET /v1.0/whoami` and `GET /v1.0/token/details` (W4, exists: `TokenDetailsResponse`; `token/details` has no
- * `fullAccess`, `roles`, or `permissions`).
+ * `GET /v1.0/whoami` and `GET /v1.0/token/details` (W4, exists: `TokenDetailsResponse`; both report `fullAccess`,
+ * `roles`, and `permissions`).
  * @typedef {object} WhoAmI
  * @property {string} [principalType]
  * @property {string} [principalId]
- * @property {string} [scheme] `BearerToken`, `AccessKeySecret`, ...
+ * @property {string} [scheme] `bearerToken`, `accessKeySecret`, ...
  * @property {string} [sessionId]
  * @property {string} [userId]
  * @property {string} [email]
@@ -293,7 +293,7 @@ import { toEnumerationQuery, toPage } from './enumeration.js';
  *
  * @typedef {object} EffectivePermissions `EffectivePermissionsResponse`: the `whoami` summary for another principal.
  * @property {string} tenantId
- * @property {string} principalType `User` or `Credential`.
+ * @property {string} principalType `user` or `credential`.
  * @property {string} principalId
  * @property {boolean} fullAccess
  * @property {string} [bypass] Why the principal skips the checks (`IsAdmin`, `IsTenantAdmin`), when it does.

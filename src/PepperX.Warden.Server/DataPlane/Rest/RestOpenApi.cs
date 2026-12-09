@@ -116,7 +116,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 ["responses"] = new JsonObject
                 {
                     ["200"] = new JsonObject { ["description"] = "Success" },
-                    ["401"] = new JsonObject { ["description"] = "Authentication failed" }
+                    ["401"] = new JsonObject { ["description"] = "Not authenticated: no credentials, or authentication failed (error NotAuthorized)" }
                 }
             };
             if (anonymous) operation["security"] = new JsonArray();

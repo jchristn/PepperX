@@ -364,7 +364,7 @@ curl -X POST http://127.0.0.1:9000/v1.0/token \
 ```
 
 ```json
-{ "token": "wt1.VbofrZxAvcX76UPi...", "expiresUtc": "2026-12-09T23:03:55.831841Z", "sessionId": "ses_mxgodp2v_93H1AFdlWgm", "principalType": "User", "tenantId": "ten_mxgodfhy_CXurpQqrgZ9" }
+{ "token": "wt1.VbofrZxAvcX76UPi...", "expiresUtc": "2026-12-09T23:03:55.831841Z", "sessionId": "ses_mxgodp2v_93H1AFdlWgm", "principalType": "user", "tenantId": "ten_mxgodfhy_CXurpQqrgZ9" }
 ```
 
 Users are created with `PUT /v1.0/tenants/{tenantGuid}/users`; see [WARDEN_REST_API.md](WARDEN_REST_API.md#users).
@@ -553,7 +553,8 @@ plan's departures).
 
 Both are anonymous. Readiness reports four checks: `nodes` (at least one PepperX node answers its health route),
 `database`, `sharedstate` (which can be degraded but stays ready), and `dataplane` (the embedded Switchboard is
-listening). With two healthy nodes and the shared state container reachable, the answer looks like this:
+listening and its own health checks see a healthy node for every enabled surface, REST, S3, WebSocket, MCP, and
+RESP alike, so the first data-plane request on any of them after `200` finds an origin). With two healthy nodes and the shared state container reachable, the answer looks like this:
 
 ```bash
 curl http://127.0.0.1:9000/v1.0/api/ready
@@ -568,7 +569,7 @@ curl http://127.0.0.1:9000/v1.0/api/ready
     { "name": "nodes", "ready": true, "detail": "2 of 2 nodes healthy", "degraded": false, "durationMs": 71.1 },
     { "name": "database", "ready": true, "detail": "Sqlite, schema version 1", "degraded": false, "durationMs": 0.3 },
     { "name": "sharedstate", "ready": true, "detail": "reachable", "degraded": false, "durationMs": 1.2 },
-    { "name": "dataplane", "ready": true, "detail": "listening", "degraded": false, "durationMs": 0.1 }
+    { "name": "dataplane", "ready": true, "detail": "listening, 2 of 2 nodes healthy", "degraded": false, "durationMs": 0.1 }
   ]
 }
 ```

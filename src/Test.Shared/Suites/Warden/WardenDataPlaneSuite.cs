@@ -8,6 +8,7 @@ namespace Test.Shared.Suites.Warden
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Server;
@@ -38,6 +39,7 @@ namespace Test.Shared.Suites.Warden
                 {
                     new TestCaseDescriptor("WardenDataPlane", "Configuration", "Listeners, origins, endpoints, and handler keys follow the settings", _ => ConfigurationAsync()),
                     new TestCaseDescriptor("WardenDataPlane", "Apply", "Origin and endpoint changes apply live; listener changes are restart-required", _ => ApplyAsync()),
+                    new TestCaseDescriptor("WardenDataPlane", "ReadyNeedsHealthyNode", "Readiness requires Switchboard to see a healthy node, not only Warden's own probe", _ => ReadyNeedsHealthyNodeAsync()),
                     new TestCaseDescriptor("WardenDataPlane", "EndToEnd", "Every surface listens; token routes answer on REST; RESP answers pre-auth; the REST surface refuses anonymous requests; unbuilt surfaces fail closed", _ => EndToEndAsync())
                 });
         }
@@ -158,7 +160,9 @@ namespace Test.Shared.Suites.Warden
                         details.Headers.Add("x-token", token);
                         using (HttpResponseMessage response = await http.SendAsync(details).ConfigureAwait(false))
                         {
+                            string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                             Check.Equal(200, (int)response.StatusCode, "the same token works on the management port");
+                            Check.True(body.Contains("\"fullAccess\":true", StringComparison.Ordinal), "token/details agrees with whoami on full access for an administrator: " + body);
                         }
                     }
 
@@ -199,6 +203,37 @@ namespace Test.Shared.Suites.Warden
                         Check.True(status == 401 || status == 403, "the REST surface (W8) refuses an anonymous request: " + status);
                     }
 
+                    // CORS on the answers Warden builds itself, from Management.CorsOrigins, like the management port.
+                    Check.Equal("*", await AllowOriginAsync(http, HttpMethod.Get, rest + "/v1.0/containers", "http://127.0.0.1:5173").ConfigureAwait(false), "a refusal carries CORS (any origin by default)");
+                    Check.Equal("*", await AllowOriginAsync(http, HttpMethod.Post, rest + "/v1.0/containers/enumerate", "http://127.0.0.1:5173").ConfigureAwait(false), "enumerate refusal carries CORS");
+                    Check.Equal("*", await AllowOriginAsync(http, HttpMethod.Get, rest + "/v1.0/token", "http://127.0.0.1:5173").ConfigureAwait(false), "a token answer carries CORS");
+                    settings.Management.CorsOrigins = new List<string> { "http://127.0.0.1:5173" };
+                    Check.Equal("http://127.0.0.1:5173", await AllowOriginAsync(http, HttpMethod.Get, rest + "/v1.0/containers", "http://127.0.0.1:5173").ConfigureAwait(false), "an allowed origin is echoed");
+                    Check.Equal(null, await AllowOriginAsync(http, HttpMethod.Get, rest + "/v1.0/containers", "http://127.0.0.1:6666").ConfigureAwait(false), "another origin gets no CORS header");
+                    using (HttpRequestMessage preflight = new HttpRequestMessage(HttpMethod.Options, rest + "/v1.0/containers"))
+                    {
+                        preflight.Headers.Add("Origin", "http://127.0.0.1:5173");
+                        preflight.Headers.Add("Access-Control-Request-Method", "GET");
+                        using (HttpResponseMessage response = await http.SendAsync(preflight).ConfigureAwait(false))
+                        {
+                            Check.Equal(204, (int)response.StatusCode, "an allowed origin passes the data-plane preflight");
+                            Check.Equal("http://127.0.0.1:5173", Header(response, "Access-Control-Allow-Origin"), "the preflight echoes the origin");
+                        }
+                    }
+
+                    using (HttpRequestMessage preflight = new HttpRequestMessage(HttpMethod.Options, rest + "/v1.0/containers"))
+                    {
+                        preflight.Headers.Add("Origin", "http://127.0.0.1:6666");
+                        preflight.Headers.Add("Access-Control-Request-Method", "GET");
+                        using (HttpResponseMessage response = await http.SendAsync(preflight).ConfigureAwait(false))
+                        {
+                            Check.Equal(403, (int)response.StatusCode, "another origin fails the data-plane preflight");
+                            Check.Equal(null, Header(response, "Access-Control-Allow-Origin"), "and gets no CORS header");
+                        }
+                    }
+
+                    settings.Management.CorsOrigins = new List<string> { "*" };
+
                     using (HttpResponseMessage anonymous = await http.GetAsync("http://127.0.0.1:" + settings.DataPlane.S3.Port + "/").ConfigureAwait(false))
                     {
                         string body = await anonymous.Content.ReadAsStringAsync().ConfigureAwait(false);
@@ -230,6 +265,55 @@ namespace Test.Shared.Suites.Warden
                     if (run.IsFaulted) throw run.Exception!.GetBaseException();
                     await ExpectRefusedAsync(settings.DataPlane.Rest.Port).ConfigureAwait(false);
                 }
+            }
+        }
+
+        private static async Task ReadyNeedsHealthyNodeAsync()
+        {
+            int deadPort = WardenTestPorts.Free();
+            WardenSettings settings = NewSettings(deadPort);
+            LoggingModule logging = new LoggingModule();
+            logging.Settings.EnableConsole = false;
+            using (CancellationTokenSource cts = new CancellationTokenSource())
+            using (WardenServer server = new WardenServer(settings, logging))
+            {
+                TaskCompletionSource<bool> started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                server.Started += (s, e) => started.TrySetResult(true);
+                Task run = server.RunAsync(cts.Token);
+                await Task.WhenAny(started.Task, Task.Delay(15000)).ConfigureAwait(false);
+                Check.True(started.Task.IsCompleted, "server started");
+                SwitchboardHost host = server.DataPlane!;
+                ReadinessCheckResult result = await host.CheckAsync(CancellationToken.None).ConfigureAwait(false);
+                Check.False(result.Ready, "listening but no healthy node is not ready: " + result.Detail);
+
+                using (FakeNode node = new FakeNode())
+                {
+                    settings.Backend.RestPort = node.Port;
+                    settings.Backend.S3Port = node.Port;
+                    settings.Backend.WebsocketsPort = node.Port;
+                    settings.Backend.McpHttpPort = node.Port;
+                    settings.Backend.McpTcpPort = node.Port;
+                    settings.Backend.RespPort = node.Port;
+                    await host.ApplyAsync(settings, CancellationToken.None).ConfigureAwait(false);
+                    DateTime deadline = DateTime.UtcNow.AddSeconds(15);
+                    do
+                    {
+                        result = await host.CheckAsync(CancellationToken.None).ConfigureAwait(false);
+                        if (result.Ready) break;
+                        await Task.Delay(100).ConfigureAwait(false);
+                    }
+                    while (DateTime.UtcNow < deadline);
+
+                    Check.True(result.Ready, "ready once Switchboard marks the node healthy: " + result.Detail);
+                    Check.True((result.Detail ?? String.Empty).Contains("1 of 1", StringComparison.Ordinal), "detail counts healthy nodes: " + result.Detail);
+                    foreach (OriginStatus origin in host.Daemon!.Origins.List())
+                    {
+                        Check.True(origin.Health.IsHealthy, "when ready, every enabled surface's origin has a healthy node (WebSocket included): " + origin.Identifier);
+                    }
+                }
+
+                cts.Cancel();
+                await Task.WhenAny(run, Task.Delay(20000)).ConfigureAwait(false);
             }
         }
 
@@ -382,6 +466,26 @@ namespace Test.Shared.Suites.Warden
             settings.Logging.ConsoleLogging = false;
             settings.Database.Filename = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "warden-test", "dp-" + Guid.NewGuid().ToString("N") + ".db");
             return settings;
+        }
+
+        private static async Task<string?> AllowOriginAsync(HttpClient http, HttpMethod method, string url, string origin)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(method, url))
+            {
+                request.Headers.Add("Origin", origin);
+                using (HttpResponseMessage response = await http.SendAsync(request).ConfigureAwait(false))
+                {
+                    return Header(response, "Access-Control-Allow-Origin");
+                }
+            }
+        }
+
+        private static string? Header(HttpResponseMessage response, string name)
+        {
+            IEnumerable<string>? values;
+            if (response.Headers.TryGetValues(name, out values)) return String.Join(",", values);
+            if (response.Content.Headers.TryGetValues(name, out values)) return String.Join(",", values);
+            return null;
         }
     }
 }

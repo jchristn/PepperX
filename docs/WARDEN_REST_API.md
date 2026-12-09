@@ -84,9 +84,11 @@ credential's lives `auth.accessTokenLifetimeSeconds` (one hour by default).
 ### JSON
 
 Property names are camelCase in both directions. Enum values are read case-insensitively, so `"Permit"`,
-`"permit"`, and `"PERMIT"` are the same. Records come back with enum values in camelCase (`"permissionType":
-"permit"`, `"resourceScope": "tenant"`, `"authMode": "hybrid"`), while the effective-permission summaries
-(`whoami`, `.../permissions`) use PascalCase (`"type": "Permit"`). Compare enum values without regard to case.
+`"permit"`, and `"PERMIT"` are the same. Every enum value in a response is camelCase: on records
+(`"permissionType": "permit"`, `"resourceScope": "tenant"`, `"authMode": "hybrid"`), in the effective-permission
+summaries (`whoami`, `token/details`, `.../permissions`: `"type": "permit"`, `"scope": "tenant"`), and in
+`principalType` and `scheme`. A permission is named `resourceType:operationType` (`"requiredPermission":
+"tenant:admin"`) in denials and audit records alike. Compare enum values without regard to case.
 Properties whose value is null are left out of responses.
 
 Timestamps are ISO 8601 in UTC. IDs are K-sortable strings with a type prefix: `acc_`, `adm_`, `ten_`, `usr_`,
@@ -148,7 +150,7 @@ A denial by RBAC looks like this. It names the permission that was missing, neve
   "requestId": "3b2d5cee-8cc3-4f70-b151-331d7ddf5912",
   "details": {
     "reason": "no permission grants User:Read",
-    "requiredPermission": "User:Read",
+    "requiredPermission": "user:read",
     "requestType": "UserList",
     "result": "deniedImplicit",
     "tenantGuid": "ten_mxgodfhy_CXurpQqrgZ9"
@@ -258,9 +260,8 @@ tracing is on. `details` appears on some errors and is described with them.
 | `ConfirmationRequired` | 400 | A tenant nuke without the matching `confirm` value |
 | `InvalidSettings` | 400 | A settings update that failed validation; `details` lists `{ field, message }` pairs |
 | `InvalidName`, `ReservedName`, `IndexOutOfRange` | 400 | Container adoption and RESP index errors |
-| `NotAuthorized` | 401 | No credentials, or authentication failed |
+| `NotAuthorized` | 401 | No credentials, or authentication failed, on the management API and every JSON data-plane surface (REST, WebSocket); Warden never answers `AuthenticationFailed` |
 | `AuthorizationDenied` | 403 | The operation scope map or RBAC refused the request; `details` says what was needed |
-| `AuthorizationFailed` | 403 | Adopt and release refused a caller that is not a system administrator (these routes authorize in the container service, so the body is shorter) |
 | `Forbidden` | 403 | One of the identity rules above refused the change |
 | `NotFound` | 404 | No such record, no such route, or a tenant the caller may not name |
 | `BackendContainerNotFound` | 404 | Adoption named a PepperX container that does not exist |
@@ -305,13 +306,14 @@ Readiness has four checks. With the node stopped it answers `503`:
     { "name": "nodes", "ready": false, "detail": "0 of 1 nodes healthy", "degraded": false, "durationMs": 0.5215 },
     { "name": "database", "ready": true, "detail": "Sqlite, schema version 1", "degraded": false, "durationMs": 0.1513 },
     { "name": "sharedstate", "ready": true, "detail": "degraded: per-replica fallback (The node closed the connection.)", "degraded": true, "durationMs": 0.2033 },
-    { "name": "dataplane", "ready": true, "detail": "listening", "degraded": false, "durationMs": 0.0039 }
+    { "name": "dataplane", "ready": false, "detail": "listening, no healthy node yet (0 of 1)", "degraded": false, "durationMs": 0.0039 }
   ]
 }
 ```
 
 `OPTIONS` on any path is a CORS preflight, answered `204` with the `Access-Control-*` headers for the origins in
-`management.corsOrigins`.
+`management.corsOrigins`. `GET /openapi.json` always answers `Access-Control-Allow-Origin: *` (the document is
+public).
 
 ---
 
@@ -350,7 +352,7 @@ curl -X POST http://127.0.0.1:9000/v1.0/token \
   "token": "wt1.LtlAd2lw3K6Lgf2pLHY3NvZAwLT3h96s...",
   "expiresUtc": "2026-12-09T22:18:34.469658Z",
   "sessionId": "ses_mxgod8lh_s6EusoqgxEP",
-  "principalType": "Administrator"
+  "principalType": "administrator"
 }
 ```
 
@@ -365,7 +367,7 @@ curl -X POST http://127.0.0.1:8000/v1.0/token \
   "token": "wt1.tqVP7P-uHZaGXLstsyv8Ti2CxAr_UUfS...",
   "expiresUtc": "2026-12-09T23:04:25.063144Z",
   "sessionId": "ses_mxgoebmv_BPAQyTFoZEL",
-  "principalType": "User",
+  "principalType": "user",
   "tenantId": "ten_mxgodfhy_CXurpQqrgZ9"
 }
 ```
@@ -382,9 +384,9 @@ curl http://127.0.0.1:8000/v1.0/whoami -H "Authorization: Bearer $BOB_TOKEN"
 
 ```json
 {
-  "principalType": "User",
+  "principalType": "user",
   "principalId": "usr_mxgodfkx_ZXPcHgxrtJm",
-  "scheme": "BearerToken",
+  "scheme": "bearerToken",
   "sessionId": "ses_mxgoebmv_BPAQyTFoZEL",
   "userId": "usr_mxgodfkx_ZXPcHgxrtJm",
   "email": "bob@acme.example",
@@ -397,16 +399,15 @@ curl http://127.0.0.1:8000/v1.0/whoami -H "Authorization: Bearer $BOB_TOKEN"
   "fullAccess": false,
   "roles": [ "Editor", "Uploader" ],
   "permissions": [
-    { "name": "Edit container contents: read the container", "type": "Permit", "resourceTypes": [ "Container" ], "operationTypes": [ "Read" ], "scope": "Tenant", "role": "Editor" },
-    { "name": "Edit container contents", "type": "Permit", "resourceTypes": [ "Object", "SearchIndex", "Channel" ], "operationTypes": [ "Read", "Write", "Delete" ], "scope": "Tenant", "role": "Editor" }
+    { "name": "Edit container contents: read the container", "type": "permit", "resourceTypes": [ "container" ], "operationTypes": [ "read" ], "scope": "tenant", "role": "Editor" },
+    { "name": "Edit container contents", "type": "permit", "resourceTypes": [ "object", "searchIndex", "channel" ], "operationTypes": [ "read", "write", "delete" ], "scope": "tenant", "role": "Editor" }
   ]
 }
 ```
 
-`scheme` is `BearerToken`, `XToken`, `AccessKeySecret`, `SignedRequest`, or `AdminApiKey`. `fullAccess` is true for
-the three bypasses. `GET /v1.0/token/details` returns the same fields without `roles` and `permissions` (they are
-always empty there), and reports `fullAccess: false` even for an administrator; use `whoami` to see what a caller can
-do.
+`scheme` is `bearerToken`, `xToken`, `accessKeySecret`, `signedRequest`, or `adminApiKey`. `fullAccess` is true for
+the three bypasses. `GET /v1.0/token/details` returns the same fields, including `fullAccess`, `roles`, and
+`permissions`, but requires a session token.
 
 ### `POST /v1.0/token/refresh` and `DELETE /v1.0/token`
 
@@ -562,7 +563,9 @@ curl -X DELETE "http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/nuke
 
 One record survives: a system audit record of type `tenantNuked` (`auditRecordId`), with no tenant, whose
 `statusDescription` lists the counts. Its own request history entry is also written at system level, so nothing left
-behind points at the deleted tenant. After a completed nuke the tenant ID answers `404`.
+behind points at the deleted tenant. After a completed nuke the tenant ID answers `404`, and so does the nuke itself
+if you send it again: the nuke is resumable (see below), not idempotent, so a repeat after success is `404 NotFound`
+rather than `200`.
 
 **When a nuke cannot finish.** Backend containers are deleted first, one by one, through the nodes. If one cannot be
 deleted (a node is down, or answers an error), Warden stops before removing any identity record, leaves the tenant in
@@ -682,13 +685,13 @@ user may read its own; anyone else needs `Admin:Admin` (a tenant administrator h
 ```json
 {
   "tenantId": "ten_mxgodfhy_CXurpQqrgZ9",
-  "principalType": "User",
+  "principalType": "user",
   "principalId": "usr_mxgodfkx_ZXPcHgxrtJm",
   "fullAccess": false,
   "roles": [ "Editor", "Uploader" ],
   "permissions": [
-    { "name": "Edit container contents: read the container", "type": "Permit", "resourceTypes": [ "Container" ], "operationTypes": [ "Read" ], "scope": "Tenant", "role": "Editor" },
-    { "name": "objects-write", "type": "Permit", "resourceTypes": [ "Object", "Container" ], "operationTypes": [ "Read", "Write" ], "scope": "Tenant", "role": "Uploader" }
+    { "name": "Edit container contents: read the container", "type": "permit", "resourceTypes": [ "container" ], "operationTypes": [ "read" ], "scope": "tenant", "role": "Editor" },
+    { "name": "objects-write", "type": "permit", "resourceTypes": [ "object", "container" ], "operationTypes": [ "read", "write" ], "scope": "tenant", "role": "Uploader" }
   ]
 }
 ```
@@ -954,13 +957,13 @@ The credential's effective permissions then show both, still capped by what its 
 ```json
 {
   "tenantId": "ten_mxgodfhy_CXurpQqrgZ9",
-  "principalType": "Credential",
+  "principalType": "credential",
   "principalId": "crd_mxgodfnk_NFhLuIpqjM5",
   "fullAccess": false,
   "roles": [ "Viewer" ],
   "permissions": [
-    { "name": "Direct credential grant", "type": "Permit", "resourceTypes": [ "Channel" ], "operationTypes": [ "Read" ], "scope": "Tenant" },
-    { "name": "View container contents", "type": "Permit", "resourceTypes": [ "Container", "Object", "SearchIndex", "Channel" ], "operationTypes": [ "Read" ], "scope": "Tenant", "role": "Viewer" }
+    { "name": "Direct credential grant", "type": "permit", "resourceTypes": [ "channel" ], "operationTypes": [ "read" ], "scope": "tenant" },
+    { "name": "View container contents", "type": "permit", "resourceTypes": [ "container", "object", "searchIndex", "channel" ], "operationTypes": [ "read" ], "scope": "tenant", "role": "Viewer" }
   ]
 }
 ```
@@ -1030,8 +1033,8 @@ A record, from the system list:
   "authenticationResult": "success",
   "authorizationResult": "permitted",
   "bypassReason": "Administrator",
-  "requiredPermission": "Admin",
-  "resourceType": "Tenant",
+  "requiredPermission": "tenant:admin",
+  "resourceType": "tenant",
   "statusCode": 200,
   "statusDescription": "tenant ten_mxgogyvj_PrgqIqDco4d (gamma) nuked: containers 1, remaining containers 0, resp indexes 0, users 1, credentials 0, sessions 1, roles 0, permissions 0, role permission maps 0, role assignments 0, role maps 0, credential scopes 0, request history 1",
   "active": true,
@@ -1199,7 +1202,7 @@ curl -X POST http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/contain
 | A frontend name that breaks PepperX's naming rules (3 to 63 lowercase letters, digits, or hyphens) | `400 InvalidName` |
 | A reserved backend name (`wx-system-*`, or `namespace.reservedNames`) | `400 ReservedName` |
 | No such backend container on the nodes | `404 BackendContainerNotFound` |
-| A caller that is not a system administrator | `403 AuthorizationFailed`, "Access denied: system administrators only" |
+| A caller that is not a system administrator | `403 AuthorizationDenied`, with `details` like every other denial |
 
 Release removes the container from the tenant and keeps the backend container and its data. A released `wx-`
 container shows up in the findings as `orphaned`.

@@ -49,7 +49,7 @@ namespace PepperX.Warden.Server.Routes
             const string t = "/v1.0/tenants/{tenantGuid}";
             DatabaseDriverBase db = _Api.Database;
 
-            _Api.Get(server, t + "/roles/builtin", r => _Api.HandleAsync(r, c => BuiltInRolesAsync(r)), o => ManagementOpenApi.Read(ManagementOpenApi.Tenant(o), _RoleTag, "The built-in roles (read-only; clone one to customize it), as an array.", null, nameof(UserRole)));
+            _Api.Get(server, t + "/roles/builtin", r => _Api.HandleAsync(r, c => BuiltInRolesAsync(r)), o => ManagementOpenApi.ReadArray(ManagementOpenApi.Tenant(o), _RoleTag, "The built-in roles (read-only; clone one to customize it), as an array.", nameof(UserRole)));
             _Api.Post(server, t + "/roles/{roleGuid}/clone", r => _Api.HandleAsync(r, c => CloneAsync(c, r)), o => ManagementOpenApi.Write(ManagementOpenApi.Path(ManagementOpenApi.Tenant(o), "roleGuid"), _RoleTag, "Copy a built-in or tenant role, with its permissions, into a new tenant role.", nameof(RoleRequest), nameof(UserRole), 201));
 
             _Api.Collection(server, t + "/roles", "roleGuid", _RoleTag, nameof(UserRole), nameof(RoleRequest),
@@ -71,28 +71,32 @@ namespace PepperX.Warden.Server.Routes
                 CreateRolePermissionMapAsync,
                 async (c, r, id) => IdentityRules.Found(await db.RolePermissionMaps.ReadAsync(ManagementApi.Tenant(r), id, r.CancellationToken).ConfigureAwait(false), "Role permission map"),
                 UpdateRolePermissionMapAsync,
-                DeleteRolePermissionMapAsync);
+                DeleteRolePermissionMapAsync,
+                listFilters: new Dictionary<string, string> { { "roleId", "Only maps of this role" }, { "permissionId", "Only maps of this permission (ignored when roleId is set)" } });
 
             _Api.Collection(server, t + "/userroleassignments", "assignmentGuid", _AssignmentTag, nameof(UserRoleAssignment), nameof(UserRoleAssignmentRequest),
                 async (c, r, q) => await ListUserRoleAssignmentsAsync(r, q).ConfigureAwait(false),
                 CreateUserRoleAssignmentAsync,
                 async (c, r, id) => IdentityRules.Found(await db.UserRoleAssignments.ReadAsync(ManagementApi.Tenant(r), id, r.CancellationToken).ConfigureAwait(false), "Assignment"),
                 UpdateUserRoleAssignmentAsync,
-                DeleteUserRoleAssignmentAsync);
+                DeleteUserRoleAssignmentAsync,
+                listFilters: new Dictionary<string, string> { { "userId", "Only assignments of this user" } });
 
             _Api.Collection(server, t + "/userrolemaps", "mapGuid", _AssignmentTag, nameof(UserRoleMap), nameof(UserRoleMapRequest),
                 async (c, r, q) => await ListUserRoleMapsAsync(r, q).ConfigureAwait(false),
                 CreateUserRoleMapAsync,
                 async (c, r, id) => IdentityRules.Found(await db.UserRoleMaps.ReadAsync(ManagementApi.Tenant(r), id, r.CancellationToken).ConfigureAwait(false), "User role map"),
                 UpdateUserRoleMapAsync,
-                DeleteUserRoleMapAsync);
+                DeleteUserRoleMapAsync,
+                listFilters: new Dictionary<string, string> { { "userId", "Only maps of this user" } });
 
             _Api.Collection(server, t + "/credentialscopeassignments", "assignmentGuid", _AssignmentTag, nameof(CredentialScopeAssignment), nameof(CredentialScopeAssignmentRequest),
                 async (c, r, q) => await ListCredentialScopesAsync(r, q).ConfigureAwait(false),
                 CreateCredentialScopeAsync,
                 async (c, r, id) => IdentityRules.Found(await db.CredentialScopeAssignments.ReadAsync(ManagementApi.Tenant(r), id, r.CancellationToken).ConfigureAwait(false), "Grant"),
                 UpdateCredentialScopeAsync,
-                DeleteCredentialScopeAsync);
+                DeleteCredentialScopeAsync,
+                listFilters: new Dictionary<string, string> { { "credentialId", "Only grants of this credential" } });
         }
 
         private async Task<object> BuiltInRolesAsync(ApiRequest request)

@@ -13,6 +13,13 @@ namespace PepperX.Warden.Server.DataPlane.Rest
     public static class ContainerSelection
     {
         /// <summary>
+        /// A backend name no container can have, sent as the only name of a node query when the caller selected no
+        /// container: the node then answers what it answers for an empty selection (an empty page, or its own refusal,
+        /// such as <c>NotSupportedInMode</c> for backups on a Memory-mode node) instead of Warden guessing.
+        /// </summary>
+        public const string NoMatchBackendName = "~warden-no-container~";
+
+        /// <summary>
         /// The containers, of those permitted, that a name list selects: all of them when the list is null or empty,
         /// otherwise those named (each once, in list order). Names the caller may not use are ignored.
         /// </summary>

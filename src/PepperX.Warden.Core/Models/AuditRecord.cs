@@ -122,12 +122,12 @@ namespace PepperX.Warden.Core.Models
         public string? BypassReason { get; set; } = null;
 
         /// <summary>
-        /// The permission the request needed (for example <c>Read</c>), or null. Up to 64 characters.
+        /// The permission the request needed as <c>resourceType:operationType</c> (for example <c>object:read</c>), or null. Up to 64 characters.
         /// </summary>
         public string? RequiredPermission { get; set; } = null;
 
         /// <summary>
-        /// The resource type the request touched (for example <c>Object</c>), or null. Up to 64 characters.
+        /// The resource type the request touched (for example <c>object</c>), or null. Up to 64 characters.
         /// </summary>
         public string? ResourceType { get; set; } = null;
 

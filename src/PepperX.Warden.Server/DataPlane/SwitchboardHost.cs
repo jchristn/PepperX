@@ -17,8 +17,9 @@ namespace PepperX.Warden.Server.DataPlane
     /// <summary>
     /// The embedded Switchboard (W14.1): built with <c>AutoStart = false</c>, no default administrator, no settings
     /// file, and an in-memory store; every hook assigned and the configuration applied before the first listener
-    /// binds. A <c>HookHandlerNotRegistered</c> warning fails the start. Also a readiness check (ready once started).
-    /// Not thread-safe for concurrent start and stop.
+    /// binds. A <c>HookHandlerNotRegistered</c> warning fails the start. Also a readiness check: ready once started
+    /// and Switchboard sees at least one healthy node for every enabled surface. Not thread-safe for concurrent start
+    /// and stop.
     /// </summary>
     public sealed class SwitchboardHost : IReadinessCheck, IDisposable
     {
@@ -246,8 +247,47 @@ namespace PepperX.Warden.Server.DataPlane
         public Task<ReadinessCheckResult> CheckAsync(CancellationToken token)
         {
             SwitchboardDaemon? daemon = Daemon;
-            bool ready = daemon != null && daemon.IsStarted;
-            return Task.FromResult(new ReadinessCheckResult(Name, ready, ready ? "listening" : "not started"));
+            if (daemon == null || !daemon.IsStarted) return Task.FromResult(new ReadinessCheckResult(Name, false, "not started"));
+
+            // Ready only once Switchboard itself sees a healthy node for every enabled surface's origin: until then a
+            // forwarded request to that surface would fail with "no origin servers available", even when Warden's own
+            // node probe (and the REST origin) already succeed. The other origins take their health from the REST
+            // origin, so they follow it a moment later.
+            int healthy = 0;
+            int total = 0;
+            List<string> waiting = new List<string>();
+            foreach (OriginStatus status in daemon.Origins.List())
+            {
+                bool anyHealthy = false;
+                if (status.Health.Instances != null && status.Health.Instances.Count > 0)
+                {
+                    foreach (OriginServerHealthStatus instance in status.Health.Instances)
+                    {
+                        if (instance.IsHealthy) anyHealthy = true;
+                        if (!String.Equals(status.Identifier, DataPlaneIds.RestOrigin, StringComparison.Ordinal)) continue;
+                        total++;
+                        if (instance.IsHealthy) healthy++;
+                    }
+                }
+                else
+                {
+                    anyHealthy = status.Health.IsHealthy;
+                    if (String.Equals(status.Identifier, DataPlaneIds.RestOrigin, StringComparison.Ordinal))
+                    {
+                        total++;
+                        if (anyHealthy) healthy++;
+                    }
+                }
+
+                if (!anyHealthy) waiting.Add(status.Identifier);
+            }
+
+            bool ready = healthy > 0 && waiting.Count == 0;
+            string detail;
+            if (ready) detail = "listening, " + healthy + " of " + total + " nodes healthy";
+            else if (healthy == 0) detail = "listening, no healthy node yet (" + healthy + " of " + total + ")";
+            else detail = "listening, " + healthy + " of " + total + " nodes healthy; waiting for " + String.Join(", ", waiting);
+            return Task.FromResult(new ReadinessCheckResult(Name, ready, detail));
         }
 
         /// <inheritdoc />

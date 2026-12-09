@@ -140,7 +140,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             foreach (FrontendContainer container in selected) state.Touch(container);
             if (single != null) state.Touch(single);
             Dictionary<string, string> replace = new Dictionary<string, string>(StringComparer.Ordinal);
-            replace["containers"] = ContainerSelection.JoinBackendNames(selected);
+            replace["containers"] = selected.Count == 0 ? ContainerSelection.NoMatchBackendName : ContainerSelection.JoinBackendNames(selected);
             if (single != null) replace["container"] = single.BackendName;
             state.Mode = RestRewriteModeEnum.Json;
             return _Surface.Forward(state, context, path, RebuildQuery(query, replace), true);
@@ -193,7 +193,6 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 selected = narrowed;
             }
 
-            if (selected.Count == 0) return _Surface.Answer(state, context, 200, EmptyPage(post ? RestPayload.GetInt(body!, "MaxResults") : null), null);
             if (selected.Count > _MaxNames) return _Surface.Error(state, context, 400, "TooManyContainers", "Name at most 1000 containers.");
             foreach (FrontendContainer container in selected) state.Touch(container);
             state.Mode = RestRewriteModeEnum.Json;
@@ -201,6 +200,10 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             {
                 JsonArray backends = new JsonArray();
                 foreach (FrontendContainer container in selected) backends.Add(container.BackendName);
+
+                // No container selected: still ask the node, with a name that matches nothing, so its own answer (an
+                // empty page, or NotSupportedInMode on a Memory-mode node) reaches the caller.
+                if (selected.Count == 0) backends.Add(ContainerSelection.NoMatchBackendName);
                 RestPayload.Set(body!, "Containers", backends);
                 RestPayload.Remove(body!, "Container");
                 CapMax(body!);
@@ -394,21 +397,6 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         {
             if (sb.Length > 0) sb.Append('&');
             sb.Append(Uri.EscapeDataString(key)).Append('=').Append(Uri.EscapeDataString(value));
-        }
-
-        private string EmptyPage(int? maxResults)
-        {
-            JsonObject page = new JsonObject();
-            page["Success"] = true;
-            page["StartUtc"] = DateTime.UtcNow;
-            page["EndUtc"] = DateTime.UtcNow;
-            page["MaxResults"] = Math.Clamp(maxResults ?? 100, 1, _Surface.Options.MaxListResults);
-            page["ContinuationToken"] = null;
-            page["EndOfResults"] = true;
-            page["TotalRecords"] = 0;
-            page["RecordsRemaining"] = 0;
-            page["Objects"] = new JsonArray();
-            return RestPayload.ToText(page);
         }
     }
 }

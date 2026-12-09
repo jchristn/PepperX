@@ -19,6 +19,11 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         public string? RequestType { get; set; } = null;
 
         /// <summary>
+        /// The request's <c>Origin</c> header, or null, for the CORS headers on answers Warden builds itself.
+        /// </summary>
+        public string? Origin { get; set; } = null;
+
+        /// <summary>
         /// What the transform does with the response.
         /// </summary>
         public RestRewriteModeEnum Mode { get; set; } = RestRewriteModeEnum.None;

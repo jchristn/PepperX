@@ -2,6 +2,7 @@ namespace PepperX.Warden.Server.DataPlane
 {
     using System;
     using System.Collections.Concurrent;
+    using System.Collections.Generic;
     using System.Collections.Specialized;
     using System.Globalization;
     using System.Threading;
@@ -38,6 +39,12 @@ namespace PepperX.Warden.Server.DataPlane
             _Tokens = tokens;
             _Health = health;
         }
+
+        /// <summary>
+        /// The allowed CORS origins for the token and health answers the REST port builds here (the management port's
+        /// <c>Management.CorsOrigins</c>), or null for none.
+        /// </summary>
+        public Func<IReadOnlyCollection<string>?>? CorsOrigins { get; set; } = null;
 
         /// <summary>
         /// Register or replace a surface's decision handler.
@@ -121,7 +128,7 @@ namespace PepperX.Warden.Server.DataPlane
             if (key == DataPlaneIds.RestHandler && _Health != null)
             {
                 HealthAnswer? probe = await _Health.AnswerAsync(context.Method, context.Path, token).ConfigureAwait(false);
-                if (probe != null) return GatewayDecision.Respond(probe.StatusCode, PepperX.Warden.Core.Constants.JsonContentType, _Serializer.SerializeJson(probe.Body));
+                if (probe != null) return GatewayDecision.Respond(probe.StatusCode, PepperX.Warden.Core.Constants.JsonContentType, _Serializer.SerializeJson(probe.Body), Cors(context, null));
             }
 
             if (key == DataPlaneIds.RestHandler && _Tokens != null && TokenApi.IsTokenRoute(context.Method.ToUpperInvariant(), context.Path))
@@ -131,10 +138,10 @@ namespace PepperX.Warden.Server.DataPlane
                 TokenApiResult? result = await _Tokens.HandleAsync(auth, request, token).ConfigureAwait(false);
                 if (result != null)
                 {
-                    NameValueCollection? headers = null;
+                    NameValueCollection? headers = Cors(context, null);
                     if (result.RetryAfterSeconds != null)
                     {
-                        headers = new NameValueCollection();
+                        headers ??= new NameValueCollection();
                         headers.Add("Retry-After", result.RetryAfterSeconds.Value.ToString(CultureInfo.InvariantCulture));
                     }
 
@@ -147,6 +154,13 @@ namespace PepperX.Warden.Server.DataPlane
             if (_Handlers.TryGetValue(key, out handler)) return await handler(context, token).ConfigureAwait(false);
             ErrorResponse error = new ErrorResponse("SurfaceUnavailable", "This surface is not available yet.", context.RequestId);
             return GatewayDecision.Respond(503, PepperX.Warden.Core.Constants.JsonContentType, _Serializer.SerializeJson(error));
+        }
+
+        private NameValueCollection? Cors(GatewayDecisionContext context, NameValueCollection? headers)
+        {
+            if (CorsOrigins == null) return headers;
+            NameValueCollection cors = headers ?? new NameValueCollection();
+            return CorsPolicy.Apply(cors, CorsOrigins(), context.Headers.Get("Origin")) ? cors : headers;
         }
     }
 }

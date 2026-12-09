@@ -411,6 +411,18 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal(WebsocketInterceptor.SessionClosedCode, ws.CloseStatus ?? 0, "closed with 4401");
                 }
 
+                // Deactivating the tenant closes its connections through the authorization version channel.
+                Tenant paused = await fx.Tenants.CreateAsync(new Tenant { Name = "tenant-paused" }, ct).ConfigureAwait(false);
+                CredentialSecret pausedKey = await fx.CredentialAsync(paused.Id, "admin@paused.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                await using (WardenWsClient ws = await WardenWsClient.ConnectAsync(fx.WsUrl, WardenWsFixture.Headers(pausedKey), ct).ConfigureAwait(false))
+                {
+                    Expect(await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"Health\"}", ct).ConfigureAwait(false), 200, "the paused tenant's connection works");
+                    paused.Active = false;
+                    await fx.Tenants.UpdateAsync(paused, ct).ConfigureAwait(false);
+                    Check.True(await ws.WaitClosedAsync(15000).ConfigureAwait(false), "the deactivated tenant's connection closes");
+                    Check.Equal(WebsocketInterceptor.SessionClosedCode, ws.CloseStatus ?? 0, "closed with 4401");
+                }
+
                 // Three denials close the connection with 4403.
                 await using (WardenWsClient ws = await WardenWsClient.ConnectAsync(fx.WsUrl, WardenWsFixture.Headers(nobodyA), ct).ConfigureAwait(false))
                 {

@@ -2,6 +2,7 @@ namespace PepperX.Warden.Core.Services
 {
     using System;
     using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Helpers;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Telemetry;
@@ -49,8 +50,11 @@ namespace PepperX.Warden.Core.Services
             record.AuthorizationResult = authz.Result == AuthorizationResultEnum.None ? null : authz.Result;
             record.DenialReason = authn.Result != AuthenticationResultEnum.Success && authn.Result != AuthenticationResultEnum.None ? authn.FailureReason : null;
             record.BypassReason = authz.Bypass;
-            record.RequiredPermission = authz.OperationType?.ToString();
-            record.ResourceType = authz.ResourceType?.ToString();
+            // The same resourceType:operationType text as a denial's details.requiredPermission.
+            record.RequiredPermission = authz.ResourceType != null && authz.OperationType != null
+                ? EnumText.Permission(authz.ResourceType.Value, authz.OperationType.Value)
+                : EnumText.OfNullable(authz.OperationType);
+            record.ResourceType = EnumText.OfNullable(authz.ResourceType);
             record.CreatedUtc = DateTime.UtcNow;
             record.LastUpdateUtc = record.CreatedUtc;
             return record;
