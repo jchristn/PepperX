@@ -10,6 +10,7 @@ namespace PepperX.Server.Api.Resp
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Resp;
     using RedisResp;
 
     /// <summary>

@@ -1,9 +1,10 @@
-namespace PepperX.Server.Api.Resp
+namespace PepperX.Core.Resp
 {
     using System;
     using System.Collections.Generic;
     using System.IO;
     using System.Reflection;
+    using System.Text;
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Enums;
@@ -40,6 +41,8 @@ namespace PepperX.Server.Api.Resp
 
         private readonly List<RespCommandSpec> _Commands = new List<RespCommandSpec>();
         private readonly Dictionary<string, RespCommandSpec> _ByName = new Dictionary<string, RespCommandSpec>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, RespCommandSpec>.AlternateLookup<ReadOnlySpan<char>> _ByNameLookup;
+        private static readonly int _MaxStackNameLength = 64;
 
         #endregion
 
@@ -88,6 +91,8 @@ namespace PepperX.Server.Api.Resp
                 }
                 Add(Build(name, entry.Value, null));
             }
+
+            _ByNameLookup = _ByName.GetAlternateLookup<ReadOnlySpan<char>>();
         }
 
         #endregion
@@ -104,6 +109,27 @@ namespace PepperX.Server.Api.Resp
             if (String.IsNullOrEmpty(name)) return null;
             RespCommandSpec? spec;
             if (_ByName.TryGetValue(name, out spec)) return spec;
+            return null;
+        }
+
+        /// <summary>
+        /// Find a top-level command or a subcommand (<c>client|info</c>) by its name's bytes, ignoring case, without
+        /// allocating for an ASCII name of up to 64 bytes.
+        /// </summary>
+        /// <param name="name">Name bytes.</param>
+        /// <returns>The command, or null when PepperX does not implement it.</returns>
+        public RespCommandSpec? Find(ReadOnlySpan<byte> name)
+        {
+            if (name.Length == 0) return null;
+            if (name.Length > _MaxStackNameLength) return Find(Encoding.UTF8.GetString(name));
+            Span<char> chars = stackalloc char[name.Length];
+            for (int i = 0; i < name.Length; i++)
+            {
+                if (name[i] >= 0x80) return Find(Encoding.UTF8.GetString(name));
+                chars[i] = (char)name[i];
+            }
+            RespCommandSpec? spec;
+            if (_ByNameLookup.TryGetValue(chars, out spec)) return spec;
             return null;
         }
 
@@ -347,7 +373,7 @@ namespace PepperX.Server.Api.Resp
         private static Dictionary<string, CommandReply> LoadInfo()
         {
             Dictionary<string, CommandReply> map = new Dictionary<string, CommandReply>(StringComparer.OrdinalIgnoreCase);
-            CommandReply all = RespReplyReader.Parse(ReadResource("PepperX.Server.Resp.command-info.resp3"));
+            CommandReply all = RespReplyReader.Parse(ReadResource("PepperX.Core.Resp.command-info.resp3"));
             foreach (CommandReply entry in all.Items!)
             {
                 if (entry.IsNull) continue;
@@ -364,7 +390,7 @@ namespace PepperX.Server.Api.Resp
         private static Dictionary<string, CommandReply> LoadDocs()
         {
             Dictionary<string, CommandReply> map = new Dictionary<string, CommandReply>(StringComparer.OrdinalIgnoreCase);
-            CommandReply all = RespReplyReader.Parse(ReadResource("PepperX.Server.Resp.command-docs.resp3"));
+            CommandReply all = RespReplyReader.Parse(ReadResource("PepperX.Core.Resp.command-docs.resp3"));
             foreach (KeyValuePair<CommandReply, CommandReply> e in all.Entries!)
             {
                 map[e.Key.AsString() ?? String.Empty] = e.Value;

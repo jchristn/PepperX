@@ -5,7 +5,7 @@ PepperX's RespCommandTable embeds these two files and answers COMMAND, COMMAND I
 from them for every command it implements, so the replies match Redis byte for byte.
 
 Usage: python3 tests/resp/capture_command_table.py [host] [port]
-Writes src/PepperX.Server/Api/Resp/Metadata/command-info.resp3 and command-docs.resp3.
+Writes src/PepperX.Core/Resp/Metadata/command-info.resp3 and command-docs.resp3.
 """
 import os
 import socket
@@ -13,7 +13,7 @@ import sys
 
 HOST = sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1"
 PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 6391
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "PepperX.Server", "Api", "Resp", "Metadata")
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "PepperX.Core", "Resp", "Metadata")
 
 
 class Conn:

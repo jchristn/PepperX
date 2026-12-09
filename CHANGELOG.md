@@ -49,6 +49,23 @@ All notable changes to PepperX are documented here. The format follows
   `containers`. More than 1000 names is a `400`, and names that match no container match nothing. In
   Durable mode the filters run in the SQL that reads analytics rows and backups. Without the filter,
   every route answers as before.
+- **Command catalog in PepperX.Core.** `PepperX.Core.DataTypes.DataTypeCommandCatalog` lists every command PepperX
+  accepts over RESP, data-type commands and connection and server commands alike, with arity, flags, ACL
+  categories, key specs, and subcommands, so a library can classify a command (read-only or write,
+  container-wide, blocking, key positions) without PepperX.Server. `TryGet` and `TryResolve` ignore case and do
+  not allocate. To make it complete, the RESP command table (`RespCommandTable`, `RespCommandSpec`,
+  `RespKeySpec`), the list of server commands (`RespServerCommandNames`), and the embedded Redis `COMMAND INFO`
+  and `COMMAND DOCS` captures moved from PepperX.Server to `PepperX.Core.Resp`; the handlers stay in
+  PepperX.Server. `RespCommandSpec` gains `CommandFlags` and `IsReadOnly`. No behavior change for PepperX.
+
+### Changed
+
+- **The RESP request parser and reply reader live in PepperX.Core** (`PepperX.Core.Resp`: `RespRequestParser`,
+  `RespParseStatusEnum`, `RespReplyReader`), so a library such as Warden can parse pipelined client commands and
+  RESP2 and RESP3 replies without referencing PepperX.Server. The request parser moved unchanged (only its
+  namespace changed). The reply reader gained `TryMeasure` (finds a reply's length without allocating) and
+  `TryRead` (incremental, returns `Incomplete` until a whole reply has arrived), reads RESP3 bulk errors, and
+  drops RESP3 attributes. No behavior change for PepperX.
 
 ## [0.2.0] - 2026-12-07
 

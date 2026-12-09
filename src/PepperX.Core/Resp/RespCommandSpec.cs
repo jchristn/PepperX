@@ -1,9 +1,10 @@
-namespace PepperX.Server.Api.Resp
+namespace PepperX.Core.Resp
 {
     using System;
     using System.Collections.Generic;
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Parsing;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// One command in the RESP command table: Redis's metadata for it (arity, flags, key positions, ACL categories,
@@ -99,6 +100,21 @@ namespace PepperX.Server.Api.Resp
         /// </summary>
         public bool IsWrite => HasFlag("write");
 
+        /// <summary>
+        /// Whether the command never modifies data (the <c>readonly</c> flag).
+        /// </summary>
+        public bool IsReadOnly => HasFlag("readonly");
+
+        /// <summary>
+        /// The command's properties as PepperX classifies them: the data-type table's flags
+        /// (<see cref="DataTypeCommandSpec.Flags"/>, which carry <see cref="DataTypeCommandFlagsEnum.ContainerWide"/>)
+        /// for a data-type command, or the pinned Redis's flags mapped onto <see cref="DataTypeCommandFlagsEnum"/>
+        /// (<c>write</c>, <c>readonly</c>, <c>denyoom</c>, <c>blocking</c>, <c>fast</c>, <c>movablekeys</c>) for a
+        /// connection or server command. A connection command such as <c>PING</c> has neither
+        /// <see cref="DataTypeCommandFlagsEnum.Write"/> nor <see cref="DataTypeCommandFlagsEnum.ReadOnly"/>.
+        /// </summary>
+        public DataTypeCommandFlagsEnum CommandFlags { get; }
+
         #endregion
 
         #region Constructors-and-Factories
@@ -133,6 +149,7 @@ namespace PepperX.Server.Api.Resp
             DataTypeSpec = dataTypeSpec;
             FromRedis = fromRedis;
             Module = module;
+            CommandFlags = dataTypeSpec != null ? dataTypeSpec.Flags : MapFlags(Flags);
         }
 
         #endregion
@@ -183,6 +200,25 @@ namespace PepperX.Server.Api.Resp
         public override string ToString()
         {
             return Name;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static DataTypeCommandFlagsEnum MapFlags(IReadOnlyList<string> flags)
+        {
+            DataTypeCommandFlagsEnum mapped = DataTypeCommandFlagsEnum.None;
+            foreach (string f in flags)
+            {
+                if (String.Equals(f, "write", StringComparison.OrdinalIgnoreCase)) mapped |= DataTypeCommandFlagsEnum.Write;
+                else if (String.Equals(f, "readonly", StringComparison.OrdinalIgnoreCase)) mapped |= DataTypeCommandFlagsEnum.ReadOnly;
+                else if (String.Equals(f, "denyoom", StringComparison.OrdinalIgnoreCase)) mapped |= DataTypeCommandFlagsEnum.DenyOom;
+                else if (String.Equals(f, "blocking", StringComparison.OrdinalIgnoreCase)) mapped |= DataTypeCommandFlagsEnum.Blocking;
+                else if (String.Equals(f, "fast", StringComparison.OrdinalIgnoreCase)) mapped |= DataTypeCommandFlagsEnum.Fast;
+                else if (String.Equals(f, "movablekeys", StringComparison.OrdinalIgnoreCase)) mapped |= DataTypeCommandFlagsEnum.MovableKeys;
+            }
+            return mapped;
         }
 
         #endregion

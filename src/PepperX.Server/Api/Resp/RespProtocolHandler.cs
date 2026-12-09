@@ -21,6 +21,7 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core.Memory;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
+    using PepperX.Core.Resp;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
