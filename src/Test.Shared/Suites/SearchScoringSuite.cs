@@ -34,6 +34,7 @@ namespace Test.Shared.Suites
             AddScorerUnitCases(cases);
             AddEvaluatorCases(cases);
             Test.Shared.Suites.Search.SearchTopHitsCases.Add(cases);
+            Test.Shared.Suites.Search.SearchHybridFilterCases.Add(cases);
             cases.Add(Test.Shared.Suites.Search.FtsParity.Case(Suite, "T-SSC-90", "FT.SEARCH WITHSCORES EXPLAINSCORE reply through the engine equals Redis 8.12.1 for every scorer (RESP2 and RESP3)", RedisScript.Parse("T-SSC-90",
                 "FT.CREATE {p}s PREFIX 1 {p}s: SCORE_FIELD sc PAYLOAD_FIELD pl SCHEMA t TEXT WEIGHT 2 b TEXT n NUMERIC\n" +
                 "HSET {p}s:1 t \"hello world\" b foo n 1\n" +

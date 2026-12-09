@@ -119,6 +119,7 @@ namespace Test.Performance
                     AllocationSampler? sampler = AllocationSampler.Requested ? new AllocationSampler() : null;
                     sampler?.Start();
                     long? cpuStart = _Resources?.CpuMicroseconds(target.Name);
+                    TimeSpan processCpuStart = target.InProcess ? ProcessCpu() : TimeSpan.Zero;
                     ctx.Measuring = true;
                     Stopwatch window = Stopwatch.StartNew();
 
@@ -127,6 +128,7 @@ namespace Test.Performance
                     ctx.Measuring = false;
                     window.Stop();
                     long? cpuEnd = _Resources?.CpuMicroseconds(target.Name);
+                    if (target.InProcess) result.ProcessCpuSeconds = (ProcessCpu() - processCpuStart).TotalSeconds;
                     if (cpuStart.HasValue && cpuEnd.HasValue) result.ServerCpuSeconds = (cpuEnd.Value - cpuStart.Value) / 1000000.0;
                     result.ServerMemoryBytes = _Resources?.MemoryBytes(target.Name);
                     long allocatedAfter = GC.GetTotalAllocatedBytes(false);
@@ -212,6 +214,14 @@ namespace Test.Performance
         #endregion
 
         #region Private-Methods
+
+        private static TimeSpan ProcessCpu()
+        {
+            using (Process process = Process.GetCurrentProcess())
+            {
+                return process.TotalProcessorTime;
+            }
+        }
 
         private static async Task WorkerLoopAsync(Workload workload, WorkloadContext ctx, WorkerState worker, LatencyHistogram histogram, long[] operations, long[] errors, string?[] lastErrors, long intervalTicks, CancellationToken token)
         {
