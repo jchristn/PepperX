@@ -11,11 +11,12 @@ the middle of every call. The design gives each tenant its own container namespa
 container called `images` and never see each other's data.
 
 **Warden is under development and has not shipped in a release.** Identity, authentication, authorization,
-accounting, the embedded proxy host, leases, and the shared state store are built. The data planes that carry
-tenant traffic to PepperX, the management API for tenants and users, the dashboard, and the Docker stack are not.
-Every section below says which parts run today, and anything planned but not built is marked
-**Not yet available in this version.** The plan, with its decisions and progress logs, is
-[`WARDEN_PLAN.md`](../WARDEN_PLAN.md).
+accounting, the embedded proxy host, leases, the shared state store, the container namespace, the REST, S3, and
+RESP data planes, and the management API are built. The WebSocket and MCP data planes, node drain through the API,
+the dashboard, and the Docker stack are not finished. Every section below says which parts run today, and anything
+planned but not built is marked **Not yet available in this version.** The plan, with its decisions and progress
+logs, is [`WARDEN_PLAN.md`](../WARDEN_PLAN.md). Every management route is documented in
+[`WARDEN_REST_API.md`](WARDEN_REST_API.md).
 
 Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`docker/compose.yaml`,
 `docker/compose.memory.yaml`), keep working as they do today, with no authentication.
@@ -45,37 +46,36 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 |---|---|
 | Settings (`warden.json`), environment overrides, key checks, logging, graceful shutdown | Built |
 | Warden's database on SQLite, MySQL, PostgreSQL, or SQL Server, with migrations | Built |
-| Identity records: accounts, tenants, administrators, users, credentials, sessions, roles, permissions, assignments | Built, reachable from code only (no management routes yet) |
+| Identity records: accounts, tenants, administrators, users, credentials, sessions, roles, permissions, assignments | Built, managed through the management API |
+| First-run bootstrap: default account, tenant, and administrator | Built: see [First run](#first-run) |
 | Authentication: session tokens, access and secret keys, signed requests, administrator API keys, tenant resolution, rate limits | Built |
-| Authorization: built-in roles, effective permissions, the operation scope map, caching and invalidation | Built, not yet applied to any proxied request |
+| Authorization: built-in roles, effective permissions, the operation scope map, caching and invalidation | Built, applied to every management request and to the REST, S3, and RESP data planes |
 | Audit records, request history, metrics, and traces | Built |
 | Token routes and `whoami` on the management port and the REST data port | Built |
-| Request history routes on the management port | Built |
 | Health and readiness on the management port and the REST data port | Built |
 | Embedded Switchboard with all six data-plane listeners, node origins, and health checks | Built |
 | Leases for singleton jobs, the shared state store, cross-replica authorization invalidation | Built |
-| Container namespace: frontend and backend containers, the reconciler, per-tenant RESP indexes (W7) | Built, used by the REST data plane |
+| Container namespace: frontend and backend containers, the reconciler, per-tenant RESP indexes, adoption (W7) | Built, used by the REST, S3, and RESP data planes and the management API |
 | REST data plane (W8) | Built: see [Through Warden](REST_API.md#through-warden) in `REST_API.md` |
-| MCP over HTTP data plane (W10) | Built: see [Through Warden](MCP_API.md#through-warden) in `MCP_API.md` |
-| S3, WebSocket, RESP, and MCP over TCP data planes (W9, W11 to W13) | Not yet available in this version |
+| S3 data plane (W9) | Built: see [Through Warden](S3_API.md#through-warden) in `S3_API.md` |
+| WebSocket data plane (W11) | Built: see [Through Warden](WEBSOCKETS_API.md#through-warden) in `WEBSOCKETS_API.md` |
+| RESP data plane (W12) | Built: see [Through Warden](RESP_API.md#through-warden) in `RESP_API.md` |
+| MCP over HTTP and MCP over TCP data planes (W10, W13) | Built: see [Through Warden](MCP_API.md#through-warden) in `MCP_API.md` |
+| Management API: accounts, administrators, tenants (with delete and nuke), users (with the admin flags and user nuke), credentials, sessions, roles, permissions, assignments, audit, request history, the container registry, settings, and restart (W15) | Built: see [`WARDEN_REST_API.md`](WARDEN_REST_API.md) |
 | Node status and drain through the API, rolling restarts, failover drills (W14.5 to W14.7) | Not yet available in this version |
-| Management API for tenants, users, credentials, roles, audit, settings, and proxy status (W15) | Not yet available in this version |
-| Warden dashboard (W16) | Not yet available in this version |
-| `docker/compose.warden.yaml`, images, factory reset, seed data, Grafana dashboards (W17) | Not yet available in this version |
+| Warden dashboard (W16) | In progress under `dashboard/warden`; not finished |
+| `docker/compose.warden.yaml`, images, factory reset, seed data, Grafana dashboards (W17) | In progress: the compose file and its configuration are in `docker/`; seed data and `rolling-restart.sh` are not ([`docker/warden/README.md`](../docker/warden/README.md)) |
 
-The data-plane listeners already open, and they already refuse everything they cannot handle. The REST port
-forwards PepperX's REST API for authenticated, authorized callers (W8), and the MCP over HTTP port does the same for
-PepperX's MCP tools (W10). An HTTP request on any other data port,
-other than health and readiness, gets a `503` with error code `SurfaceUnavailable`. A RESP or MCP over TCP
-connection is closed as soon as it opens. That is the fail-closed rule (decision D6) doing its job: a surface Warden
-cannot classify is a surface Warden does not forward, and on the REST port a route Warden has no row for is refused
-with `403`.
+The data-plane listeners all open, and each one refuses anything it cannot classify. The REST, S3, WebSocket,
+MCP over HTTP, RESP, and MCP over TCP ports forward PepperX's APIs for authenticated, authorized callers. That is
+the fail-closed rule (decision D6): a request, message, command, or tool Warden has no row for is refused, never
+forwarded, and on the REST port such a route gets `403`.
 
 ---
 
 ## Topology
 
-The planned deployment (decision D3) is one compose file with a vanilla Switchboard at the edge, two or more Warden
+The deployment (decision D3) is one compose file with a vanilla Switchboard at the edge, two or more Warden
 replicas behind it, and two or more PepperX nodes behind those:
 
 ```
@@ -99,12 +99,13 @@ replicas behind it, and two or more PepperX nodes behind those:
          postgres (databases pepperx, warden, edge)   extent-data volume (shared by nodes)
 ```
 
-The compose file, its images, and its edge configuration are **not yet available in this version** (W17). The
-pieces inside a Warden replica are built, and they behave as described here.
+The compose file (`docker/compose.warden.yaml`), its image, and its edge configuration exist but are still being
+finished (W17); see [`docker/README.md`](../docker/README.md). The pieces inside a Warden replica are built, and
+they behave as described here.
 
 | Component | Role |
 |---|---|
-| **Edge Switchboard** | The standalone Switchboard image and the only container that publishes ports. HTTP is passed through to the `warden` service, health-checked at `/v1.0/api/ready`. RESP and MCP over TCP are passed through at layer 4 with a PROXY protocol v2 header, so Warden learns the client's address. Planned (W17). |
+| **Edge Switchboard** | The standalone Switchboard image and the only container that publishes ports. HTTP is passed through to the `warden` service, health-checked at `/v1.0/api/ready`. RESP and MCP over TCP are passed through at layer 4 with a PROXY protocol v2 header, so Warden learns the client's address. Configured in `docker/warden/edge/sb.json` (W17, in progress). |
 | **Warden replica** | One `PepperX.Warden` process. It runs a Watson server for the management API (port 9000) and one embedded `SwitchboardDaemon` for the six data-plane listeners. Replicas are interchangeable: anything they must agree on lives in the Warden database or the shared state container. |
 | **PepperX nodes** | Ordinary PepperX nodes in Durable mode. In the Warden stack they publish no port (decision D12), so the only way in is through Warden. A node that is reachable directly is exactly as open as it is without Warden. |
 | **Warden database** | Warden's own database, separate from PepperX's: identity, sessions, signed-request nonces, roles and grants, audit records, request history, leases, and the authorization version counters. SQLite by default; MySQL, PostgreSQL, and SQL Server are supported. Every replica must point at the same server database. |
@@ -138,23 +139,19 @@ Every data-plane request is meant to pass through the same eight stages, whateve
 8. **Record.** Denials and control-plane changes become audit records; HTTP requests land in request history; metrics
    and spans are emitted.
 
-Today stages 2, 3, and 4 exist as services, stage 8 runs for everything Warden answers itself, and the classifier
-for stage 1 is complete. What is missing is the per-protocol code that strings them together in Switchboard's hooks
-and does the rewriting. Until W8 to W13 land, no request completes the full flow.
+REST, S3, and RESP requests run all eight stages today. The WebSocket, MCP over HTTP, and MCP over TCP surfaces
+(W10, W11, W13) do not have their per-protocol code yet, so they stop at the door.
 
 The stage that will surprise people coming from a plain proxy is the classifier. Warden does not keep its own list
 of which RESP commands read and which write. It reads PepperX's command catalog (decision D8), so a read-only command
 needs `Read`, a write needs `Update`, `DEL` and `UNLINK` need `Delete` on objects, and container-wide writes such as
 `FLUSHDB` need `Delete` on the container. Anything the map has never heard of, or a payload that does not parse, is
-classified as a `Write` and denied. A planned coverage test (W21) will fail the build when PepperX adds a route,
-WebSocket operation, MCP tool, or command that Warden has not mapped.
+classified as a `Write` and denied. A coverage suite (`WardenCoverage`, part of W21, which is still in progress)
+fails when PepperX adds a route, WebSocket operation, MCP tool, or command that Warden has not mapped.
 
 ---
 
 ## Frontend and backend containers
-
-**Not yet available in this version** (W7). The design is settled and the database table exists; the service that
-creates, maps, and reconciles containers is not built.
 
 A tenant sees **frontend containers**: names unique within the tenant, following PepperX's naming rules (3 to 63
 characters, lowercase letters, digits, and hyphens). PepperX stores **backend containers**: names unique in the
@@ -163,19 +160,22 @@ bucket names. Warden records the mapping in its `containers` table and rewrites 
 protocol, so tenant A's `images` and tenant B's `images` are two different backend containers that neither tenant
 ever sees by their real names.
 
-The plan adds these behaviours on top:
+On top of the mapping:
 
 - Creating a container inserts a `Provisioning` row, forwards the create with a fresh backend name, and marks it
   `Active` on success. Deleting marks it `Deleting` first.
 - A reconciler on one replica at a time (it holds the `reconciler` lease) finishes or rolls back interrupted
-  creates and deletes every 60 seconds, and records backend containers with no mapping as `Orphaned` findings. It
-  never deletes backend data on its own.
+  creates and deletes every `Namespace.ReconcileIntervalSeconds` (60), and records `wx-` backend containers with no
+  mapping as `Orphaned` findings. It never deletes backend data on its own. System administrators read the findings
+  at `GET /v1.0/containers/findings`.
 - RESP database indexes are per tenant. `SELECT 3` in tenant A resolves to one of tenant A's containers, and Warden
   sends `PEPPERX.SELECT <backend name>` to the node. Each tenant gets `Namespace.RespDatabasesPerTenant` indexes
   (16 by default).
 - Names starting `wx-system-` are reserved for Warden and can never be mapped into a tenant. Containers created
   before Warden, through the plain stacks, stay invisible to tenants until a system administrator adopts one into a
-  tenant.
+  tenant (`POST /v1.0/tenants/{tenantGuid}/containers/adopt`); release does the reverse and keeps the data.
+
+The registry and these operator routes are in [WARDEN_REST_API.md](WARDEN_REST_API.md#containers).
 
 ---
 
@@ -195,15 +195,21 @@ tenant except the few that are global by nature.
 | Role, permission, and their maps | `rol_`, `prm_`, `rpm_` | Tenant roles, plus built-in roles with no tenant. |
 | Role assignment, legacy role map, credential grant | `ura_`, `urm_`, `csa_` | Who holds what, at tenant or resource scope. |
 
-IDs are K-sortable PrettyId values with a type prefix. Container IDs (`wct_`) are reserved for W7.
+IDs are K-sortable PrettyId values with a type prefix. Frontend containers have `wct_` IDs.
 
-A few rules are worth knowing before the management API exists, because they shape what it will allow:
+A user also carries two flags (decision D18). `IsAdmin` makes the user a system administrator, with the same reach as
+an administrator record; only a system administrator may set or clear it. `IsTenantAdmin` makes the user an
+administrator of its own tenant; a system administrator or another tenant administrator of the same tenant may set
+it. Only a system administrator may change, delete, or nuke a user that has `IsAdmin`. The full rules are in
+[WARDEN_REST_API.md](WARDEN_REST_API.md#the-admin-flags).
+
+A few more rules shape what the management API allows:
 
 - **Passwords** are stored as salted PBKDF2-SHA256 with 600,000 iterations and a 16-byte salt, in the
   `passwordsha256` column with the algorithm recorded beside it. `AUTHENTICATION.md` asks for unsalted SHA-256; the
   maintainer approved the stronger hash (plan Q2). A login for an unknown email still hashes a decoy, so both
   failures take the same time.
-- **Credential access keys** are `access_` plus 32 letters and digits, globally unique (S3 will find the tenant from
+- **Credential access keys** are `access_` plus 32 letters and digits, globally unique (S3 finds the tenant from
   the access key alone). **Secret keys** are `secret_` plus 40 characters from a 64-character alphabet. Secrets are
   stored encrypted with AES-256-GCM under `Auth.SecretEncryptionKey`, not hashed, because signed requests and S3
   SigV4 need the raw secret on the server (decision D10). The secret is returned once at creation; after that only
@@ -212,13 +218,33 @@ A few rules are worth knowing before the management API exists, because they sha
   cloned into a tenant role instead).
 - **Disabling** a tenant, administrator, user, or credential, changing a password, or rotating a secret revokes the
   affected sessions at once.
-- **Deleting** cascades in one transaction: a tenant takes its users, credentials, sessions, roles, and grants with
-  it. Deleting a tenant's PepperX containers is W7's job and is **not yet available in this version**.
+- **Deleting** a tenant is refused with `409 TenantHasContainers` while the tenant still has containers (decision
+  D18). An empty tenant is deleted with its users, credentials, sessions, roles, and grants. The **tenant nuke**
+  (`DELETE /v1.0/tenants/{tenantGuid}/nuke?confirm=<tenantGuid>`, system administrators only) deletes everything
+  instead: the tenant's backend containers and their data, its identity and RBAC records, its request history, and
+  its audit records, leaving one system audit record with the counts. If a backend container cannot be deleted, the
+  tenant is disabled and kept, and the nuke can be run again. The **user nuke** deletes one user with its
+  credentials, grants, sessions, and request history. Both are described in
+  [WARDEN_REST_API.md](WARDEN_REST_API.md#nuking-a-tenant).
 
-At start, Warden seeds the built-in roles and nothing else. It creates no default account, tenant, or
-administrator, and there is no route that creates them. Until the management API (W15) lands, identity records can
-only be created through the services in `PepperX.Warden.Core`, which is how the tests do it. An administrator API key
-(`Auth.AdminApiKeys`) is the one way to authenticate against a fresh install.
+### First run
+
+At every start Warden seeds the built-in roles. When `bootstrap.enabled` is true (the default), it also creates,
+if they are missing, a protected default account (`acc_default`, `bootstrap.accountName`), a protected default
+tenant (`ten_default`, `bootstrap.tenantName`), and a protected administrator (`adm_default`,
+`bootstrap.administratorEmail`, `admin@pepperx.warden` by default).
+
+The administrator's password comes from `bootstrap.administratorPassword` (or `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD`).
+Without one, and only when no administrator exists yet, Warden generates a 24-character password and writes it, with
+the email, to `bootstrap.passwordFile` (`data/bootstrap-admin.txt`), readable only by the user Warden runs as. The
+log says where the file is and never prints the password:
+
+```
+[WardenServer] bootstrap administrator admin@pepperx.warden created; its generated password is in /srv/warden/data/bootstrap-admin.txt (readable only by this user). Sign in, change it, and delete the file.
+```
+
+If the file cannot be written, the administrator is not created, so there is never an administrator nobody can
+sign in as. An administrator API key (`Auth.AdminApiKeys`) works as well, on the management port only.
 
 ---
 
@@ -299,14 +325,13 @@ Every bypass and every denial is recorded. Denials return the error body describ
 
 Effective permission sets are cached per principal and tenant. Every write to identity or RBAC records bumps a
 version counter for the tenant (or a global one) in the same transaction, and each replica drops cached sets when a
-counter moves. Replicas can hear about changes two ways: a message on the `wx.authz` channel in the shared state
-container, and a poll of the counters every second. The channel is wired, but identity writes do not publish to it
-yet (the routes that make those writes come with W15), so in this version the poll is what carries changes. In tests
-a change on one replica is seen by the other within two seconds.
+counter moves. Replicas hear about changes two ways: every identity and RBAC write through the management API
+publishes a message on the `wx.authz` channel in the shared state container, and each replica also polls the
+counters every second, which covers a missed message. In tests a change on one replica is seen by the other within
+two seconds.
 
-The evaluator is built and tested against an independent reference evaluator, but nothing calls it on a live request
-yet. The data planes (W8 to W13) and the management API (W15) are its callers; until they exist, the request history
-routes use simpler checks (see [Accounting](#accounting)).
+The evaluator is tested against an independent reference evaluator. It decides every management request and every
+request on the REST, S3, and RESP data planes.
 
 ---
 
@@ -322,9 +347,6 @@ Each request presents exactly one scheme. Mixing schemes, or sending half of one
 | Signed request | `x-access-key`, `x-signature`, `x-date`, `x-nonce`, `x-tenant-guid`, `x-content-sha256` | Management port and REST data port, for credentials in `SignedRequest` or `Hybrid` mode |
 | Administrator API key | `x-api-key` | Management port only |
 
-On the REST data port, "accepted" means by the token routes and `whoami`, the only routes Warden answers there in
-this version.
-
 Every failure is the same `401` with the message `Authentication failed.`; the real reason goes to the audit record,
 not to the caller. An unknown access key still runs a decoy secret check.
 
@@ -337,14 +359,14 @@ exchange.
 
 ```bash
 curl -X POST http://127.0.0.1:9000/v1.0/token \
-  -H "x-tenant-guid: ten_..." -H "x-email: ana@example.com" -H "x-password: ..."
+  -H "x-tenant-guid: ten_mxgodfhy_CXurpQqrgZ9" -H "x-email: ana@acme.example" -H "x-password: ..."
 ```
 
 ```json
-{ "token": "wt1....", "expiresUtc": "2026-12-09T19:00:00Z", "sessionId": "ses_...", "principalType": "User", "tenantId": "ten_..." }
+{ "token": "wt1.VbofrZxAvcX76UPi...", "expiresUtc": "2026-12-09T23:03:55.831841Z", "sessionId": "ses_mxgodp2v_93H1AFdlWgm", "principalType": "User", "tenantId": "ten_mxgodfhy_CXurpQqrgZ9" }
 ```
 
-Nothing in this version can create the user in that example; see [Identity](#identity).
+Users are created with `PUT /v1.0/tenants/{tenantGuid}/users`; see [WARDEN_REST_API.md](WARDEN_REST_API.md#users).
 
 A token is AES-256-GCM over a small payload (session, principal, tenant, account, issue and expiry times, a nonce, and
 the scheme), with a random nonce per token, written as `wt1.` plus base64url (decision D9). Validating it decrypts
@@ -397,13 +419,16 @@ a management route under `/v1.0/tenants/{tenantGuid}/`. They must all agree. If 
 and an audit record of type `TenantConflict`. A token issued in tenant A is never accepted for tenant B, whatever
 headers come with it. The authentication tests check this with a 720-request matrix of headers, hosts, and routes.
 
+On the management port, a user or credential whose route names another tenant gets a `404` rather than a `400`, so
+tenant IDs cannot be probed; the `TenantConflict` audit record is still written.
+
 Administrators have no tenant of their own. When they name one with `x-tenant-guid` or a route, it is bound to the
 request, and an unknown tenant is a `404`.
 
 ### Secrets over plain HTTP
 
 `x-password` and `x-secret-key` are refused on a listener without TLS (`400`) unless
-`Security.AllowSecretsWithoutTls` is true. The planned compose stack sets it, behind its edge on a private network
+`Security.AllowSecretsWithoutTls` is true. The compose stack sets it, behind its edge on a private network
 (plan Q6). Signed requests and tokens are not affected. Listener certificate settings are not wired yet, so in this
 version a TLS listener can be flagged but not fully configured.
 
@@ -417,16 +442,16 @@ each replica counts on its own.
 
 ### By protocol
 
-REST and the management port use the headers above. The other protocols cannot all carry headers, so the plan gives
-each its own form. None of these is **available in this version**:
+REST and the management port use the headers above. The other protocols cannot all carry headers, so each has its
+own form:
 
-| Protocol | Planned authentication |
-|---|---|
-| S3 | AWS Signature Version 4 (header and presigned), with the tenant found from the globally unique access key; 15 minutes of clock skew, as AWS allows. Streaming uploads have their seed signature checked, not each chunk. (W9) |
-| MCP over HTTP | Bearer token or access key on every request; the `MCP-Session-Id` issued at `initialize` is bound to its principal and tenant. (W10) |
-| WebSockets | Bearer token at the upgrade, or an `access_token` query parameter for browsers. (W11) |
-| RESP | `AUTH <token>` for a session token, `AUTH <accessKey> <secretKey>` for a credential, and `HELLO 3 AUTH` with the same two forms. Email and password are not accepted. Before authenticating, only `AUTH`, `HELLO`, `PING`, `QUIT`, and `RESET` are answered. (W12) |
-| MCP over TCP | The first request must be `warden/authenticate` with a token or an access and secret key pair. (W13) |
+| Protocol | Authentication | State |
+|---|---|---|
+| S3 | AWS Signature Version 4 (header and presigned), with the tenant found from the globally unique access key; 15 minutes of clock skew, as AWS allows. Streaming uploads have their seed signature checked, not each chunk. | Built (W9): [S3_API.md](S3_API.md#through-warden) |
+| RESP | `AUTH <token>` for a session token, `AUTH <accessKey> <secretKey>` for a credential, and `HELLO 3 AUTH` with the same two forms. Email and password are not accepted. Before authenticating, only `AUTH`, `HELLO`, `PING`, `QUIT`, and `RESET` are answered. | Built (W12): [RESP_API.md](RESP_API.md#through-warden) |
+| MCP over HTTP | Bearer token or access key on every request; the `MCP-Session-Id` issued at `initialize` is bound to its principal and tenant. | Not yet available in this version (W10) |
+| WebSockets | Bearer token at the upgrade, or an `access_token` query parameter for browsers. | Not yet available in this version (W11) |
+| MCP over TCP | The first request must be `warden/authenticate` with a token or an access and secret key pair. | Not yet available in this version (W13) |
 
 ---
 
@@ -437,12 +462,13 @@ Accounting has three outputs, and they answer different questions.
 **Audit records** answer "who did what to security". They are written at the point of decision, never inferred from
 logs, so a dropped log line cannot hide a denial. This version writes them for authentication failures, rate limiting,
 tenant conflicts, every use of an administrator API key, administrator sign-ins, session issue, refresh, and logout,
-and for authorization denials and bypasses from the evaluator. Event types for identity and RBAC changes, credential
-creation and rotation, settings changes, restarts, container provisioning, and reconciliation findings are defined,
-but nothing writes them yet: the routes that make those changes (W15) and the container service (W7) will.
-Writes happen in the background, and a failed write is logged and counted (`warden_audit_write_errors_total`), never thrown back at
-the caller. Records are kept `Audit.RetentionDays` (365). The audit store has no REST routes yet; they come with the
-management API (W15).
+authorization denials and bypasses, every identity and RBAC change made through the management API, credential
+creation and rotation, settings changes, restarts, audit purges, container provisioning, deletion, adoption, and
+release, reconciliation findings, and tenant and user nukes. The `SessionExpired`, `CredentialUsed`, and
+`ConfigurationWarning` event types are defined but nothing writes them yet. Writes happen in the background, and a
+failed write is logged and counted (`warden_audit_write_errors_total`), never thrown back at the caller. Records are
+kept `Audit.RetentionDays` (365). They are read and deleted through `/v1.0/tenants/{tenantGuid}/audit` and, for
+system administrators, `/v1.0/audit` ([WARDEN_REST_API.md](WARDEN_REST_API.md#audit)).
 
 **Request history** answers "what traffic came in". Every management request and every proxied HTTP request is
 recorded, with tenant and principal where known. A RESP or MCP over TCP connection is one entry, not one per command,
@@ -464,16 +490,17 @@ The request history routes are on the management port:
 | `DELETE /v1.0/api/request-history/{id}` | Delete one entry |
 | `DELETE /v1.0/api/request-history` | Delete by filter |
 
-Until the management API applies the operation scope map, these routes use a simpler rule: any authenticated caller
-may read their own tenant's history, only system and tenant administrators may delete, and only system administrators
-may name another tenant.
+Reading needs `RequestHistory:Read` and deleting needs `RequestHistory:Delete`; both are admin-class. Tenant
+administrators can do both, the `SecurityAdmin` and `Auditor` roles can read, and other users can do neither. A tenant caller sees
+only its own tenant, and only system administrators may name another tenant with `tenantId`. Details are in
+[WARDEN_REST_API.md](WARDEN_REST_API.md#request-history).
 
 **Metrics and traces** answer "how is it running". Warden emits the five counters `AUTHENTICATION.md` names
 (`auth_requests_total`, `session_events_total`, `rbac_mutations_total`, `authz_requests_total`,
 `authz_denials_total`) and its own `warden_*` instruments (requests, stage durations, rewrite errors, backend and
 shared-state calls, cache events, connections, containers, and reconcile findings), from a meter and an activity source
 both named `PepperX.Warden`. Labels never include tenant IDs, principal IDs, container names, keys, or addresses.
-Several instruments only move once the data planes exist. Export is over OTLP to `Telemetry.OtlpEndpoint`, with
+Instruments for the WebSocket and MCP surfaces stay at zero until those data planes exist. Export is over OTLP to `Telemetry.OtlpEndpoint`, with
 `service=warden` on every signal, and is off until an endpoint is set and `EnableMetrics` or `EnableTracing` is true.
 Log export over OTLP is not wired yet, so `EnableLogs` has no effect in this version.
 
@@ -484,8 +511,8 @@ records every `RequestHistory.PruneIntervalMinutes`, and expired sessions and no
 
 ## High availability
 
-Warden is built to run as two or more identical replicas. The rules that make that work are already in the code,
-even though the compose stack that runs them is not.
+Warden is built to run as two or more identical replicas. The rules that make that work are in the code; the compose
+stack that runs two replicas (W17) is still being finished.
 
 **Everything durable is in the Warden database.** Sessions, nonces, grants, audit, history, and leases are rows, so
 any replica can validate any token, catch any replayed nonce, and see any grant. SQLite is a local file and suits one
@@ -497,14 +524,15 @@ is rejected by the other. `Auth.SecretEncryptionKey` must match or credential se
 **Singleton jobs use leases.** A lease is a row with a holder and an expiry. Each replica renews its leases every 10
 seconds for 30 seconds, and another replica takes over a lease that has expired. A replica counts a lease as held only
 until the expiry computed from the start of the tick that renewed it, so a replica that stalls stops acting before
-anyone else can take over. On shutdown, a replica releases its leases so another picks them up at once. Today the
-`maintenance` lease gates pruning; the container reconciler's `reconciler` lease is planned with W7.
+anyone else can take over. On shutdown, a replica releases its leases so another picks them up at once. The
+`maintenance` lease gates pruning and the `reconciler` lease gates the container reconciler.
 
 **Hot shared state lives in `wx-system-state`.** Warden opens its own RESP connection to `Backend.NodeHostname` on
-`Backend.RespPort`, selects the reserved container with `PEPPERX.SELECT`, and prefixes every key with `wx:`. Rate-limit
-counters and the `wx.authz` channel live there. Any node can serve it, because PepperX keeps data and pub/sub
-cluster-wide; a broken connection is reopened and may land on another node. Messages published while a replica's
-subscription is down are lost, which is why authorization invalidation also polls the database every second.
+`Backend.RespPort`, selects the reserved container with `PEPPERX.SELECT`, and prefixes every key with `wx:`.
+Rate-limit counters, the `wx.authz` channel, and the `wx.containers` name-cache channel live there. Any node can serve
+it, because PepperX keeps data and pub/sub cluster-wide; a broken connection is reopened and may land on another node.
+Messages published while a replica's subscription is down are lost, which is why authorization invalidation also polls
+the database every second.
 
 **Losing the shared state degrades; it does not take Warden down.** When the container is unreachable, rate limits
 fall back to per-replica counters and the readiness check named `sharedstate` reports `ready: true` with
@@ -578,6 +606,14 @@ JSON property names are camelCase. A file generated by this version (keys shorte
     "mcpHttp":   { "enabled": true, "hostname": "127.0.0.1", "port": 8003, "ssl": false, "acceptProxyProtocol": false, "trustedProxies": [] },
     "mcpTcp":    { "enabled": true, "hostname": "127.0.0.1", "port": 8004, "ssl": false, "acceptProxyProtocol": false, "trustedProxies": [] },
     "resp":      { "enabled": true, "hostname": "127.0.0.1", "port": 6379, "ssl": false, "acceptProxyProtocol": false, "trustedProxies": [] },
+    "s3Protocol": {
+      "regions": [ "us-west-1" ], "service": "s3", "clockSkewSeconds": 900, "maxPresignedExpirySeconds": 604800,
+      "listBufferLimitBytes": 8388608, "errorBufferLimitBytes": 65536
+    },
+    "restProtocol": {
+      "decisionBodyLimitBytes": 1048576, "responseBufferLimitBytes": 8388608, "errorBufferLimitBytes": 65536,
+      "maxListResults": 1000
+    },
     "hookTimeoutMs": 5000
   },
   "backend": {
@@ -596,8 +632,11 @@ JSON property names are camelCase. A file generated by this version (keys shorte
     "signedRequestClockSkewSeconds": 300, "loginRateLimitAttempts": 10, "loginRateLimitWindowSeconds": 300
   },
   "security": { "allowSecretsWithoutTls": false, "requireTenantHeaderForAdmins": true, "allowInsecureDefaultKeys": false },
-  "namespace": { "backendPrefix": "wx-", "respDatabasesPerTenant": 16, "reservedNames": [] },
-  "sharedState": { "enabled": true, "container": "wx-system-state", "authzChannel": "wx.authz" },
+  "namespace": {
+    "backendPrefix": "wx-", "respDatabasesPerTenant": 16, "reservedNames": [], "cacheSeconds": 300,
+    "fallbackCacheMs": 2000, "reconcileIntervalSeconds": 60, "pendingGraceSeconds": 120
+  },
+  "sharedState": { "enabled": true, "container": "wx-system-state", "authzChannel": "wx.authz", "containerChannel": "wx.containers" },
   "requestHistory": {
     "enabled": true, "captureDataPlaneBodies": false, "maxBodyBytes": 65536, "retentionDays": 30,
     "dataPlaneSampleRate": 1, "queueCapacity": 10000, "pruneIntervalMinutes": 60, "captureHealthChecks": false
@@ -608,29 +647,35 @@ JSON property names are camelCase. A file generated by this version (keys shorte
     "minimumSeverity": "Info", "syslogServers": []
   },
   "telemetry": { "enableMetrics": false, "enableTracing": false, "enableLogs": false, "otlpProtocol": "grpc" },
-  "shutdown": { "readinessGraceMs": 5000, "drainTimeoutMs": 30000 }
+  "shutdown": { "readinessGraceMs": 5000, "drainTimeoutMs": 30000 },
+  "bootstrap": {
+    "enabled": true, "accountName": "Default", "tenantName": "default", "administratorEmail": "admin@pepperx.warden",
+    "passwordFile": "data/bootstrap-admin.txt"
+  }
 }
 ```
 
-Fields that default to null (`database.username`, `database.password`, `telemetry.otlpEndpoint`) are left out of the
-generated file. Out-of-range values are refused when the file loads, with the field and its limits in the message.
+Fields that default to null (`database.username`, `database.password`, `telemetry.otlpEndpoint`,
+`bootstrap.administratorPassword`) are left out of the generated file. Out-of-range values are refused when the file loads, with the field and its limits in the message.
 
 | Section | What it controls | Notes for this version |
 |---|---|---|
-| `management` | The management API listener (port 9000) | `corsOrigins` is stored but not applied: the listener answers every request with `Access-Control-Allow-Origin: *` |
-| `dataPlane` | One listener per surface, on PepperX's own ports so clients only add credentials. `acceptProxyProtocol` and `trustedProxies` take the client address from the edge: PROXY v2 on RESP and MCP over TCP, `X-Forwarded-For` on the HTTP surfaces. `hookTimeoutMs` bounds each Switchboard hook call | Listeners open and fail closed until W8 to W13. Changing a listener needs a restart |
-| `backend` | The PepperX nodes: hostname (resolved to every address it has), ports, DNS refresh, health checks, PROXY v2 toward the nodes, per-node concurrency, request timeout, and retries | Origin and endpoint changes can be applied live in code; the settings route that will call it is W15 |
+| `management` | The management API listener (port 9000) and `corsOrigins`, the origins allowed by CORS | `corsOrigins` changes apply live through `PUT /v1.0/settings` |
+| `dataPlane` | One listener per surface, on PepperX's own ports so clients only add credentials. `acceptProxyProtocol` and `trustedProxies` take the client address from the edge: PROXY v2 on RESP and MCP over TCP, `X-Forwarded-For` on the HTTP surfaces. `hookTimeoutMs` bounds each Switchboard hook call | REST, S3, and RESP forward; WebSocket and the two MCP listeners fail closed until W10, W11, and W13. Changing a listener needs a restart |
+| `backend` | The PepperX nodes: hostname (resolved to every address it has), ports, DNS refresh, health checks, PROXY v2 toward the nodes, per-node concurrency, request timeout, and retries | `PUT /v1.0/settings` saves changes and its answer says which apply live and which need a restart |
 | `database` | Warden's own database: `sqlite`, `mysql`, `postgresql`, or `sqlServer`. Port 0 means the provider's default | Migrations run at start, under a cross-process lock |
 | `auth` | Token and secret keys, previous token keys for rotation, administrator API keys, token and session lifetimes, signed-request clock skew, failed-login limits | Administrator tokens are capped at 900 seconds whatever `accessTokenLifetimeSeconds` says |
+| `dataPlane.s3Protocol` | S3 data plane: accepted regions and service, clock skew, longest presigned expiry, and buffer limits for list and error bodies Warden rewrites | |
 | `dataPlane.restProtocol` | REST data plane limits: `decisionBodyLimitBytes` (bodies Warden inspects: container create, enumerations, commands, transactions, backups; default 1 MiB, at most 16 MiB), `responseBufferLimitBytes` (JSON responses Warden rewrites; default 8 MiB), `errorBufferLimitBytes` (error bodies on streamed routes; default 64 KiB), `maxListResults` (page cap; default 1000) | A command or transaction body over the limit is refused with `413` |
 | `security` | `allowSecretsWithoutTls`, `allowInsecureDefaultKeys`, and `requireTenantHeaderForAdmins` | `requireTenantHeaderForAdmins` is enforced on the REST data plane: an administrator calling a tenant route without `x-tenant-guid` gets `400 TenantRequired` |
-| `namespace` | Backend name prefix, RESP indexes per tenant, reserved frontend names | Stored, not used until W7 |
-| `sharedState` | Whether the `wx-system-state` container is used, its name, and the authorization channel | When `enabled` is false, each replica keeps its rate limits in memory |
+| `namespace` | Backend name prefix, RESP indexes per tenant, reserved frontend names, how long a replica caches a resolved name (`cacheSeconds` with the shared channel, `fallbackCacheMs` without), the reconciler interval, and how long an in-flight create or delete is left alone before the reconciler acts (`pendingGraceSeconds`) | |
+| `sharedState` | Whether the `wx-system-state` container is used, its name, the authorization channel, and the container-name invalidation channel | When `enabled` is false, each replica keeps its rate limits in memory |
 | `requestHistory` | Recording, body capture and size cap, retention, sampling of data-plane requests, queue size, prune interval, health probe capture | |
 | `audit` | Retention in days | |
 | `logging` | Console and file logging, minimum severity, syslog servers as `host:port` | A syslog server that does not resolve at start is skipped with a warning |
 | `telemetry` | OTLP export of metrics and traces | Log export is not wired; `enableLogs` has no effect |
 | `shutdown` | `readinessGraceMs` | `drainTimeoutMs` is stored but not used yet |
+| `bootstrap` | The [first run](#first-run): whether it runs, the default account and tenant names, the administrator's email, password, and password file | |
 
 The authorization options (the owner ceiling, the unassigned fallback of D17, the permission cache size, and the
 version poll interval) are not in `warden.json` in this version; they run at their defaults.
@@ -653,6 +698,8 @@ Each variable overrides one field, and Warden logs which fields came from the en
 | `PEPPERX_WARDEN_ADMIN_API_KEY` | `auth.adminApiKeys` (replaces the list with this one key) |
 | `PEPPERX_WARDEN_NODE_HOSTNAME` | `backend.nodeHostname` |
 | `PEPPERX_WARDEN_OTLP_ENDPOINT` | `telemetry.otlpEndpoint` |
+| `PEPPERX_WARDEN_BOOTSTRAP_EMAIL` | `bootstrap.administratorEmail` |
+| `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` | `bootstrap.administratorPassword` |
 
 ---
 
@@ -665,8 +712,9 @@ dotnet run --project /path/to/PepperX/src/PepperX.Warden.Server
 ```
 
 The first run writes `warden.json`, creates `data/warden.db` and `logs/warden.log`, applies the schema, seeds the
-built-in roles, and listens on 9000 (management) and 8000 to 8004 and 6379 (data plane). `Ctrl+C` drains for five
-seconds and exits.
+built-in roles and the default account, tenant, and administrator, writes the administrator's generated password to
+`data/bootstrap-admin.txt`, and listens on 9000 (management) and 8000 to 8004 and 6379 (data plane). `Ctrl+C` drains
+for five seconds and exits.
 
 Two things catch people out on one machine.
 
@@ -675,7 +723,8 @@ only resolves inside the compose network. To put Warden in front of a node on th
 Pointing `backend.nodeHostname` at `127.0.0.1` without doing so makes Warden probe its own REST port and its own RESP
 port: readiness then reports `1 of 1 nodes healthy` while no node is involved at all.
 
-Second, a fresh install has no administrator, so set an API key to have a way in:
+Second, the way in. Sign in with the bootstrap administrator, whose password is in `data/bootstrap-admin.txt` (or
+set `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` before the first run), or set an API key:
 
 ```bash
 PEPPERX_WARDEN_ADMIN_API_KEY=dev-admin-key dotnet run --project /path/to/PepperX/src/PepperX.Warden.Server
@@ -686,17 +735,19 @@ curl -H "x-api-key: dev-admin-key" http://127.0.0.1:9000/v1.0/whoami
 {"principalType":"Administrator","scheme":"AdminApiKey","isAdmin":true,"isTenantAdmin":false,"fullAccess":true,"roles":[],"permissions":[]}
 ```
 
-The same key on the REST data port is refused with a `400`, by design: API keys are management-only. Apart from
-health, readiness, and the token routes, every HTTP data-plane request answers `503 SurfaceUnavailable` in this
-version, and RESP and MCP over TCP connections are closed as soon as they open.
+The same key on the REST data port is refused with a `400`, by design: API keys are management-only. From there,
+create a tenant and a user with the management API ([WARDEN_REST_API.md](WARDEN_REST_API.md)), sign in as that user,
+and use the REST, S3, or RESP port. The WebSocket and MCP over HTTP ports answer `503 SurfaceUnavailable` in this
+version, and MCP over TCP connections are closed as soon as they open.
 
 ---
 
 ## See also
 
-- [`WARDEN_PLAN.md`](../WARDEN_PLAN.md): decisions D1 to D17, every work item, and the progress logs
+- [`WARDEN_REST_API.md`](WARDEN_REST_API.md): every management route, with examples
+- [`WARDEN_PLAN.md`](../WARDEN_PLAN.md): decisions D1 to D18, every work item, and the progress logs
 - [`HIGH_AVAILABILITY.md`](HIGH_AVAILABILITY.md): the PepperX cluster Warden sits in front of
-- [`RESP_API.md`](RESP_API.md): `PEPPERX.SELECT`, which Warden uses to reach containers by name
-- [`REST_API.md`](REST_API.md): the routes the REST data plane will carry, and the container `Names` filter
+- [`RESP_API.md`](RESP_API.md#through-warden): RESP through Warden, and `PEPPERX.SELECT`, which Warden uses to reach containers by name
+- [`REST_API.md`](REST_API.md#through-warden), [`S3_API.md`](S3_API.md#through-warden): the routes the REST and S3 data planes carry
 - [`OPERATIONS.md`](OPERATIONS.md): running and operating PepperX nodes
 - [`TELEMETRY.md`](TELEMETRY.md): the observability stack Warden's metrics and traces will join
