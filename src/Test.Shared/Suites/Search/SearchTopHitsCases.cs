@@ -51,7 +51,7 @@ namespace Test.Shared.Suites.Search
 
         private static void PostingList()
         {
-            SearchPostingList list = new SearchPostingList();
+            SearchPostingList list = new SearchPostingList("t");
             for (long id = 1; id <= 40; id++) list.Append(Posting(id));
             Check.Equal(40, list.Count, "count after appends");
             Check.Equal(40, list.Length, "length after appends");

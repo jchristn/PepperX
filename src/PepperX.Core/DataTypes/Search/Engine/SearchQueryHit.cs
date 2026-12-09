@@ -27,17 +27,18 @@ namespace PepperX.Core.DataTypes.Search.Engine
         /// <summary>Document payload.</summary>
         internal byte[]? Payload { get; set; } = null;
 
-        /// <summary>Indexed attribute values by attribute name.</summary>
-        internal Dictionary<string, IReadOnlyList<SearchFieldValue>> Values { get; set; } = _NoValues;
+        /// <summary>
+        /// The indexed document, whose values (<see cref="SearchDocumentMetadata.TryGetValues"/>) give sort keys and
+        /// sortable fields; null for a hit built without one. Never changed once indexed, so it is read outside the
+        /// index's lock.
+        /// </summary>
+        internal SearchDocumentMetadata? Document { get; set; } = null;
 
         /// <summary>Matched index result (highlighting).</summary>
         internal SearchIndexResult? Result { get; set; } = null;
 
         /// <summary>Yielded vector distances by name, in yield order.</summary>
         internal IReadOnlyList<KeyValuePair<string, double>> Yields { get; set; } = Array.Empty<KeyValuePair<string, double>>();
-
-        // Shared by every hit built without values; hits only read Values (it is the indexed document's own map).
-        private static readonly Dictionary<string, IReadOnlyList<SearchFieldValue>> _NoValues = new Dictionary<string, IReadOnlyList<SearchFieldValue>>(StringComparer.Ordinal);
 
         #endregion
     }

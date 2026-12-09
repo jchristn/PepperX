@@ -23,6 +23,11 @@ namespace PepperX.Core.DataTypes.Search.Index
         #region Internal-Members
 
         /// <summary>
+        /// The term. Documents keep this instance rather than their own copy of the text.
+        /// </summary>
+        internal string Term { get; }
+
+        /// <summary>
         /// Live postings: the term's document frequency.
         /// </summary>
         internal int Count => _Count;
@@ -52,6 +57,19 @@ namespace PepperX.Core.DataTypes.Search.Index
         private SearchPostingSlot[] _Slots = new SearchPostingSlot[1];
         private int _Length = 0;
         private int _Count = 0;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="term">Term.</param>
+        internal SearchPostingList(string term)
+        {
+            Term = term ?? throw new ArgumentNullException(nameof(term));
+        }
 
         #endregion
 

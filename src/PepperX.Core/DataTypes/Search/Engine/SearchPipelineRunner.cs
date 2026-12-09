@@ -314,8 +314,8 @@ namespace PepperX.Core.DataTypes.Search.Engine
         {
             SearchQueryHit? hit;
             if (!_Hits.TryGetValue(row.DocId, out hit)) return null;
-            IReadOnlyList<PepperX.Core.DataTypes.Search.Index.SearchFieldValue>? values;
-            if (!hit.Values.TryGetValue(field.Name, out values) || values == null || values.Count == 0) return null;
+            IReadOnlyList<PepperX.Core.DataTypes.Search.Index.SearchFieldValue> values;
+            if (hit.Document == null || !hit.Document.TryGetValues(field, out values) || values.Count == 0) return null;
             PepperX.Core.DataTypes.Search.Index.SearchFieldValue v = values[0];
             if ((field.Type & SearchFieldTypeEnum.Numeric) != 0)
             {

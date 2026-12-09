@@ -94,7 +94,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                 case QueryNodeTypeEnum.Token:
                     {
                         SearchTermPosting? p;
-                        return entry.Terms.TryGetValue(node.Term, out p) && (p.FieldMask & effective & probe.Request.FieldMask) != UInt128.Zero;
+                        return entry.TryGetPosting(node.Term, out p) && (p!.FieldMask & effective & probe.Request.FieldMask) != UInt128.Zero;
                     }
                 case QueryNodeTypeEnum.Wildcard:
                 case QueryNodeTypeEnum.Optional:
@@ -104,8 +104,8 @@ namespace PepperX.Core.DataTypes.Search.Index
                 case QueryNodeTypeEnum.Numeric:
                     {
                         QueryNumericFilter nf = node.Numeric!;
-                        List<double>? nums;
-                        if (!entry.Numerics.TryGetValue(ResolveField(nf.FieldName, nf.FieldIndex), out nums)) return false;
+                        double[]? nums = NumericsOf(entry, ResolveField(nf.FieldName, nf.FieldIndex));
+                        if (nums == null) return false;
                         foreach (double d in nums) if (nf.Matches(d)) return true;
                         return false;
                     }
@@ -113,11 +113,11 @@ namespace PepperX.Core.DataTypes.Search.Index
                     {
                         int fieldIndex = ResolveField(node.FieldName, node.FieldIndex);
                         if (fieldIndex < 0 || fieldIndex >= Definition.Fields.Count) return false;
-                        List<string>? tags;
-                        if (!entry.Tags.TryGetValue(fieldIndex, out tags)) return false;
+                        string[]? tags = TagsOf(entry, fieldIndex);
+                        if (tags == null) return false;
                         foreach (string value in probe.TagValues[node])
                         {
-                            for (int i = 0; i < tags.Count; i++) if (String.Equals(tags[i], value, StringComparison.Ordinal)) return true;
+                            for (int i = 0; i < tags.Length; i++) if (String.Equals(tags[i], value, StringComparison.Ordinal)) return true;
                         }
                         return false;
                     }
@@ -321,8 +321,8 @@ namespace PepperX.Core.DataTypes.Search.Index
             {
                 foreach (SearchDocumentEntry e in NumericCandidates(fieldIndex, nf))
                 {
-                    List<double>? nums;
-                    if (!e.Numerics.TryGetValue(fieldIndex, out nums)) continue;
+                    double[]? nums = NumericsOf(e, fieldIndex);
+                    if (nums == null) continue;
                     foreach (double d in nums)
                     {
                         if (!nf.Matches(d)) continue;
@@ -337,8 +337,8 @@ namespace PepperX.Core.DataTypes.Search.Index
             {
                 SearchDocumentEntry? e;
                 if (!_DocsById.TryGetValue(id, out e)) continue;
-                List<double>? nums;
-                if (!e.Numerics.TryGetValue(fieldIndex, out nums)) continue;
+                double[]? nums = NumericsOf(e, fieldIndex);
+                if (nums == null) continue;
                 foreach (double d in nums)
                 {
                     if (!nf.Matches(d)) continue;
