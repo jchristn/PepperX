@@ -135,7 +135,47 @@ accept the header closes every connection that starts with one. PepperX v0.2.0 d
 `docker/switchboard/sb.json` ships with `None`. The protocol details are in
 [RESP_API.md](RESP_API.md#behind-a-tcp-load-balancer-proxy-protocol-v2).
 
-HTTP surfaces do not need it: Switchboard adds `X-Forwarded-For` to proxied HTTP requests.
+HTTP surfaces do not need it: Switchboard adds `X-Forwarded-For` to proxied HTTP requests, and a node uses
+that header once it trusts the proxy (next section).
+
+## Forwarded client addresses on HTTP
+
+Behind an HTTP reverse proxy or load balancer, every REST, S3, WebSocket, and MCP over HTTP request comes from
+the proxy's address, so request history and the client address on analytics slow requests would both
+show the proxy. List the proxy's addresses and the node takes the client's address from `X-Forwarded-For`
+instead:
+
+```json
+"Rest":      { "TrustedProxies": [ "172.16.0.0/12" ] },
+"S3":        { "TrustedProxies": [ "172.16.0.0/12" ] },
+"Websocket": { "TrustedProxies": [ "172.16.0.0/12" ] },
+"Mcp":       { "HttpTrustedProxies": [ "172.16.0.0/12" ] }
+```
+
+```bash
+PEPPERX_REST_TRUSTED_PROXIES=172.16.0.0/12   PEPPERX_S3_TRUSTED_PROXIES=172.16.0.0/12
+PEPPERX_WS_TRUSTED_PROXIES=172.16.0.0/12     PEPPERX_MCP_HTTP_TRUSTED_PROXIES=172.16.0.0/12
+```
+
+Each entry is an IPv4 or IPv6 address (`10.0.0.5`, `::1`) or a CIDR range (`172.16.0.0/12`, `fd00::/8`). The
+environment variables take a comma-separated list. An entry that is neither stops the node at startup with a
+line naming the field. On MCP the setting is `HttpTrustedProxies`, because `Mcp.ProxyProtocol.TrustedProxies`
+already covers the MCP over TCP listener.
+
+How a node picks the address:
+
+- The header is read only when the request's peer address is in the list. From any other peer it is ignored,
+  so a client that connects directly cannot claim another address.
+- The node reads `X-Forwarded-For` from right to left and takes the first entry that is not itself a trusted
+  proxy. Entries to the left of it were written by the client and are not believed. If every entry is a trusted
+  proxy, the left-most one is used.
+- Reading stops at an entry that is not an IP address. An entry may carry a port (`203.0.113.7:4567`,
+  `[2001:db8::7]:443`); the port is dropped.
+- A trusted peer that sends no header keeps its own address.
+- On WebSocket the address is read once, from the upgrade request, and kept for the connection.
+
+The lists are empty by default. A node with no `TrustedProxies` ignores `X-Forwarded-For` and records the peer
+address. The shipped compose files do not set them.
 
 ## Single points of failure
 

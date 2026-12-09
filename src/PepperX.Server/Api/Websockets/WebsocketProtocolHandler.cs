@@ -71,6 +71,8 @@ namespace PepperX.Server.Api.Websockets
         private readonly StatisticsService _Statistics;
         private readonly ObjectEventBus? _Events;
         private readonly WebsocketSettings _Settings;
+        private readonly ForwardedClientResolver _Forwarded;
+        private readonly ConcurrentDictionary<Guid, string> _ForwardedClients = new ConcurrentDictionary<Guid, string>();
         private readonly NotificationSettings _Notifications;
         private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _PendingStarts = new ConcurrentDictionary<string, TaskCompletionSource<bool>>();
         private AnalyticsHost? _Analytics = null;
@@ -113,6 +115,7 @@ namespace PepperX.Server.Api.Websockets
             _Statistics = statistics ?? throw new ArgumentNullException(nameof(statistics));
             _Events = events;
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _Forwarded = new ForwardedClientResolver(_Settings.TrustedProxies);
             _Notifications = notifications ?? throw new ArgumentNullException(nameof(notifications));
             _Logging = logging;
         }
@@ -165,8 +168,11 @@ namespace PepperX.Server.Api.Websockets
             // Analytics connection counts (M25.5) beside the telemetry ones.
             _Server = new WatsonWsServer(hosts, _Settings.Port, false);
             _Server.MessageReceived += OnMessageReceived;
-            _Server.ClientConnected += (_, _) =>
+            _Server.ClientConnected += (_, args) =>
             {
+                // Behind a trusted proxy (Websocket.TrustedProxies) the upgrade request's X-Forwarded-For names the
+                // client; the connection keeps that address for its lifetime.
+                RememberForwardedClient(args);
                 PepperXTelemetry.WsConnectionOpened();
                 _Analytics?.Recorder.ConnectionOpened(AnalyticsProtocolEnum.Websocket);
             };
@@ -175,6 +181,7 @@ namespace PepperX.Server.Api.Websockets
                 PepperXTelemetry.WsConnectionClosed();
                 _Analytics?.Recorder.ConnectionClosed(AnalyticsProtocolEnum.Websocket);
                 EndSubscriptions(args.Client.Guid);
+                _ForwardedClients.TryRemove(args.Client.Guid, out string? removed);
             };
             _Server.Start();
         }
@@ -216,13 +223,40 @@ namespace PepperX.Server.Api.Websockets
 
         #region Private-Methods
 
+        private void RememberForwardedClient(ConnectionEventArgs args)
+        {
+            if (!_Forwarded.Enabled || args?.Client == null) return;
+            try
+            {
+                HttpListenerRequest? request = args.HttpRequest;
+                string? client;
+                if (request != null
+                    && _Forwarded.TryResolve(request.RemoteEndPoint?.Address?.ToString(), ForwardedClientResolver.HeaderValue(request.Headers), out client)
+                    && client != null)
+                {
+                    _ForwardedClients[args.Client.Guid] = client;
+                }
+            }
+            catch (Exception ex)
+            {
+                _Logging?.Debug(_Header + "could not read the forwarded client address: " + ex.Message);
+            }
+        }
+
+        private string? ClientAddress(ClientMetadata client)
+        {
+            string? forwarded;
+            if (_Forwarded.Enabled && _ForwardedClients.TryGetValue(client.Guid, out forwarded)) return forwarded;
+            return client.IpPort;
+        }
+
         private void OnMessageReceived(object? sender, MessageReceivedEventArgs e)
         {
             long receivedTs = Stopwatch.GetTimestamp();
             Guid clientGuid = e.Client.Guid;
             byte[] data = e.Data.ToArray();
             PepperXTelemetry.WsMessageReceived();
-            string? clientIp = _Analytics != null ? e.Client.IpPort : null;
+            string? clientIp = _Analytics != null ? ClientAddress(e.Client) : null;
 
             _ = Task.Run(async () =>
             {

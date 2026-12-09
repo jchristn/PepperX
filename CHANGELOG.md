@@ -4,6 +4,17 @@ All notable changes to PepperX are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Trusted forwarded client addresses on HTTP.** `Rest.TrustedProxies`, `S3.TrustedProxies`,
+  `Websocket.TrustedProxies`, and `Mcp.HttpTrustedProxies` (addresses or CIDR ranges, IPv4 and IPv6; environment
+  `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`,
+  `PEPPERX_MCP_HTTP_TRUSTED_PROXIES`). From a trusted peer, `X-Forwarded-For` sets the client address in request
+  history and on analytics slow requests. The lists are empty by default, and a node without them ignores the
+  header as before. See `docs/HIGH_AVAILABILITY.md`, "Forwarded client addresses on HTTP".
+
 ## [0.2.0] - 2026-12-07
 
 PepperX 0.2.0 adds native Redis data types and a second deployment mode. The release is alpha.

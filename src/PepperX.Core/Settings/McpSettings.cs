@@ -1,6 +1,7 @@
 namespace PepperX.Core.Settings
 {
     using System;
+    using System.Collections.Generic;
 
     /// <summary>
     /// MCP listener configuration. MCP is served over Streamable HTTP and TCP JSON-RPC.
@@ -93,13 +94,35 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Addresses (<c>10.0.0.5</c>) or CIDR ranges (<c>172.16.0.0/12</c>, <c>fd00::/8</c>) of the reverse proxies
+        /// or load balancers in front of the MCP over HTTP (HttpPort) listener; the MCP over TCP listener uses
+        /// <see cref="ProxyProtocol"/> instead. A request whose peer address is in this list may
+        /// carry the client's address in <c>X-Forwarded-For</c>: the right-most entry that is not itself a trusted
+        /// proxy becomes the client address recorded in analytics. The header is ignored on a request from any other peer, so a
+        /// client cannot claim another address. Empty (the default) trusts no one: the peer address is used and
+        /// <c>X-Forwarded-For</c> is ignored, as before. Never null.
+        /// </summary>
+        public List<string> HttpTrustedProxies
+        {
+            get
+            {
+                return _HttpTrustedProxies;
+            }
+            set
+            {
+                _HttpTrustedProxies = value ?? new List<string>();
+            }
+        }
+
+        /// <summary>
         /// Report invalid values, naming the field.
         /// </summary>
         /// <param name="error">Reason when the result is false.</param>
         /// <returns>True when valid.</returns>
         public bool Validate(out string? error)
         {
-            return _ProxyProtocol.Validate("Mcp.ProxyProtocol", out error);
+            if (!_ProxyProtocol.Validate("Mcp.ProxyProtocol", out error)) return false;
+            return TrustedProxyEntries.Validate("Mcp.HttpTrustedProxies", _HttpTrustedProxies, out error);
         }
 
         #endregion
@@ -111,6 +134,7 @@ namespace PepperX.Core.Settings
         private int _TcpPort = 8004;
         private int _MaxInlineBytes = 8388608;
         private ProxyProtocolSettings _ProxyProtocol = new ProxyProtocolSettings();
+        private List<string> _HttpTrustedProxies = new List<string>();
 
         #endregion
 

@@ -1,6 +1,7 @@
 namespace PepperX.Server.Api.Mcp
 {
     using System;
+    using System.Collections.Generic;
     using System.Diagnostics;
     using System.IO;
     using System.Net;
@@ -70,6 +71,8 @@ namespace PepperX.Server.Api.Mcp
         private readonly SearchService _Search;
         private readonly StatisticsService _Statistics;
         private readonly McpSettings _Settings;
+        private readonly ForwardedClientResolver _Forwarded;
+        private static readonly string _ForwardedClientClaim = "pepperx.forwardedClient";
         private readonly string _Header = "[McpProtocolHandler] ";
         private readonly LoggingModule? _Logging;
         private readonly DataTypeService? _DataTypes;
@@ -115,6 +118,7 @@ namespace PepperX.Server.Api.Mcp
             _Search = search ?? throw new ArgumentNullException(nameof(search));
             _Statistics = statistics ?? throw new ArgumentNullException(nameof(statistics));
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _Forwarded = new ForwardedClientResolver(_Settings.HttpTrustedProxies);
             _Logging = logging;
         }
 
@@ -198,6 +202,7 @@ namespace PepperX.Server.Api.Mcp
                 TrustedProxies = new System.Collections.Generic.List<string>(_Settings.ProxyProtocol.TrustedProxies),
                 HeaderTimeoutMs = _Settings.ProxyProtocol.HeaderTimeoutMs
             };
+            if (_Forwarded.Enabled) ApplyForwardedClient(_Http, _Forwarded);
             _Http.ServerName = Constants.ProductName;
             _Tcp.ServerName = Constants.ProductName;
             _Http.ServerVersion = Constants.ProductVersion;
@@ -858,6 +863,31 @@ namespace PepperX.Server.Api.Mcp
             _Tcp?.RegisterTool(name, description, schema, Wrap(name, "tcp", handler));
         }
 
+        // MCP over HTTP behind trusted proxies (Mcp.HttpTrustedProxies). Voltaic hands a tool handler no request, so
+        // the client address resolved from X-Forwarded-For rides in on the ambient call context: an authentication
+        // handler that admits every request (as no handler does) carries it as a claim. The same address names the
+        // client for Voltaic's per-client rate limits and session caps. Applied only when trusted proxies are
+        // configured, so a default node keeps Voltaic's defaults.
+        private static void ApplyForwardedClient(McpHttpServer http, ForwardedClientResolver forwarded)
+        {
+            http.ClientIdentifier = request => forwarded.Resolve(request);
+            http.AuthenticationHandler = request =>
+            {
+                Dictionary<string, string> claims = new Dictionary<string, string>(StringComparer.Ordinal);
+                string? client = forwarded.Resolve(request);
+                if (!String.IsNullOrEmpty(client)) claims[_ForwardedClientClaim] = client;
+                return Task.FromResult(new AuthenticationResult { IsAuthenticated = true, Claims = claims });
+            };
+        }
+
+        private static string? ForwardedClient()
+        {
+            RpcCallContext? call = RpcCallContext.Current;
+            if (call == null) return null;
+            string? client;
+            return call.Claims.TryGetValue(_ForwardedClientClaim, out client) ? client : null;
+        }
+
         private Func<RpcParameters?, CancellationToken, Task<object>> Wrap(string name, string transport, Func<McpToolArgs, CancellationToken, Task<McpToolCallResult>> handler)
         {
             return async (RpcParameters? input, CancellationToken ct) =>
@@ -896,7 +926,7 @@ namespace PepperX.Server.Api.Mcp
                     {
                         long end = Stopwatch.GetTimestamp();
                         AnalyticsProtocolEnum protocol = transport == "tcp" ? AnalyticsProtocolEnum.McpTcp : AnalyticsProtocolEnum.McpHttp;
-                        analytics.RecordRequest(protocol, name, status, startTs, end, end, 0, 0, parsed?.Container, parsed?.Key, null);
+                        analytics.RecordRequest(protocol, name, status, startTs, end, end, 0, 0, parsed?.Container, parsed?.Key, transport == "http" ? ForwardedClient() : null);
                         if (analytics.Recorder.CaptureClients) analytics.Recorder.RecordDimension(AnalyticsDimensionKindEnum.Client, protocol, _CurrentClientName.Value ?? McpClientName(input));
                     }
                 }

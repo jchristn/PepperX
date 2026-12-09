@@ -12,6 +12,7 @@ namespace PepperX.Server.Analytics
     using PepperX.Core.Enums;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
+    using PepperX.Server.Api;
     using SyslogLogging;
     using WatsonWebserver.Core;
     using WatsonWebserver.Core.Routing;
@@ -200,7 +201,9 @@ namespace PepperX.Server.Analytics
         /// <c>Response.ContentLength</c>.
         /// </summary>
         /// <param name="context">Context.</param>
-        public void RecordRest(HttpContextBase context)
+        /// <param name="forwarded">Resolves the client address of a slow request behind trusted proxies
+        /// (<c>Rest.TrustedProxies</c>); null uses the peer address.</param>
+        public void RecordRest(HttpContextBase context, ForwardedClientResolver? forwarded = null)
         {
             if (context == null || !Recorder.Enabled) return;
             if (context.Request.Method == HttpMethod.OPTIONS) return;
@@ -279,7 +282,7 @@ namespace PepperX.Server.Analytics
                     TotalUs = AnalyticsRecorder.TicksToMicroseconds(endTicks - startTicks),
                     BytesIn = bytesIn,
                     BytesOut = bytesOut,
-                    Client = context.Request.Source.IpAddress
+                    Client = (forwarded ?? ForwardedClientResolver.None).Resolve(context)
                 });
             }
         }
@@ -294,7 +297,9 @@ namespace PepperX.Server.Analytics
         /// <param name="bucket">Bucket, or null.</param>
         /// <param name="key">Object key, or null.</param>
         /// <param name="errorCode">S3 error code of a refused request, or null.</param>
-        public void RecordS3(HttpContextBase http, AnalyticsSeriesHandle? operation, string requestType, string? bucket, string? key, string? errorCode)
+        /// <param name="forwarded">Resolves the client address of a slow request behind trusted proxies
+        /// (<c>S3.TrustedProxies</c>); null uses the peer address.</param>
+        public void RecordS3(HttpContextBase http, AnalyticsSeriesHandle? operation, string requestType, string? bucket, string? key, string? errorCode, ForwardedClientResolver? forwarded = null)
         {
             if (http == null || !Recorder.Enabled) return;
             long endTicks = Stopwatch.GetTimestamp();
@@ -340,7 +345,7 @@ namespace PepperX.Server.Analytics
                     TotalUs = AnalyticsRecorder.TicksToMicroseconds(endTicks - startTicks),
                     BytesIn = bytesIn,
                     BytesOut = bytesOut,
-                    Client = http.Request.Source.IpAddress
+                    Client = (forwarded ?? ForwardedClientResolver.None).Resolve(http)
                 });
             }
         }

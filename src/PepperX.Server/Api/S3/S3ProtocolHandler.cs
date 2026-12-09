@@ -44,6 +44,7 @@ namespace PepperX.Server.Api.S3
         private readonly MultipartUploadService _Multipart;
         private readonly IMetadataDatabaseDriver _Db;
         private readonly S3Settings _Settings;
+        private readonly ForwardedClientResolver _Forwarded;
         private readonly LoggingModule? _Logging;
         private readonly DataTypeService? _DataTypes;
         private readonly Owner _Owner = new Owner("pepperx", "pepperx");
@@ -82,6 +83,7 @@ namespace PepperX.Server.Api.S3
             _Multipart = multipart ?? throw new ArgumentNullException(nameof(multipart));
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _Forwarded = new ForwardedClientResolver(_Settings.TrustedProxies);
             _Logging = logging;
         }
 
@@ -188,7 +190,7 @@ namespace PepperX.Server.Api.S3
                 errorCode = mark.ErrorCode;
             }
             S3Request? request = ctx.Request;
-            analytics.RecordS3(ctx.Http, series, series == null && request != null ? request.RequestType.ToString() : AnalyticsRecorder.UnknownOperation, request?.Bucket, request?.Key, errorCode);
+            analytics.RecordS3(ctx.Http, series, series == null && request != null ? request.RequestType.ToString() : AnalyticsRecorder.UnknownOperation, request?.Bucket, request?.Key, errorCode, _Forwarded);
             return Task.CompletedTask;
         }
 
