@@ -306,6 +306,10 @@ namespace Test.Shared.Suites.Warden
 
                     Check.True(result.Ready, "ready once Switchboard marks the node healthy: " + result.Detail);
                     Check.True((result.Detail ?? String.Empty).Contains("1 of 1", StringComparison.Ordinal), "detail counts healthy nodes: " + result.Detail);
+                    foreach (OriginStatus origin in host.Daemon!.Origins.List())
+                    {
+                        Check.True(origin.Health.IsHealthy, "when ready, every enabled surface's origin has a healthy node (WebSocket included): " + origin.Identifier);
+                    }
                 }
 
                 cts.Cancel();

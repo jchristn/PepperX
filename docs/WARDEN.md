@@ -553,8 +553,8 @@ plan's departures).
 
 Both are anonymous. Readiness reports four checks: `nodes` (at least one PepperX node answers its health route),
 `database`, `sharedstate` (which can be degraded but stays ready), and `dataplane` (the embedded Switchboard is
-listening and its own health checks see at least one healthy node, so the first data-plane request after `200`
-finds an origin). With two healthy nodes and the shared state container reachable, the answer looks like this:
+listening and its own health checks see a healthy node for every enabled surface, REST, S3, WebSocket, MCP, and
+RESP alike, so the first data-plane request on any of them after `200` finds an origin). With two healthy nodes and the shared state container reachable, the answer looks like this:
 
 ```bash
 curl http://127.0.0.1:9000/v1.0/api/ready
