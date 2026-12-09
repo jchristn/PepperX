@@ -11,12 +11,13 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Models;
 
     /// <summary>
     /// The connection and server commands the RESP layer answers itself: <c>PING</c>, <c>ECHO</c>, <c>HELLO</c>,
     /// <c>AUTH</c>, <c>SELECT</c>, <c>QUIT</c>, <c>RESET</c>, <c>TIME</c>, <c>LASTSAVE</c>, <c>INFO</c>,
-    /// <c>CLIENT</c>, <c>COMMAND</c>, and <c>CONFIG</c>, with Redis 8.12.1's replies and error texts. Every other
-    /// command goes through the shared data-type parser and the engine.
+    /// <c>CLIENT</c>, <c>COMMAND</c>, and <c>CONFIG</c>, with Redis 8.12.1's replies and error texts, and PepperX's
+    /// own <c>PEPPERX.SELECT</c>. Every other command goes through the shared data-type parser and the engine.
     /// </summary>
     public sealed class RespServerCommands
     {
@@ -26,6 +27,17 @@ namespace PepperX.Server.Api.Resp
         /// The commands answered here, each with its implemented subcommands (empty for a plain command).
         /// </summary>
         public static IReadOnlyDictionary<string, IReadOnlyList<string>> Names => _Names;
+
+        /// <summary>
+        /// Metadata of the commands answered here that Redis does not ship (<c>PEPPERX.SELECT</c>), by lower-case
+        /// name, for the command table.
+        /// </summary>
+        public static IReadOnlyDictionary<string, RespExtensionCommand> Extensions => _Extensions;
+
+        /// <summary>
+        /// The error <c>PEPPERX.SELECT</c> replies for a name that breaks the container naming rules.
+        /// </summary>
+        internal const string InvalidContainerName = "ERR invalid container name: use 3 to 63 lowercase letters, digits, or hyphens, starting and ending with a letter or digit";
 
         #endregion
 
@@ -59,7 +71,24 @@ namespace PepperX.Server.Api.Resp
             { "sunsubscribe", Array.Empty<string>() },
             { "publish", Array.Empty<string>() },
             { "spublish", Array.Empty<string>() },
-            { "pubsub", new string[] { "channels", "numsub", "numpat", "shardchannels", "shardnumsub", "help" } }
+            { "pubsub", new string[] { "channels", "numsub", "numpat", "shardchannels", "shardnumsub", "help" } },
+            { "pepperx.select", Array.Empty<string>() }
+        };
+
+        private static readonly Dictionary<string, RespExtensionCommand> _Extensions = new Dictionary<string, RespExtensionCommand>(StringComparer.Ordinal)
+        {
+            {
+                "pepperx.select",
+                new RespExtensionCommand(
+                    "pepperx.select",
+                    2,
+                    new string[] { "loading", "stale", "fast" },
+                    new string[] { "@fast", "@connection" },
+                    "Changes the selected container to a named PepperX container.",
+                    "connection",
+                    "O(1)",
+                    new string[] { "container" })
+            }
         };
 
         private readonly RespProtocolHandler _Handler;
@@ -108,6 +137,8 @@ namespace PepperX.Server.Api.Resp
                     return Auth(args);
                 case "select":
                     return Select(args, state);
+                case "pepperx.select":
+                    return SelectContainer(args, state);
                 case "quit":
                     state.CloseRequested = true;
                     return CommandReply.Ok;
@@ -245,6 +276,17 @@ namespace PepperX.Server.Api.Resp
             if (!Int64.TryParse(Text(args[1]), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out index)) return CommandReply.Error(RedisErrors.NotInteger);
             if (index < 0 || index >= _Handler.Settings.Resp.DatabaseCount) return CommandReply.Error(RedisErrors.DatabaseIndexOutOfRange);
             state.DatabaseIndex = (int)index;
+            state.ContainerName = null;
+            return CommandReply.Ok;
+        }
+
+        private static CommandReply SelectContainer(IReadOnlyList<byte[]> args, RespConnectionState state)
+        {
+            // The container is not looked up here: like SELECT n, it is created on the first command that uses it.
+            string name = Text(args[1]);
+            if (!Container.IsValidName(name)) return CommandReply.Error(InvalidContainerName);
+            // Keeping the instance for a repeated name keeps the connection's resolved container cached.
+            if (!String.Equals(state.ContainerName, name, StringComparison.Ordinal)) state.ContainerName = name;
             return CommandReply.Ok;
         }
 

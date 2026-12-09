@@ -24,6 +24,13 @@ All notable changes to PepperX are documented here. The format follows
   `PEPPERX_MCP_HTTP_TRUSTED_PROXIES`). From a trusted peer, `X-Forwarded-For` sets the client address in request
   history and on analytics slow requests. The lists are empty by default, and a node without them ignores the
   header as before. See `docs/HIGH_AVAILABILITY.md`, "Forwarded client addresses on HTTP".
+- **`PEPPERX.SELECT <container>` (RESP).** Selects a container by name for the connection, the way
+  `SELECT n` selects `resp<n>`, with no limit on the number of containers (`Resp.DatabaseCount` applies
+  only to `SELECT`). The container is created the first time a command uses it, and the name must follow
+  the container naming rules. `CLIENT INFO` and `CLIENT LIST` add `container=<name>` while a name is
+  selected. `MULTI`, `WATCH`, blocking commands, and keyspace notifications work as they do after
+  `SELECT`. Listed by `COMMAND` as `pepperx.select`. Connections that never send it are unchanged. See
+  `docs/RESP_API.md`.
 
 ## [0.2.0] - 2026-12-07
 

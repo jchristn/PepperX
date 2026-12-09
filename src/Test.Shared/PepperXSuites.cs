@@ -145,6 +145,8 @@ namespace Test.Shared
                     TestTarget.Retarget(RespSmokeParitySuite.Build(), TestTargetEnum.Memory),
                     RespServerCommandSuite.Build(),
                     TestTarget.Retarget(RespServerCommandSuite.Build(), TestTargetEnum.Memory),
+                    RespContainerSelectSuite.Build(),
+                    TestTarget.Retarget(RespContainerSelectSuite.Build(), TestTargetEnum.Memory),
                     RespStringSuite.Build(),
                     TestTarget.Retarget(RespStringSuite.Build(), TestTargetEnum.Memory),
                     BinaryKeySuite.Build(TestTargetEnum.Durable),

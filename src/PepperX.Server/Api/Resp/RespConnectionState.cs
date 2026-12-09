@@ -8,7 +8,8 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core.Services;
 
     /// <summary>
-    /// Per-connection RESP state: the client id, the selected database index (which maps to a container), the
+    /// Per-connection RESP state: the client id, the selected database index (which maps to a container) or the
+    /// container selected by name (<c>PEPPERX.SELECT</c>), the
     /// negotiated protocol version, the client name and library, the <c>CLIENT NO-EVICT</c> and
     /// <c>CLIENT NO-TOUCH</c> switches, and the bookkeeping <c>CLIENT INFO</c> and <c>CLIENT LIST</c> report.
     /// </summary>
@@ -25,6 +26,13 @@ namespace PepperX.Server.Api.Resp
         /// Selected database index. Default 0.
         /// </summary>
         public int DatabaseIndex { get; set; } = 0;
+
+        /// <summary>
+        /// The container selected by name with <c>PEPPERX.SELECT</c>, or null while the connection addresses the
+        /// database index <see cref="DatabaseIndex"/> (the default, and after <c>SELECT</c> or <c>RESET</c>). When
+        /// set, it takes precedence over <see cref="DatabaseIndex"/>.
+        /// </summary>
+        public string? ContainerName { get; set; } = null;
 
         /// <summary>
         /// Whether the connection negotiated RESP3 (via HELLO 3). Default false (RESP2).
@@ -108,6 +116,13 @@ namespace PepperX.Server.Api.Resp
         /// </summary>
         public int ResolvedForIndex { get; set; } = -1;
 
+        /// <summary>
+        /// The <see cref="ContainerName"/> (the same string instance) <see cref="ResolvedContainer"/> was resolved
+        /// for, or null when it was resolved for a database index. A mismatch (after a <c>PEPPERX.SELECT</c> or a
+        /// <c>SELECT</c>) forces re-resolution.
+        /// </summary>
+        public string? ResolvedForName { get; set; } = null;
+
         /// <summary>Protocol error text of the malformed request that ends this connection, set by the listener.</summary>
         public string? ProtocolError { get; set; } = null;
 
@@ -182,11 +197,14 @@ namespace PepperX.Server.Api.Resp
         #region Public-Methods
 
         /// <summary>
-        /// Restore the state <c>RESET</c> clears: protocol, database, name, library, switches.
+        /// Restore the state <c>RESET</c> clears: protocol, database (and a container selected by name), name,
+        /// library, switches.
         /// </summary>
         public void Reset()
         {
             DatabaseIndex = 0;
+            ContainerName = null;
+            ResolvedForName = null;
             Resp3 = false;
             Name = string.Empty;
             NoEvict = false;

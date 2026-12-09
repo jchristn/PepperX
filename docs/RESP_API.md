@@ -90,8 +90,9 @@ behaves as an empty database: `GET` returns nil, `DBSIZE` returns 0.
 ### Addressing an arbitrarily named container
 
 Redis addresses databases by integer only, so a client such as RedisInsight can never send a
-container name. By default an index resolves to `{prefix}{index}`, and a container named `foo` is
-unreachable over RESP.
+container name. By default an index resolves to `{prefix}{index}`, and `SELECT` cannot reach a
+container named `foo`. A client that can send its own commands can use `PEPPERX.SELECT` instead
+(next section).
 
 To make an index reach a named container, assign the container a RESP database index. A client
 that issues `SELECT n` with that index then addresses that container; every index no container has
@@ -110,6 +111,57 @@ curl -X PUT http://localhost:8000/v1.0/containers/foo/resp-index \
 The index is unique across containers: claiming an index another container holds fails with
 `409 Conflict`, and a negative index with `400`. It must be below `Resp.DatabaseCount` to be
 selectable. See [`REST_API.md`](REST_API.md#put-v10containerscontainerresp-index) for the endpoint.
+
+### Selecting a container by name (`PEPPERX.SELECT`)
+
+A client that can send its own commands can skip database indexes and select a container by name:
+
+```
+127.0.0.1:6379> PEPPERX.SELECT images
+OK
+127.0.0.1:6379> SET thumb:1 "..."
+OK
+```
+
+`PEPPERX.SELECT <container>` works like `SELECT n`, with a name in place of the index:
+
+- It changes the connection's container and nothing else. Every later command runs in that container
+  until the next `PEPPERX.SELECT`, `SELECT`, or `RESET`. `SELECT n` returns the connection to database
+  `n`, and `RESET` returns it to database 0.
+- It does not look the container up. The container is created the first time a command uses it, the
+  same way `resp{n}` is created after `SELECT n`.
+- The name must follow the container naming rules: 3 to 63 lowercase letters, digits, or hyphens,
+  starting and ending with a letter or digit. Any other name gets
+  `ERR invalid container name: ...` and the selection stays as it was.
+- Selecting a default container by name (`PEPPERX.SELECT resp3`) reaches the same container as
+  `SELECT 3`, unless another container claims index 3.
+- There is no limit on the number of containers. `Resp.DatabaseCount` applies only to `SELECT`.
+- `CLIENT INFO` and `CLIENT LIST` add `container=<name>` after `db` while a name is selected. `db`
+  keeps the last index `SELECT` chose. A connection that never sends `PEPPERX.SELECT` gets Redis's
+  line, with no extra field.
+- Inside `MULTI`, a queued `PEPPERX.SELECT` moves the commands queued after it to its container, as a
+  queued `SELECT` does. `WATCH` and blocking commands act on keys in the selected
+  container.
+- Keyspace notifications use the container's database index. A container selected by name that
+  claims an index, or a default `resp{n}` container, publishes on `__keyspace@<n>__`. A container
+  with no index publishes nothing, the same as a write to it over REST.
+- `COMMAND INFO`, `COMMAND DOCS`, and `COMMAND LIST` list it as `pepperx.select` (arity 2, flags
+  `loading`, `stale`, `fast`, ACL categories `@fast` and `@connection`). Redis does not have this
+  command.
+
+StackExchange.Redis needs one setting. After any command it does not know, such as `PEPPERX.SELECT`
+sent with `ExecuteAsync`, it sends `SELECT <db>` before the next command, and that ends the
+selection. Remove `SELECT` from its command map:
+
+```csharp
+ConfigurationOptions options = ConfigurationOptions.Parse("127.0.0.1:6379");
+options.CommandMap = CommandMap.Create(new HashSet<string> { "SELECT" }, false);
+ConnectionMultiplexer redis = await ConnectionMultiplexer.ConnectAsync(options);
+IDatabase db = redis.GetDatabase();
+
+await db.ExecuteAsync("PEPPERX.SELECT", "images");
+await db.StringSetAsync("thumb:1", "...");
+```
 
 Keys written over RESP carry no labels, tags, or metadata object until another protocol sets them,
 but they are listed in the dashboard and visible over REST and S3 with the same key.
@@ -245,7 +297,8 @@ lists the top-level commands PepperX answers; subcommands are in parentheses. `C
 ### Connection
 
 `AUTH`, `CLIENT` (`GETNAME`, `HELP`, `ID`, `INFO`, `LIST`, `NO-EVICT`, `NO-TOUCH`, `SETINFO`,
-`SETNAME`, `UNBLOCK`), `ECHO`, `HELLO`, `PING`, `QUIT`, `RESET`, `SELECT`
+`SETNAME`, `UNBLOCK`), `ECHO`, `HELLO`, `PING`, `QUIT`, `RESET`, `SELECT`, and PepperX's own
+`PEPPERX.SELECT` (see [Selecting a container by name](#selecting-a-container-by-name-pepperxselect))
 
 - `HELLO` reports `server redis`, `version 8.12.1`, `mode standalone`, `role master`, and no modules.
 - `CLIENT KILL`, `PAUSE`, `UNPAUSE`, `TRACKING`, and the other `CLIENT` subcommands not listed reply
@@ -682,7 +735,8 @@ by `Resp.NotifyKeyspaceEvents` (empty, which is off, by default) or at runtime b
   so they are published when the sweeper removes the key, not when a read first finds it expired.
 - **Memory mode:** eviction publishes `evicted`.
 - The flags `o`, `c`, and `m` are accepted but produce no events.
-- `<db>` is the RESP database index of the container.
+- `<db>` is the RESP database index of the container. A container with no index (one reached only
+  by `PEPPERX.SELECT`, REST, or S3) publishes no notifications.
 
 ---
 
