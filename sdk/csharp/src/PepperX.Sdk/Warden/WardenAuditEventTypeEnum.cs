@@ -1,0 +1,293 @@
+namespace PepperX.Sdk.Warden
+{
+    /// <summary>
+    /// The kind of event an audit record describes. Values travel as camelCase strings.
+    /// </summary>
+    public enum WardenAuditEventTypeEnum
+    {
+        /// <summary>
+        /// Auth success.
+        /// </summary>
+        AuthSuccess,
+
+        /// <summary>
+        /// Auth failure.
+        /// </summary>
+        AuthFailure,
+
+        /// <summary>
+        /// Admin api key used.
+        /// </summary>
+        AdminApiKeyUsed,
+
+        /// <summary>
+        /// Rate limited.
+        /// </summary>
+        RateLimited,
+
+        /// <summary>
+        /// Tenant conflict.
+        /// </summary>
+        TenantConflict,
+
+        /// <summary>
+        /// Session issued.
+        /// </summary>
+        SessionIssued,
+
+        /// <summary>
+        /// Session refreshed.
+        /// </summary>
+        SessionRefreshed,
+
+        /// <summary>
+        /// Session revoked.
+        /// </summary>
+        SessionRevoked,
+
+        /// <summary>
+        /// Session expired.
+        /// </summary>
+        SessionExpired,
+
+        /// <summary>
+        /// Logout.
+        /// </summary>
+        Logout,
+
+        /// <summary>
+        /// Credential created.
+        /// </summary>
+        CredentialCreated,
+
+        /// <summary>
+        /// Credential rotated.
+        /// </summary>
+        CredentialRotated,
+
+        /// <summary>
+        /// Credential disabled.
+        /// </summary>
+        CredentialDisabled,
+
+        /// <summary>
+        /// Credential enabled.
+        /// </summary>
+        CredentialEnabled,
+
+        /// <summary>
+        /// Credential deleted.
+        /// </summary>
+        CredentialDeleted,
+
+        /// <summary>
+        /// Credential used.
+        /// </summary>
+        CredentialUsed,
+
+        /// <summary>
+        /// User created.
+        /// </summary>
+        UserCreated,
+
+        /// <summary>
+        /// User updated.
+        /// </summary>
+        UserUpdated,
+
+        /// <summary>
+        /// User disabled.
+        /// </summary>
+        UserDisabled,
+
+        /// <summary>
+        /// User deleted.
+        /// </summary>
+        UserDeleted,
+
+        /// <summary>
+        /// Password changed.
+        /// </summary>
+        PasswordChanged,
+
+        /// <summary>
+        /// Administrator created.
+        /// </summary>
+        AdministratorCreated,
+
+        /// <summary>
+        /// Administrator updated.
+        /// </summary>
+        AdministratorUpdated,
+
+        /// <summary>
+        /// Administrator deleted.
+        /// </summary>
+        AdministratorDeleted,
+
+        /// <summary>
+        /// Tenant created.
+        /// </summary>
+        TenantCreated,
+
+        /// <summary>
+        /// Tenant updated.
+        /// </summary>
+        TenantUpdated,
+
+        /// <summary>
+        /// Tenant deleted.
+        /// </summary>
+        TenantDeleted,
+
+        /// <summary>
+        /// Role created.
+        /// </summary>
+        RoleCreated,
+
+        /// <summary>
+        /// Role updated.
+        /// </summary>
+        RoleUpdated,
+
+        /// <summary>
+        /// Role deleted.
+        /// </summary>
+        RoleDeleted,
+
+        /// <summary>
+        /// Permission created.
+        /// </summary>
+        PermissionCreated,
+
+        /// <summary>
+        /// Permission updated.
+        /// </summary>
+        PermissionUpdated,
+
+        /// <summary>
+        /// Permission deleted.
+        /// </summary>
+        PermissionDeleted,
+
+        /// <summary>
+        /// Role permission mapped.
+        /// </summary>
+        RolePermissionMapped,
+
+        /// <summary>
+        /// Role permission unmapped.
+        /// </summary>
+        RolePermissionUnmapped,
+
+        /// <summary>
+        /// Role assigned.
+        /// </summary>
+        RoleAssigned,
+
+        /// <summary>
+        /// Role unassigned.
+        /// </summary>
+        RoleUnassigned,
+
+        /// <summary>
+        /// Credential scope granted.
+        /// </summary>
+        CredentialScopeGranted,
+
+        /// <summary>
+        /// Credential scope revoked.
+        /// </summary>
+        CredentialScopeRevoked,
+
+        /// <summary>
+        /// Authorization denied.
+        /// </summary>
+        AuthorizationDenied,
+
+        /// <summary>
+        /// Authorization bypass.
+        /// </summary>
+        AuthorizationBypass,
+
+        /// <summary>
+        /// Settings changed.
+        /// </summary>
+        SettingsChanged,
+
+        /// <summary>
+        /// Configuration warning.
+        /// </summary>
+        ConfigurationWarning,
+
+        /// <summary>
+        /// Restart requested.
+        /// </summary>
+        RestartRequested,
+
+        /// <summary>
+        /// Container provisioned.
+        /// </summary>
+        ContainerProvisioned,
+
+        /// <summary>
+        /// Container provision failed.
+        /// </summary>
+        ContainerProvisionFailed,
+
+        /// <summary>
+        /// Container deleted.
+        /// </summary>
+        ContainerDeleted,
+
+        /// <summary>
+        /// Container adopted.
+        /// </summary>
+        ContainerAdopted,
+
+        /// <summary>
+        /// Container released.
+        /// </summary>
+        ContainerReleased,
+
+        /// <summary>
+        /// Reconcile finding.
+        /// </summary>
+        ReconcileFinding,
+
+        /// <summary>
+        /// Audit purged.
+        /// </summary>
+        AuditPurged,
+
+        /// <summary>
+        /// Account created.
+        /// </summary>
+        AccountCreated,
+
+        /// <summary>
+        /// Account updated.
+        /// </summary>
+        AccountUpdated,
+
+        /// <summary>
+        /// Account deleted.
+        /// </summary>
+        AccountDeleted,
+
+        /// <summary>
+        /// Tenant nuked.
+        /// </summary>
+        TenantNuked,
+
+        /// <summary>
+        /// Tenant nuke incomplete.
+        /// </summary>
+        TenantNukeIncomplete,
+
+        /// <summary>
+        /// User nuked.
+        /// </summary>
+        UserNuked
+    }
+}

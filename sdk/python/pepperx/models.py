@@ -31,6 +31,7 @@ class ApiError(str, Enum):
     COMMAND_ERROR = "CommandError"
     COMMAND_NOT_ALLOWED = "CommandNotAllowed"
     NOT_AUTHORIZED = "NotAuthorized"
+    FORBIDDEN = "Forbidden"
     TOO_MANY_REQUESTS = "TooManyRequests"
 
     @staticmethod

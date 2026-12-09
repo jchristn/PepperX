@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 from .models import ApiError
+
+if TYPE_CHECKING:
+    from .warden_models import WardenTenantNukeResult
 
 _JSON_PATH = re.compile(r"\(at (\$[^)]*)\)\s*$")
 
@@ -103,3 +108,57 @@ def create_error(
     """Build the most specific :class:`PepperXError` subclass for a server classification."""
     cls = _ERROR_TYPES.get(error_type, PepperXError)
     return cls(error_type, status_code, message, body)
+
+
+_STATUS_TYPES: dict[int, ApiError] = {
+    400: ApiError.BAD_REQUEST,
+    401: ApiError.NOT_AUTHORIZED,
+    403: ApiError.FORBIDDEN,
+    404: ApiError.NOT_FOUND,
+    409: ApiError.CONFLICT,
+    413: ApiError.TOO_LARGE,
+    429: ApiError.TOO_MANY_REQUESTS,
+    501: ApiError.NOT_IMPLEMENTED,
+}
+
+
+def error_type_for_status(status_code: int) -> ApiError:
+    """The :class:`ApiError` classification for an HTTP status (``INTERNAL_ERROR`` when none fits)."""
+    return _STATUS_TYPES.get(status_code, ApiError.INTERNAL_ERROR)
+
+
+class WardenError(PepperXError):
+    """Raised when PepperX.Warden's management API returns an error.
+
+    ``code`` is Warden's stable error string (for example ``AuthorizationDenied``, ``Protected``, or
+    ``ConfirmationRequired``); ``error_type`` is derived from the status code (403 is ``FORBIDDEN``). ``details`` is
+    the raw ``details`` JSON, when the server sent one.
+    """
+
+    def __init__(
+        self,
+        status_code: int,
+        code: str,
+        message: str,
+        request_id: str | None = None,
+        trace_id: str | None = None,
+        details: Any = None,
+        body: str | None = None,
+    ) -> None:
+        super().__init__(error_type_for_status(status_code), status_code, message, body)
+        self.code = code
+        self.request_id = request_id
+        self.trace_id = trace_id
+        self.details = details
+
+    def __str__(self) -> str:
+        return f"{self.code} ({self.status_code}): {self.message}"
+
+    @property
+    def nuke_result(self) -> WardenTenantNukeResult | None:
+        """For ``TenantNukeIncomplete``, the partial :class:`~pepperx.WardenTenantNukeResult`; otherwise None."""
+        if self.code != "TenantNukeIncomplete" or not isinstance(self.details, Mapping):
+            return None
+        from .warden_models import WardenTenantNukeResult
+
+        return WardenTenantNukeResult.from_wire(self.details)

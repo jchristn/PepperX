@@ -22,6 +22,7 @@ export type ApiError =
   | 'CommandError'
   | 'CommandNotAllowed'
   | 'NotAuthorized'
+  | 'Forbidden'
   | 'TooManyRequests';
 
 /** The node's mode: `Durable` (PostgreSQL and extent files) or `Memory` (in memory, not persisted). */

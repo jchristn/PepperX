@@ -16,6 +16,7 @@ const KNOWN_ERRORS: readonly string[] = [
   'CommandError',
   'CommandNotAllowed',
   'NotAuthorized',
+  'Forbidden',
   'TooManyRequests',
 ];
 
