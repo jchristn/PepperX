@@ -117,6 +117,17 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             return McpOutcome.Answer(McpJsonRpc.Result(message.Id, McpJsonRpc.ToolResult(structured)));
         }
 
+        private static string Arguments(McpMessage message)
+        {
+            // The node's (Voltaic's) prefix for an argument validation message, so Warden's own checks read the same.
+            return "Tool '" + (message.ToolName ?? String.Empty) + "' arguments";
+        }
+
+        private static string Missing(McpMessage message, string property)
+        {
+            return Arguments(message) + " is missing required property '" + property + "'.";
+        }
+
         private static McpOutcome ToolError(McpMessage message, string? error, string text)
         {
             return McpOutcome.Answer(McpJsonRpc.Result(message.Id, McpJsonRpc.ToolError(error, text)));
@@ -138,7 +149,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         private async Task<McpOutcome> CreateAsync(McpMessage message, JsonObject args, OperationScope scope, McpRequestState state, RequestContext context, CancellationToken token)
         {
             string? name = RestPayload.GetString(args, "name") ?? RestPayload.GetString(args, "container");
-            if (String.IsNullOrEmpty(name)) return ToolError(message, "BadRequest", "name is required.");
+            if (String.IsNullOrEmpty(name)) return ToolError(message, "BadRequest", Missing(message, "name"));
             JsonObject body = new JsonObject();
             JsonNode? tags = RestPayload.Get(args, "tags");
             if (tags != null) body["Tags"] = tags.DeepClone();
@@ -154,7 +165,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         private async Task<McpOutcome> DeleteAsync(McpMessage message, JsonObject args, OperationScope scope, McpRequestState state, RequestContext context, CancellationToken token)
         {
             string? name = RestPayload.GetString(args, "container");
-            if (String.IsNullOrEmpty(name)) return ToolError(message, "BadRequest", "container is required.");
+            if (String.IsNullOrEmpty(name)) return ToolError(message, "BadRequest", Missing(message, "container"));
             JsonValue? forceValue = RestPayload.Get(args, "force") as JsonValue;
             bool force = forceValue != null && forceValue.GetValueKind() == JsonValueKind.True;
             FrontendContainer? existing = await _Surface.Namespace.ResolveAsync(context.TenantId!, name, token).ConfigureAwait(false);
@@ -172,7 +183,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             if (!decision.IsPermitted) return Denied(message, context, scope, decision);
             foreach (KeyValuePair<string, JsonNode?> property in args)
             {
-                if (!_ListArguments.Contains(property.Key)) return ToolError(message, "BadRequest", "Arguments have unexpected property '" + property.Key + "'.");
+                if (!_ListArguments.Contains(property.Key)) return ToolError(message, "BadRequest", Arguments(message) + " has unexpected property '" + property.Key + "'; the schema does not allow additional properties.");
             }
 
             ContainerListQuery query = new ContainerListQuery();
@@ -189,8 +200,8 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             if (!decision.IsPermitted) return Denied(message, context, scope, decision);
             bool valid;
             List<string>? names = RestPayload.GetStrings(args, "containers", out valid);
-            if (!valid) return ToolError(message, "BadRequest", "containers must be an array of strings.");
-            if (names != null && names.Count > _MaxNames) return ToolError(message, "BadRequest", "containers accepts at most 1000 names.");
+            if (!valid) return ToolError(message, "BadRequest", Arguments(message) + ".containers must be a JSON array of strings.");
+            if (names != null && names.Count > _MaxNames) return ToolError(message, "BadRequest", Arguments(message) + ".containers must contain at most " + _MaxNames + " items.");
             List<FrontendContainer> all = await _Surface.TenantContainersAsync(context.TenantId!, token).ConfigureAwait(false);
             List<FrontendContainer> readable = await _Surface.PermittedAsync(context, decision.Bypass, all, ResourceTypeEnum.Object, OperationTypeEnum.Read, false, token).ConfigureAwait(false);
             List<FrontendContainer> selected = ContainerSelection.Select(readable, names);
@@ -231,7 +242,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
 
             bool valid;
             List<string>? names = RestPayload.GetStrings(args, "containers", out valid);
-            if (!valid) return ToolError(message, "BadRequest", "containers must be an array of strings.");
+            if (!valid) return ToolError(message, "BadRequest", Arguments(message) + ".containers must be a JSON array of strings.");
             List<FrontendContainer> selected;
             if (names != null && names.Count > 0) selected = ContainerSelection.Select(readable, names);
             else if (single != null) selected = new List<FrontendContainer> { single };
@@ -281,8 +292,8 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             if (!decision.IsPermitted) return Denied(message, context, scope, decision);
             bool valid;
             List<string>? names = RestPayload.GetStrings(args, "containers", out valid);
-            if (!valid) return ToolError(message, "BadRequest", "containers must be an array of strings.");
-            if (names != null && names.Count > _MaxNames) return ToolError(message, "BadRequest", "containers accepts at most 1000 names.");
+            if (!valid) return ToolError(message, "BadRequest", Arguments(message) + ".containers must be a JSON array of strings.");
+            if (names != null && names.Count > _MaxNames) return ToolError(message, "BadRequest", Arguments(message) + ".containers must contain at most " + _MaxNames + " items.");
             string? singleName = RestPayload.GetString(args, "container");
             List<FrontendContainer> all = await _Surface.TenantContainersAsync(context.TenantId!, token).ConfigureAwait(false);
             List<FrontendContainer> readable = await _Surface.PermittedAsync(context, decision.Bypass, all, ResourceTypeEnum.Backup, OperationTypeEnum.Read, true, token).ConfigureAwait(false);
@@ -306,7 +317,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         private async Task<McpOutcome> BackupByIdAsync(McpMessage message, JsonObject args, OperationScope scope, McpRequestState state, RequestContext context, CancellationToken token)
         {
             string? id = RestPayload.GetString(args, "backupId");
-            if (String.IsNullOrEmpty(id)) return ToolError(message, "BadRequest", "backupId is required.");
+            if (String.IsNullOrEmpty(id)) return ToolError(message, "BadRequest", Missing(message, "backupId"));
             BackendResult read = await _Surface.Node.SendAsync(HttpMethod.Get, "/v1.0/backups/" + Uri.EscapeDataString(id), null, "backup.read", token).ConfigureAwait(false);
             if (read.Outcome == BackendOutcomeEnum.NotFound) return ToolError(message, "NotFound", "The backup does not exist.");
             if (read.Outcome == BackendOutcomeEnum.Unavailable) return ToolError(message, "BackendUnavailable", "The node did not answer.");
@@ -368,7 +379,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         private async Task<McpOutcome> ContainerToolAsync(McpMessage message, JsonObject args, OperationScope scope, McpRequestState state, RequestContext context, CancellationToken token)
         {
             string? name = RestPayload.GetString(args, "container");
-            if (String.IsNullOrEmpty(name)) return ToolError(message, "BadRequest", "container is required.");
+            if (String.IsNullOrEmpty(name)) return ToolError(message, "BadRequest", Missing(message, "container"));
             string tenantId = context.TenantId!;
             List<OperationScope> scopes = new List<OperationScope>();
             if (scope.IsPayloadDependent)

@@ -144,6 +144,9 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal("images", Names(Structured(reply), "Name"), "tenant B lists only its own: " + reply);
                     reply = await CallAsync(http, mcp, adminA, sessionA, 12, "pepperx_container_list", "{\"ordering\":\"x\"}", ct).ConfigureAwait(false);
                     Check.True(IsToolError(reply), "an unexpected list argument is refused: " + reply);
+                    Check.True(reply.Body.Contains("pepperx_container_list", StringComparison.Ordinal) && reply.Body.Contains("arguments has unexpected property", StringComparison.Ordinal) && reply.Body.Contains("the schema does not allow additional properties", StringComparison.Ordinal), "in the node's wording: " + reply);
+                    reply = await CallAsync(http, mcp, adminA, sessionA, 12, "pepperx_container_delete", "{}", ct).ConfigureAwait(false);
+                    Check.True(IsToolError(reply) && reply.Body.Contains("arguments is missing required property", StringComparison.Ordinal), "a missing argument reads like the node's: " + reply);
 
                     // Search: narrowed to the caller's containers.
                     reply = await CallAsync(http, mcp, adminA, sessionA, 13, "pepperx_search", "{}", ct).ConfigureAwait(false);
