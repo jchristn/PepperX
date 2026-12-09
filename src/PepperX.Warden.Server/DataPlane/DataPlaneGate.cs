@@ -9,6 +9,7 @@ namespace PepperX.Warden.Server.DataPlane
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
+    using PepperX.Warden.Server.Routes;
     using PepperX.Warden.Server.Security;
     using PepperX.Warden.Server.Serialization;
     using Switchboard.Core;
@@ -22,15 +23,18 @@ namespace PepperX.Warden.Server.DataPlane
     {
         private readonly ConcurrentDictionary<string, Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>>> _Handlers = new ConcurrentDictionary<string, Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>>>(StringComparer.Ordinal);
         private readonly TokenApi? _Tokens;
+        private readonly HealthRoutes? _Health;
         private readonly WardenSerializer _Serializer = new WardenSerializer();
 
         /// <summary>
         /// Instantiate.
         /// </summary>
         /// <param name="tokens">Token API served on the REST port, or null.</param>
-        public DataPlaneGate(TokenApi? tokens)
+        /// <param name="health">Health and readiness answers for the REST data port (W1.8), or null.</param>
+        public DataPlaneGate(TokenApi? tokens, HealthRoutes? health = null)
         {
             _Tokens = tokens;
+            _Health = health;
         }
 
         /// <summary>
@@ -55,6 +59,12 @@ namespace PepperX.Warden.Server.DataPlane
         {
             ArgumentNullException.ThrowIfNull(context);
             string key = context.HandlerKey ?? String.Empty;
+            if (key == DataPlaneIds.RestHandler && _Health != null)
+            {
+                HealthAnswer? probe = await _Health.AnswerAsync(context.Method, context.Path, token).ConfigureAwait(false);
+                if (probe != null) return GatewayDecision.Respond(probe.StatusCode, PepperX.Warden.Core.Constants.JsonContentType, _Serializer.SerializeJson(probe.Body));
+            }
+
             if (key == DataPlaneIds.RestHandler && _Tokens != null && TokenApi.IsTokenRoute(context.Method.ToUpperInvariant(), context.Path))
             {
                 RequestContext request = GatewayRequestBuilder.Context(context, ProtocolEnum.Rest);

@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Server.Routes
 {
     using System;
+    using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core;
     using PepperX.Warden.Core.Responses;
@@ -56,7 +57,22 @@ namespace PepperX.Warden.Server.Routes
                 .WithResponse(503, OpenApiResponseMetadata.Create("Not ready")));
         }
 
-        private async Task<object> GetHealthAsync(ApiRequest request)
+        /// <summary>
+        /// Answer a health or readiness probe, for the management port and the REST data port (W1.8).
+        /// </summary>
+        /// <param name="method">HTTP method.</param>
+        /// <param name="path">Path without the query.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The answer, or null when the request is not a <c>GET</c> on a probe path.</returns>
+        public async Task<HealthAnswer?> AnswerAsync(string method, string path, CancellationToken token = default)
+        {
+            if (!String.Equals(method, "GET", StringComparison.OrdinalIgnoreCase)) return null;
+            if (String.Equals(path, Constants.HealthPath, StringComparison.OrdinalIgnoreCase)) return await HealthAsync(token).ConfigureAwait(false);
+            if (String.Equals(path, Constants.ReadyPath, StringComparison.OrdinalIgnoreCase)) return await ReadyAsync(token).ConfigureAwait(false);
+            return null;
+        }
+
+        private async Task<HealthAnswer> HealthAsync(CancellationToken token)
         {
             HealthReport report = new HealthReport();
             report.StartTimeUtc = _StartUtc;
@@ -64,22 +80,35 @@ namespace PepperX.Warden.Server.Routes
             IReadinessCheck? check = _Liveness();
             if (check != null)
             {
-                ReadinessCheckResult result = await check.CheckAsync(request.CancellationToken).ConfigureAwait(false);
+                ReadinessCheckResult result = await check.CheckAsync(token).ConfigureAwait(false);
                 if (!result.Ready)
                 {
                     report.Status = "Unhealthy";
-                    request.Http.Response.StatusCode = 503;
+                    return new HealthAnswer(503, report);
                 }
             }
 
-            return report;
+            return new HealthAnswer(200, report);
+        }
+
+        private async Task<HealthAnswer> ReadyAsync(CancellationToken token)
+        {
+            ReadinessReport report = await _Readiness.CheckAsync(token).ConfigureAwait(false);
+            return new HealthAnswer(report.Ready ? 200 : 503, report);
+        }
+
+        private async Task<object> GetHealthAsync(ApiRequest request)
+        {
+            HealthAnswer answer = await HealthAsync(request.CancellationToken).ConfigureAwait(false);
+            request.Http.Response.StatusCode = answer.StatusCode;
+            return answer.Body;
         }
 
         private async Task<object> GetReadyAsync(ApiRequest request)
         {
-            ReadinessReport report = await _Readiness.CheckAsync(request.CancellationToken).ConfigureAwait(false);
-            request.Http.Response.StatusCode = report.Ready ? 200 : 503;
-            return report;
+            HealthAnswer answer = await ReadyAsync(request.CancellationToken).ConfigureAwait(false);
+            request.Http.Response.StatusCode = answer.StatusCode;
+            return answer.Body;
         }
     }
 }

@@ -103,6 +103,7 @@ namespace PepperX.Warden.Server
         private AuthzVersionMonitor? _AuthzMonitor = null;
         private SharedStoreAuthzChannel? _AuthzChannel = null;
         private EffectivePermissionResolver? _Resolver = null;
+        private HealthRoutes _HealthRoutes = null!;
         private ManagementRequestCapture? _Capture = null;
         private AccountingPruner? _Pruner = null;
         private WardenTelemetryExporter? _Telemetry = null;
@@ -140,6 +141,7 @@ namespace PepperX.Warden.Server
             Database = await DatabaseDriverFactory.CreateAndInitializeAsync(_Settings.Database, _Logging, token).ConfigureAwait(false);
             _Logging.Info(_Header + "database " + Database.DatabaseType + " at schema version " + Database.SchemaVersion);
             _DatabaseCheck = new DatabaseHealthCheck(Database);
+            _HealthRoutes = new HealthRoutes(_StartUtc, Readiness, () => _DatabaseCheck);
             Readiness.Add(_DatabaseCheck);
             StartAccounting(Database);
 
@@ -164,7 +166,7 @@ namespace PepperX.Warden.Server
             StartManagement();
             if (SwitchboardSettingsBuilder.AnyEnabled(_Settings))
             {
-                SwitchboardHost host = new SwitchboardHost(_Settings, _Logging, new DataPlaneGate(new TokenApi(Authentication, _Resolver)));
+                SwitchboardHost host = new SwitchboardHost(_Settings, _Logging, new DataPlaneGate(new TokenApi(Authentication, _Resolver), _HealthRoutes));
                 host.RequestCompleted = summary => RequestHistory?.RecordRequestCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
                 host.TcpSessionCompleted = summary => RequestHistory?.RecordTcpSessionCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
                 await host.StartAsync(token).ConfigureAwait(false);
@@ -227,7 +229,7 @@ namespace PepperX.Warden.Server
                 api.Tags.Add(new OpenApiTag { Name = "Request History", Description = "Captured requests and summaries" });
             });
 
-            new HealthRoutes(_StartUtc, Readiness, () => _DatabaseCheck).Register(_Management);
+            _HealthRoutes.Register(_Management);
             if (Authentication != null) new TokenRoutes(new TokenApi(Authentication, _Resolver), _Settings.Management.Ssl).Register(_Management);
             if (Database != null) new RequestHistoryRoutes(Database, _Settings.RequestHistory, ContextOf).Register(_Management);
             _Management.Start();

@@ -177,6 +177,17 @@ namespace Test.Shared.Suites.Warden
                         Check.Equal(401, (int)anonymous.StatusCode, "anonymous management route refused");
                     }
 
+                    using (HttpResponseMessage health = await http.GetAsync(rest + "/v1.0/api/health").ConfigureAwait(false))
+                    {
+                        Check.Equal(200, (int)health.StatusCode, "liveness on the REST data port");
+                    }
+
+                    using (HttpResponseMessage ready = await http.GetAsync(rest + "/v1.0/api/ready").ConfigureAwait(false))
+                    {
+                        string body = await ready.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        Check.True(body.Contains("\"checks\"", StringComparison.OrdinalIgnoreCase), "readiness report on the REST data port: " + body);
+                    }
+
                     using (HttpResponseMessage bad = await http.GetAsync(rest + "/v1.0/token").ConfigureAwait(false))
                     {
                         Check.Equal(401, (int)bad.StatusCode, "token validation without a token");

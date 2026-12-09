@@ -62,6 +62,23 @@ namespace Test.Shared.Suites.Warden
                         return Task.CompletedTask;
                     }),
 
+                    new TestCaseDescriptor("WardenSettings", "SyslogServers", "Syslog servers parse as host:port and bad entries are refused", _ =>
+                    {
+                        WardenSettings settings = new WardenSettings();
+                        settings.Logging.SyslogServers = new List<string> { "127.0.0.1:514", "logs.internal:1514" };
+                        Check.Equal(2, settings.Logging.SyslogServers.Count, "two servers");
+                        string host;
+                        int port;
+                        Check.True(WardenLoggingSettings.TryParseSyslogServer("logs.internal:1514", out host, out port), "parsed without resolving");
+                        Check.Equal("logs.internal", host, "host");
+                        Check.Equal(1514, port, "port");
+                        Check.Throws<ArgumentException>(() => settings.Logging.SyslogServers = new List<string> { "127.0.0.1" }, "no port");
+                        Check.Throws<ArgumentException>(() => settings.Logging.SyslogServers = new List<string> { "127.0.0.1:0" }, "port 0");
+                        Check.Throws<ArgumentException>(() => settings.Logging.SyslogServers = new List<string> { ":514" }, "no host");
+                        Check.Equal(2, settings.Logging.SyslogServers.Count, "refused lists leave the old value");
+                        return Task.CompletedTask;
+                    }),
+
                     new TestCaseDescriptor("WardenSettings", "NewFileGetsKeys", "A missing file is created with random keys", _ =>
                     {
                         string path = TempPath();

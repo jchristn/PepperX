@@ -58,7 +58,7 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | P4 | PepperX: RESP wire parser reusable from PepperX.Core | | In progress |
 | P5 | PepperX: container filters on analytics, backups, and request history | | Done |
 | P6 | PepperX: trusted forwarded client address on HTTP surfaces | | Done |
-| W1 | Projects, settings, host, and logging | W0 | In progress |
+| W1 | Projects, settings, host, and logging | W0 | Done |
 | W2 | Database layer: four providers and migrations | W1 | Done |
 | W3 | Identity model and identity services | W2 | Done |
 | W4 | Authentication | W3 | Done |
@@ -616,13 +616,13 @@ Log:
 
 ### W1. Projects, settings, host, and logging
 
-Status: In progress · Depends on: W0
+Status: Done · Depends on: W0
 
 - [x] W1.1 (claude, 2026-12-09) Create `src/PepperX.Warden.Core` (library) and `src/PepperX.Warden.Server` (executable `PepperX.Warden`),
       add both to `src/PepperX.sln`, inheriting `src/Directory.Build.props` (`net10.0`, nullable, warnings as errors).
       Core references `PepperX.Core` (for P3 and P4), Switchboard, SyslogLogging 2.4.2, PrettyId, Watson 8, and the
       database client libraries.
-- [ ] W1.2 Core layout per `BACKEND_ARCHITECTURE.md`: `Constants.cs`; `Database/` (`DatabaseDriverBase`,
+- [x] W1.2 (claude, 2026-12-09) Core layout per `BACKEND_ARCHITECTURE.md`: `Constants.cs`; `Database/` (`DatabaseDriverBase`,
       `DatabaseDriverFactory`, `DatabaseSettings`, `DatabaseTypeEnum`, `SchemaMigration`, `Interfaces/`, `Sqlite/`,
       `Mysql/`, `Postgresql/`, `SqlServer/`); `Enums/`; `Helpers/IdGenerator.cs`; `Models/`; `Requests/`;
       `Responses/`; `Security/`; `Services/`; `Protocols/` (one folder per data plane); `Telemetry/`.
@@ -654,7 +654,7 @@ Status: In progress · Depends on: W0
       it, with a warning on every start).
 - [x] W1.7 (claude, 2026-12-09) Graceful shutdown: readiness goes false, the edge stops sending, in-flight work drains (`Shutdown`
       settings), then Switchboard's `StopAsync` and process exit.
-- [ ] W1.8 Health: anonymous `GET /v1.0/api/health` (liveness: process up and database reachable) and
+- [x] W1.8 (claude, 2026-12-09) Health: anonymous `GET /v1.0/api/health` (liveness: process up and database reachable) and
       `GET /v1.0/api/ready` (readiness: database, at least one healthy node, shared state reachable, not draining)
       on the management port and on the REST data port.
 
@@ -681,6 +681,13 @@ Log:
   them land. W1.4's `Logging.SyslogServers` is stored but not yet wired to the logging module, and `Telemetry`
   is stored but exported only from W6.6. W1.8: the database check landed with W2; readiness gains the shared state check with W14.4, and both routes on the REST data port come with W14
   (the data-plane listener does not exist yet).
+- 2026-12-09 (closing W1): `Logging.SyslogServers` is wired. Entries are checked as `host:port` without DNS in the
+  setter; the bootstrapper resolves them at start, skips any that do not resolve with a warning, and always sets the
+  logging module's server list, so no implicit `127.0.0.1:514` default is used. Health and readiness also answer on
+  the REST data port: `HealthRoutes.AnswerAsync` serves both the management routes and `DataPlaneGate`. The
+  `Protocols/` folder of W1.2 appears with the first data plane (W8). Checked by hand: `dotnet run` with defaults
+  answers health on 9000 and 8000, listens on 8000 to 8004 and 6379, and stops on SIGTERM after the 5 s readiness
+  grace. Tests: `WardenSettings.SyslogServers`; health and readiness checks in `WardenDataPlane.EndToEnd`.
 
 ### W2. Database layer: four providers and migrations
 

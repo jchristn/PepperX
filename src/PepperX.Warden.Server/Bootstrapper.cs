@@ -3,6 +3,7 @@ namespace PepperX.Warden.Server
     using System;
     using System.Collections.Generic;
     using System.IO;
+    using System.Net.Sockets;
     using System.Runtime.InteropServices;
     using System.Threading;
     using System.Threading.Tasks;
@@ -90,6 +91,26 @@ namespace PepperX.Warden.Server
                 logging = new LoggingModule();
                 logging.Settings.EnableConsole = settings.ConsoleLogging;
             }
+
+            List<SyslogServer> servers = new List<SyslogServer>();
+            List<string> unresolved = new List<string>();
+            foreach (string entry in settings.SyslogServers)
+            {
+                string host;
+                int port;
+                if (!WardenLoggingSettings.TryParseSyslogServer(entry, out host, out port)) continue;
+                try
+                {
+                    servers.Add(new SyslogServer(host, port));
+                }
+                catch (SocketException)
+                {
+                    unresolved.Add(entry);
+                }
+            }
+
+            logging.Servers = servers;
+            foreach (string entry in unresolved) logging.Warn("[Bootstrapper] syslog server " + entry + " could not be resolved and is skipped");
 
             Severity minimum;
             if (Enum.TryParse(settings.MinimumSeverity, true, out minimum) && Enum.IsDefined(typeof(Severity), minimum))
