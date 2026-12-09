@@ -1,0 +1,94 @@
+namespace PepperX.Warden.Core.Services
+{
+    using System;
+    using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Security;
+    using PepperX.Warden.Core.Telemetry;
+
+    /// <summary>
+    /// Builds <see cref="AuditRecord"/> values from a <see cref="RequestContext"/> (W6.2), so every emitting call site
+    /// records the request, correlation, and trace IDs and the resolved principal, tenant, and authorization facts the
+    /// same way. Never copies secrets: only IDs, names of schemes and results, and the caller's reason text.
+    /// Thread-safe.
+    /// </summary>
+    public static class AuditRecordFactory
+    {
+        /// <summary>
+        /// Build a record of a request event.
+        /// </summary>
+        /// <param name="eventType">Event type.</param>
+        /// <param name="context">Request context.</param>
+        /// <returns>The record, not yet stored. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
+        public static AuditRecord FromContext(AuditEventTypeEnum eventType, RequestContext context)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            AuthenticationContext authn = context.Authentication;
+            AuthorizationContext authz = context.Authorization;
+
+            AuditRecord record = new AuditRecord();
+            record.EventType = eventType;
+            record.RequestId = context.RequestId;
+            record.CorrelationId = String.IsNullOrEmpty(context.CorrelationId) ? context.RequestId : context.CorrelationId;
+            record.TraceId = context.TraceId ?? WardenTelemetry.CurrentTraceId();
+            record.Protocol = context.Protocol;
+            record.AuthScheme = authn.Scheme;
+            record.PrincipalType = authn.PrincipalType;
+            record.PrincipalId = authn.PrincipalId ?? PrincipalIdOf(authn);
+            record.SessionId = authn.SessionId;
+            record.TenantId = context.TenantId ?? authn.Tenant?.Id ?? authn.User?.TenantId ?? authn.Credential?.TenantId;
+            record.ResourceId = authz.ResourceId;
+            record.UserId = context.UserId;
+            record.CredentialId = authn.Credential?.Id;
+            record.RequestType = context.RequestType;
+            record.HttpMethod = String.IsNullOrEmpty(context.Method) ? null : context.Method;
+            record.UrlPath = PathOf(context);
+            record.SourceIp = context.SourceIp;
+            record.AuthenticationResult = authn.Result == AuthenticationResultEnum.None ? null : authn.Result;
+            record.AuthorizationResult = authz.Result == AuthorizationResultEnum.None ? null : authz.Result;
+            record.DenialReason = authn.Result != AuthenticationResultEnum.Success && authn.Result != AuthenticationResultEnum.None ? authn.FailureReason : null;
+            record.BypassReason = authz.Bypass;
+            record.RequiredPermission = authz.OperationType?.ToString();
+            record.ResourceType = authz.ResourceType?.ToString();
+            record.CreatedUtc = DateTime.UtcNow;
+            record.LastUpdateUtc = record.CreatedUtc;
+            return record;
+        }
+
+        /// <summary>
+        /// Build a record of an event that has no request (a restart, a reconciler finding, a scheduled change).
+        /// </summary>
+        /// <param name="eventType">Event type.</param>
+        /// <param name="tenantId">Tenant the event concerns, or null for a platform event.</param>
+        /// <param name="description">Short description (up to 256 characters are kept), or null.</param>
+        /// <returns>The record, not yet stored. Never null.</returns>
+        public static AuditRecord System(AuditEventTypeEnum eventType, string? tenantId, string? description)
+        {
+            AuditRecord record = new AuditRecord();
+            record.EventType = eventType;
+            record.TenantId = tenantId;
+            record.StatusDescription = description;
+            record.TraceId = WardenTelemetry.CurrentTraceId();
+            record.CreatedUtc = DateTime.UtcNow;
+            record.LastUpdateUtc = record.CreatedUtc;
+            return record;
+        }
+
+        private static string? PrincipalIdOf(AuthenticationContext authn)
+        {
+            if (authn.PrincipalType == PrincipalTypeEnum.Administrator) return authn.Administrator?.Id;
+            if (authn.PrincipalType == PrincipalTypeEnum.Credential) return authn.Credential?.Id;
+            if (authn.PrincipalType == PrincipalTypeEnum.User) return authn.User?.Id;
+            return null;
+        }
+
+        private static string? PathOf(RequestContext context)
+        {
+            if (!String.IsNullOrEmpty(context.Url.Path)) return context.Url.Path;
+            if (String.IsNullOrEmpty(context.RawUrl)) return null;
+            int query = context.RawUrl.IndexOf('?');
+            return query >= 0 ? context.RawUrl.Substring(0, query) : context.RawUrl;
+        }
+    }
+}

@@ -69,8 +69,52 @@ namespace PepperX.Warden.Server.Settings
             }
         }
 
+        /// <summary>
+        /// Entries the write queue holds before new ones are dropped and counted
+        /// (<c>warden_history_dropped_total</c>). Default 10000, minimum 1, maximum 1000000. Applies at start.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 1 to 1000000.</exception>
+        public int QueueCapacity
+        {
+            get
+            {
+                return _QueueCapacity;
+            }
+            set
+            {
+                if (value < 1 || value > 1000000) throw new ArgumentOutOfRangeException(nameof(QueueCapacity), "QueueCapacity must be between 1 and 1000000.");
+                _QueueCapacity = value;
+            }
+        }
+
+        /// <summary>
+        /// Minutes between retention passes over request history and audit records. Default 60, minimum 1, maximum
+        /// 1440. Applies at start.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 1 to 1440.</exception>
+        public int PruneIntervalMinutes
+        {
+            get
+            {
+                return _PruneIntervalMinutes;
+            }
+            set
+            {
+                if (value < 1 || value > 1440) throw new ArgumentOutOfRangeException(nameof(PruneIntervalMinutes), "PruneIntervalMinutes must be between 1 and 1440.");
+                _PruneIntervalMinutes = value;
+            }
+        }
+
+        /// <summary>
+        /// Whether the anonymous health and readiness probes are recorded. Default false: the edge and the orchestrator
+        /// probe every few seconds, and those entries would crowd out real requests.
+        /// </summary>
+        public bool CaptureHealthChecks { get; set; } = false;
+
         private int _MaxBodyBytes = 65536;
         private int _RetentionDays = 30;
         private double _DataPlaneSampleRate = 1.0;
+        private int _QueueCapacity = 10000;
+        private int _PruneIntervalMinutes = 60;
     }
 }

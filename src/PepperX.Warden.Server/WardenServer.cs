@@ -6,14 +6,17 @@ namespace PepperX.Warden.Server
     using System.Threading.Tasks;
     using PepperX.Warden.Core;
     using PepperX.Warden.Core.Database;
+    using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Core.SharedState;
     using PepperX.Warden.Server.DataPlane;
+    using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server.Routes;
     using PepperX.Warden.Server.Security;
     using PepperX.Warden.Server.Serialization;
+    using PepperX.Warden.Server.Services;
     using PepperX.Warden.Server.Settings;
     using SyslogLogging;
     using WatsonWebserver;
@@ -70,6 +73,19 @@ namespace PepperX.Warden.Server
         public AuthorizationEvaluator? Authorization { get; private set; } = null;
 
         /// <summary>
+        /// The audit service (W6.1, W6.2), created by <see cref="RunAsync"/> with the database. Null before then.
+        /// Authentication, authorization, and the container namespace record their events through it.
+        /// </summary>
+        public AuditService? Audit { get; private set; } = null;
+
+        /// <summary>
+        /// The request history recorder (W6.4), created by <see cref="RunAsync"/> with the database. Null before then.
+        /// The management PostRouting hook feeds it; W14's Switchboard host calls its <c>RecordRequestCompleted</c> and
+        /// <c>RecordTcpSessionCompleted</c>.
+        /// </summary>
+        public RequestHistoryRecorder? RequestHistory { get; private set; } = null;
+
+        /// <summary>
         /// Raised once the management listener accepts requests. Used by tests and the bootstrapper.
         /// </summary>
         public event EventHandler? Started;
@@ -85,6 +101,9 @@ namespace PepperX.Warden.Server
         private static readonly TimeSpan _PruneInterval = TimeSpan.FromMinutes(5);
         private DateTime _LastPruneUtc = DateTime.MinValue;
         private AuthzVersionMonitor? _AuthzMonitor = null;
+        private ManagementRequestCapture? _Capture = null;
+        private AccountingPruner? _Pruner = null;
+        private WardenTelemetryExporter? _Telemetry = null;
         private bool _Disposed = false;
 
         /// <summary>
@@ -115,10 +134,13 @@ namespace PepperX.Warden.Server
         {
             ObjectDisposedException.ThrowIf(_Disposed, this);
 
+            _Telemetry = WardenTelemetryExporter.Start(_Settings.Telemetry, Environment.MachineName, _Logging);
             Database = await DatabaseDriverFactory.CreateAndInitializeAsync(_Settings.Database, _Logging, token).ConfigureAwait(false);
             _Logging.Info(_Header + "database " + Database.DatabaseType + " at schema version " + Database.SchemaVersion);
             _DatabaseCheck = new DatabaseHealthCheck(Database);
             Readiness.Add(_DatabaseCheck);
+            StartAccounting(Database);
+
             if (_Settings.SharedState.Enabled)
             {
                 SharedStore = new RespSharedStore(_Settings.Backend.NodeHostname, _Settings.Backend.RespPort, _Settings.SharedState.Container);
@@ -172,6 +194,9 @@ namespace PepperX.Warden.Server
             StopManagement();
             _NodeCheck.Dispose();
             _AuthzMonitor?.Dispose();
+            _Pruner?.Dispose();
+            RequestHistory?.Dispose();
+            Interlocked.Exchange(ref _Telemetry, null)?.Dispose();
             Database?.Dispose();
         }
 
@@ -184,6 +209,7 @@ namespace PepperX.Warden.Server
             _Management = new Webserver(webserverSettings, DefaultRouteAsync);
             _Management.Serializer = new WardenWatsonSerializer();
             _Management.Routes.PreRouting = PreRoutingAsync;
+            _Management.Routes.PostRouting = PostRoutingAsync;
             _Management.UseOpenApi(api =>
             {
                 api.Info.Title = Constants.ProductName + " Management API";
@@ -192,10 +218,12 @@ namespace PepperX.Warden.Server
                 api.EnableSwaggerUi = true;
                 api.Tags.Add(new OpenApiTag { Name = "Health", Description = "Liveness and readiness" });
                 api.Tags.Add(new OpenApiTag { Name = "Authentication", Description = "Session tokens and the current caller" });
+                api.Tags.Add(new OpenApiTag { Name = "Request History", Description = "Captured requests and summaries" });
             });
 
             new HealthRoutes(_StartUtc, Readiness, () => _DatabaseCheck).Register(_Management);
             if (Authentication != null) new TokenRoutes(new TokenApi(Authentication), _Settings.Management.Ssl).Register(_Management);
+            if (Database != null) new RequestHistoryRoutes(Database, _Settings.RequestHistory, ContextOf).Register(_Management);
             _Management.Start();
         }
 
@@ -235,7 +263,10 @@ namespace PepperX.Warden.Server
             }
 
             SharedStore?.Dispose();
+            if (_Pruner != null) await _Pruner.DisposeAsync().ConfigureAwait(false);
+            if (RequestHistory != null) await RequestHistory.StopAsync(TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
             if (Database != null) await Database.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+            Interlocked.Exchange(ref _Telemetry, null)?.Dispose();
             _Logging.Info(_Header + "stopped");
         }
 
@@ -324,8 +355,53 @@ namespace PepperX.Warden.Server
             }
         }
 
+        private void StartAccounting(DatabaseDriverBase database)
+        {
+            Audit = new AuditService(database, _Logging);
+
+            RequestHistoryOptions options = new RequestHistoryOptions();
+            options.Enabled = _Settings.RequestHistory.Enabled;
+            options.CaptureDataPlaneBodies = _Settings.RequestHistory.CaptureDataPlaneBodies;
+            options.MaxBodyBytes = _Settings.RequestHistory.MaxBodyBytes;
+            options.DataPlaneSampleRate = _Settings.RequestHistory.DataPlaneSampleRate;
+            options.QueueCapacity = _Settings.RequestHistory.QueueCapacity;
+            RequestHistory = new RequestHistoryRecorder(database.RequestHistory, options, _Logging);
+            RequestHistory.Start();
+            _Capture = new ManagementRequestCapture(RequestHistory, _Settings.RequestHistory);
+
+            _Pruner = new AccountingPruner(database, () => _Settings.RequestHistory.RetentionDays, () => _Settings.Audit.RetentionDays, _Logging);
+            _Pruner.Interval = TimeSpan.FromMinutes(_Settings.RequestHistory.PruneIntervalMinutes);
+            _Pruner.Start();
+        }
+
+        private static RequestContext? ContextOf(HttpContextBase context)
+        {
+            return context.Metadata as RequestContext;
+        }
+
+        private Task PostRoutingAsync(HttpContextBase context)
+        {
+            try
+            {
+                context.Timestamp.End = DateTime.UtcNow;
+                if (context.Request.Method != HttpMethod.OPTIONS)
+                {
+                    WardenTelemetry.RecordRequest(ProtocolEnum.Management, WardenTelemetry.OutcomeOf(context.Response.StatusCode));
+                }
+
+                _Capture?.Capture(context);
+            }
+            catch (Exception ex)
+            {
+                _Logging.Debug(_Header + "post-routing raised " + ex.GetType().Name + ": " + ex.Message);
+            }
+
+            return Task.CompletedTask;
+        }
+
         private static Task PreRoutingAsync(HttpContextBase context)
         {
+            context.Timestamp.Start = DateTime.UtcNow;
             context.Response.ContentType = Constants.JsonContentType;
             context.Response.Headers.Add("Access-Control-Allow-Origin", "*");
             return Task.CompletedTask;

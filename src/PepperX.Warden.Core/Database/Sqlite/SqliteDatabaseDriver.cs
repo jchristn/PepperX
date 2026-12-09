@@ -78,6 +78,8 @@ namespace PepperX.Warden.Core.Database.Sqlite
             AuthzVersions = new SqliteAuthzVersionMethods(this);
             RequestNonces = new SqliteRequestNonceMethods(this);
             Leases = new SqliteLeaseMethods(this);
+            AuditRecords = new SqliteAuditRecordMethods(this);
+            RequestHistory = new SqliteRequestHistoryMethods(this);
         }
 
         /// <inheritdoc />

@@ -107,6 +107,16 @@ namespace PepperX.Warden.Core.Database
         public ILeaseMethods Leases { get; protected set; } = null!;
 
         /// <summary>
+        /// Audit records (W6.1).
+        /// </summary>
+        public IAuditRecordMethods AuditRecords { get; protected set; } = null!;
+
+        /// <summary>
+        /// Request history (W6.3).
+        /// </summary>
+        public IRequestHistoryMethods RequestHistory { get; protected set; } = null!;
+
+        /// <summary>
         /// Instantiate the driver.
         /// </summary>
         /// <param name="settings">Database settings.</param>

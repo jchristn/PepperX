@@ -43,6 +43,13 @@ All notable changes to PepperX are documented here. The format follows
   ceiling on credentials. An operation scope map classifies every PepperX REST route, S3 operation, WebSocket
   operation, MCP tool, and RESP command; unknown commands are denied. Effective permissions are cached and
   invalidated through per-tenant version counters polled every second. Not wired to traffic yet.
+- **PepperX.Warden accounting (W6).** An audit store and `AuditService` with an event kind for every
+  authentication, session, identity, RBAC, authorization, settings, and container event, recorded with request,
+  correlation, and trace IDs. Request history on all four databases, with redacted headers, URLs, and JSON bodies,
+  a bounded write queue that drops (and counts) instead of blocking, hourly pruning, and data-plane bodies off by
+  default (`RequestHistory.CaptureDataPlaneBodies`). The management port serves `/v1.0/api/request-history`
+  (list, enumerate, summary, read, delete, bulk delete) and records its own requests. Metrics and stage spans are
+  published under `PepperX.Warden` and exported over OTLP when `Telemetry` is configured.
 - **Trusted forwarded client addresses on HTTP.** `Rest.TrustedProxies`, `S3.TrustedProxies`,
   `Websocket.TrustedProxies`, and `Mcp.HttpTrustedProxies` (addresses or CIDR ranges, IPv4 and IPv6; environment
   `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`,
