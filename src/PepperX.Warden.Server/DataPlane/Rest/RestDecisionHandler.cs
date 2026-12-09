@@ -100,8 +100,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         }
 
         /// <summary>
-        /// Transform one forwarded response: backend names to frontend names in headers, and in bodies according to the
-        /// request's <see cref="RestRewriteModeEnum"/>.
+        /// Transform one forwarded response: the node's CORS headers replaced with Warden's policy, then backend names to
+        /// frontend names in headers, and in bodies according to the request's <see cref="RestRewriteModeEnum"/>.
         /// </summary>
         /// <param name="response">Response context.</param>
         /// <param name="token">Cancellation token.</param>
@@ -111,7 +111,9 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         {
             ArgumentNullException.ThrowIfNull(response);
             RestRequestState? state = response.State as RestRequestState;
-            if (state == null || state.Mode == RestRewriteModeEnum.None) return Task.CompletedTask;
+            if (state == null) return Task.CompletedTask;
+            CorsPolicy.ReplaceForwarded(response.Headers, Surface.CorsOrigins(), state.Origin, CorsPolicy.ExposedHeaders);
+            if (state.Mode == RestRewriteModeEnum.None) return Task.CompletedTask;
             Stopwatch watch = Stopwatch.StartNew();
             using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.RewriteOut))
             {
@@ -155,7 +157,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             bool error = response.StatusCode >= 400;
             if (state.Mode == RestRewriteModeEnum.ErrorsOnly && !error) return;
             string? text = response.GetBodyText();
-            string result = Surface.Rewriter.RewriteJson(text, state.Containers, !error && state.DropUnmapped);
+            string result = Surface.Rewriter.RewriteJson(text, state.Containers, !error && state.DropUnmapped, state.Target);
             if (!ReferenceEquals(result, text)) response.ReplaceBodyText(result, response.ContentType);
         }
 
@@ -309,7 +311,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             }
 
             int? respIndex = scope.ResourceType == ResourceTypeEnum.Container ? await Surface.RespIndexes.GetIndexAsync(tenantId, container.Id, token).ConfigureAwait(false) : null;
-            state.Touch(container, respIndex);
+            state.Target = state.Touch(container, respIndex);
             HashSet<string> checkedScopes = new HashSet<string>(StringComparer.Ordinal);
             foreach (OperationScope s in scopes)
             {

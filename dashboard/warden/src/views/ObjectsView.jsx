@@ -312,7 +312,11 @@ export default function ObjectsView() {
               {
                 key: 'download',
                 label: t('objects.downloadPayload'),
-                onClick: () => window.open(client.objectUrl(container, objectKeyOf(item)), '_blank', 'noopener'),
+                // Warden: a client that downloads with its own credentials does so; a plain link would answer 401.
+                onClick: () =>
+                  typeof client.downloadObject === 'function'
+                    ? void client.downloadObject(container, objectKeyOf(item)).catch((caught) => notify(caught.message, 'danger'))
+                    : window.open(client.objectUrl(container, objectKeyOf(item)), '_blank', 'noopener'),
                 ...gate,
               },
               { key: 'delete', label: t('common.delete'), variant: 'danger', onClick: () => setDeleteTarget(item), ...gate },

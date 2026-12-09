@@ -90,6 +90,20 @@ namespace Test.Shared.Suites.Warden
             Check.True(ReferenceEquals(untouched, rewriter.RewriteJson(untouched, map, true)) || rewriter.RewriteJson(untouched, map, true) == untouched, "bodies with no names unchanged");
             string notJson = rewriter.RewriteJson("container wx-0123456789abcdefghij missing", map, true);
             Check.Equal("container images missing", notJson, "non-JSON falls back to text");
+
+            // An object write's reply names no container: the node's ContainerId becomes the request's container's.
+            string write = "{\"ExtentId\":\"ext_1\",\"Key\":\"k1\",\"ContainerId\":\"ctr_node\",\"SizeBytes\":2}";
+            JsonObject written = (JsonObject)JsonNode.Parse(rewriter.RewriteJson(write, map, true))!;
+            Check.Equal(images.Id, written["ContainerId"]!.GetValue<string>(), "the only container's ID replaces the node's");
+            FrontendContainer archive = Container("archive", "wx-aaaaaaaaaaaaaaaaaaaa");
+            Dictionary<string, RestContainerRef> two = Map(images, archive);
+            RestContainerRef target = two["wx-aaaaaaaaaaaaaaaaaaaa"];
+            written = (JsonObject)JsonNode.Parse(rewriter.RewriteJson(write, two, true, target))!;
+            Check.Equal(archive.Id, written["ContainerId"]!.GetValue<string>(), "the request's container when several are named (a copy)");
+            string blank = rewriter.RewriteJson(write, two, true);
+            Check.False(blank.Contains("ctr_", StringComparison.Ordinal), "a backend ID with no known container is blanked: " + blank);
+            string keep = "{\"ContainerId\":\"" + images.Id + "\",\"Key\":\"k1\"}";
+            Check.Equal(images.Id, ((JsonObject)JsonNode.Parse(rewriter.RewriteJson(keep, two, true))!)["ContainerId"]!.GetValue<string>(), "Warden's own ID is kept");
             return Task.CompletedTask;
         }
 

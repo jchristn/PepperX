@@ -34,7 +34,7 @@ export default function ObjectValueModal({
   onChanged = null,
 }) {
   const { t } = useTranslation();
-  const { client } = useApp();
+  const { client, notify } = useApp();
   const [tab, setTab] = useState('value');
   const [loaded, setLoaded] = useState(null);
   const [revision, setRevision] = useState(0);
@@ -76,6 +76,16 @@ export default function ObjectValueModal({
           ) : null}
           {emptyKey ? (
             <button type="button" className="button-secondary" {...gate}>
+              <DownloadIcon size={16} />
+              {structured ? t('viewer.downloadEnvelope') : t('objects.downloadPayload')}
+            </button>
+          ) : typeof client.downloadObject === 'function' ? (
+            // Warden: a client that downloads with its own credentials gets a button; a plain link would answer 401.
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => void client.downloadObject(container, objectKey).catch((caught) => notify(caught.message, 'danger'))}
+            >
               <DownloadIcon size={16} />
               {structured ? t('viewer.downloadEnvelope') : t('objects.downloadPayload')}
             </button>

@@ -576,7 +576,7 @@ audited. A binding lives `dataPlane.mcpProtocol.sessionTtlSeconds` (3600) withou
 **Container names are your tenant's own.** Tenant A's `images` and tenant B's `images` are different containers;
 neither tenant can name, list, search, back up, or see analytics for the other's. `container` arguments (and
 `containers`, `sourceContainer`, `targetContainer`) are rewritten to the node's names, and results, the JSON text
-block, `structuredContent`, and error messages are rewritten back. Container `Id` values are Warden's (`wct_...`).
+block, `structuredContent`, and error messages are rewritten back. Container `Id` and object `ContainerId` values are Warden's (`wct_...`).
 Results of `pepperx_command`, `pepperx_transaction`, and `pepperx_object_read` are your data and pass as stored;
 only their errors are rewritten.
 
@@ -626,6 +626,12 @@ sends the session's requests there for `dataPlane.mcpProtocol.affinityTtlSeconds
 learned route is kept by each replica, not shared: a session that moves to another replica keeps working (its
 binding is shared) when that replica routes it to the same node, which a single node or a session-aware edge
 ensures.
+
+**CORS.** Warden answers `OPTIONS` preflights itself and applies its management port's CORS policy
+(`management.corsOrigins`, read live) to the preflight, to every answer it builds itself, and to every reply it
+forwards from a node, whose own CORS headers are replaced: `*` allows any origin, a listed origin is echoed back with
+`Vary: Origin`, and any other origin gets no CORS headers. `MCP-Session-Id` and `WWW-Authenticate` are exposed to
+scripts.
 
 | Code | HTTP | When |
 |---|---|---|

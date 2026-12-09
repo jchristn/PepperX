@@ -10,7 +10,9 @@ namespace PepperX.Warden.Server.DataPlane.Rest
     /// <summary>
     /// Rewrites PepperX REST response bodies for a tenant (W8.4): every JSON string or property name that is a backend
     /// container name the request may show becomes the frontend name; a container object's <c>Id</c> and
-    /// <c>RespDatabaseIndex</c> and an object's <c>ContainerId</c> become the tenant's; a string that looks like a
+    /// <c>RespDatabaseIndex</c> and an object's <c>ContainerId</c> become the tenant's (a backend container ID on an
+    /// object that names no container, such as an object write's reply, becomes the ID of the request's container, or
+    /// is blanked when that is not known); a string that looks like a
     /// backend name the request may not show is blanked, and an array element that names one directly is dropped.
     /// A string that only contains a backend name (an error message, a location) has it replaced as text, after JSON
     /// unescaping, so escapes such as <c>\u0027</c> cannot hide a name. Headers and bodies that are not JSON are
@@ -22,6 +24,11 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// The text that replaces a backend name the caller may not see in free text.
         /// </summary>
         public const string Hidden = "(hidden)";
+
+        /// <summary>
+        /// The prefix of a PepperX (backend) container ID. Warden's own container IDs use another prefix.
+        /// </summary>
+        public const string BackendIdPrefix = "ctr_";
 
         private static readonly JsonSerializerOptions _Write = new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
         private readonly string _Prefix;
@@ -62,6 +69,22 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// <exception cref="ArgumentNullException"><paramref name="containers"/> is null.</exception>
         public string RewriteJson(string? text, IReadOnlyDictionary<string, RestContainerRef> containers, bool dropUnmapped)
         {
+            return RewriteJson(text, containers, dropUnmapped, null);
+        }
+
+        /// <summary>
+        /// Rewrite a JSON body, naming the container the request addresses. A body that is not JSON is rewritten as text.
+        /// </summary>
+        /// <param name="text">Body text.</param>
+        /// <param name="containers">Backend name to the tenant's view, for every container the response may show.</param>
+        /// <param name="dropUnmapped">Drop array elements that name a backend container outside <paramref name="containers"/>.</param>
+        /// <param name="target">The container the request addresses, whose Warden ID replaces a backend container ID
+        /// on an object that names no container; null to use the only container of <paramref name="containers"/>, if
+        /// there is exactly one.</param>
+        /// <returns>The rewritten body, or the same instance when nothing changed. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="containers"/> is null.</exception>
+        public string RewriteJson(string? text, IReadOnlyDictionary<string, RestContainerRef> containers, bool dropUnmapped, RestContainerRef? target)
+        {
             ArgumentNullException.ThrowIfNull(containers);
             if (String.IsNullOrEmpty(text)) return text ?? String.Empty;
             if (!MayNameContainers(text, containers)) return text;
@@ -89,12 +112,12 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 return ReferenceEquals(embedded, s) ? text : JsonSerializer.Serialize(embedded, _Write);
             }
 
-            Visit(root, containers, dropUnmapped);
+            Visit(root, containers, dropUnmapped, target ?? Single(containers));
             return root.ToJsonString(_Write);
         }
 
         /// <summary>
-        /// Rewrite a parsed JSON node in place, with the rules of <see cref="RewriteJson"/>. A string scalar cannot be
+        /// Rewrite a parsed JSON node in place, with the rules of <see cref="RewriteJson(string?, IReadOnlyDictionary{string, RestContainerRef}, bool)"/>. A string scalar cannot be
         /// changed in place, so the node to keep is returned.
         /// </summary>
         /// <param name="node">Node, or null.</param>
@@ -119,7 +142,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 return ReferenceEquals(embedded, s) ? node : JsonValue.Create(embedded);
             }
 
-            Visit(node, containers, dropUnmapped);
+            Visit(node, containers, dropUnmapped, Single(containers));
             return node;
         }
 
@@ -178,6 +201,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         private bool MayNameContainers(string text, IReadOnlyDictionary<string, RestContainerRef> containers)
         {
             if (text.IndexOf(_Prefix, StringComparison.Ordinal) >= 0) return true;
+            if (text.IndexOf(BackendIdPrefix, StringComparison.Ordinal) >= 0) return true;
             foreach (string backend in containers.Keys)
             {
                 if (text.IndexOf(backend, StringComparison.Ordinal) >= 0) return true;
@@ -186,16 +210,30 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             return false;
         }
 
-        private bool Visit(JsonNode node, IReadOnlyDictionary<string, RestContainerRef> containers, bool dropUnmapped)
+        private static RestContainerRef? Single(IReadOnlyDictionary<string, RestContainerRef> containers)
+        {
+            if (containers.Count != 1) return null;
+            foreach (RestContainerRef view in containers.Values) return view;
+            return null;
+        }
+
+        private static bool IsBackendId(JsonNode? node)
+        {
+            JsonValue? scalar = node as JsonValue;
+            string? s = scalar == null ? null : StringOf(scalar);
+            return s != null && s.StartsWith(BackendIdPrefix, StringComparison.Ordinal);
+        }
+
+        private bool Visit(JsonNode node, IReadOnlyDictionary<string, RestContainerRef> containers, bool dropUnmapped, RestContainerRef? target)
         {
             JsonObject? obj = node as JsonObject;
-            if (obj != null) return VisitObject(obj, containers, dropUnmapped);
+            if (obj != null) return VisitObject(obj, containers, dropUnmapped, target);
             JsonArray? array = node as JsonArray;
-            if (array != null) VisitArray(array, containers, dropUnmapped);
+            if (array != null) VisitArray(array, containers, dropUnmapped, target);
             return false;
         }
 
-        private bool VisitObject(JsonObject obj, IReadOnlyDictionary<string, RestContainerRef> containers, bool dropUnmapped)
+        private bool VisitObject(JsonObject obj, IReadOnlyDictionary<string, RestContainerRef> containers, bool dropUnmapped, RestContainerRef? target)
         {
             bool foreign = false;
             RestContainerRef? named = null;
@@ -247,7 +285,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                     continue;
                 }
 
-                Visit(value, containers, dropUnmapped);
+                Visit(value, containers, dropUnmapped, target);
             }
 
             if (named != null)
@@ -257,10 +295,11 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             }
 
             if (owner != null && obj.ContainsKey("ContainerId")) obj["ContainerId"] = owner.Id;
+            else if (IsBackendId(obj["ContainerId"])) obj["ContainerId"] = !foreign && target != null ? target.Id : String.Empty;
             return foreign;
         }
 
-        private void VisitArray(JsonArray array, IReadOnlyDictionary<string, RestContainerRef> containers, bool dropUnmapped)
+        private void VisitArray(JsonArray array, IReadOnlyDictionary<string, RestContainerRef> containers, bool dropUnmapped, RestContainerRef? target)
         {
             for (int i = array.Count - 1; i >= 0; i--)
             {
@@ -283,7 +322,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                     continue;
                 }
 
-                bool foreign = Visit(item, containers, dropUnmapped);
+                bool foreign = Visit(item, containers, dropUnmapped, target);
                 if (foreign && dropUnmapped) array.RemoveAt(i);
             }
         }

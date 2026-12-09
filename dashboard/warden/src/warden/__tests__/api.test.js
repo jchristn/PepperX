@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildQuery, createTransport, fillPath, UNAUTHORIZED_EVENT, WardenApiError } from '../api/transport.js';
-import { toEnumerationQuery, toPage, MAX_RESULTS } from '../api/enumeration.js';
+import { listAll, toEnumerationQuery, toPage, MAX_RESULTS } from '../api/enumeration.js';
 import WardenApi, { ASSUMED_ROUTE_IDS, COLLECTIONS, WARDEN_ROUTES } from '../api/wardenApi.js';
 import { allows, can, roleBadge } from '../auth/access.js';
 import { refreshDelay } from '../auth/AuthContext.jsx';
@@ -97,6 +97,35 @@ describe('enumeration', () => {
     expect(toPage({ objects: [1], totalRecords: 9, endOfResults: false }).items).toEqual([1]);
     expect(toPage({ Objects: [2], TotalRecords: 4 }).totalRecords).toBe(4);
     expect(toPage(null)).toMatchObject({ items: [], totalRecords: 0, endOfResults: true });
+  });
+
+  it('lists every tenant across pages, advancing by what the server returned', async () => {
+    const all = Array.from({ length: 250 }, (_, index) => ({ id: `ten${index}`, name: `Tenant ${String(index).padStart(3, '0')}` }));
+    // The server clamps the page size to 100, below the 1000 asked for.
+    const fetchImpl = vi.fn(async (url) => {
+      const query = new URL(url).searchParams;
+      const skip = Number(query.get('skip'));
+      const max = Math.min(Number(query.get('maxResults')), 100);
+      const objects = all.slice(skip, skip + max);
+      return reply(200, { objects, totalRecords: all.length, endOfResults: skip + objects.length >= all.length });
+    });
+    const api = new WardenApi({ baseUrl: BASE, getToken: () => 't', fetchImpl });
+    const items = await listAll(api.collection('tenants').list, { ordering: 'NameAscending' });
+    expect(items).toHaveLength(250);
+    expect(items[249].id).toBe('ten249');
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    const first = new URL(fetchImpl.mock.calls[0][0]);
+    expect(first.pathname).toBe('/v1.0/tenants');
+    expect(first.searchParams.get('ordering')).toBe('NameAscending');
+    expect(new URL(fetchImpl.mock.calls[2][0]).searchParams.get('skip')).toBe('200');
+  });
+
+  it('stops listing at the limit and on an empty page', async () => {
+    const list = vi.fn(async (state, filters) => ({ items: [filters.skip, filters.skip + 1], totalRecords: 99, endOfResults: false }));
+    expect(await listAll(list, { limit: 5 })).toEqual([0, 1, 2, 3, 4]);
+    const empty = vi.fn(async () => ({ items: [], totalRecords: 10, endOfResults: false }));
+    expect(await listAll(empty)).toEqual([]);
+    expect(empty).toHaveBeenCalledTimes(1);
   });
 });
 

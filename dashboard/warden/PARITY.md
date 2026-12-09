@@ -35,6 +35,11 @@ These were changed in the copy on purpose and are not drift:
   `ApiClient` that adds the bearer token and `x-tenant-guid`). The views' absolute links (`/containers/x`,
   `/objects?...`) redirect under `/dashboard`. No copied file was edited for this. `Layout.jsx`, `Sidebar.jsx`,
   `Topbar.jsx`, `ConnectView.jsx`, `SetupWizard.jsx`, and the other PepperX views stay in place, unrouted.
+- Object downloads in `src/views/ObjectsView.jsx`, `src/components/ObjectModals.jsx` (`ObjectDetailModal`), and
+  `src/components/values/ObjectValueModal.jsx`: when the client has `downloadObject` (the Warden data plane client
+  does), the download is a button that fetches the payload with the session headers and saves it from a blob
+  (failures go to a toast); otherwise the PepperX link to `client.objectUrl` stays. A plain link carries no token,
+  so it answered 401 through Warden.
 - `src/main.jsx` imports `src/warden/warden.css` after the PepperX styles.
 - `src/utils/runtimeConfig.js` fetches `config.json` from the site root (`import.meta.env.BASE_URL`) instead of
   relative to the page, because Warden's routes are nested (`/dashboard/users` would otherwise fetch

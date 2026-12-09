@@ -217,6 +217,48 @@ namespace Test.Shared.Suites.Warden
                 reply = await PostAsync(http, mcp, mismatched, Call(34, "pepperx_object_read", "{\"container\":\"images\",\"key\":\"k1\"}"), ct).ConfigureAwait(false);
                 Check.Equal(-32600, ErrorCode(reply), "routing headers must match the body: " + reply);
 
+                // CORS on the answers Warden builds itself follows Management.CorsOrigins, like the REST port.
+                Dictionary<string, string> fromPage = new Dictionary<string, string>();
+                fromPage["Origin"] = "http://127.0.0.1:5173";
+                reply = await PostAsync(http, mcp, fromPage, Request(35, "ping", null), ct).ConfigureAwait(false);
+                Check.Equal(401, reply.Status, "a refusal from a page: " + reply);
+                Check.Equal("*", HeaderOf(reply, "Access-Control-Allow-Origin"), "a refusal carries CORS (any origin by default): " + reply.Headers);
+                Check.True((HeaderOf(reply, "Access-Control-Expose-Headers") ?? String.Empty).Contains("MCP-Session-Id", StringComparison.OrdinalIgnoreCase), "the session header is exposed: " + reply.Headers);
+                settings.Management.CorsOrigins = new List<string> { "http://127.0.0.1:5173" };
+                reply = await PostAsync(http, mcp, fromPage, Request(35, "ping", null), ct).ConfigureAwait(false);
+                Check.Equal("http://127.0.0.1:5173", HeaderOf(reply, "Access-Control-Allow-Origin"), "an allowed origin is echoed: " + reply.Headers);
+                Check.True((HeaderOf(reply, "Vary") ?? String.Empty).Contains("Origin", StringComparison.OrdinalIgnoreCase), "and varies by origin: " + reply.Headers);
+                Dictionary<string, string> fromElsewhere = new Dictionary<string, string>();
+                fromElsewhere["Origin"] = "http://127.0.0.1:6666";
+                reply = await PostAsync(http, mcp, fromElsewhere, Request(35, "ping", null), ct).ConfigureAwait(false);
+                Check.Equal(null, HeaderOf(reply, "Access-Control-Allow-Origin"), "another origin gets no CORS header: " + reply.Headers);
+                fromPage["Access-Control-Request-Method"] = "POST";
+                reply = await SendAsync(http, HttpMethod.Options, mcp, fromPage, null, ct).ConfigureAwait(false);
+                Check.Equal(204, reply.Status, "an allowed origin passes the MCP preflight: " + reply);
+                Check.Equal("http://127.0.0.1:5173", HeaderOf(reply, "Access-Control-Allow-Origin"), "the preflight echoes the origin: " + reply.Headers);
+                Check.True((HeaderOf(reply, "Access-Control-Allow-Headers") ?? String.Empty).Contains("MCP-Session-Id", StringComparison.OrdinalIgnoreCase), "the preflight allows the session header: " + reply.Headers);
+                fromElsewhere["Access-Control-Request-Method"] = "POST";
+                reply = await SendAsync(http, HttpMethod.Options, mcp, fromElsewhere, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "another origin fails the MCP preflight: " + reply);
+                Check.Equal(null, HeaderOf(reply, "Access-Control-Allow-Origin"), "and gets no CORS header: " + reply.Headers);
+
+                // Forwarded replies: the node's CORS headers are replaced by Warden's policy.
+                Dictionary<string, string> ownerFromPage = With(adminA, sessionA);
+                ownerFromPage["Origin"] = "http://127.0.0.1:5173";
+                reply = await PostAsync(http, mcp, ownerFromPage, Request(36, "ping", null), ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "a forwarded ping from an allowed page: " + reply);
+                Check.Equal("http://127.0.0.1:5173", HeaderOf(reply, "Access-Control-Allow-Origin"), "one echoed Access-Control-Allow-Origin on a forwarded reply: " + reply.Headers);
+                Check.Equal(null, HeaderOf(reply, "Access-Control-Allow-Methods"), "no preflight headers from the node: " + reply.Headers);
+                Dictionary<string, string> ownerFromElsewhere = With(adminA, sessionA);
+                ownerFromElsewhere["Origin"] = "http://127.0.0.1:6666";
+                reply = await PostAsync(http, mcp, ownerFromElsewhere, Request(37, "ping", null), ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "a forwarded ping from another page: " + reply);
+                Check.Equal(null, HeaderOf(reply, "Access-Control-Allow-Origin"), "gets no CORS header from the node either: " + reply.Headers);
+                settings.Management.CorsOrigins = new List<string> { "*" };
+                reply = await PostAsync(http, mcp, ownerFromElsewhere, Request(38, "ping", null), ct).ConfigureAwait(false);
+                Check.Equal("*", HeaderOf(reply, "Access-Control-Allow-Origin"), "one Access-Control-Allow-Origin with any origin allowed: " + reply.Headers);
+                Check.True((HeaderOf(reply, "Access-Control-Expose-Headers") ?? String.Empty).Contains("MCP-Session-Id", StringComparison.OrdinalIgnoreCase), "the session header stays exposed: " + reply.Headers);
+
                 // Batches: each message on its own; Warden's refusals merged with the node's replies.
                 string batch = "["
                     + Request(40, "ping", null) + ","
@@ -298,6 +340,20 @@ namespace Test.Shared.Suites.Warden
             }
         }
 
+        private static string? HeaderOf(WardenRestReply reply, string name)
+        {
+            string? value = null;
+            foreach (string line in reply.Headers.Split('\n'))
+            {
+                int colon = line.IndexOf(':');
+                if (colon <= 0 || !String.Equals(line.Substring(0, colon).Trim(), name, StringComparison.OrdinalIgnoreCase)) continue;
+                string found = line.Substring(colon + 1).Trim();
+                value = value == null ? found : value + "," + found;
+            }
+
+            return value;
+        }
+
         private static async Task<string> InitializeAsync(HttpClient http, string url, Dictionary<string, string> headers, CancellationToken ct)
         {
             string body = Request(1, "initialize", "{\"protocolVersion\":\"" + _Version + "\",\"capabilities\":{},\"clientInfo\":{\"name\":\"warden-test\",\"version\":\"1.0.0\"}}");
@@ -364,6 +420,7 @@ namespace Test.Shared.Suites.Warden
         private static void NoLeak(string text, string label)
         {
             Check.False(text.Contains("wx-", StringComparison.Ordinal), label + " never shows a backend name: " + (text.Length > 600 ? text.Substring(0, 600) : text));
+            Check.False(text.Contains("ctr_", StringComparison.Ordinal), label + " never shows a backend container ID: " + (text.Length > 600 ? text.Substring(0, 600) : text));
         }
 
         private static Dictionary<string, string> With(Dictionary<string, string> headers, string session)

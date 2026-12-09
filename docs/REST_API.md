@@ -1858,7 +1858,8 @@ routes are anonymous. Credential headers are removed before the request reaches 
 **Container names are your tenant's own.** Tenant A's `images` and tenant B's `images` are different containers;
 neither tenant can name, list, search, copy from, back up, or see analytics for the other's. Names are rewritten in
 both directions, in paths, query strings, JSON bodies, `x-pepperx-copy-source`, response headers, and error
-messages. Container `Id` values are Warden's (`wct_...`), and `RespDatabaseIndex` is your tenant's own index.
+messages. Container `Id` values, and the `ContainerId` of object records (an object write's reply included), are
+Warden's (`wct_...`), never the node's `ctr_...`, and `RespDatabaseIndex` is your tenant's own index.
 
 **Every operation is authorized.** Each route needs a permission on the container it names (the OpenAPI document
 lists it as `x-warden-permission`). `/command` and `/transaction` are classified from the body, command by command,
@@ -1877,7 +1878,9 @@ container namespace and never reach a node as-is: a create picks a fresh backend
 only your tenant's mapping. A `/command` write to a container that does not exist creates it, as on PepperX; a read
 answers `404`. `OPTIONS` is answered by Warden for CORS preflight. Warden applies the management port's
 CORS policy (`management.corsOrigins`) to the preflight and to every answer it builds itself (container routes,
-token and health routes, and every refusal).
+token and health routes, and every refusal). On a response forwarded from a node, the node's own CORS headers are
+replaced by Warden's, so a browser sees one set; the headers the node exposes (`ETag`, `x-pepperx-*`, and the
+rest) stay exposed.
 
 **System administrators only.** The `/v1.0/admin/*` routes (stats, nodes, settings, memory, restart, rehydrate,
 node-wide analytics: `gauges`, `live`, `catalog`, and clearing analytics), request history

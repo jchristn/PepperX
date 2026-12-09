@@ -15,6 +15,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Core.Telemetry;
+    using PepperX.Warden.Server.Security;
     using Switchboard.Core;
     using SyslogLogging;
 
@@ -32,11 +33,16 @@ namespace PepperX.Warden.Server.DataPlane.S3
     public sealed class S3DecisionHandler
     {
         private const string _Header = "[S3DecisionHandler] ";
+        private const string _PreflightMethods = "GET, HEAD, PUT, POST, DELETE, OPTIONS";
+        private const string _PreflightHeaders = "Authorization, Content-Type, Content-MD5, x-amz-date, x-amz-content-sha256, x-amz-security-token, x-amz-copy-source, x-amz-user-agent";
+        private const string _ExposedHeaders = CorsPolicy.ExposedHeaders + ", ETag, x-amz-request-id, x-amz-version-id";
+        private static readonly IReadOnlyCollection<string> _AnyOrigin = new List<string> { "*" };
         private readonly AuthenticationService _Authentication;
         private readonly AuthorizationEvaluator _Authorization;
         private readonly IS3ContainerResolver _Containers;
         private readonly S3Options _Options;
         private readonly LoggingModule? _Logging;
+        private Func<IReadOnlyCollection<string>?> _CorsOrigins = () => _AnyOrigin;
 
         /// <summary>
         /// Instantiate.
@@ -61,6 +67,23 @@ namespace PepperX.Warden.Server.DataPlane.S3
         /// REST container routes), or null for none.
         /// </summary>
         public AuditService? Audit { get; set; } = null;
+
+        /// <summary>
+        /// The allowed CORS origins (the management port's <c>Management.CorsOrigins</c>), read on every answer and
+        /// preflight, and on every forwarded response, whose own CORS headers are replaced. Defaults to any origin
+        /// (<c>*</c>). Never null.
+        /// </summary>
+        public Func<IReadOnlyCollection<string>?> CorsOrigins
+        {
+            get
+            {
+                return _CorsOrigins;
+            }
+            set
+            {
+                _CorsOrigins = value ?? throw new ArgumentNullException(nameof(value));
+            }
+        }
 
         /// <summary>
         /// Register the decision handler and the response transform under <see cref="DataPlaneIds.S3Handler"/>.
@@ -88,10 +111,14 @@ namespace PepperX.Warden.Server.DataPlane.S3
             S3RequestState state = new S3RequestState();
             state.FrontendPath = gateway.Path;
             state.Context = context;
+            state.Origin = gateway.Headers.Get("Origin");
             bool head = String.Equals(gateway.Method, "HEAD", StringComparison.OrdinalIgnoreCase);
+            if (IsPreflight(gateway)) return Preflight(gateway, context, state);
+            GatewayDecision decision;
+
             try
             {
-                return await DecideCoreAsync(gateway, context, state, head, token).ConfigureAwait(false);
+                decision = await DecideCoreAsync(gateway, context, state, head, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -100,13 +127,21 @@ namespace PepperX.Warden.Server.DataPlane.S3
             catch (Exception ex)
             {
                 _Logging?.Warn(_Header + "request " + context.RequestId + " failed: " + ex.GetType().Name + ": " + ex.Message);
-                return Error(500, S3ErrorCodes.InternalError, "We encountered an internal error. Please try again.", gateway.Path, context, state, head, null);
+                decision = Error(500, S3ErrorCodes.InternalError, "We encountered an internal error. Please try again.", gateway.Path, context, state, head, null);
             }
+
+            if (decision.Kind == GatewayDecisionKindEnum.Respond)
+            {
+                NameValueCollection headers = decision.ResponseHeaders ?? new NameValueCollection();
+                if (CorsPolicy.Apply(headers, _CorsOrigins(), state.Origin, _ExposedHeaders)) decision.ResponseHeaders = headers;
+            }
+
+            return decision;
         }
 
         /// <summary>
-        /// Transform one S3 response: finish a pending create or delete, and rewrite backend names to frontend names in
-        /// <c>Location</c> and in list and error bodies.
+        /// Transform one S3 response: finish a pending create or delete, replace the node's CORS headers with Warden's
+        /// policy, and rewrite backend names to frontend names in <c>Location</c> and in list and error bodies.
         /// </summary>
         /// <param name="response">Response context.</param>
         /// <param name="token">Cancellation token.</param>
@@ -117,6 +152,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
             ArgumentNullException.ThrowIfNull(response);
             S3RequestState? state = response.State as S3RequestState;
             if (state == null) return;
+            CorsPolicy.ReplaceForwarded(response.Headers, _CorsOrigins(), state.Origin, _ExposedHeaders);
             bool succeeded = response.OriginStatusCode >= 200 && response.OriginStatusCode < 300;
             if (state.Bucket != null && (state.PendingCreate || state.PendingDelete))
             {
@@ -427,6 +463,27 @@ namespace PepperX.Warden.Server.DataPlane.S3
             state.TenantId = context.TenantId;
             state.UserId = context.UserId;
             state.PrincipalName = RequestHistoryState.PrincipalNameOf(context);
+        }
+
+        private static bool IsPreflight(GatewayDecisionContext gateway)
+        {
+            return String.Equals(gateway.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase)
+                && !String.IsNullOrEmpty(gateway.Headers.Get("Origin"))
+                && !String.IsNullOrEmpty(gateway.Headers.Get("Access-Control-Request-Method"));
+        }
+
+        private GatewayDecision Preflight(GatewayDecisionContext gateway, RequestContext context, S3RequestState state)
+        {
+            Fill(state, context);
+            state.Operation = "Preflight";
+            NameValueCollection? headers = CorsPolicy.PreflightHeaders(_CorsOrigins(), state.Origin, gateway.Headers.Get("Access-Control-Request-Headers"), _PreflightMethods, _PreflightHeaders, _ExposedHeaders);
+            int status = headers == null ? 403 : 204;
+            WardenTelemetry.RecordRequest(ProtocolEnum.S3, WardenTelemetry.OutcomeOf(status));
+            NameValueCollection all = RequestIdHeaders(context, null);
+            if (headers != null) all.Add(headers);
+            GatewayDecision decision = GatewayDecision.Respond(status, S3Xml.ContentType, Array.Empty<byte>(), all);
+            decision.State = state;
+            return decision;
         }
 
         private static GatewayDecision Denied(string resource, RequestContext context, S3RequestState state, bool head)

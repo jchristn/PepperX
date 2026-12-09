@@ -16,6 +16,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server.DataPlane.Rest;
+    using PepperX.Warden.Server.Security;
     using PepperX.Warden.Server.Settings;
     using Switchboard.Core;
 
@@ -40,6 +41,9 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         public McpSessionBinder Sessions { get; }
 
         private const string _Header = "[McpDecisionHandler] ";
+        private const string _PreflightMethods = "GET, POST, DELETE, OPTIONS";
+        private const string _PreflightHeaders = "Authorization, Content-Type, Accept, MCP-Session-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID, x-token, x-access-key, x-secret-key, x-tenant-guid";
+        private const string _ExposedHeaders = CorsPolicy.ExposedHeaders + ", MCP-Session-Id, WWW-Authenticate";
         private static readonly OperationScope _SessionScope = new OperationScope("McpSession", ResourceTypeEnum.Session, OperationTypeEnum.Read, OperationGateEnum.Authenticated, false, false, null, true);
         private readonly McpProtocolSettings _Options;
         private readonly McpMessageClassifier _Classifier;
@@ -88,6 +92,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             RequestContext context = GatewayRequestBuilder.Context(gateway, ProtocolEnum.McpHttp);
             McpRequestState state = new McpRequestState();
             state.FrontendPath = gateway.Path;
+            state.Origin = gateway.Headers.Get("Origin");
             try
             {
                 return await DecideCoreAsync(gateway, context, state, token).ConfigureAwait(false);
@@ -104,8 +109,9 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         }
 
         /// <summary>
-        /// Transform one forwarded response: bind or end the session, rewrite header values, and rewrite the JSON-RPC
-        /// replies by plan, merging Warden's own replies to the rest of a batch.
+        /// Transform one forwarded response: bind or end the session, replace the node's CORS headers with Warden's
+        /// policy, rewrite header values, and rewrite the JSON-RPC replies by plan, merging Warden's own replies to the
+        /// rest of a batch.
         /// </summary>
         /// <param name="response">Response context.</param>
         /// <param name="token">Cancellation token.</param>
@@ -239,7 +245,8 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         private async Task<GatewayDecision> StreamAsync(McpRequestState state, RequestContext context, CancellationToken token)
         {
             state.RequestType = "McpEventStream";
-            if (state.Raw) return Forward(state, context, GatewayResponseModeEnum.None);
+            // Unrewritten for a system administrator without a tenant; the head is still transformed for CORS.
+            if (state.Raw) return Forward(state, context, GatewayResponseModeEnum.HeadersOnly);
             if (String.IsNullOrEmpty(context.TenantId))
             {
                 return Reply(state, context, 400, McpJsonRpc.Error(null, McpErrorCodes.TenantRequired, "Name the tenant with the x-tenant-guid header."), null);
@@ -370,6 +377,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
 
         private void Transform(GatewayResponseContext response, McpRequestState state)
         {
+            CorsPolicy.ReplaceForwarded(response.Headers, Surface.CorsOrigins(), state.Origin, _ExposedHeaders);
             if (!state.Raw)
             {
                 foreach (string? key in response.Headers.AllKeys)
@@ -420,21 +428,17 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             RestSurface.Fill(state, context);
             WardenTelemetry.RecordRequest(ProtocolEnum.McpHttp, WardenTelemetry.OutcomeOf(status));
             byte[] body = String.IsNullOrEmpty(json) ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(json);
-            NameValueCollection all = headers ?? new NameValueCollection();
-            all.Add("Access-Control-Allow-Origin", "*");
-            GatewayDecision decision = GatewayDecision.Respond(status, PepperX.Warden.Core.Constants.JsonContentType, body, all);
+            NameValueCollection cors = headers ?? new NameValueCollection();
+            if (CorsPolicy.Apply(cors, Surface.CorsOrigins(), state.Origin, _ExposedHeaders)) headers = cors;
+            GatewayDecision decision = GatewayDecision.Respond(status, PepperX.Warden.Core.Constants.JsonContentType, body, headers);
             decision.State = state;
             return decision;
         }
 
         private GatewayDecision Preflight(GatewayDecisionContext gateway, McpRequestState state, RequestContext context)
         {
-            NameValueCollection headers = new NameValueCollection();
-            headers.Add("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-            string? requested = gateway.Headers.Get("Access-Control-Request-Headers");
-            headers.Add("Access-Control-Allow-Headers", String.IsNullOrWhiteSpace(requested) ? "Authorization, Content-Type, Accept, MCP-Session-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID, x-token, x-access-key, x-secret-key, x-tenant-guid" : requested);
-            headers.Add("Access-Control-Expose-Headers", "MCP-Session-Id, WWW-Authenticate");
-            headers.Add("Access-Control-Max-Age", "600");
+            NameValueCollection? headers = CorsPolicy.PreflightHeaders(Surface.CorsOrigins(), state.Origin, gateway.Headers.Get("Access-Control-Request-Headers"), _PreflightMethods, _PreflightHeaders, _ExposedHeaders);
+            if (headers == null) return Answer(state, context, 403, null, null);
             return Answer(state, context, 204, null, headers);
         }
 

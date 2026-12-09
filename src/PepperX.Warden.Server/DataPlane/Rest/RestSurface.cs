@@ -340,8 +340,6 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             switch (state.Mode)
             {
                 case RestRewriteModeEnum.None:
-                    decision.ResponseMode = GatewayResponseModeEnum.None;
-                    break;
                 case RestRewriteModeEnum.Headers:
                     decision.ResponseMode = GatewayResponseModeEnum.HeadersOnly;
                     break;

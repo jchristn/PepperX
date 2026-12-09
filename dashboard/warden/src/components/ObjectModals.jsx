@@ -167,12 +167,14 @@ export function ObjectExpiryEditor({ container, objectKey, currentExpiresUtc = n
 /** Full metadata for one object, read-only, including its freeform JSON. */
 export function ObjectDetailModal({ detail, container, onClose, onDelete = null, onExpiryChanged = null }) {
   const { t } = useTranslation();
-  const { client } = useApp();
+  const { client, notify } = useApp();
 
   if (!detail) return null;
 
   const objectKey = objectKeyOf(detail);
   const gate = emptyKeyGate(objectKey, t);
+  // Warden: a client that downloads with its own credentials gets a button; a plain link would answer 401.
+  const credentialedDownload = typeof client.downloadObject === 'function';
 
   return (
     <Modal
@@ -185,6 +187,15 @@ export function ObjectDetailModal({ detail, container, onClose, onDelete = null,
         <>
           {gate.disabled ? (
             <button type="button" className="button-secondary" {...gate}>
+              <DownloadIcon size={16} />
+              {t('objects.downloadPayload')}
+            </button>
+          ) : credentialedDownload ? (
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => void client.downloadObject(container, objectKey).catch((caught) => notify(caught.message, 'danger'))}
+            >
               <DownloadIcon size={16} />
               {t('objects.downloadPayload')}
             </button>

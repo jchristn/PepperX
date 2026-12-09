@@ -100,14 +100,19 @@ and otherwise renders the PepperX view with that client.
 
 ## Open items
 
-- Object download links in the copied views (`client.objectUrl` in `ObjectsView`, `ObjectModals`,
-  `ObjectValueModal`) are plain URLs with no token, so they answer 401 through Warden. They need a fetch-and-save
-  path or a signed URL from the server.
-- The Containers summary cards call `/v1.0/admin/stats`, which Warden denies to tenants (the cards stay empty) and
-  which for a system administrator counts the whole node, not the selected tenant.
+- Fixed: object downloads in the copied views (`ObjectsView`, `ObjectModals`, `ObjectValueModal`) were plain links
+  to `client.objectUrl` with no token and answered 401 through Warden (its REST data plane takes `access_token` only
+  on WebSocket upgrades). `WardenDataClient.downloadObject` now fetches the payload with the session headers and
+  saves it from a blob; the views use it when the client has it (`PARITY.md`).
+- Fixed: the summary cards of the Containers, Objects, and Uploads views called `/v1.0/admin/stats`, which Warden
+  denies to tenants and which for a system administrator counts the whole node. `WardenDataClient.statistics()` now
+  answers the same shape from the data plane for the active tenant: the containers the caller can see and each
+  one's object count (up to 200 containers). Byte totals and free storage are not known per tenant, so those cards
+  show `-`. A tenant-scoped usage route on Warden would fill them.
 - The CLAUDE.md rule from Q5 (mirror every `dashboard/` change or log it in `PARITY.md`) needs the owner.
 - Compose wiring (W17.1) for the dashboard image.
-- The tenant switcher lists the first 100 tenants; past that it should search.
+- Fixed: the tenant switcher listed only the first 100 tenants. It now pages through all of them (`listAll` in
+  `src/warden/api/enumeration.js`, advancing by the records received, up to 50000).
 
 ## QA done
 
