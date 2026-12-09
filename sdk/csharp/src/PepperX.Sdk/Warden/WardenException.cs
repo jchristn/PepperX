@@ -83,18 +83,7 @@ namespace PepperX.Sdk.Warden
         /// <returns>The classification.</returns>
         public static ApiErrorEnum ErrorTypeFor(int statusCode)
         {
-            switch (statusCode)
-            {
-                case 400: return ApiErrorEnum.BadRequest;
-                case 401: return ApiErrorEnum.NotAuthorized;
-                case 403: return ApiErrorEnum.Forbidden;
-                case 404: return ApiErrorEnum.NotFound;
-                case 409: return ApiErrorEnum.Conflict;
-                case 413: return ApiErrorEnum.TooLarge;
-                case 429: return ApiErrorEnum.TooManyRequests;
-                case 501: return ApiErrorEnum.NotImplemented;
-                default: return ApiErrorEnum.InternalError;
-            }
+            return PepperXErrorMap.ForStatus(statusCode);
         }
 
         #endregion

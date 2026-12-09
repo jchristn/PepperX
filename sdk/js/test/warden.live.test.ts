@@ -461,6 +461,7 @@ describe.skipIf(wardenSkipReason !== null)('Warden management (live, self-starte
       const error = await restClient(auth).readObject(container, 'cats/1.txt').catch((e) => e);
       expect(error).toBeInstanceOf(PepperXError);
       expect(error.statusCode).toBe(401);
+      expect(error.errorType).toBe('NotAuthorized');
     }
 
     // After rotation the old secret stops working.

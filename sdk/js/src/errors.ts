@@ -21,6 +21,78 @@ const KNOWN_ERRORS: readonly string[] = [
 ];
 
 /**
+ * PepperX.Warden's error codes and the classification each one gets. Warden answers with these in `error`
+ * (REST data port and management port) or `Error.Error` (WebSocket data port) when it refuses a request before it
+ * reaches a node; codes PepperX shares (`BadRequest`, `NotFound`, `Conflict`, `Forbidden`, `NotAuthorized`,
+ * `TooManyRequests`, `InternalError`) are classified as themselves. `AuthorizationDenied` and `AuthorizationFailed`
+ * are `NotAuthorized` when the status is 401 (a request with no credentials) and `Forbidden` otherwise.
+ */
+export const WARDEN_ERROR_TYPES: Readonly<Record<string, ApiError>> = Object.freeze({
+  AuthenticationFailed: 'NotAuthorized',
+  Unauthorized: 'NotAuthorized',
+  AuthorizationDenied: 'Forbidden',
+  AuthorizationFailed: 'Forbidden',
+  ConfirmationRequired: 'BadRequest',
+  InvalidSettings: 'BadRequest',
+  InvalidName: 'BadRequest',
+  ReservedName: 'BadRequest',
+  IndexOutOfRange: 'BadRequest',
+  TenantRequired: 'BadRequest',
+  TenantConflict: 'BadRequest',
+  TooManyContainers: 'BadRequest',
+  LengthRequired: 'BadRequest',
+  UpgradeRequired: 'BadRequest',
+  BackendContainerNotFound: 'NotFound',
+  Protected: 'Conflict',
+  BuiltIn: 'Conflict',
+  TenantHasContainers: 'Conflict',
+  IndexInUse: 'Conflict',
+  PayloadTooLarge: 'TooLarge',
+  TenantNukeIncomplete: 'InternalError',
+  BackendUnavailable: 'InternalError',
+  Unavailable: 'InternalError',
+  BadGateway: 'InternalError',
+  Cancelled: 'InternalError',
+});
+
+/** The classification for an HTTP status alone, used when an error carries no code the SDK knows. */
+export function errorTypeForStatus(statusCode: number): ApiError {
+  switch (statusCode) {
+    case 400:
+      return 'BadRequest';
+    case 401:
+      return 'NotAuthorized';
+    case 403:
+      return 'Forbidden';
+    case 404:
+      return 'NotFound';
+    case 409:
+      return 'Conflict';
+    case 413:
+      return 'TooLarge';
+    case 429:
+      return 'TooManyRequests';
+    case 501:
+      return 'NotImplemented';
+    default:
+      return 'InternalError';
+  }
+}
+
+/**
+ * Classify an error from its code and HTTP status: a PepperX classification is kept, a Warden code is mapped with
+ * {@link WARDEN_ERROR_TYPES}, and a missing or unknown code falls back to {@link errorTypeForStatus}.
+ */
+export function classifyError(code: string | null | undefined, statusCode: number): ApiError {
+  if (code && KNOWN_ERRORS.includes(code)) return code as ApiError;
+  if (code && Object.prototype.hasOwnProperty.call(WARDEN_ERROR_TYPES, code)) {
+    const type = WARDEN_ERROR_TYPES[code];
+    return type === 'Forbidden' && statusCode === 401 ? 'NotAuthorized' : type;
+  }
+  return errorTypeForStatus(statusCode);
+}
+
+/**
  * Thrown when a PepperX server returns an error response.
  *
  * Carries the server's typed classification and status code so callers can branch on values rather
@@ -119,8 +191,9 @@ export function parseJsonPath(message: string): string | null {
 }
 
 /**
- * Build the error for a server classification, choosing the subclass for the new error types.
- * Unknown classifications fall back to `InternalError`.
+ * Build the error for a server classification, choosing the subclass for the new error types. The code is
+ * classified with {@link classifyError}: Warden's codes are mapped, and a missing or unknown code is classified by
+ * the HTTP status.
  */
 export function createPepperXError(
   errorType: string | null | undefined,
@@ -128,7 +201,7 @@ export function createPepperXError(
   message: string,
   body: string | null = null,
 ): PepperXError {
-  const type = (errorType && KNOWN_ERRORS.includes(errorType) ? errorType : 'InternalError') as ApiError;
+  const type = classifyError(errorType, statusCode);
   switch (type) {
     case 'InsufficientStorage':
       return new InsufficientStorageError(statusCode, message, body);

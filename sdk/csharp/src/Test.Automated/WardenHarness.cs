@@ -61,6 +61,11 @@ namespace PepperX.Sdk.Test.Automated
         public string RestUrl { get; private set; } = String.Empty;
 
         /// <summary>
+        /// Warden WebSocket data-plane URL.
+        /// </summary>
+        public string WebsocketUrl { get; private set; } = String.Empty;
+
+        /// <summary>
         /// Admin API key configured in Warden's settings.
         /// </summary>
         public string ApiKey { get; } = "harness-key-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
@@ -218,6 +223,7 @@ namespace PepperX.Sdk.Test.Automated
 
             ManagementUrl = "http://127.0.0.1:" + management;
             RestUrl = "http://127.0.0.1:" + rest;
+            WebsocketUrl = "ws://127.0.0.1:" + websockets + "/";
             await WaitReadyAsync(token).ConfigureAwait(false);
         }
 

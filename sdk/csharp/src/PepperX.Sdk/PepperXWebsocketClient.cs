@@ -998,6 +998,7 @@ namespace PepperX.Sdk
             }
 
             if (envelope == null) return;
+            if (envelope.Error != null) envelope.Error.Code = PepperXErrorMap.ReadCode(json, true);
 
             bool isPush = String.Equals(envelope.Type, "Notification", StringComparison.Ordinal)
                 || String.Equals(envelope.Type, "Overflow", StringComparison.Ordinal);
@@ -1087,7 +1088,8 @@ namespace PepperX.Sdk
         private static void Throw(WsResponseEnvelope response)
         {
             if (response.Success) return;
-            ApiErrorEnum errorType = response.Error?.Error ?? ApiErrorEnum.InternalError;
+            string? code = response.Error == null ? null : (response.Error.Code ?? response.Error.Error.ToString());
+            ApiErrorEnum errorType = PepperXErrorMap.Classify(code, response.StatusCode);
             string message = response.Error?.Message ?? "The operation failed with status " + response.StatusCode + ".";
             throw PepperXException.Create(errorType, response.StatusCode, message);
         }

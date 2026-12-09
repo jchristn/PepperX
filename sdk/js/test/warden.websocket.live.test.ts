@@ -145,6 +145,7 @@ describe.skipIf(wardenSkipReason !== null)('WebSocket client through Warden (liv
       const memory = await headers.memoryStatistics().catch((e) => e);
       expect(memory).toBeInstanceOf(PepperXError);
       expect(memory.statusCode).toBe(403);
+      expect(memory.errorType).toBe('Forbidden');
 
       const missing = await headers.readObject(unique('nothere'), 'k').catch((e) => e);
       if (missing !== null) {

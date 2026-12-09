@@ -1297,8 +1297,9 @@ namespace PepperX.Sdk
             if (response.IsSuccessStatusCode) return;
 
             string body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
-            ApiErrorEnum errorType = ApiErrorEnum.InternalError;
-            string message = "Request failed with status " + (int)response.StatusCode + ".";
+            int status = (int)response.StatusCode;
+            ApiErrorEnum errorType = PepperXErrorMap.ForStatus(status);
+            string message = "Request failed with status " + status + ".";
 
             if (!String.IsNullOrEmpty(body))
             {
@@ -1307,7 +1308,7 @@ namespace PepperX.Sdk
                     ApiErrorResponse? error = JsonSerializer.Deserialize<ApiErrorResponse>(body, SdkJson.Options);
                     if (error != null)
                     {
-                        errorType = error.Error;
+                        errorType = PepperXErrorMap.Classify(PepperXErrorMap.ReadCode(body), status);
                         if (!String.IsNullOrEmpty(error.Message)) message = error.Message;
                     }
                 }
@@ -1317,7 +1318,7 @@ namespace PepperX.Sdk
                 }
             }
 
-            throw PepperXException.Create(errorType, (int)response.StatusCode, message, body);
+            throw PepperXException.Create(errorType, status, message, body);
         }
 
         #endregion

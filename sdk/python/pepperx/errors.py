@@ -127,6 +127,62 @@ def error_type_for_status(status_code: int) -> ApiError:
     return _STATUS_TYPES.get(status_code, ApiError.INTERNAL_ERROR)
 
 
+WARDEN_ERROR_TYPES: Mapping[str, ApiError] = {
+    "AuthenticationFailed": ApiError.NOT_AUTHORIZED,
+    "Unauthorized": ApiError.NOT_AUTHORIZED,
+    "AuthorizationDenied": ApiError.FORBIDDEN,
+    "AuthorizationFailed": ApiError.FORBIDDEN,
+    "ConfirmationRequired": ApiError.BAD_REQUEST,
+    "InvalidSettings": ApiError.BAD_REQUEST,
+    "InvalidName": ApiError.BAD_REQUEST,
+    "ReservedName": ApiError.BAD_REQUEST,
+    "IndexOutOfRange": ApiError.BAD_REQUEST,
+    "TenantRequired": ApiError.BAD_REQUEST,
+    "TenantConflict": ApiError.BAD_REQUEST,
+    "TooManyContainers": ApiError.BAD_REQUEST,
+    "LengthRequired": ApiError.BAD_REQUEST,
+    "UpgradeRequired": ApiError.BAD_REQUEST,
+    "BackendContainerNotFound": ApiError.NOT_FOUND,
+    "Protected": ApiError.CONFLICT,
+    "BuiltIn": ApiError.CONFLICT,
+    "TenantHasContainers": ApiError.CONFLICT,
+    "IndexInUse": ApiError.CONFLICT,
+    "PayloadTooLarge": ApiError.TOO_LARGE,
+    "TenantNukeIncomplete": ApiError.INTERNAL_ERROR,
+    "BackendUnavailable": ApiError.INTERNAL_ERROR,
+    "Unavailable": ApiError.INTERNAL_ERROR,
+    "BadGateway": ApiError.INTERNAL_ERROR,
+    "Cancelled": ApiError.INTERNAL_ERROR,
+}
+"""PepperX.Warden's error codes and the classification each one gets.
+
+Warden answers with these in ``error`` (REST data port and management port) or ``Error.Error`` (WebSocket data
+port) when it refuses a request before it reaches a node. Codes PepperX shares (``BadRequest``, ``NotFound``,
+``Conflict``, ``Forbidden``, ``NotAuthorized``, ``TooManyRequests``, ``InternalError``) are classified as themselves.
+``AuthorizationDenied`` and ``AuthorizationFailed`` are ``NOT_AUTHORIZED`` when the status is 401 (a request with no
+credentials) and ``FORBIDDEN`` otherwise.
+"""
+
+_KNOWN_CODES = frozenset(member.value for member in ApiError)
+
+
+def classify_error(code: Any, status_code: int) -> ApiError:
+    """Classify an error from its code and HTTP status.
+
+    A PepperX classification is kept, a Warden code is mapped with :data:`WARDEN_ERROR_TYPES`, and a missing or
+    unknown code falls back to :func:`error_type_for_status`.
+    """
+    if isinstance(code, str) and code:
+        if code in _KNOWN_CODES:
+            return ApiError(code)
+        mapped = WARDEN_ERROR_TYPES.get(code)
+        if mapped is not None:
+            if mapped is ApiError.FORBIDDEN and status_code == 401:
+                return ApiError.NOT_AUTHORIZED
+            return mapped
+    return error_type_for_status(status_code)
+
+
 class WardenError(PepperXError):
     """Raised when PepperX.Warden's management API returns an error.
 
