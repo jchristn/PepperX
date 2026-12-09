@@ -52,6 +52,9 @@ namespace PepperX.Sdk.Models
         NotAuthorized,
 
         /// <summary>Too many failed authentication attempts; returned by PepperX.Warden with Retry-After (429).</summary>
-        TooManyRequests
+        TooManyRequests,
+
+        /// <summary>The principal is authenticated but not permitted; returned by PepperX.Warden (403).</summary>
+        Forbidden
     }
 }

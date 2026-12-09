@@ -611,6 +611,122 @@ PepperXWebsocketClient ws = new PepperXWebsocketClient("ws://127.0.0.1:8002/", c
 exposes the signing function on its own; it matches Warden's signer byte for byte (checked against
 `sdk/fixtures/auth/signing-vectors.json`, which Warden's test suite generates).
 
+## Managing Warden
+
+`WardenManagementClient` (namespace `PepperX.Sdk.Warden`) covers Warden's management API, which
+listens on its own port (9000 by default). Sign in with any `PepperXAuthOptions` above (leave the tenant
+out for an administrator), share a `PepperXAuthenticator`, or use an admin API key (`x-api-key`,
+accepted on the management port only). Session tokens are issued against the management URL.
+
+```csharp
+using PepperX.Sdk.Warden;
+
+using (WardenManagementClient warden = new WardenManagementClient("http://127.0.0.1:9000", PepperXAuthOptions.FromLogin("admin@example.com", password)))
+{
+    WardenHealth health = await warden.HealthAsync();      // no credentials needed; ReadyAsync returns its body on 503 too
+    TokenDetails me = await warden.WhoAmIAsync();          // PrincipalType, IsAdmin, IsTenantAdmin, roles, permissions
+}
+
+// Or with an admin API key.
+WardenManagementClient admin = WardenManagementClient.WithApiKey("http://127.0.0.1:9000", apiKey);
+```
+
+System collections hang off the client (`Accounts`, `Administrators`, `Tenants`, `Audit`,
+`RequestHistory`); everything inside a tenant hangs off `Tenant(id)`:
+
+```csharp
+WardenTenant tenant = await admin.Tenants.CreateAsync(new WardenTenantRequest { Name = "acme" });
+WardenTenantScope acme = admin.Tenant(tenant.Id);
+
+WardenUser user = await acme.Users.CreateAsync(new WardenUserRequest { Email = "ada@acme.test", Password = "S3cret-pass!" });
+await acme.UserRoleAssignments.CreateAsync(new WardenUserRoleAssignmentRequest { UserId = user.Id, RoleName = "TenantAdmin", ResourceScope = WardenResourceScopeEnum.Tenant });
+await acme.Users.UpdateAsync(user.Id, new WardenUserRequest { FirstName = "Ada" });   // properties left null keep their values
+WardenUser? missing = await acme.Users.ReadAsync("usr_missing");                       // null when missing or in another tenant
+```
+
+The tenant scope has `Users` (with `NukeAsync`, `RevokeSessionsAsync`, and `PermissionsAsync`),
+`Credentials` (with `RotateAsync` and `PermissionsAsync`), `Sessions` (with `RevokeAsync`), `Roles` (with
+`BuiltInAsync` and `CloneAsync`), `Permissions`, `RolePermissionMaps`, `UserRoleAssignments`,
+`UserRoleMaps`, `CredentialScopeAssignments`, `Audit`, and `Containers` (with `AdoptAsync`, `ReleaseAsync`,
+and `SetRespIndexAsync`). The client also has `ListContainerFindingsAsync`, `GetSettingsAsync`,
+`UpdateSettingsAsync`, `RestartAsync`, and the token helpers listed above.
+
+### Paging
+
+Every collection has `ListAsync` (`GET` with query parameters), `EnumerateAsync` (`POST .../enumerate`
+with the query in the body), and `AllAsync`, which follows `ContinuationToken` until the last page:
+
+```csharp
+WardenEnumerationResult<WardenUser> page = await acme.Users.ListAsync(new WardenEnumerationQuery { MaxResults = 2 });
+WardenEnumerationResult<WardenUser> next = await acme.Users.EnumerateAsync(new WardenEnumerationQuery { MaxResults = 2, ContinuationToken = page.ContinuationToken });
+
+await foreach (WardenUser u in acme.Users.AllAsync(new WardenEnumerationQuery { MaxResults = 100, Ordering = WardenEnumerationOrderEnum.CreatedAscending }))
+{
+    Console.WriteLine(u.Email);
+}
+```
+
+`ListAsync` throws `ArgumentException` for fields its `GET` route does not take (creation bounds, more
+than one audit event type); use `EnumerateAsync` for those.
+
+### Credentials
+
+Creating or rotating a credential returns its secret key once; afterwards only `SecretKeyLast4` is
+readable. A credential never exceeds its owner's rights and also needs a scope assignment:
+
+```csharp
+WardenCredentialSecret key = await acme.Credentials.CreateAsync(new WardenCredentialRequest { UserId = user.Id, Name = "ci", AuthMode = WardenCredentialAuthModeEnum.Hybrid });
+await acme.CredentialScopeAssignments.CreateAsync(new WardenCredentialScopeAssignmentRequest { CredentialId = key.Credential!.Id, RoleName = "TenantAdmin", ResourceScope = WardenResourceScopeEnum.Tenant });
+
+using (PepperXRestClient data = new PepperXRestClient("http://127.0.0.1:8000", PepperXAuthOptions.FromSignedRequests(key.Credential.AccessKey!, key.SecretKey!, tenant.Id)))
+{
+    await data.CreateContainerAsync("photos");
+}
+
+WardenCredentialSecret rotated = await acme.Credentials.RotateAsync(key.Credential.Id);   // the old secret stops working
+```
+
+### Nukes
+
+`Tenants.NukeAsync` deletes a tenant with its containers on the node, users, credentials, sessions,
+roles, assignments, request history, and audit records; one system audit record survives. It takes the
+tenant ID again as an explicit confirmation, never filled in for you, and is for system administrators
+only. A plain tenant delete is refused with 409 `TenantHasContainers` while containers exist.
+`Users.NukeAsync` deletes a user with its credentials, sessions, and assignments.
+
+```csharp
+WardenTenantNukeResult result = await admin.Tenants.NukeAsync(tenant.Id, tenant.Id);
+WardenUserNukeResult gone = await acme.Users.NukeAsync(user.Id);
+```
+
+When a backend container cannot be deleted, the tenant nuke throws a `WardenException` with code
+`TenantNukeIncomplete`; `TenantNukeResult()` on it says what was deleted and what remains. Run the nuke
+again to finish.
+
+Only system administrators (an administrator, an admin API key, or a user with `IsAdmin`) may grant
+`IsAdmin` or nuke tenants. `IsTenantAdmin` may be granted by system administrators or by the tenant's
+own `IsTenantAdmin` users, who may also nuke other users of their tenant (not themselves, and not
+`IsAdmin` users). The `TenantAdmin` role alone is not enough for either, and a tenant administrator's
+credential is not a tenant administrator.
+
+### Management errors
+
+Failures throw `WardenException`, a `PepperXException` with `Code` (Warden's error code, such as
+`Forbidden`, `Protected`, `ConfirmationRequired`, or `TenantHasContainers`), `StatusCode`, `ErrorType`
+(from the status: `BadRequest`, `NotAuthorized`, `Forbidden`, `NotFound`, `Conflict`, and so on),
+`RequestId`, `TraceId`, and `Details`.
+
+```csharp
+try
+{
+    await acme.Users.NukeAsync(user.Id);
+}
+catch (WardenException ex) when (ex.ErrorType == ApiErrorEnum.Forbidden)
+{
+    Console.WriteLine(ex.Code + " " + ex.RequestId);
+}
+```
+
 ## Other protocols
 
 PepperX also speaks S3, Redis RESP, and MCP. Those surfaces are best consumed with their standard
@@ -622,8 +738,8 @@ See the protocol references in the [repository root](../../README.md).
 Both need a running node:
 
 ```bash
-export PEPPERX_URL=http://localhost:8000
-export PEPPERX_WS_URL=ws://localhost:8002/
+export PEPPERX_URL=http://127.0.0.1:8000
+export PEPPERX_WS_URL=ws://127.0.0.1:8002/
 
 dotnet run --project src/Test.Automated     # Touchstone suites
 dotnet run --project src/Sdk.ConsoleApp     # narrated end-to-end walkthrough
@@ -639,3 +755,13 @@ vector similarity search, and a backup and restore (skipped on a Memory node). T
 against a Durable node and once against a Memory node.
 
 The test suites skip rather than fail when no node is reachable.
+
+The `SdkWarden` suite needs no running node: it starts its own Memory-mode PepperX node and Warden on
+free ports on 127.0.0.1 (SQLite, temporary directories) and stops them afterwards. It builds
+`src/PepperX.Server` and `src/PepperX.Warden.Server` first. These variables change that:
+
+| Variable | Effect |
+|---|---|
+| `PEPPERX_WARDEN_TESTS=0` | Skip the Warden suite. |
+| `PEPPERX_WARDEN_SKIP_BUILD=1` | Use the existing Debug builds without running `dotnet build`. |
+| `PEPPERX_NODE_DLL`, `PEPPERX_WARDEN_DLL` | Run these assemblies instead of the Debug builds. |
