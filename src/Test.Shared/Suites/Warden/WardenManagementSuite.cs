@@ -745,7 +745,10 @@ namespace Test.Shared.Suites.Warden
                     Check.True(paths.TryGetProperty(path, out JsonElement item) && item.TryGetProperty(method, out _), "documented: " + route);
                 }
 
-                Check.True(paths.TryGetProperty("/v1.0/tenants/{tenantGuid}/nuke", out _), "the tenant nuke is documented");
+                Check.True(paths.TryGetProperty("/v1.0/tenants/{tenantGuid}/nuke", out JsonElement nukePath), "the tenant nuke is documented");
+                string nukeText = nukePath.GetProperty("delete").GetProperty("description").GetString() ?? String.Empty;
+                Check.False(nukeText.Contains("Idempotent", StringComparison.Ordinal), "the nuke is not described as idempotent: " + nukeText);
+                Check.True(nukeText.Contains("404", StringComparison.Ordinal), "the nuke says a repeat answers 404: " + nukeText);
                 Check.True(paths.TryGetProperty("/v1.0/tenants/{tenantGuid}/users/{userGuid}/nuke", out _), "the user nuke is documented");
                 JsonElement schemas = doc.Json.GetProperty("components").GetProperty("schemas");
                 foreach (string schema in new string[] { "User", "Credential", "Tenant", "TenantNukeResult", "UserNukeResult", "ErrorResponse", "UserEnumerationResult", "CredentialSecret" })

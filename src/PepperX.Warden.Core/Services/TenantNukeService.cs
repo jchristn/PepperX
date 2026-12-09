@@ -32,8 +32,9 @@ namespace PepperX.Warden.Core.Services
     /// assignments, and credential scopes (one transaction), and record one
     /// <see cref="AuditEventTypeEnum.TenantNuked"/> event at system level (no tenant), so it outlives the tenant.</item>
     /// </list>
-    /// Idempotent: every step skips what is already gone. The caller checks who may nuke (system administrators only)
-    /// and the confirmation. Thread-safe; two concurrent nukes of one tenant each finish or report what remains.
+    /// Resumable: every step skips what is already gone, so an incomplete nuke finishes when run again. A nuke of a
+    /// tenant that no longer exists (a repeat after completion) finds nothing and the route answers 404. The caller
+    /// checks who may nuke (system administrators only) and the confirmation. Thread-safe; two concurrent nukes of one tenant each finish or report what remains.
     /// </summary>
     public sealed class TenantNukeService
     {

@@ -563,7 +563,9 @@ curl -X DELETE "http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/nuke
 
 One record survives: a system audit record of type `tenantNuked` (`auditRecordId`), with no tenant, whose
 `statusDescription` lists the counts. Its own request history entry is also written at system level, so nothing left
-behind points at the deleted tenant. After a completed nuke the tenant ID answers `404`.
+behind points at the deleted tenant. After a completed nuke the tenant ID answers `404`, and so does the nuke itself
+if you send it again: the nuke is resumable (see below), not idempotent, so a repeat after success is `404 NotFound`
+rather than `200`.
 
 **When a nuke cannot finish.** Backend containers are deleted first, one by one, through the nodes. If one cannot be
 deleted (a node is down, or answers an error), Warden stops before removing any identity record, leaves the tenant in
