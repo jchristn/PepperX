@@ -101,7 +101,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// <returns>The decision. Never null.</returns>
         public async Task<GatewayDecision> AnalyticsAsync(GatewayDecisionContext gateway, RestRequestState state, RequestContext context, OperationScope scope, string path, CancellationToken token)
         {
-            NameValueCollection query = gateway.Query;
+            NameValueCollection query = RestSurface.Query(gateway);
             List<FrontendContainer> all = await _Surface.TenantContainersAsync(context.TenantId!, token).ConfigureAwait(false);
             List<FrontendContainer> readable = await _Surface.PermittedAsync(context, RestSurface.BypassOf(context), all, scope.ResourceType, scope.OperationType, scope.IsAdminClass, token).ConfigureAwait(false);
 
@@ -175,8 +175,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             }
             else
             {
-                singleName = gateway.Query.Get("container");
-                string? many = gateway.Query.Get("containers");
+                singleName = RestSurface.Query(gateway).Get("container");
+                string? many = RestSurface.Query(gateway).Get("containers");
                 names = String.IsNullOrEmpty(many) ? null : new List<string>(many.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
             }
 
@@ -212,7 +212,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             Dictionary<string, string> replace = new Dictionary<string, string>(StringComparer.Ordinal);
             replace["containers"] = Join(selected);
             replace["container"] = String.Empty;
-            return _Surface.Forward(state, context, "/v1.0/backups", RebuildQuery(gateway.Query, replace), true);
+            return _Surface.Forward(state, context, "/v1.0/backups", RebuildQuery(RestSurface.Query(gateway), replace), true);
         }
 
         /// <summary>
@@ -277,7 +277,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             BackendResult read = await _Surface.Node.SendAsync(HttpMethod.Get, "/v1.0/backups/" + Uri.EscapeDataString(id), null, "backup.read", token).ConfigureAwait(false);
             if (read.Outcome == BackendOutcomeEnum.NotFound) return NotFound(state, context, "The backup does not exist.");
             if (read.Outcome == BackendOutcomeEnum.Unavailable) return _Surface.Error(state, context, 503, "BackendUnavailable", "The node did not answer.");
-            if (!read.IsSuccess) return _Surface.Answer(state, context, read.StatusCode, _Surface.Rewriter.RewriteText(read.Body, state.Containers), null);
+            if (!read.IsSuccess) return _Surface.Answer(state, context, read.StatusCode, _Surface.Rewriter.RewriteJson(read.Body, state.Containers, false), null);
 
             JsonObject? backup = null;
             try

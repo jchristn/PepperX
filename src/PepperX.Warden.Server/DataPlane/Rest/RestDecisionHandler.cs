@@ -149,7 +149,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             bool error = response.StatusCode >= 400;
             if (state.Mode == RestRewriteModeEnum.ErrorsOnly && !error) return;
             string? text = response.GetBodyText();
-            string result = error ? Surface.Rewriter.RewriteText(text, state.Containers) : Surface.Rewriter.RewriteJson(text, state.Containers, state.DropUnmapped);
+            string result = Surface.Rewriter.RewriteJson(text, state.Containers, !error && state.DropUnmapped);
             if (!ReferenceEquals(result, text)) response.ReplaceBodyText(result, response.ContentType);
         }
 
@@ -336,7 +336,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             }
 
             string? query = null;
-            if (scope.RequestType == "ObjectList") query = CapMaxResults(gateway.Query, gateway.QueryString);
+            if (scope.RequestType == "ObjectList") query = CapMaxResults(RestSurface.Query(gateway), gateway.QueryString);
 
             string method = gateway.Method.ToUpperInvariant();
             if (method == "HEAD" || scope.RequestType == "ObjectRead") state.Mode = RestRewriteModeEnum.Headers;

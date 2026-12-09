@@ -12,7 +12,9 @@ namespace PepperX.Warden.Server.DataPlane.Rest
     /// container name the request may show becomes the frontend name; a container object's <c>Id</c> and
     /// <c>RespDatabaseIndex</c> and an object's <c>ContainerId</c> become the tenant's; a string that looks like a
     /// backend name the request may not show is blanked, and an array element that names one directly is dropped.
-    /// Error bodies and headers are rewritten as text. Stateless and thread-safe.
+    /// A string that only contains a backend name (an error message, a location) has it replaced as text, after JSON
+    /// unescaping, so escapes such as <c>\u0027</c> cannot hide a name. Headers and bodies that are not JSON are
+    /// rewritten as text. Stateless and thread-safe.
     /// </summary>
     public sealed class RestJsonRewriter
     {
@@ -82,7 +84,9 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 if (s == null) return text;
                 RestContainerRef? view;
                 if (containers.TryGetValue(s, out view)) return JsonSerializer.Serialize(view.Name, _Write);
-                return LooksLikeBackend(s) ? JsonSerializer.Serialize(String.Empty, _Write) : text;
+                if (LooksLikeBackend(s)) return JsonSerializer.Serialize(String.Empty, _Write);
+                string embedded = RewriteText(s, containers);
+                return ReferenceEquals(embedded, s) ? text : JsonSerializer.Serialize(embedded, _Write);
             }
 
             Visit(root, containers, dropUnmapped);
@@ -184,6 +188,11 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                         obj[currentKey] = String.Empty;
                         foreign = true;
                     }
+                    else
+                    {
+                        string embedded = RewriteText(s, containers);
+                        if (!ReferenceEquals(embedded, s)) obj[currentKey] = embedded;
+                    }
 
                     continue;
                 }
@@ -215,6 +224,12 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                     RestContainerRef? view;
                     if (containers.TryGetValue(s, out view)) array[i] = view.Name;
                     else if (LooksLikeBackend(s)) array.RemoveAt(i);
+                    else
+                    {
+                        string embedded = RewriteText(s, containers);
+                        if (!ReferenceEquals(embedded, s)) array[i] = embedded;
+                    }
+
                     continue;
                 }
 

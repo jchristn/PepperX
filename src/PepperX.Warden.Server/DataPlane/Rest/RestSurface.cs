@@ -337,6 +337,41 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         }
 
         /// <summary>
+        /// The request's query parameters, decoded from the raw query string (<c>+</c> is a space, percent escapes are
+        /// UTF-8), so values can be compared and re-encoded without double escaping.
+        /// </summary>
+        /// <param name="gateway">Decision context.</param>
+        /// <returns>The parameters, in order. Never null.</returns>
+        public static NameValueCollection Query(GatewayDecisionContext gateway)
+        {
+            ArgumentNullException.ThrowIfNull(gateway);
+            NameValueCollection query = new NameValueCollection(StringComparer.OrdinalIgnoreCase);
+            string raw = gateway.QueryString ?? String.Empty;
+            if (raw.StartsWith("?", StringComparison.Ordinal)) raw = raw.Substring(1);
+            foreach (string pair in raw.Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                int equals = pair.IndexOf('=');
+                string key = Decode(equals < 0 ? pair : pair.Substring(0, equals));
+                string value = equals < 0 ? String.Empty : Decode(pair.Substring(equals + 1));
+                query.Add(key, value);
+            }
+
+            return query;
+        }
+
+        private static string Decode(string text)
+        {
+            try
+            {
+                return Uri.UnescapeDataString(text.Replace('+', ' '));
+            }
+            catch (UriFormatException)
+            {
+                return text;
+            }
+        }
+
+        /// <summary>
         /// The bypass a request holds without RBAC (W5.5): an administrator, a user with <c>IsAdmin</c>, or a tenant
         /// administrator in its own tenant.
         /// </summary>

@@ -103,7 +103,9 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// <returns>The answer. Never null.</returns>
         public async Task<GatewayDecision> DeleteAsync(GatewayDecisionContext gateway, RestRequestState state, RequestContext context, OperationScope scope, string name, CancellationToken token)
         {
-            bool force = String.Equals(gateway.Query.Get("force"), "true", StringComparison.OrdinalIgnoreCase);
+            bool force = String.Equals(RestSurface.Query(gateway).Get("force"), "true", StringComparison.OrdinalIgnoreCase);
+            FrontendContainer? existing = await _Surface.Namespace.ResolveAsync(context.TenantId!, name, token).ConfigureAwait(false);
+            if (existing != null) state.Touch(existing);
             ContainerOperationResult deleted = await _Surface.Provisioning.DeleteAsync(context, name, force, scope, token).ConfigureAwait(false);
             if (!deleted.IsSuccess) return Failure(state, context, deleted, scope);
             return _Surface.Answer(state, context, 204, null, null);
@@ -169,7 +171,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             }
             else
             {
-                problem = query.FromQuery(gateway.Query, _Surface.Options.MaxListResults);
+                problem = query.FromQuery(RestSurface.Query(gateway), _Surface.Options.MaxListResults);
             }
 
             if (problem != null) return _Surface.Error(state, context, 400, "BadRequest", problem);
@@ -263,10 +265,11 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         {
             ArgumentNullException.ThrowIfNull(result);
             if (result.Outcome == ContainerOperationResultEnum.Denied && result.Decision != null) return _Surface.Denied(state, context, scope, result.Decision);
+            if (result.Container != null) state.Touch(result.Container, result.RespIndex);
             string? nodeBody = result.Backend?.Body;
             if (result.Outcome == ContainerOperationResultEnum.BackendRejected && !String.IsNullOrEmpty(nodeBody))
             {
-                return _Surface.Answer(state, context, result.StatusCode, _Surface.Rewriter.RewriteText(nodeBody, state.Containers), null);
+                return _Surface.Answer(state, context, result.StatusCode, _Surface.Rewriter.RewriteJson(nodeBody, state.Containers, false), null);
             }
 
             int status = result.StatusCode >= 400 && result.StatusCode <= 599 ? result.StatusCode : 500;
@@ -361,14 +364,16 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
         private static string EncodeToken(int offset)
         {
-            return Convert.ToBase64String(Encoding.UTF8.GetBytes(_TokenPrefix + offset.ToString(CultureInfo.InvariantCulture)));
+            return Convert.ToBase64String(Encoding.UTF8.GetBytes(_TokenPrefix + offset.ToString(CultureInfo.InvariantCulture))).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         }
 
         private static int? DecodeToken(string token)
         {
             try
             {
-                string text = Encoding.UTF8.GetString(Convert.FromBase64String(token));
+                string padded = token.Replace('-', '+').Replace('_', '/');
+                padded = padded.PadRight(padded.Length + ((4 - (padded.Length % 4)) % 4), '=');
+                string text = Encoding.UTF8.GetString(Convert.FromBase64String(padded));
                 if (!text.StartsWith(_TokenPrefix, StringComparison.Ordinal)) return null;
                 int offset;
                 if (!Int32.TryParse(text.Substring(_TokenPrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out offset)) return null;
