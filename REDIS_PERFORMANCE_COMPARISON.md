@@ -138,9 +138,14 @@ workloads. These ratios should not be published. In those runs:
 - PepperX ran **in-process** inside the harness (`InProcessNode`), on native macOS, over loopback.
 - Redis ran in **Docker Desktop**, inside a Linux VM, reached through the port forwarder.
 
-Redis's p50 of 0.89 ms for `GET`/`SET` is roughly ten times what Redis does on bare loopback. That
-points to the VM network hop as the bottleneck, not to Redis. The comparison measured the network
-path. Every number from here on must follow the rules below.
+- The reference Redis came from `docker/compose.test.yaml`, which pins it to **`linux/amd64`** for
+  reply parity in the last digits of geo math. On Apple silicon that image runs under x86-64
+  emulation, several times slower than a native build.
+
+Redis's p50 of 0.89 ms for `GET`/`SET` is roughly ten times what Redis does on bare loopback. The
+comparison measured the network path and the emulator, not Redis. Confirmed on 2026-12-08: on the
+`bench/` stack (section 9.2), native Redis did 238k `GET`/`SET` per second, not 55k, and PepperX's
+real ratio was 0.61, not 2.74. Every number from here on must follow the rules below.
 
 ### 4.2 Rules
 

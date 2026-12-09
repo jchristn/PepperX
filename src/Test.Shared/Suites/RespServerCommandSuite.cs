@@ -61,7 +61,9 @@ namespace Test.Shared.Suites
                         string expected = await redis.CommandAsync("COMMAND", "INFO", name);
                         if (expected == "*1\r\n$-1\r\n" || expected == "*1\r\n_\r\n") continue;
                         string actual = await px.CommandAsync("COMMAND", "INFO", name);
-                        Check.Equal(expected, actual, "COMMAND INFO " + name + " RESP" + protocol);
+                        // Redis lists a command's subcommands in its dictionary's order, which changes with the hash
+                        // seed it picks at startup; everything else is compared byte for byte.
+                        Check.Equal(SubcommandsSorted(expected), SubcommandsSorted(actual), "COMMAND INFO " + name + " RESP" + protocol);
                         compared++;
                     }
                     Check.True(compared > 200, "compared " + compared + " commands");
@@ -385,6 +387,68 @@ FLUSHALL 'a b'
         }
 
         #region Private-Helpers
+
+        /// <summary>
+        /// Re-serialize a COMMAND INFO reply with each entry's subcommand list (its tenth element) in a fixed order.
+        /// </summary>
+        private static string SubcommandsSorted(string reply)
+        {
+            int pos = 0;
+            RespNode root = RespNode.Parse(reply, ref pos);
+            Canonicalize(root);
+            return root.ToString();
+        }
+
+        private static void Canonicalize(RespNode node)
+        {
+            foreach (RespNode child in node.Children) Canonicalize(child);
+            if (node.Header[0] == '*' && node.Children.Count == 10 && node.Children[9].Header[0] == '*')
+            {
+                node.Children[9].Children.Sort((a, b) => String.CompareOrdinal(a.ToString(), b.ToString()));
+            }
+        }
+
+        private sealed class RespNode
+        {
+            internal string Header = String.Empty;
+            internal string? Payload = null;
+            internal List<RespNode> Children = new List<RespNode>();
+
+            internal static RespNode Parse(string text, ref int pos)
+            {
+                int end = text.IndexOf("\r\n", pos, StringComparison.Ordinal);
+                RespNode node = new RespNode { Header = text.Substring(pos, end - pos) };
+                pos = end + 2;
+                char type = node.Header[0];
+                if ((type == '$' || type == '=' || type == '!') && node.Header != "$-1")
+                {
+                    int length = Int32.Parse(node.Header.Substring(1), CultureInfo.InvariantCulture);
+                    node.Payload = text.Substring(pos, length);
+                    pos += length + 2;
+                }
+                else if ((type == '*' || type == '~' || type == '>' || type == '%' || type == '|') && node.Header != "*-1")
+                {
+                    int count = Int32.Parse(node.Header.Substring(1), CultureInfo.InvariantCulture);
+                    if (type == '%' || type == '|') count *= 2;
+                    for (int i = 0; i < count; i++) node.Children.Add(Parse(text, ref pos));
+                }
+                return node;
+            }
+
+            public override string ToString()
+            {
+                StringBuilder sb = new StringBuilder();
+                Write(sb);
+                return sb.ToString();
+            }
+
+            private void Write(StringBuilder sb)
+            {
+                sb.Append(Header).Append("\r\n");
+                if (Payload != null) sb.Append(Payload).Append("\r\n");
+                foreach (RespNode c in Children) c.Write(sb);
+            }
+        }
 
         private static readonly HashSet<string> PartialSubcommands = new HashSet<string>(StringComparer.Ordinal) { "client", "command", "config", "memory", "object", "xinfo", "xgroup" };
 

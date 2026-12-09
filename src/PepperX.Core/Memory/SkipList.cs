@@ -233,6 +233,26 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Visit, in order, each element from the first whose score is at least <paramref name="min"/>, until the
+        /// visitor returns false: one descent, then a walk along level 0.
+        /// </summary>
+        /// <param name="min">Minimum score (inclusive).</param>
+        /// <param name="visitor">Called with each element's score and member; return false to stop.</param>
+        public void Scan(double min, Func<double, ByteKey, bool> visitor)
+        {
+            if (visitor == null) throw new ArgumentNullException(nameof(visitor));
+            Node x = _Header;
+            for (int i = _Level - 1; i >= 0; i--)
+            {
+                while (x.Levels[i].Forward != null && x.Levels[i].Forward!.Score < min) x = x.Levels[i].Forward!;
+            }
+            for (Node? node = x.Levels[0].Forward; node != null; node = node.Levels[0].Forward)
+            {
+                if (!visitor(node.Score, node.Member)) return;
+            }
+        }
+
+        /// <summary>
         /// The 1-based rank of the first element whose score is in a range, or 0 when none is.
         /// </summary>
         /// <param name="min">Minimum score.</param>

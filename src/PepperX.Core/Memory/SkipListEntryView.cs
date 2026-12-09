@@ -66,6 +66,13 @@ namespace PepperX.Core.Memory
 
         #region Public-Methods
 
+        /// <inheritdoc />
+        public void Scan(double min, ScoreRangeVisitor visitor)
+        {
+            if (visitor == null) throw new ArgumentNullException(nameof(visitor));
+            _List.Scan(min, (score, member) => visitor(score, member.Bytes));
+        }
+
         /// <summary>
         /// Enumerate entries in rank order.
         /// </summary>

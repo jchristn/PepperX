@@ -15,6 +15,12 @@ namespace PepperX.Core.DataTypes.Geo
         #region Public-Members
 
         /// <summary>
+        /// True while <see cref="Distance"/> is the platform-math approximation, not yet the exact (glibc-rounded)
+        /// distance; <c>GeoSearch.Run</c> makes every returned item exact.
+        /// </summary>
+        internal bool Approximate { get; set; } = false;
+
+        /// <summary>
         /// Member.
         /// </summary>
         public byte[] Member { get; set; } = Array.Empty<byte>();

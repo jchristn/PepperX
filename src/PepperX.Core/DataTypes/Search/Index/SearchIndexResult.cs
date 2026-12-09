@@ -72,7 +72,31 @@ namespace PepperX.Core.DataTypes.Search.Index
         /// <summary>
         /// Aggregate children.
         /// </summary>
-        public List<SearchIndexResult> Children { get; set; } = new List<SearchIndexResult>();
+        public List<SearchIndexResult> Children
+        {
+            get
+            {
+                // Created on first use: a term match (most results) has none, and a query allocates one per match.
+                return _Children ??= new List<SearchIndexResult>();
+            }
+            set
+            {
+                _Children = value;
+            }
+        }
+
+        /// <summary>
+        /// True when the result has at least one child; reading it does not create the list.
+        /// </summary>
+        public bool HasChildren
+        {
+            get
+            {
+                return _Children != null && _Children.Count > 0;
+            }
+        }
+
+        private List<SearchIndexResult>? _Children = null;
 
         #endregion
 
@@ -175,6 +199,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                 if (Offsets != null) list.AddRange(Offsets);
                 return;
             }
+            if (!HasChildren) return;
             for (int i = 0; i < Children.Count; i++) Children[i].Collect(list);
         }
 

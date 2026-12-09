@@ -286,7 +286,9 @@ namespace PepperX.Core.DataTypes.Search.Engine
                         Values = h.Document.Values,
                         Result = h.Result
                     };
-                    CollectYields(h.Result, hit.Yields);
+                    List<KeyValuePair<string, double>>? yields = null;
+                    CollectYields(h.Result, ref yields);
+                    if (yields != null) hit.Yields = yields;
                     ret.Add(hit);
                 }
                 if (profile != null)
@@ -451,16 +453,18 @@ namespace PepperX.Core.DataTypes.Search.Engine
         /// <summary>
         /// Collect the yielded vector distances of a matched result tree.
         /// </summary>
-        internal static void CollectYields(SearchIndexResult? result, List<KeyValuePair<string, double>> yields)
+        internal static void CollectYields(SearchIndexResult? result, ref List<KeyValuePair<string, double>>? yields)
         {
             if (result == null) return;
             if (result.Kind == SearchResultKindEnum.Metric && result.YieldName != null)
             {
+                if (yields == null) yields = new List<KeyValuePair<string, double>>();
                 foreach (KeyValuePair<string, double> kv in yields) if (kv.Key == result.YieldName) return;
                 yields.Add(new KeyValuePair<string, double>(result.YieldName, result.Value));
                 return;
             }
-            foreach (SearchIndexResult c in result.Children) CollectYields(c, yields);
+            if (!result.HasChildren) return;
+            foreach (SearchIndexResult c in result.Children) CollectYields(c, ref yields);
         }
 
         private static bool IsYield(List<SearchQueryHit> hits, string name)

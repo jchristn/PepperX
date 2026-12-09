@@ -131,6 +131,16 @@ namespace PepperX.Server.Api.Resp
             buffer.Advance(bytes.Length);
         }
 
+        /// <summary>
+        /// Write only the header of a bulk string (<c>$length\r\n</c>), for a payload the caller sends itself.
+        /// </summary>
+        /// <param name="buffer">Destination.</param>
+        /// <param name="length">Payload length.</param>
+        public static void BulkHeader(IBufferWriter<byte> buffer, long length)
+        {
+            Header(buffer, (byte)'$', length);
+        }
+
         private static void Header(IBufferWriter<byte> buffer, byte type, long value)
         {
             Span<byte> span = buffer.GetSpan(24);

@@ -114,6 +114,14 @@ namespace Test.Performance
                         return "Redis " + kv.Key + " is '" + actual + "', profile " + profile + " expects '" + kv.Value + "'";
                     }
                 }
+                // Redis 8 bundles JSON, Search, TimeSeries, and Bloom as modules loaded by the image's entrypoint; a
+                // server started without them answers every module command with an error, which looks like throughput.
+                RespBenchReply modules = await c.CommandAsync("MODULE", "LIST").ConfigureAwait(false);
+                string listed = modules.ToString() ?? String.Empty;
+                foreach (string module in new[] { "search", "ReJSON", "timeseries", "bf" })
+                {
+                    if (listed.IndexOf(module, StringComparison.Ordinal) < 0) return "Redis has no " + module + " module loaded (start it through the image's entrypoint)";
+                }
                 if (profile == "iothreads")
                 {
                     string? threads = await ConfigGetAsync(c, "io-threads").ConfigureAwait(false);

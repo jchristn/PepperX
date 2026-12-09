@@ -27,6 +27,12 @@ namespace Test.Performance
         /// <summary>True when the workload applies only to Memory mode (and Redis).</summary>
         public bool MemoryOnly { get; set; } = false;
 
+        /// <summary>
+        /// True when the shared datasets (search documents, vector sets) must be dropped first, because the workload
+        /// sizes itself from the server's memory use (cache-eviction) and leftovers differ in size between servers.
+        /// </summary>
+        public bool NeedsEmptyServer { get; set; } = false;
+
         /// <summary>True when the workload needs the PepperX REST API.</summary>
         public bool UsesRest { get; set; } = false;
 

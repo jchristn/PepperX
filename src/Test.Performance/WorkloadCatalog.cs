@@ -551,6 +551,7 @@ namespace Test.Performance
                 Name = "cache-eviction",
                 Description = "64 MiB limit, allkeys-lru, 200,000 keys of 1 KiB read with a skewed distribution; a miss sets the key",
                 MemoryOnly = true,
+                NeedsEmptyServer = true,
                 Unit = "gets",
                 SetupAsync = async (ctx, t) =>
                 {

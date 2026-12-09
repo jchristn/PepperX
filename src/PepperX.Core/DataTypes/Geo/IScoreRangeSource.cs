@@ -20,5 +20,21 @@ namespace PepperX.Core.DataTypes.Geo
         /// <param name="index">Index.</param>
         /// <returns>Score.</returns>
         double ScoreAt(int index);
+
+        /// <summary>
+        /// Visit, in order, each element from the first whose score is at least <paramref name="min"/> until the
+        /// visitor returns false or the elements run out. No entry is built and no element is copied.
+        /// </summary>
+        /// <param name="min">Minimum score.</param>
+        /// <param name="visitor">Called with each element's score and member bytes; return false to stop.</param>
+        void Scan(double min, ScoreRangeVisitor visitor);
     }
+
+    /// <summary>
+    /// One element of a <see cref="IScoreRangeSource.Scan"/>.
+    /// </summary>
+    /// <param name="score">Score.</param>
+    /// <param name="member">Member bytes (the stored array; do not modify).</param>
+    /// <returns>True to continue.</returns>
+    internal delegate bool ScoreRangeVisitor(double score, byte[] member);
 }

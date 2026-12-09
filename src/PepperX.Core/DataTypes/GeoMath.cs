@@ -46,6 +46,21 @@ namespace PepperX.Core.DataTypes
         /// <returns>Meters.</returns>
         public static double Distance(double lon1, double lat1, double lon2, double lat2)
         {
+            return Distance(lon1, lat1, Double.NaN, lon2, lat2);
+        }
+
+        /// <summary>
+        /// <see cref="Distance(double, double, double, double)"/> with the first point's <c>cos(latitude)</c> already
+        /// computed (<see cref="CosLatitude"/>), for many distances from one centre. The result is bit-identical.
+        /// </summary>
+        /// <param name="lon1">First longitude.</param>
+        /// <param name="lat1">First latitude.</param>
+        /// <param name="cosLat1"><see cref="CosLatitude"/> of <paramref name="lat1"/>, or NaN to compute it.</param>
+        /// <param name="lon2">Second longitude.</param>
+        /// <param name="lat2">Second latitude.</param>
+        /// <returns>Meters.</returns>
+        internal static double Distance(double lon1, double lat1, double cosLat1, double lon2, double lat2)
+        {
             double lon1r = lon1 * _DegToRad;
             double lon2r = lon2 * _DegToRad;
             double v = Sin((lon2r - lon1r) / 2);
@@ -53,12 +68,23 @@ namespace PepperX.Core.DataTypes
             double lat1r = lat1 * _DegToRad;
             double lat2r = lat2 * _DegToRad;
             double u = Sin((lat2r - lat1r) / 2);
-            double a = u * u + Cos(lat1r) * Cos(lat2r) * v * v;
+            double c1 = Double.IsNaN(cosLat1) ? Cos(lat1r) : cosLat1;
+            double a = u * u + c1 * Cos(lat2r) * v * v;
             return 2.0 * EarthRadiusMeters * Asin(Math.Sqrt(a));
         }
 
         /// <summary>
-        /// True when <see cref="Distance"/> uses the platform's math functions, which already round as glibc does.
+        /// The <c>cos(latitude)</c> term <see cref="Distance(double, double, double, double, double)"/> uses.
+        /// </summary>
+        /// <param name="latitude">Latitude in degrees.</param>
+        /// <returns>Cosine.</returns>
+        internal static double CosLatitude(double latitude)
+        {
+            return Cos(latitude * _DegToRad);
+        }
+
+        /// <summary>
+        /// True when <see cref="Distance(double, double, double, double)"/> uses the platform's math functions, which already round as glibc does.
         /// </summary>
         internal static bool UsesPlatformMath
         {
@@ -69,7 +95,7 @@ namespace PepperX.Core.DataTypes
         }
 
         /// <summary>
-        /// <see cref="Distance"/> with the platform's math functions: within a few units in the last place of the
+        /// <see cref="Distance(double, double, double, double)"/> with the platform's math functions: within a few units in the last place of the
         /// glibc-rounded result, and much faster than the rounded series where the platform is not glibc.
         /// </summary>
         /// <param name="lon1">First longitude.</param>

@@ -248,6 +248,11 @@ namespace Test.Performance
                         break;
                     case "--redis-profile": if (next != null) { options.RedisProfile = next.ToLowerInvariant(); i++; } break;
                     case "--pick": if (next != null) { options.PickBest = String.Equals(next, "best", StringComparison.OrdinalIgnoreCase); i++; } break;
+                    case "--help": case "-h": case "-?": break;
+                    default:
+                        // An unknown argument fails the run: a whole option string passed as one argument (an unsplit
+                        // shell variable) was once ignored, and the run silently used the defaults.
+                        throw new ArgumentException("Unknown argument '" + args[i] + "'. Run with --help for the options.");
                 }
             }
 

@@ -36,7 +36,16 @@ namespace Test.Performance
                 return 0;
             }
 
-            PerfOptions options = PerfOptions.Parse(args);
+            PerfOptions options;
+            try
+            {
+                options = PerfOptions.Parse(args);
+            }
+            catch (ArgumentException ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 3;
+            }
             if (options.Mode == "objects") return await ObjectsAsync(options).ConfigureAwait(false);
             if (options.SoakMinutes > 0)
             {
@@ -135,6 +144,10 @@ namespace Test.Performance
                 foreach (Workload w in workloads)
                 {
                     Console.WriteLine(w.Name + ": " + w.Description);
+                    if (w.NeedsEmptyServer)
+                    {
+                        foreach (BenchTarget t in targets) await WorkloadCatalog.DropDatasetsAsync(t, token).ConfigureAwait(false);
+                    }
                     ComparisonRow row = new ComparisonRow { Workload = w.Name, Unit = w.Unit, Mode = options.Mode == "redis" ? "memory" : options.Mode };
                     for (int run = 1; run <= options.Runs; run++)
                     {

@@ -17,7 +17,7 @@ namespace PepperX.Server.Api.Resp
         #region Internal-Members
 
         /// <summary>Replies rendered by the drainer, written to the socket once per burst.</summary>
-        internal ArrayBufferWriter<byte> Output { get; } = new ArrayBufferWriter<byte>(4096);
+        internal ArrayBufferWriter<byte> Output { get; set; } = new ArrayBufferWriter<byte>(4096);
 
         /// <summary>True once the connection has closed; nothing more is run.</summary>
         internal bool Completed

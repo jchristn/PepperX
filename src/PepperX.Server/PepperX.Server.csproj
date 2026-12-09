@@ -12,6 +12,14 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Objects from 1 MiB, not 85,000 bytes, go on the large-object heap. Values between the two (a 256 KiB SET)
+         are then gen0 allocations instead of LOH allocations that each trigger gen2 work: value-size-256k went from
+         0.43x to 1.47x of Redis for about 120 MiB more memory (REDIS_PERFORMANCE_COMPARISON.md). Override with
+         DOTNET_GCLOHThreshold (hex). -->
+    <RuntimeHostConfigurationOption Include="System.GC.LOHThreshold" Value="1048576" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Radiant" Version="0.1.4" />
     <PackageReference Include="RedisRespServer" Version="0.3.0" />
     <PackageReference Include="S3Server" Version="8.1.2" />

@@ -30,6 +30,10 @@ services:
     environment:
       PEPPERX_MODE: "${BENCH_PX_MODE:-Memory}"
       PEPPERX_TELEMETRY_ENABLED: "false"
+      # GC experiments; the defaults are the product's (DATAS on for server GC, LOH from 1 MiB per the csproj).
+      DOTNET_GCDynamicAdaptationMode: "${BENCH_PX_DATAS:-1}"
+      DOTNET_GCLOHThreshold: "${BENCH_PX_LOH:-100000}"
+      PEPPERX_ANALYTICS_ENABLED: "${BENCH_PX_ANALYTICS:-}"
       PEPPERX_DB_HOSTNAME: postgres
       PEPPERX_DB_PORT: "5432"
       PEPPERX_DB_DATABASE: pepperx
@@ -51,7 +55,9 @@ services:
     container_name: pepperx-bench-redis
     cpuset: "${BENCH_REDIS_CPUS:-4-7}"
     mem_limit: 6g
-    command: ["sh", "-c", "exec redis-server --protected-mode no ${BENCH_REDIS_ARGS:---save '' --appendonly no}"]
+    # Through the image's entrypoint, which loads the bundled modules (JSON, Search, TimeSeries, Bloom):
+    # starting redis-server directly would leave every module command unknown.
+    entrypoint: ["sh", "-c", "exec docker-entrypoint.sh redis-server --protected-mode no ${BENCH_REDIS_ARGS:---save '' --appendonly no}"]
     volumes:
       - redis-data:/data
     healthcheck:

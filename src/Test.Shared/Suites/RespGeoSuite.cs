@@ -401,12 +401,51 @@ GEOADD {p}l 1 1 a
 GEOSEARCH {p}l FROMMEMBER a BYRADIUS 1 km
 "));
 
+            cases.Add(Parity("T-GEO-41", "GEOSEARCH COUNT over thousands of dense points, with ties, matches Redis in every order", DenseSearchScript()));
+
             return new TestSuiteDescriptor(SuiteId, "RESP geospatial (T-GEO)", cases);
         }
 
         #endregion
 
         #region Private-Methods
+
+        /// <summary>
+        /// 3,000 points in a 0.2-degree square, a tenth of them duplicated at the same coordinates (equal distances),
+        /// then searches whose COUNT cut falls inside a crowd of near-equal distances. Off glibc PepperX ranks most
+        /// points on a platform-math estimate and computes the exact distance only near the cut, so the reply,
+        /// order, ties, and printed distances must still equal Redis.
+        /// </summary>
+        private static string DenseSearchScript()
+        {
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            Random r = new Random(41);
+            for (int batch = 0; batch < 30; batch++)
+            {
+                sb.Append("GEOADD {p}d");
+                for (int i = 0; i < 100; i++)
+                {
+                    int n = batch * 100 + i;
+                    double lon = 13.3 + r.NextDouble() * 0.2;
+                    double lat = 38.0 + r.NextDouble() * 0.2;
+                    sb.Append(System.FormattableString.Invariant($" {lon:F6} {lat:F6} m{n}"));
+                    if (n % 10 == 0) sb.Append(System.FormattableString.Invariant($" {lon:F6} {lat:F6} twin{n}"));
+                }
+                sb.Append('\n');
+            }
+            string[] shapes = { "COUNT 1", "COUNT 5", "COUNT 10 ASC", "COUNT 10 DESC", "COUNT 25 ASC WITHDIST", "COUNT 25 DESC WITHDIST WITHCOORD", "COUNT 200 ASC WITHDIST", "ASC WITHDIST" };
+            for (int q = 0; q < 24; q++)
+            {
+                double lon = 13.32 + r.NextDouble() * 0.16;
+                double lat = 38.02 + r.NextDouble() * 0.16;
+                double km = 1 + r.NextDouble() * 4;
+                sb.Append(System.FormattableString.Invariant($"GEOSEARCH {{p}}d FROMLONLAT {lon:F6} {lat:F6} BYRADIUS {km:F3} km {shapes[q % shapes.Length]}\n"));
+            }
+            sb.Append("GEOSEARCH {p}d FROMMEMBER m7 BYRADIUS 3 km COUNT 10 ASC WITHDIST\n");
+            sb.Append("GEOSEARCHSTORE {p}s {p}d FROMMEMBER m70 BYRADIUS 2 km COUNT 15 STOREDIST\n");
+            sb.Append("ZRANGE {p}s 0 -1 WITHSCORES\n");
+            return sb.ToString();
+        }
 
         private static TestCaseDescriptor Parity(string id, string name, string script)
         {

@@ -125,6 +125,7 @@ namespace PepperX.Core.DataTypes.Geo
             }
 
             // membersOfAllNeighbors.
+            RadiusBounds bounds = circular ? RadiusBounds.For(query.Radius * conversion, centerLatitude) : RadiusBounds.None;
             List<GeoSearchItem> items = new List<GeoSearchItem>();
             int lastProcessed = 0;
             for (int i = 0; i < 9; i++)
@@ -134,15 +135,20 @@ namespace PepperX.Core.DataTypes.Geo
                 if (items.Count > 0 && limit > 0 && items.Count >= limit) break;
                 double min = (double)(boxes[i] << (52 - stepsOf[i] * 2));
                 double max = (double)((boxes[i] + 1) << (52 - stepsOf[i] * 2));
-                CollectRange(entries, min, max, query, conversion, centerLongitude, centerLatitude, limit, items);
+                CollectRange(entries, min, max, query, conversion, bounds, centerLongitude, centerLatitude, limit, items);
                 lastProcessed = i;
             }
 
             SortOrderEnum order = query.Order;
             if (query.Count > 0 && order == SortOrderEnum.None && !query.Any) order = SortOrderEnum.Ascending;
-            if (order != SortOrderEnum.None) items = StableSort(items, order == SortOrderEnum.Descending);
+            DistanceOrder distances = new DistanceOrder(centerLongitude, centerLatitude, circular ? query.Radius * conversion : 0, order == SortOrderEnum.Descending);
+            if (order != SortOrderEnum.None) items = Sort(items, query.Count, distances);
             if (query.Count > 0 && items.Count > query.Count) items.RemoveRange((int)query.Count, items.Count - (int)query.Count);
-            foreach (GeoSearchItem item in items) item.Distance /= conversion;
+            foreach (GeoSearchItem item in items)
+            {
+                distances.MakeExact(item);
+                item.Distance /= conversion;
+            }
             return items;
         }
 
@@ -281,53 +287,109 @@ namespace PepperX.Core.DataTypes.Geo
         }
 
         private static void CollectRange(IReadOnlyList<SortedSetEntry> entries, double min, double max, GeoSearchQuery query, double conversion,
-            double centerLongitude, double centerLatitude, long limit, List<GeoSearchItem> items)
+            RadiusBounds bounds, double centerLongitude, double centerLatitude, long limit, List<GeoSearchItem> items)
         {
-            // First entry with score >= min. A source that scans by score builds an entry only for a member kept.
-            IScoreRangeSource? scores = entries as IScoreRangeSource;
-            int lo = 0;
-            if (scores != null)
+            // One element: false ends the range (score past the box, or COUNT ... ANY reached).
+            bool Visit(double score, byte[] member)
             {
-                lo = scores.FirstIndexAtOrAbove(min);
-            }
-            else
-            {
-                int hi = entries.Count;
-                while (lo < hi)
-                {
-                    int mid = lo + (hi - lo) / 2;
-                    if (entries[mid].Score < min) lo = mid + 1;
-                    else hi = mid;
-                }
-            }
-
-            for (int i = lo; i < entries.Count; i++)
-            {
-                double score = scores != null ? scores.ScoreAt(i) : entries[i].Score;
-                if (!(score < max)) break;
+                if (!(score < max)) return false;
                 double longitude;
                 double latitude;
                 Decode(score, out longitude, out latitude);
                 double meters;
-                if (Within(query, conversion, centerLongitude, centerLatitude, longitude, latitude, out meters))
+                bool approximate;
+                if (!bounds.Outside(centerLongitude, centerLatitude, longitude, latitude)
+                    && Within(query, conversion, bounds.CenterCos, centerLongitude, centerLatitude, longitude, latitude, out meters, out approximate))
                 {
-                    SortedSetEntry e = entries[i];
                     items.Add(new GeoSearchItem
                     {
-                        Member = e.Member,
+                        Member = member,
                         Distance = meters,
-                        Hash = ScoreToInteger(e.Score),
-                        Score = e.Score,
+                        Approximate = approximate,
+                        Hash = ScoreToInteger(score),
+                        Score = score,
                         Longitude = longitude,
                         Latitude = latitude
                     });
                 }
-                if (items.Count > 0 && limit > 0 && items.Count >= limit) break;
+                return !(items.Count > 0 && limit > 0 && items.Count >= limit);
+            }
+
+            // A source that scans by score (a skip list) is walked in place; a plain list is binary-searched.
+            IScoreRangeSource? scores = entries as IScoreRangeSource;
+            if (scores != null)
+            {
+                scores.Scan(min, Visit);
+                return;
+            }
+
+            int lo = 0;
+            int hi = entries.Count;
+            while (lo < hi)
+            {
+                int mid = lo + (hi - lo) / 2;
+                if (entries[mid].Score < min) lo = mid + 1;
+                else hi = mid;
+            }
+            for (int i = lo; i < entries.Count; i++)
+            {
+                SortedSetEntry e = entries[i];
+                if (!Visit(e.Score, e.Member)) break;
             }
         }
 
-        private static bool Within(GeoSearchQuery query, double conversion, double centerLongitude, double centerLatitude, double longitude, double latitude, out double meters)
+        /// <summary>
+        /// Trigonometry-free bounds that reject a point only when it is certainly outside a radius, so the exact
+        /// distance (and its rounding) still decides every point that could be inside. On a sphere the haversine
+        /// gives d >= R |dLat|, and sin(d / 2R) >= cos(maxLat) sin(|dLon| / 2) where maxLat is the most poleward
+        /// latitude of any point within the radius. The geohash boxes scan several times the circle's area, so
+        /// most candidates stop here (geo-search: about six candidates scanned per point inside).
+        /// </summary>
+        private readonly struct RadiusBounds
         {
+            internal static readonly RadiusBounds None = new RadiusBounds(Double.PositiveInfinity, Double.PositiveInfinity, Double.NaN);
+
+            /// <summary>cos(centre latitude) for the exact distance, or NaN.</summary>
+            internal readonly double CenterCos;
+
+            private readonly double _MaxLatDegrees;
+            private readonly double _MaxLonDegrees;
+
+            private RadiusBounds(double maxLatDegrees, double maxLonDegrees, double centerCos)
+            {
+                CenterCos = centerCos;
+                _MaxLatDegrees = maxLatDegrees;
+                _MaxLonDegrees = maxLonDegrees;
+            }
+
+            internal static RadiusBounds For(double radiusMeters, double centerLatitude)
+            {
+                // A relative margin far wider than any rounding difference between distance implementations.
+                const double margin = 1e-7;
+                double latRadians = radiusMeters / GeoMath.EarthRadiusMeters;
+                double maxLat = RadToDeg(latRadians) * (1 + margin) + 1e-9;
+                double poleward = DegToRad(Math.Abs(centerLatitude) + maxLat);
+                double maxLon = Double.PositiveInfinity;
+                if (poleward < DegToRad(89.0))
+                {
+                    double s = Math.Sin(latRadians / 2) / Math.Cos(poleward);
+                    if (s < 1) maxLon = RadToDeg(2 * Math.Asin(s)) * (1 + margin) + 1e-9;
+                }
+                return new RadiusBounds(maxLat, maxLon, GeoMath.CosLatitude(centerLatitude));
+            }
+
+            internal bool Outside(double centerLongitude, double centerLatitude, double longitude, double latitude)
+            {
+                if (Math.Abs(latitude - centerLatitude) > _MaxLatDegrees) return true;
+                double dLon = Math.Abs(longitude - centerLongitude);
+                if (dLon > 180) dLon = 360 - dLon;
+                return dLon > _MaxLonDegrees;
+            }
+        }
+
+        private static bool Within(GeoSearchQuery query, double conversion, double centerCos, double centerLongitude, double centerLatitude, double longitude, double latitude, out double meters, out bool approximate)
+        {
+            approximate = false;
             if (query.Shape == GeoShapeEnum.Radius)
             {
                 if (!GeoMath.UsesPlatformMath)
@@ -335,14 +397,24 @@ namespace PepperX.Core.DataTypes.Geo
                     // Off glibc the exact distance comes from a slow rounded series, so points clearly outside the
                     // radius are rejected with the platform's functions first (M21: GEOSEARCH on macOS spent 3 ms
                     // per call in the series). The margin is far wider than the two results can differ.
-                    double approximate = GeoMath.ApproximateDistance(centerLongitude, centerLatitude, longitude, latitude);
-                    if (approximate > query.Radius * conversion * (1 + 1e-9) + 1e-6)
+                    double estimate = GeoMath.ApproximateDistance(centerLongitude, centerLatitude, longitude, latitude);
+                    double radiusMeters = query.Radius * conversion;
+                    if (estimate > radiusMeters * (1 + 1e-9) + 1e-6)
                     {
-                        meters = approximate;
+                        meters = estimate;
                         return false;
                     }
+
+                    // Clearly inside: keep the estimate. DistanceOrder makes it exact only where a comparison or the
+                    // reply needs it.
+                    if (estimate < radiusMeters * (1 - 1e-9) - 1e-6)
+                    {
+                        meters = estimate;
+                        approximate = true;
+                        return true;
+                    }
                 }
-                meters = GeoMath.Distance(centerLongitude, centerLatitude, longitude, latitude);
+                meters = GeoMath.Distance(centerLongitude, centerLatitude, centerCos, longitude, latitude);
                 return !(meters > query.Radius * conversion);
             }
 
@@ -356,32 +428,189 @@ namespace PepperX.Core.DataTypes.Geo
             return true;
         }
 
-        private static List<GeoSearchItem> StableSort(List<GeoSearchItem> items, bool descending)
+        /// <summary>
+        /// Sort as Redis's georadiusGeneric does: glibc qsort (a merge sort for arrays this size, so equal distances
+        /// keep their found order) when every item is returned, otherwise Redis's pqsort, a partial quicksort that
+        /// orders only the first COUNT positions and does not keep ties in found order.
+        /// </summary>
+        private static List<GeoSearchItem> Sort(List<GeoSearchItem> items, long count, DistanceOrder order)
         {
-            // glibc's qsort is a merge sort for arrays this size, so equal distances keep their found order.
             GeoSearchItem[] array = items.ToArray();
-            GeoSearchItem[] scratch = new GeoSearchItem[array.Length];
-            MergeSort(array, scratch, 0, array.Length, descending);
+            int n = array.Length;
+            int returned = count == 0 || n < count ? n : (int)count;
+            if (returned == n) MergeSort(array, new GeoSearchItem[n], 0, n, order.Compare);
+            else PartialSort(array, 0, n, order.Compare, 0, returned - 1);
             return new List<GeoSearchItem>(array);
         }
 
-        private static void MergeSort(GeoSearchItem[] a, GeoSearchItem[] scratch, int start, int end, bool descending)
+        // glibc msort_with_tmp: n1 = n / 2 first, then n - n1; a tie takes the left item.
+        private static void MergeSort(GeoSearchItem[] a, GeoSearchItem[] scratch, int start, int end, Comparison<GeoSearchItem> cmp)
         {
             if (end - start < 2) return;
             int mid = start + (end - start) / 2;
-            MergeSort(a, scratch, start, mid, descending);
-            MergeSort(a, scratch, mid, end, descending);
+            MergeSort(a, scratch, start, mid, cmp);
+            MergeSort(a, scratch, mid, end, cmp);
             int i = start;
             int j = mid;
             int k = start;
             while (i < mid && j < end)
             {
-                bool takeRight = descending ? a[j].Distance > a[i].Distance : a[j].Distance < a[i].Distance;
-                scratch[k++] = takeRight ? a[j++] : a[i++];
+                scratch[k++] = cmp(a[i], a[j]) <= 0 ? a[i++] : a[j++];
             }
             while (i < mid) scratch[k++] = a[i++];
             while (j < end) scratch[k++] = a[j++];
             Array.Copy(scratch, start, a, start, end - start);
+        }
+
+        /// <summary>
+        /// Redis's pqsort.c (_pqsort, from NetBSD qsort) over element indices: sorts <paramref name="a"/> from
+        /// <paramref name="lo"/> for <paramref name="n"/> items so that positions <paramref name="left"/> to
+        /// <paramref name="right"/> hold what a full sort would put there. Kept step for step, swaps included,
+        /// because the order it leaves equal items in is part of the reply.
+        /// </summary>
+        private static void PartialSort(GeoSearchItem[] a, int lo, int n, Comparison<GeoSearchItem> cmp, int left, int right)
+        {
+            while (true)
+            {
+                if (n < 7)
+                {
+                    for (int pm = lo + 1; pm < lo + n; pm++)
+                    {
+                        for (int pl = pm; pl > lo && cmp(a[pl - 1], a[pl]) > 0; pl--) Swap(a, pl, pl - 1);
+                    }
+                    return;
+                }
+
+                int mid = lo + n / 2;
+                if (n > 7)
+                {
+                    int first = lo;
+                    int last = lo + n - 1;
+                    if (n > 40)
+                    {
+                        int d = n / 8;
+                        first = Median3(a, first, first + d, first + 2 * d, cmp);
+                        mid = Median3(a, mid - d, mid, mid + d, cmp);
+                        last = Median3(a, last - 2 * d, last - d, last, cmp);
+                    }
+                    mid = Median3(a, first, mid, last, cmp);
+                }
+                Swap(a, lo, mid);
+
+                int pa = lo + 1;
+                int pb = lo + 1;
+                int pc = lo + n - 1;
+                int pd = lo + n - 1;
+                while (true)
+                {
+                    int c;
+                    while (pb <= pc && (c = cmp(a[pb], a[lo])) <= 0)
+                    {
+                        if (c == 0)
+                        {
+                            Swap(a, pa, pb);
+                            pa++;
+                        }
+                        pb++;
+                    }
+                    while (pb <= pc && (c = cmp(a[pc], a[lo])) >= 0)
+                    {
+                        if (c == 0)
+                        {
+                            Swap(a, pc, pd);
+                            pd--;
+                        }
+                        pc--;
+                    }
+                    if (pb > pc) break;
+                    Swap(a, pb, pc);
+                    pb++;
+                    pc--;
+                }
+
+                int end = lo + n;
+                int r = Math.Min(pa - lo, pb - pa);
+                VectorSwap(a, lo, pb - r, r);
+                r = Math.Min(pd - pc, end - pd - 1);
+                VectorSwap(a, pb, end - r, r);
+
+                if ((r = pb - pa) > 1 && Overlaps(lo, r, left, right)) PartialSort(a, lo, r, cmp, left, right);
+                if ((r = pd - pc) > 1)
+                {
+                    // Iterate rather than recurse, as pqsort.c does.
+                    lo = end - r;
+                    n = r;
+                    if (Overlaps(lo, n, left, right)) continue;
+                }
+                return;
+            }
+        }
+
+        // pqsort.c recurses into a part unless the whole requested range lies before it or after it.
+        private static bool Overlaps(int lo, int n, int left, int right)
+        {
+            return !((left < lo && right < lo) || (left >= lo + n && right >= lo + n));
+        }
+
+        private static int Median3(GeoSearchItem[] a, int x, int y, int z, Comparison<GeoSearchItem> cmp)
+        {
+            return cmp(a[x], a[y]) < 0
+                ? (cmp(a[y], a[z]) < 0 ? y : (cmp(a[x], a[z]) < 0 ? z : x))
+                : (cmp(a[y], a[z]) > 0 ? y : (cmp(a[x], a[z]) < 0 ? x : z));
+        }
+
+        private static void Swap(GeoSearchItem[] a, int x, int y)
+        {
+            GeoSearchItem t = a[x];
+            a[x] = a[y];
+            a[y] = t;
+        }
+
+        private static void VectorSwap(GeoSearchItem[] a, int x, int y, int n)
+        {
+            for (int i = 0; i < n; i++) Swap(a, x + i, y + i);
+        }
+
+        /// <summary>
+        /// Redis's sort_gp_asc and sort_gp_desc over items whose distance may still be an estimate (off glibc, see
+        /// <c>Within</c>). Two estimates further apart than twice the estimate error compare as their exact
+        /// distances would; closer ones (in practice, equal coordinates) are made exact first. Every comparison
+        /// therefore matches Redis, and the sorts run exactly as they would on exact distances.
+        /// </summary>
+        private sealed class DistanceOrder
+        {
+            private readonly double _CenterLongitude;
+            private readonly double _CenterLatitude;
+            private readonly double _CenterCos;
+            private readonly double _Error;
+            private readonly bool _Descending;
+
+            internal DistanceOrder(double centerLongitude, double centerLatitude, double radiusMeters, bool descending)
+            {
+                _CenterLongitude = centerLongitude;
+                _CenterLatitude = centerLatitude;
+                _CenterCos = GeoMath.CosLatitude(centerLatitude);
+                _Error = 2 * (radiusMeters * 1e-9 + 1e-6);
+                _Descending = descending;
+            }
+
+            internal int Compare(GeoSearchItem a, GeoSearchItem b)
+            {
+                if ((a.Approximate || b.Approximate) && Math.Abs(a.Distance - b.Distance) <= _Error)
+                {
+                    MakeExact(a);
+                    MakeExact(b);
+                }
+                int c = a.Distance > b.Distance ? 1 : a.Distance == b.Distance ? 0 : -1;
+                return _Descending ? -c : c;
+            }
+
+            internal void MakeExact(GeoSearchItem item)
+            {
+                if (!item.Approximate) return;
+                item.Distance = GeoMath.Distance(_CenterLongitude, _CenterLatitude, _CenterCos, item.Longitude, item.Latitude);
+                item.Approximate = false;
+            }
         }
 
         #endregion

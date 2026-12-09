@@ -120,6 +120,10 @@ namespace PepperX.Core.DataTypes.Search.Index
         private int _MaxPrefixExpansions = 200;
         private int _MultiTextOffsetDelta = 100;
         private readonly SortedDictionary<long, SearchDocumentEntry> _Docs = new SortedDictionary<long, SearchDocumentEntry>();
+
+        // The same documents by id, for point lookups: _Docs keeps id order for scans, but a lookup in it walks a
+        // tree of every document, which dominated scoring a query's matches (one lookup each).
+        private readonly Dictionary<long, SearchDocumentEntry> _DocsById = new Dictionary<long, SearchDocumentEntry>();
         private readonly Dictionary<string, long> _KeyToId = new Dictionary<string, long>(StringComparer.Ordinal);
         private readonly Dictionary<string, SortedDictionary<long, SearchTermPosting>> _Terms = new Dictionary<string, SortedDictionary<long, SearchTermPosting>>(StringComparer.Ordinal);
         private readonly SortedSet<string> _TermList = new SortedSet<string>(StringComparer.Ordinal);
@@ -226,6 +230,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                 if (IndexedValueCount(kv.Value) > 1) _NumericMultiValued[kv.Key] = _NumericMultiValued.GetValueOrDefault(kv.Key) + 1;
             }
             _Docs[id] = entry;
+            _DocsById[id] = entry;
             _KeyToId[document.Key] = id;
             TotalDocLength += entry.Metadata.DocLength;
             entry.Bytes = EstimateBytes(entry);
@@ -244,7 +249,7 @@ namespace PepperX.Core.DataTypes.Search.Index
             if (key == null) throw new ArgumentNullException(nameof(key));
             long id;
             if (!_KeyToId.TryGetValue(key, out id)) return false;
-            SearchDocumentEntry entry = _Docs[id];
+            SearchDocumentEntry entry = _DocsById[id];
             foreach (string term in entry.Terms.Keys)
             {
                 SortedDictionary<long, SearchTermPosting> postings = _Terms[term];
@@ -284,6 +289,7 @@ namespace PepperX.Core.DataTypes.Search.Index
             EstimatedBytes -= entry.Bytes;
             RecordCount -= entry.Terms.Count;
             _Docs.Remove(id);
+            _DocsById.Remove(id);
             _KeyToId.Remove(key);
             return true;
         }
@@ -297,7 +303,7 @@ namespace PepperX.Core.DataTypes.Search.Index
         {
             long id;
             if (key == null || !_KeyToId.TryGetValue(key, out id)) return null;
-            return _Docs[id].Metadata;
+            return _DocsById[id].Metadata;
         }
 
         /// <summary>
@@ -308,7 +314,7 @@ namespace PepperX.Core.DataTypes.Search.Index
         public SearchDocumentMetadata? GetDocument(long docId)
         {
             SearchDocumentEntry? entry;
-            return _Docs.TryGetValue(docId, out entry) ? entry.Metadata : null;
+            return _DocsById.TryGetValue(docId, out entry) ? entry.Metadata : null;
         }
 
         /// <summary>
@@ -386,11 +392,12 @@ namespace PepperX.Core.DataTypes.Search.Index
             ctx.AverageDocLength = AverageDocLength;
             ctx.QueryPayload = request.Payload;
             ctx.TanhFactor = request.TanhFactor;
-            List<MemorySearchHit> hits = new List<MemorySearchHit>();
+            SortedDictionary<long, SearchIndexResult> matched = Evaluate(root, request);
+            List<MemorySearchHit> hits = new List<MemorySearchHit>(matched.Count);
             double max = 0;
-            foreach (KeyValuePair<long, SearchIndexResult> kv in Evaluate(root, request))
+            foreach (KeyValuePair<long, SearchIndexResult> kv in matched)
             {
-                SearchDocumentMetadata md = _Docs[kv.Key].Metadata;
+                SearchDocumentMetadata md = _DocsById[kv.Key].Metadata;
                 SearchScoreExplanation? exp = request.ExplainScore ? new SearchScoreExplanation() : null;
                 double score = scorer.Score(ctx, kv.Value, md, 0, ref exp);
                 MemorySearchHit hit = new MemorySearchHit();
@@ -971,7 +978,7 @@ namespace PepperX.Core.DataTypes.Search.Index
             foreach (long id in smallest.Results.Keys)
             {
                 SearchDocumentEntry? e;
-                if (!_Docs.TryGetValue(id, out e)) continue;
+                if (!_DocsById.TryGetValue(id, out e)) continue;
                 List<double>? nums;
                 if (!e.Numerics.TryGetValue(fieldIndex, out nums)) continue;
                 foreach (double d in nums)
@@ -1006,7 +1013,7 @@ namespace PepperX.Core.DataTypes.Search.Index
             long count = 0;
             foreach (KeyValuePair<double, long> kv in numbers.GetViewBetween(new KeyValuePair<double, long>(lo, Int64.MinValue), new KeyValuePair<double, long>(hi, Int64.MaxValue)))
             {
-                if (!nf.Matches(kv.Key) || !_Docs.ContainsKey(kv.Value)) continue;
+                if (!nf.Matches(kv.Key) || !_DocsById.ContainsKey(kv.Value)) continue;
                 count++;
                 if (count >= cap) break;
             }
@@ -1112,7 +1119,7 @@ namespace PepperX.Core.DataTypes.Search.Index
             {
                 if (i > 0 && ids[i] == ids[i - 1]) continue;
                 SearchDocumentEntry? e;
-                if (_Docs.TryGetValue(ids[i], out e)) entries.Add(e);
+                if (_DocsById.TryGetValue(ids[i], out e)) entries.Add(e);
             }
             return entries;
         }
@@ -1499,7 +1506,7 @@ namespace PepperX.Core.DataTypes.Search.Index
             foreach (long id in filter.Results.Keys)
             {
                 SearchDocumentEntry? e;
-                if (_Docs.TryGetValue(id, out e)) yield return e;
+                if (_DocsById.TryGetValue(id, out e)) yield return e;
             }
         }
 

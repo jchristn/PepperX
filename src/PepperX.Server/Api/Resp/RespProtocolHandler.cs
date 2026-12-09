@@ -166,6 +166,10 @@ namespace PepperX.Server.Api.Resp
 
         private RespConnectionListener? _Listener;
         private static readonly List<byte[]> ProtocolErrorMarker = new List<byte[]>();
+        private static readonly byte[] Crlf = new byte[] { 13, 10 };
+        // Bulk replies this large are sent from the stored bytes rather than copied into the reply buffer. Measured
+        // (bench/, value-size sweep): copying wins at 16 KiB, sending directly wins from 256 KiB.
+        private const int LargeReplyBytes = 64 * 1024;
         private CancellationTokenSource? _Cts;
 
         #endregion
@@ -1079,6 +1083,12 @@ namespace PepperX.Server.Api.Resp
             {
                 while (queue.TryTake(out List<byte[]> args))
                 {
+                    if (output.WrittenCount == 0 && output.Capacity > MaxBufferedOutputBytes)
+                    {
+                        // Release a buffer a large reply grew, rather than hold it for the life of the connection.
+                        output = new ArrayBufferWriter<byte>(4096);
+                        queue.Output = output;
+                    }
                     state = _States.GetOrAdd(clientGuid, _ => new RespConnectionState { Id = Interlocked.Increment(ref _NextClientId), ClientGuid = clientGuid });
 
                     if (ReferenceEquals(args, ProtocolErrorMarker))
@@ -1116,11 +1126,16 @@ namespace PepperX.Server.Api.Resp
                     }
 
                     CommandReply reply;
+                    int directBytes = 0;
                     bool ok = true;
                     try
                     {
                         ValueTask<CommandReply> execution = ExecuteAsync(args, state, token);
-                        if (!execution.IsCompleted && output.WrittenCount > 0) Flush(state, output);
+                        if (!execution.IsCompleted && output.WrittenCount > 0)
+                        {
+                            Flush(state, output);
+                            analyticsWritten = 0;
+                        }
                         reply = await execution.ConfigureAwait(false);
                         ok = !reply.IsError;
                     }
@@ -1151,12 +1166,28 @@ namespace PepperX.Server.Api.Resp
                         state.RawReply = null;
                         if (raw != null && raw.Length > 0) output.Write(raw);
                     }
+                    else if (reply.Kind == CommandReplyKindEnum.BulkString && reply.Bytes != null && reply.Bytes.Length >= LargeReplyBytes
+                        && state.Outbound != null && !state.Outbound.IsQueued)
+                    {
+                        // A large value (GET of a big string) goes from the stored bytes straight to the socket, after
+                        // the replies buffered ahead of it, instead of being copied into the reply buffer.
+                        RespReplyWriter.BulkHeader(output, reply.Bytes.Length);
+                        directBytes = output.WrittenCount - analyticsWritten + reply.Bytes.Length;
+                        Flush(state, output);
+                        analyticsWritten = 0;
+                        // The span overload: should the connection start queueing meanwhile it copies, rather than
+                        // queue a reference to bytes an in-place write (SETRANGE, APPEND) could change before the send.
+                        state.Outbound.Write(new ReadOnlySpan<byte>(reply.Bytes));
+                        state.BytesOut += reply.Bytes.Length;
+                        _Statistics.RecordBytes(0, reply.Bytes.Length);
+                        output.Write(Crlf);
+                    }
                     else
                     {
                         RespReplyWriter.Write(output, reply, state.Resp3);
                     }
 
-                    if (analytics != null) AnalyticsReplied(state, analytics, args, reply, unexpected, analyticsStart, analyticsBytesIn, output.WrittenCount - analyticsWritten);
+                    if (analytics != null) AnalyticsReplied(state, analytics, args, reply, unexpected, analyticsStart, analyticsBytesIn, directBytes + output.WrittenCount - analyticsWritten);
 
                     // QUIT releases subscriptions before its reply, so a later PUBSUB NUMSUB from another connection
                     // no longer counts this one (Redis frees the client right after writing the reply).
@@ -1193,11 +1224,8 @@ namespace PepperX.Server.Api.Resp
             if (state.Outbound == null) AttachOutbound(state);
             state.Outbound!.Write(output.WrittenSpan);
             if (state.Analytics != null && state.Analytics.Count > 0) AnalyticsFlushed(state);
-            if (output.Capacity > MaxBufferedOutputBytes)
-            {
-                // Do not hold a large reply's buffer for the life of the connection.
-                output.Clear();
-            }
+            // Only the count is reset: Clear() would zero the whole buffer. A buffer grown past the limit by a large
+            // reply is replaced by the drainer once it is empty (DrainAsync), so it is not held for the connection's life.
             output.ResetWrittenCount();
         }
 
