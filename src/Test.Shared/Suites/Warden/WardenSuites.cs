@@ -33,7 +33,7 @@ namespace Test.Shared.Suites.Warden
                     WardenRequestHistorySuite.Build(),
                     WardenAccountingSuite.Build(),
                     WardenNamespaceSuite.Build(),
-                    WardenCoverageSuite.Build()
+                    WardenCoverageSuite.Build(),
                     WardenS3Suite.Build(),
                     WardenS3EndToEndSuite.Build()
                 };
