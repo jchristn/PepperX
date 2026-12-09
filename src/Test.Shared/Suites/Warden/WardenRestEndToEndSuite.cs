@@ -10,15 +10,10 @@ namespace Test.Shared.Suites.Warden
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
-    using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Server;
-    using PepperX.Warden.Server.DataPlane;
-    using PepperX.Warden.Server.Settings;
-    using Switchboard.Core.Models;
-    using SyslogLogging;
     using Touchstone.Core;
 
     /// <summary>
@@ -30,7 +25,6 @@ namespace Test.Shared.Suites.Warden
     public static class WardenRestEndToEndSuite
     {
         private const string _SuiteId = "WardenRestEndToEnd";
-        private const string _Password = "correct horse battery";
 
         /// <summary>
         /// Build the suite.
@@ -49,322 +43,304 @@ namespace Test.Shared.Suites.Warden
 
         private static async Task RestAsync(CancellationToken ct)
         {
-            await using (RestTestServer node = await RestTestServer.StartAsync(TestTargetEnum.Memory, false, false, false, false, null, ct).ConfigureAwait(false))
-            using (HttpClient http = new HttpClient())
+            WardenHarnessOptions options = new WardenHarnessOptions();
+            options.NodeCount = 1;
+            options.S3 = false;
+            options.Websockets = false;
+            options.McpHttp = false;
+            options.McpTcp = false;
+            options.Resp = false;
+            options.Configure = s => s.DataPlane.RestProtocol.DecisionBodyLimitBytes = 128 * 1024;
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
             {
-                http.Timeout = TimeSpan.FromSeconds(120);
-                WardenSettings settings = NewSettings(node);
-                LoggingModule logging = new LoggingModule();
-                logging.Settings.EnableConsole = false;
+                HttpClient http = h.Http;
+                WardenServer server = h.Server;
+                Check.NotNull(server.Rest, "REST handler registered");
+                Check.NotNull(server.Namespace, "namespace built");
+                Check.NotNull(server.Provisioning, "provisioning built");
+                Check.NotNull(server.RespIndexes, "RESP indexes built");
 
-                using (CancellationTokenSource cts = new CancellationTokenSource())
-                using (WardenServer server = new WardenServer(settings, logging))
+                string rest = h.RestUrl;
+                Tenant a = await h.TenantAsync("tenant-a", ct).ConfigureAwait(false);
+                Tenant b = await h.TenantAsync("tenant-b", ct).ConfigureAwait(false);
+                Dictionary<string, string> adminA = await CredentialAsync(h, a.Id, "admin@a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                Dictionary<string, string> adminB = await CredentialAsync(h, b.Id, "admin@b.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                Dictionary<string, string> viewerA = await CredentialAsync(h, a.Id, "viewer@a.example", BuiltInRoles.Viewer, null, ct).ConfigureAwait(false);
+                Dictionary<string, string> memberA = await CredentialAsync(h, a.Id, "member@a.example", BuiltInRoles.TenantMember, null, ct).ConfigureAwait(false);
+                Dictionary<string, string> nobodyA = await CredentialAsync(h, a.Id, "nobody@a.example", null, null, ct).ConfigureAwait(false);
+                WardenRestReply reply;
+
+                // Containers: created through the namespace; the same name in two tenants.
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers", adminA, Json("{\"Name\":\"images\"}"), ct).ConfigureAwait(false);
+                Check.Equal(201, reply.Status, "tenant A creates images: " + reply);
+                using (JsonDocument doc = reply.Json())
                 {
-                    TaskCompletionSource<bool> started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                    server.Started += (s, e) => started.TrySetResult(true);
-                    Task run = server.RunAsync(cts.Token);
-                    await Task.WhenAny(started.Task, run, Task.Delay(20000, ct)).ConfigureAwait(false);
-                    if (run.IsFaulted) throw run.Exception!.GetBaseException();
-                    Check.True(started.Task.IsCompleted, "Warden started");
-                    Check.NotNull(server.Rest, "REST handler registered");
-                    Check.NotNull(server.Namespace, "namespace built");
-                    Check.NotNull(server.Provisioning, "provisioning built");
-                    Check.NotNull(server.RespIndexes, "RESP indexes built");
-                    await WaitForOriginAsync(server, ct).ConfigureAwait(false);
-
-                    string rest = "http://127.0.0.1:" + settings.DataPlane.Rest.Port;
-                    byte[]? secretKey;
-                    KeyMaterial.TryDecode(settings.Auth.SecretEncryptionKey, out secretKey);
-                    CredentialService credentials = new CredentialService(server.Database!, new SecretProtector(secretKey!));
-                    TenantService tenants = new TenantService(server.Database!);
-                    UserService users = new UserService(server.Database!, new IdentityOptions { PasswordIterations = 1000 });
-                    AssignmentService assignments = new AssignmentService(server.Database!);
-
-                    Tenant a = await tenants.CreateAsync(new Tenant { Name = "tenant-a" }, ct).ConfigureAwait(false);
-                    Tenant b = await tenants.CreateAsync(new Tenant { Name = "tenant-b" }, ct).ConfigureAwait(false);
-                    Dictionary<string, string> adminA = await CredentialAsync(users, credentials, assignments, a.Id, "admin@a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
-                    Dictionary<string, string> adminB = await CredentialAsync(users, credentials, assignments, b.Id, "admin@b.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
-                    Dictionary<string, string> viewerA = await CredentialAsync(users, credentials, assignments, a.Id, "viewer@a.example", BuiltInRoles.Viewer, null, ct).ConfigureAwait(false);
-                    Dictionary<string, string> memberA = await CredentialAsync(users, credentials, assignments, a.Id, "member@a.example", BuiltInRoles.TenantMember, null, ct).ConfigureAwait(false);
-                    Dictionary<string, string> nobodyA = await CredentialAsync(users, credentials, assignments, a.Id, "nobody@a.example", null, null, ct).ConfigureAwait(false);
-                    WardenRestReply reply;
-
-                    // Containers: created through the namespace; the same name in two tenants.
-                    reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers", adminA, Json("{\"Name\":\"images\"}"), ct).ConfigureAwait(false);
-                    Check.Equal(201, reply.Status, "tenant A creates images: " + reply);
-                    using (JsonDocument doc = reply.Json())
-                    {
-                        Check.Equal("images", doc.RootElement.GetProperty("Name").GetString(), "create answers the frontend name");
-                        Check.True((doc.RootElement.GetProperty("Id").GetString() ?? String.Empty).Length > 0, "create answers Warden's container ID");
-                    }
-
-                    reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers", adminA, Json("{\"Name\":\"archive\",\"RespDatabaseIndex\":3}"), ct).ConfigureAwait(false);
-                    Check.Equal(201, reply.Status, "tenant A creates archive with a RESP index: " + reply);
-                    Check.True(reply.Body.Contains("\"RespDatabaseIndex\":3", StringComparison.Ordinal), "the tenant's RESP index is shown: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers", adminA, Json("{\"Name\":\"images\"}"), ct).ConfigureAwait(false);
-                    Check.Equal(409, reply.Status, "create an existing container: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers", adminB, Json("{\"Name\":\"images\"}"), ct).ConfigureAwait(false);
-                    Check.Equal(201, reply.Status, "tenant B creates its own images: " + reply);
-                    FrontendContainer imagesA = (await server.Namespace!.ResolveAsync(a.Id, "images", ct).ConfigureAwait(false))!;
-                    FrontendContainer imagesB = (await server.Namespace!.ResolveAsync(b.Id, "images", ct).ConfigureAwait(false))!;
-                    FrontendContainer archiveA = (await server.Namespace!.ResolveAsync(a.Id, "archive", ct).ConfigureAwait(false))!;
-                    Check.True(imagesA.BackendName.StartsWith("wx-", StringComparison.Ordinal), "backend name");
-                    Check.False(String.Equals(imagesA.BackendName, imagesB.BackendName, StringComparison.Ordinal), "separate backend containers");
-
-                    // Container reads and lists.
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images", adminA, null, ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "read container: " + reply);
-                    Check.True(reply.Body.Contains("\"Name\":\"images\"", StringComparison.Ordinal), "read names the frontend container: " + reply);
-                    Check.True(reply.Body.Contains("\"Id\":\"" + imagesA.Id + "\"", StringComparison.Ordinal), "read shows Warden's container ID: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers?ordering=KeyAscending", adminA, null, ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "list containers: " + reply);
-                    Check.Equal("archive,images", Names(reply, "Name"), "tenant A lists its own containers");
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/enumerate", adminB, Json("{\"Ordering\":\"KeyAscending\"}"), ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "enumerate containers: " + reply);
-                    Check.Equal("images", Names(reply, "Name"), "tenant B lists only its own containers");
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers?maxResults=1&ordering=KeyAscending", adminA, null, ct).ConfigureAwait(false);
-                    string continuation;
-                    using (JsonDocument doc = reply.Json())
-                    {
-                        Check.Equal(2, doc.RootElement.GetProperty("TotalRecords").GetInt32(), "total records");
-                        continuation = doc.RootElement.GetProperty("ContinuationToken").GetString() ?? String.Empty;
-                    }
-
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers?maxResults=1&ordering=KeyAscending&continuationToken=" + Uri.EscapeDataString(continuation), adminA, null, ct).ConfigureAwait(false);
-                    Check.Equal("images", Names(reply, "Name"), "the second page follows the continuation token");
-
-                    // Objects: the same key in both tenants' images.
-                    reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images/object?key=hello.txt", adminA, Text("hello from tenant a"), ct).ConfigureAwait(false);
-                    Check.True(reply.Status == 200 || reply.Status == 201, "tenant A writes: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images/object?key=hello.txt", adminB, Text("tenant b"), ct).ConfigureAwait(false);
-                    Check.True(reply.Status == 200 || reply.Status == 201, "tenant B writes: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=hello.txt", adminA, null, ct).ConfigureAwait(false);
-                    Check.Equal("hello from tenant a", reply.Body, "tenant A reads its own object");
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=hello.txt", adminB, null, ct).ConfigureAwait(false);
-                    Check.Equal("tenant b", reply.Body, "tenant B reads its own object");
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object/metadata?key=hello.txt", adminA, null, ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "metadata: " + reply);
-                    Check.True(reply.Body.Contains("\"ContainerName\":\"images\"", StringComparison.Ordinal), "metadata names the frontend container: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/archive/object?key=hello.txt", adminB, null, ct).ConfigureAwait(false);
-                    Check.Equal(404, reply.Status, "tenant B cannot reach tenant A's archive: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=missing.txt", adminA, null, ct).ConfigureAwait(false);
-                    Check.Equal(404, reply.Status, "missing key: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/objects", adminA, null, ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "list objects: " + reply);
-                    Check.Equal("hello.txt", Names(reply, "Key"), "list objects");
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/objects/enumerate", adminB, Json("{\"Containers\":[\"" + imagesA.BackendName + "\"]}"), ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "enumerate objects: " + reply);
-                    Check.Equal("hello.txt", Names(reply, "Key"), "enumerate ignores a smuggled Containers list");
-
-                    // Commands and transactions: classified from the body; auto-create on write.
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/command?key=counter", adminA, Json("{\"Command\":\"INCR\"}"), ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "INCR: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/command?key=counter", adminB, Json("{\"Command\":\"GET\"}"), ct).ConfigureAwait(false);
-                    Check.True(reply.Body.Contains("null", StringComparison.Ordinal), "tenant B's images has no counter: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/sessions/command?key=s1", adminA, Json("{\"Command\":\"SET\",\"Arguments\":[\"v\"]}"), ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "a write command creates its container: " + reply);
-                    Check.NotNull(await server.Namespace!.ResolveAsync(a.Id, "sessions", ct).ConfigureAwait(false), "sessions created through the namespace");
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/nothere/command?key=s1", adminA, Json("{\"Command\":\"GET\"}"), ct).ConfigureAwait(false);
-                    Check.Equal(404, reply.Status, "a read command on a missing container: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/command", adminA, Json("{\"Command\":\"FROBNICATE\"}"), ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "an unknown command is refused: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/command?key=x", adminA, Json("{\"Command\":\"SET\",\"Arguments\":[\"" + new string('x', 200 * 1024) + "\"]}"), ct).ConfigureAwait(false);
-                    Check.Equal(413, reply.Status, "a command body over the decision body limit: " + reply);
-
-                    StringBuilder transaction = new StringBuilder("{\"Commands\":[");
-                    for (int i = 0; i < 1000; i++)
-                    {
-                        if (i > 0) transaction.Append(',');
-                        transaction.Append("{\"Key\":\"row-").Append(i.ToString("D4")).Append("\",\"Command\":\"SET\",\"Arguments\":[\"v\"]}");
-                    }
-
-                    transaction.Append("]}");
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/archive/transaction", adminA, Json(transaction.ToString()), ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "1000-command transaction: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/archive/objects?maxResults=1000", adminA, null, ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "a 1000-row page: " + reply);
-                    using (JsonDocument doc = reply.Json())
-                    {
-                        Check.Equal(1000, doc.RootElement.GetProperty("Objects").GetArrayLength(), "1000 rows within the response buffer");
-                    }
-
-                    // Cross-container search: only the caller's tenant.
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/objects/enumerate", adminB, Json("{\"MaxResults\":1000}"), ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "tenant B searches: " + reply);
-                    Check.Equal("hello.txt", Names(reply, "Key"), "tenant B finds only its own objects");
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/objects/enumerate", adminA, Json("{\"Containers\":[\"images\"]}"), ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "tenant A searches images: " + reply);
-                    Check.True(reply.Body.Contains("\"ContainerName\":\"images\"", StringComparison.Ordinal), "search results name frontend containers: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/objects/enumerate", adminB, Json("{\"Containers\":[\"archive\"]}"), ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "tenant B cannot search tenant A's archive: " + reply);
-
-                    // Copy source: resolved in the caller's tenant and authorized for read.
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/archive/multipart-uploads?key=copied.txt", adminA, null, ct).ConfigureAwait(false);
-                    Check.Equal(201, reply.Status, "initiate: " + reply);
-                    string uploadId;
-                    using (JsonDocument doc = reply.Json()) uploadId = doc.RootElement.GetProperty("UploadId").GetString() ?? String.Empty;
-                    Dictionary<string, string> copyHeaders = new Dictionary<string, string>(adminA);
-                    copyHeaders["x-pepperx-copy-source"] = "images/hello.txt";
-                    reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/archive/multipart-uploads/" + uploadId + "/parts/1", copyHeaders, null, ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "copy a part from images: " + reply);
-                    string etag;
-                    using (JsonDocument doc = reply.Json()) etag = doc.RootElement.GetProperty("ETag").GetString() ?? String.Empty;
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/archive/multipart-uploads/" + uploadId + "/complete", adminA, Json("{\"Parts\":[{\"PartNumber\":1,\"ETag\":\"" + etag + "\"}]}"), ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "complete: " + reply);
-                    Check.True(reply.Body.Contains("\"ContainerName\":\"archive\"", StringComparison.Ordinal), "complete names the frontend container: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/multipart-uploads?key=stolen.txt", adminB, null, ct).ConfigureAwait(false);
-                    string uploadB;
-                    using (JsonDocument doc = reply.Json()) uploadB = doc.RootElement.GetProperty("UploadId").GetString() ?? String.Empty;
-                    Dictionary<string, string> stealHeaders = new Dictionary<string, string>(adminB);
-                    stealHeaders["x-pepperx-copy-source"] = "archive/copied.txt";
-                    reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images/multipart-uploads/" + uploadB + "/parts/1", stealHeaders, null, ct).ConfigureAwait(false);
-                    Check.Equal(404, reply.Status, "tenant B cannot copy from tenant A's archive: " + reply);
-
-                    // RESP index: the tenant's own mapping.
-                    reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images/resp-index", adminA, Json("{\"Index\":3}"), ct).ConfigureAwait(false);
-                    Check.Equal(409, reply.Status, "index 3 is archive's: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images/resp-index", adminB, Json("{\"Index\":3}"), ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "tenant B claims its own index 3: " + reply);
-                    Check.True(reply.Body.Contains("\"RespDatabaseIndex\":3", StringComparison.Ordinal), "answer shows the index: " + reply);
-
-                    // Analytics: per-container views narrowed to the tenant; node-wide views are system only.
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/breakdown?groupBy=container", adminA, null, ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "tenant analytics: " + reply);
-                    Check.False(reply.Body.Contains(imagesB.BackendName, StringComparison.Ordinal), "no other tenant's container");
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/series?containers=archive", adminB, null, ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "tenant B cannot name tenant A's archive in analytics: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/catalog", adminA, null, ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "node analytics are system only: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/stats", adminA, null, ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "admin routes are system only: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/api/request-history", adminA, null, ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "node request history is system only: " + reply);
-
-                    // Backups: lists narrowed to the tenant (empty in Memory mode); a node backup is system only.
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/backups", viewerA, null, ct).ConfigureAwait(false);
-                    Check.True(reply.Status == 403 || reply.Status == 200, "viewer lists backups: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/backups", adminA, Json("{\"Name\":\"node\"}"), ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "a node backup is system only: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/backups", adminB, Json("{\"Name\":\"b1\",\"Container\":\"archive\"}"), ct).ConfigureAwait(false);
-                    Check.Equal(404, reply.Status, "tenant B cannot back up tenant A's archive: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/backups", adminA, Json("{\"Name\":\"a1\",\"Container\":\"archive\"}"), ct).ConfigureAwait(false);
-                    Check.True(reply.Status == 201 || reply.Status == 409, "tenant A backs up archive (409 in Memory mode): " + reply);
-
-                    // Streamed upload and download (no Content-Length), checked by SHA-256.
-                    byte[] large = RandomNumberGenerator.GetBytes(16 * 1024 * 1024);
-                    using (HttpRequestMessage put = new HttpRequestMessage(HttpMethod.Put, rest + "/v1.0/containers/images/object?key=large.bin"))
-                    {
-                        foreach (KeyValuePair<string, string> header in adminA) put.Headers.TryAddWithoutValidation(header.Key, header.Value);
-                        put.Headers.TransferEncodingChunked = true;
-                        put.Content = new StreamContent(new MemoryStream(large));
-                        put.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-                        using (HttpResponseMessage response = await http.SendAsync(put, ct).ConfigureAwait(false))
-                        {
-                            string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                            Check.True((int)response.StatusCode == 200 || (int)response.StatusCode == 201, "streamed upload: " + (int)response.StatusCode + " " + body);
-                            NoLeak(body, "streamed upload");
-                        }
-                    }
-
-                    using (HttpRequestMessage get = new HttpRequestMessage(HttpMethod.Get, rest + "/v1.0/containers/images/object?key=large.bin"))
-                    {
-                        foreach (KeyValuePair<string, string> header in adminA) get.Headers.TryAddWithoutValidation(header.Key, header.Value);
-                        using (HttpResponseMessage response = await http.SendAsync(get, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
-                        using (Stream stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
-                        {
-                            Check.Equal(200, (int)response.StatusCode, "streamed download");
-                            byte[] hash = await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false);
-                            Check.Equal(Convert.ToHexString(SHA256.HashData(large)), Convert.ToHexString(hash), "the download matches the upload");
-                        }
-                    }
-
-                    // Roles.
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=hello.txt", viewerA, null, ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "viewer reads: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images/object?key=nope.txt", viewerA, Text("x"), ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "viewer cannot write: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/command?key=counter", viewerA, Json("{\"Command\":\"INCR\"}"), ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "viewer cannot run a write command: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/command?key=counter", viewerA, Json("{\"Command\":\"GET\"}"), ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "viewer runs a read command: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers", viewerA, Json("{\"Name\":\"viewerbox\"}"), ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "viewer cannot create containers: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Delete, rest + "/v1.0/containers/images", viewerA, null, ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "viewer cannot delete containers: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers?ordering=KeyAscending", viewerA, null, ct).ConfigureAwait(false);
-                    Check.Equal("archive,images,sessions", Names(reply, "Name"), "viewer lists every container it can read");
-
-                    Dictionary<string, string> editorA = await CredentialAsync(users, credentials, assignments, a.Id, "editor@a.example", BuiltInRoles.Editor, archiveA.Id, ct).ConfigureAwait(false);
-                    reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/archive/object?key=e.txt", editorA, Text("e"), ct).ConfigureAwait(false);
-                    Check.True(reply.Status == 200 || reply.Status == 201, "archive editor writes archive: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images/object?key=e.txt", editorA, Text("e"), ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "archive editor cannot write images: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers", editorA, null, ct).ConfigureAwait(false);
-                    Check.Equal("archive", Names(reply, "Name"), "archive editor lists only archive");
-                    reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/objects/enumerate", editorA, Json("{\"MaxResults\":1000}"), ct).ConfigureAwait(false);
-                    Check.False(reply.Body.Contains("\"ContainerName\":\"images\"", StringComparison.Ordinal), "archive editor's search never includes images");
-                    reply = await SendAsync(http, HttpMethod.Delete, rest + "/v1.0/containers/archive", editorA, null, ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "editor cannot delete containers: " + reply);
-
-                    Dictionary<string, string> containerAdminA = await CredentialAsync(users, credentials, assignments, a.Id, "cadmin@a.example", BuiltInRoles.ContainerAdmin, archiveA.Id, ct).ConfigureAwait(false);
-                    reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/archive/tags", containerAdminA, Json("{\"team\":\"ops\"}"), ct).ConfigureAwait(false);
-                    Check.True(reply.Status >= 200 && reply.Status < 300, "container admin updates its container's tags: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images/tags", containerAdminA, Json("{\"team\":\"ops\"}"), ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "container admin cannot touch another container: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/stats", containerAdminA, null, ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "container admin cannot reach admin routes: " + reply);
-
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=hello.txt", memberA, null, ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "tenant member cannot read objects: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers", memberA, null, ct).ConfigureAwait(false);
-                    Check.True(reply.Status == 403 || Names(reply, "Name").Length == 0, "tenant member lists no containers: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=hello.txt", nobodyA, null, ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "a user with no assignment is refused: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers", nobodyA, Json("{\"Name\":\"nobody\"}"), ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "a user with no assignment cannot create: " + reply);
-
-                    // Anonymous, unmapped, wrong secret.
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=hello.txt", new Dictionary<string, string>(), null, ct).ConfigureAwait(false);
-                    Check.True(reply.Status == 401 || reply.Status == 403, "anonymous refused: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/not-a-route", adminA, null, ct).ConfigureAwait(false);
-                    Check.Equal(403, reply.Status, "an unmapped route is refused: " + reply);
-                    Dictionary<string, string> wrong = new Dictionary<string, string>(adminA);
-                    wrong["x-secret-key"] = wrong["x-secret-key"] + "x";
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers", wrong, null, ct).ConfigureAwait(false);
-                    Check.Equal(401, reply.Status, "wrong secret: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/api/health", new Dictionary<string, string>(), null, ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "health is anonymous: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/openapi.json", new Dictionary<string, string>(), null, ct).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "OpenAPI is anonymous: " + reply.Status);
-                    Check.True(reply.Body.Contains("x-warden-system-admin-only", StringComparison.Ordinal), "OpenAPI marks system-only routes");
-                    Check.True(reply.Body.Contains("bearerAuth", StringComparison.Ordinal), "OpenAPI carries Warden's security schemes");
-
-                    // System administrators.
-                    Administrator admin = new Administrator { FirstName = "Rest", LastName = "Admin", Email = "root@example.com" };
-                    await new AdministratorService(server.Database!, new IdentityOptions { PasswordIterations = 1000 }).CreateAsync(admin, _Password, ct).ConfigureAwait(false);
-                    Dictionary<string, string> root = await AdminTokenAsync(http, rest, ct).ConfigureAwait(false);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/stats", root, null, ct, true).ConfigureAwait(false);
-                    Check.Equal(200, reply.Status, "a system administrator reaches admin routes: " + reply.Status);
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers", root, null, ct).ConfigureAwait(false);
-                    Check.Equal(400, reply.Status, "a system administrator must name the tenant: " + reply);
-                    Dictionary<string, string> rootInA = new Dictionary<string, string>(root);
-                    rootInA["x-tenant-guid"] = a.Id;
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers?ordering=KeyAscending", rootInA, null, ct).ConfigureAwait(false);
-                    Check.Equal("archive,images,sessions", Names(reply, "Name"), "a system administrator in tenant A sees tenant A's containers");
-
-                    // Delete: through the namespace; a non-empty container needs force.
-                    reply = await SendAsync(http, HttpMethod.Delete, rest + "/v1.0/containers/sessions", adminA, null, ct).ConfigureAwait(false);
-                    Check.True(reply.Status == 409 || reply.Status == 204, "delete a non-empty container: " + reply);
-                    reply = await SendAsync(http, HttpMethod.Delete, rest + "/v1.0/containers/sessions?force=true", adminA, null, ct).ConfigureAwait(false);
-                    Check.True(reply.Status == 204 || reply.Status == 404, "force delete: " + reply);
-                    Check.Equal(null, await server.Namespace!.ResolveAsync(a.Id, "sessions", ct).ConfigureAwait(false), "the mapping is gone");
-                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=hello.txt", adminB, null, ct).ConfigureAwait(false);
-                    Check.Equal("tenant b", reply.Body, "tenant B's images untouched");
-
-                    Check.True(server.Authorization!.Denials > 0, "denials counted");
-                    cts.Cancel();
-                    await Task.WhenAny(run, Task.Delay(20000, CancellationToken.None)).ConfigureAwait(false);
+                    Check.Equal("images", doc.RootElement.GetProperty("Name").GetString(), "create answers the frontend name");
+                    Check.True((doc.RootElement.GetProperty("Id").GetString() ?? String.Empty).Length > 0, "create answers Warden's container ID");
                 }
+
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers", adminA, Json("{\"Name\":\"archive\",\"RespDatabaseIndex\":3}"), ct).ConfigureAwait(false);
+                Check.Equal(201, reply.Status, "tenant A creates archive with a RESP index: " + reply);
+                Check.True(reply.Body.Contains("\"RespDatabaseIndex\":3", StringComparison.Ordinal), "the tenant's RESP index is shown: " + reply);
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers", adminA, Json("{\"Name\":\"images\"}"), ct).ConfigureAwait(false);
+                Check.Equal(409, reply.Status, "create an existing container: " + reply);
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers", adminB, Json("{\"Name\":\"images\"}"), ct).ConfigureAwait(false);
+                Check.Equal(201, reply.Status, "tenant B creates its own images: " + reply);
+                FrontendContainer imagesA = (await server.Namespace!.ResolveAsync(a.Id, "images", ct).ConfigureAwait(false))!;
+                FrontendContainer imagesB = (await server.Namespace!.ResolveAsync(b.Id, "images", ct).ConfigureAwait(false))!;
+                FrontendContainer archiveA = (await server.Namespace!.ResolveAsync(a.Id, "archive", ct).ConfigureAwait(false))!;
+                Check.True(imagesA.BackendName.StartsWith("wx-", StringComparison.Ordinal), "backend name");
+                Check.False(String.Equals(imagesA.BackendName, imagesB.BackendName, StringComparison.Ordinal), "separate backend containers");
+
+                // Container reads and lists.
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images", adminA, null, ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "read container: " + reply);
+                Check.True(reply.Body.Contains("\"Name\":\"images\"", StringComparison.Ordinal), "read names the frontend container: " + reply);
+                Check.True(reply.Body.Contains("\"Id\":\"" + imagesA.Id + "\"", StringComparison.Ordinal), "read shows Warden's container ID: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers?ordering=KeyAscending", adminA, null, ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "list containers: " + reply);
+                Check.Equal("archive,images", Names(reply, "Name"), "tenant A lists its own containers");
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/enumerate", adminB, Json("{\"Ordering\":\"KeyAscending\"}"), ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "enumerate containers: " + reply);
+                Check.Equal("images", Names(reply, "Name"), "tenant B lists only its own containers");
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers?maxResults=1&ordering=KeyAscending", adminA, null, ct).ConfigureAwait(false);
+                string continuation;
+                using (JsonDocument doc = reply.Json())
+                {
+                    Check.Equal(2, doc.RootElement.GetProperty("TotalRecords").GetInt32(), "total records");
+                    continuation = doc.RootElement.GetProperty("ContinuationToken").GetString() ?? String.Empty;
+                }
+
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers?maxResults=1&ordering=KeyAscending&continuationToken=" + Uri.EscapeDataString(continuation), adminA, null, ct).ConfigureAwait(false);
+                Check.Equal("images", Names(reply, "Name"), "the second page follows the continuation token");
+
+                // Objects: the same key in both tenants' images.
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images/object?key=hello.txt", adminA, Text("hello from tenant a"), ct).ConfigureAwait(false);
+                Check.True(reply.Status == 200 || reply.Status == 201, "tenant A writes: " + reply);
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images/object?key=hello.txt", adminB, Text("tenant b"), ct).ConfigureAwait(false);
+                Check.True(reply.Status == 200 || reply.Status == 201, "tenant B writes: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=hello.txt", adminA, null, ct).ConfigureAwait(false);
+                Check.Equal("hello from tenant a", reply.Body, "tenant A reads its own object");
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=hello.txt", adminB, null, ct).ConfigureAwait(false);
+                Check.Equal("tenant b", reply.Body, "tenant B reads its own object");
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object/metadata?key=hello.txt", adminA, null, ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "metadata: " + reply);
+                Check.True(reply.Body.Contains("\"ContainerName\":\"images\"", StringComparison.Ordinal), "metadata names the frontend container: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/archive/object?key=hello.txt", adminB, null, ct).ConfigureAwait(false);
+                Check.Equal(404, reply.Status, "tenant B cannot reach tenant A's archive: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=missing.txt", adminA, null, ct).ConfigureAwait(false);
+                Check.Equal(404, reply.Status, "missing key: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/objects", adminA, null, ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "list objects: " + reply);
+                Check.Equal("hello.txt", Names(reply, "Key"), "list objects");
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/objects/enumerate", adminB, Json("{\"Containers\":[\"" + imagesA.BackendName + "\"]}"), ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "enumerate objects: " + reply);
+                Check.Equal("hello.txt", Names(reply, "Key"), "enumerate ignores a smuggled Containers list");
+
+                // Commands and transactions: classified from the body; auto-create on write.
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/command?key=counter", adminA, Json("{\"Command\":\"INCR\"}"), ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "INCR: " + reply);
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/command?key=counter", adminB, Json("{\"Command\":\"GET\"}"), ct).ConfigureAwait(false);
+                Check.True(reply.Body.Contains("null", StringComparison.Ordinal), "tenant B's images has no counter: " + reply);
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/sessions/command?key=s1", adminA, Json("{\"Command\":\"SET\",\"Arguments\":[\"v\"]}"), ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "a write command creates its container: " + reply);
+                Check.NotNull(await server.Namespace!.ResolveAsync(a.Id, "sessions", ct).ConfigureAwait(false), "sessions created through the namespace");
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/nothere/command?key=s1", adminA, Json("{\"Command\":\"GET\"}"), ct).ConfigureAwait(false);
+                Check.Equal(404, reply.Status, "a read command on a missing container: " + reply);
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/command", adminA, Json("{\"Command\":\"FROBNICATE\"}"), ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "an unknown command is refused: " + reply);
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/command?key=x", adminA, Json("{\"Command\":\"SET\",\"Arguments\":[\"" + new string('x', 200 * 1024) + "\"]}"), ct).ConfigureAwait(false);
+                Check.Equal(413, reply.Status, "a command body over the decision body limit: " + reply);
+
+                StringBuilder transaction = new StringBuilder("{\"Commands\":[");
+                for (int i = 0; i < 1000; i++)
+                {
+                    if (i > 0) transaction.Append(',');
+                    transaction.Append("{\"Key\":\"row-").Append(i.ToString("D4")).Append("\",\"Command\":\"SET\",\"Arguments\":[\"v\"]}");
+                }
+
+                transaction.Append("]}");
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/archive/transaction", adminA, Json(transaction.ToString()), ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "1000-command transaction: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/archive/objects?maxResults=1000", adminA, null, ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "a 1000-row page: " + reply);
+                using (JsonDocument doc = reply.Json())
+                {
+                    Check.Equal(1000, doc.RootElement.GetProperty("Objects").GetArrayLength(), "1000 rows within the response buffer");
+                }
+
+                // Cross-container search: only the caller's tenant.
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/objects/enumerate", adminB, Json("{\"MaxResults\":1000}"), ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "tenant B searches: " + reply);
+                Check.Equal("hello.txt", Names(reply, "Key"), "tenant B finds only its own objects");
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/objects/enumerate", adminA, Json("{\"Containers\":[\"images\"]}"), ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "tenant A searches images: " + reply);
+                Check.True(reply.Body.Contains("\"ContainerName\":\"images\"", StringComparison.Ordinal), "search results name frontend containers: " + reply);
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/objects/enumerate", adminB, Json("{\"Containers\":[\"archive\"]}"), ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "tenant B cannot search tenant A's archive: " + reply);
+
+                // Copy source: resolved in the caller's tenant and authorized for read.
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/archive/multipart-uploads?key=copied.txt", adminA, null, ct).ConfigureAwait(false);
+                Check.Equal(201, reply.Status, "initiate: " + reply);
+                string uploadId;
+                using (JsonDocument doc = reply.Json()) uploadId = doc.RootElement.GetProperty("UploadId").GetString() ?? String.Empty;
+                Dictionary<string, string> copyHeaders = new Dictionary<string, string>(adminA);
+                copyHeaders["x-pepperx-copy-source"] = "images/hello.txt";
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/archive/multipart-uploads/" + uploadId + "/parts/1", copyHeaders, null, ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "copy a part from images: " + reply);
+                string etag;
+                using (JsonDocument doc = reply.Json()) etag = doc.RootElement.GetProperty("ETag").GetString() ?? String.Empty;
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/archive/multipart-uploads/" + uploadId + "/complete", adminA, Json("{\"Parts\":[{\"PartNumber\":1,\"ETag\":\"" + etag + "\"}]}"), ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "complete: " + reply);
+                Check.True(reply.Body.Contains("\"ContainerName\":\"archive\"", StringComparison.Ordinal), "complete names the frontend container: " + reply);
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/multipart-uploads?key=stolen.txt", adminB, null, ct).ConfigureAwait(false);
+                string uploadB;
+                using (JsonDocument doc = reply.Json()) uploadB = doc.RootElement.GetProperty("UploadId").GetString() ?? String.Empty;
+                Dictionary<string, string> stealHeaders = new Dictionary<string, string>(adminB);
+                stealHeaders["x-pepperx-copy-source"] = "archive/copied.txt";
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images/multipart-uploads/" + uploadB + "/parts/1", stealHeaders, null, ct).ConfigureAwait(false);
+                Check.Equal(404, reply.Status, "tenant B cannot copy from tenant A's archive: " + reply);
+
+                // RESP index: the tenant's own mapping.
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images/resp-index", adminA, Json("{\"Index\":3}"), ct).ConfigureAwait(false);
+                Check.Equal(409, reply.Status, "index 3 is archive's: " + reply);
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images/resp-index", adminB, Json("{\"Index\":3}"), ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "tenant B claims its own index 3: " + reply);
+                Check.True(reply.Body.Contains("\"RespDatabaseIndex\":3", StringComparison.Ordinal), "answer shows the index: " + reply);
+
+                // Analytics: per-container views narrowed to the tenant; node-wide views are system only.
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/breakdown?groupBy=container", adminA, null, ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "tenant analytics: " + reply);
+                Check.False(reply.Body.Contains(imagesB.BackendName, StringComparison.Ordinal), "no other tenant's container");
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/series?containers=archive", adminB, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "tenant B cannot name tenant A's archive in analytics: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/catalog", adminA, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "node analytics are system only: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/stats", adminA, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "admin routes are system only: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/api/request-history", adminA, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "node request history is system only: " + reply);
+
+                // Backups: lists narrowed to the tenant (empty in Memory mode); a node backup is system only.
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/backups", viewerA, null, ct).ConfigureAwait(false);
+                Check.True(reply.Status == 403 || reply.Status == 200, "viewer lists backups: " + reply);
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/backups", adminA, Json("{\"Name\":\"node\"}"), ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "a node backup is system only: " + reply);
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/backups", adminB, Json("{\"Name\":\"b1\",\"Container\":\"archive\"}"), ct).ConfigureAwait(false);
+                Check.Equal(404, reply.Status, "tenant B cannot back up tenant A's archive: " + reply);
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/backups", adminA, Json("{\"Name\":\"a1\",\"Container\":\"archive\"}"), ct).ConfigureAwait(false);
+                Check.True(reply.Status == 201 || reply.Status == 409, "tenant A backs up archive (409 in Memory mode): " + reply);
+
+                // Streamed upload and download (no Content-Length), checked by SHA-256.
+                byte[] large = RandomNumberGenerator.GetBytes(16 * 1024 * 1024);
+                using (HttpRequestMessage put = new HttpRequestMessage(HttpMethod.Put, rest + "/v1.0/containers/images/object?key=large.bin"))
+                {
+                    foreach (KeyValuePair<string, string> header in adminA) put.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                    put.Headers.TransferEncodingChunked = true;
+                    put.Content = new StreamContent(new MemoryStream(large));
+                    put.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+                    using (HttpResponseMessage response = await http.SendAsync(put, ct).ConfigureAwait(false))
+                    {
+                        string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                        Check.True((int)response.StatusCode == 200 || (int)response.StatusCode == 201, "streamed upload: " + (int)response.StatusCode + " " + body);
+                        NoLeak(body, "streamed upload");
+                    }
+                }
+
+                using (HttpRequestMessage get = new HttpRequestMessage(HttpMethod.Get, rest + "/v1.0/containers/images/object?key=large.bin"))
+                {
+                    foreach (KeyValuePair<string, string> header in adminA) get.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                    using (HttpResponseMessage response = await http.SendAsync(get, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+                    using (Stream stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+                    {
+                        Check.Equal(200, (int)response.StatusCode, "streamed download");
+                        byte[] hash = await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false);
+                        Check.Equal(Convert.ToHexString(SHA256.HashData(large)), Convert.ToHexString(hash), "the download matches the upload");
+                    }
+                }
+
+                // Roles.
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=hello.txt", viewerA, null, ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "viewer reads: " + reply);
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images/object?key=nope.txt", viewerA, Text("x"), ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "viewer cannot write: " + reply);
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/command?key=counter", viewerA, Json("{\"Command\":\"INCR\"}"), ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "viewer cannot run a write command: " + reply);
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/command?key=counter", viewerA, Json("{\"Command\":\"GET\"}"), ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "viewer runs a read command: " + reply);
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers", viewerA, Json("{\"Name\":\"viewerbox\"}"), ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "viewer cannot create containers: " + reply);
+                reply = await SendAsync(http, HttpMethod.Delete, rest + "/v1.0/containers/images", viewerA, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "viewer cannot delete containers: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers?ordering=KeyAscending", viewerA, null, ct).ConfigureAwait(false);
+                Check.Equal("archive,images,sessions", Names(reply, "Name"), "viewer lists every container it can read");
+
+                Dictionary<string, string> editorA = await CredentialAsync(h, a.Id, "editor@a.example", BuiltInRoles.Editor, archiveA.Id, ct).ConfigureAwait(false);
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/archive/object?key=e.txt", editorA, Text("e"), ct).ConfigureAwait(false);
+                Check.True(reply.Status == 200 || reply.Status == 201, "archive editor writes archive: " + reply);
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images/object?key=e.txt", editorA, Text("e"), ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "archive editor cannot write images: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers", editorA, null, ct).ConfigureAwait(false);
+                Check.Equal("archive", Names(reply, "Name"), "archive editor lists only archive");
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/objects/enumerate", editorA, Json("{\"MaxResults\":1000}"), ct).ConfigureAwait(false);
+                Check.False(reply.Body.Contains("\"ContainerName\":\"images\"", StringComparison.Ordinal), "archive editor's search never includes images");
+                reply = await SendAsync(http, HttpMethod.Delete, rest + "/v1.0/containers/archive", editorA, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "editor cannot delete containers: " + reply);
+
+                Dictionary<string, string> containerAdminA = await CredentialAsync(h, a.Id, "cadmin@a.example", BuiltInRoles.ContainerAdmin, archiveA.Id, ct).ConfigureAwait(false);
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/archive/tags", containerAdminA, Json("{\"team\":\"ops\"}"), ct).ConfigureAwait(false);
+                Check.True(reply.Status >= 200 && reply.Status < 300, "container admin updates its container's tags: " + reply);
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images/tags", containerAdminA, Json("{\"team\":\"ops\"}"), ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "container admin cannot touch another container: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/stats", containerAdminA, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "container admin cannot reach admin routes: " + reply);
+
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=hello.txt", memberA, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "tenant member cannot read objects: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers", memberA, null, ct).ConfigureAwait(false);
+                Check.True(reply.Status == 403 || Names(reply, "Name").Length == 0, "tenant member lists no containers: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=hello.txt", nobodyA, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "a user with no assignment is refused: " + reply);
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers", nobodyA, Json("{\"Name\":\"nobody\"}"), ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "a user with no assignment cannot create: " + reply);
+
+                // Anonymous, unmapped, wrong secret.
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=hello.txt", new Dictionary<string, string>(), null, ct).ConfigureAwait(false);
+                Check.True(reply.Status == 401 || reply.Status == 403, "anonymous refused: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/not-a-route", adminA, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "an unmapped route is refused: " + reply);
+                Dictionary<string, string> wrong = new Dictionary<string, string>(adminA);
+                wrong["x-secret-key"] = wrong["x-secret-key"] + "x";
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers", wrong, null, ct).ConfigureAwait(false);
+                Check.Equal(401, reply.Status, "wrong secret: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/api/health", new Dictionary<string, string>(), null, ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "health is anonymous: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/openapi.json", new Dictionary<string, string>(), null, ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "OpenAPI is anonymous: " + reply.Status);
+                Check.True(reply.Body.Contains("x-warden-system-admin-only", StringComparison.Ordinal), "OpenAPI marks system-only routes");
+                Check.True(reply.Body.Contains("bearerAuth", StringComparison.Ordinal), "OpenAPI carries Warden's security schemes");
+
+                // System administrators.
+                Dictionary<string, string> root = await AdminTokenAsync(http, rest, ct).ConfigureAwait(false);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/stats", root, null, ct, true).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "a system administrator reaches admin routes: " + reply.Status);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers", root, null, ct).ConfigureAwait(false);
+                Check.Equal(400, reply.Status, "a system administrator must name the tenant: " + reply);
+                Dictionary<string, string> rootInA = new Dictionary<string, string>(root);
+                rootInA["x-tenant-guid"] = a.Id;
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers?ordering=KeyAscending", rootInA, null, ct).ConfigureAwait(false);
+                Check.Equal("archive,images,sessions", Names(reply, "Name"), "a system administrator in tenant A sees tenant A's containers");
+
+                // Delete: through the namespace; a non-empty container needs force.
+                reply = await SendAsync(http, HttpMethod.Delete, rest + "/v1.0/containers/sessions", adminA, null, ct).ConfigureAwait(false);
+                Check.True(reply.Status == 409 || reply.Status == 204, "delete a non-empty container: " + reply);
+                reply = await SendAsync(http, HttpMethod.Delete, rest + "/v1.0/containers/sessions?force=true", adminA, null, ct).ConfigureAwait(false);
+                Check.True(reply.Status == 204 || reply.Status == 404, "force delete: " + reply);
+                Check.Equal(null, await server.Namespace!.ResolveAsync(a.Id, "sessions", ct).ConfigureAwait(false), "the mapping is gone");
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=hello.txt", adminB, null, ct).ConfigureAwait(false);
+                Check.Equal("tenant b", reply.Body, "tenant B's images untouched");
+
+                Check.True(server.Authorization!.Denials > 0, "denials counted");
             }
         }
 
@@ -422,38 +398,18 @@ namespace Test.Shared.Suites.Warden
             return String.Join(",", names);
         }
 
-        private static async Task<Dictionary<string, string>> CredentialAsync(UserService users, CredentialService credentials, AssignmentService assignments, string tenantId, string email, string? role, string? containerId, CancellationToken ct)
+        private static async Task<Dictionary<string, string>> CredentialAsync(WardenHarness h, string tenantId, string email, string? role, string? containerId, CancellationToken ct)
         {
-            User user = await users.CreateAsync(tenantId, new User { FirstName = "Rest", LastName = "Test", Email = email }, _Password, ct).ConfigureAwait(false);
-            CredentialSecret secret = await credentials.CreateAsync(tenantId, user.Id, "rest", AuthModeEnum.Hybrid, null, ct).ConfigureAwait(false);
-            if (role != null)
-            {
-                UserRoleAssignment assignment = new UserRoleAssignment { UserId = user.Id, RoleName = role, ResourceScope = ResourceScopeEnum.Tenant };
-                CredentialScopeAssignment grant = new CredentialScopeAssignment { CredentialId = secret.Credential.Id, RoleName = role };
-                if (containerId != null)
-                {
-                    assignment.ResourceScope = ResourceScopeEnum.Resource;
-                    assignment.ResourceId = containerId;
-                    grant.ResourceScope = ResourceScopeEnum.Resource;
-                    grant.ResourceId = containerId;
-                }
-
-                await assignments.AssignAsync(tenantId, assignment, ct).ConfigureAwait(false);
-                await assignments.GrantAsync(tenantId, grant, ct).ConfigureAwait(false);
-            }
-
-            Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            headers["x-access-key"] = secret.Credential.AccessKey;
-            headers["x-secret-key"] = secret.SecretKey;
-            return headers;
+            CredentialSecret secret = await h.CredentialAsync(tenantId, email, role, containerId, ct).ConfigureAwait(false);
+            return WardenHarness.Headers(secret);
         }
 
         private static async Task<Dictionary<string, string>> AdminTokenAsync(HttpClient http, string rest, CancellationToken ct)
         {
             using (HttpRequestMessage issue = new HttpRequestMessage(HttpMethod.Post, rest + "/v1.0/token"))
             {
-                issue.Headers.Add("x-email", "root@example.com");
-                issue.Headers.Add("x-password", _Password);
+                issue.Headers.Add("x-email", WardenHarness.AdminEmail);
+                issue.Headers.Add("x-password", WardenHarness.Password);
                 using (HttpResponseMessage response = await http.SendAsync(issue, ct).ConfigureAwait(false))
                 {
                     string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
@@ -466,48 +422,6 @@ namespace Test.Shared.Suites.Warden
                     }
                 }
             }
-        }
-
-        private static async Task WaitForOriginAsync(WardenServer server, CancellationToken ct)
-        {
-            DateTime deadline = DateTime.UtcNow.AddSeconds(30);
-            while (DateTime.UtcNow < deadline)
-            {
-                foreach (OriginStatus status in server.DataPlane!.Daemon!.Origins.List())
-                {
-                    if (status.Identifier == DataPlaneIds.RestOrigin && status.Health.HealthyInstanceCount > 0) return;
-                }
-
-                await Task.Delay(200, ct).ConfigureAwait(false);
-            }
-
-            throw new Exception("Assertion failed: the REST origin never became healthy");
-        }
-
-        private static WardenSettings NewSettings(RestTestServer node)
-        {
-            Uri rest = new Uri(node.BaseUrl);
-            WardenSettings settings = new WardenSettings();
-            settings.Management.Port = WardenTestPorts.Free();
-            settings.Backend.NodeHostname = "127.0.0.1";
-            settings.Backend.RestPort = rest.Port;
-            settings.Backend.HealthCheckTimeoutMs = 1000;
-            settings.DataPlane.Rest.Port = WardenTestPorts.Free();
-            settings.DataPlane.RestProtocol.DecisionBodyLimitBytes = 128 * 1024;
-            settings.DataPlane.S3.Enabled = false;
-            settings.DataPlane.Websockets.Enabled = false;
-            settings.DataPlane.McpHttp.Enabled = false;
-            settings.DataPlane.McpTcp.Enabled = false;
-            settings.DataPlane.Resp.Enabled = false;
-            settings.Shutdown.ReadinessGraceMs = 0;
-            settings.Security.AllowSecretsWithoutTls = true;
-            settings.Auth.TokenEncryptionKey = KeyMaterial.Generate();
-            settings.Auth.SecretEncryptionKey = KeyMaterial.Generate();
-            settings.Logging.FileLogging = false;
-            settings.Logging.ConsoleLogging = false;
-            settings.SharedState.Enabled = false;
-            settings.Database.Filename = Path.Combine(Path.GetTempPath(), "warden-test", "rest-" + Guid.NewGuid().ToString("N") + ".db");
-            return settings;
         }
     }
 }
