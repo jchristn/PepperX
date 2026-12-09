@@ -153,7 +153,8 @@
     "search": "Suchen",
     "searchPlaceholder": "Nach Name suchen",
     "apply": "Anwenden",
-    "noMatches": "Keine Treffer für diese Suche."
+    "noMatches": "Keine Treffer für diese Suche.",
+    "anyValue": "{{field}}: alle"
   },
   "form": {
     "required": "Erforderlich",
@@ -184,7 +185,11 @@
     "prune": "Alte Datensätze bereinigen",
     "drain": "Entleeren",
     "undrain": "Fortsetzen",
-    "inspect": "Untersuchen"
+    "inspect": "Untersuchen",
+    "nukeTenant": "Mandant vollständig löschen",
+    "nukeUser": "Benutzer vollständig löschen",
+    "setRespIndex": "RESP-Index festlegen",
+    "reconcile": "Jetzt abgleichen"
   },
   "confirm": {
     "deleteTitle": "{{noun}} löschen?",
@@ -214,7 +219,9 @@
     "released": "Container freigegeben.",
     "adopted": "{{name}} übernommen.",
     "pruned": "Alte Audit-Datensätze gelöscht.",
-    "tenantSwitched": "Sie arbeiten jetzt in {{name}}."
+    "tenantSwitched": "Sie arbeiten jetzt in {{name}}.",
+    "tenantNuked": "{{name}} und alle zugehörigen Daten wurden gelöscht.",
+    "userNuked": "{{name}} und alles, was dem Benutzer gehörte, wurden gelöscht."
   },
   "secret": {
     "title": "Speichern Sie dieses Geheimnis jetzt",
@@ -251,7 +258,6 @@
     "respIndex": "RESP-Datenbankindex",
     "kind": "Art",
     "tenant": "Mandant",
-    "detail": "Detail",
     "description": "Beschreibung",
     "effect": "Wirkung",
     "resourceTypes": "Ressourcentypen",
@@ -293,7 +299,10 @@
     "lastHeartbeat": "Letztes Lebenszeichen",
     "protocol": "Protokoll",
     "duration": "Dauer",
-    "completed": "Abgeschlossen"
+    "completed": "Abgeschlossen",
+    "s3BaseDomain": "S3-Basisdomäne",
+    "detected": "Erkannt",
+    "container": "Container"
   },
   "help": {
     "accountId": "Das Konto, zu dem dieser Mandant gehört. Leer lassen, um das Standardkonto zu verwenden.",
@@ -309,7 +318,8 @@
     "roleId": "Die ID der Rolle, die die Berechtigung erhält.",
     "permissionId": "Die ID der zu erteilenden Berechtigung.",
     "roleIdOrName": "Geben Sie eine Rollen-ID an, oder lassen Sie das Feld leer und geben Sie den Rollennamen an.",
-    "resourceId": "Nur für den Geltungsbereich Ressource: die ID des Containers oder einer anderen Ressource."
+    "resourceId": "Nur für den Geltungsbereich Ressource: die ID des Containers oder einer anderen Ressource.",
+    "s3BaseDomain": "S3-Anfragen im Virtual-Host-Stil an <tenant>.<domain> werden diesem Mandanten zugeordnet."
   },
   "enum": {
     "principalType": {
@@ -400,13 +410,15 @@
     "containerState": {
       "provisioning": "Wird bereitgestellt",
       "active": "Aktiv",
-      "deleting": "Wird gelöscht",
-      "orphaned": "Verwaist"
+      "deleting": "Wird gelöscht"
     },
     "findingKind": {
       "orphaned": "Verwaist",
-      "provisioning": "Unterbrochene Erstellung",
-      "deleting": "Unterbrochene Löschung"
+      "missingBackend": "Fehlt in PepperX",
+      "provisionCompleted": "Bereitstellung abgeschlossen",
+      "provisionRolledBack": "Bereitstellung zurückgesetzt",
+      "deleteCompleted": "Löschen abgeschlossen",
+      "deleteRolledBack": "Löschen zurückgesetzt"
     },
     "auditEvent": {
       "authSuccess": "Angemeldet",
@@ -459,7 +471,13 @@
       "containerAdopted": "Container übernommen",
       "containerReleased": "Container freigegeben",
       "reconcileFinding": "Abgleichsbefund",
-      "auditPurged": "Audit-Datensätze gelöscht"
+      "auditPurged": "Audit-Datensätze gelöscht",
+      "accountCreated": "Konto erstellt",
+      "accountUpdated": "Konto aktualisiert",
+      "accountDeleted": "Konto gelöscht",
+      "tenantNuked": "Mandant vollständig gelöscht",
+      "tenantNukeIncomplete": "Vollständiges Löschen des Mandanten unvollständig",
+      "userNuked": "Benutzer vollständig gelöscht"
     }
   },
   "pages": {
@@ -474,7 +492,7 @@
       "summary": "Jeder Mandant ist ein isolierter Namensraum mit eigenen Benutzern, Anmeldedaten, Rollen und Containern.",
       "noun": "Mandant",
       "empty": "Noch keine Mandanten. Fügen Sie einen hinzu, um Benutzer bereitzustellen.",
-      "deleteDetail": "Alle Benutzer, Anmeldedaten, Rollen und Container-Datensätze in diesem Mandanten werden mit ihm gelöscht."
+      "deleteDetail": "Nur ein Mandant ohne Container kann gelöscht werden. Seine Benutzer, Zugangsdaten, Rollen und weiteren Einträge werden mit ihm gelöscht."
     },
     "accounts": {
       "title": "Konten",
@@ -506,7 +524,9 @@
       "noun": "Container",
       "empty": "In diesem Mandanten sind keine Container registriert.",
       "adoptTitle": "Vorhandenen Container übernehmen",
-      "adoptHelp": "Ordnen Sie einen bereits in PepperX vorhandenen Container unter einem neuen Namen diesem Mandanten zu. Es werden keine Daten kopiert."
+      "adoptHelp": "Ordnen Sie einen bereits in PepperX vorhandenen Container unter einem neuen Namen diesem Mandanten zu. Es werden keine Daten kopiert.",
+      "respIndexTitle": "RESP-Index für {{name}}",
+      "respIndexHelp": "RESP-Clients dieses Mandanten erreichen den Container mit SELECT und diesem Index. Jeder Index gehört zu genau einem Container."
     },
     "findings": {
       "title": "Abgleichsbefunde",
@@ -519,7 +539,8 @@
       "summary": "Benannte Sätze von Berechtigungen, die Sie Benutzern und Anmeldedaten zuweisen.",
       "noun": "Rolle",
       "empty": "Noch keine Rollen in diesem Mandanten.",
-      "builtIn": "Integriert"
+      "builtIn": "Integriert",
+      "cloneName": "{{name}} Kopie"
     },
     "permissions": {
       "title": "Berechtigungen",
@@ -565,7 +586,8 @@
       "title": "Audit",
       "summary": "Sicherheitsereignisse: Anmeldungen, Zugriffsentscheidungen und jede Änderung an Benutzern, Anmeldedaten und Rollen.",
       "noun": "Audit-Datensatz",
-      "empty": "Keine Audit-Datensätze in diesem Zeitraum."
+      "empty": "Keine Audit-Datensätze in diesem Zeitraum.",
+      "anyEvent": "Jedes Ereignis"
     },
     "effectivePermissions": {
       "summary": "Was ein Prinzipal tatsächlich tun kann, nachdem alle Rollen und Verweigern-Regeln angewendet wurden.",
@@ -579,7 +601,8 @@
       "fullAccess": "Vollzugriff",
       "fullAccessHelp": "Dieser Prinzipal ist Administrator und wird nicht durch Berechtigungen eingeschränkt.",
       "direct": "Direkt",
-      "none": "Keine Berechtigungen."
+      "none": "Keine Berechtigungen.",
+      "bypass": "Umgehung: {{reason}}"
     },
     "requests": {
       "summary": "Jede von Warden verarbeitete Anfrage, auf der Verwaltungs- und der Datenebene."
@@ -704,7 +727,8 @@
     "appliedLive": "Sofort angewendet: {{fields}}",
     "sections": {
       "general": "Allgemein"
-    }
+    },
+    "notPersisted": "Auf den laufenden Server angewendet, aber die Einstellungsdatei konnte nicht geschrieben werden; die Änderung geht beim Neustart verloren."
   },
   "server": {
     "process": "Prozess",
@@ -716,5 +740,43 @@
     "principal": "Angemeldet als",
     "sessionId": "Sitzungs-ID",
     "tokenExpires": "Sitzung läuft ab"
+  },
+  "nuke": {
+    "running": "Wird gelöscht...",
+    "retry": "Erneut ausführen",
+    "completed": "Fertig. Alles unten Aufgeführte wurde gelöscht. Ein Audit-Eintrag dieser Aktion bleibt erhalten.",
+    "incompleteTitle": "Nicht abgeschlossen.",
+    "incompleteMessage_one": "{{count}} Backend-Container konnte nicht gelöscht werden. Der Mandant ist deaktiviert und bleibt bestehen; führen Sie das Löschen erneut aus, um es abzuschließen.",
+    "incompleteMessage_other": "{{count}} Backend-Container konnten nicht gelöscht werden. Der Mandant ist deaktiviert und bleibt bestehen; führen Sie das Löschen erneut aus, um es abzuschließen.",
+    "irreversible": "Dies kann nicht rückgängig gemacht werden, und es gibt keine Sicherung.",
+    "auditRecord": "Audit-Eintrag",
+    "tenantTitle": "Mandant {{name}} vollständig löschen?",
+    "tenantWarning": "Löscht den Mandanten {{name}} und alle seine Daten: jeden Container mit seinen Objekten, RESP-Index-Zuordnungen, Benutzer, Zugangsdaten, Sitzungen, Rollen, Berechtigungen, Zuweisungen, Anfrageverlauf und Audit-Einträge.",
+    "typeTenantId": "Geben Sie zur Bestätigung die Mandanten-ID {{id}} ein",
+    "userTitle": "Benutzer {{name}} vollständig löschen?",
+    "userWarning": "Löscht {{name}} und alles, was dem Benutzer gehört: Zugangsdaten und ihre Geltungsbereiche, Sitzungen, Rollenzuweisungen und Anfrageverlauf. Audit-Einträge bleiben erhalten.",
+    "typeUser": "Geben Sie zur Bestätigung {{value}} ein",
+    "counts": {
+      "containersDeleted": "Container",
+      "respIndexesDeleted": "RESP-Index-Zuordnungen",
+      "usersDeleted": "Benutzer",
+      "credentialsDeleted": "Zugangsdaten",
+      "sessionsDeleted": "Sitzungen",
+      "rolesDeleted": "Rollen",
+      "permissionsDeleted": "Berechtigungen",
+      "rolePermissionMapsDeleted": "Rollen-Berechtigungs-Zuordnungen",
+      "userRoleAssignmentsDeleted": "Benutzer-Rollenzuweisungen",
+      "userRoleMapsDeleted": "Benutzer-Rollen-Zuordnungen",
+      "credentialScopeAssignmentsDeleted": "Geltungsbereiche von Zugangsdaten",
+      "requestHistoryDeleted": "Einträge im Anfrageverlauf",
+      "auditRecordsDeleted": "Audit-Einträge"
+    }
+  },
+  "tenantDelete": {
+    "title": "{{name}} hat noch Container",
+    "message_one": "Der Mandant wurde nicht gelöscht: Er hat noch {{count}} Container.",
+    "message_other": "Der Mandant wurde nicht gelöscht: Er hat noch {{count}} Container.",
+    "howTo": "Löschen Sie die Container auf der Seite Container oder geben Sie sie in der Container-Registry frei, und löschen Sie dann den Mandanten. Ein Systemadministrator kann den Mandanten stattdessen vollständig löschen; dabei werden die Container, ihre Daten und alles andere des Mandanten gelöscht.",
+    "openRegistry": "Container-Registry öffnen"
   }
 }

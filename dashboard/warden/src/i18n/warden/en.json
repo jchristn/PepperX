@@ -153,7 +153,8 @@
     "search": "Search",
     "searchPlaceholder": "Search by name",
     "apply": "Apply",
-    "noMatches": "Nothing matches this search."
+    "noMatches": "Nothing matches this search.",
+    "anyValue": "Any {{field}}"
   },
   "form": {
     "required": "Required",
@@ -184,7 +185,11 @@
     "prune": "Prune old records",
     "drain": "Drain",
     "undrain": "Resume",
-    "inspect": "Inspect"
+    "inspect": "Inspect",
+    "nukeTenant": "Nuke tenant",
+    "nukeUser": "Nuke user",
+    "setRespIndex": "Set RESP index",
+    "reconcile": "Reconcile now"
   },
   "confirm": {
     "deleteTitle": "Delete {{noun}}?",
@@ -214,7 +219,9 @@
     "released": "Container released.",
     "adopted": "{{name}} adopted.",
     "pruned": "Old audit records deleted.",
-    "tenantSwitched": "Now working in {{name}}."
+    "tenantSwitched": "Now working in {{name}}.",
+    "tenantNuked": "{{name}} and all of its data were deleted.",
+    "userNuked": "{{name}} and everything the user owned were deleted."
   },
   "secret": {
     "title": "Save this secret now",
@@ -251,7 +258,6 @@
     "respIndex": "RESP database index",
     "kind": "Kind",
     "tenant": "Tenant",
-    "detail": "Detail",
     "description": "Description",
     "effect": "Effect",
     "resourceTypes": "Resource types",
@@ -293,7 +299,10 @@
     "lastHeartbeat": "Last heartbeat",
     "protocol": "Protocol",
     "duration": "Duration",
-    "completed": "Completed"
+    "completed": "Completed",
+    "s3BaseDomain": "S3 base domain",
+    "detected": "Detected",
+    "container": "Container"
   },
   "help": {
     "accountId": "The account this tenant belongs to. Leave empty to use the default account.",
@@ -309,7 +318,8 @@
     "roleId": "The ID of the role that receives the permission.",
     "permissionId": "The ID of the permission to grant.",
     "roleIdOrName": "Give a role ID, or leave it empty and give the role name.",
-    "resourceId": "Only for Resource scope: the ID of the container or other resource."
+    "resourceId": "Only for Resource scope: the ID of the container or other resource.",
+    "s3BaseDomain": "Virtual-hosted S3 requests to <tenant>.<domain> resolve to this tenant."
   },
   "enum": {
     "principalType": {
@@ -400,13 +410,15 @@
     "containerState": {
       "provisioning": "Provisioning",
       "active": "Active",
-      "deleting": "Deleting",
-      "orphaned": "Orphaned"
+      "deleting": "Deleting"
     },
     "findingKind": {
       "orphaned": "Orphaned",
-      "provisioning": "Interrupted create",
-      "deleting": "Interrupted delete"
+      "missingBackend": "Missing in PepperX",
+      "provisionCompleted": "Provisioning completed",
+      "provisionRolledBack": "Provisioning rolled back",
+      "deleteCompleted": "Delete completed",
+      "deleteRolledBack": "Delete rolled back"
     },
     "auditEvent": {
       "authSuccess": "Signed in",
@@ -459,7 +471,13 @@
       "containerAdopted": "Container adopted",
       "containerReleased": "Container released",
       "reconcileFinding": "Reconciliation finding",
-      "auditPurged": "Audit records purged"
+      "auditPurged": "Audit records purged",
+      "accountCreated": "Account created",
+      "accountUpdated": "Account updated",
+      "accountDeleted": "Account deleted",
+      "tenantNuked": "Tenant nuked",
+      "tenantNukeIncomplete": "Tenant nuke incomplete",
+      "userNuked": "User nuked"
     }
   },
   "pages": {
@@ -474,7 +492,7 @@
       "summary": "Each tenant is an isolated namespace with its own users, credentials, roles, and containers.",
       "noun": "tenant",
       "empty": "No tenants yet. Add one to start provisioning users.",
-      "deleteDetail": "Every user, credential, role, and container record in this tenant is deleted with it."
+      "deleteDetail": "Only a tenant with no containers can be deleted. Its users, credentials, roles, and other records are deleted with it."
     },
     "accounts": {
       "title": "Accounts",
@@ -506,7 +524,9 @@
       "noun": "container",
       "empty": "No containers registered in this tenant.",
       "adoptTitle": "Adopt an existing container",
-      "adoptHelp": "Map a container that already exists in PepperX into this tenant under a new name. No data is copied."
+      "adoptHelp": "Map a container that already exists in PepperX into this tenant under a new name. No data is copied.",
+      "respIndexTitle": "RESP index for {{name}}",
+      "respIndexHelp": "RESP clients in this tenant reach the container with SELECT and this index. Each index maps to one container."
     },
     "findings": {
       "title": "Reconciliation findings",
@@ -519,7 +539,8 @@
       "summary": "Named sets of permissions you assign to users and credentials.",
       "noun": "role",
       "empty": "No roles in this tenant yet.",
-      "builtIn": "Built-in"
+      "builtIn": "Built-in",
+      "cloneName": "{{name}} copy"
     },
     "permissions": {
       "title": "Permissions",
@@ -565,7 +586,8 @@
       "title": "Audit",
       "summary": "Security events: sign-ins, access decisions, and every change to users, credentials, and roles.",
       "noun": "audit record",
-      "empty": "No audit records in this range."
+      "empty": "No audit records in this range.",
+      "anyEvent": "Any event"
     },
     "effectivePermissions": {
       "summary": "What a principal can actually do, after every role and Deny rule is applied.",
@@ -579,7 +601,8 @@
       "fullAccess": "Full access",
       "fullAccessHelp": "This principal is an administrator and is not limited by permissions.",
       "direct": "Direct",
-      "none": "No permissions."
+      "none": "No permissions.",
+      "bypass": "Bypass: {{reason}}"
     },
     "requests": {
       "summary": "Every request Warden handled, on the management and data planes."
@@ -704,7 +727,8 @@
     "appliedLive": "Applied now: {{fields}}",
     "sections": {
       "general": "General"
-    }
+    },
+    "notPersisted": "Applied to the running server, but the settings file could not be written; the change is lost on restart."
   },
   "server": {
     "process": "Process",
@@ -716,5 +740,43 @@
     "principal": "Signed in as",
     "sessionId": "Session ID",
     "tokenExpires": "Session expires"
+  },
+  "nuke": {
+    "running": "Deleting...",
+    "retry": "Run again",
+    "completed": "Done. Everything listed below was deleted. One audit record of this action is kept.",
+    "incompleteTitle": "Not finished.",
+    "incompleteMessage_one": "{{count}} backend container could not be deleted. The tenant is disabled and kept; run the nuke again to finish.",
+    "incompleteMessage_other": "{{count}} backend containers could not be deleted. The tenant is disabled and kept; run the nuke again to finish.",
+    "irreversible": "This cannot be undone and there is no backup.",
+    "auditRecord": "Audit record",
+    "tenantTitle": "Nuke tenant {{name}}?",
+    "tenantWarning": "Deletes tenant {{name}} and all of its data: every container and the objects in it, RESP index mappings, users, credentials, sessions, roles, permissions, assignments, request history, and audit records.",
+    "typeTenantId": "Type the tenant ID {{id}} to confirm",
+    "userTitle": "Nuke user {{name}}?",
+    "userWarning": "Deletes {{name}} and everything the user owns: credentials and their scope grants, sessions, role assignments, and request history. Audit records are kept.",
+    "typeUser": "Type {{value}} to confirm",
+    "counts": {
+      "containersDeleted": "Containers",
+      "respIndexesDeleted": "RESP index mappings",
+      "usersDeleted": "Users",
+      "credentialsDeleted": "Credentials",
+      "sessionsDeleted": "Sessions",
+      "rolesDeleted": "Roles",
+      "permissionsDeleted": "Permissions",
+      "rolePermissionMapsDeleted": "Role permission maps",
+      "userRoleAssignmentsDeleted": "User role assignments",
+      "userRoleMapsDeleted": "User role maps",
+      "credentialScopeAssignmentsDeleted": "Credential scopes",
+      "requestHistoryDeleted": "Request history entries",
+      "auditRecordsDeleted": "Audit records"
+    }
+  },
+  "tenantDelete": {
+    "title": "{{name}} still has containers",
+    "message_one": "The tenant was not deleted: it still has {{count}} container.",
+    "message_other": "The tenant was not deleted: it still has {{count}} containers.",
+    "howTo": "Delete the containers on the Containers page, or release them in the container registry, then delete the tenant. A system administrator can instead nuke the tenant, which deletes the containers, their data, and everything else the tenant owns.",
+    "openRegistry": "Open container registry"
   }
 }

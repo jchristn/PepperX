@@ -13,6 +13,7 @@ import ConfirmModal from '@components/ConfirmModal.jsx';
 import { CopyableId } from '@components/CopyButton.jsx';
 import { enumLabel, enumList, personName } from '../../format.js';
 import SecretDialog from '../../components/SecretDialog.jsx';
+import { NukeTenantDialog, NukeUserDialog, PromptDialog, TENANT_HAS_CONTAINERS, TenantHasContainersDialog } from '../../components/AdminDialogs.jsx';
 import { DASHBOARD } from '../../navigation.js';
 
 export const RESOURCE_TYPES = [
@@ -23,8 +24,38 @@ export const OPERATION_TYPES = ['All', 'Create', 'Read', 'Write', 'Update', 'Del
 export const AUTH_MODES = ['DirectHeader', 'SignedRequest', 'SessionExchange', 'Hybrid'];
 export const SCOPES = ['Tenant', 'Resource'];
 
-/** Frontend container states (W3: `Provisioning`, `Active`, `Deleting`, `Orphaned`). */
-const STATE_TONES = { active: 'success', provisioning: 'info', deleting: 'warning', orphaned: 'danger' };
+/** Frontend container states (`ContainerStateEnum`: `provisioning`, `active`, `deleting`). */
+const STATE_TONES = { active: 'success', provisioning: 'info', deleting: 'warning' };
+
+/** `AuditEventTypeEnum`, for the Audit page's event filter. */
+export const AUDIT_EVENTS = [
+  'authSuccess', 'authFailure', 'adminApiKeyUsed', 'rateLimited', 'tenantConflict', 'sessionIssued', 'sessionRefreshed', 'sessionRevoked',
+  'sessionExpired', 'logout', 'credentialCreated', 'credentialRotated', 'credentialDisabled', 'credentialEnabled', 'credentialDeleted',
+  'credentialUsed', 'userCreated', 'userUpdated', 'userDisabled', 'userDeleted', 'passwordChanged', 'administratorCreated',
+  'administratorUpdated', 'administratorDeleted', 'tenantCreated', 'tenantUpdated', 'tenantDeleted', 'roleCreated', 'roleUpdated',
+  'roleDeleted', 'permissionCreated', 'permissionUpdated', 'permissionDeleted', 'rolePermissionMapped', 'rolePermissionUnmapped',
+  'roleAssigned', 'roleUnassigned', 'credentialScopeGranted', 'credentialScopeRevoked', 'authorizationDenied', 'authorizationBypass',
+  'settingsChanged', 'configurationWarning', 'restartRequested', 'containerProvisioned', 'containerProvisionFailed', 'containerDeleted',
+  'containerAdopted', 'containerReleased', 'reconcileFinding', 'auditPurged', 'accountCreated', 'accountUpdated', 'accountDeleted',
+  'tenantNuked', 'tenantNukeIncomplete', 'userNuked',
+];
+
+/**
+ * Who may nuke a user (D18): a system administrator, or a tenant administrator of the same tenant for a user without
+ * `IsAdmin`. Never a protected user or the caller itself. The server decides; this only hides the action.
+ */
+export function mayNukeUser(whoami, tenantId, user) {
+  if (!whoami || !user || user.isProtected) return false;
+  if (whoami.userId && whoami.userId === user.id) return false;
+  if (whoami.isAdmin) return true;
+  return Boolean(whoami.isTenantAdmin) && whoami.tenantId === tenantId && !user.isAdmin;
+}
+
+/** Who may edit a user: anyone who may open the page, except that only a system administrator edits an `IsAdmin` user. */
+export function mayEditUser(whoami, user) {
+  if (!user || user.isProtected) return false;
+  return !user.isAdmin || Boolean(whoami?.isAdmin);
+}
 
 const options = (values) => values.map((value) => ({ value }));
 
@@ -49,7 +80,7 @@ const effectiveAction = (ctx, principalType, item) => ({
   onClick: () => ctx.navigate(`${DASHBOARD}/effective-permissions?type=${principalType}&id=${encodeURIComponent(item.id)}`),
 });
 
-/** Show a one-time secret from a create or rotate answer (shape assumed: `{ credential, secretKey }`). */
+/** Show a one-time secret from a create or rotate answer (`CredentialSecret`: `{ credential, secretKey }`). */
 const showSecret = (ctx, answer) => {
   const record = answer?.credential || answer || {};
   if (!answer?.secretKey) return;
@@ -85,6 +116,23 @@ const confirmThen = (ctx, { titleKey, messageKey, values = {}, confirmKey, dange
 
 // ------------------------------------------------------------------------------------------- Provision
 
+/** The tenant nuke dialog; afterwards the list reloads and a nuked active tenant is cleared. */
+const openTenantNuke = (ctx, tenant) =>
+  ctx.openDialog(
+    <NukeTenantDialog
+      tenant={tenant}
+      api={ctx.api}
+      onDone={() => {
+        if (ctx.auth.tenantId === tenant.id) ctx.auth.setActiveTenant(null);
+        ctx.notify(ctx.t('warden.toasts.tenantNuked', { name: tenant.name }), 'success');
+      }}
+      onClose={() => {
+        ctx.openDialog(null);
+        void ctx.reload();
+      }}
+    />,
+  );
+
 export const tenantsConfig = {
   id: 'tenants',
   collection: 'tenants',
@@ -108,6 +156,7 @@ export const tenantsConfig = {
     { name: 'accountId', labelKey: 'warden.fields.account', type: 'text', mono: true, helpKey: 'warden.help.accountId' },
     { name: 'region', labelKey: 'warden.fields.region', type: 'text' },
     { name: 'restBaseDomain', labelKey: 'warden.fields.restBaseDomain', type: 'text', mono: true, helpKey: 'warden.help.restBaseDomain' },
+    { name: 's3BaseDomain', labelKey: 'warden.fields.s3BaseDomain', type: 'text', mono: true, helpKey: 'warden.help.s3BaseDomain' },
     activeField,
   ],
   rowActions: (item, ctx) => [
@@ -119,7 +168,32 @@ export const tenantsConfig = {
         ctx.notify(ctx.t('warden.toasts.tenantSwitched', { name: item.name }), 'info');
       },
     },
+    {
+      key: 'nuke',
+      label: ctx.t('warden.actions.nukeTenant'),
+      variant: 'danger',
+      hidden: !ctx.allows('globalAdmin') || item.isProtected,
+      onClick: () => openTenantNuke(ctx, item),
+    },
   ],
+  /** D18: a tenant with containers cannot be deleted. Explain, and offer the registry or the nuke. */
+  onDeleteError: (error, item, ctx) => {
+    if (error?.code !== TENANT_HAS_CONTAINERS) return false;
+    ctx.openDialog(
+      <TenantHasContainersDialog
+        tenant={item}
+        count={error.details?.containerCount}
+        onClose={() => ctx.openDialog(null)}
+        onOpenRegistry={() => {
+          ctx.openDialog(null);
+          ctx.auth.setActiveTenant(item.id);
+          ctx.navigate(`${DASHBOARD}/registry`);
+        }}
+        onNuke={ctx.allows('globalAdmin') && !item.isProtected ? () => openTenantNuke(ctx, item) : null}
+      />,
+    );
+    return true;
+  },
 };
 
 export const accountsConfig = {
@@ -188,15 +262,19 @@ export const usersConfig = {
     active(ctx),
     created(ctx),
   ],
-  fields: [
+  // D18: only a system administrator sets IsAdmin; a system or tenant administrator sets IsTenantAdmin. A caller who
+  // may not set a flag does not see it, and the server keeps its current value.
+  fields: (ctx) => [
     { name: 'firstName', labelKey: 'warden.fields.firstName', type: 'text' },
     { name: 'lastName', labelKey: 'warden.fields.lastName', type: 'text' },
     { name: 'email', labelKey: 'warden.fields.email', type: 'email', required: true, unique: true },
     { name: 'password', labelKey: 'warden.fields.password', type: 'password', required: 'create', helpKey: 'warden.help.password' },
-    { name: 'isTenantAdmin', labelKey: 'warden.fields.isTenantAdmin', type: 'checkbox', helpKey: 'warden.help.isTenantAdmin' },
-    { name: 'isAdmin', labelKey: 'warden.fields.isAdmin', type: 'checkbox', helpKey: 'warden.help.isAdmin' },
+    ...(ctx.allows('tenantAdmin') ? [{ name: 'isTenantAdmin', labelKey: 'warden.fields.isTenantAdmin', type: 'checkbox', helpKey: 'warden.help.isTenantAdmin' }] : []),
+    ...(ctx.allows('globalAdmin') ? [{ name: 'isAdmin', labelKey: 'warden.fields.isAdmin', type: 'checkbox', helpKey: 'warden.help.isAdmin' }] : []),
     activeField,
   ],
+  editable: (item, ctx) => mayEditUser(ctx.auth.whoami, item),
+  deletable: (item, ctx) => mayEditUser(ctx.auth.whoami, item) && item.id !== ctx.auth.whoami?.userId,
   rowActions: (item, ctx) => [
     effectiveAction(ctx, 'User', item),
     {
@@ -212,6 +290,25 @@ export const usersConfig = {
           successKey: 'warden.toasts.sessionsRevoked',
           action: () => ctx.api.revokeUserSessions(ctx.tenantId, item.id),
         }),
+    },
+    {
+      key: 'nuke',
+      label: ctx.t('warden.actions.nukeUser'),
+      variant: 'danger',
+      hidden: !mayNukeUser(ctx.auth.whoami, ctx.tenantId, item),
+      onClick: () =>
+        ctx.openDialog(
+          <NukeUserDialog
+            user={item}
+            tenantId={ctx.tenantId}
+            api={ctx.api}
+            onDone={() => ctx.notify(ctx.t('warden.toasts.userNuked', { name: personName(item) }), 'success')}
+            onClose={() => {
+              ctx.openDialog(null);
+              void ctx.reload();
+            }}
+          />,
+        ),
     },
   ],
 };
@@ -274,7 +371,7 @@ export const registryConfig = {
   collection: 'registry',
   tenantScoped: true,
   routeLabel: '/v1.0/tenants/{tenantGuid}/containers',
-  planItem: 'W7, W15',
+  planItem: 'W7',
   permissions: { create: 'globalAdmin', update: 'globalAdmin', remove: 'globalAdmin' },
   titleOf: (item) => item?.name,
   duplicable: false,
@@ -298,6 +395,30 @@ export const registryConfig = {
   ],
   rowActions: (item, ctx) => [
     {
+      key: 'respIndex',
+      label: ctx.t('warden.actions.setRespIndex'),
+      hidden: !ctx.allows('tenantAdmin'),
+      onClick: () =>
+        ctx.openDialog(
+          <PromptDialog
+            title={ctx.t('warden.pages.registry.respIndexTitle', { name: item.name })}
+            help={ctx.t('warden.pages.registry.respIndexHelp')}
+            label={ctx.t('warden.fields.respIndex')}
+            type="number"
+            min={0}
+            initialValue={item.respIndex ?? ''}
+            actionLabel={ctx.t('warden.common.save')}
+            onClose={() => ctx.openDialog(null)}
+            run={async (index) => {
+              await ctx.api.setRespIndex(ctx.tenantId, item.id, index);
+              ctx.openDialog(null);
+              ctx.notify(ctx.t('warden.toasts.saved'), 'success');
+              await ctx.reload();
+            }}
+          />,
+        ),
+    },
+    {
       key: 'release',
       label: ctx.t('warden.actions.release'),
       variant: 'danger',
@@ -319,23 +440,52 @@ export const findingsConfig = {
   id: 'findings',
   collection: 'findings',
   routeLabel: '/v1.0/containers/findings',
-  planItem: 'W7, W15',
+  planItem: 'W7',
   permissions: { create: 'nobody', update: 'nobody', remove: 'nobody' },
-  titleOf: (item) => item?.backendName || item?.id,
+  titleOf: (item) => item?.name || item?.backendName,
+  rowId: (item) => `${item.kind}:${item.backendName || ''}:${item.containerId || ''}:${item.detectedUtc || ''}`,
   duplicable: false,
   columns: (ctx) => [
-    { key: 'kind', label: ctx.t('warden.fields.kind'), pinned: true, render: (item) => <Badge tone="warning">{enumLabel(ctx.t, 'findingKind', item.kind)}</Badge> },
+    {
+      key: 'kind',
+      label: ctx.t('warden.fields.kind'),
+      pinned: true,
+      render: (item) => <Badge tone={/completed/i.test(item.kind) ? 'success' : 'warning'}>{enumLabel(ctx.t, 'findingKind', item.kind)}</Badge>,
+    },
+    { key: 'name', label: ctx.t('warden.fields.name'), render: (item) => item.name || ctx.t('warden.common.none') },
     mono(ctx, 'backendName', 'warden.fields.backendName'),
     mono(ctx, 'tenantId', 'warden.fields.tenant'),
-    { key: 'detail', label: ctx.t('warden.fields.detail'), render: (item) => item.detail || ctx.t('warden.common.none') },
-    created(ctx),
+    mono(ctx, 'containerId', 'warden.fields.container', { defaultHidden: true }),
+    {
+      key: 'detectedUtc',
+      label: ctx.t('warden.fields.detected'),
+      render: (item) => (item.detectedUtc ? <span title={ctx.formatters.dateTime(item.detectedUtc)}>{ctx.formatters.relative(item.detectedUtc)}</span> : ctx.t('warden.common.none')),
+    },
   ],
   fields: [
     { name: 'kind', labelKey: 'warden.fields.kind', type: 'text', enumFamily: 'findingKind' },
+    { name: 'name', labelKey: 'warden.fields.name', type: 'text' },
     { name: 'backendName', labelKey: 'warden.fields.backendName', type: 'text', mono: true },
     { name: 'tenantId', labelKey: 'warden.fields.tenant', type: 'text', mono: true },
-    { name: 'detail', labelKey: 'warden.fields.detail', type: 'textarea' },
+    { name: 'containerId', labelKey: 'warden.fields.container', type: 'text', mono: true },
+    { name: 'detectedUtc', labelKey: 'warden.fields.detected', type: 'text', mono: true },
   ],
+  headerActions: (ctx) => (
+    <button
+      type="button"
+      className="button-secondary"
+      onClick={async () => {
+        try {
+          await ctx.api.findings({ refresh: true });
+          await ctx.reload();
+        } catch (error) {
+          ctx.notify(error?.message || ctx.t('warden.states.failed'), 'danger');
+        }
+      }}
+    >
+      {ctx.t('warden.actions.reconcile')}
+    </button>
+  ),
 };
 
 // ------------------------------------------------------------------------------------------- Govern
@@ -376,15 +526,22 @@ export const rolesConfig = {
       label: ctx.t('warden.actions.clone'),
       hidden: !ctx.allows('tenantAdmin'),
       onClick: () =>
-        confirmThen(ctx, {
-          titleKey: 'warden.confirm.cloneTitle',
-          messageKey: 'warden.confirm.cloneMessage',
-          values: { name: item.name },
-          confirmKey: 'warden.actions.clone',
-          danger: false,
-          successKey: 'warden.toasts.cloned',
-          action: () => ctx.api.cloneRole(ctx.tenantId, item.id),
-        }),
+        ctx.openDialog(
+          <PromptDialog
+            title={ctx.t('warden.confirm.cloneTitle', { name: item.name })}
+            help={ctx.t('warden.confirm.cloneMessage', { name: item.name })}
+            label={ctx.t('warden.fields.name')}
+            initialValue={ctx.t('warden.pages.roles.cloneName', { name: item.name })}
+            actionLabel={ctx.t('warden.actions.clone')}
+            onClose={() => ctx.openDialog(null)}
+            run={async (name) => {
+              await ctx.api.cloneRole(ctx.tenantId, item.id, { name, description: item.description || undefined });
+              ctx.openDialog(null);
+              ctx.notify(ctx.t('warden.toasts.cloned'), 'success');
+              await ctx.reload();
+            }}
+          />,
+        ),
     },
   ],
 };
@@ -539,10 +696,15 @@ export function auditConfig(allTenants) {
     collection: allTenants ? 'auditAll' : 'audit',
     tenantScoped: !allTenants,
     routeLabel: allTenants ? '/v1.0/audit' : '/v1.0/tenants/{tenantGuid}/audit',
-    permissions: { create: 'nobody', update: 'nobody', remove: 'tenantAdmin' },
+    permissions: { create: 'nobody', update: 'nobody', remove: allTenants ? 'globalAdmin' : 'tenantAdmin' },
     titleOf: (item) => item?.id,
     editable: () => false,
     duplicable: false,
+    filterFields: [
+      { name: 'eventType', labelKey: 'warden.fields.event', options: AUDIT_EVENTS, enumFamily: 'auditEvent', allKey: 'warden.pages.audit.anyEvent' },
+      { name: 'principalId', labelKey: 'warden.fields.principal', mono: true },
+      ...(allTenants ? [{ name: 'tenantId', labelKey: 'warden.fields.tenant', mono: true }] : []),
+    ],
     columns: (ctx) => [
       {
         key: 'createdUtc',
@@ -582,7 +744,7 @@ export function auditConfig(allTenants) {
       { name: 'sourceIp', labelKey: 'warden.fields.sourceIp', type: 'text', mono: true },
     ],
     headerActions: (ctx) =>
-      !allTenants && ctx.allows('tenantAdmin') ? (
+      ctx.allows(allTenants ? 'globalAdmin' : 'tenantAdmin') ? (
         <button
           type="button"
           className="button-secondary"
@@ -593,7 +755,7 @@ export function auditConfig(allTenants) {
               values: { days: 30 },
               confirmKey: 'warden.actions.prune',
               successKey: 'warden.toasts.pruned',
-              action: () => ctx.api.pruneAudit(ctx.tenantId, new Date(Date.now() - 30 * 86_400_000).toISOString()),
+              action: () => ctx.api.pruneAudit(allTenants ? null : ctx.tenantId, new Date(Date.now() - 30 * 86_400_000).toISOString()),
             })
           }
         >

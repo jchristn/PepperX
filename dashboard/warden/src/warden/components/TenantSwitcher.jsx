@@ -1,7 +1,7 @@
 /**
  * The active tenant in the topbar. Tenant principals see their tenant; system administrators get a picker filled
- * from `GET /v1.0/tenants` (W15). Until that route exists, the picker accepts a typed tenant ID, so tenant-scoped
- * pages can still be exercised against a server that has W4 only.
+ * from `GET /v1.0/tenants` (W15). When that list cannot be read, the picker accepts a typed tenant ID, so tenant-scoped
+ * pages still work.
  */
 
 import React, { useEffect, useState } from 'react';

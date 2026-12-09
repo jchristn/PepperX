@@ -233,7 +233,7 @@ export function ProxyView() {
     <div className="page">
       <PageHeader title={t('warden.nav.proxy')} subtitle={t('warden.pages.proxy.summary')} actions={refresh} />
       {state.error?.isMissingRoute ? (
-        <UnavailableState route="GET /v1.0/proxy/nodes" planItem="W14, W15" />
+        <UnavailableState route="GET /v1.0/proxy/nodes" planItem="W14" />
       ) : state.loading ? (
         <LoadingState />
       ) : (
@@ -296,6 +296,7 @@ function PermissionSummary({ summary }) {
     <div className="stack">
       <div className="row">
         {summary.fullAccess ? <Badge tone="warning">{t('warden.pages.effectivePermissions.fullAccess')}</Badge> : null}
+        {summary.bypass ? <Badge tone="info">{t('warden.pages.effectivePermissions.bypass', { reason: summary.bypass })}</Badge> : null}
         {(summary.roles || []).map((role) => (
           <Badge key={role} tone="info">
             {role}
@@ -308,7 +309,7 @@ function PermissionSummary({ summary }) {
   );
 }
 
-/** Effective permissions: the caller's own (from `whoami`, works today) and any user's or credential's (W15). */
+/** Effective permissions: the caller's own (from `whoami`) and any user's or credential's in the tenant (W15). */
 export function EffectivePermissionsView() {
   const { t } = useTranslation();
   const { whoami, api, tenantId, allows } = useAuth();

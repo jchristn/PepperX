@@ -153,7 +153,8 @@
     "search": "搜索",
     "searchPlaceholder": "按名称搜索",
     "apply": "应用",
-    "noMatches": "没有与此搜索匹配的内容。"
+    "noMatches": "没有与此搜索匹配的内容。",
+    "anyValue": "任意{{field}}"
   },
   "form": {
     "required": "必填",
@@ -184,7 +185,11 @@
     "prune": "清理旧记录",
     "drain": "排空",
     "undrain": "恢复",
-    "inspect": "检查"
+    "inspect": "检查",
+    "nukeTenant": "彻底清除租户",
+    "nukeUser": "彻底清除用户",
+    "setRespIndex": "设置 RESP 索引",
+    "reconcile": "立即协调"
   },
   "confirm": {
     "deleteTitle": "删除{{noun}}？",
@@ -214,7 +219,9 @@
     "released": "容器已释放。",
     "adopted": "已接管 {{name}}。",
     "pruned": "旧审计记录已删除。",
-    "tenantSwitched": "现在正在 {{name}} 中工作。"
+    "tenantSwitched": "现在正在 {{name}} 中工作。",
+    "tenantNuked": "已删除 {{name}} 及其全部数据。",
+    "userNuked": "已删除 {{name}} 及其拥有的一切。"
   },
   "secret": {
     "title": "请立即保存此密钥",
@@ -251,7 +258,6 @@
     "respIndex": "RESP 数据库索引",
     "kind": "类别",
     "tenant": "租户",
-    "detail": "详情",
     "description": "描述",
     "effect": "效果",
     "resourceTypes": "资源类型",
@@ -293,7 +299,10 @@
     "lastHeartbeat": "最近心跳",
     "protocol": "协议",
     "duration": "耗时",
-    "completed": "已完成"
+    "completed": "已完成",
+    "s3BaseDomain": "S3 基础域名",
+    "detected": "检测时间",
+    "container": "容器"
   },
   "help": {
     "accountId": "此租户所属的账户。留空则使用默认账户。",
@@ -309,7 +318,8 @@
     "roleId": "接收该权限的角色 ID。",
     "permissionId": "要授予的权限 ID。",
     "roleIdOrName": "提供角色 ID，或留空并提供角色名称。",
-    "resourceId": "仅用于资源范围：容器或其他资源的 ID。"
+    "resourceId": "仅用于资源范围：容器或其他资源的 ID。",
+    "s3BaseDomain": "发往 <tenant>.<domain> 的虚拟主机式 S3 请求会解析到此租户。"
   },
   "enum": {
     "principalType": {
@@ -400,13 +410,15 @@
     "containerState": {
       "provisioning": "配置中",
       "active": "已启用",
-      "deleting": "删除中",
-      "orphaned": "孤立"
+      "deleting": "删除中"
     },
     "findingKind": {
       "orphaned": "孤立",
-      "provisioning": "创建中断",
-      "deleting": "删除中断"
+      "missingBackend": "PepperX 中缺失",
+      "provisionCompleted": "预配已完成",
+      "provisionRolledBack": "预配已回滚",
+      "deleteCompleted": "删除已完成",
+      "deleteRolledBack": "删除已回滚"
     },
     "auditEvent": {
       "authSuccess": "已登录",
@@ -459,7 +471,13 @@
       "containerAdopted": "已接管容器",
       "containerReleased": "已释放容器",
       "reconcileFinding": "对账发现",
-      "auditPurged": "已清除审计记录"
+      "auditPurged": "已清除审计记录",
+      "accountCreated": "账户已创建",
+      "accountUpdated": "账户已更新",
+      "accountDeleted": "账户已删除",
+      "tenantNuked": "租户已彻底清除",
+      "tenantNukeIncomplete": "租户清除未完成",
+      "userNuked": "用户已彻底清除"
     }
   },
   "pages": {
@@ -474,7 +492,7 @@
       "summary": "每个租户都是一个隔离的命名空间，拥有自己的用户、凭据、角色和容器。",
       "noun": "租户",
       "empty": "还没有租户。添加一个租户以开始配置用户。",
-      "deleteDetail": "此租户中的所有用户、凭据、角色和容器记录都会随之删除。"
+      "deleteDetail": "只有没有容器的租户才能删除。其用户、凭据、角色和其他记录会一并删除。"
     },
     "accounts": {
       "title": "账户",
@@ -506,7 +524,9 @@
       "noun": "容器",
       "empty": "此租户中没有已注册的容器。",
       "adoptTitle": "接管现有容器",
-      "adoptHelp": "将 PepperX 中已存在的容器以新名称映射到此租户。不会复制任何数据。"
+      "adoptHelp": "将 PepperX 中已存在的容器以新名称映射到此租户。不会复制任何数据。",
+      "respIndexTitle": "{{name}} 的 RESP 索引",
+      "respIndexHelp": "此租户中的 RESP 客户端通过 SELECT 和此索引访问该容器。每个索引对应一个容器。"
     },
     "findings": {
       "title": "对账发现",
@@ -519,7 +539,8 @@
       "summary": "可分配给用户和凭据的命名权限集合。",
       "noun": "角色",
       "empty": "此租户中还没有角色。",
-      "builtIn": "内置"
+      "builtIn": "内置",
+      "cloneName": "{{name}} 副本"
     },
     "permissions": {
       "title": "权限",
@@ -565,7 +586,8 @@
       "title": "审计",
       "summary": "安全事件：登录、访问决策，以及对用户、凭据和角色的每一次更改。",
       "noun": "审计记录",
-      "empty": "此时间范围内没有审计记录。"
+      "empty": "此时间范围内没有审计记录。",
+      "anyEvent": "任意事件"
     },
     "effectivePermissions": {
       "summary": "应用所有角色和拒绝规则之后，主体实际可以执行的操作。",
@@ -579,7 +601,8 @@
       "fullAccess": "完全访问",
       "fullAccessHelp": "此主体是管理员，不受权限限制。",
       "direct": "直接",
-      "none": "没有权限。"
+      "none": "没有权限。",
+      "bypass": "绕过：{{reason}}"
     },
     "requests": {
       "summary": "Warden 在管理平面和数据平面上处理的每个请求。"
@@ -704,7 +727,8 @@
     "appliedLive": "已立即应用：{{fields}}",
     "sections": {
       "general": "常规"
-    }
+    },
+    "notPersisted": "已应用到正在运行的服务器，但无法写入设置文件；重启后此更改会丢失。"
   },
   "server": {
     "process": "进程",
@@ -716,5 +740,43 @@
     "principal": "登录身份",
     "sessionId": "会话 ID",
     "tokenExpires": "会话过期时间"
+  },
+  "nuke": {
+    "running": "正在删除...",
+    "retry": "再次运行",
+    "completed": "完成。下面列出的内容均已删除。保留了此操作的一条审计记录。",
+    "incompleteTitle": "未完成。",
+    "incompleteMessage_one": "有 {{count}} 个后端容器无法删除。该租户已被禁用并保留；请再次运行清除以完成。",
+    "incompleteMessage_other": "有 {{count}} 个后端容器无法删除。该租户已被禁用并保留；请再次运行清除以完成。",
+    "irreversible": "此操作无法撤消，也没有备份。",
+    "auditRecord": "审计记录",
+    "tenantTitle": "彻底清除租户 {{name}}？",
+    "tenantWarning": "删除租户 {{name}} 及其全部数据：每个容器及其中的对象、RESP 索引映射、用户、凭据、会话、角色、权限、分配、请求历史记录和审计记录。",
+    "typeTenantId": "输入租户 ID {{id}} 以确认",
+    "userTitle": "彻底清除用户 {{name}}？",
+    "userWarning": "删除 {{name}} 及其拥有的一切：凭据及其范围授权、会话、角色分配和请求历史记录。审计记录会保留。",
+    "typeUser": "输入 {{value}} 以确认",
+    "counts": {
+      "containersDeleted": "容器",
+      "respIndexesDeleted": "RESP 索引映射",
+      "usersDeleted": "用户",
+      "credentialsDeleted": "凭据",
+      "sessionsDeleted": "会话",
+      "rolesDeleted": "角色",
+      "permissionsDeleted": "权限",
+      "rolePermissionMapsDeleted": "角色权限映射",
+      "userRoleAssignmentsDeleted": "用户角色分配",
+      "userRoleMapsDeleted": "用户角色映射",
+      "credentialScopeAssignmentsDeleted": "凭据范围",
+      "requestHistoryDeleted": "请求历史记录条目",
+      "auditRecordsDeleted": "审计记录"
+    }
+  },
+  "tenantDelete": {
+    "title": "{{name}} 仍有容器",
+    "message_one": "未删除该租户：它仍有 {{count}} 个容器。",
+    "message_other": "未删除该租户：它仍有 {{count}} 个容器。",
+    "howTo": "请在“容器”页面删除这些容器，或在容器注册表中释放它们，然后再删除租户。系统管理员也可以彻底清除该租户，这会删除容器、其中的数据以及该租户拥有的所有其他内容。",
+    "openRegistry": "打开容器注册表"
   }
 }

@@ -5,7 +5,12 @@
  * the caller cannot edit), and custom confirmation dialogs.
  *
  * Every call goes through `api.collection(...)`, so the page knows nothing about URLs. A route that does not exist
- * yet (W15) turns into the "not available on this server" state instead of an error.
+ * on the server turns into the "not available on this server" state instead of an error.
+ *
+ * Configuration hooks beyond columns and fields: `fields` may be a function of the page context (so a form shows only
+ * what the caller may set); `editable(item, ctx)` and `deletable(item, ctx)` gate the row; `filterFields` adds
+ * server-side filters to the toolbar (sent as query parameters); `onDeleteError(error, item, ctx)` returns true when it
+ * has explained a refused delete itself (for example in a dialog).
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -23,7 +28,7 @@ import { PlusIcon } from '@components/Icons.jsx';
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import { useAuth } from '../auth/AuthContext.jsx';
-import { duplicateOf } from '../format.js';
+import { duplicateOf, enumLabel } from '../format.js';
 import ColumnSelector, { initialColumns } from './ColumnSelector.jsx';
 import RecordModal from './RecordModal.jsx';
 import { ChooseTenantState, FailureState, UnavailableState } from './UnavailableState.jsx';
@@ -67,6 +72,8 @@ export default function ResourcePage({ config, embedded = false }) {
   const [json, setJson] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [extraDialog, setExtraDialog] = useState(null);
+  const [filterDraft, setFilterDraft] = useState({});
+  const [filters, setFilters] = useState({});
 
   const needsTenant = config.tenantScoped && !tenantId;
   const collection = useMemo(() => (needsTenant ? null : api.collection(config.collection, tenantId)), [api, config.collection, tenantId, needsTenant]);
@@ -79,20 +86,22 @@ export default function ResourcePage({ config, embedded = false }) {
     setLoading(true);
     setError(null);
     try {
-      const next = await collection.list({ page, pageSize, ordering, search: search || undefined }, config.filters || {});
+      const next = await collection.list({ page, pageSize, ordering, search: search || undefined }, { ...(config.filters || {}), ...filters });
       setResult(next);
     } catch (caught) {
       setError(caught);
     } finally {
       setLoading(false);
     }
-  }, [collection, page, pageSize, ordering, search, config.filters]);
+  }, [collection, page, pageSize, ordering, search, config.filters, filters]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   const ctx = { api, auth, navigate, tenantId, reload: load, notify, t, formatters, openDialog: setExtraDialog, allows };
+  // Memoized: the record form resets when its field list changes identity.
+  const fields = useMemo(() => (typeof config.fields === 'function' ? config.fields(ctx) : config.fields), [config, auth.whoami, tenantId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ------------------------------------------------------------------ columns
 
@@ -132,8 +141,8 @@ export default function ResourcePage({ config, embedded = false }) {
 
   // ------------------------------------------------------------------ actions
 
-  const canEdit = (item) => mayUpdate && (config.editable ? config.editable(item) : !item.isProtected);
-  const canDelete = (item) => mayDelete && (config.deletable ? config.deletable(item) : !item.isProtected);
+  const canEdit = (item) => mayUpdate && (config.editable ? config.editable(item, ctx) : !item.isProtected);
+  const canDelete = (item) => mayDelete && (config.deletable ? config.deletable(item, ctx) : !item.isProtected);
 
   function rowActions(item) {
     return [
@@ -177,9 +186,18 @@ export default function ResourcePage({ config, embedded = false }) {
       setConfirm(null);
       await load();
     } catch (caught) {
-      notify(caught?.message || t('warden.states.failed'), 'danger');
+      const item = confirm;
       setConfirm(null);
+      if (config.onDeleteError?.(caught, item, ctx)) return;
+      notify(caught?.message || t('warden.states.failed'), 'danger');
     }
+  };
+
+  const applyFilters = (event) => {
+    event?.preventDefault();
+    setSearch(searchDraft.trim());
+    setFilters(Object.fromEntries(Object.entries(filterDraft).filter(([, value]) => value !== '' && value !== undefined && value !== null)));
+    setPage(1);
   };
 
   // ------------------------------------------------------------------ render
@@ -247,21 +265,45 @@ export default function ResourcePage({ config, embedded = false }) {
             autoRefresh={false}
             loading={loading}
             storageKey={`wardenTable.${config.id}`}
+            rowId={config.rowId}
             emptyMessage={search ? t('warden.table.noMatches') : t(`warden.pages.${config.id}.empty`)}
             onRowClick={(item) => setModal({ mode: canEdit(item) ? 'edit' : 'view', record: item })}
             leftSlot={
-              <form
-                className="warden-table-search"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  setSearch(searchDraft.trim());
-                  setPage(1);
-                }}
-              >
+              <form className="warden-table-search" onSubmit={applyFilters}>
                 <label className="visually-hidden" htmlFor={`search-${config.id}`}>
                   {t('warden.table.search')}
                 </label>
                 <input id={`search-${config.id}`} type="search" value={searchDraft} placeholder={t('warden.table.searchPlaceholder')} onChange={(event) => setSearchDraft(event.target.value)} />
+                {(config.filterFields || []).map((filter) => (
+                  <React.Fragment key={filter.name}>
+                    <label className="visually-hidden" htmlFor={`filter-${config.id}-${filter.name}`}>
+                      {t(filter.labelKey)}
+                    </label>
+                    {filter.options ? (
+                      <select
+                        id={`filter-${config.id}-${filter.name}`}
+                        value={filterDraft[filter.name] ?? ''}
+                        onChange={(event) => setFilterDraft((previous) => ({ ...previous, [filter.name]: event.target.value }))}
+                      >
+                        <option value="">{t(filter.allKey || 'warden.table.anyValue', { field: t(filter.labelKey) })}</option>
+                        {filter.options.map((option) => (
+                          <option key={option} value={option}>
+                            {filter.enumFamily ? enumLabel(t, filter.enumFamily, option) : option}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        id={`filter-${config.id}-${filter.name}`}
+                        type="search"
+                        className={filter.mono ? 'mono' : undefined}
+                        value={filterDraft[filter.name] ?? ''}
+                        placeholder={t(filter.labelKey)}
+                        onChange={(event) => setFilterDraft((previous) => ({ ...previous, [filter.name]: event.target.value }))}
+                      />
+                    )}
+                  </React.Fragment>
+                ))}
                 <button type="submit" className="button-secondary button-small">
                   {t('warden.table.apply')}
                 </button>
@@ -277,7 +319,7 @@ export default function ResourcePage({ config, embedded = false }) {
           open
           mode={modal.mode}
           record={modal.record}
-          fields={config.fields}
+          fields={fields}
           title={t(`warden.modal.${modal.mode}`, { noun: t(`warden.pages.${config.id}.noun`) })}
           readOnlyReason={modal.mode === 'view' && modal.record?.isProtected ? t('warden.states.protected') : null}
           onClose={() => setModal(null)}

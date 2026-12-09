@@ -1,7 +1,7 @@
 /**
  * The Warden navigation, one table for the sidebar, the router, and page titles (ROUTES.md).
  *
- * `requires` gates visibility (see `auth/access.js`). `status` is `built`, `skeleton` (W15 routes assumed), or
+ * `requires` gates visibility (see `auth/access.js`). `status` is `built`, `skeleton` (the backing routes are assumed: the W14 proxy routes), or
  * `later` (the item in `planItem` delivers it; the route opens a page that says so).
  */
 
@@ -64,24 +64,24 @@ export const NAV_GROUPS = [
   {
     id: 'provision',
     items: [
-      { id: 'tenants', path: 'tenants', Icon: TenantIcon, requires: GLOBAL_ADMIN, status: 'skeleton' },
-      { id: 'accounts', path: 'accounts', Icon: AccountIcon, requires: GLOBAL_ADMIN, status: 'skeleton' },
-      { id: 'administrators', path: 'administrators', Icon: AdminIcon, requires: GLOBAL_ADMIN, status: 'skeleton' },
-      { id: 'users', path: 'users', Icon: UserIcon, requires: TENANT_ADMIN, status: 'skeleton', tenantScoped: true },
-      { id: 'credentials', path: 'credentials', Icon: KeyIcon, requires: TENANT_ADMIN, status: 'skeleton', tenantScoped: true },
-      { id: 'registry', path: 'registry', Icon: RegistryIcon, requires: TENANT_ADMIN, status: 'skeleton', tenantScoped: true },
+      { id: 'tenants', path: 'tenants', Icon: TenantIcon, requires: GLOBAL_ADMIN, status: 'built' },
+      { id: 'accounts', path: 'accounts', Icon: AccountIcon, requires: GLOBAL_ADMIN, status: 'built' },
+      { id: 'administrators', path: 'administrators', Icon: AdminIcon, requires: GLOBAL_ADMIN, status: 'built' },
+      { id: 'users', path: 'users', Icon: UserIcon, requires: TENANT_ADMIN, status: 'built', tenantScoped: true },
+      { id: 'credentials', path: 'credentials', Icon: KeyIcon, requires: TENANT_ADMIN, status: 'built', tenantScoped: true },
+      { id: 'registry', path: 'registry', Icon: RegistryIcon, requires: TENANT_ADMIN, status: 'built', tenantScoped: true },
     ],
   },
   {
     id: 'govern',
     items: [
-      { id: 'roles', path: 'roles', Icon: RoleIcon, requires: TENANT_ADMIN, status: 'skeleton', tenantScoped: true },
-      { id: 'permissions', path: 'permissions', Icon: PermissionIcon, requires: TENANT_ADMIN, status: 'skeleton', tenantScoped: true },
-      { id: 'rolePermissions', path: 'role-permissions', Icon: LinkIcon, requires: TENANT_ADMIN, status: 'skeleton', tenantScoped: true },
-      { id: 'assignments', path: 'assignments', Icon: AssignmentIcon, requires: TENANT_ADMIN, status: 'skeleton', tenantScoped: true },
+      { id: 'roles', path: 'roles', Icon: RoleIcon, requires: TENANT_ADMIN, status: 'built', tenantScoped: true },
+      { id: 'permissions', path: 'permissions', Icon: PermissionIcon, requires: TENANT_ADMIN, status: 'built', tenantScoped: true },
+      { id: 'rolePermissions', path: 'role-permissions', Icon: LinkIcon, requires: TENANT_ADMIN, status: 'built', tenantScoped: true },
+      { id: 'assignments', path: 'assignments', Icon: AssignmentIcon, requires: TENANT_ADMIN, status: 'built', tenantScoped: true },
       { id: 'effectivePermissions', path: 'effective-permissions', Icon: EyeIcon, requires: 'any', status: 'built' },
-      { id: 'sessions', path: 'sessions', Icon: SessionIcon, requires: TENANT_ADMIN, status: 'skeleton', tenantScoped: true },
-      { id: 'audit', path: 'audit', Icon: AuditIcon, requires: { resource: 'Audit', operation: 'Read' }, status: 'skeleton' },
+      { id: 'sessions', path: 'sessions', Icon: SessionIcon, requires: TENANT_ADMIN, status: 'built', tenantScoped: true },
+      { id: 'audit', path: 'audit', Icon: AuditIcon, requires: { resource: 'Audit', operation: 'Read' }, status: 'built' },
     ],
   },
   {
@@ -96,8 +96,8 @@ export const NAV_GROUPS = [
   {
     id: 'system',
     items: [
-      { id: 'proxy', path: 'proxy', Icon: ProxyIcon, requires: GLOBAL_ADMIN, status: 'skeleton' },
-      { id: 'settings', path: 'settings', Icon: SettingsIcon, requires: GLOBAL_ADMIN, status: 'skeleton' },
+      { id: 'proxy', path: 'proxy', Icon: ProxyIcon, requires: GLOBAL_ADMIN, status: 'skeleton', planItem: 'W14' },
+      { id: 'settings', path: 'settings', Icon: SettingsIcon, requires: GLOBAL_ADMIN, status: 'built' },
       { id: 'nodeSettings', path: 'node-settings', Icon: SettingsIcon, requires: GLOBAL_ADMIN, status: 'later', planItem: 'W16.6' },
       { id: 'server', path: 'server', Icon: ServerIcon, requires: 'any', status: 'built' },
     ],
