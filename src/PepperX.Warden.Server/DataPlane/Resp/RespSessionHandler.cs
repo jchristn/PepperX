@@ -360,9 +360,18 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                     }
                 }
 
+                // Commands that name another database by number reach PepperX's global RespDatabaseIndex, not the
+                // tenant's indexes (W7.5), so they could read or write another tenant's container (W12.4). PepperX has
+                // no by-name form of them to rewrite to, so they are refused for every tenant connection.
                 if (RespAscii.Is(name, "copy") && HasDatabaseOption(args))
                 {
                     DenyLocal(RespCommandClassifier.Classify(args), name, "COPY with DB", "NOPERM COPY ... DB is not available through Warden");
+                    return true;
+                }
+
+                if (RespAscii.Is(name, "move"))
+                {
+                    DenyLocal(RespCommandClassifier.Classify(args), name, "MOVE", "NOPERM MOVE is not available through Warden");
                     return true;
                 }
             }
