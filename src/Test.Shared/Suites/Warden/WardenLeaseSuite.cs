@@ -29,7 +29,8 @@ namespace Test.Shared.Suites.Warden
                     Case("Exclusive", p + ": one holder at a time; the holder renews", ExclusiveAsync),
                     Case("Takeover", p + ": another replica takes an expired lease; release frees it at once", TakeoverAsync),
                     Case("Race", p + ": replicas racing for a free or expired lease produce exactly one holder", RaceAsync),
-                    Case("Keeper", p + ": the keeper holds, renews, and stops believing it holds a lease it could not renew", KeeperAsync)
+                    Case("Keeper", p + ": the keeper holds, renews, and stops believing it holds a lease it could not renew", KeeperAsync),
+                    Case("List", p + ": leases list by name prefix with their creation and last update times; pattern characters are refused", ListAsync)
                 });
         }
 
@@ -58,6 +59,30 @@ namespace Test.Shared.Suites.Warden
             Check.True(Math.Abs((lease.ExpiresUtc - now.AddSeconds(40)).TotalSeconds) < 1, "renewal moved the expiry");
             Check.False(await b.Leases.TryAcquireAsync("job", "b", now.AddSeconds(35), now.AddSeconds(65)).ConfigureAwait(false), "b still cannot take it before the renewed expiry");
             Check.True(await b.Leases.TryAcquireAsync("other", "b", now, now.AddSeconds(30)).ConfigureAwait(false), "leases are independent by name");
+        }
+
+        private static async Task ListAsync(WardenAuthFixture f)
+        {
+            DatabaseDriverBase a = f.Identity.Database;
+            DatabaseDriverBase b = await f.ReplicaAsync().ConfigureAwait(false);
+            DateTime now = f.Now;
+            Check.True(await a.Leases.TryAcquireAsync("node-drain:10.0.0.7", "warden-drain", now, now.AddYears(1)).ConfigureAwait(false), "first drain row");
+            Check.True(await b.Leases.TryAcquireAsync("node-drain:10.0.0.8", "warden-drain", now.AddSeconds(1), now.AddYears(1)).ConfigureAwait(false), "second drain row");
+            Check.True(await a.Leases.TryAcquireAsync("instance:abc", "host-1", now, now.AddSeconds(30)).ConfigureAwait(false), "heartbeat row");
+            Check.True(await a.Leases.TryAcquireAsync("node-drain:10.0.0.7", "warden-drain", now.AddSeconds(5), now.AddYears(1)).ConfigureAwait(false), "renewed drain row");
+
+            List<Lease> drains = await b.Leases.ListAsync("node-drain:").ConfigureAwait(false);
+            Check.Equal(2, drains.Count, "two drain rows");
+            Check.Equal("node-drain:10.0.0.7", drains[0].Name, "ordered by name");
+            Check.Equal("warden-drain", drains[0].Holder, "holder");
+            Check.True(Math.Abs((drains[0].CreatedUtc - now).TotalSeconds) < 1, "a renewal keeps the creation time");
+            Check.True(Math.Abs((drains[0].LastUpdateUtc - now.AddSeconds(5)).TotalSeconds) < 1, "a renewal moves the last update time");
+            Check.Equal(3, (await a.Leases.ListAsync(String.Empty).ConfigureAwait(false)).Count, "an empty prefix lists every lease");
+            Check.Equal(0, (await a.Leases.ListAsync("nothing:").ConfigureAwait(false)).Count, "no match");
+            Lease? read = await a.Leases.ReadAsync("instance:abc").ConfigureAwait(false);
+            Check.True(read != null && Math.Abs((read.CreatedUtc - now).TotalSeconds) < 1, "read carries the creation time");
+            await Check.ThrowsAsync<ArgumentException>(() => a.Leases.ListAsync("node_drain"), "an underscore is a pattern character").ConfigureAwait(false);
+            await Check.ThrowsAsync<ArgumentException>(() => a.Leases.ListAsync("50%"), "a percent sign is a pattern character").ConfigureAwait(false);
         }
 
         private static async Task TakeoverAsync(WardenAuthFixture f)

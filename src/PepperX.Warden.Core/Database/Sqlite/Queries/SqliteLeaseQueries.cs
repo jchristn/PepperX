@@ -19,7 +19,12 @@ namespace PepperX.Warden.Core.Database.Sqlite.Queries
         /// <summary>
         /// Read a lease.
         /// </summary>
-        public const string Read = "SELECT name, holder, expiresutc FROM leases WHERE name = @name";
+        public const string Read = "SELECT name, holder, expiresutc, createdutc, lastupdateutc FROM leases WHERE name = @name";
+
+        /// <summary>
+        /// List leases by name prefix (the parameter ends with <c>%</c>).
+        /// </summary>
+        public const string List = "SELECT name, holder, expiresutc, createdutc, lastupdateutc FROM leases WHERE name LIKE @prefix ORDER BY name";
 
         /// <summary>
         /// Release a lease held by a holder.

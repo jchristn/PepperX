@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Core.Database.Interfaces
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Models;
@@ -38,5 +39,14 @@ namespace PepperX.Warden.Core.Database.Interfaces
         /// <param name="token">Cancellation token.</param>
         /// <returns>The lease, or null.</returns>
         Task<Lease?> ReadAsync(string name, CancellationToken token = default);
+
+        /// <summary>
+        /// List the leases whose names start with a prefix, expired ones included, ordered by name.
+        /// </summary>
+        /// <param name="prefix">Name prefix; empty lists every lease. May not contain <c>%</c>, <c>_</c>, <c>[</c>, or <c>\</c>.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The leases. Never null.</returns>
+        /// <exception cref="ArgumentException"><paramref name="prefix"/> contains a pattern character.</exception>
+        Task<List<Lease>> ListAsync(string prefix, CancellationToken token = default);
     }
 }
