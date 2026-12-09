@@ -206,7 +206,11 @@ namespace Test.Shared.Suites.Warden
                         Check.True(body.Contains("<Code>AccessDenied</Code>", StringComparison.Ordinal), "S3 XML: " + body);
                     }
 
-                    await ExpectUnavailableAsync(http, "http://127.0.0.1:" + settings.DataPlane.Websockets.Port + "/").ConfigureAwait(false);
+                    using (HttpResponseMessage plain = await http.GetAsync("http://127.0.0.1:" + settings.DataPlane.Websockets.Port + "/").ConfigureAwait(false))
+                    {
+                        Check.Equal(426, (int)plain.StatusCode, "the WebSocket surface (W11) takes upgrades only");
+                    }
+
                     using (HttpResponseMessage anonymousMcp = await http.PostAsync("http://127.0.0.1:" + settings.DataPlane.McpHttp.Port + "/mcp", new StringContent("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}", System.Text.Encoding.UTF8, "application/json")).ConfigureAwait(false))
                     {
                         Check.Equal(401, (int)anonymousMcp.StatusCode, "the MCP over HTTP surface (W10) refuses an anonymous request");

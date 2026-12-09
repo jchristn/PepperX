@@ -41,7 +41,9 @@ namespace Test.Shared.Suites.Warden
                     WardenManagementSuite.Build(),
                     WardenMcpSuite.Build(),
                     WardenMcpEndToEndSuite.Build(),
-                    WardenProxySuite.Build()
+                    WardenProxySuite.Build(),
+                    WardenWebsocketSuite.Build(),
+                    WardenWebsocketEndToEndSuite.Build()
                 };
             }
         }

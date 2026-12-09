@@ -36,6 +36,7 @@ say) either uses a node with `Hostname` `*` or sends the bound name in its hands
 - [Binary payloads](#binary-payloads)
 - [Examples](#examples)
 - [Errors](#errors)
+- [Through Warden](#through-warden)
 
 ---
 
@@ -669,6 +670,69 @@ Malformed JSON, or an envelope the server cannot parse, also produces an error r
 `Unsupported operation '<name>'.` and the request's own `RequestId`, so a client waiting on that id
 learns at once. A body of the wrong shape (an unknown enum name, a string where a number belongs) is
 `400` too. The connection stays usable; only that request failed.
+
+---
+
+## Through Warden
+
+PepperX.Warden ([`WARDEN.md`](WARDEN.md)) serves this protocol on its WebSocket data port, in front of the PepperX
+nodes, for many tenants at once. The envelopes, operations, and notifications are the ones in this file. What
+changes:
+
+**The upgrade is authenticated.** Send a session token (`Authorization: Bearer ...` or `x-token`, from
+`POST /v1.0/token` on the REST data port), a credential's `x-access-key` with `x-secret-key`, or a signed upgrade
+(`x-signature`, `x-date`, `x-nonce`, `x-content-sha256`; the C# SDK signs it for you). Browsers, which cannot set
+headers on a WebSocket, send the session token as `?access_token=...`; Warden removes it before the node and
+records it as `access_token=REDACTED` in audit and history. Sending `access_token` and credential headers together
+is `400`. A system administrator sends `x-tenant-guid` too (or gets `400 TenantRequired`). An upgrade that fails is
+refused with the HTTP status of the failure (`401`, `400`, `429`) and never reaches a node; a plain HTTP request on
+the port is `426`. `dataPlane.websocketProtocol.allowQueryToken: false` turns `access_token` off.
+
+**Container names are your tenant's own.** Tenant A's `images` and tenant B's `images` are different containers;
+neither tenant can name, list, search, subscribe to, or see the events of the other's. Names are rewritten in both
+directions: in `Container`, in bodies (`Containers` filters, backups, analytics), in results, in error messages,
+and in every notification's `ContainerName`. `RequestId` values are your own; Warden numbers what it sends to the
+node and gives your ID back on the response.
+
+**Every message is authorized.** Each operation needs a permission (the same operation scope map as REST):
+`ObjectRead` needs `Object:Read` on the container, `ObjectWrite` needs `Object:Update`, `ContainerCreate` needs
+`Container:Create` on the tenant, and so on. `Command` and `Transaction` are classified from the body, command by
+command, with PepperX's command catalog; a command Warden does not know is refused. An operation Warden has no row
+for (anything not in the [Operations](#operations) table) is refused with `403`. A denial is an error envelope
+with your `RequestId` and `StatusCode` `403`, and an audit record; the connection stays open. A container your
+tenant does not have is `404`.
+
+**Lists and searches are filtered.** `ContainerList` and `ContainerEnumerate` are answered by Warden from its own
+records and show only the containers you can read. `ObjectEnumerate` cannot widen itself with `Containers` or
+`Names` in its body. `SearchEnumerate` searches only the containers you can read. `ContainerCreate` and
+`ContainerDelete` go through Warden's container namespace. A `Command` or `Transaction` that writes to a container
+that does not exist creates it, as on PepperX; `ObjectWrite` to a container that does not exist is `404`.
+
+**Subscriptions are confined to what you can read.** `Subscribe` needs `Channel:Read` on the tenant. Containers you
+name must exist (`404`) and be readable (`403`). With no `Containers`, the subscription covers the containers you
+can read **when you subscribe**: a snapshot, so a container created later is not included; subscribe again to pick
+it up. Events for any other container are dropped, and when your permissions change Warden narrows every open
+subscription to the containers you can still read. `Overflow` messages pass through for your own subscriptions.
+
+**System administrators only.** `AdminStats`, `AdminNodes`, `Memory`, `MemoryTopKeys`, `MemoryUpdate`, and the
+node-wide analytics views (`gauges`, `live`, `catalog`) are for Warden's system administrators; their results are
+node-wide and show backend names. The per-container analytics views are open to tenants with `Analytics:Read`.
+Backups follow REST's rules.
+
+**Long-lived connections are rechecked.** When an authorization version moves (a session revoked, a credential,
+user, role, or tenant changed) and every `dataPlane.websocketProtocol.recheckIntervalSeconds` (30 by default),
+Warden checks each connection's credentials again. A connection whose session expired or was revoked, or whose
+credential, user, or tenant was deactivated, is closed with **4401**. With
+`dataPlane.websocketProtocol.closeAfterDenials` set above zero, the connection is closed with **4403** at that many
+denials. A connection Warden cannot attach its authentication to is closed with **1008**.
+
+**Limits.** A message is at most `dataPlane.websocketProtocol.maxMessageBytes` (64 MiB by default and at most;
+larger frames close the connection with `1009`). At most `dataPlane.websocketProtocol.maxPendingRequests` requests
+(10000) may be in flight on one connection; more are answered `429`. An envelope that repeats a field in two
+spellings (`Container` and `container`) is `400`, as is a message that is not one JSON object; a message whose
+`RequestId` cannot be read is answered with `RequestId` `null`.
+
+**Errors** keep this protocol's shape (`Success`, `StatusCode`, `Error`) whether Warden or the node raised them.
 
 ---
 
