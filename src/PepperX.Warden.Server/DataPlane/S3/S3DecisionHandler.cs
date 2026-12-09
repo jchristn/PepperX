@@ -310,6 +310,16 @@ namespace PepperX.Warden.Server.DataPlane.S3
         {
             AuthorizationDecision decision = await AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return Denied(resource, context, state, head);
+            try
+            {
+                // Another tenant's bucket looks exactly like a missing one, so the attempt is accounted as a denial.
+                _Authorization.AuditSink?.NotFound(context, scope, "The bucket does not exist in the caller's tenant.");
+            }
+            catch (Exception ex)
+            {
+                _Logging?.Warn(_Header + "audit sink failed: " + ex.Message);
+            }
+
             return Error(404, S3ErrorCodes.NoSuchBucket, "The specified bucket does not exist.", resource, context, state, head, null);
         }
 

@@ -154,9 +154,20 @@ namespace Test.Shared.Suites.Warden
         {
             ArgumentNullException.ThrowIfNull(reply);
             if (reply.Status != 200) return true;
+            return Failed(reply.Body);
+        }
+
+        /// <summary>
+        /// Whether a JSON-RPC reply is an error or a tool result flagged <c>isError</c>.
+        /// </summary>
+        /// <param name="json">Reply JSON.</param>
+        /// <returns>True when the call failed (or the reply is not JSON).</returns>
+        public static bool Failed(string json)
+        {
+            ArgumentNullException.ThrowIfNull(json);
             try
             {
-                using (JsonDocument doc = reply.Json())
+                using (JsonDocument doc = JsonDocument.Parse(json))
                 {
                     JsonElement root = doc.RootElement;
                     if (root.ValueKind != JsonValueKind.Object) return false;

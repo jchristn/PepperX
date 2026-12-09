@@ -2,7 +2,8 @@ namespace PepperX.Warden.Core.Security
 {
     /// <summary>
     /// Receives the authorization events that must be accounted (W5.5, W5.9): every denial (a persisted
-    /// <c>AuthorizationDenied</c> audit record) and every bypass (an <c>AuthorizationBypass</c> audit record on
+    /// <c>AuthorizationDenied</c> audit record, including requests answered 404 because the resource is not in the
+    /// caller's tenant) and every bypass (an <c>AuthorizationBypass</c> audit record on
     /// control-plane routes, a counter on data-plane routes). W6 implements it over the audit store. Calls are made on
     /// the request path and must not block; implementations queue and return. Exceptions are swallowed by the caller.
     /// </summary>
@@ -23,5 +24,16 @@ namespace PepperX.Warden.Core.Security
         /// <param name="scope">The operation. Never null.</param>
         /// <param name="decision">The decision. Never null.</param>
         void Denied(RequestContext context, OperationScope scope, AuthorizationDecision decision);
+
+        /// <summary>
+        /// An authenticated request named something that does not exist in its tenant (a container, backup, or other
+        /// resource): Warden answers 404, which is also what another tenant's resource looks like
+        /// (<c>AUTHENTICATION.md</c>), so the attempt is accounted as a denial with the <c>NotFound</c> result.
+        /// Requests that are not authenticated are ignored.
+        /// </summary>
+        /// <param name="context">The request. Never null.</param>
+        /// <param name="scope">The operation, or null when unknown.</param>
+        /// <param name="reason">What was not found; never a secret.</param>
+        void NotFound(RequestContext context, OperationScope? scope, string reason);
     }
 }

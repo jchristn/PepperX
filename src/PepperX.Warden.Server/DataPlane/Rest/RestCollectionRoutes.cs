@@ -277,7 +277,12 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             BackendResult read = await _Surface.Node.SendAsync(HttpMethod.Get, "/v1.0/backups/" + Uri.EscapeDataString(id), null, "backup.read", token).ConfigureAwait(false);
             if (read.Outcome == BackendOutcomeEnum.NotFound) return NotFound(state, context, "The backup does not exist.");
             if (read.Outcome == BackendOutcomeEnum.Unavailable) return _Surface.Error(state, context, 503, "BackendUnavailable", "The node did not answer.");
-            if (!read.IsSuccess) return _Surface.Answer(state, context, read.StatusCode, _Surface.Rewriter.RewriteJson(read.Body, state.Containers, false), null);
+            if (!read.IsSuccess)
+            {
+                // A backup the node cannot show the caller is as good as another tenant's: account the attempt.
+                if (read.StatusCode >= 400 && read.StatusCode < 500) _Surface.AuditNotFound(context, scope, "The backup could not be read; the node answered " + read.StatusCode.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".");
+                return _Surface.Answer(state, context, read.StatusCode, _Surface.Rewriter.RewriteJson(read.Body, state.Containers, false), null);
+            }
 
             JsonObject? backup = null;
             try

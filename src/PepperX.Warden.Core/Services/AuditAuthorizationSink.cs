@@ -2,6 +2,7 @@ namespace PepperX.Warden.Core.Services
 {
     using System;
     using System.Threading.Tasks;
+    using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Telemetry;
 
@@ -33,6 +34,22 @@ namespace PepperX.Warden.Core.Services
         {
             WardenTelemetry.RecordDenial(context.Authorization.Result.ToString(), scope.ResourceType + ":" + scope.OperationType, scope.ResourceType.ToString());
             _ = Task.Run(() => _Audit.RecordDenialAsync(context, decision.Reason, context.IsAuthenticated ? 403 : 401));
+        }
+
+        /// <inheritdoc />
+        public void NotFound(RequestContext context, OperationScope? scope, string reason)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            if (!context.IsAuthenticated) return;
+            if (scope != null)
+            {
+                if (String.IsNullOrEmpty(context.RequestType)) context.RequestType = scope.RequestType;
+                context.Authorization.ResourceType = scope.ResourceType;
+                context.Authorization.OperationType = scope.OperationType;
+            }
+
+            context.Authorization.Result = AuthorizationResultEnum.NotFound;
+            _ = Task.Run(() => _Audit.RecordDenialAsync(context, reason, 404));
         }
     }
 }

@@ -132,7 +132,14 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
                 return ToolError(message, result.Error, _Surface.Rewriter.RewriteText(nodeBody, state.Containers));
             }
 
+            if (result.Outcome == ContainerOperationResultEnum.NotFound) _Surface.AuditNotFound(context, scope, result.Message);
             return ToolError(message, result.Error ?? "Error", result.Message);
+        }
+
+        private McpOutcome NotFound(McpMessage message, RequestContext context, string text)
+        {
+            _Surface.AuditNotFound(context, null, text);
+            return ToolError(message, "NotFound", text);
         }
 
         private async Task<McpOutcome> CreateAsync(McpMessage message, JsonObject args, OperationScope scope, McpRequestState state, RequestContext context, CancellationToken token)
@@ -226,7 +233,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
                 single = ContainerSelection.Find(all, singleName);
                 AuthorizationDecision one = await AuthorizeAsync(context, view, single?.Id, token).ConfigureAwait(false);
                 if (!one.IsPermitted) return Denied(message, context, view, one);
-                if (single == null) return ToolError(message, "NotFound", "The container does not exist.");
+                if (single == null) return NotFound(message, context, "The container does not exist.");
             }
 
             bool valid;
@@ -269,7 +276,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             FrontendContainer? container = ContainerSelection.Find(all, name);
             AuthorizationDecision decision = await AuthorizeAsync(context, scope, container?.Id, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return Denied(message, context, scope, decision);
-            if (container == null) return ToolError(message, "NotFound", "The container does not exist.");
+            if (container == null) return NotFound(message, context, "The container does not exist.");
             state.Touch(container);
             RestPayload.Set(args, "container", container.BackendName);
             return McpOutcome.Send(McpReplyPlanEnum.Json);
@@ -308,9 +315,14 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             string? id = RestPayload.GetString(args, "backupId");
             if (String.IsNullOrEmpty(id)) return ToolError(message, "BadRequest", "backupId is required.");
             BackendResult read = await _Surface.Node.SendAsync(HttpMethod.Get, "/v1.0/backups/" + Uri.EscapeDataString(id), null, "backup.read", token).ConfigureAwait(false);
-            if (read.Outcome == BackendOutcomeEnum.NotFound) return ToolError(message, "NotFound", "The backup does not exist.");
+            if (read.Outcome == BackendOutcomeEnum.NotFound) return NotFound(message, context, "The backup does not exist.");
             if (read.Outcome == BackendOutcomeEnum.Unavailable) return ToolError(message, "BackendUnavailable", "The node did not answer.");
-            if (!read.IsSuccess) return ToolError(message, null, _Surface.Rewriter.RewriteText(read.Body ?? ("The node answered " + read.StatusCode + "."), state.Containers));
+            if (!read.IsSuccess)
+            {
+                // A backup the node cannot show the caller is as good as another tenant's: account the attempt.
+                if (read.StatusCode >= 400 && read.StatusCode < 500) _Surface.AuditNotFound(context, scope, "The backup could not be read; the node answered " + read.StatusCode.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".");
+                return ToolError(message, null, _Surface.Rewriter.RewriteText(read.Body ?? ("The node answered " + read.StatusCode + "."), state.Containers));
+            }
 
             JsonObject? backup = null;
             try
@@ -327,9 +339,9 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             FrontendContainer? container = String.IsNullOrEmpty(backendName) ? null : await _Surface.Namespace.ResolveBackendAsync(context.TenantId!, backendName, token).ConfigureAwait(false);
             if (container == null)
             {
-                if (!String.IsNullOrEmpty(backendName) || !context.IsAdmin) return ToolError(message, "NotFound", "The backup does not exist.");
+                if (!String.IsNullOrEmpty(backendName) || !context.IsAdmin) return NotFound(message, context, "The backup does not exist.");
                 AuthorizationDecision node = await AuthorizeAsync(context, RestCollectionRoutes.NodeBackupScope, null, token).ConfigureAwait(false);
-                if (!node.IsPermitted) return ToolError(message, "NotFound", "The backup does not exist.");
+                if (!node.IsPermitted) return NotFound(message, context, "The backup does not exist.");
                 return McpOutcome.Send(McpReplyPlanEnum.None);
             }
 
@@ -404,7 +416,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
                 {
                     AuthorizationDecision missing = await AuthorizeAsync(context, scopes[0], null, token).ConfigureAwait(false);
                     if (!missing.IsPermitted) return Denied(message, context, scopes[0], missing);
-                    return ToolError(message, "NotFound", "The container does not exist.");
+                    return NotFound(message, context, "The container does not exist.");
                 }
             }
 

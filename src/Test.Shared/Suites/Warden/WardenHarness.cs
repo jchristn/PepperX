@@ -617,12 +617,13 @@ namespace Test.Shared.Suites.Warden
 
         /// <summary>
         /// Count the failure events (authentication failure, authorization denial, tenant conflict, rate limit) in the
-        /// audit store whose principal, user, or credential is <paramref name="principalId"/>.
+        /// audit store whose principal, user, or credential is <paramref name="principalId"/>, or of every principal when
+        /// it is null.
         /// </summary>
-        /// <param name="principalId">Principal, user, or credential ID.</param>
+        /// <param name="principalId">Principal, user, or credential ID, or null for all.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The count.</returns>
-        public async Task<long> FailuresAsync(string principalId, CancellationToken token)
+        public async Task<long> FailuresAsync(string? principalId, CancellationToken token)
         {
             long total = 0;
             foreach (AuditFilter filter in FailureFilters(principalId))
@@ -640,12 +641,12 @@ namespace Test.Shared.Suites.Warden
         /// Wait until the audit store holds more failure events for <paramref name="principalId"/> than
         /// <paramref name="before"/> (audit writes run in the background), and fail the test if it never does.
         /// </summary>
-        /// <param name="principalId">Principal, user, or credential ID.</param>
+        /// <param name="principalId">Principal, user, or credential ID, or null for all.</param>
         /// <param name="before">The count from <see cref="FailuresAsync"/> before the attempt.</param>
         /// <param name="what">What was attempted, for the failure message.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The new count.</returns>
-        public async Task<long> ExpectAuditedAsync(string principalId, long before, string what, CancellationToken token)
+        public async Task<long> ExpectAuditedAsync(string? principalId, long before, string what, CancellationToken token)
         {
             DateTime deadline = DateTime.UtcNow.AddSeconds(10);
             long now = before;
@@ -680,7 +681,7 @@ namespace Test.Shared.Suites.Warden
             await WardenTestDatabase.DropAsync(Settings.Database).ConfigureAwait(false);
         }
 
-        private static List<AuditFilter> FailureFilters(string principalId)
+        private static List<AuditFilter> FailureFilters(string? principalId)
         {
             // Records name a credential's requests by credential and a session's by user; count each record once.
             AuditFilter byPrincipal = new AuditFilter();
