@@ -61,7 +61,7 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | W1 | Projects, settings, host, and logging | W0 | In progress |
 | W2 | Database layer: four providers and migrations | W1 | Done |
 | W3 | Identity model and identity services | W2 | Done |
-| W4 | Authentication | W3 | Not started |
+| W4 | Authentication | W3 | In progress |
 | W5 | Authorization (RBAC) | W3 | Not started |
 | W6 | Accounting: audit, request history, metrics | W2, SB-E6 | Not started |
 | W7 | Container namespace: frontend and backend containers | W5, P2, SB-E3 | Not started |
@@ -809,9 +809,9 @@ Log:
 
 ### W4. Authentication
 
-Status: Not started · Depends on: W3
+Status: In progress · Depends on: W3
 
-- [ ] W4.1 `RequestContext` in `Core/Security` with the core, authentication, authorization, and URL contexts from
+- [x] W4.1 (claude, 2026-12-09) `RequestContext` in `Core/Security` with the core, authentication, authorization, and URL contexts from
       `AUTHENTICATION.md` Request Context, plus `TenantId`, `UserId`, `IsAdmin`, `IsTenantAdmin`, `IsAuthenticated`,
       `CorrelationId`, `Protocol` (`Rest`, `S3`, `WebSocket`, `McpHttp`, `McpTcp`, `Resp`, `Management`). One builder
       per protocol produces the same context.
@@ -855,6 +855,12 @@ Acceptance criteria: a token or credential for tenant A is never accepted for te
 headers, hosts, and routes in the test matrix.
 
 Log:
+
+- 2026-12-09 (W4.1): `RequestContext`, `AuthenticationContext`, `AuthorizationContext`, and `UrlContext` in
+  `Core/Security`, with `ProtocolEnum`, `AuthenticationResultEnum` (adds `None` and `Conflict` to the requirement's
+  four), and `AuthorizationResultEnum` (adds `None`). `IsAdmin` is true for administrators and for users with
+  `IsAdmin`, never through a credential; `IsTenantAdmin` holds only in the user's own tenant. The per-protocol
+  builders land with each surface (W8 to W13, W15), all producing this type.
 
 ### W5. Authorization (RBAC)
 
