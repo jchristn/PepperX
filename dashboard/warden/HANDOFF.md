@@ -78,24 +78,16 @@ and otherwise renders the PepperX view with that client.
 
 ## Missing backend capabilities and server bugs
 
-1. **CORS on answers Warden builds itself (W8).** Data plane responses that Warden answers without forwarding
-   (`RestSurface.Answer` in `src/PepperX.Warden.Server/DataPlane/Rest/RestSurface.cs`, used for `GET
-   /v1.0/containers`, `POST /v1.0/containers/enumerate`, and every refusal) carry no `Access-Control-Allow-Origin`,
-   so a browser on another origin cannot read them: the container list and every data plane error fail in the
-   browser. Forwarded answers keep PepperX's CORS headers and work. Not fixed here: the fix adds the header in
-   `Answer` (and the refusal paths) from the data plane's CORS setting, more than one line.
-2. **Doubled `Access-Control-Allow-Origin` on the management `/openapi.json` (W15).** The answer carries `*` twice
-   (Watson's OpenAPI handler and Warden's `CorsPolicy.Apply` both add it); browsers reject a doubled header, so the
-   API Explorer cannot load the route list from another origin. Using `Headers.Set` instead of `Headers.Add` in
-   `CorsPolicy.Apply` would likely fix it, but `Set` would also override other answers' values, so it is left to
-   the server owner.
+1. Fixed: answers Warden builds itself on the data plane, and forwarded answers, now carry Warden's CORS headers
+   (from `Management.CorsOrigins`), with the node's own `Access-Control-*` headers removed.
+2. Fixed: the management `/openapi.json` carries one `Access-Control-Allow-Origin`.
 3. `/v1.0/admin/analytics/*` is not mapped by Warden's data plane (denied, "the operation is not mapped"), so
    Analytics stays "later". `/v1.0/admin/stats`, `/v1.0/admin/settings`, and `/v1.0/backups` are forwarded for a
    system administrator (stats are denied to tenants, "system administrators only"); Capacity, Backups, Clients,
    and Node settings were not wired in this pass and stay "later". Backups could not be exercised: the local node
    runs in Memory mode (409 `NotSupportedInMode`).
-4. The W14 proxy routes are not registered.
-5. A data plane object write answers PepperX's `ContainerId` (`ctr_...`), the backend container ID, to the tenant.
+4. Fixed: the W14 proxy routes are registered (W14.5).
+5. Fixed: a data plane object write answers Warden's container ID, never the node's `ctr_...`.
 6. Signing in over plain HTTP needs `security.allowSecretsWithoutTls: true` on the server.
 
 ## Open items
