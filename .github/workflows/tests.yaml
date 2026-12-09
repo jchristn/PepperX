@@ -7,6 +7,11 @@
 # Both dotnet runners execute the same Touchstone descriptors as the console runner. All three run
 # because the point of the runner-agnostic design is that they stay interchangeable; a regression in
 # one adapter is worth catching.
+#
+# Warden (WARDEN_PLAN.md W21.4) is part of src/PepperX.sln, so the .NET job builds it and runs every
+# Warden suite on SQLite with the rest. The provider matrix runs every suite again with Warden on
+# PostgreSQL 16, MySQL 8.4, and SQL Server 2022. The Warden dashboard and the SDK harnesses have
+# their own jobs. No step filters suites or continues on error.
 
 name: tests
 
@@ -43,7 +48,7 @@ jobs:
           --health-retries 20
 
     env:
-      PEPPERX_TEST_DB_HOST: localhost
+      PEPPERX_TEST_DB_HOST: 127.0.0.1
       PEPPERX_TEST_DB_PORT: 5433
       PEPPERX_TEST_DB_USER: pepperx_test
       PEPPERX_TEST_DB_PASSWORD: pepperx_test
@@ -58,8 +63,12 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Build (Release)
-        # Warnings are errors project-wide, so this is also the style gate.
+        # Warnings are errors project-wide, so this is also the style gate. Warden is in the solution.
         run: dotnet build src/PepperX.sln -c Release
+
+      - name: Build Warden
+        # Fails on its own line when Warden alone breaks, so the cause is plain in the log.
+        run: dotnet build src/PepperX.Warden.Server/PepperX.Warden.Server.csproj -c Release --no-restore
 
       - name: Console runner
         run: >-
@@ -82,8 +91,9 @@ jobs:
         run: dotnet test src/Test.Nunit/Test.Nunit.csproj -f ${{ matrix.framework }} -c Release
 
   warden-providers:
-    # WARDEN_PLAN.md W2.8: Warden's database suites against each server provider. The main job covers SQLite.
-    name: Warden database (${{ matrix.provider }})
+    # WARDEN_PLAN.md W2.8 and W21.4: every suite, with Warden's database on each server provider. The
+    # .NET job covers SQLite. PostgreSQL also backs the node suites and Warden's shared-state suite here.
+    name: Warden providers (${{ matrix.provider }})
     runs-on: ubuntu-latest
 
     strategy:
@@ -93,10 +103,10 @@ jobs:
 
     services:
       postgres:
-        image: postgres:17
+        image: postgres:16
         env:
           POSTGRES_USER: pepperx_test
-          POSTGRES_PASSWORD: pepperx_test
+          POSTGRES_PASSWORD: Test_Passw0rd
           POSTGRES_DB: pepperx_test
         ports:
           - 5433:5432
@@ -108,11 +118,11 @@ jobs:
       mysql:
         image: mysql:8.4
         env:
-          MYSQL_ROOT_PASSWORD: pepperx_test
+          MYSQL_ROOT_PASSWORD: Test_Passw0rd
         ports:
           - 3307:3306
         options: >-
-          --health-cmd "mysqladmin ping -h 127.0.0.1 -ppepperx_test"
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -pTest_Passw0rd"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 30
@@ -120,14 +130,29 @@ jobs:
         image: mcr.microsoft.com/mssql/server:2022-latest
         env:
           ACCEPT_EULA: "Y"
-          MSSQL_SA_PASSWORD: "PepperX_test1!"
+          MSSQL_SA_PASSWORD: Test_Passw0rd
         ports:
           - 14333:1433
         options: >-
-          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S 127.0.0.1 -U sa -P 'PepperX_test1!' -Q 'SELECT 1' || exit 1"
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S 127.0.0.1 -U sa -P 'Test_Passw0rd' -Q 'SELECT 1' || exit 1"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 30
+
+    env:
+      PEPPERX_TEST_DB_HOST: 127.0.0.1
+      PEPPERX_TEST_DB_PORT: 5433
+      PEPPERX_TEST_DB_USER: pepperx_test
+      PEPPERX_TEST_DB_PASSWORD: Test_Passw0rd
+      PEPPERX_TEST_DB_NAME: pepperx_test
+      PEPPERX_WARDEN_TEST_MYSQL_HOST: 127.0.0.1
+      PEPPERX_WARDEN_TEST_MYSQL_PORT: 3307
+      PEPPERX_WARDEN_TEST_MYSQL_USER: root
+      PEPPERX_WARDEN_TEST_MYSQL_PASSWORD: Test_Passw0rd
+      PEPPERX_WARDEN_TEST_SQLSERVER_HOST: 127.0.0.1
+      PEPPERX_WARDEN_TEST_SQLSERVER_PORT: 14333
+      PEPPERX_WARDEN_TEST_SQLSERVER_USER: sa
+      PEPPERX_WARDEN_TEST_SQLSERVER_PASSWORD: Test_Passw0rd
 
     steps:
       - uses: actions/checkout@v4
@@ -137,18 +162,21 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Warden database suites
+      - name: Build (Release)
+        run: dotnet build src/PepperX.sln -c Release
+
+      - name: All suites, Warden on ${{ matrix.provider }}
         run: >-
-          dotnet run --project src/Test.Automated/Test.Automated.csproj -c Release
-          -- --provider ${{ matrix.provider }} --suite WardenDatabase,WardenIdentity,WardenAuthentication,WardenAuthorization,WardenLeases,WardenAudit,WardenRequestHistory,WardenAccounting,WardenS3
-          --results warden-db-${{ matrix.provider }}.json
+          dotnet run --project src/Test.Automated/Test.Automated.csproj -c Release --no-build
+          -- --provider ${{ matrix.provider }}
+          --results warden-${{ matrix.provider }}.json
 
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: warden-db-${{ matrix.provider }}
-          path: warden-db-${{ matrix.provider }}.json
+          name: warden-${{ matrix.provider }}
+          path: warden-${{ matrix.provider }}.json
           if-no-files-found: warn
 
   dashboard:
@@ -180,9 +208,51 @@ jobs:
         working-directory: dashboard
         run: npm run build
 
+  warden-dashboard:
+    name: Warden dashboard
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dashboard/warden/package-lock.json
+
+      - name: Install
+        working-directory: dashboard/warden
+        run: npm ci
+
+      - name: Lint
+        working-directory: dashboard/warden
+        run: npm run lint
+
+      - name: Test
+        working-directory: dashboard/warden
+        run: npm test
+
+      - name: Translations
+        working-directory: dashboard/warden
+        run: npm run i18n:check
+
+      - name: Build
+        working-directory: dashboard/warden
+        run: npm run build
+
   sdks:
+    # The SDK harnesses, as each SDK's README documents them: the live suites run against a Memory-mode
+    # node started here (PEPPERX_URL, PEPPERX_WS_URL), and the Warden suites start their own node and
+    # Warden from the Release builds (PEPPERX_NODE_DLL, PEPPERX_WARDEN_DLL).
     name: SDKs
     runs-on: ubuntu-latest
+
+    env:
+      PEPPERX_URL: http://127.0.0.1:8000
+      PEPPERX_WS_URL: ws://127.0.0.1:8002/
+      PEPPERX_NODE_DLL: ${{ github.workspace }}/src/PepperX.Server/bin/Release/net10.0/PepperX.Server.dll
+      PEPPERX_WARDEN_DLL: ${{ github.workspace }}/src/PepperX.Warden.Server/bin/Release/net10.0/PepperX.Warden.dll
 
     steps:
       - uses: actions/checkout@v4
@@ -199,19 +269,42 @@ jobs:
         with:
           python-version: '3.12'
 
-      # The SDK suites skip rather than fail when no node is reachable, so these steps verify that
-      # each SDK builds and its unit tests pass. End-to-end SDK coverage against a live node runs in
-      # the .NET job, which has one.
+      - name: Build node and Warden (Release)
+        run: dotnet build src/PepperX.sln -c Release
+
+      - name: Start a Memory-mode node
+        env:
+          PEPPERX_MODE: Memory
+          PEPPERX_TELEMETRY_ENABLED: "false"
+        run: |
+          mkdir -p "$RUNNER_TEMP/node"
+          cd "$RUNNER_TEMP/node"
+          nohup dotnet "$PEPPERX_NODE_DLL" > node.log 2>&1 &
+          for _ in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:8000/v1.0/api/health > /dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat node.log
+          exit 1
+
       - name: C# SDK
-        run: dotnet build sdk/csharp/src/PepperX.Sdk.sln -c Release
+        run: >-
+          dotnet build sdk/csharp/src/PepperX.Sdk.sln -c Release
+          && dotnet run --project sdk/csharp/src/Test.Automated/Test.Automated.csproj -c Release --no-build
 
       - name: JavaScript SDK
         working-directory: sdk/js
-        run: npm ci && npm test
+        run: npm ci && npm run lint && npm test
 
       - name: Python SDK
         working-directory: sdk/python
         run: python -m pip install --quiet -e ".[dev]" && python -m pytest -q
+
+      - name: Node log
+        if: always()
+        run: cat "$RUNNER_TEMP/node/node.log" || true
 
   docker:
     name: Docker images
