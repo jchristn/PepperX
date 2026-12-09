@@ -21,6 +21,13 @@ All notable changes to PepperX are documented here. The format follows
 - **PepperX.Warden identity (W3).** Accounts, tenants, administrators, users, credentials, sessions, roles,
   permissions, and role assignments, with tenant isolation on every method, cascading deletes, PBKDF2-SHA256
   passwords, and credential secrets encrypted with AES-256-GCM and shown once. No routes yet.
+- **PepperX.Warden accounting (W6).** An audit store and `AuditService` with an event kind for every
+  authentication, session, identity, RBAC, authorization, settings, and container event, recorded with request,
+  correlation, and trace IDs. Request history on all four databases, with redacted headers, URLs, and JSON bodies,
+  a bounded write queue that drops (and counts) instead of blocking, hourly pruning, and data-plane bodies off by
+  default (`RequestHistory.CaptureDataPlaneBodies`). The management port serves `/v1.0/api/request-history`
+  (list, enumerate, summary, read, delete, bulk delete) and records its own requests. Metrics and stage spans are
+  published under `PepperX.Warden` and exported over OTLP when `Telemetry` is configured.
 - **Trusted forwarded client addresses on HTTP.** `Rest.TrustedProxies`, `S3.TrustedProxies`,
   `Websocket.TrustedProxies`, and `Mcp.HttpTrustedProxies` (addresses or CIDR ranges, IPv4 and IPv6; environment
   `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`,

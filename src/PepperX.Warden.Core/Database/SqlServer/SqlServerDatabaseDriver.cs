@@ -68,6 +68,8 @@ namespace PepperX.Warden.Core.Database.SqlServer
             UserRoleMaps = new SqlServerUserRoleMapMethods(this);
             CredentialScopeAssignments = new SqlServerCredentialScopeAssignmentMethods(this);
             AuthzVersions = new SqlServerAuthzVersionMethods(this);
+            AuditRecords = new SqlServerAuditRecordMethods(this);
+            RequestHistory = new SqlServerRequestHistoryMethods(this);
         }
 
         /// <inheritdoc />

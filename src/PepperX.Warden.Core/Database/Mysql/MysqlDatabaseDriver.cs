@@ -78,6 +78,8 @@ namespace PepperX.Warden.Core.Database.Mysql
             UserRoleMaps = new MysqlUserRoleMapMethods(this);
             CredentialScopeAssignments = new MysqlCredentialScopeAssignmentMethods(this);
             AuthzVersions = new MysqlAuthzVersionMethods(this);
+            AuditRecords = new MysqlAuditRecordMethods(this);
+            RequestHistory = new MysqlRequestHistoryMethods(this);
         }
 
         /// <inheritdoc />

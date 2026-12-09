@@ -1,0 +1,264 @@
+namespace PepperX.Warden.Core.Enums
+{
+    /// <summary>
+    /// Kinds of audit record (W6.2, <c>AUTHENTICATION.md</c> Accounting And Audit). Stored by name in
+    /// <c>auditrecords.eventtype</c>, so values may be added but never renamed.
+    /// </summary>
+    public enum AuditEventTypeEnum
+    {
+        /// <summary>
+        /// Authentication succeeded (recorded where a scheme is privileged or rare, such as administrator logins).
+        /// </summary>
+        AuthSuccess,
+
+        /// <summary>
+        /// Authentication failed: unknown principal, inactive record, wrong secret or password, bad token, bad signature, replayed nonce, or clock skew.
+        /// </summary>
+        AuthFailure,
+
+        /// <summary>
+        /// An administrator API key (<c>x-api-key</c>) was used on the management port.
+        /// </summary>
+        AdminApiKeyUsed,
+
+        /// <summary>
+        /// A login or signature attempt was refused by a rate limit.
+        /// </summary>
+        RateLimited,
+
+        /// <summary>
+        /// Tenant hints (credential, token, header, host, route) disagreed.
+        /// </summary>
+        TenantConflict,
+
+        /// <summary>
+        /// A session and its token were issued.
+        /// </summary>
+        SessionIssued,
+
+        /// <summary>
+        /// A token was refreshed.
+        /// </summary>
+        SessionRefreshed,
+
+        /// <summary>
+        /// One or more sessions were revoked by an administrator, by a cascade, or by a disable, password change, or rotation.
+        /// </summary>
+        SessionRevoked,
+
+        /// <summary>
+        /// A session was presented after it expired.
+        /// </summary>
+        SessionExpired,
+
+        /// <summary>
+        /// A caller ended its own session (<c>DELETE /v1.0/token</c>).
+        /// </summary>
+        Logout,
+
+        /// <summary>
+        /// A credential was created.
+        /// </summary>
+        CredentialCreated,
+
+        /// <summary>
+        /// A credential's secret was rotated.
+        /// </summary>
+        CredentialRotated,
+
+        /// <summary>
+        /// A credential was disabled.
+        /// </summary>
+        CredentialDisabled,
+
+        /// <summary>
+        /// A credential was enabled again.
+        /// </summary>
+        CredentialEnabled,
+
+        /// <summary>
+        /// A credential was deleted.
+        /// </summary>
+        CredentialDeleted,
+
+        /// <summary>
+        /// A credential authenticated (optional: high volume; data-plane use belongs in request history).
+        /// </summary>
+        CredentialUsed,
+
+        /// <summary>
+        /// A user was created.
+        /// </summary>
+        UserCreated,
+
+        /// <summary>
+        /// A user was updated (including the IsAdmin and IsTenantAdmin flags).
+        /// </summary>
+        UserUpdated,
+
+        /// <summary>
+        /// A user was disabled.
+        /// </summary>
+        UserDisabled,
+
+        /// <summary>
+        /// A user was deleted.
+        /// </summary>
+        UserDeleted,
+
+        /// <summary>
+        /// A user's or administrator's password was changed.
+        /// </summary>
+        PasswordChanged,
+
+        /// <summary>
+        /// A system administrator was created.
+        /// </summary>
+        AdministratorCreated,
+
+        /// <summary>
+        /// A system administrator was updated or disabled.
+        /// </summary>
+        AdministratorUpdated,
+
+        /// <summary>
+        /// A system administrator was deleted.
+        /// </summary>
+        AdministratorDeleted,
+
+        /// <summary>
+        /// A tenant was created.
+        /// </summary>
+        TenantCreated,
+
+        /// <summary>
+        /// A tenant was updated or disabled.
+        /// </summary>
+        TenantUpdated,
+
+        /// <summary>
+        /// A tenant was deleted.
+        /// </summary>
+        TenantDeleted,
+
+        /// <summary>
+        /// A role was created or cloned from a built-in role.
+        /// </summary>
+        RoleCreated,
+
+        /// <summary>
+        /// A role was updated.
+        /// </summary>
+        RoleUpdated,
+
+        /// <summary>
+        /// A role was deleted.
+        /// </summary>
+        RoleDeleted,
+
+        /// <summary>
+        /// A permission was created.
+        /// </summary>
+        PermissionCreated,
+
+        /// <summary>
+        /// A permission was updated.
+        /// </summary>
+        PermissionUpdated,
+
+        /// <summary>
+        /// A permission was deleted.
+        /// </summary>
+        PermissionDeleted,
+
+        /// <summary>
+        /// A permission was mapped to a role.
+        /// </summary>
+        RolePermissionMapped,
+
+        /// <summary>
+        /// A permission was removed from a role.
+        /// </summary>
+        RolePermissionUnmapped,
+
+        /// <summary>
+        /// A role was assigned to a user (assignment or legacy role map).
+        /// </summary>
+        RoleAssigned,
+
+        /// <summary>
+        /// A role assignment or legacy role map was removed.
+        /// </summary>
+        RoleUnassigned,
+
+        /// <summary>
+        /// A credential scope assignment was created or changed.
+        /// </summary>
+        CredentialScopeGranted,
+
+        /// <summary>
+        /// A credential scope assignment was removed.
+        /// </summary>
+        CredentialScopeRevoked,
+
+        /// <summary>
+        /// Authorization denied a request (mandatory, <c>AUTHENTICATION.md</c>).
+        /// </summary>
+        AuthorizationDenied,
+
+        /// <summary>
+        /// An administrator, IsAdmin user, or IsTenantAdmin user skipped RBAC on a control-plane route.
+        /// </summary>
+        AuthorizationBypass,
+
+        /// <summary>
+        /// Runtime settings were changed through the settings API.
+        /// </summary>
+        SettingsChanged,
+
+        /// <summary>
+        /// Applying configuration to the embedded proxy returned a warning.
+        /// </summary>
+        ConfigurationWarning,
+
+        /// <summary>
+        /// A restart was requested through the API.
+        /// </summary>
+        RestartRequested,
+
+        /// <summary>
+        /// A frontend container and its backend container were created.
+        /// </summary>
+        ContainerProvisioned,
+
+        /// <summary>
+        /// Provisioning a container failed and was rolled back or left for reconciliation.
+        /// </summary>
+        ContainerProvisionFailed,
+
+        /// <summary>
+        /// A frontend container and its backend container were deleted.
+        /// </summary>
+        ContainerDeleted,
+
+        /// <summary>
+        /// An administrator adopted an orphaned backend container into a tenant.
+        /// </summary>
+        ContainerAdopted,
+
+        /// <summary>
+        /// An administrator released a frontend container record without deleting its backend container.
+        /// </summary>
+        ContainerReleased,
+
+        /// <summary>
+        /// The reconciler found a mismatch between the registry and the nodes (orphan, missing backend, stuck state).
+        /// </summary>
+        ReconcileFinding,
+
+        /// <summary>
+        /// Audit records were bulk deleted or pruned through the API (the purge itself is audited).
+        /// </summary>
+        AuditPurged
+    }
+}

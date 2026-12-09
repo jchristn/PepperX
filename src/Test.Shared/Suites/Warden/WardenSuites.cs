@@ -21,7 +21,10 @@ namespace Test.Shared.Suites.Warden
                     WardenReadinessSuite.Build(),
                     WardenHostSuite.Build(),
                     WardenDatabaseSuite.Build(),
-                    WardenIdentitySuite.Build()
+                    WardenIdentitySuite.Build(),
+                    WardenAuditSuite.Build(),
+                    WardenRequestHistorySuite.Build(),
+                    WardenAccountingSuite.Build()
                 };
             }
         }

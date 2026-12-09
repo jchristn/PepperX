@@ -76,6 +76,8 @@ namespace PepperX.Warden.Core.Database.Sqlite
             UserRoleMaps = new SqliteUserRoleMapMethods(this);
             CredentialScopeAssignments = new SqliteCredentialScopeAssignmentMethods(this);
             AuthzVersions = new SqliteAuthzVersionMethods(this);
+            AuditRecords = new SqliteAuditRecordMethods(this);
+            RequestHistory = new SqliteRequestHistoryMethods(this);
         }
 
         /// <inheritdoc />
