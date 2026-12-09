@@ -231,6 +231,9 @@ namespace PepperX.Warden.Server.Routes
         /// <param name="read">Reads a record, or null.</param>
         /// <param name="update">Updates a record, or null.</param>
         /// <param name="delete">Deletes a record, or null.</param>
+        /// <param name="createResponseSchema">Response schema of the create route when it differs from
+        /// <paramref name="schema"/>, or null.</param>
+        /// <param name="listFilters">Extra query parameters the list routes accept (name to description), or null.</param>
         public void Collection(
             Webserver server,
             string basePath,
@@ -242,33 +245,36 @@ namespace PepperX.Warden.Server.Routes
             Func<RequestContext, ApiRequest, Task<object>>? create,
             Func<RequestContext, ApiRequest, string, Task<object>>? read,
             Func<RequestContext, ApiRequest, string, Task<object>>? update,
-            Func<RequestContext, ApiRequest, string, Task<object>>? delete)
+            Func<RequestContext, ApiRequest, string, Task<object>>? delete,
+            string? createResponseSchema = null,
+            IReadOnlyDictionary<string, string>? listFilters = null)
         {
             string item = basePath + "/{" + idParameter + "}";
+            string article = ManagementOpenApi.Article(schema);
             if (enumerate != null)
             {
-                Get(server, basePath, r => HandleAsync(r, c => enumerate(c, r, QueryParameters.Enumeration(r))), o => ManagementOpenApi.List(o, tag, "List " + schema + " records as an EnumerationResult (at most 1000 per page).", schema));
-                Post(server, basePath + "/enumerate", r => HandleAsync(r, c => enumerate(c, r, ReadBody<EnumerationQuery>(r))), o => ManagementOpenApi.Enumerate(o, tag, "List " + schema + " records with the EnumerationQuery in the body.", schema));
+                Get(server, basePath, r => HandleAsync(r, c => enumerate(c, r, QueryParameters.Enumeration(r))), o => ManagementOpenApi.Filters(ManagementOpenApi.List(o, tag, "List " + schema + " records as an EnumerationResult (at most 1000 per page).", schema), listFilters));
+                Post(server, basePath + "/enumerate", r => HandleAsync(r, c => enumerate(c, r, ReadBody<EnumerationQuery>(r))), o => ManagementOpenApi.Filters(ManagementOpenApi.Enumerate(o, tag, "List " + schema + " records with the EnumerationQuery in the body.", schema), listFilters));
             }
 
             if (create != null)
             {
-                Put(server, basePath, r => HandleAsync(r, c => create(c, r)), o => ManagementOpenApi.Write(o, tag, "Create a " + schema + ".", requestSchema, schema, 201));
+                Put(server, basePath, r => HandleAsync(r, c => create(c, r)), o => ManagementOpenApi.Write(o, tag, "Create " + article + " " + schema + ".", requestSchema, createResponseSchema ?? schema, 201));
             }
 
             if (read != null)
             {
-                Get(server, item, r => HandleAsync(r, c => read(c, r, Parameter(r, idParameter))), o => ManagementOpenApi.Read(o, tag, "Read a " + schema + ".", idParameter, schema));
+                Get(server, item, r => HandleAsync(r, c => read(c, r, Parameter(r, idParameter))), o => ManagementOpenApi.Read(o, tag, "Read " + article + " " + schema + ".", idParameter, schema));
             }
 
             if (update != null)
             {
-                Put(server, item, r => HandleAsync(r, c => update(c, r, Parameter(r, idParameter))), o => ManagementOpenApi.Write(ManagementOpenApi.Path(o, idParameter), tag, "Update a " + schema + "; fields left out keep their values.", requestSchema, schema, 200));
+                Put(server, item, r => HandleAsync(r, c => update(c, r, Parameter(r, idParameter))), o => ManagementOpenApi.Write(ManagementOpenApi.Path(o, idParameter), tag, "Update " + article + " " + schema + "; fields left out keep their values.", requestSchema, schema, 200));
             }
 
             if (delete != null)
             {
-                Delete(server, item, r => HandleAsync(r, c => delete(c, r, Parameter(r, idParameter))), o => ManagementOpenApi.NoContent(ManagementOpenApi.Path(o, idParameter), tag, "Delete a " + schema + "."));
+                Delete(server, item, r => HandleAsync(r, c => delete(c, r, Parameter(r, idParameter))), o => ManagementOpenApi.NoContent(ManagementOpenApi.Path(o, idParameter), tag, "Delete " + article + " " + schema + "."));
             }
         }
 

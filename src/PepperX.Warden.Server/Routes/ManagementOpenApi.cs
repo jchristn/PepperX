@@ -121,9 +121,51 @@ namespace PepperX.Warden.Server.Routes
                 .WithParameter(OpenApiParameterMetadata.Query("maxResults", "Page size, 1 to 1000 (default 100)", false, null))
                 .WithParameter(OpenApiParameterMetadata.Query("skip", "Records to skip", false, null))
                 .WithParameter(OpenApiParameterMetadata.Query("continuationToken", "Token from the previous page", false, null))
-                .WithParameter(OpenApiParameterMetadata.Query("ordering", "CreatedAscending or CreatedDescending", false, null))
+                .WithParameter(OpenApiParameterMetadata.Query("ordering", "CreatedAscending, CreatedDescending, NameAscending, or NameDescending (default CreatedDescending)", false, null))
                 .WithParameter(OpenApiParameterMetadata.Query("search", "Case-insensitive name or email substring", false, null))
+                .WithParameter(OpenApiParameterMetadata.Query("createdAfterUtc", "Only records created at or after this time (ISO 8601, UTC)", false, null))
+                .WithParameter(OpenApiParameterMetadata.Query("createdBeforeUtc", "Only records created before this time (ISO 8601, UTC)", false, null))
                 .WithResponse(200, OpenApiResponseMetadata.Json("One page", OpenApiSchemaMetadata.CreateRef(schema + "EnumerationResult"))));
+        }
+
+        /// <summary>
+        /// Document extra query filters on a list or enumerate route.
+        /// </summary>
+        /// <param name="openApi">Metadata.</param>
+        /// <param name="filters">Parameter name to description, or null for none.</param>
+        /// <returns>The metadata.</returns>
+        public static OpenApiRouteMetadata Filters(OpenApiRouteMetadata openApi, IReadOnlyDictionary<string, string>? filters)
+        {
+            ArgumentNullException.ThrowIfNull(openApi);
+            if (filters == null) return openApi;
+            OpenApiRouteMetadata o = openApi;
+            foreach (KeyValuePair<string, string> filter in filters) o = o.WithParameter(OpenApiParameterMetadata.Query(filter.Key, filter.Value, false, null));
+            return o;
+        }
+
+        /// <summary>
+        /// A GET route answering a JSON array of a schema.
+        /// </summary>
+        /// <param name="openApi">Metadata.</param>
+        /// <param name="tag">Tag.</param>
+        /// <param name="description">Description.</param>
+        /// <param name="schema">Element schema name.</param>
+        /// <returns>The metadata.</returns>
+        public static OpenApiRouteMetadata ReadArray(OpenApiRouteMetadata openApi, string tag, string description, string schema)
+        {
+            return Errors(Common(openApi, tag, description)
+                .WithResponse(200, OpenApiResponseMetadata.Json("The records", OpenApiSchemaMetadata.CreateArray(OpenApiSchemaMetadata.CreateRef(schema)))));
+        }
+
+        /// <summary>
+        /// The English indefinite article for a schema name: <c>an</c> before a vowel, otherwise <c>a</c>.
+        /// </summary>
+        /// <param name="noun">Noun.</param>
+        /// <returns><c>a</c> or <c>an</c>.</returns>
+        public static string Article(string noun)
+        {
+            if (String.IsNullOrEmpty(noun)) return "a";
+            return "AEIOUaeiou".IndexOf(noun[0], StringComparison.Ordinal) >= 0 ? "an" : "a";
         }
 
         /// <summary>

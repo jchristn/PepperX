@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Server.Routes
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
@@ -74,7 +75,9 @@ namespace PepperX.Warden.Server.Routes
                 CreateCredentialAsync,
                 async (c, r, id) => await _Credentials.ReadAsync(ManagementApi.Tenant(r), id, r.CancellationToken).ConfigureAwait(false),
                 UpdateCredentialAsync,
-                DeleteCredentialAsync);
+                DeleteCredentialAsync,
+                createResponseSchema: nameof(CredentialSecret),
+                listFilters: new Dictionary<string, string> { { "userId", "Only credentials owned by this user" } });
 
             _Api.Get(server, t + "/sessions", r => _Api.HandleAsync(r, c => ListSessionsAsync(r, QueryParameters.Enumeration(r))), o => ManagementOpenApi.List(ManagementOpenApi.Tenant(o), _SessionTag, "The tenant's sessions (token IDs are never returned).", nameof(AuthSession)));
             _Api.Post(server, t + "/sessions/enumerate", r => _Api.HandleAsync(r, c => ListSessionsAsync(r, ManagementApi.ReadBody<EnumerationQuery>(r))), o => ManagementOpenApi.Enumerate(ManagementOpenApi.Tenant(o), _SessionTag, "Same as the GET list with the EnumerationQuery in the body.", nameof(AuthSession)));

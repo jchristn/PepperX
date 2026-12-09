@@ -417,6 +417,15 @@ namespace Test.Shared.Suites.Warden
             return await f.LoginAsync(tenant, email).ConfigureAwait(false);
         }
 
+        private static List<string> Parameters(JsonElement paths, string path, string method)
+        {
+            List<string> names = new List<string>();
+            JsonElement operation = paths.GetProperty(path).GetProperty(method);
+            if (!operation.TryGetProperty("parameters", out JsonElement parameters)) return names;
+            foreach (JsonElement parameter in parameters.EnumerateArray()) names.Add(parameter.GetProperty("name").GetString() ?? String.Empty);
+            return names;
+        }
+
         private static List<string> Strings(JsonElement array)
         {
             List<string> values = new List<string>();
@@ -735,6 +744,23 @@ namespace Test.Shared.Suites.Warden
                 }
 
                 Check.True(schemas.GetProperty("User").GetProperty("properties").TryGetProperty("isAdmin", out _), "User has isAdmin");
+
+                // List filters, orderings, array and create-response shapes, and articles.
+                Check.True(Parameters(paths, "/v1.0/tenants/{tenantGuid}/credentials", "get").Contains("userId"), "credentials list documents userId");
+                Check.True(Parameters(paths, "/v1.0/tenants/{tenantGuid}/userroleassignments", "get").Contains("userId"), "assignments list documents userId");
+                Check.True(Parameters(paths, "/v1.0/tenants/{tenantGuid}/userrolemaps", "get").Contains("userId"), "user role maps list documents userId");
+                List<string> mapFilters = Parameters(paths, "/v1.0/tenants/{tenantGuid}/rolepermissionmaps", "get");
+                Check.True(mapFilters.Contains("roleId") && mapFilters.Contains("permissionId"), "role permission maps list documents roleId and permissionId");
+                Check.True(Parameters(paths, "/v1.0/tenants/{tenantGuid}/credentialscopeassignments", "get").Contains("credentialId"), "credential scopes list documents credentialId");
+                List<string> userFilters = Parameters(paths, "/v1.0/tenants/{tenantGuid}/users", "get");
+                Check.True(userFilters.Contains("createdAfterUtc") && userFilters.Contains("createdBeforeUtc"), "lists document the creation-time range");
+                Check.True(doc.Text.Contains("NameAscending", StringComparison.Ordinal) && doc.Text.Contains("NameDescending", StringComparison.Ordinal), "the name orderings are documented");
+                JsonElement builtIn = paths.GetProperty("/v1.0/tenants/{tenantGuid}/roles/builtin").GetProperty("get").GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema");
+                Check.Equal("array", builtIn.GetProperty("type").GetString(), "the built-in roles answer an array");
+                JsonElement credentialCreate = paths.GetProperty("/v1.0/tenants/{tenantGuid}/credentials").GetProperty("put").GetProperty("responses").GetProperty("201").GetProperty("content").GetProperty("application/json").GetProperty("schema");
+                Check.Equal("#/components/schemas/CredentialSecret", credentialCreate.GetProperty("$ref").GetString(), "credential create answers {credential, secretKey}");
+                Check.False(doc.Text.Contains("Create a Account", StringComparison.Ordinal) || doc.Text.Contains("Create a Administrator", StringComparison.Ordinal), "an before a vowel");
+                Check.True(doc.Text.Contains("Create an Account", StringComparison.Ordinal), "Create an Account");
                 Check.False(doc.Text.Contains("passwordHash", StringComparison.Ordinal) || doc.Text.Contains("secretKeyEncrypted", StringComparison.Ordinal), "no secret fields in the document");
                 Check.Equal(0, f.Server.ManagementRoutes.UnmappedRoutes().Count, "every route is in the operation scope map");
             }
