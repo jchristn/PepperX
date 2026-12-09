@@ -306,9 +306,12 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
                 selected = narrowed;
             }
 
-            if (selected.Count == 0) return ToolResult(message, EmptyPage(RestPayload.GetInt(args, "maxResults")));
             if (selected.Count > _MaxNames) return ToolError(message, "TooManyContainers", "Name at most 1000 containers.");
-            RestPayload.Set(args, "containers", Backends(state, selected));
+
+            // No container selected: still ask the node, with a name that matches nothing, so its own answer (an empty
+            // page, or NotSupportedInMode on a Memory-mode node) reaches the caller.
+            JsonArray backends = selected.Count == 0 ? new JsonArray { ContainerSelection.NoMatchBackendName } : Backends(state, selected);
+            RestPayload.Set(args, "containers", backends);
             RestPayload.Remove(args, "container");
             CapMax(args);
             return McpOutcome.Send(McpReplyPlanEnum.Json);
@@ -460,21 +463,6 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             }
 
             return false;
-        }
-
-        private JsonObject EmptyPage(int? maxResults)
-        {
-            JsonObject page = new JsonObject();
-            page["Success"] = true;
-            page["StartUtc"] = DateTime.UtcNow;
-            page["EndUtc"] = DateTime.UtcNow;
-            page["MaxResults"] = Math.Clamp(maxResults ?? 100, 1, _Surface.Options.MaxListResults);
-            page["ContinuationToken"] = null;
-            page["EndOfResults"] = true;
-            page["TotalRecords"] = 0;
-            page["RecordsRemaining"] = 0;
-            page["Objects"] = new JsonArray();
-            return page;
         }
     }
 }

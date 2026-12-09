@@ -148,6 +148,13 @@ namespace Test.Shared.Suites.Warden
                     reply = await CallAsync(http, mcp, adminA, sessionA, 12, "pepperx_container_delete", "{}", ct).ConfigureAwait(false);
                     Check.True(IsToolError(reply) && reply.Body.Contains("arguments is missing required property", StringComparison.Ordinal), "a missing argument reads like the node's: " + reply);
 
+                    // Backups on a Memory-mode node: the node's NotSupportedInMode reaches the caller whether or not the
+                    // selection names a container, never an empty list Warden made up.
+                    reply = await CallAsync(http, mcp, adminA, sessionA, 14, "pepperx_backup_list", "{}", ct).ConfigureAwait(false);
+                    Check.True(reply.Body.Contains("NotSupportedInMode", StringComparison.Ordinal), "backup list on a Memory-mode node: " + reply);
+                    reply = await CallAsync(http, mcp, adminA, sessionA, 14, "pepperx_backup_list", "{\"container\":\"no-such-container\"}", ct).ConfigureAwait(false);
+                    Check.True(reply.Body.Contains("NotSupportedInMode", StringComparison.Ordinal), "backup list naming no visible container on a Memory-mode node: " + reply);
+
                     // Search: narrowed to the caller's containers.
                     reply = await CallAsync(http, mcp, adminA, sessionA, 13, "pepperx_search", "{}", ct).ConfigureAwait(false);
                     Check.False(IsToolError(reply), "tenant A searches: " + reply);

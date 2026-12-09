@@ -334,6 +334,8 @@ namespace Test.Shared.Suites.Warden
                     reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers", wrong, null, ct).ConfigureAwait(false);
                     Check.Equal(401, reply.Status, "wrong secret: " + reply);
                     Check.True(reply.Body.Contains("\"error\":\"NotAuthorized\"", StringComparison.Ordinal), "a wrong secret gets the same code: " + reply.Body);
+                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/backups?container=no-such-container", adminA, null, ct).ConfigureAwait(false);
+                    Check.True(reply.Body.Contains("NotSupportedInMode", StringComparison.Ordinal), "a backup list selecting no container still gets the Memory-mode node's answer: " + reply.Body);
                     reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/api/health", new Dictionary<string, string>(), null, ct).ConfigureAwait(false);
                     Check.Equal(200, reply.Status, "health is anonymous: " + reply);
                     reply = await SendAsync(http, HttpMethod.Get, rest + "/openapi.json", new Dictionary<string, string>(), null, ct).ConfigureAwait(false);
