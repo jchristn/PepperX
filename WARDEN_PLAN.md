@@ -169,6 +169,15 @@ review.
   same change, with the problem, the evidence, and the fix PepperX used, so the community gets a faster RESP
   interface. Findings tied to PepperX's storage, data types, or Warden's policy are not. This applies to every item,
   PF and W alike (W12's RESP handler included); PF17 tracks it.
+- **D16. Warden answers server-wide RESP commands for tenant callers.** `INFO`, `CONFIG GET`, `CLIENT LIST`, and
+  similar commands that expose the whole node stay restricted to system administrators in the operation scope map.
+  For tenant callers, W12's handler answers them itself with tenant-safe replies (server version and protocol
+  sections, the caller's own connection), because many client libraries send `INFO` on connect. Decided by the
+  user, 2026-12-09.
+- **D17. No access without a role assignment.** The unassigned-principal fallback (`AUTHENTICATION.md`, Backward
+  Compatibility) stays available in `AuthorizationOptions` but is off by default: a user or credential with no role
+  assignment and no direct grant is denied. Transactions keep the requirement's rule (every command checked, plus
+  Update on the transaction). Decided by the user, 2026-12-09.
 
 ## Open questions
 
