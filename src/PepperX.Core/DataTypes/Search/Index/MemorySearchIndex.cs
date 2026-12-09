@@ -140,9 +140,15 @@ namespace PepperX.Core.DataTypes.Search.Index
         // Documents holding more than one indexed value in a numeric field, per field; while a field has none, the
         // documents matching a range can be counted from the sorted values without looking them up (M21).
         private readonly Dictionary<int, int> _NumericMultiValued = new Dictionary<int, int>();
+        // Sorted-array snapshots of numeric fields for range counts (PF8), built once the range walks a field has
+        // paid since it last changed add up to its size, and dropped when it changes. Queries share the index's read
+        // lock, so these are guarded by their own lock; writes hold the write lock.
+        private readonly object _NumericSnapshotSync = new object();
+        private readonly Dictionary<int, SearchNumericSnapshot> _NumericSnapshots = new Dictionary<int, SearchNumericSnapshot>();
+        private readonly Dictionary<int, long> _NumericWalked = new Dictionary<int, long>();
+
         // Sorted-array copies of tag values' document ids, walked by a hybrid query's KNN scan (PF8): built once
-        // the walks of a set since it last changed add up to its size, dropped when it changes. Queries share the
-        // index's read lock, so these are guarded by their own lock; writes hold the write lock.
+        // the walks of a set since it last changed add up to its size, dropped when it changes. Guarded as above.
         private readonly object _TagIdsSync = new object();
         private readonly Dictionary<SortedSet<long>, long[]> _TagIdArrays = new Dictionary<SortedSet<long>, long[]>(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<SortedSet<long>, long> _TagIdsWalked = new Dictionary<SortedSet<long>, long>(ReferenceEqualityComparer.Instance);
@@ -242,6 +248,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                     _NumericIndex[kv.Key] = numbers;
                 }
                 foreach (double d in kv.Value) if (!Double.IsNaN(d)) numbers.Add(new KeyValuePair<double, long>(d, id));
+                InvalidateNumeric(kv.Key);
                 if (IndexedValueCount(kv.Value) > 1) _NumericMultiValued[kv.Key] = _NumericMultiValued.GetValueOrDefault(kv.Key) + 1;
             }
             _Docs[id] = entry;
@@ -294,6 +301,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                 SortedSet<KeyValuePair<double, long>>? numbers;
                 if (!_NumericIndex.TryGetValue(kv.Key, out numbers)) continue;
                 foreach (double d in kv.Value) numbers.Remove(new KeyValuePair<double, long>(d, id));
+                InvalidateNumeric(kv.Key);
                 if (IndexedValueCount(kv.Value) > 1)
                 {
                     int multi = _NumericMultiValued.GetValueOrDefault(kv.Key) - 1;
@@ -1225,8 +1233,16 @@ namespace PepperX.Core.DataTypes.Search.Index
             double lo = Double.IsNaN(nf.Min) ? Double.NegativeInfinity : nf.Min;
             double hi = Double.IsNaN(nf.Max) ? Double.PositiveInfinity : nf.Max;
             if (lo > hi) return 0;
+            SearchNumericSnapshot? snapshot = NumericSnapshot(fieldIndex);
+            if (snapshot != null)
+            {
+                long matching = snapshot.CountMatching(nf);
+                return matching == 0 ? 0 : Math.Min(matching, Math.Max(cap, 1));
+            }
+            SortedSet<KeyValuePair<double, long>> view = numbers.GetViewBetween(new KeyValuePair<double, long>(lo, Int64.MinValue), new KeyValuePair<double, long>(hi, Int64.MaxValue));
+            NoteNumericWalk(fieldIndex, numbers, view.Count);
             long count = 0;
-            foreach (KeyValuePair<double, long> kv in numbers.GetViewBetween(new KeyValuePair<double, long>(lo, Int64.MinValue), new KeyValuePair<double, long>(hi, Int64.MaxValue)))
+            foreach (KeyValuePair<double, long> kv in view)
             {
                 if (!nf.Matches(kv.Key) || !_DocsById.ContainsKey(kv.Value)) continue;
                 count++;
@@ -1327,6 +1343,7 @@ namespace PepperX.Core.DataTypes.Search.Index
             double hi = Double.IsNaN(nf.Max) ? Double.PositiveInfinity : nf.Max;
             if (lo > hi) return Array.Empty<SearchDocumentEntry>();
             SortedSet<KeyValuePair<double, long>> view = numbers.GetViewBetween(new KeyValuePair<double, long>(lo, Int64.MinValue), new KeyValuePair<double, long>(hi, Int64.MaxValue));
+            NoteNumericWalk(fieldIndex, numbers, view.Count);
             List<long> ids = new List<long>();
             foreach (KeyValuePair<double, long> kv in view) ids.Add(kv.Value);
             ids.Sort();

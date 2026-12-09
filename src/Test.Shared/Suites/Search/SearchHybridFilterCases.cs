@@ -10,8 +10,8 @@ namespace Test.Shared.Suites.Search
     using Touchstone.Core;
 
     /// <summary>
-    /// T-SSC-50 to T-SSC-55 (PF8): the hybrid query pre-filter tested inside the KNN scan. Each query runs twice
-    /// on the same index, with the filter probed per document during the scan and with the filter evaluated in full
+    /// T-SSC-50 to T-SSC-56 (PF8): the hybrid query pre-filter tested inside the KNN scan, and numeric range counts
+    /// from a sorted snapshot. Each query runs twice on the same index, with the filter probed per document during the scan and with the filter evaluated in full
     /// first (the path before PF8), and the hits must be the same hit for hit: key, document id, exact score,
     /// explanation, and the whole record tree (so yields and scorer inputs match). The hits are also checked against
     /// a brute-force ground truth: the K nearest of the filter's documents by distance, ties by document id.
@@ -97,6 +97,7 @@ namespace Test.Shared.Suites.Search
             cases.Add(Fixed("T-SSC-53", "Hybrid KNN with a prefilter that matches every document, and K above the document count: the same as an unfiltered KNN", AllDocuments));
             cases.Add(Fixed("T-SSC-54", "Hybrid KNN after updates and deletes: both paths and the ground truth agree, and moved or deleted documents leave the filter", Churn));
             cases.Add(Fixed("T-SSC-55", "Hybrid KNN prefilters the probe does not cover (prefix, exact phrase, tag prefix, SLOP, INORDER) take the full evaluation and agree", NotProbed));
+            cases.Add(Fixed("T-SSC-56", "Numeric range counts from a sorted snapshot equal the counted range walk (bounds, duplicates, signed zeros, infinities, NaN), and records are unchanged before and after a write drops it", NumericSnapshot));
         }
 
         #endregion
@@ -111,6 +112,71 @@ namespace Test.Shared.Suites.Search
             {
                 HybridTestCorpus corpus = new HybridTestCorpus(500, 17, multiValued);
                 foreach (string q in queries) CheckQuery(corpus, q, -1, false, -1);
+            }
+        }
+
+        private static void NumericSnapshot()
+        {
+            // The snapshot counts what QueryNumericFilter.Matches accepts, over duplicates, signed zeros, and
+            // infinities, for inclusive, exclusive, infinite, and NaN bounds.
+            Random random = new Random(5);
+            double[] pool = new double[] { Double.NegativeInfinity, -3, -1.5, -0.0, 0.0, 1, 2, 2, 2, 3.25, 7, 7, 1e9, Double.PositiveInfinity };
+            for (int round = 0; round < 40; round++)
+            {
+                SortedSet<KeyValuePair<double, long>> numbers = new SortedSet<KeyValuePair<double, long>>(Comparer<KeyValuePair<double, long>>.Create((a, b) =>
+                {
+                    int c = a.Key.CompareTo(b.Key);
+                    return c != 0 ? c : a.Value.CompareTo(b.Value);
+                }));
+                int n = random.Next(30);
+                for (int i = 0; i < n; i++) numbers.Add(new KeyValuePair<double, long>(pool[random.Next(pool.Length)], i + 1));
+                SearchNumericSnapshot snapshot = new SearchNumericSnapshot(numbers);
+                Check.Equal(numbers.Count, snapshot.Count, "snapshot size");
+                double[] bounds = new double[] { Double.NegativeInfinity, -2, -0.0, 0.0, 1, 2, 2.5, 7, 1e9, Double.PositiveInfinity, Double.NaN };
+                foreach (double min in bounds)
+                {
+                    foreach (double max in bounds)
+                    {
+                        foreach (int flags in new int[] { 0, 1, 2, 3 })
+                        {
+                            QueryNumericFilter nf = new QueryNumericFilter();
+                            nf.Min = min;
+                            nf.Max = max;
+                            nf.MinInclusive = (flags & 1) == 0;
+                            nf.MaxInclusive = (flags & 2) == 0;
+                            long expected = 0;
+                            foreach (KeyValuePair<double, long> kv in numbers) if (nf.Matches(kv.Key)) expected++;
+                            Check.Equal(expected, snapshot.CountMatching(nf), "count in " + (nf.MinInclusive ? "[" : "(") + min.ToString("R", CultureInfo.InvariantCulture) + " " + max.ToString("R", CultureInfo.InvariantCulture) + (nf.MaxInclusive ? "]" : ")"));
+                        }
+                    }
+                }
+            }
+
+            // Through the index: an intersection's records (child order follows the numeric count) are the same
+            // whether the count walks the range or reads a snapshot, before and after updates and deletes.
+            string[] filters = new string[]
+            {
+                "@c:{c3} @p:[10 30]", "@c:{c3} @p:[(10 30]", "@c:{c3} @p:[10 (30]", "@c:{c1|c2} @p:[-inf 50]",
+                "@c:{c1} @p:[(50 +inf]", "@p:[20 20] @c:{c4}", "alpha @p:[0 99]", "@c:{c5} @p:[0 3]", "@c:{cx} @p:[-inf +inf]", "@p:[0 9] @c:{c1|c2|c3}", "alpha @p:[0 20]", "@c:{c0|c1|c2|c3|c4|c5} @p:[(40 (50]"
+            };
+            foreach (bool churn in new bool[] { false, true })
+            {
+                foreach (string filter in filters)
+                {
+                    // Each walked count runs on a fresh corpus, which has no snapshot yet.
+                    string label = filter + (churn ? " after churn" : "");
+                    HybridTestCorpus snapped = SnapshotCorpus(churn);
+                    // A full-range count walks every value of the field, which builds its snapshot.
+                    Evaluate(snapped.Index, "@c:{c1} @p:[-inf +inf]");
+                    Check.Equal(Evaluate(SnapshotCorpus(churn).Index, filter), Evaluate(snapped.Index, filter), label + ": records");
+                    string hybrid = "(" + filter + ")=>[KNN 5 @v $B]";
+                    Check.Equal(Evaluate(SnapshotCorpus(churn).Index, hybrid), Evaluate(snapped.Index, hybrid), label + ": hybrid records");
+                    // A write drops the snapshot: the next count walks again and still agrees.
+                    snapped.PutFixed(2000, "alpha", "c3", "15", new float[] { 1, 1, 1, 1 });
+                    HybridTestCorpus walked = SnapshotCorpus(churn);
+                    walked.PutFixed(2000, "alpha", "c3", "15", new float[] { 1, 1, 1, 1 });
+                    Check.Equal(Evaluate(walked.Index, filter), Evaluate(snapped.Index, filter), label + ": records after a write");
+                }
             }
         }
 
@@ -181,6 +247,33 @@ namespace Test.Shared.Suites.Search
         #endregion
 
         #region Helpers
+
+        private static HybridTestCorpus SnapshotCorpus(bool churn)
+        {
+            HybridTestCorpus corpus = new HybridTestCorpus(300, 61, false);
+            if (!churn) return corpus;
+            Random random = new Random(62);
+            for (int step = 0; step < 600; step++)
+            {
+                int i = random.Next(320);
+                if (random.Next(3) == 0) corpus.Remove(i);
+                else corpus.Put(i, random);
+            }
+            return corpus;
+        }
+
+        /// <summary>
+        /// Every record of a query (the plan's root evaluated without scoring), described in id order.
+        /// </summary>
+        private static string Evaluate(MemorySearchIndex idx, string query)
+        {
+            QueryPlan plan = Parse(idx, query, HybridTestCorpus.Blob(new float[] { 1, 0, 2, 1 }));
+            MemorySearchRequest req = new MemorySearchRequest();
+            req.FieldMask = plan.FieldMask;
+            StringBuilder sb = new StringBuilder();
+            foreach (SearchIndexResult r in idx.Evaluate(plan.Root, req).Values) sb.Append(Describe(r)).Append('\n');
+            return sb.ToString();
+        }
 
         /// <summary>
         /// Run a query for several query vectors, scorers, EXPLAINSCORE, and tops, with the probe on and off, and
