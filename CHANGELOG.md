@@ -27,6 +27,11 @@ All notable changes to PepperX are documented here. The format follows
   requests (HMAC-SHA256 with replay protection shared by every replica), and administrator API keys. One scheme per
   request, tenant hints that must agree, failed-attempt rate limits with `Retry-After`, and passwords and secret keys
   refused without TLS unless `Security.AllowSecretsWithoutTls`.
+- **PepperX.Warden data plane host (W14.1).** Warden embeds Switchboard and listens on the REST (8000), S3 (8001),
+  WebSocket (8002), MCP over HTTP (8003), MCP over TCP (8004), and RESP (6379) ports, with node origins expanded
+  from DNS and health-checked through the node's REST port. The token routes answer on the REST port; the other
+  surfaces answer 503 (or close the connection) until their handlers are built. Each listener can be turned off
+  with `DataPlane.<Surface>.Enabled`.
 - **Trusted forwarded client addresses on HTTP.** `Rest.TrustedProxies`, `S3.TrustedProxies`,
   `Websocket.TrustedProxies`, and `Mcp.HttpTrustedProxies` (addresses or CIDR ranges, IPv4 and IPv6; environment
   `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`,

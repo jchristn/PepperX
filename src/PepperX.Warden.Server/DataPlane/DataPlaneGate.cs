@@ -1,0 +1,83 @@
+namespace PepperX.Warden.Server.DataPlane
+{
+    using System;
+    using System.Collections.Concurrent;
+    using System.Collections.Specialized;
+    using System.Globalization;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Responses;
+    using PepperX.Warden.Core.Security;
+    using PepperX.Warden.Server.Security;
+    using PepperX.Warden.Server.Serialization;
+    using Switchboard.Core;
+
+    /// <summary>
+    /// The one <c>DecideRequest</c> callback (W14.1): dispatches by handler key to the surface's decision handler. The
+    /// REST surface answers the token routes itself. A surface whose handler is not registered yet answers 503, so
+    /// nothing reaches a node unauthenticated (fails closed). Thread-safe; handlers can be registered at any time.
+    /// </summary>
+    public sealed class DataPlaneGate
+    {
+        private readonly ConcurrentDictionary<string, Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>>> _Handlers = new ConcurrentDictionary<string, Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>>>(StringComparer.Ordinal);
+        private readonly TokenApi? _Tokens;
+        private readonly WardenSerializer _Serializer = new WardenSerializer();
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="tokens">Token API served on the REST port, or null.</param>
+        public DataPlaneGate(TokenApi? tokens)
+        {
+            _Tokens = tokens;
+        }
+
+        /// <summary>
+        /// Register or replace a surface's decision handler.
+        /// </summary>
+        /// <param name="key">Handler key from <see cref="DataPlaneIds"/>.</param>
+        /// <param name="handler">Handler.</param>
+        public void Register(string key, Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>> handler)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(key);
+            ArgumentNullException.ThrowIfNull(handler);
+            _Handlers[key] = handler;
+        }
+
+        /// <summary>
+        /// The <c>DecideRequest</c> callback.
+        /// </summary>
+        /// <param name="context">Decision context.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The decision.</returns>
+        public async Task<GatewayDecision> DecideAsync(GatewayDecisionContext context, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            string key = context.HandlerKey ?? String.Empty;
+            if (key == DataPlaneIds.RestHandler && _Tokens != null && TokenApi.IsTokenRoute(context.Method.ToUpperInvariant(), context.Path))
+            {
+                RequestContext request = GatewayRequestBuilder.Context(context, ProtocolEnum.Rest);
+                AuthenticationRequest auth = GatewayRequestBuilder.Authentication(context, ProtocolEnum.Rest);
+                TokenApiResult? result = await _Tokens.HandleAsync(auth, request, token).ConfigureAwait(false);
+                if (result != null)
+                {
+                    NameValueCollection? headers = null;
+                    if (result.RetryAfterSeconds != null)
+                    {
+                        headers = new NameValueCollection();
+                        headers.Add("Retry-After", result.RetryAfterSeconds.Value.ToString(CultureInfo.InvariantCulture));
+                    }
+
+                    string body = result.Body == null ? String.Empty : _Serializer.SerializeJson(result.Body);
+                    return GatewayDecision.Respond(result.StatusCode, PepperX.Warden.Core.Constants.JsonContentType, body, headers);
+                }
+            }
+
+            Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>>? handler;
+            if (_Handlers.TryGetValue(key, out handler)) return await handler(context, token).ConfigureAwait(false);
+            ErrorResponse error = new ErrorResponse("SurfaceUnavailable", "This surface is not available yet.", context.RequestId);
+            return GatewayDecision.Respond(503, PepperX.Warden.Core.Constants.JsonContentType, _Serializer.SerializeJson(error));
+        }
+    }
+}

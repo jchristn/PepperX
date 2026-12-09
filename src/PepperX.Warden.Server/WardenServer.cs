@@ -9,7 +9,9 @@ namespace PepperX.Warden.Server
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Server.DataPlane;
     using PepperX.Warden.Server.Routes;
+    using PepperX.Warden.Server.Security;
     using PepperX.Warden.Server.Serialization;
     using PepperX.Warden.Server.Settings;
     using SyslogLogging;
@@ -38,6 +40,12 @@ namespace PepperX.Warden.Server
         /// Authentication, built by <see cref="RunAsync"/> once the database opens. Null before then.
         /// </summary>
         public AuthenticationService? Authentication { get; private set; } = null;
+
+        /// <summary>
+        /// The embedded Switchboard data plane, started by <see cref="RunAsync"/> when any data-plane listener is
+        /// enabled. Null before then or when every listener is disabled.
+        /// </summary>
+        public SwitchboardHost? DataPlane { get; private set; } = null;
 
         /// <summary>
         /// Raised once the management listener accepts requests. Used by tests and the bootstrapper.
@@ -90,6 +98,14 @@ namespace PepperX.Warden.Server
             Authentication = BuildAuthentication(Database);
 
             StartManagement();
+            if (SwitchboardSettingsBuilder.AnyEnabled(_Settings))
+            {
+                SwitchboardHost host = new SwitchboardHost(_Settings, _Logging, new DataPlaneGate(new TokenApi(Authentication)));
+                await host.StartAsync(token).ConfigureAwait(false);
+                DataPlane = host;
+                Readiness.Add(host);
+            }
+
             _Maintenance = Task.Run(() => MaintainAsync(token), CancellationToken.None);
             _Logging.Info(_Header + "management API listening on " + Scheme(_Settings.Management.Ssl) + _Settings.Management.Hostname + ":" + _Settings.Management.Port);
             Started?.Invoke(this, EventArgs.Empty);
@@ -112,6 +128,7 @@ namespace PepperX.Warden.Server
         {
             if (_Disposed) return;
             _Disposed = true;
+            DataPlane?.Dispose();
             StopManagement();
             _NodeCheck.Dispose();
             Database?.Dispose();
@@ -137,7 +154,7 @@ namespace PepperX.Warden.Server
             });
 
             new HealthRoutes(_StartUtc, Readiness, () => _DatabaseCheck).Register(_Management);
-            if (Authentication != null) new TokenRoutes(Authentication, _Settings.Management.Ssl).Register(_Management);
+            if (Authentication != null) new TokenRoutes(new TokenApi(Authentication), _Settings.Management.Ssl).Register(_Management);
             _Management.Start();
         }
 
@@ -150,6 +167,7 @@ namespace PepperX.Warden.Server
                 await Task.Delay(_Settings.Shutdown.ReadinessGraceMs).ConfigureAwait(false);
             }
 
+            if (DataPlane != null) await DataPlane.StopAsync().ConfigureAwait(false);
             StopManagement();
             if (_Maintenance != null)
             {

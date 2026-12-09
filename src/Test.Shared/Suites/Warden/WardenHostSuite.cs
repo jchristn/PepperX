@@ -104,6 +104,12 @@ namespace Test.Shared.Suites.Warden
             settings.Auth.TokenEncryptionKey = KeyMaterial.Generate();
             settings.Auth.SecretEncryptionKey = KeyMaterial.Generate();
             settings.Logging.FileLogging = false;
+            settings.DataPlane.Rest.Enabled = false;
+            settings.DataPlane.S3.Enabled = false;
+            settings.DataPlane.Websockets.Enabled = false;
+            settings.DataPlane.McpHttp.Enabled = false;
+            settings.DataPlane.McpTcp.Enabled = false;
+            settings.DataPlane.Resp.Enabled = false;
             settings.Database.Filename = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "warden-test", "host-" + Guid.NewGuid().ToString("N") + ".db");
             return settings;
         }

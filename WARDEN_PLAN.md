@@ -1170,9 +1170,9 @@ Log:
 
 ### W14. Embedded Switchboard host and high availability
 
-Status: Not started · Depends on: W1, SB-E1, SB-E2, SB-E9, SB-E10
+Status: In progress · Depends on: W1, SB-E1, SB-E2, SB-E9, SB-E10
 
-- [ ] W14.1 `SwitchboardHost` builds `SwitchboardSettings` from Warden settings: listeners per data plane; origins for
+- [x] W14.1 (claude, 2026-12-09) `SwitchboardHost` builds `SwitchboardSettings` from Warden settings: listeners per data plane; origins for
       the `node` service per surface with `ExpandAddresses`, `HealthFrom` the REST origin, and 2-second health
       checks; endpoints with decision handlers, body limits, interceptors, and TCP handlers; `SharedState` pointing at
       the reserved PepperX container; management, request history, analytics, and the response cache off;
@@ -1201,6 +1201,34 @@ Acceptance criteria: under the smoke load, stopping any one node or any one Ward
 request beyond in-flight ones, and RESP clients reconnect and continue.
 
 Log:
+
+- 2026-12-09 (W14.1): `DataPlane/` in the server: `DataPlaneIds` (listener, origin, endpoint, and handler-key names),
+  `SwitchboardSettingsBuilder`, `DataPlaneGate` (the one `DecideRequest`, dispatching by handler key),
+  `GatewayRequestBuilder` (the data plane's W4.1 builder), and `SwitchboardHost`, started by `WardenServer` after the
+  management API when any data-plane listener is enabled, stopped (drained) before it, and added to readiness as
+  `dataplane`.
+  - Each enabled surface gets a listener, a node origin (`ExpandAddresses`, health from `node-rest` at
+    `/v1.0/api/health` every `Backend.HealthCheckIntervalMs`), and an endpoint bound to that listener whose routes are
+    `/{*path}` for every method in the `Unauthenticated` group, so only the decision hook decides. TCP endpoints send
+    PROXY v2 to the node when `Backend.ProxyProtocol`.
+  - Handlers for surfaces not built yet fail closed: HTTP surfaces answer 503 `SurfaceUnavailable`, TCP handlers
+    close at once, the WebSocket interceptor closes with 1008. Every key is registered, so a
+    `HookHandlerNotRegistered` warning cannot occur unless a later item forgets one, and then startup fails.
+    W8 to W13 replace these through `DataPlaneGate.Register`, `RegisterTcpHandler`, and `RegisterInterceptor`.
+  - The REST endpoint answers the W4.5 token routes and `whoami` itself through `TokenApi`, shared with the
+    management port's Watson routes.
+  - Switchboard's `Forwarding.TrustedProxies` is global, so the HTTP listeners' `TrustedProxies` lists are merged
+    into it. TCP listeners keep their own lists with inbound PROXY v2.
+  - `SharedState` is left at Switchboard's memory store for now. Switchboard's PepperX store selects a numeric
+    database (`SELECT n`), not a container by name, so it cannot point at `wx-system-state` directly; W14.4 decides
+    between a reserved index with a key prefix and asking Switchboard for a container name (recorded as a Switchboard
+    improvement).
+  - Listener TLS: `ListenerSettings.Ssl` sets the Switchboard listener's SSL flag; certificate settings are not
+    wired yet (open, with W14.2's restart-required listener changes).
+  - Completion summaries are exposed as `SwitchboardHost.RequestCompleted` and `TcpSessionCompleted` for W6.4.
+  - Tests: `WardenDataPlane` (configuration from settings; a full start with all six surfaces on their own ports,
+    a token issued and used on the REST data port and the management port, 503 on unbuilt HTTP surfaces, closed TCP
+    surfaces, readiness, and ports refused after shutdown).
 
 ### W15. Management REST API and OpenAPI
 

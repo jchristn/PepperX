@@ -1,0 +1,267 @@
+namespace Test.Shared.Suites.Warden
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Net.Http;
+    using System.Net.Sockets;
+    using System.Text.Json;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Security;
+    using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Server;
+    using PepperX.Warden.Server.DataPlane;
+    using PepperX.Warden.Server.Settings;
+    using Switchboard.Core;
+    using SyslogLogging;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// W14.1: the embedded Switchboard data plane. The configuration built from Warden settings, a full start with
+    /// every surface on its own port, token routes on the REST port, and fail-closed answers from surfaces whose
+    /// handlers are not built yet.
+    /// </summary>
+    public static class WardenDataPlaneSuite
+    {
+        /// <summary>
+        /// Build the suite.
+        /// </summary>
+        /// <returns>Suite descriptor.</returns>
+        public static TestSuiteDescriptor Build()
+        {
+            return new TestSuiteDescriptor(
+                suiteId: "WardenDataPlane",
+                displayName: "Warden data plane",
+                cases: new List<TestCaseDescriptor>
+                {
+                    new TestCaseDescriptor("WardenDataPlane", "Configuration", "Listeners, origins, endpoints, and handler keys follow the settings", _ => ConfigurationAsync()),
+                    new TestCaseDescriptor("WardenDataPlane", "EndToEnd", "Every surface listens; token routes answer on REST; unbuilt surfaces fail closed", _ => EndToEndAsync())
+                });
+        }
+
+        private static Task ConfigurationAsync()
+        {
+            WardenSettings settings = new WardenSettings();
+            settings.Backend.NodeHostname = "node.internal";
+            settings.DataPlane.Rest.TrustedProxies = new List<string> { "10.0.0.0/8" };
+            settings.DataPlane.S3.TrustedProxies = new List<string> { "10.0.0.0/8", "192.168.1.1" };
+            settings.DataPlane.Resp.AcceptProxyProtocol = true;
+            settings.DataPlane.Resp.TrustedProxies = new List<string> { "172.16.0.1" };
+            settings.DataPlane.McpTcp.Enabled = false;
+
+            SwitchboardSettings sb = SwitchboardSettingsBuilder.Settings(settings);
+            Check.Equal(4, sb.Listeners.Http.Count, "four HTTP listeners");
+            Check.Equal(1, sb.Listeners.Tcp.Count, "one TCP listener (MCP over TCP disabled)");
+            Check.Equal(DataPlaneIds.RespListener, sb.Listeners.Tcp[0].Id, "RESP listener");
+            Check.Equal(TcpAcceptProxyProtocolEnum.V2, sb.Listeners.Tcp[0].AcceptProxyProtocol, "inbound PROXY v2 on RESP");
+            Check.Equal(2, sb.Forwarding.TrustedProxies.Count, "HTTP trusted proxies merged without duplicates");
+            Check.False(sb.Management.Enable, "Switchboard management API off");
+            Check.False(sb.RequestHistory.Enable || sb.TcpSessionHistory.Enable || sb.ManagementHistory.Enable || sb.Analytics.Enable, "history and analytics off");
+            Check.Equal(":memory:", sb.Database.Filename, "in-memory store");
+
+            SwitchboardConfiguration config = SwitchboardSettingsBuilder.Configuration(settings);
+            Check.Equal(4, config.Endpoints.Count, "four HTTP endpoints");
+            Check.Equal(1, config.TcpEndpoints.Count, "one TCP endpoint");
+            Check.Equal(5, config.Origins.Count, "five origins");
+            foreach (OriginServer origin in config.Origins)
+            {
+                Check.Equal("node.internal", origin.Hostname, origin.Identifier + " host");
+                Check.True(origin.Connection.ExpandAddresses, origin.Identifier + " expands addresses");
+                if (origin.Identifier == DataPlaneIds.RestOrigin) Check.Equal(null, origin.HealthFrom, "REST origin checks itself");
+                else Check.Equal(DataPlaneIds.RestOrigin, origin.HealthFrom, origin.Identifier + " health from REST");
+            }
+
+            foreach (ApiEndpoint endpoint in config.Endpoints)
+            {
+                Check.True(endpoint.Hooks.DecisionHandler != null && endpoint.Hooks.DecisionHandler.StartsWith("warden.", StringComparison.Ordinal), endpoint.Identifier + " has a Warden handler");
+                Check.Equal(1, endpoint.Listeners.Count, endpoint.Identifier + " bound to one listener");
+                Check.False(endpoint.Cache.Enabled, endpoint.Identifier + " response cache off");
+            }
+
+            Check.Equal(TcpProxyProtocolEnum.V2, config.TcpEndpoints[0].ProxyProtocol, "outbound PROXY v2 to the node");
+            Check.Equal(DataPlaneIds.RespHandler, config.TcpEndpoints[0].Handler, "RESP handler key");
+
+            WardenSettings none = new WardenSettings();
+            none.DataPlane.Rest.Enabled = false;
+            none.DataPlane.S3.Enabled = false;
+            none.DataPlane.Websockets.Enabled = false;
+            none.DataPlane.McpHttp.Enabled = false;
+            none.DataPlane.McpTcp.Enabled = false;
+            none.DataPlane.Resp.Enabled = false;
+            Check.False(SwitchboardSettingsBuilder.AnyEnabled(none), "no listener enabled");
+            return Task.CompletedTask;
+        }
+
+        private static async Task EndToEndAsync()
+        {
+            using (FakeNode node = new FakeNode())
+            using (HttpClient http = new HttpClient())
+            {
+                WardenSettings settings = NewSettings(node.Port);
+                LoggingModule logging = new LoggingModule();
+                logging.Settings.EnableConsole = false;
+
+                using (CancellationTokenSource cts = new CancellationTokenSource())
+                using (WardenServer server = new WardenServer(settings, logging))
+                {
+                    TaskCompletionSource<bool> started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    server.Started += (s, e) => started.TrySetResult(true);
+                    Task run = server.RunAsync(cts.Token);
+                    await Task.WhenAny(started.Task, run, Task.Delay(20000)).ConfigureAwait(false);
+                    if (run.IsFaulted) throw run.Exception!.GetBaseException();
+                    Check.True(started.Task.IsCompleted, "server started");
+                    Check.NotNull(server.DataPlane, "data plane started");
+
+                    Administrator admin = new Administrator();
+                    admin.FirstName = "Data";
+                    admin.LastName = "Plane";
+                    admin.Email = "dp@example.com";
+                    await new AdministratorService(server.Database!, new IdentityOptions { PasswordIterations = 1000 }).CreateAsync(admin, "correct horse battery").ConfigureAwait(false);
+
+                    string rest = "http://127.0.0.1:" + settings.DataPlane.Rest.Port;
+                    string token;
+                    using (HttpRequestMessage issue = new HttpRequestMessage(HttpMethod.Post, rest + "/v1.0/token"))
+                    {
+                        issue.Headers.Add("x-email", "dp@example.com");
+                        issue.Headers.Add("x-password", "correct horse battery");
+                        using (HttpResponseMessage response = await http.SendAsync(issue).ConfigureAwait(false))
+                        {
+                            string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            Check.Equal(200, (int)response.StatusCode, "token issued on the REST data port: " + body);
+                            using (JsonDocument doc = JsonDocument.Parse(body))
+                            {
+                                token = doc.RootElement.GetProperty("token").GetString() ?? String.Empty;
+                            }
+
+                            Check.True(token.StartsWith(TokenCodec.Prefix, StringComparison.Ordinal), "token shape");
+                        }
+                    }
+
+                    using (HttpRequestMessage whoami = new HttpRequestMessage(HttpMethod.Get, rest + "/v1.0/whoami"))
+                    {
+                        whoami.Headers.Add("Authorization", "Bearer " + token);
+                        using (HttpResponseMessage response = await http.SendAsync(whoami).ConfigureAwait(false))
+                        {
+                            string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            Check.Equal(200, (int)response.StatusCode, "whoami on the data port: " + body);
+                            Check.True(body.Contains("dp@example.com", StringComparison.Ordinal), "whoami names the administrator");
+                        }
+                    }
+
+                    string management = "http://127.0.0.1:" + settings.Management.Port;
+                    using (HttpRequestMessage details = new HttpRequestMessage(HttpMethod.Get, management + "/v1.0/token/details"))
+                    {
+                        details.Headers.Add("x-token", token);
+                        using (HttpResponseMessage response = await http.SendAsync(details).ConfigureAwait(false))
+                        {
+                            Check.Equal(200, (int)response.StatusCode, "the same token works on the management port");
+                        }
+                    }
+
+                    using (HttpResponseMessage bad = await http.GetAsync(rest + "/v1.0/token").ConfigureAwait(false))
+                    {
+                        Check.Equal(401, (int)bad.StatusCode, "token validation without a token");
+                    }
+
+                    await ExpectUnavailableAsync(http, rest + "/v1.0/containers").ConfigureAwait(false);
+                    await ExpectUnavailableAsync(http, "http://127.0.0.1:" + settings.DataPlane.S3.Port + "/").ConfigureAwait(false);
+                    await ExpectUnavailableAsync(http, "http://127.0.0.1:" + settings.DataPlane.Websockets.Port + "/").ConfigureAwait(false);
+                    await ExpectUnavailableAsync(http, "http://127.0.0.1:" + settings.DataPlane.McpHttp.Port + "/mcp").ConfigureAwait(false);
+                    await ExpectClosedAsync(settings.DataPlane.Resp.Port, "RESP").ConfigureAwait(false);
+                    await ExpectClosedAsync(settings.DataPlane.McpTcp.Port, "MCP over TCP").ConfigureAwait(false);
+
+                    using (HttpResponseMessage ready = await http.GetAsync(management + "/v1.0/api/ready").ConfigureAwait(false))
+                    {
+                        string body = await ready.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        Check.True(body.Contains("\"name\":\"dataplane\"", StringComparison.Ordinal), "readiness reports the data plane: " + body);
+                    }
+
+                    cts.Cancel();
+                    await Task.WhenAny(run, Task.Delay(20000)).ConfigureAwait(false);
+                    Check.True(run.IsCompleted, "server stopped");
+                    if (run.IsFaulted) throw run.Exception!.GetBaseException();
+                    await ExpectRefusedAsync(settings.DataPlane.Rest.Port).ConfigureAwait(false);
+                }
+            }
+        }
+
+        private static async Task ExpectUnavailableAsync(HttpClient http, string url)
+        {
+            using (HttpResponseMessage response = await http.GetAsync(url).ConfigureAwait(false))
+            {
+                string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                Check.Equal(503, (int)response.StatusCode, url + " fails closed: " + body);
+                Check.True(body.Contains("SurfaceUnavailable", StringComparison.Ordinal), url + " says why");
+            }
+        }
+
+        private static async Task ExpectClosedAsync(int port, string name)
+        {
+            using (TcpClient client = new TcpClient())
+            {
+                await client.ConnectAsync("127.0.0.1", port).ConfigureAwait(false);
+                NetworkStream stream = client.GetStream();
+                byte[] ping = System.Text.Encoding.ASCII.GetBytes("*1\r\n$4\r\nPING\r\n");
+                try
+                {
+                    await stream.WriteAsync(ping).ConfigureAwait(false);
+                    byte[] buffer = new byte[64];
+                    using (CancellationTokenSource limit = new CancellationTokenSource(5000))
+                    {
+                        int read = await stream.ReadAsync(buffer, limit.Token).ConfigureAwait(false);
+                        Check.Equal(0, read, name + " connection closed without an answer");
+                    }
+                }
+                catch (System.IO.IOException)
+                {
+                }
+            }
+        }
+
+        private static async Task ExpectRefusedAsync(int port)
+        {
+            using (TcpClient client = new TcpClient())
+            {
+                try
+                {
+                    await client.ConnectAsync("127.0.0.1", port).ConfigureAwait(false);
+                }
+                catch (SocketException)
+                {
+                    return;
+                }
+            }
+
+            throw new Exception("Assertion failed: the REST data port still accepts after shutdown");
+        }
+
+        private static WardenSettings NewSettings(int nodePort)
+        {
+            WardenSettings settings = new WardenSettings();
+            settings.Management.Port = WardenTestPorts.Free();
+            settings.Backend.NodeHostname = "127.0.0.1";
+            settings.Backend.RestPort = nodePort;
+            settings.Backend.S3Port = nodePort;
+            settings.Backend.WebsocketsPort = nodePort;
+            settings.Backend.McpHttpPort = nodePort;
+            settings.Backend.McpTcpPort = nodePort;
+            settings.Backend.RespPort = nodePort;
+            settings.Backend.HealthCheckTimeoutMs = 500;
+            settings.DataPlane.Rest.Port = WardenTestPorts.Free();
+            settings.DataPlane.S3.Port = WardenTestPorts.Free();
+            settings.DataPlane.Websockets.Port = WardenTestPorts.Free();
+            settings.DataPlane.McpHttp.Port = WardenTestPorts.Free();
+            settings.DataPlane.McpTcp.Port = WardenTestPorts.Free();
+            settings.DataPlane.Resp.Port = WardenTestPorts.Free();
+            settings.Shutdown.ReadinessGraceMs = 0;
+            settings.Security.AllowSecretsWithoutTls = true;
+            settings.Auth.TokenEncryptionKey = KeyMaterial.Generate();
+            settings.Auth.SecretEncryptionKey = KeyMaterial.Generate();
+            settings.Logging.FileLogging = false;
+            settings.Logging.ConsoleLogging = false;
+            settings.Database.Filename = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "warden-test", "dp-" + Guid.NewGuid().ToString("N") + ".db");
+            return settings;
+        }
+    }
+}
