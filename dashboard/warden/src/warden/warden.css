@@ -1,0 +1,274 @@
+/*
+ * Warden-only styles. Every value is a design token from index.css, so light, dark, and the pseudo locales
+ * behave like the rest of the dashboard. Nothing here overrides a PepperX class except where noted.
+ */
+
+/* ------------------------------------------------------------------ shell */
+
+.warden-topbar {
+  gap: var(--spacing-lg);
+}
+
+.warden-topbar-context {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.warden-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  max-width: 320px;
+  padding: 2px var(--spacing-sm);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-alt);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+
+.warden-chip-label {
+  color: var(--color-text-muted);
+}
+
+.warden-chip-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-text);
+}
+
+.warden-tenant-form {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.warden-tenant-form input {
+  width: 140px;
+  font-family: var(--font-mono);
+}
+
+.warden-topbar-context > * {
+  flex-shrink: 0;
+}
+
+.warden-principal .warden-chip-value {
+  max-width: 200px;
+}
+
+/* Below 1440 px the topbar drops what is shown elsewhere: the health word (the dot stays, with its title), the
+   server label, and the principal chip (the role badge stays; the principal is on Home and Server). */
+@media (max-width: 1439px) {
+  .warden-topbar .topbar-health-label,
+  .warden-topbar .topbar-endpoint-label,
+  .warden-topbar .warden-principal {
+    display: none;
+  }
+}
+
+.health-dot.is-checking {
+  background-color: var(--color-text-muted);
+}
+
+.health-dot.is-unhealthy {
+  background-color: var(--color-warning);
+}
+
+.sidebar-link.is-pending {
+  opacity: 0.6;
+}
+
+.warden-sidebar-footer {
+  padding: var(--spacing-sm) var(--spacing-md);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.warden-restoring {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+}
+
+/* ------------------------------------------------------------------ login */
+
+.warden-login {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: var(--spacing-lg);
+  background-color: var(--color-background);
+}
+
+.warden-login-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  width: min(440px, 100%);
+  padding: var(--spacing-xl);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-md);
+}
+
+.warden-login-method {
+  align-self: flex-start;
+}
+
+.warden-login-servers {
+  font-size: var(--font-size-sm);
+}
+
+.warden-dev-credentials {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+}
+
+.warden-secret-input {
+  display: flex;
+  align-items: stretch;
+  gap: var(--spacing-xs);
+}
+
+.warden-secret-input input {
+  flex: 1 1 auto;
+}
+
+.warden-required {
+  margin-inline-start: var(--spacing-xs);
+  color: var(--color-danger);
+  font-size: var(--font-size-xs);
+}
+
+/* ------------------------------------------------------------------ tables and forms */
+
+.warden-table-search {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.warden-table-search input {
+  width: 220px;
+}
+
+.warden-column-selector {
+  position: relative;
+}
+
+.warden-column-menu {
+  position: absolute;
+  inset-inline-end: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-width: 200px;
+  margin-top: var(--spacing-xs);
+  padding: var(--spacing-sm);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-md);
+}
+
+.warden-multiselect {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--spacing-xs) var(--spacing-md);
+  max-height: 220px;
+  overflow: auto;
+  padding: var(--spacing-sm);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--spacing-md);
+}
+
+.warden-section-header {
+  margin-bottom: var(--spacing-md);
+}
+
+.warden-embedded {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+}
+
+.warden-follow-on {
+  padding-top: 0;
+}
+
+.sort-header.is-active {
+  color: var(--color-text);
+}
+
+/* Card content gets the same inset as `.card-padded` in the PepperX views; the activity chart pads itself. */
+.app-content .card > :not(.card-header):not(.activity-chart) {
+  margin: var(--spacing-md) var(--spacing-lg);
+}
+
+/* ------------------------------------------------------------------ API explorer */
+
+.explorer-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  gap: var(--spacing-lg);
+  align-items: start;
+}
+
+.explorer-list {
+  max-height: 70vh;
+  margin: var(--spacing-sm) 0 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.explorer-operation {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  width: 100%;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  justify-content: flex-start;
+  text-align: start;
+}
+
+.explorer-operation:hover,
+.explorer-operation.is-active {
+  background-color: var(--color-surface-hover);
+}
+
+.code-block {
+  margin: 0;
+  padding: var(--spacing-sm);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-alt);
+  font-size: var(--font-size-sm);
+  white-space: pre-wrap;
+}
+
+@media (max-width: 960px) {
+  .explorer-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .warden-topbar-context .warden-chip {
+    display: none;
+  }
+}

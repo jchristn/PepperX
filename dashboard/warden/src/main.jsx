@@ -1,5 +1,5 @@
 /**
- * Entry point.
+ * Entry point for Warden's dashboard.
  *
  * i18n is imported before the app so the first paint is already translated, and the theme is applied
  * to the document element before React mounts to avoid a flash of the wrong palette.
@@ -12,6 +12,7 @@ import { BrowserRouter } from 'react-router-dom';
 import './i18n/index.js';
 import './index.css';
 import './styles/components.css';
+import './warden/warden.css';
 import App from './App.jsx';
 import { loadRuntimeConfig } from '@utils/runtimeConfig.js';
 
