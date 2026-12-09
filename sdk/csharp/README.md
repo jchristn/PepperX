@@ -11,7 +11,8 @@ server's `ApiErrorEnum` classification and HTTP status code, so you branch on va
 parsing message text.
 
 PepperX is unauthenticated by design. It is backend infrastructure, and access control belongs to
-the application in front of it. There are no credentials to configure.
+the application in front of it. Against a bare node there are no credentials to configure; to reach
+PepperX through PepperX.Warden, see [Authenticating through Warden](#authenticating-through-warden).
 
 ## Install
 
@@ -584,6 +585,31 @@ Enum values the SDK does not know read as `null` instead of failing. The setting
 ServerSettings updated = await client.UpdateSettingsAsync(new SettingsUpdateRequest { AnalyticsCaptureKeys = false });
 // updated.AppliedLive: Analytics.CaptureKeys
 ```
+
+## Authenticating through Warden
+
+PepperX.Warden adds authentication, roles, and tenants in front of PepperX. Authentication is off by
+default; pass `PepperXAuthOptions` to turn it on:
+
+```csharp
+// A user session: signs in with POST /v1.0/token and refreshes before the token expires.
+PepperXRestClient client = new PepperXRestClient("http://127.0.0.1:8000", PepperXAuthOptions.FromLogin("ada@example.com", password, tenantId));
+
+// Other modes.
+PepperXAuthOptions.FromToken(token, tenantId);                      // fixed bearer token
+PepperXAuthOptions.FromCredentialSession(accessKey, secretKey);     // credential exchanged for a session
+PepperXAuthOptions.FromAccessKey(accessKey, secretKey, tenantId);   // x-access-key and x-secret-key
+PepperXAuthOptions.FromSignedRequests(accessKey, secretKey, tenantId); // HMAC-SHA256 signed requests
+
+// The WebSocket client can share the REST client's session.
+PepperXWebsocketClient ws = new PepperXWebsocketClient("ws://127.0.0.1:8002/", client.Authenticator!);
+```
+
+`TenantId` is sent as `x-tenant-guid`. Token helpers call Warden's token routes directly:
+`IssueTokenAsync`, `IssueCredentialTokenAsync`, `RefreshTokenAsync`, `RevokeTokenAsync`,
+`ValidateTokenAsync`, `TokenDetailsAsync`, `WhoAmIAsync`, and `LogoutAsync`. `PepperXRequestSigner`
+exposes the signing function on its own; it matches Warden's signer byte for byte (checked against
+`sdk/fixtures/auth/signing-vectors.json`, which Warden's test suite generates).
 
 ## Other protocols
 

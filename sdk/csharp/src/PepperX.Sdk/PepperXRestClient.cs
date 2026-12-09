@@ -16,7 +16,9 @@ namespace PepperX.Sdk
 
     /// <summary>
     /// Typed client for the PepperX native REST API. Every method returns a typed object rather than a raw
-    /// response body. PepperX is unauthenticated by design, so no credentials are required.
+    /// response body. PepperX is unauthenticated by design, so no credentials are required against a bare node; pass
+    /// <see cref="PepperXAuthOptions"/> (or a shared <see cref="PepperXAuthenticator"/>) to reach PepperX through
+    /// PepperX.Warden.
     /// This type is thread-safe and intended to be created once and reused.
     /// </summary>
     public sealed partial class PepperXRestClient : IDisposable, IPepperXCommandClient
@@ -34,6 +36,17 @@ namespace PepperX.Sdk
             }
         }
 
+        /// <summary>
+        /// The authenticator applied to every request, or null when the client sends no credentials.
+        /// </summary>
+        public PepperXAuthenticator? Authenticator
+        {
+            get
+            {
+                return _Auth;
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -41,6 +54,8 @@ namespace PepperX.Sdk
         private readonly string _BaseUrl;
         private readonly HttpClient _Http;
         private readonly bool _OwnsHttp;
+        private readonly PepperXAuthenticator? _Auth;
+        private readonly bool _OwnsAuth;
         private bool _Disposed;
 
         #endregion
@@ -77,6 +92,59 @@ namespace PepperX.Sdk
             _OwnsHttp = false;
         }
 
+        /// <summary>
+        /// Instantiate a client that authenticates to PepperX.Warden. Session tokens are issued and refreshed through the
+        /// token routes at <see cref="PepperXAuthOptions.TokenBaseUrl"/>, or at <paramref name="baseUrl"/> when it is null.
+        /// </summary>
+        /// <param name="baseUrl">Base URL, for example <c>http://127.0.0.1:8000</c>.</param>
+        /// <param name="auth">Authentication options; null or <see cref="PepperXAuthModeEnum.None"/> sends no credentials.</param>
+        /// <param name="timeout">Request timeout. Default 100 seconds.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="baseUrl"/> is null or empty.</exception>
+        /// <exception cref="ArgumentException">The options are incomplete for their mode.</exception>
+        public PepperXRestClient(string baseUrl, PepperXAuthOptions? auth, TimeSpan? timeout = null)
+            : this(baseUrl, timeout)
+        {
+            if (auth != null && auth.Mode != PepperXAuthModeEnum.None)
+            {
+                _Auth = new PepperXAuthenticator(auth, _BaseUrl, _Http);
+                _OwnsAuth = true;
+            }
+        }
+
+        /// <summary>
+        /// Instantiate a client that uses a shared authenticator, for example one also used by a
+        /// <see cref="PepperXWebsocketClient"/>. The authenticator is not disposed by this instance.
+        /// </summary>
+        /// <param name="baseUrl">Base URL.</param>
+        /// <param name="authenticator">Authenticator.</param>
+        /// <param name="timeout">Request timeout. Default 100 seconds.</param>
+        /// <exception cref="ArgumentNullException">An argument is null.</exception>
+        public PepperXRestClient(string baseUrl, PepperXAuthenticator authenticator, TimeSpan? timeout = null)
+            : this(baseUrl, timeout)
+        {
+            _Auth = authenticator ?? throw new ArgumentNullException(nameof(authenticator));
+            _OwnsAuth = false;
+        }
+
+        /// <summary>
+        /// Instantiate an authenticating client over a caller-supplied <see cref="HttpClient"/>, which is not disposed by
+        /// this instance.
+        /// </summary>
+        /// <param name="baseUrl">Base URL.</param>
+        /// <param name="httpClient">HTTP client to use.</param>
+        /// <param name="auth">Authentication options; null or <see cref="PepperXAuthModeEnum.None"/> sends no credentials.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="baseUrl"/> or <paramref name="httpClient"/> is null.</exception>
+        /// <exception cref="ArgumentException">The options are incomplete for their mode.</exception>
+        public PepperXRestClient(string baseUrl, HttpClient httpClient, PepperXAuthOptions? auth)
+            : this(baseUrl, httpClient)
+        {
+            if (auth != null && auth.Mode != PepperXAuthModeEnum.None)
+            {
+                _Auth = new PepperXAuthenticator(auth, _BaseUrl, _Http);
+                _OwnsAuth = true;
+            }
+        }
+
         #endregion
 
         #region Public-Methods-Health
@@ -90,7 +158,8 @@ namespace PepperX.Sdk
         {
             try
             {
-                using (HttpResponseMessage response = await _Http.GetAsync(Path("/v1.0/api/health"), token).ConfigureAwait(false))
+                using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, Path("/v1.0/api/health")))
+                using (HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false))
                 {
                     return response.IsSuccessStatusCode;
                 }
@@ -160,7 +229,7 @@ namespace PepperX.Sdk
         public async Task<bool> ContainerExistsAsync(string name, CancellationToken token = default)
         {
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Head, Path("/v1.0/containers/" + Escape(name))))
-            using (HttpResponseMessage response = await _Http.SendAsync(request, token).ConfigureAwait(false))
+            using (HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false))
             {
                 return response.StatusCode != HttpStatusCode.NotFound;
             }
@@ -226,7 +295,7 @@ namespace PepperX.Sdk
         {
             string path = Path("/v1.0/containers/" + Escape(name)) + (force ? "?force=true" : String.Empty);
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Delete, path))
-            using (HttpResponseMessage response = await _Http.SendAsync(request, token).ConfigureAwait(false))
+            using (HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false))
             {
                 await EnsureSuccessAsync(response, token).ConfigureAwait(false);
             }
@@ -360,7 +429,7 @@ namespace PepperX.Sdk
         private async Task<ObjectReadResult?> ReadObjectCoreAsync(string container, string keyQuery, CancellationToken token)
         {
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, ObjectPath(container, keyQuery)))
-            using (HttpResponseMessage response = await _Http.SendAsync(request, token).ConfigureAwait(false))
+            using (HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false))
             {
                 if (response.StatusCode == HttpStatusCode.NotFound) return null;
                 await EnsureSuccessAsync(response, token).ConfigureAwait(false);
@@ -411,7 +480,7 @@ namespace PepperX.Sdk
         private async Task<Stream?> OpenObjectCoreAsync(string container, string keyQuery, CancellationToken token)
         {
             HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, ObjectPath(container, keyQuery));
-            HttpResponseMessage response = await _Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
 
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
@@ -575,7 +644,7 @@ namespace PepperX.Sdk
         private async Task<bool> ObjectExistsCoreAsync(string container, string keyQuery, CancellationToken token)
         {
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Head, ObjectPath(container, keyQuery)))
-            using (HttpResponseMessage response = await _Http.SendAsync(request, token).ConfigureAwait(false))
+            using (HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false))
             {
                 return response.StatusCode != HttpStatusCode.NotFound;
             }
@@ -610,7 +679,7 @@ namespace PepperX.Sdk
         private async Task<bool> DeleteObjectCoreAsync(string container, string keyQuery, CancellationToken token)
         {
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Delete, ObjectPath(container, keyQuery)))
-            using (HttpResponseMessage response = await _Http.SendAsync(request, token).ConfigureAwait(false))
+            using (HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false))
             {
                 if (response.StatusCode == HttpStatusCode.NotFound) return false;
                 await EnsureSuccessAsync(response, token).ConfigureAwait(false);
@@ -808,7 +877,7 @@ namespace PepperX.Sdk
             if (String.IsNullOrEmpty(container)) throw new ArgumentNullException(nameof(container));
             if (String.IsNullOrEmpty(name)) throw new ArgumentNullException(nameof(name));
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, Path("/v1.0/containers/" + Escape(container) + "/indexes/" + Escape(name))))
-            using (HttpResponseMessage response = await _Http.SendAsync(request, token).ConfigureAwait(false))
+            using (HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false))
             {
                 if (response.StatusCode == HttpStatusCode.NotFound) return null;
                 await EnsureSuccessAsync(response, token).ConfigureAwait(false);
@@ -832,7 +901,7 @@ namespace PepperX.Sdk
         {
             string path = Path("/v1.0/admin/restart") + (confirmDataLoss ? "?confirmDataLoss=true" : String.Empty);
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, path))
-            using (HttpResponseMessage response = await _Http.SendAsync(request, token).ConfigureAwait(false))
+            using (HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false))
             {
                 await EnsureSuccessAsync(response, token).ConfigureAwait(false);
             }
@@ -867,7 +936,7 @@ namespace PepperX.Sdk
             if (count.HasValue) path += "&count=" + count.Value.ToString(CultureInfo.InvariantCulture);
 
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, path))
-            using (HttpResponseMessage response = await _Http.SendAsync(request, token).ConfigureAwait(false))
+            using (HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false))
             {
                 if (response.StatusCode == HttpStatusCode.NotFound) return null;
                 await EnsureSuccessAsync(response, token).ConfigureAwait(false);
@@ -1032,7 +1101,7 @@ namespace PepperX.Sdk
         public async Task<bool> DeleteBackupAsync(string id, CancellationToken token = default)
         {
             using (HttpRequestMessage message = new HttpRequestMessage(HttpMethod.Delete, Path("/v1.0/backups/" + Escape(id))))
-            using (HttpResponseMessage response = await _Http.SendAsync(message, token).ConfigureAwait(false))
+            using (HttpResponseMessage response = await SendRawAsync(message, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false))
             {
                 if (response.StatusCode == HttpStatusCode.NotFound) return false;
                 await EnsureSuccessAsync(response, token).ConfigureAwait(false);
@@ -1067,6 +1136,7 @@ namespace PepperX.Sdk
         public void Dispose()
         {
             if (_Disposed) return;
+            if (_OwnsAuth) _Auth!.Dispose();
             if (_OwnsHttp) _Http.Dispose();
             _Disposed = true;
         }
@@ -1169,9 +1239,39 @@ namespace PepperX.Sdk
                 content.Headers.TryAddWithoutValidation("x-pepperx-no-expiry", "true");
         }
 
+        private async Task<HttpResponseMessage> SendRawAsync(HttpRequestMessage request, HttpCompletionOption completion, CancellationToken token)
+        {
+            if (_Auth == null) return await _Http.SendAsync(request, completion, token).ConfigureAwait(false);
+
+            if (request.RequestUri != null && !request.RequestUri.IsAbsoluteUri) request.RequestUri = new Uri(new Uri(_BaseUrl + "/"), request.RequestUri);
+            await _Auth.ApplyAsync(request, token).ConfigureAwait(false);
+            HttpResponseMessage response = await _Http.SendAsync(request, completion, token).ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.Unauthorized) _Auth.Invalidate(SentToken(request));
+            return response;
+        }
+
+        private static string? SentToken(HttpRequestMessage request)
+        {
+            IEnumerable<string>? values;
+            if (request.Headers.TryGetValues("x-token", out values))
+            {
+                foreach (string value in values) return value;
+            }
+
+            if (request.Headers.TryGetValues("Authorization", out values))
+            {
+                foreach (string value in values)
+                {
+                    if (value.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) return value.Substring(7);
+                }
+            }
+
+            return null;
+        }
+
         private async Task<T> SendAsync<T>(HttpRequestMessage request, CancellationToken token)
         {
-            using (HttpResponseMessage response = await _Http.SendAsync(request, token).ConfigureAwait(false))
+            using (HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false))
             {
                 await EnsureSuccessAsync(response, token).ConfigureAwait(false);
                 string body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
@@ -1182,7 +1282,7 @@ namespace PepperX.Sdk
 
         private async Task<T?> SendOrNullAsync<T>(HttpRequestMessage request, CancellationToken token) where T : class
         {
-            using (HttpResponseMessage response = await _Http.SendAsync(request, token).ConfigureAwait(false))
+            using (HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false))
             {
                 if (response.StatusCode == HttpStatusCode.NotFound) return null;
                 await EnsureSuccessAsync(response, token).ConfigureAwait(false);
@@ -1192,7 +1292,7 @@ namespace PepperX.Sdk
             }
         }
 
-        private static async Task EnsureSuccessAsync(HttpResponseMessage response, CancellationToken token)
+        internal static async Task EnsureSuccessAsync(HttpResponseMessage response, CancellationToken token)
         {
             if (response.IsSuccessStatusCode) return;
 
