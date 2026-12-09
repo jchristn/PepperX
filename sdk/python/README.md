@@ -572,6 +572,117 @@ ws = AsyncPepperXWebsocketClient("ws://127.0.0.1:8002/", auth=client.auth)
 signing function on its own; it matches Warden's signer byte for byte (checked against
 `sdk/fixtures/auth/signing-vectors.json`, which Warden's test suite generates).
 
+## Managing Warden
+
+`WardenManagementClient` (and `AsyncWardenManagementClient`, the same surface with `await` and
+`async for`) talks to Warden's management port. It takes the same `auth` as the other clients, with
+its token routes on the management port, or an admin API key (`x-api-key`, management port only):
+
+```python
+from pepperx import WardenManagementClient
+
+# The bootstrap administrator signs in without a tenant.
+warden = WardenManagementClient("http://127.0.0.1:9000", auth={"email": "admin@example.com", "password": password})
+
+# Or an admin API key from Warden's settings (not together with auth).
+warden = WardenManagementClient("http://127.0.0.1:9000", api_key=admin_key)
+
+print(warden.health().status, warden.ready().ready, warden.who_am_i().principal_type)
+```
+
+System collections hang off the client (`accounts`, `administrators`, `tenants`, `audit`,
+`request_history`); a tenant's collections hang off `warden.tenant(tenant_id)`: `users`,
+`credentials`, `sessions`, `roles`, `permissions`, `role_permission_maps`, `user_role_assignments`,
+`user_role_maps`, `credential_scope_assignments`, `audit`, and `containers`. Records, requests, and
+queries are typed and named `Warden...`; a request sends only the fields you set, so an update
+changes only those.
+
+```python
+from pepperx import (
+    WardenCredentialRequest, WardenCredentialScopeAssignmentRequest, WardenTenantRequest,
+    WardenUserRequest, WardenUserRoleAssignmentRequest,
+)
+
+tenant = warden.tenants.create(WardenTenantRequest(name="acme"))
+acme = warden.tenant(tenant.id)
+user = acme.users.create(WardenUserRequest(email="ada@acme.test", password=password, first_name="Ada"))
+acme.user_role_assignments.create(
+    WardenUserRoleAssignmentRequest(user_id=user.id, role_name="TenantAdmin", resource_scope="tenant")
+)
+acme.users.update(user.id, WardenUserRequest(first_name="Augusta"))
+print(acme.users.permissions(user.id).roles)
+```
+
+Every collection has `list(query)` (`GET` with query parameters), `enumerate(query)` (`POST
+.../enumerate` with a body), and `all(query)`, which yields every record by following continuation
+tokens. `read(id)` returns None when the record does not exist; `create`, `update`, and `delete`
+raise on errors, a missing record included.
+
+```python
+from pepperx import WardenEnumerationQuery
+
+page = acme.users.list(WardenEnumerationQuery(max_results=2))
+while True:
+    print([u.email for u in page.objects])
+    if page.end_of_results or not page.continuation_token:
+        break
+    page = acme.users.enumerate(WardenEnumerationQuery(max_results=2, continuation_token=page.continuation_token))
+
+emails = [u.email for u in acme.users.all()]
+```
+
+A credential's secret key is shown once, when it is created or rotated; afterwards only
+`secret_key_last4` is returned. A credential needs a scope assignment (and its owner's rights) to do
+anything:
+
+```python
+secret = acme.credentials.create(WardenCredentialRequest(user_id=user.id, name="ci", auth_mode="signedRequest"))
+acme.credential_scope_assignments.create(
+    WardenCredentialScopeAssignmentRequest(credential_id=secret.credential.id, role_name="TenantAdmin", resource_scope="tenant")
+)
+store = PepperXClient(
+    "http://127.0.0.1:8000",
+    auth={"access_key": secret.credential.access_key, "secret_key": secret.secret_key, "tenant_id": tenant.id, "sign": True},
+)
+rotated = acme.credentials.rotate(secret.credential.id)   # the old secret stops working
+```
+
+Nukes delete everything a tenant or user owns. A tenant nuke takes the tenant ID a second time as
+the confirmation, which the client never fills in for you; it is for system administrators only. A
+user nuke needs a system administrator or one of the tenant's `is_tenant_admin` users.
+
+```python
+acme.users.nuke(user.id)                                  # with its credentials, sessions, and assignments
+result = warden.tenants.nuke(tenant.id, confirm=tenant.id)
+print(result.containers_deleted, result.users_deleted)
+```
+
+Only system administrators (an administrator, an admin API key, or a user with `is_admin`) may set
+a user's `is_admin`. `is_tenant_admin` may be set by system administrators and by the tenant's own
+`is_tenant_admin` users; the `TenantAdmin` role is not enough, and a credential never inherits
+either flag.
+
+Management errors raise `WardenError`, a `PepperXError` with `code` (Warden's error string, such as
+`AuthorizationDenied`, `Protected`, or `ConfirmationRequired`), `status_code`, `error_type` from the
+status (`FORBIDDEN` for 403, `NOT_FOUND`, `CONFLICT`, and so on), `message`, `request_id`,
+`trace_id`, and the raw `details`. A partial tenant nuke raises `TenantNukeIncomplete` with the
+partial result in `nuke_result`.
+
+```python
+from pepperx import ApiError, WardenError
+
+try:
+    acme.users.delete(user_id)
+except WardenError as exc:
+    if exc.error_type == ApiError.FORBIDDEN:
+        print(exc.code, exc.details)
+```
+
+The client also covers `audit` (`delete_matching`, `prune`), `request_history` (`summary`,
+`delete_matching`), `container_findings`, `get_settings`, `update_settings`, `restart`, and the
+token helpers (`issue_token`, `refresh_token`, `validate_token`, `token_details`, `logout`, and the
+rest).
+
 ## Other protocols
 
 PepperX also speaks S3, Redis RESP, and MCP. Those surfaces are best consumed with their standard
@@ -592,3 +703,15 @@ python examples/console.py    # narrated end-to-end walkthrough
 python examples/datatypes.py  # data types, commands, transactions, and backups (either mode)
 ruff check . && mypy pepperx
 ```
+
+The Warden tests (`tests/test_warden_live.py`) start their own Memory-mode PepperX node and Warden
+on free ports on 127.0.0.1, with SQLite in a temporary directory, once per run, and stop them at
+the end. They need `dotnet` on PATH and the repository's `src` directory, and build
+`src/PepperX.Server` and `src/PepperX.Warden.Server` first. Environment variables:
+
+| Variable | Effect |
+|---|---|
+| `PEPPERX_WARDEN_TESTS=0` | Skip the Warden tests (they also skip when `dotnet` is not on PATH) |
+| `PEPPERX_WARDEN_SKIP_BUILD=1` | Run the already-built binaries without `dotnet build` |
+| `PEPPERX_WARDEN_DLL` | Path of `PepperX.Warden.dll` to run instead of building |
+| `PEPPERX_NODE_DLL` | Path of `PepperX.Server.dll` to run instead of building |

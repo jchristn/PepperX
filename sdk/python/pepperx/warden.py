@@ -1,0 +1,1064 @@
+"""Clients for PepperX.Warden's management API.
+
+Two clients are provided with the same surface: :class:`WardenManagementClient` (synchronous) and
+:class:`AsyncWardenManagementClient`. Both build every request with the same code (a :class:`_Call` per operation) and
+differ only in how they send it. Collections hang off the client (``accounts``, ``administrators``, ``tenants``,
+``audit``, ``request_history``) and off a tenant scope (``client.tenant(tenant_id).users`` and so on).
+
+Example:
+    >>> from pepperx import WardenManagementClient, WardenTenantRequest
+    >>> with WardenManagementClient("http://127.0.0.1:9000", api_key=admin_key) as warden:
+    ...     tenant = warden.tenants.create(WardenTenantRequest(name="acme"))
+    ...     for user in warden.tenant(tenant.id).users.all():
+    ...         print(user.email)
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from collections.abc import AsyncIterator, Generator, Iterator, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Callable, Generic, TypeVar, cast
+from urllib.parse import quote
+
+import httpx
+
+from .auth import (
+    DETAILS_PATH,
+    REFRESH_PATH,
+    TOKEN_PATH,
+    WHOAMI_PATH,
+    AuthLike,
+    PepperXAuth,
+    TokenDetails,
+    TokenResult,
+    build_auth,
+    token_issue_request,
+    token_request,
+)
+from .errors import PepperXError, WardenError, error_type_for_status
+from .models import ApiError
+from .warden_models import (
+    WardenAccount,
+    WardenAccountRequest,
+    WardenAdministrator,
+    WardenAdministratorRequest,
+    WardenAuditQuery,
+    WardenAuditRecord,
+    WardenContainer,
+    WardenCredential,
+    WardenCredentialRequest,
+    WardenCredentialScopeAssignment,
+    WardenCredentialScopeAssignmentRequest,
+    WardenCredentialSecret,
+    WardenEffectivePermissions,
+    WardenEnumerationQuery,
+    WardenEnumerationResult,
+    WardenHealth,
+    WardenPermission,
+    WardenPermissionRequest,
+    WardenReadiness,
+    WardenReconcileFinding,
+    WardenRequestHistoryEntry,
+    WardenRequestHistoryQuery,
+    WardenRequestHistorySummary,
+    WardenRole,
+    WardenRolePermissionMap,
+    WardenRolePermissionMapRequest,
+    WardenRoleRequest,
+    WardenSession,
+    WardenSettingsUpdateResult,
+    WardenTenant,
+    WardenTenantNukeResult,
+    WardenTenantRequest,
+    WardenUser,
+    WardenUserNukeResult,
+    WardenUserRequest,
+    WardenUserRoleAssignment,
+    WardenUserRoleAssignmentRequest,
+    WardenUserRoleMap,
+    WardenUserRoleMapRequest,
+    format_utc,
+)
+
+T = TypeVar("T")
+R = TypeVar("R")
+QT = TypeVar("QT", WardenEnumerationQuery, WardenAuditQuery, WardenRequestHistoryQuery)
+
+
+_DEFAULT_TIMEOUT = 100.0
+API_KEY_HEADER = "x-api-key"
+"""The header that carries a Warden admin API key (management port only)."""
+
+
+# ------------------------------------------------------------------------------------------- shared request building
+
+
+@dataclass
+class _Call(Generic[T]):
+    """One management API operation: what to send and how to read the answer."""
+
+    method: str
+    path: str
+    parse: Callable[[httpx.Response], T]
+    params: dict[str, str] | None = None
+    body: Any = None
+    authenticated: bool = True
+    none_on_404: bool = False
+    accept: tuple[int, ...] = ()
+    request: httpx.Request | None = None
+
+    def finish(self, response: httpx.Response) -> T:
+        """Turn the response into the result, raising :class:`~pepperx.WardenError` for an error."""
+        if self.none_on_404 and response.status_code == 404:
+            return cast(T, None)
+        if not response.is_success and response.status_code not in self.accept:
+            raise warden_error(response)
+        return self.parse(response)
+
+
+def warden_error(response: httpx.Response) -> WardenError:
+    """Build a :class:`~pepperx.WardenError` from an error response (``{error, message, requestId, ...}``)."""
+    body = response.text
+    payload: Any = None
+    if body:
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            payload = None
+    if not isinstance(payload, Mapping):
+        payload = {}
+    code = payload.get("error") or payload.get("Error") or error_type_for_status(response.status_code).value
+    message = payload.get("message") or payload.get("Message") or f"Request failed with status {response.status_code}."
+    return WardenError(
+        response.status_code,
+        str(code),
+        str(message),
+        request_id=payload.get("requestId") or response.headers.get("x-request-id"),
+        trace_id=payload.get("traceId"),
+        details=payload.get("details"),
+        body=body or None,
+    )
+
+
+def _segment(value: str) -> str:
+    if not value:
+        raise ValueError("An ID is required.")
+    return quote(value, safe="")
+
+
+def _none(response: httpx.Response) -> None:
+    return None
+
+
+def _json(response: httpx.Response) -> Any:
+    return response.json()
+
+
+def _record(parse: Callable[[Mapping[str, Any]], T]) -> Callable[[httpx.Response], T]:
+    return lambda response: parse(response.json())
+
+
+def _page(parse: Callable[[Mapping[str, Any]], T]) -> Callable[[httpx.Response], WardenEnumerationResult[T]]:
+    return lambda response: WardenEnumerationResult.parse(response.json(), parse)
+
+
+def _deleted_count(response: httpx.Response) -> int:
+    payload = response.json()
+    return int(payload.get("deletedCount", payload.get("DeletedCount", 0)) or 0)
+
+
+def _token_result(response: httpx.Response) -> TokenResult:
+    result = TokenResult.from_wire(response.json())
+    if not result.token:
+        raise PepperXError(
+            ApiError.INTERNAL_ERROR, response.status_code, "The token response carried no token.", response.text
+        )
+    return result
+
+
+def _next_query(query: QT, page: WardenEnumerationResult[Any]) -> QT | None:
+    """The query for the page after ``page``, or None when there is none (end, no token, empty, or a repeat)."""
+    token = page.continuation_token
+    if page.end_of_results or not token or not page.objects or token == query.continuation_token:
+        return None
+    return dataclasses.replace(query, continuation_token=token, skip=None)
+
+
+class _Ops(Generic[T, QT]):
+    """Request building for one collection at ``path`` whose records parse with ``parse``."""
+
+    def __init__(self, path: str, parse: Callable[[Mapping[str, Any]], T], query_type: type[QT]) -> None:
+        self.path = path
+        self.parse = parse
+        self.query_type: type[QT] = query_type
+
+    def item(self, record_id: str, suffix: str = "") -> str:
+        return f"{self.path}/{_segment(record_id)}{suffix}"
+
+    def list(self, query: QT | None) -> _Call[WardenEnumerationResult[T]]:
+        params = query.to_params() if query is not None else None
+        return _Call("GET", self.path, _page(self.parse), params=params)
+
+    def enumerate(self, query: QT | None) -> _Call[WardenEnumerationResult[T]]:
+        body = query.to_wire() if query is not None else {}
+        return _Call("POST", self.path + "/enumerate", _page(self.parse), body=body)
+
+    def read(self, record_id: str) -> _Call[T | None]:
+        return _Call("GET", self.item(record_id), _record(self.parse), none_on_404=True)
+
+    def create(self, request: Any) -> _Call[T]:
+        return _Call("PUT", self.path, _record(self.parse), body=request.to_wire())
+
+    def update(self, record_id: str, request: Any) -> _Call[T]:
+        return _Call("PUT", self.item(record_id), _record(self.parse), body=request.to_wire())
+
+    def delete(self, record_id: str) -> _Call[None]:
+        return _Call("DELETE", self.item(record_id), _none)
+
+    def first_query(self, query: QT | None) -> QT:
+        return dataclasses.replace(query) if query is not None else self.query_type()
+
+
+def _tenant_path(tenant_id: str, collection: str) -> str:
+    return f"/v1.0/tenants/{_segment(tenant_id)}/{collection}"
+
+
+def _effective(path: str) -> _Call[WardenEffectivePermissions]:
+    return _Call("GET", path, _record(WardenEffectivePermissions.from_wire))
+
+
+def _nuke_tenant(tenant_id: str, confirm: str) -> _Call[WardenTenantNukeResult]:
+    if not confirm:
+        raise ValueError("confirm is required: pass the tenant ID again to confirm the nuke.")
+    return _Call(
+        "DELETE",
+        f"/v1.0/tenants/{_segment(tenant_id)}/nuke",
+        _record(WardenTenantNukeResult.from_wire),
+        params={"confirm": confirm},
+    )
+
+
+def _summary_call(
+    bucket_minutes: int, from_utc: datetime, to_utc: datetime, query: WardenRequestHistoryQuery | None
+) -> _Call[WardenRequestHistorySummary]:
+    params = query.filter_params() if query is not None else {}
+    params.update(
+        {"bucketMinutes": str(int(bucket_minutes)), "fromUtc": format_utc(from_utc), "toUtc": format_utc(to_utc)}
+    )
+    return _Call(
+        "GET", REQUEST_HISTORY_PATH + "/summary", _record(WardenRequestHistorySummary.from_wire), params=params
+    )
+
+
+def _findings_call(
+    query: WardenEnumerationQuery | None, refresh: bool | None
+) -> _Call[WardenEnumerationResult[WardenReconcileFinding]]:
+    params = query.to_params() if query is not None else {}
+    if refresh is not None:
+        params["refresh"] = "true" if refresh else "false"
+    return _Call("GET", "/v1.0/containers/findings", _page(WardenReconcileFinding.from_wire), params=params)
+
+
+REQUEST_HISTORY_PATH = "/v1.0/api/request-history"
+
+_ACCOUNTS = _Ops("/v1.0/accounts", WardenAccount.from_wire, WardenEnumerationQuery)
+_ADMINS = _Ops("/v1.0/admins", WardenAdministrator.from_wire, WardenEnumerationQuery)
+_TENANTS = _Ops("/v1.0/tenants", WardenTenant.from_wire, WardenEnumerationQuery)
+_AUDIT = _Ops("/v1.0/audit", WardenAuditRecord.from_wire, WardenAuditQuery)
+_HISTORY = _Ops(REQUEST_HISTORY_PATH, WardenRequestHistoryEntry.from_wire, WardenRequestHistoryQuery)
+
+
+def _tenant_ops(
+    tenant_id: str, collection: str, parse: Callable[[Mapping[str, Any]], T]
+) -> _Ops[T, WardenEnumerationQuery]:
+    return _Ops(_tenant_path(tenant_id, collection), parse, WardenEnumerationQuery)
+
+
+def _audit_ops(tenant_id: str | None) -> _Ops[WardenAuditRecord, WardenAuditQuery]:
+    if tenant_id is None:
+        return _AUDIT
+    return _Ops(_tenant_path(tenant_id, "audit"), WardenAuditRecord.from_wire, WardenAuditQuery)
+
+
+class _ApiKeyAuth(httpx.Auth):
+    """Sends a Warden admin API key."""
+
+    def __init__(self, api_key: str) -> None:
+        self.api_key = api_key
+
+    def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
+        request.headers[API_KEY_HEADER] = self.api_key
+        yield request
+
+
+def _client_auth(
+    auth: AuthLike | None, api_key: str | None, base_url: str
+) -> tuple[PepperXAuth | None, httpx.Auth | None]:
+    if auth is not None and api_key:
+        raise ValueError("Pass auth or api_key, not both.")
+    if api_key:
+        return None, _ApiKeyAuth(api_key)
+    built = build_auth(auth, base_url)
+    return built, built
+
+
+# ------------------------------------------------------------------------------------------- synchronous
+
+
+class WardenListCollection(Generic[T, QT]):
+    """A collection that can be listed and enumerated, page by page or all at once."""
+
+    def __init__(self, client: WardenManagementClient, ops: _Ops[T, QT]) -> None:
+        self._client = client
+        self._ops: _Ops[T, QT] = ops
+
+    def list(self, query: QT | None = None) -> WardenEnumerationResult[T]:
+        """One page through ``GET <collection>`` with the query as query parameters."""
+        return self._client._run(self._ops.list(query))
+
+    def enumerate(self, query: QT | None = None) -> WardenEnumerationResult[T]:
+        """One page through ``POST <collection>/enumerate`` with the query as the body."""
+        return self._client._run(self._ops.enumerate(query))
+
+    def all(self, query: QT | None = None) -> Iterator[T]:
+        """Every record, following continuation tokens through ``enumerate``; stops at the end, a missing token, or
+        an empty page."""
+        current: QT | None = self._ops.first_query(query)
+        while current is not None:
+            page = self.enumerate(current)
+            yield from page.objects
+            current = _next_query(current, page)
+
+
+class WardenReadCollection(WardenListCollection[T, QT]):
+    """A collection whose records can also be read by ID."""
+
+    def read(self, record_id: str) -> T | None:
+        """Read one record, or None when it does not exist (404)."""
+        return self._client._run(self._ops.read(record_id))
+
+
+class WardenCollection(WardenReadCollection[T, WardenEnumerationQuery], Generic[T, R]):
+    """A collection with create (``PUT``), update (``PUT <id>``), and delete (``DELETE <id>``)."""
+
+    def create(self, request: R) -> T:
+        """Create a record."""
+        return self._client._run(self._ops.create(request))
+
+    def update(self, record_id: str, request: R) -> T:
+        """Update a record; fields left as None keep their values."""
+        return self._client._run(self._ops.update(record_id, request))
+
+    def delete(self, record_id: str) -> None:
+        """Delete a record. Raises :class:`~pepperx.WardenError` (``NotFound``) when it does not exist."""
+        self._client._run(self._ops.delete(record_id))
+
+
+class WardenTenantCollection(WardenCollection[WardenTenant, WardenTenantRequest]):
+    """Tenants (system administrators)."""
+
+    def nuke(self, tenant_id: str, confirm: str) -> WardenTenantNukeResult:
+        """Delete a tenant and everything in it: containers, users, credentials, roles, history, and audit.
+
+        ``confirm`` must repeat the tenant ID; it is sent as the ``confirm`` query parameter and never filled in for
+        you. A partial nuke raises :class:`~pepperx.WardenError` with code ``TenantNukeIncomplete`` and the partial
+        result in ``nuke_result``.
+        """
+        return self._client._run(_nuke_tenant(tenant_id, confirm))
+
+
+class WardenUserCollection(WardenCollection[WardenUser, WardenUserRequest]):
+    """A tenant's users."""
+
+    def nuke(self, user_id: str) -> WardenUserNukeResult:
+        """Delete a user with its credentials, sessions, assignments, and request history."""
+        return self._client._run(
+            _Call("DELETE", self._ops.item(user_id, "/nuke"), _record(WardenUserNukeResult.from_wire))
+        )
+
+    def revoke_sessions(self, user_id: str) -> None:
+        """Revoke every session of a user."""
+        self._client._run(_Call("DELETE", self._ops.item(user_id, "/sessions"), _none))
+
+    def permissions(self, user_id: str) -> WardenEffectivePermissions:
+        """A user's effective permissions."""
+        return self._client._run(_effective(self._ops.item(user_id, "/permissions")))
+
+
+class WardenCredentialCollection(WardenReadCollection[WardenCredential, WardenEnumerationQuery]):
+    """A tenant's credentials. The secret key is returned only by :meth:`create` and :meth:`rotate`."""
+
+    def create(self, request: WardenCredentialRequest) -> WardenCredentialSecret:
+        """Create a credential; the answer carries the secret key, which is never shown again."""
+        call = self._ops.create(request)
+        return self._client._run(
+            _Call(call.method, call.path, _record(WardenCredentialSecret.from_wire), body=call.body)
+        )
+
+    def update(self, credential_id: str, request: WardenCredentialRequest) -> WardenCredential:
+        """Update a credential; fields left as None keep their values."""
+        return self._client._run(self._ops.update(credential_id, request))
+
+    def delete(self, credential_id: str) -> None:
+        """Delete a credential."""
+        self._client._run(self._ops.delete(credential_id))
+
+    def rotate(self, credential_id: str) -> WardenCredentialSecret:
+        """Issue a new secret key; the old one stops working."""
+        path = self._ops.item(credential_id, "/rotate")
+        return self._client._run(_Call("POST", path, _record(WardenCredentialSecret.from_wire)))
+
+    def permissions(self, credential_id: str) -> WardenEffectivePermissions:
+        """A credential's effective permissions."""
+        return self._client._run(_effective(self._ops.item(credential_id, "/permissions")))
+
+
+class WardenSessionCollection(WardenListCollection[WardenSession, WardenEnumerationQuery]):
+    """A tenant's sessions."""
+
+    def revoke(self, session_id: str) -> None:
+        """Revoke one session."""
+        self._client._run(self._ops.delete(session_id))
+
+
+class WardenRoleCollection(WardenCollection[WardenRole, WardenRoleRequest]):
+    """A tenant's roles."""
+
+    def built_in(self) -> list[WardenRole]:
+        """The built-in roles (``TenantAdmin``, ``Editor``, ``Viewer``, and the rest)."""
+        call = _Call("GET", self._ops.path + "/builtin", _role_list)
+        return self._client._run(call)
+
+    def clone(self, role_id: str, request: WardenRoleRequest) -> WardenRole:
+        """Copy a role, with its permissions, into a new role."""
+        path = self._ops.item(role_id, "/clone")
+        return self._client._run(_Call("POST", path, _record(WardenRole.from_wire), body=request.to_wire()))
+
+
+def _role_list(response: httpx.Response) -> list[WardenRole]:
+    payload = response.json()
+    items = payload if isinstance(payload, list) else [payload]
+    return [WardenRole.from_wire(item) for item in items if isinstance(item, Mapping)]
+
+
+class WardenContainerCollection(WardenReadCollection[WardenContainer, WardenEnumerationQuery]):
+    """A tenant's containers in Warden's registry."""
+
+    def adopt(self, backend_name: str, name: str) -> WardenContainer:
+        """Register an existing backend container under ``name`` in this tenant."""
+        body = {"backendName": backend_name, "name": name}
+        return self._client._run(
+            _Call("POST", self._ops.path + "/adopt", _record(WardenContainer.from_wire), body=body)
+        )
+
+    def release(self, container_id: str) -> None:
+        """Remove a container from the registry without deleting its data."""
+        self._client._run(_Call("POST", self._ops.item(container_id, "/release"), _none))
+
+    def set_resp_index(self, container_id: str, index: int | None) -> WardenContainer:
+        """Set (or clear, with None) the RESP database index of a container."""
+        path = self._ops.item(container_id, "/resp-index")
+        return self._client._run(_Call("PUT", path, _record(WardenContainer.from_wire), body={"index": index}))
+
+
+class WardenAuditCollection(WardenReadCollection[WardenAuditRecord, WardenAuditQuery]):
+    """Audit records, system-wide (``client.audit``) or for one tenant (``client.tenant(t).audit``)."""
+
+    def delete(self, audit_id: str) -> None:
+        """Delete one audit record."""
+        self._client._run(self._ops.delete(audit_id))
+
+    def delete_matching(self, query: WardenAuditQuery) -> int:
+        """Delete every record that matches ``query``; returns how many were deleted."""
+        return self._client._run(_Call("POST", self._ops.path + "/delete", _deleted_count, body=query.to_wire()))
+
+    def prune(self, older_than_utc: datetime) -> int:
+        """Delete every record created before ``older_than_utc``; returns how many were deleted."""
+        body = {"olderThanUtc": format_utc(older_than_utc)}
+        return self._client._run(_Call("POST", self._ops.path + "/prune", _deleted_count, body=body))
+
+
+class WardenRequestHistoryCollection(WardenReadCollection[WardenRequestHistoryEntry, WardenRequestHistoryQuery]):
+    """Captured requests (``/v1.0/api/request-history``)."""
+
+    def delete(self, entry_id: str) -> None:
+        """Delete one entry."""
+        self._client._run(self._ops.delete(entry_id))
+
+    def delete_matching(self, query: WardenRequestHistoryQuery | None = None) -> int:
+        """Delete every entry that matches the filters in ``query``; returns how many were deleted."""
+        params = query.filter_params() if query is not None else {}
+        return self._client._run(_Call("DELETE", self._ops.path, _deleted_count, params=params))
+
+    def summary(
+        self,
+        bucket_minutes: int,
+        from_utc: datetime,
+        to_utc: datetime,
+        query: WardenRequestHistoryQuery | None = None,
+    ) -> WardenRequestHistorySummary:
+        """Time-bucketed success and failure counts between ``from_utc`` and ``to_utc``, filtered by ``query``."""
+        return self._client._run(_summary_call(bucket_minutes, from_utc, to_utc, query))
+
+
+class WardenTenantScope:
+    """The management collections of one tenant (``/v1.0/tenants/{tenant_id}/...``)."""
+
+    def __init__(self, client: WardenManagementClient, tenant_id: str) -> None:
+        if not tenant_id:
+            raise ValueError("tenant_id is required.")
+        self.tenant_id = tenant_id
+        t = tenant_id
+        self.users = WardenUserCollection(client, _tenant_ops(t, "users", WardenUser.from_wire))
+        self.credentials = WardenCredentialCollection(client, _tenant_ops(t, "credentials", WardenCredential.from_wire))
+        self.sessions = WardenSessionCollection(client, _tenant_ops(t, "sessions", WardenSession.from_wire))
+        self.roles = WardenRoleCollection(client, _tenant_ops(t, "roles", WardenRole.from_wire))
+        self.permissions: WardenCollection[WardenPermission, WardenPermissionRequest] = WardenCollection(
+            client, _tenant_ops(t, "permissions", WardenPermission.from_wire)
+        )
+        self.role_permission_maps: WardenCollection[WardenRolePermissionMap, WardenRolePermissionMapRequest] = (
+            WardenCollection(client, _tenant_ops(t, "rolepermissionmaps", WardenRolePermissionMap.from_wire))
+        )
+        self.user_role_assignments: WardenCollection[WardenUserRoleAssignment, WardenUserRoleAssignmentRequest] = (
+            WardenCollection(client, _tenant_ops(t, "userroleassignments", WardenUserRoleAssignment.from_wire))
+        )
+        self.user_role_maps: WardenCollection[WardenUserRoleMap, WardenUserRoleMapRequest] = WardenCollection(
+            client, _tenant_ops(t, "userrolemaps", WardenUserRoleMap.from_wire)
+        )
+        self.credential_scope_assignments: WardenCollection[
+            WardenCredentialScopeAssignment, WardenCredentialScopeAssignmentRequest
+        ] = WardenCollection(
+            client, _tenant_ops(t, "credentialscopeassignments", WardenCredentialScopeAssignment.from_wire)
+        )
+        self.audit = WardenAuditCollection(client, _audit_ops(t))
+        self.containers = WardenContainerCollection(client, _tenant_ops(t, "containers", WardenContainer.from_wire))
+
+
+class WardenManagementClient:
+    """Synchronous client for PepperX.Warden's management API.
+
+    Use as a context manager, or call :meth:`close` when finished.
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        auth: AuthLike | None = None,
+        *,
+        api_key: str | None = None,
+        timeout: float = _DEFAULT_TIMEOUT,
+    ) -> None:
+        """Create a client.
+
+        Args:
+            base_url: Base URL of Warden's management port, for example ``http://127.0.0.1:9000``.
+            auth: A :class:`~pepperx.PepperXAuth` (which may be shared with other clients) or the keyword arguments to
+                build one. Its token routes go to ``base_url`` unless it already names another URL. An
+                administrator signs in with ``email`` and ``password`` and no ``tenant_id``.
+            api_key: A Warden admin API key, sent as ``x-api-key`` (a system administrator). Not with ``auth``.
+            timeout: Request timeout in seconds.
+        """
+        if not base_url:
+            raise ValueError("base_url is required.")
+        self.base_url = base_url.rstrip("/")
+        self.auth, http_auth = _client_auth(auth, api_key, self.base_url)
+        self._http = httpx.Client(base_url=self.base_url, timeout=timeout, auth=http_auth)
+        self.accounts: WardenCollection[WardenAccount, WardenAccountRequest] = WardenCollection(self, _ACCOUNTS)
+        self.administrators: WardenCollection[WardenAdministrator, WardenAdministratorRequest] = WardenCollection(
+            self, _ADMINS
+        )
+        self.tenants = WardenTenantCollection(self, _TENANTS)
+        self.audit = WardenAuditCollection(self, _audit_ops(None))
+        self.request_history = WardenRequestHistoryCollection(self, _HISTORY)
+
+    def __enter__(self) -> WardenManagementClient:
+        return self
+
+    def __exit__(self, *args: Any) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Close the underlying HTTP connection pool."""
+        self._http.close()
+
+    def _run(self, call: _Call[T]) -> T:
+        if call.request is not None:
+            response = self._http.send(call.request, auth=None)
+        elif call.authenticated:
+            response = self._http.request(call.method, call.path, params=call.params, json=call.body)
+        else:
+            response = self._http.request(call.method, call.path, params=call.params, json=call.body, auth=None)
+        return call.finish(response)
+
+    def tenant(self, tenant_id: str) -> WardenTenantScope:
+        """The collections of one tenant."""
+        return WardenTenantScope(self, tenant_id)
+
+    # ------------------------------------------------------------------ health
+
+    def health(self) -> WardenHealth:
+        """``GET /v1.0/api/health`` (no authentication)."""
+        return self._run(_HEALTH)
+
+    def ready(self) -> WardenReadiness:
+        """``GET /v1.0/api/ready`` (no authentication); returns the body on 503 too, with ``ready`` False."""
+        return self._run(_READY)
+
+    def open_api(self) -> dict[str, Any]:
+        """The OpenAPI document as raw JSON."""
+        return cast(dict[str, Any], self._run(_OPENAPI))
+
+    # ------------------------------------------------------------------ tokens
+
+    def issue_token(self, email: str, password: str, tenant_id: str | None = None) -> TokenResult:
+        """Issue a session token with an email and password; omit ``tenant_id`` for an administrator."""
+        return self._run(_issue(self.base_url, email=email, password=password, tenant_id=tenant_id))
+
+    def issue_credential_token(self, access_key: str, secret_key: str, tenant_id: str | None = None) -> TokenResult:
+        """Exchange a ``sessionExchange`` or ``hybrid`` credential's keys for a session token."""
+        return self._run(_issue(self.base_url, access_key=access_key, secret_key=secret_key, tenant_id=tenant_id))
+
+    def refresh_token(self, token: str) -> TokenResult:
+        """Refresh a session token; the old token stops working."""
+        return self._run(_token_call(self.base_url, "POST", REFRESH_PATH, token, _token_result))
+
+    def revoke_token(self, token: str) -> None:
+        """Revoke a session token's session."""
+        self._run(_token_call(self.base_url, "DELETE", TOKEN_PATH, token, _none))
+
+    def validate_token(self, token: str) -> bool:
+        """True when the token is valid, False on 401."""
+        return self._run(_validate(self.base_url, token))
+
+    def token_details(self, token: str) -> TokenDetails:
+        """Describe a session token's principal, tenant, and expiry."""
+        return self._run(_token_call(self.base_url, "GET", DETAILS_PATH, token, _record(TokenDetails.from_wire)))
+
+    def who_am_i(self) -> TokenDetails:
+        """Describe the caller as this client authenticates (``GET /v1.0/whoami``)."""
+        return self._run(_WHOAMI)
+
+    def logout(self) -> None:
+        """Revoke this client's managed session, if any, and forget its token."""
+        if self.auth is not None:
+            self.auth.sign_out(self._http)
+
+    # ------------------------------------------------------------------ system
+
+    def container_findings(
+        self, query: WardenEnumerationQuery | None = None, refresh: bool | None = None
+    ) -> WardenEnumerationResult[WardenReconcileFinding]:
+        """One page of container reconciler findings; ``refresh=True`` runs a reconcile pass first."""
+        return self._run(_findings_call(query, refresh))
+
+    def all_container_findings(
+        self, query: WardenEnumerationQuery | None = None, refresh: bool | None = None
+    ) -> Iterator[WardenReconcileFinding]:
+        """Every container reconciler finding, following continuation tokens."""
+        current: WardenEnumerationQuery | None = dataclasses.replace(query) if query else WardenEnumerationQuery()
+        while current is not None:
+            page = self.container_findings(current, refresh)
+            yield from page.objects
+            current = _next_query(current, page)
+            refresh = None
+
+    def get_settings(self) -> dict[str, Any]:
+        """Warden's settings as a raw JSON object (secrets masked)."""
+        return cast(dict[str, Any], self._run(_GET_SETTINGS))
+
+    def update_settings(self, settings: Mapping[str, Any]) -> WardenSettingsUpdateResult:
+        """Change some settings; send only the fields to change, in Warden's camelCase JSON shape."""
+        return self._run(_update_settings(settings))
+
+    def restart(self) -> None:
+        """Ask Warden to drain and exit (202); a supervisor is expected to start it again."""
+        self._run(_RESTART)
+
+
+# ------------------------------------------------------------------------------------------- shared calls
+
+_HEALTH = _Call("GET", "/v1.0/api/health", _record(WardenHealth.from_wire), authenticated=False)
+_READY = _Call("GET", "/v1.0/api/ready", _record(WardenReadiness.from_wire), authenticated=False, accept=(503,))
+_OPENAPI: _Call[Any] = _Call("GET", "/openapi.json", _json, authenticated=False)
+_WHOAMI = _Call("GET", WHOAMI_PATH, _record(TokenDetails.from_wire))
+_GET_SETTINGS: _Call[Any] = _Call("GET", "/v1.0/settings", _json)
+_RESTART = _Call("POST", "/v1.0/restart", _none)
+
+
+def _update_settings(settings: Mapping[str, Any]) -> _Call[WardenSettingsUpdateResult]:
+    return _Call("PUT", "/v1.0/settings", _record(WardenSettingsUpdateResult.from_wire), body=dict(settings))
+
+
+def _issue(base_url: str, **kwargs: Any) -> _Call[TokenResult]:
+    request = token_issue_request(base_url, **kwargs)
+    return _Call(request.method, TOKEN_PATH, _token_result, request=request)
+
+
+def _token_call(base_url: str, method: str, path: str, token: str, parse: Callable[[httpx.Response], T]) -> _Call[T]:
+    return _Call(method, path, parse, request=token_request(base_url, method, path, token))
+
+
+def _validate(base_url: str, token: str) -> _Call[bool]:
+    call = _token_call(base_url, "GET", TOKEN_PATH, token, lambda response: response.status_code != 401)
+    call.accept = (401,)
+    return call
+
+
+# ------------------------------------------------------------------------------------------- asynchronous
+
+
+class AsyncWardenListCollection(Generic[T, QT]):
+    """A collection that can be listed and enumerated, page by page or all at once (asynchronous)."""
+
+    def __init__(self, client: AsyncWardenManagementClient, ops: _Ops[T, QT]) -> None:
+        self._client = client
+        self._ops: _Ops[T, QT] = ops
+
+    async def list(self, query: QT | None = None) -> WardenEnumerationResult[T]:
+        """One page through ``GET <collection>`` with the query as query parameters."""
+        return await self._client._run(self._ops.list(query))
+
+    async def enumerate(self, query: QT | None = None) -> WardenEnumerationResult[T]:
+        """One page through ``POST <collection>/enumerate`` with the query as the body."""
+        return await self._client._run(self._ops.enumerate(query))
+
+    async def all(self, query: QT | None = None) -> AsyncIterator[T]:
+        """Every record, following continuation tokens through ``enumerate``; stops at the end, a missing token, or
+        an empty page."""
+        current: QT | None = self._ops.first_query(query)
+        while current is not None:
+            page = await self.enumerate(current)
+            for record in page.objects:
+                yield record
+            current = _next_query(current, page)
+
+
+class AsyncWardenReadCollection(AsyncWardenListCollection[T, QT]):
+    """A collection whose records can also be read by ID (asynchronous)."""
+
+    async def read(self, record_id: str) -> T | None:
+        """Read one record, or None when it does not exist (404)."""
+        return await self._client._run(self._ops.read(record_id))
+
+
+class AsyncWardenCollection(AsyncWardenReadCollection[T, WardenEnumerationQuery], Generic[T, R]):
+    """A collection with create, update, and delete (asynchronous)."""
+
+    async def create(self, request: R) -> T:
+        """Create a record."""
+        return await self._client._run(self._ops.create(request))
+
+    async def update(self, record_id: str, request: R) -> T:
+        """Update a record; fields left as None keep their values."""
+        return await self._client._run(self._ops.update(record_id, request))
+
+    async def delete(self, record_id: str) -> None:
+        """Delete a record. Raises :class:`~pepperx.WardenError` (``NotFound``) when it does not exist."""
+        await self._client._run(self._ops.delete(record_id))
+
+
+class AsyncWardenTenantCollection(AsyncWardenCollection[WardenTenant, WardenTenantRequest]):
+    """Tenants (system administrators, asynchronous)."""
+
+    async def nuke(self, tenant_id: str, confirm: str) -> WardenTenantNukeResult:
+        """Delete a tenant and everything in it; ``confirm`` must repeat the tenant ID (see the sync client)."""
+        return await self._client._run(_nuke_tenant(tenant_id, confirm))
+
+
+class AsyncWardenUserCollection(AsyncWardenCollection[WardenUser, WardenUserRequest]):
+    """A tenant's users (asynchronous)."""
+
+    async def nuke(self, user_id: str) -> WardenUserNukeResult:
+        """Delete a user with its credentials, sessions, assignments, and request history."""
+        path = self._ops.item(user_id, "/nuke")
+        return await self._client._run(_Call("DELETE", path, _record(WardenUserNukeResult.from_wire)))
+
+    async def revoke_sessions(self, user_id: str) -> None:
+        """Revoke every session of a user."""
+        await self._client._run(_Call("DELETE", self._ops.item(user_id, "/sessions"), _none))
+
+    async def permissions(self, user_id: str) -> WardenEffectivePermissions:
+        """A user's effective permissions."""
+        return await self._client._run(_effective(self._ops.item(user_id, "/permissions")))
+
+
+class AsyncWardenCredentialCollection(AsyncWardenReadCollection[WardenCredential, WardenEnumerationQuery]):
+    """A tenant's credentials (asynchronous). The secret key is returned only by create and rotate."""
+
+    async def create(self, request: WardenCredentialRequest) -> WardenCredentialSecret:
+        """Create a credential; the answer carries the secret key, which is never shown again."""
+        call = self._ops.create(request)
+        return await self._client._run(
+            _Call(call.method, call.path, _record(WardenCredentialSecret.from_wire), body=call.body)
+        )
+
+    async def update(self, credential_id: str, request: WardenCredentialRequest) -> WardenCredential:
+        """Update a credential; fields left as None keep their values."""
+        return await self._client._run(self._ops.update(credential_id, request))
+
+    async def delete(self, credential_id: str) -> None:
+        """Delete a credential."""
+        await self._client._run(self._ops.delete(credential_id))
+
+    async def rotate(self, credential_id: str) -> WardenCredentialSecret:
+        """Issue a new secret key; the old one stops working."""
+        path = self._ops.item(credential_id, "/rotate")
+        return await self._client._run(_Call("POST", path, _record(WardenCredentialSecret.from_wire)))
+
+    async def permissions(self, credential_id: str) -> WardenEffectivePermissions:
+        """A credential's effective permissions."""
+        return await self._client._run(_effective(self._ops.item(credential_id, "/permissions")))
+
+
+class AsyncWardenSessionCollection(AsyncWardenListCollection[WardenSession, WardenEnumerationQuery]):
+    """A tenant's sessions (asynchronous)."""
+
+    async def revoke(self, session_id: str) -> None:
+        """Revoke one session."""
+        await self._client._run(self._ops.delete(session_id))
+
+
+class AsyncWardenRoleCollection(AsyncWardenCollection[WardenRole, WardenRoleRequest]):
+    """A tenant's roles (asynchronous)."""
+
+    async def built_in(self) -> list[WardenRole]:
+        """The built-in roles."""
+        return await self._client._run(_Call("GET", self._ops.path + "/builtin", _role_list))
+
+    async def clone(self, role_id: str, request: WardenRoleRequest) -> WardenRole:
+        """Copy a role, with its permissions, into a new role."""
+        path = self._ops.item(role_id, "/clone")
+        return await self._client._run(_Call("POST", path, _record(WardenRole.from_wire), body=request.to_wire()))
+
+
+class AsyncWardenContainerCollection(AsyncWardenReadCollection[WardenContainer, WardenEnumerationQuery]):
+    """A tenant's containers in Warden's registry (asynchronous)."""
+
+    async def adopt(self, backend_name: str, name: str) -> WardenContainer:
+        """Register an existing backend container under ``name`` in this tenant."""
+        body = {"backendName": backend_name, "name": name}
+        path = self._ops.path + "/adopt"
+        return await self._client._run(_Call("POST", path, _record(WardenContainer.from_wire), body=body))
+
+    async def release(self, container_id: str) -> None:
+        """Remove a container from the registry without deleting its data."""
+        await self._client._run(_Call("POST", self._ops.item(container_id, "/release"), _none))
+
+    async def set_resp_index(self, container_id: str, index: int | None) -> WardenContainer:
+        """Set (or clear, with None) the RESP database index of a container."""
+        path = self._ops.item(container_id, "/resp-index")
+        return await self._client._run(_Call("PUT", path, _record(WardenContainer.from_wire), body={"index": index}))
+
+
+class AsyncWardenAuditCollection(AsyncWardenReadCollection[WardenAuditRecord, WardenAuditQuery]):
+    """Audit records, system-wide or for one tenant (asynchronous)."""
+
+    async def delete(self, audit_id: str) -> None:
+        """Delete one audit record."""
+        await self._client._run(self._ops.delete(audit_id))
+
+    async def delete_matching(self, query: WardenAuditQuery) -> int:
+        """Delete every record that matches ``query``; returns how many were deleted."""
+        return await self._client._run(_Call("POST", self._ops.path + "/delete", _deleted_count, body=query.to_wire()))
+
+    async def prune(self, older_than_utc: datetime) -> int:
+        """Delete every record created before ``older_than_utc``; returns how many were deleted."""
+        body = {"olderThanUtc": format_utc(older_than_utc)}
+        return await self._client._run(_Call("POST", self._ops.path + "/prune", _deleted_count, body=body))
+
+
+class AsyncWardenRequestHistoryCollection(
+    AsyncWardenReadCollection[WardenRequestHistoryEntry, WardenRequestHistoryQuery]
+):
+    """Captured requests (asynchronous)."""
+
+    async def delete(self, entry_id: str) -> None:
+        """Delete one entry."""
+        await self._client._run(self._ops.delete(entry_id))
+
+    async def delete_matching(self, query: WardenRequestHistoryQuery | None = None) -> int:
+        """Delete every entry that matches the filters in ``query``; returns how many were deleted."""
+        params = query.filter_params() if query is not None else {}
+        return await self._client._run(_Call("DELETE", self._ops.path, _deleted_count, params=params))
+
+    async def summary(
+        self,
+        bucket_minutes: int,
+        from_utc: datetime,
+        to_utc: datetime,
+        query: WardenRequestHistoryQuery | None = None,
+    ) -> WardenRequestHistorySummary:
+        """Time-bucketed success and failure counts between ``from_utc`` and ``to_utc``, filtered by ``query``."""
+        return await self._client._run(_summary_call(bucket_minutes, from_utc, to_utc, query))
+
+
+class AsyncWardenTenantScope:
+    """The management collections of one tenant (asynchronous)."""
+
+    def __init__(self, client: AsyncWardenManagementClient, tenant_id: str) -> None:
+        if not tenant_id:
+            raise ValueError("tenant_id is required.")
+        self.tenant_id = tenant_id
+        t = tenant_id
+        self.users = AsyncWardenUserCollection(client, _tenant_ops(t, "users", WardenUser.from_wire))
+        self.credentials = AsyncWardenCredentialCollection(
+            client, _tenant_ops(t, "credentials", WardenCredential.from_wire)
+        )
+        self.sessions = AsyncWardenSessionCollection(client, _tenant_ops(t, "sessions", WardenSession.from_wire))
+        self.roles = AsyncWardenRoleCollection(client, _tenant_ops(t, "roles", WardenRole.from_wire))
+        self.permissions: AsyncWardenCollection[WardenPermission, WardenPermissionRequest] = AsyncWardenCollection(
+            client, _tenant_ops(t, "permissions", WardenPermission.from_wire)
+        )
+        self.role_permission_maps: AsyncWardenCollection[WardenRolePermissionMap, WardenRolePermissionMapRequest] = (
+            AsyncWardenCollection(client, _tenant_ops(t, "rolepermissionmaps", WardenRolePermissionMap.from_wire))
+        )
+        self.user_role_assignments: AsyncWardenCollection[WardenUserRoleAssignment, WardenUserRoleAssignmentRequest] = (
+            AsyncWardenCollection(client, _tenant_ops(t, "userroleassignments", WardenUserRoleAssignment.from_wire))
+        )
+        self.user_role_maps: AsyncWardenCollection[WardenUserRoleMap, WardenUserRoleMapRequest] = AsyncWardenCollection(
+            client, _tenant_ops(t, "userrolemaps", WardenUserRoleMap.from_wire)
+        )
+        self.credential_scope_assignments: AsyncWardenCollection[
+            WardenCredentialScopeAssignment, WardenCredentialScopeAssignmentRequest
+        ] = AsyncWardenCollection(
+            client, _tenant_ops(t, "credentialscopeassignments", WardenCredentialScopeAssignment.from_wire)
+        )
+        self.audit = AsyncWardenAuditCollection(client, _audit_ops(t))
+        self.containers = AsyncWardenContainerCollection(
+            client, _tenant_ops(t, "containers", WardenContainer.from_wire)
+        )
+
+
+class AsyncWardenManagementClient:
+    """Asynchronous client for PepperX.Warden's management API; the same surface as
+    :class:`WardenManagementClient`, with ``await`` and ``async for``.
+
+    Use as an async context manager, or await :meth:`close` when finished.
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        auth: AuthLike | None = None,
+        *,
+        api_key: str | None = None,
+        timeout: float = _DEFAULT_TIMEOUT,
+    ) -> None:
+        """Create a client; the arguments are as for :class:`WardenManagementClient`."""
+        if not base_url:
+            raise ValueError("base_url is required.")
+        self.base_url = base_url.rstrip("/")
+        self.auth, http_auth = _client_auth(auth, api_key, self.base_url)
+        self._http = httpx.AsyncClient(base_url=self.base_url, timeout=timeout, auth=http_auth)
+        self.accounts: AsyncWardenCollection[WardenAccount, WardenAccountRequest] = AsyncWardenCollection(
+            self, _ACCOUNTS
+        )
+        self.administrators: AsyncWardenCollection[WardenAdministrator, WardenAdministratorRequest] = (
+            AsyncWardenCollection(self, _ADMINS)
+        )
+        self.tenants = AsyncWardenTenantCollection(self, _TENANTS)
+        self.audit = AsyncWardenAuditCollection(self, _audit_ops(None))
+        self.request_history = AsyncWardenRequestHistoryCollection(self, _HISTORY)
+
+    async def __aenter__(self) -> AsyncWardenManagementClient:
+        return self
+
+    async def __aexit__(self, *args: Any) -> None:
+        await self.close()
+
+    async def close(self) -> None:
+        """Close the underlying HTTP connection pool."""
+        await self._http.aclose()
+
+    async def _run(self, call: _Call[T]) -> T:
+        if call.request is not None:
+            response = await self._http.send(call.request, auth=None)
+        elif call.authenticated:
+            response = await self._http.request(call.method, call.path, params=call.params, json=call.body)
+        else:
+            response = await self._http.request(call.method, call.path, params=call.params, json=call.body, auth=None)
+        return call.finish(response)
+
+    def tenant(self, tenant_id: str) -> AsyncWardenTenantScope:
+        """The collections of one tenant."""
+        return AsyncWardenTenantScope(self, tenant_id)
+
+    async def health(self) -> WardenHealth:
+        """``GET /v1.0/api/health`` (no authentication)."""
+        return await self._run(_HEALTH)
+
+    async def ready(self) -> WardenReadiness:
+        """``GET /v1.0/api/ready`` (no authentication); returns the body on 503 too, with ``ready`` False."""
+        return await self._run(_READY)
+
+    async def open_api(self) -> dict[str, Any]:
+        """The OpenAPI document as raw JSON."""
+        return cast(dict[str, Any], await self._run(_OPENAPI))
+
+    async def issue_token(self, email: str, password: str, tenant_id: str | None = None) -> TokenResult:
+        """Issue a session token with an email and password; omit ``tenant_id`` for an administrator."""
+        return await self._run(_issue(self.base_url, email=email, password=password, tenant_id=tenant_id))
+
+    async def issue_credential_token(
+        self, access_key: str, secret_key: str, tenant_id: str | None = None
+    ) -> TokenResult:
+        """Exchange a ``sessionExchange`` or ``hybrid`` credential's keys for a session token."""
+        return await self._run(_issue(self.base_url, access_key=access_key, secret_key=secret_key, tenant_id=tenant_id))
+
+    async def refresh_token(self, token: str) -> TokenResult:
+        """Refresh a session token; the old token stops working."""
+        return await self._run(_token_call(self.base_url, "POST", REFRESH_PATH, token, _token_result))
+
+    async def revoke_token(self, token: str) -> None:
+        """Revoke a session token's session."""
+        await self._run(_token_call(self.base_url, "DELETE", TOKEN_PATH, token, _none))
+
+    async def validate_token(self, token: str) -> bool:
+        """True when the token is valid, False on 401."""
+        return await self._run(_validate(self.base_url, token))
+
+    async def token_details(self, token: str) -> TokenDetails:
+        """Describe a session token's principal, tenant, and expiry."""
+        return await self._run(_token_call(self.base_url, "GET", DETAILS_PATH, token, _record(TokenDetails.from_wire)))
+
+    async def who_am_i(self) -> TokenDetails:
+        """Describe the caller as this client authenticates (``GET /v1.0/whoami``)."""
+        return await self._run(_WHOAMI)
+
+    async def logout(self) -> None:
+        """Revoke this client's managed session, if any, and forget its token."""
+        if self.auth is not None:
+            await self.auth.sign_out_async(self._http)
+
+    async def container_findings(
+        self, query: WardenEnumerationQuery | None = None, refresh: bool | None = None
+    ) -> WardenEnumerationResult[WardenReconcileFinding]:
+        """One page of container reconciler findings; ``refresh=True`` runs a reconcile pass first."""
+        return await self._run(_findings_call(query, refresh))
+
+    async def all_container_findings(
+        self, query: WardenEnumerationQuery | None = None, refresh: bool | None = None
+    ) -> AsyncIterator[WardenReconcileFinding]:
+        """Every container reconciler finding, following continuation tokens."""
+        current: WardenEnumerationQuery | None = dataclasses.replace(query) if query else WardenEnumerationQuery()
+        while current is not None:
+            page = await self.container_findings(current, refresh)
+            for finding in page.objects:
+                yield finding
+            current = _next_query(current, page)
+            refresh = None
+
+    async def get_settings(self) -> dict[str, Any]:
+        """Warden's settings as a raw JSON object (secrets masked)."""
+        return cast(dict[str, Any], await self._run(_GET_SETTINGS))
+
+    async def update_settings(self, settings: Mapping[str, Any]) -> WardenSettingsUpdateResult:
+        """Change some settings; send only the fields to change, in Warden's camelCase JSON shape."""
+        return await self._run(_update_settings(settings))
+
+    async def restart(self) -> None:
+        """Ask Warden to drain and exit (202); a supervisor is expected to start it again."""
+        await self._run(_RESTART)
