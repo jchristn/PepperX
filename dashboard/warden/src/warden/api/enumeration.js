@@ -57,3 +57,29 @@ export function toPage(result) {
 
 /** An empty page, for tables whose route is not available yet. */
 export const EMPTY_PAGE = Object.freeze(toPage(null));
+
+/** Most records `listAll` gathers, so a runaway collection cannot hang a picker. */
+export const LIST_ALL_LIMIT = 50000;
+
+/**
+ * Every record of a collection, page by page, for pickers (the tenant switcher) rather than tables. Pages advance by
+ * the number of records received, so a server that clamps the page size below the one asked for skips nothing.
+ *
+ * @template T
+ * @param {(state: object, filters: object) => Promise<{items: T[], totalRecords: number, endOfResults: boolean}>} list
+ *   A collection's `list` (see `WardenApi.collection`).
+ * @param {object} [options]
+ * @param {number} [options.pageSize=MAX_RESULTS]
+ * @param {string} [options.ordering]
+ * @param {number} [options.limit=LIST_ALL_LIMIT]
+ * @returns {Promise<T[]>}
+ */
+export async function listAll(list, { pageSize = MAX_RESULTS, ordering, limit = LIST_ALL_LIMIT } = {}) {
+  const items = [];
+  for (;;) {
+    const page = await list({ page: 1, pageSize, ordering }, { skip: items.length });
+    items.push(...page.items);
+    if (page.items.length === 0 || page.endOfResults || items.length >= page.totalRecords || items.length >= limit) break;
+  }
+  return items.slice(0, limit);
+}

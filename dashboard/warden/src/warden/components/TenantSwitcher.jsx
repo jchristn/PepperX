@@ -1,6 +1,6 @@
 /**
  * The active tenant in the topbar. Tenant principals see their tenant; system administrators get a picker filled
- * from `GET /v1.0/tenants` (W15). When that list cannot be read, the picker accepts a typed tenant ID, so tenant-scoped
+ * from `GET /v1.0/tenants` (W15), every page of it. When that list cannot be read, the picker accepts a typed tenant ID, so tenant-scoped
  * pages still work.
  */
 
@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useAuth } from '../auth/AuthContext.jsx';
 import { isGlobalAdmin } from '../auth/access.js';
+import { listAll } from '../api/enumeration.js';
 
 const ALL = '';
 
@@ -24,10 +25,8 @@ export default function TenantSwitcher() {
   useEffect(() => {
     if (!admin) return undefined;
     let alive = true;
-    api
-      .collection('tenants')
-      .list({ page: 1, pageSize: 100, ordering: 'NameAscending' })
-      .then((page) => alive && setTenants(page.items))
+    listAll(api.collection('tenants').list, { ordering: 'NameAscending' })
+      .then((items) => alive && setTenants(items))
       .catch(() => alive && setTenants(false));
     return () => {
       alive = false;

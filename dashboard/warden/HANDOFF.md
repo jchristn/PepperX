@@ -111,7 +111,8 @@ and otherwise renders the PepperX view with that client.
   show `-`. A tenant-scoped usage route on Warden would fill them.
 - The CLAUDE.md rule from Q5 (mirror every `dashboard/` change or log it in `PARITY.md`) needs the owner.
 - Compose wiring (W17.1) for the dashboard image.
-- The tenant switcher lists the first 100 tenants; past that it should search.
+- Fixed: the tenant switcher listed only the first 100 tenants. It now pages through all of them (`listAll` in
+  `src/warden/api/enumeration.js`, advancing by the records received, up to 50000).
 
 ## QA done
 

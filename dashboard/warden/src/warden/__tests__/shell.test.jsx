@@ -159,6 +159,28 @@ describe('roles and missing routes', () => {
   });
 });
 
+describe('tenant switcher', () => {
+  it('lists every tenant, past the first page', async () => {
+    const tenants = Array.from({ length: 150 }, (_, index) => ({ id: `ten${index}`, name: `Tenant ${String(index).padStart(3, '0')}` }));
+    const base = mockServer();
+    const fetchMock = vi.fn(async (url, init = {}) => {
+      const parsed = new URL(url);
+      if (parsed.pathname !== '/v1.0/tenants') return base(url, init);
+      const skip = Number(parsed.searchParams.get('skip'));
+      const max = Math.min(Number(parsed.searchParams.get('maxResults')), 100);
+      const objects = tenants.slice(skip, skip + max);
+      return reply(200, { objects, totalRecords: tenants.length, endOfResults: skip + objects.length >= tenants.length });
+    });
+    storeSession(ADMIN);
+    vi.stubGlobal('fetch', fetchMock);
+    renderAt('/dashboard/home');
+
+    const select = await screen.findByTitle('Switch tenant');
+    await waitFor(() => expect(within(select).getByRole('option', { name: 'Tenant 149' })).toBeInTheDocument());
+    expect(within(select).getAllByRole('option')).toHaveLength(151);
+  });
+});
+
 describe('pseudo locales', () => {
   it('expands strings in en-XA with no raw keys', async () => {
     vi.stubGlobal('fetch', mockServer());
