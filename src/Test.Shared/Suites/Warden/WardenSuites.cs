@@ -29,7 +29,8 @@ namespace Test.Shared.Suites.Warden
                     WardenAuthorizationSuite.Build(),
                     WardenAuditSuite.Build(),
                     WardenRequestHistorySuite.Build(),
-                    WardenAccountingSuite.Build()
+                    WardenAccountingSuite.Build(),
+                    WardenCoverageSuite.Build()
                 };
             }
         }
