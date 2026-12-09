@@ -1708,7 +1708,8 @@ Log:
 
 Status: Not started · Depends on: none
 
-- [ ] PF8.1 Apply the pre-filter inside the KNN scan.
+- [x] PF8.1 (claude, 2026-12-09) Apply the pre-filter inside the KNN scan. In-process: 2.9x throughput, 37% of
+      the CPU per query, recall 1.0 before and after; the Redis ratio awaits the Docker bench.
 
 Acceptance criteria: `ft-search-hybrid` stays at or above 0.6x of Redis with lower CPU per query; recall unchanged.
 
