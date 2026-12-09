@@ -275,6 +275,7 @@ export function AuthProvider({ children }) {
   );
 
   const tenantId = isGlobalAdmin(whoami) ? activeTenantId : whoami?.tenantId || null;
+  const getToken = useCallback(() => tokenRef.current, []);
 
   const value = useMemo(
     () => ({
@@ -285,6 +286,8 @@ export function AuthProvider({ children }) {
       session,
       whoami,
       api,
+      // The current session token, for clients other than the management API (the data plane, W16.6).
+      getToken,
       managementUrl,
       dataUrl: session?.dataUrl || rememberedServers().dataUrl,
       tenantId,
@@ -299,7 +302,7 @@ export function AuthProvider({ children }) {
       logout,
       restore,
     }),
-    [status, endReason, session, whoami, api, managementUrl, tenantId, setActiveTenant, health, checkHealth, login, logout, restore],
+    [status, endReason, session, whoami, api, getToken, managementUrl, tenantId, setActiveTenant, health, checkHealth, login, logout, restore],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

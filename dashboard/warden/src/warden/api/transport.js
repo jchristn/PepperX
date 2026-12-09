@@ -41,7 +41,7 @@ export class WardenApiError extends Error {
   /**
    * The route does not exist on this server: Warden's default route answers `404 NotFound` with "No route matches",
    * and Watson answers 405 for a known path with another method. Pages use this to say "not available on this
-   * server yet" (W15 routes) instead of "not found".
+   * server yet" (the W14 proxy routes) instead of "not found".
    */
   get isMissingRoute() {
     if (this.status === 405) return true;

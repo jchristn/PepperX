@@ -93,7 +93,8 @@
     "proxy": "Proxy",
     "settings": "Paramètres",
     "nodeSettings": "Paramètres du nœud",
-    "server": "Serveur"
+    "server": "Serveur",
+    "setup": "Assistant de configuration"
   },
   "auth": {
     "restoring": "Restauration de votre session",
@@ -153,7 +154,8 @@
     "search": "Rechercher",
     "searchPlaceholder": "Rechercher par nom",
     "apply": "Appliquer",
-    "noMatches": "Aucun résultat pour cette recherche."
+    "noMatches": "Aucun résultat pour cette recherche.",
+    "anyValue": "{{field}} : tous"
   },
   "form": {
     "required": "Obligatoire",
@@ -184,7 +186,11 @@
     "prune": "Purger les anciens enregistrements",
     "drain": "Drainer",
     "undrain": "Reprendre",
-    "inspect": "Inspecter"
+    "inspect": "Inspecter",
+    "nukeTenant": "Purger le locataire",
+    "nukeUser": "Purger l'utilisateur",
+    "setRespIndex": "Définir l'index RESP",
+    "reconcile": "Réconcilier maintenant"
   },
   "confirm": {
     "deleteTitle": "Supprimer : {{noun}} ?",
@@ -214,7 +220,9 @@
     "released": "Conteneur libéré.",
     "adopted": "{{name}} adopté.",
     "pruned": "Anciens enregistrements d'audit supprimés.",
-    "tenantSwitched": "Vous travaillez maintenant dans {{name}}."
+    "tenantSwitched": "Vous travaillez maintenant dans {{name}}.",
+    "tenantNuked": "{{name}} et toutes ses données ont été supprimés.",
+    "userNuked": "{{name}} et tout ce qui lui appartenait ont été supprimés."
   },
   "secret": {
     "title": "Enregistrez ce secret maintenant",
@@ -251,7 +259,6 @@
     "respIndex": "Index de base de données RESP",
     "kind": "Type",
     "tenant": "Locataire",
-    "detail": "Détail",
     "description": "Description",
     "effect": "Effet",
     "resourceTypes": "Types de ressources",
@@ -293,7 +300,10 @@
     "lastHeartbeat": "Dernier signal",
     "protocol": "Protocole",
     "duration": "Durée",
-    "completed": "Terminé"
+    "completed": "Terminé",
+    "s3BaseDomain": "Domaine de base S3",
+    "detected": "Détecté",
+    "container": "Conteneur"
   },
   "help": {
     "accountId": "Le compte auquel appartient ce locataire. Laissez vide pour utiliser le compte par défaut.",
@@ -309,7 +319,8 @@
     "roleId": "L'ID du rôle qui reçoit l'autorisation.",
     "permissionId": "L'ID de l'autorisation à accorder.",
     "roleIdOrName": "Indiquez un ID de rôle, ou laissez vide et indiquez le nom du rôle.",
-    "resourceId": "Uniquement pour la portée Ressource : l'ID du conteneur ou d'une autre ressource."
+    "resourceId": "Uniquement pour la portée Ressource : l'ID du conteneur ou d'une autre ressource.",
+    "s3BaseDomain": "Les requêtes S3 en hôte virtuel vers <tenant>.<domain> sont rattachées à ce locataire."
   },
   "enum": {
     "principalType": {
@@ -400,13 +411,15 @@
     "containerState": {
       "provisioning": "Provisionnement",
       "active": "Actif",
-      "deleting": "Suppression",
-      "orphaned": "Orphelin"
+      "deleting": "Suppression"
     },
     "findingKind": {
       "orphaned": "Orphelin",
-      "provisioning": "Création interrompue",
-      "deleting": "Suppression interrompue"
+      "missingBackend": "Absent de PepperX",
+      "provisionCompleted": "Provisionnement terminé",
+      "provisionRolledBack": "Provisionnement annulé",
+      "deleteCompleted": "Suppression terminée",
+      "deleteRolledBack": "Suppression annulée"
     },
     "auditEvent": {
       "authSuccess": "Connexion",
@@ -459,7 +472,13 @@
       "containerAdopted": "Conteneur adopté",
       "containerReleased": "Conteneur libéré",
       "reconcileFinding": "Constat de rapprochement",
-      "auditPurged": "Enregistrements d'audit purgés"
+      "auditPurged": "Enregistrements d'audit purgés",
+      "accountCreated": "Compte créé",
+      "accountUpdated": "Compte mis à jour",
+      "accountDeleted": "Compte supprimé",
+      "tenantNuked": "Locataire purgé",
+      "tenantNukeIncomplete": "Purge du locataire inachevée",
+      "userNuked": "Utilisateur purgé"
     }
   },
   "pages": {
@@ -474,7 +493,7 @@
       "summary": "Chaque locataire est un espace de noms isolé, avec ses propres utilisateurs, identifiants, rôles et conteneurs.",
       "noun": "locataire",
       "empty": "Aucun locataire pour l'instant. Ajoutez-en un pour commencer à provisionner des utilisateurs.",
-      "deleteDetail": "Tous les enregistrements d'utilisateurs, d'identifiants, de rôles et de conteneurs de ce locataire sont supprimés avec lui."
+      "deleteDetail": "Seul un locataire sans conteneur peut être supprimé. Ses utilisateurs, identifiants, rôles et autres enregistrements sont supprimés avec lui."
     },
     "accounts": {
       "title": "Comptes",
@@ -506,7 +525,9 @@
       "noun": "conteneur",
       "empty": "Aucun conteneur enregistré dans ce locataire.",
       "adoptTitle": "Adopter un conteneur existant",
-      "adoptHelp": "Associez à ce locataire, sous un nouveau nom, un conteneur qui existe déjà dans PepperX. Aucune donnée n'est copiée."
+      "adoptHelp": "Associez à ce locataire, sous un nouveau nom, un conteneur qui existe déjà dans PepperX. Aucune donnée n'est copiée.",
+      "respIndexTitle": "Index RESP de {{name}}",
+      "respIndexHelp": "Les clients RESP de ce locataire atteignent le conteneur avec SELECT et cet index. Chaque index correspond à un conteneur."
     },
     "findings": {
       "title": "Constats de rapprochement",
@@ -519,7 +540,8 @@
       "summary": "Ensembles nommés d'autorisations que vous attribuez aux utilisateurs et aux identifiants.",
       "noun": "rôle",
       "empty": "Aucun rôle dans ce locataire pour l'instant.",
-      "builtIn": "Intégré"
+      "builtIn": "Intégré",
+      "cloneName": "Copie de {{name}}"
     },
     "permissions": {
       "title": "Autorisations",
@@ -565,7 +587,8 @@
       "title": "Audit",
       "summary": "Événements de sécurité : connexions, décisions d'accès et chaque modification des utilisateurs, identifiants et rôles.",
       "noun": "enregistrement d'audit",
-      "empty": "Aucun enregistrement d'audit sur cette période."
+      "empty": "Aucun enregistrement d'audit sur cette période.",
+      "anyEvent": "Tout événement"
     },
     "effectivePermissions": {
       "summary": "Ce qu'un principal peut réellement faire, une fois appliqués tous les rôles et toutes les règles de refus.",
@@ -579,7 +602,8 @@
       "fullAccess": "Accès complet",
       "fullAccessHelp": "Ce principal est administrateur et n'est pas limité par les autorisations.",
       "direct": "Direct",
-      "none": "Aucune autorisation."
+      "none": "Aucune autorisation.",
+      "bypass": "Contournement : {{reason}}"
     },
     "requests": {
       "summary": "Toutes les requêtes traitées par Warden, sur le plan de gestion et le plan de données."
@@ -602,6 +626,9 @@
     },
     "server": {
       "summary": "Ce serveur de gestion et votre session."
+    },
+    "setup": {
+      "summary": "Créez un locataire, son premier utilisateur, un identifiant pour les applications et un premier conteneur, étape par étape. Relancez-le quand vous le souhaitez."
     }
   },
   "home": {
@@ -630,7 +657,8 @@
       "addUser": "Ajouter un utilisateur",
       "addCredential": "Créer un identifiant",
       "inspectFailures": "Inspecter les refus d'accès",
-      "openExplorer": "Ouvrir l'Explorateur d'API"
+      "openExplorer": "Ouvrir l'Explorateur d'API",
+      "setup": "Lancer l'assistant de configuration"
     },
     "externalTitle": "Services externes",
     "externalHelp": "Outils qui fonctionnent aux côtés de Warden.",
@@ -704,7 +732,8 @@
     "appliedLive": "Appliqué immédiatement : {{fields}}",
     "sections": {
       "general": "Général"
-    }
+    },
+    "notPersisted": "Appliqué au serveur en cours d'exécution, mais le fichier de paramètres n'a pas pu être écrit ; la modification sera perdue au redémarrage."
   },
   "server": {
     "process": "Processus",
@@ -716,5 +745,108 @@
     "principal": "Connecté en tant que",
     "sessionId": "ID de session",
     "tokenExpires": "Expiration de la session"
+  },
+  "nuke": {
+    "running": "Suppression...",
+    "retry": "Relancer",
+    "completed": "Terminé. Tout ce qui est listé ci-dessous a été supprimé. Un enregistrement d'audit de cette action est conservé.",
+    "incompleteTitle": "Inachevé.",
+    "incompleteMessage_one": "{{count}} conteneur du backend n'a pas pu être supprimé. Le locataire est désactivé et conservé ; relancez la purge pour terminer.",
+    "incompleteMessage_other": "{{count}} conteneurs du backend n'ont pas pu être supprimés. Le locataire est désactivé et conservé ; relancez la purge pour terminer.",
+    "irreversible": "Cette action est irréversible et il n'y a pas de sauvegarde.",
+    "auditRecord": "Enregistrement d'audit",
+    "tenantTitle": "Purger le locataire {{name}} ?",
+    "tenantWarning": "Supprime le locataire {{name}} et toutes ses données : chaque conteneur et ses objets, les correspondances d'index RESP, les utilisateurs, identifiants, sessions, rôles, autorisations, attributions, l'historique des requêtes et les enregistrements d'audit.",
+    "typeTenantId": "Pour confirmer, saisissez cet ID de locataire",
+    "userTitle": "Purger l'utilisateur {{name}} ?",
+    "userWarning": "Supprime {{name}} et tout ce qui lui appartient : identifiants et leurs portées, sessions, attributions de rôles et historique des requêtes. Les enregistrements d'audit sont conservés.",
+    "counts": {
+      "containersDeleted": "Conteneurs",
+      "respIndexesDeleted": "Correspondances d'index RESP",
+      "usersDeleted": "Utilisateurs",
+      "credentialsDeleted": "Identifiants",
+      "sessionsDeleted": "Sessions",
+      "rolesDeleted": "Rôles",
+      "permissionsDeleted": "Autorisations",
+      "rolePermissionMapsDeleted": "Liens rôle et autorisation",
+      "userRoleAssignmentsDeleted": "Attributions de rôles aux utilisateurs",
+      "userRoleMapsDeleted": "Liens utilisateur et rôle",
+      "credentialScopeAssignmentsDeleted": "Portées des identifiants",
+      "requestHistoryDeleted": "Entrées de l'historique des requêtes",
+      "auditRecordsDeleted": "Enregistrements d'audit"
+    },
+    "typeUserEmail": "Pour confirmer, saisissez l'adresse e-mail de l'utilisateur",
+    "typeUserId": "Pour confirmer, saisissez l'ID de l'utilisateur"
+  },
+  "tenantDelete": {
+    "title": "{{name}} contient encore des conteneurs",
+    "message_one": "Le locataire n'a pas été supprimé : il contient encore {{count}} conteneur.",
+    "message_other": "Le locataire n'a pas été supprimé : il contient encore {{count}} conteneurs.",
+    "howTo": "Supprimez les conteneurs sur la page Conteneurs, ou libérez-les dans le registre des conteneurs, puis supprimez le locataire. Un administrateur système peut aussi purger le locataire, ce qui supprime les conteneurs, leurs données et tout ce qui appartient au locataire.",
+    "openRegistry": "Ouvrir le registre des conteneurs"
+  },
+  "dataPlane": {
+    "unavailableTitle": "Plan de données indisponible",
+    "unreachable": "Le plan de données REST de Warden à {{url}} n'a pas répondu. Vérifiez l'URL du plan de données sur la page de connexion et que Warden atteint un nœud PepperX.",
+    "failed": "Le plan de données REST de Warden à {{url}} a répondu {{status}} : {{message}}"
+  },
+  "setup": {
+    "progress": "Progression de la configuration",
+    "steps": {
+      "tenant": "Locataire",
+      "user": "Premier utilisateur",
+      "credential": "Identifiant",
+      "container": "Premier conteneur",
+      "done": "Terminé"
+    },
+    "help": {
+      "tenant": "Tout le reste est créé dans ce locataire.",
+      "user": "Une personne qui se connecte à Warden et possède des identifiants. Faites-en un administrateur du locataire pour qu'elle puisse le gérer.",
+      "credential": "Une clé d'accès et une clé secrète que les applications utilisent pour appeler PepperX via Warden. La clé secrète n'est affichée qu'une fois.",
+      "container": "Un conteneur contient des objets. Il est créé sur un nœud PepperX via le plan de données de Warden.",
+      "done": "Voici ce que l'assistant a créé. Les étapes ignorées peuvent être faites depuis leurs pages à tout moment."
+    },
+    "tenantNew": "Créer un nouveau locataire",
+    "tenantExisting": "Utiliser le locataire sélectionné, {{name}}",
+    "tenantNoneSelected": "Utiliser le locataire sélectionné (choisissez-en d'abord un dans la barre supérieure)",
+    "tenantOwn": "Vous configurez votre locataire, {{name}}.",
+    "createTenant": "Créer le locataire",
+    "continue": "Continuer",
+    "createUser": "Créer l'utilisateur",
+    "createCredential": "Créer l'identifiant",
+    "createContainer": "Créer le conteneur",
+    "skip": "Ignorer",
+    "back": "Retour",
+    "skipped": "Ignoré",
+    "again": "Relancer",
+    "openContainer": "Ouvrir le conteneur",
+    "goHome": "Aller à l'accueil",
+    "failed": "L'étape a échoué.",
+    "noDataPlane": "Les conteneurs sont créés via le plan de données de Warden, et aucune URL de plan de données n'est configurée. Définissez-la sur la page de connexion, ou ignorez cette étape."
+  },
+  "tour": {
+    "take": "Faire la visite",
+    "progress": "Étape {{step}} sur {{total}}",
+    "end": "Terminer la visite",
+    "back": "Retour",
+    "next": "Suivant",
+    "done": "Terminé",
+    "welcomeTitle": "Bienvenue dans Warden",
+    "welcome": "Warden se place devant PepperX. Il authentifie les personnes et les applications, décide de ce que chacune peut faire dans quel locataire et enregistre chaque requête. Cette visite montre où se trouve chaque chose.",
+    "serverTitle": "Le serveur",
+    "server": "Le Warden auquel vous êtes connecté, avec son état. Le point devient rouge quand Warden ne répond plus ; la page Serveur donne les détails.",
+    "tenantTitle": "Le locataire",
+    "tenant": "Les pages propres à un locataire (utilisateurs, identifiants, rôles, conteneurs, objets) affichent le locataire choisi ici. Les administrateurs système peuvent changer de locataire ; les autres restent dans le leur.",
+    "groups": {
+      "start": "L'accueil résume le trafic et les refus récents. L'assistant de configuration guide la création d'un premier locataire, utilisateur, identifiant et conteneur.",
+      "data": "Les pages PepperX : conteneurs, objets, téléversements, recherche et requête, pour le locataire sélectionné, via le plan de données de Warden.",
+      "provision": "Qui existe : locataires, comptes, administrateurs, utilisateurs, identifiants et le registre des conteneurs qui relie les conteneurs des locataires à PepperX.",
+      "govern": "Ce que chacun peut faire : rôles, autorisations, attributions, autorisations effectives de tout principal, sessions et journal d'audit.",
+      "observe": "Ce qui s'est passé : chaque requête traitée par Warden, avec sa décision, et un explorateur pour appeler directement l'API de gestion.",
+      "system": "Warden lui-même : ses paramètres, les nœuds PepperX derrière lui, ainsi que la version et l'état du serveur."
+    },
+    "finishTitle": "Fin de la visite",
+    "finish": "Vous pouvez la relancer à tout moment depuis l'accueil.",
+    "finishSetup": "Vous pouvez la relancer à tout moment depuis l'accueil. Pour provisionner un locataire de bout en bout, ouvrez l'assistant de configuration."
   }
 }

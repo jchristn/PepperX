@@ -93,7 +93,8 @@
     "proxy": "Proxy",
     "settings": "Einstellungen",
     "nodeSettings": "Knoteneinstellungen",
-    "server": "Server"
+    "server": "Server",
+    "setup": "Einrichtungsassistent"
   },
   "auth": {
     "restoring": "Ihre Sitzung wird wiederhergestellt",
@@ -153,7 +154,8 @@
     "search": "Suchen",
     "searchPlaceholder": "Nach Name suchen",
     "apply": "Anwenden",
-    "noMatches": "Keine Treffer für diese Suche."
+    "noMatches": "Keine Treffer für diese Suche.",
+    "anyValue": "{{field}}: alle"
   },
   "form": {
     "required": "Erforderlich",
@@ -184,7 +186,11 @@
     "prune": "Alte Datensätze bereinigen",
     "drain": "Entleeren",
     "undrain": "Fortsetzen",
-    "inspect": "Untersuchen"
+    "inspect": "Untersuchen",
+    "nukeTenant": "Mandant vollständig löschen",
+    "nukeUser": "Benutzer vollständig löschen",
+    "setRespIndex": "RESP-Index festlegen",
+    "reconcile": "Jetzt abgleichen"
   },
   "confirm": {
     "deleteTitle": "{{noun}} löschen?",
@@ -214,7 +220,9 @@
     "released": "Container freigegeben.",
     "adopted": "{{name}} übernommen.",
     "pruned": "Alte Audit-Datensätze gelöscht.",
-    "tenantSwitched": "Sie arbeiten jetzt in {{name}}."
+    "tenantSwitched": "Sie arbeiten jetzt in {{name}}.",
+    "tenantNuked": "{{name}} und alle zugehörigen Daten wurden gelöscht.",
+    "userNuked": "{{name}} und alles, was dem Benutzer gehörte, wurden gelöscht."
   },
   "secret": {
     "title": "Speichern Sie dieses Geheimnis jetzt",
@@ -251,7 +259,6 @@
     "respIndex": "RESP-Datenbankindex",
     "kind": "Art",
     "tenant": "Mandant",
-    "detail": "Detail",
     "description": "Beschreibung",
     "effect": "Wirkung",
     "resourceTypes": "Ressourcentypen",
@@ -293,7 +300,10 @@
     "lastHeartbeat": "Letztes Lebenszeichen",
     "protocol": "Protokoll",
     "duration": "Dauer",
-    "completed": "Abgeschlossen"
+    "completed": "Abgeschlossen",
+    "s3BaseDomain": "S3-Basisdomäne",
+    "detected": "Erkannt",
+    "container": "Container"
   },
   "help": {
     "accountId": "Das Konto, zu dem dieser Mandant gehört. Leer lassen, um das Standardkonto zu verwenden.",
@@ -309,7 +319,8 @@
     "roleId": "Die ID der Rolle, die die Berechtigung erhält.",
     "permissionId": "Die ID der zu erteilenden Berechtigung.",
     "roleIdOrName": "Geben Sie eine Rollen-ID an, oder lassen Sie das Feld leer und geben Sie den Rollennamen an.",
-    "resourceId": "Nur für den Geltungsbereich Ressource: die ID des Containers oder einer anderen Ressource."
+    "resourceId": "Nur für den Geltungsbereich Ressource: die ID des Containers oder einer anderen Ressource.",
+    "s3BaseDomain": "S3-Anfragen im Virtual-Host-Stil an <tenant>.<domain> werden diesem Mandanten zugeordnet."
   },
   "enum": {
     "principalType": {
@@ -400,13 +411,15 @@
     "containerState": {
       "provisioning": "Wird bereitgestellt",
       "active": "Aktiv",
-      "deleting": "Wird gelöscht",
-      "orphaned": "Verwaist"
+      "deleting": "Wird gelöscht"
     },
     "findingKind": {
       "orphaned": "Verwaist",
-      "provisioning": "Unterbrochene Erstellung",
-      "deleting": "Unterbrochene Löschung"
+      "missingBackend": "Fehlt in PepperX",
+      "provisionCompleted": "Bereitstellung abgeschlossen",
+      "provisionRolledBack": "Bereitstellung zurückgesetzt",
+      "deleteCompleted": "Löschen abgeschlossen",
+      "deleteRolledBack": "Löschen zurückgesetzt"
     },
     "auditEvent": {
       "authSuccess": "Angemeldet",
@@ -459,7 +472,13 @@
       "containerAdopted": "Container übernommen",
       "containerReleased": "Container freigegeben",
       "reconcileFinding": "Abgleichsbefund",
-      "auditPurged": "Audit-Datensätze gelöscht"
+      "auditPurged": "Audit-Datensätze gelöscht",
+      "accountCreated": "Konto erstellt",
+      "accountUpdated": "Konto aktualisiert",
+      "accountDeleted": "Konto gelöscht",
+      "tenantNuked": "Mandant vollständig gelöscht",
+      "tenantNukeIncomplete": "Vollständiges Löschen des Mandanten unvollständig",
+      "userNuked": "Benutzer vollständig gelöscht"
     }
   },
   "pages": {
@@ -474,7 +493,7 @@
       "summary": "Jeder Mandant ist ein isolierter Namensraum mit eigenen Benutzern, Anmeldedaten, Rollen und Containern.",
       "noun": "Mandant",
       "empty": "Noch keine Mandanten. Fügen Sie einen hinzu, um Benutzer bereitzustellen.",
-      "deleteDetail": "Alle Benutzer, Anmeldedaten, Rollen und Container-Datensätze in diesem Mandanten werden mit ihm gelöscht."
+      "deleteDetail": "Nur ein Mandant ohne Container kann gelöscht werden. Seine Benutzer, Zugangsdaten, Rollen und weiteren Einträge werden mit ihm gelöscht."
     },
     "accounts": {
       "title": "Konten",
@@ -506,7 +525,9 @@
       "noun": "Container",
       "empty": "In diesem Mandanten sind keine Container registriert.",
       "adoptTitle": "Vorhandenen Container übernehmen",
-      "adoptHelp": "Ordnen Sie einen bereits in PepperX vorhandenen Container unter einem neuen Namen diesem Mandanten zu. Es werden keine Daten kopiert."
+      "adoptHelp": "Ordnen Sie einen bereits in PepperX vorhandenen Container unter einem neuen Namen diesem Mandanten zu. Es werden keine Daten kopiert.",
+      "respIndexTitle": "RESP-Index für {{name}}",
+      "respIndexHelp": "RESP-Clients dieses Mandanten erreichen den Container mit SELECT und diesem Index. Jeder Index gehört zu genau einem Container."
     },
     "findings": {
       "title": "Abgleichsbefunde",
@@ -519,7 +540,8 @@
       "summary": "Benannte Sätze von Berechtigungen, die Sie Benutzern und Anmeldedaten zuweisen.",
       "noun": "Rolle",
       "empty": "Noch keine Rollen in diesem Mandanten.",
-      "builtIn": "Integriert"
+      "builtIn": "Integriert",
+      "cloneName": "{{name}} Kopie"
     },
     "permissions": {
       "title": "Berechtigungen",
@@ -565,7 +587,8 @@
       "title": "Audit",
       "summary": "Sicherheitsereignisse: Anmeldungen, Zugriffsentscheidungen und jede Änderung an Benutzern, Anmeldedaten und Rollen.",
       "noun": "Audit-Datensatz",
-      "empty": "Keine Audit-Datensätze in diesem Zeitraum."
+      "empty": "Keine Audit-Datensätze in diesem Zeitraum.",
+      "anyEvent": "Jedes Ereignis"
     },
     "effectivePermissions": {
       "summary": "Was ein Prinzipal tatsächlich tun kann, nachdem alle Rollen und Verweigern-Regeln angewendet wurden.",
@@ -579,7 +602,8 @@
       "fullAccess": "Vollzugriff",
       "fullAccessHelp": "Dieser Prinzipal ist Administrator und wird nicht durch Berechtigungen eingeschränkt.",
       "direct": "Direkt",
-      "none": "Keine Berechtigungen."
+      "none": "Keine Berechtigungen.",
+      "bypass": "Umgehung: {{reason}}"
     },
     "requests": {
       "summary": "Jede von Warden verarbeitete Anfrage, auf der Verwaltungs- und der Datenebene."
@@ -602,6 +626,9 @@
     },
     "server": {
       "summary": "Dieser Verwaltungsserver und Ihre Sitzung."
+    },
+    "setup": {
+      "summary": "Legen Sie Schritt für Schritt einen Mandanten, seinen ersten Benutzer, Zugangsdaten für Anwendungen und einen ersten Container an. Sie können ihn jederzeit erneut ausführen."
     }
   },
   "home": {
@@ -630,7 +657,8 @@
       "addUser": "Benutzer hinzufügen",
       "addCredential": "Anmeldedaten erstellen",
       "inspectFailures": "Zugriffsverweigerungen untersuchen",
-      "openExplorer": "API-Explorer öffnen"
+      "openExplorer": "API-Explorer öffnen",
+      "setup": "Einrichtungsassistent starten"
     },
     "externalTitle": "Externe Dienste",
     "externalHelp": "Tools, die neben Warden laufen.",
@@ -704,7 +732,8 @@
     "appliedLive": "Sofort angewendet: {{fields}}",
     "sections": {
       "general": "Allgemein"
-    }
+    },
+    "notPersisted": "Auf den laufenden Server angewendet, aber die Einstellungsdatei konnte nicht geschrieben werden; die Änderung geht beim Neustart verloren."
   },
   "server": {
     "process": "Prozess",
@@ -716,5 +745,108 @@
     "principal": "Angemeldet als",
     "sessionId": "Sitzungs-ID",
     "tokenExpires": "Sitzung läuft ab"
+  },
+  "nuke": {
+    "running": "Wird gelöscht...",
+    "retry": "Erneut ausführen",
+    "completed": "Fertig. Alles unten Aufgeführte wurde gelöscht. Ein Audit-Eintrag dieser Aktion bleibt erhalten.",
+    "incompleteTitle": "Nicht abgeschlossen.",
+    "incompleteMessage_one": "{{count}} Backend-Container konnte nicht gelöscht werden. Der Mandant ist deaktiviert und bleibt bestehen; führen Sie das Löschen erneut aus, um es abzuschließen.",
+    "incompleteMessage_other": "{{count}} Backend-Container konnten nicht gelöscht werden. Der Mandant ist deaktiviert und bleibt bestehen; führen Sie das Löschen erneut aus, um es abzuschließen.",
+    "irreversible": "Dies kann nicht rückgängig gemacht werden, und es gibt keine Sicherung.",
+    "auditRecord": "Audit-Eintrag",
+    "tenantTitle": "Mandant {{name}} vollständig löschen?",
+    "tenantWarning": "Löscht den Mandanten {{name}} und alle seine Daten: jeden Container mit seinen Objekten, RESP-Index-Zuordnungen, Benutzer, Zugangsdaten, Sitzungen, Rollen, Berechtigungen, Zuweisungen, Anfrageverlauf und Audit-Einträge.",
+    "typeTenantId": "Geben Sie zur Bestätigung diese Mandanten-ID ein",
+    "userTitle": "Benutzer {{name}} vollständig löschen?",
+    "userWarning": "Löscht {{name}} und alles, was dem Benutzer gehört: Zugangsdaten und ihre Geltungsbereiche, Sitzungen, Rollenzuweisungen und Anfrageverlauf. Audit-Einträge bleiben erhalten.",
+    "counts": {
+      "containersDeleted": "Container",
+      "respIndexesDeleted": "RESP-Index-Zuordnungen",
+      "usersDeleted": "Benutzer",
+      "credentialsDeleted": "Zugangsdaten",
+      "sessionsDeleted": "Sitzungen",
+      "rolesDeleted": "Rollen",
+      "permissionsDeleted": "Berechtigungen",
+      "rolePermissionMapsDeleted": "Rollen-Berechtigungs-Zuordnungen",
+      "userRoleAssignmentsDeleted": "Benutzer-Rollenzuweisungen",
+      "userRoleMapsDeleted": "Benutzer-Rollen-Zuordnungen",
+      "credentialScopeAssignmentsDeleted": "Geltungsbereiche von Zugangsdaten",
+      "requestHistoryDeleted": "Einträge im Anfrageverlauf",
+      "auditRecordsDeleted": "Audit-Einträge"
+    },
+    "typeUserEmail": "Geben Sie zur Bestätigung die E-Mail-Adresse des Benutzers ein",
+    "typeUserId": "Geben Sie zur Bestätigung die Benutzer-ID ein"
+  },
+  "tenantDelete": {
+    "title": "{{name}} hat noch Container",
+    "message_one": "Der Mandant wurde nicht gelöscht: Er hat noch {{count}} Container.",
+    "message_other": "Der Mandant wurde nicht gelöscht: Er hat noch {{count}} Container.",
+    "howTo": "Löschen Sie die Container auf der Seite Container oder geben Sie sie in der Container-Registry frei, und löschen Sie dann den Mandanten. Ein Systemadministrator kann den Mandanten stattdessen vollständig löschen; dabei werden die Container, ihre Daten und alles andere des Mandanten gelöscht.",
+    "openRegistry": "Container-Registry öffnen"
+  },
+  "dataPlane": {
+    "unavailableTitle": "Datenebene nicht verfügbar",
+    "unreachable": "Die REST-Datenebene von Warden unter {{url}} hat nicht geantwortet. Prüfen Sie die Datenebenen-URL auf der Anmeldeseite und ob Warden einen PepperX-Knoten erreicht.",
+    "failed": "Die REST-Datenebene von Warden unter {{url}} antwortete mit {{status}}: {{message}}"
+  },
+  "setup": {
+    "progress": "Einrichtungsfortschritt",
+    "steps": {
+      "tenant": "Mandant",
+      "user": "Erster Benutzer",
+      "credential": "Zugangsdaten",
+      "container": "Erster Container",
+      "done": "Fertig"
+    },
+    "help": {
+      "tenant": "Alles Weitere wird in diesem Mandanten angelegt.",
+      "user": "Eine Person, die sich bei Warden anmeldet und Zugangsdaten besitzt. Machen Sie sie zum Mandantenadministrator, damit sie den Mandanten verwalten kann.",
+      "credential": "Ein Zugriffsschlüssel und ein geheimer Schlüssel, mit denen Anwendungen PepperX über Warden aufrufen. Der geheime Schlüssel wird nur einmal angezeigt.",
+      "container": "Ein Container enthält Objekte. Er wird über die Datenebene von Warden auf einem PepperX-Knoten angelegt.",
+      "done": "Das hat der Assistent angelegt. Übersprungene Schritte können jederzeit auf ihren Seiten nachgeholt werden."
+    },
+    "tenantNew": "Neuen Mandanten anlegen",
+    "tenantExisting": "Den ausgewählten Mandanten {{name}} verwenden",
+    "tenantNoneSelected": "Den ausgewählten Mandanten verwenden (zuerst oben in der Leiste einen wählen)",
+    "tenantOwn": "Sie richten Ihren Mandanten {{name}} ein.",
+    "createTenant": "Mandant anlegen",
+    "continue": "Weiter",
+    "createUser": "Benutzer anlegen",
+    "createCredential": "Zugangsdaten anlegen",
+    "createContainer": "Container anlegen",
+    "skip": "Überspringen",
+    "back": "Zurück",
+    "skipped": "Übersprungen",
+    "again": "Erneut ausführen",
+    "openContainer": "Container öffnen",
+    "goHome": "Zur Startseite",
+    "failed": "Der Schritt ist fehlgeschlagen.",
+    "noDataPlane": "Container werden über die Datenebene von Warden angelegt, und es ist keine Datenebenen-URL konfiguriert. Legen Sie sie auf der Anmeldeseite fest oder überspringen Sie diesen Schritt."
+  },
+  "tour": {
+    "take": "Rundgang starten",
+    "progress": "Schritt {{step}} von {{total}}",
+    "end": "Rundgang beenden",
+    "back": "Zurück",
+    "next": "Weiter",
+    "done": "Fertig",
+    "welcomeTitle": "Willkommen bei Warden",
+    "welcome": "Warden steht vor PepperX. Es meldet Personen und Anwendungen an, entscheidet, was jede in welchem Mandanten darf, und zeichnet jede Anfrage auf. Dieser Rundgang zeigt, wo was zu finden ist.",
+    "serverTitle": "Der Server",
+    "server": "Das Warden, bei dem Sie angemeldet sind, mit seinem Zustand. Der Punkt wird rot, wenn Warden nicht mehr antwortet; die Seite Server zeigt die Details.",
+    "tenantTitle": "Der Mandant",
+    "tenant": "Seiten, die zu einem Mandanten gehören (Benutzer, Zugangsdaten, Rollen, Container, Objekte), zeigen den hier gewählten Mandanten. Systemadministratoren können den Mandanten wechseln; alle anderen bleiben in ihrem eigenen.",
+    "groups": {
+      "start": "Die Startseite fasst den Verkehr und die letzten Ablehnungen zusammen. Der Einrichtungsassistent führt durch einen ersten Mandanten, Benutzer, Zugangsdaten und Container.",
+      "data": "Die PepperX-Seiten: Container, Objekte, Uploads, Suche und Abfrage für den ausgewählten Mandanten, über die Datenebene von Warden.",
+      "provision": "Wer existiert: Mandanten, Konten, Administratoren, Benutzer, Zugangsdaten und die Container-Registry, die Mandanten-Container PepperX zuordnet.",
+      "govern": "Was jeder darf: Rollen, Berechtigungen, Zuweisungen, die effektiven Berechtigungen jedes Prinzipals, Sitzungen und das Audit-Protokoll.",
+      "observe": "Was passiert ist: jede von Warden bearbeitete Anfrage mit ihrer Entscheidung und ein Explorer, um die Verwaltungs-API direkt aufzurufen.",
+      "system": "Warden selbst: seine Einstellungen, die PepperX-Knoten dahinter sowie Version und Zustand des Servers."
+    },
+    "finishTitle": "Ende des Rundgangs",
+    "finish": "Sie können ihn jederzeit von der Startseite aus wiederholen.",
+    "finishSetup": "Sie können ihn jederzeit von der Startseite aus wiederholen. Um einen Mandanten vollständig einzurichten, öffnen Sie den Einrichtungsassistenten."
   }
 }

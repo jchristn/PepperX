@@ -19,6 +19,16 @@ import useFormatters from '@hooks/useFormatters.js';
 import { enumLabel } from '../format.js';
 import { FailureState } from './UnavailableState.jsx';
 
+/**
+ * Match a wire value to a field option whatever its case: Warden returns enums camelCase (`hybrid`, `permit`) while
+ * the options carry the PascalCase names the server also accepts.
+ */
+function optionValue(field, value) {
+  if (!field.options || typeof value !== 'string') return value;
+  const match = field.options.find((option) => String(option.value).toLowerCase() === value.toLowerCase());
+  return match ? match.value : value;
+}
+
 /** The form's starting values for a record and a mode. */
 export function initialValues(fields, record, mode) {
   const values = {};
@@ -26,8 +36,8 @@ export function initialValues(fields, record, mode) {
     const current = record?.[field.name];
     if (field.type === 'password') values[field.name] = '';
     else if (field.type === 'checkbox') values[field.name] = current ?? field.defaultValue ?? false;
-    else if (field.type === 'multiselect') values[field.name] = Array.isArray(current) ? current : field.defaultValue ?? [];
-    else values[field.name] = current ?? field.defaultValue ?? '';
+    else if (field.type === 'multiselect') values[field.name] = Array.isArray(current) ? current.map((entry) => optionValue(field, entry)) : field.defaultValue ?? [];
+    else values[field.name] = optionValue(field, current ?? field.defaultValue ?? '');
   }
   if (mode === 'duplicate') {
     for (const field of fields) if (field.unique) values[field.name] = '';

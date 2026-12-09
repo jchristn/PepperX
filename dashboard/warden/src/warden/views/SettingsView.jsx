@@ -120,7 +120,8 @@ export default function SettingsView() {
   }, [load]);
 
   const original = useMemo(() => Object.fromEntries(flattenSettings(settings)), [settings]);
-  const overridden = useMemo(() => new Set((settings?.overriddenFields || []).map((field) => String(field))), [settings]);
+  // The server names overridden fields in PascalCase (`Bootstrap.AdministratorEmail`); the JSON paths are camelCase.
+  const overridden = useMemo(() => new Set((settings?.overriddenFields || []).map((field) => String(field).toLowerCase())), [settings]);
   const sections = useMemo(() => {
     const grouped = new Map();
     for (const path of Object.keys(original)) {
@@ -142,7 +143,9 @@ export default function SettingsView() {
       notify(t('warden.toasts.saved'), 'success');
       await load();
     } catch (caught) {
-      setOutcome({ errors: caught?.details?.errors || [{ field: '', message: caught?.message }] });
+      // 400 InvalidSettings: `details` is the list of `{ field, message }`; nothing was changed.
+      const fieldErrors = Array.isArray(caught?.details) ? caught.details : caught?.details?.errors;
+      setOutcome({ errors: fieldErrors?.length ? fieldErrors : [{ field: '', message: caught?.message }] });
     } finally {
       setSaving(false);
     }
@@ -193,6 +196,20 @@ export default function SettingsView() {
           {t('warden.settings.appliedLive', { fields: outcome.appliedLive.join(', ') })}
         </div>
       ) : null}
+      {outcome?.warnings?.length ? (
+        <div className="banner banner-warning" role="status">
+          <ul>
+            {outcome.warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {outcome && !outcome.errors && outcome.persisted === false ? (
+        <div className="banner banner-warning" role="status">
+          {t('warden.settings.notPersisted')}
+        </div>
+      ) : null}
       {outcome?.errors?.length ? (
         <div className="banner banner-danger" role="alert">
           <ul>
@@ -216,7 +233,7 @@ export default function SettingsView() {
                     path={path}
                     value={draft[path]}
                     original={original[path]}
-                    overridden={overridden.has(path)}
+                    overridden={overridden.has(path.toLowerCase())}
                     onChange={(value) => setDraft((previous) => ({ ...previous, [path]: value }))}
                   />
                 ))}

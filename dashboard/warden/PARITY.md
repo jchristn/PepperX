@@ -28,9 +28,13 @@ These were changed in the copy on purpose and are not drift:
 - The loopback host name replaced with `127.0.0.1` in defaults, QA scripts, snippets, and tests.
 - `public/config.json` carries both server URLs (management and data plane) instead of one node URL.
 - The PepperX route table moved from `src/App.jsx` to `src/PepperXApp.jsx` unchanged (its tests import it from
-  there). `src/App.jsx` is Warden's: login at `/`, the protected `/dashboard/*` routes, and role gates. The copied
-  PepperX views, `Layout.jsx`, `Sidebar.jsx`, `Topbar.jsx`, and `ConnectView.jsx` stay in place, unrouted, until
-  W16.6 brings the data plane pages back through Warden.
+  there). `src/App.jsx` is Warden's: login at `/`, the protected `/dashboard/*` routes, and role gates.
+- W16.6 routes five copied PepperX views unchanged (`ContainersView`, `ObjectsView`, `UploadsView`, `SearchView`,
+  `QueryView`) under `/dashboard/`. Each is wrapped by `src/warden/components/DataPlane.jsx`, which overrides the
+  `AppContext` value with a `WardenDataClient` (`src/warden/api/dataPlaneClient.js`, a subclass of the copied
+  `ApiClient` that adds the bearer token and `x-tenant-guid`). The views' absolute links (`/containers/x`,
+  `/objects?...`) redirect under `/dashboard`. No copied file was edited for this. `Layout.jsx`, `Sidebar.jsx`,
+  `Topbar.jsx`, `ConnectView.jsx`, `SetupWizard.jsx`, and the other PepperX views stay in place, unrouted.
 - `src/main.jsx` imports `src/warden/warden.css` after the PepperX styles.
 - `src/utils/runtimeConfig.js` fetches `config.json` from the site root (`import.meta.env.BASE_URL`) instead of
   relative to the page, because Warden's routes are nested (`/dashboard/users` would otherwise fetch

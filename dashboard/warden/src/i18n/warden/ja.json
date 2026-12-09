@@ -93,7 +93,8 @@
     "proxy": "プロキシ",
     "settings": "設定",
     "nodeSettings": "ノード設定",
-    "server": "サーバー"
+    "server": "サーバー",
+    "setup": "セットアップウィザード"
   },
   "auth": {
     "restoring": "セッションを復元しています",
@@ -153,7 +154,8 @@
     "search": "検索",
     "searchPlaceholder": "名前で検索",
     "apply": "適用",
-    "noMatches": "この検索に一致する項目はありません。"
+    "noMatches": "この検索に一致する項目はありません。",
+    "anyValue": "{{field}}: すべて"
   },
   "form": {
     "required": "必須",
@@ -184,7 +186,11 @@
     "prune": "古いレコードを削除",
     "drain": "ドレイン",
     "undrain": "再開",
-    "inspect": "調査"
+    "inspect": "調査",
+    "nukeTenant": "テナントを完全削除",
+    "nukeUser": "ユーザーを完全削除",
+    "setRespIndex": "RESP インデックスを設定",
+    "reconcile": "今すぐ照合"
   },
   "confirm": {
     "deleteTitle": "{{noun}}を削除しますか?",
@@ -214,7 +220,9 @@
     "released": "コンテナーを解放しました。",
     "adopted": "{{name}} を取り込みました。",
     "pruned": "古い監査レコードを削除しました。",
-    "tenantSwitched": "{{name}} で作業しています。"
+    "tenantSwitched": "{{name}} で作業しています。",
+    "tenantNuked": "{{name}} とそのすべてのデータを削除しました。",
+    "userNuked": "{{name}} とそのユーザーが所有していたすべてを削除しました。"
   },
   "secret": {
     "title": "このシークレットを今すぐ保存してください",
@@ -251,7 +259,6 @@
     "respIndex": "RESP データベースインデックス",
     "kind": "種類",
     "tenant": "テナント",
-    "detail": "詳細",
     "description": "説明",
     "effect": "効果",
     "resourceTypes": "リソースの種類",
@@ -293,7 +300,10 @@
     "lastHeartbeat": "最終ハートビート",
     "protocol": "プロトコル",
     "duration": "所要時間",
-    "completed": "完了"
+    "completed": "完了",
+    "s3BaseDomain": "S3 ベースドメイン",
+    "detected": "検出日時",
+    "container": "コンテナー"
   },
   "help": {
     "accountId": "このテナントが属するアカウントです。既定のアカウントを使用する場合は空欄のままにしてください。",
@@ -309,7 +319,8 @@
     "roleId": "権限を受け取るロールの ID です。",
     "permissionId": "付与する権限の ID です。",
     "roleIdOrName": "ロール ID を指定するか、空欄のままにしてロール名を指定してください。",
-    "resourceId": "リソーススコープの場合のみ: コンテナーまたはその他のリソースの ID です。"
+    "resourceId": "リソーススコープの場合のみ: コンテナーまたはその他のリソースの ID です。",
+    "s3BaseDomain": "<tenant>.<domain> への仮想ホスト形式の S3 リクエストはこのテナントに解決されます。"
   },
   "enum": {
     "principalType": {
@@ -400,13 +411,15 @@
     "containerState": {
       "provisioning": "プロビジョニング中",
       "active": "有効",
-      "deleting": "削除中",
-      "orphaned": "孤立"
+      "deleting": "削除中"
     },
     "findingKind": {
       "orphaned": "孤立",
-      "provisioning": "作成の中断",
-      "deleting": "削除の中断"
+      "missingBackend": "PepperX に存在しない",
+      "provisionCompleted": "プロビジョニング完了",
+      "provisionRolledBack": "プロビジョニングをロールバック",
+      "deleteCompleted": "削除完了",
+      "deleteRolledBack": "削除をロールバック"
     },
     "auditEvent": {
       "authSuccess": "サインイン",
@@ -459,7 +472,13 @@
       "containerAdopted": "コンテナーの取り込み",
       "containerReleased": "コンテナーの解放",
       "reconcileFinding": "整合性チェックの検出事項",
-      "auditPurged": "監査レコードの消去"
+      "auditPurged": "監査レコードの消去",
+      "accountCreated": "アカウント作成",
+      "accountUpdated": "アカウント更新",
+      "accountDeleted": "アカウント削除",
+      "tenantNuked": "テナント完全削除",
+      "tenantNukeIncomplete": "テナント完全削除が未完了",
+      "userNuked": "ユーザー完全削除"
     }
   },
   "pages": {
@@ -474,7 +493,7 @@
       "summary": "各テナントは、独自のユーザー、認証情報、ロール、コンテナーを持つ分離された名前空間です。",
       "noun": "テナント",
       "empty": "テナントはまだありません。ユーザーのプロビジョニングを開始するには、テナントを追加してください。",
-      "deleteDetail": "このテナント内のすべてのユーザー、認証情報、ロール、コンテナーのレコードも一緒に削除されます。"
+      "deleteDetail": "コンテナーのないテナントだけを削除できます。ユーザー、資格情報、ロール、その他のレコードも一緒に削除されます。"
     },
     "accounts": {
       "title": "アカウント",
@@ -506,7 +525,9 @@
       "noun": "コンテナー",
       "empty": "このテナントに登録されているコンテナーはありません。",
       "adoptTitle": "既存のコンテナーを取り込む",
-      "adoptHelp": "PepperX に既に存在するコンテナーを、新しい名前でこのテナントに対応付けます。データはコピーされません。"
+      "adoptHelp": "PepperX に既に存在するコンテナーを、新しい名前でこのテナントに対応付けます。データはコピーされません。",
+      "respIndexTitle": "{{name}} の RESP インデックス",
+      "respIndexHelp": "このテナントの RESP クライアントは SELECT とこのインデックスでコンテナーにアクセスします。各インデックスは 1 つのコンテナーに対応します。"
     },
     "findings": {
       "title": "整合性チェックの検出事項",
@@ -519,7 +540,8 @@
       "summary": "ユーザーや認証情報に割り当てる、名前付きの権限セットです。",
       "noun": "ロール",
       "empty": "このテナントにはまだロールがありません。",
-      "builtIn": "組み込み"
+      "builtIn": "組み込み",
+      "cloneName": "{{name}} のコピー"
     },
     "permissions": {
       "title": "権限",
@@ -565,7 +587,8 @@
       "title": "監査",
       "summary": "セキュリティイベント: サインイン、アクセスの判定、ユーザー、認証情報、ロールに対するすべての変更。",
       "noun": "監査レコード",
-      "empty": "この期間の監査レコードはありません。"
+      "empty": "この期間の監査レコードはありません。",
+      "anyEvent": "すべてのイベント"
     },
     "effectivePermissions": {
       "summary": "すべてのロールと拒否ルールを適用した後に、プリンシパルが実際に実行できる操作です。",
@@ -579,7 +602,8 @@
       "fullAccess": "フルアクセス",
       "fullAccessHelp": "このプリンシパルは管理者であり、権限による制限を受けません。",
       "direct": "直接",
-      "none": "権限はありません。"
+      "none": "権限はありません。",
+      "bypass": "バイパス: {{reason}}"
     },
     "requests": {
       "summary": "管理プレーンとデータプレーンで Warden が処理したすべてのリクエストです。"
@@ -602,6 +626,9 @@
     },
     "server": {
       "summary": "この管理サーバーと現在のセッションです。"
+    },
+    "setup": {
+      "summary": "テナント、最初のユーザー、アプリケーション用の資格情報、最初のコンテナーを順番に作成します。必要なときにいつでも再実行できます。"
     }
   },
   "home": {
@@ -630,7 +657,8 @@
       "addUser": "ユーザーを追加",
       "addCredential": "認証情報を作成",
       "inspectFailures": "アクセス拒否を調べる",
-      "openExplorer": "API エクスプローラーを開く"
+      "openExplorer": "API エクスプローラーを開く",
+      "setup": "セットアップウィザードを実行"
     },
     "externalTitle": "外部サービス",
     "externalHelp": "Warden と並行して実行されるツールです。",
@@ -704,7 +732,8 @@
     "appliedLive": "即時に適用済み: {{fields}}",
     "sections": {
       "general": "全般"
-    }
+    },
+    "notPersisted": "実行中のサーバーには適用されましたが、設定ファイルを書き込めませんでした。再起動すると変更は失われます。"
   },
   "server": {
     "process": "プロセス",
@@ -716,5 +745,108 @@
     "principal": "サインイン中のユーザー",
     "sessionId": "セッション ID",
     "tokenExpires": "セッションの有効期限"
+  },
+  "nuke": {
+    "running": "削除中...",
+    "retry": "再実行",
+    "completed": "完了しました。以下に示すものはすべて削除されました。この操作の監査レコードが 1 件残ります。",
+    "incompleteTitle": "完了していません。",
+    "incompleteMessage_one": "{{count}} 個のバックエンドコンテナーを削除できませんでした。テナントは無効化されて残っています。完全削除をもう一度実行して完了してください。",
+    "incompleteMessage_other": "{{count}} 個のバックエンドコンテナーを削除できませんでした。テナントは無効化されて残っています。完全削除をもう一度実行して完了してください。",
+    "irreversible": "この操作は元に戻せず、バックアップもありません。",
+    "auditRecord": "監査レコード",
+    "tenantTitle": "テナント {{name}} を完全削除しますか？",
+    "tenantWarning": "テナント {{name}} とそのすべてのデータを削除します: すべてのコンテナーとその中のオブジェクト、RESP インデックスの対応付け、ユーザー、資格情報、セッション、ロール、権限、割り当て、リクエスト履歴、監査レコード。",
+    "typeTenantId": "確認のため、このテナント ID を入力してください",
+    "userTitle": "ユーザー {{name}} を完全削除しますか？",
+    "userWarning": "{{name}} とそのユーザーが所有するすべてを削除します: 資格情報とそのスコープ、セッション、ロールの割り当て、リクエスト履歴。監査レコードは残ります。",
+    "counts": {
+      "containersDeleted": "コンテナー",
+      "respIndexesDeleted": "RESP インデックスの対応付け",
+      "usersDeleted": "ユーザー",
+      "credentialsDeleted": "資格情報",
+      "sessionsDeleted": "セッション",
+      "rolesDeleted": "ロール",
+      "permissionsDeleted": "権限",
+      "rolePermissionMapsDeleted": "ロールと権限の対応付け",
+      "userRoleAssignmentsDeleted": "ユーザーへのロール割り当て",
+      "userRoleMapsDeleted": "ユーザーとロールの対応付け",
+      "credentialScopeAssignmentsDeleted": "資格情報のスコープ",
+      "requestHistoryDeleted": "リクエスト履歴のエントリ",
+      "auditRecordsDeleted": "監査レコード"
+    },
+    "typeUserEmail": "確認のため、ユーザーのメールアドレスを入力してください",
+    "typeUserId": "確認のため、ユーザー ID を入力してください"
+  },
+  "tenantDelete": {
+    "title": "{{name}} にはまだコンテナーがあります",
+    "message_one": "テナントは削除されませんでした。まだ {{count}} 個のコンテナーがあります。",
+    "message_other": "テナントは削除されませんでした。まだ {{count}} 個のコンテナーがあります。",
+    "howTo": "コンテナーページでコンテナーを削除するか、コンテナーレジストリで解放してから、テナントを削除してください。システム管理者は代わりにテナントを完全削除できます。その場合、コンテナーとそのデータ、テナントが所有するその他すべてが削除されます。",
+    "openRegistry": "コンテナーレジストリを開く"
+  },
+  "dataPlane": {
+    "unavailableTitle": "データプレーンを利用できません",
+    "unreachable": "{{url}} の Warden REST データプレーンから応答がありません。ログインページのデータプレーン URL と、Warden が PepperX ノードに到達できることを確認してください。",
+    "failed": "{{url}} の Warden REST データプレーンが {{status}} を返しました: {{message}}"
+  },
+  "setup": {
+    "progress": "セットアップの進行状況",
+    "steps": {
+      "tenant": "テナント",
+      "user": "最初のユーザー",
+      "credential": "資格情報",
+      "container": "最初のコンテナー",
+      "done": "完了"
+    },
+    "help": {
+      "tenant": "ほかのものはすべてこのテナント内に作成されます。",
+      "user": "Warden にサインインし、資格情報を所有するユーザーです。テナントを管理させるにはテナント管理者にします。",
+      "credential": "アプリケーションが Warden 経由で PepperX を呼び出すためのアクセスキーとシークレットキーです。シークレットキーは一度だけ表示されます。",
+      "container": "コンテナーはオブジェクトを保持します。Warden のデータプレーンを通じて PepperX ノード上に作成されます。",
+      "done": "ウィザードで作成されたものは次のとおりです。スキップした手順は、いつでも各ページから実行できます。"
+    },
+    "tenantNew": "新しいテナントを作成",
+    "tenantExisting": "選択中のテナント {{name}} を使用",
+    "tenantNoneSelected": "選択中のテナントを使用（先に上部バーで選択してください）",
+    "tenantOwn": "あなたのテナント {{name}} をセットアップしています。",
+    "createTenant": "テナントを作成",
+    "continue": "続行",
+    "createUser": "ユーザーを作成",
+    "createCredential": "資格情報を作成",
+    "createContainer": "コンテナーを作成",
+    "skip": "スキップ",
+    "back": "戻る",
+    "skipped": "スキップ済み",
+    "again": "もう一度実行",
+    "openContainer": "コンテナーを開く",
+    "goHome": "ホームへ",
+    "failed": "この手順は失敗しました。",
+    "noDataPlane": "コンテナーは Warden のデータプレーンを通じて作成されますが、データプレーンの URL が設定されていません。ログインページで設定するか、この手順をスキップしてください。"
+  },
+  "tour": {
+    "take": "ツアーを開始",
+    "progress": "ステップ {{step}} / {{total}}",
+    "end": "ツアーを終了",
+    "back": "戻る",
+    "next": "次へ",
+    "done": "完了",
+    "welcomeTitle": "Warden へようこそ",
+    "welcome": "Warden は PepperX の前段に置かれます。ユーザーとアプリケーションをサインインさせ、それぞれがどのテナントで何をできるかを判断し、すべてのリクエストを記録します。このツアーでは各機能の場所を紹介します。",
+    "serverTitle": "サーバー",
+    "server": "サインイン中の Warden とその状態です。Warden が応答しなくなると点が赤になります。詳細はサーバーページにあります。",
+    "tenantTitle": "テナント",
+    "tenant": "テナントに属するページ（ユーザー、資格情報、ロール、コンテナー、オブジェクト）には、ここで選んだテナントが表示されます。システム管理者はテナントを切り替えられます。それ以外のユーザーは自分のテナントのままです。",
+    "groups": {
+      "start": "ホームではトラフィックと最近の拒否をまとめて表示します。セットアップウィザードでは、最初のテナント、ユーザー、資格情報、コンテナーを順に作成します。",
+      "data": "PepperX のページです。選択中のテナントのコンテナー、オブジェクト、アップロード、検索、クエリを Warden のデータプレーン経由で扱います。",
+      "provision": "存在するもの：テナント、アカウント、管理者、ユーザー、資格情報、そしてテナントのコンテナーを PepperX に対応付けるコンテナーレジストリです。",
+      "govern": "誰が何をできるか：ロール、権限、割り当て、任意のプリンシパルの有効な権限、セッション、監査証跡です。",
+      "observe": "何が起きたか：Warden が処理したすべてのリクエストとその判定、そして管理 API を直接呼び出すエクスプローラーです。",
+      "system": "Warden 自体：設定、背後の PepperX ノード、サーバーのバージョンと状態です。"
+    },
+    "finishTitle": "ツアーは以上です",
+    "finish": "ホームからいつでも再生できます。",
+    "finishSetup": "ホームからいつでも再生できます。テナントを一通りプロビジョニングするには、セットアップウィザードを開いてください。"
   }
 }

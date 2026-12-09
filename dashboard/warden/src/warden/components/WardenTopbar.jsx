@@ -38,7 +38,7 @@ export default function WardenTopbar() {
   return (
     <header className="topbar warden-topbar">
       <div className="warden-topbar-context">
-        <div className="topbar-endpoint">
+        <div className="topbar-endpoint" data-tour="server">
           <span className={`health-dot is-${health.state === 'healthy' ? 'healthy' : health.state === 'checking' ? 'checking' : 'unreachable'}`} title={healthLabel} />
           <div className="topbar-endpoint-text">
             <span className="topbar-endpoint-label">{t('warden.shell.server')}</span>
