@@ -70,5 +70,16 @@ namespace PepperX.Warden.Core.Database.Interfaces
         /// <returns>One page. Never null.</returns>
         /// <exception cref="EnumerationQueryException">The continuation token or ordering is not valid here.</exception>
         Task<EnumerationResult<Tenant>> EnumerateByAccountAsync(string accountId, EnumerationQuery query, CancellationToken token = default);
+
+        /// <summary>
+        /// Delete a tenant's rows in the tables the identity cascade does not cover: RESP index mappings, backup
+        /// ownership, MCP sessions, and signed-request nonces, in one transaction. Used by the tenant nuke after the
+        /// tenant's containers are gone; frontend container records, audit records, and request history have their
+        /// own methods. The tenant record itself is untouched.
+        /// </summary>
+        /// <param name="tenantId">Tenant ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A task.</returns>
+        Task PurgeAuxiliaryAsync(string tenantId, CancellationToken token = default);
     }
 }

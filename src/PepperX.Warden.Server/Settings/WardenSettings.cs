@@ -75,6 +75,11 @@ namespace PepperX.Warden.Server.Settings
         public ShutdownSettings Shutdown { get { return _Shutdown; } set { _Shutdown = value ?? new ShutdownSettings(); } }
 
         /// <summary>
+        /// First-run bootstrap of the default account, tenant, and administrator. Never null.
+        /// </summary>
+        public BootstrapSettings Bootstrap { get { return _Bootstrap; } set { _Bootstrap = value ?? new BootstrapSettings(); } }
+
+        /// <summary>
         /// Settings paths set by environment variables (for example <c>Database.Type</c>), reported by the settings
         /// API. Not stored in the file. Never null.
         /// </summary>
@@ -94,5 +99,6 @@ namespace PepperX.Warden.Server.Settings
         private WardenLoggingSettings _Logging = new WardenLoggingSettings();
         private WardenTelemetrySettings _Telemetry = new WardenTelemetrySettings();
         private ShutdownSettings _Shutdown = new ShutdownSettings();
+        private BootstrapSettings _Bootstrap = new BootstrapSettings();
     }
 }

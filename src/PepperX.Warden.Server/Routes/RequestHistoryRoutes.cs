@@ -19,8 +19,9 @@ namespace PepperX.Warden.Server.Routes
     /// Request history routes on the management port (W6.3; <c>BACKEND_ARCHITECTURE.md</c>, API Surface), under
     /// <c>/v1.0/api/request-history</c>. Every route needs an authenticated <see cref="RequestContext"/> (401 otherwise).
     /// A tenant principal sees only its own tenant, and naming another tenant is refused (403). A system administrator
-    /// sees every tenant, or one tenant with <c>tenantId</c>. Deletes need a system administrator or a tenant
-    /// administrator until W5's operation scope map takes over. When recording is disabled the routes still answer:
+    /// sees every tenant, or one tenant with <c>tenantId</c>. Who may call each route is decided before the handler runs, in
+    /// the management PreRouting step, by the operation scope map (W5.6: admin-class <c>RequestHistory</c> Read for the
+    /// reads and Delete for the deletes, never the unassigned fallback). When recording is disabled the routes still answer:
     /// lists are empty pages and summaries are zero-filled. Thread-safe.
     /// </summary>
     public sealed class RequestHistoryRoutes
@@ -99,7 +100,7 @@ namespace PepperX.Warden.Server.Routes
 
             server.Delete(BasePath + "/{id}", DeleteAsync, openApi => openApi
                 .WithTag(_Tag)
-                .WithDescription("Delete one entry. Needs a system or tenant administrator.")
+                .WithDescription("Delete one entry. Needs RequestHistory Delete (admin-class).")
                 .WithParameter(OpenApiParameterMetadata.Path("id", "Entry ID", null))
                 .WithResponse(204, OpenApiResponseMetadata.NoContent())
                 .WithResponse(401, OpenApiResponseMetadata.Unauthorized())
@@ -108,7 +109,7 @@ namespace PepperX.Warden.Server.Routes
 
             server.Delete(BasePath, DeleteManyAsync, openApi => Filters(openApi
                 .WithTag(_Tag)
-                .WithDescription("Delete every entry that matches the filter. Needs a system or tenant administrator. Returns deletedCount."))
+                .WithDescription("Delete every entry that matches the filter. Needs RequestHistory Delete (admin-class). Returns deletedCount."))
                 .WithResponse(200, OpenApiResponseMetadata.Json("Deleted count", null))
                 .WithResponse(401, OpenApiResponseMetadata.Unauthorized())
                 .WithResponse(403, OpenApiResponseMetadata.Forbidden()));
@@ -129,7 +130,7 @@ namespace PepperX.Warden.Server.Routes
 
         private Task<object> ListAsync(ApiRequest request)
         {
-            return HandleAsync(request, false, async (context, scope) =>
+            return HandleAsync(request, async (context, scope) =>
             {
                 RequestHistoryFilter filter = Filter(request);
                 EnumerationQuery query = QueryParameters.Enumeration(request);
@@ -139,7 +140,7 @@ namespace PepperX.Warden.Server.Routes
 
         private Task<object> EnumerateAsync(ApiRequest request)
         {
-            return HandleAsync(request, false, async (context, scope) =>
+            return HandleAsync(request, async (context, scope) =>
             {
                 RequestHistoryQuery body = request.GetData<RequestHistoryQuery>() ?? new RequestHistoryQuery();
                 RequestHistoryFilter filter = body.ToFilter();
@@ -157,7 +158,7 @@ namespace PepperX.Warden.Server.Routes
 
         private Task<object> SummaryAsync(ApiRequest request)
         {
-            return HandleAsync(request, false, async (context, scope) =>
+            return HandleAsync(request, async (context, scope) =>
             {
                 RequestHistoryFilter filter = Filter(request);
                 int? bucketMinutes = QueryParameters.Integer(request, "bucketMinutes");
@@ -173,7 +174,7 @@ namespace PepperX.Warden.Server.Routes
 
         private Task<object> ReadAsync(ApiRequest request)
         {
-            return HandleAsync(request, false, async (context, scope) =>
+            return HandleAsync(request, async (context, scope) =>
             {
                 string id = request.Parameters["id"] ?? String.Empty;
                 RequestHistoryEntry? entry = scope.System
@@ -186,7 +187,7 @@ namespace PepperX.Warden.Server.Routes
 
         private Task<object> DeleteAsync(ApiRequest request)
         {
-            return HandleAsync(request, true, async (context, scope) =>
+            return HandleAsync(request, async (context, scope) =>
             {
                 string id = request.Parameters["id"] ?? String.Empty;
                 bool deleted = scope.System
@@ -200,7 +201,7 @@ namespace PepperX.Warden.Server.Routes
 
         private Task<object> DeleteManyAsync(ApiRequest request)
         {
-            return HandleAsync(request, true, async (context, scope) =>
+            return HandleAsync(request, async (context, scope) =>
             {
                 RequestHistoryFilter filter = Filter(request);
                 if (!ApplyScope(request, scope, filter, out object? refusal)) return refusal!;
@@ -211,7 +212,7 @@ namespace PepperX.Warden.Server.Routes
             });
         }
 
-        private async Task<object> HandleAsync(ApiRequest request, bool administrative, Func<RequestContext, RequestHistoryScope, Task<object>> body)
+        private async Task<object> HandleAsync(ApiRequest request, Func<RequestContext, RequestHistoryScope, Task<object>> body)
         {
             RequestContext? context = null;
             try
@@ -222,7 +223,6 @@ namespace PepperX.Warden.Server.Routes
                 scope.System = context.IsAdmin;
                 scope.TenantId = context.TenantId;
                 if (!scope.System && String.IsNullOrEmpty(scope.TenantId)) return Error(request, context, 403, "Forbidden", "The caller has no tenant.");
-                if (administrative && !context.IsAdmin && !context.IsTenantAdmin) return Error(request, context, 403, "Forbidden", "Deleting request history needs a system or tenant administrator.");
                 return await body(context, scope).ConfigureAwait(false);
             }
             catch (EnumerationQueryException ex)

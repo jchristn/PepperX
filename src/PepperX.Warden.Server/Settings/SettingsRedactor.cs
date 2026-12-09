@@ -35,6 +35,7 @@ namespace PepperX.Warden.Server.Settings
             RedactArray(root, "auth", "previousTokenEncryptionKeys");
             RedactArray(root, "auth", "adminApiKeys");
             RedactValue(root, "database", "password");
+            RedactValue(root, "bootstrap", "administratorPassword");
 
             return root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = pretty });
         }

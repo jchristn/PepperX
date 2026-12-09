@@ -89,6 +89,18 @@ namespace PepperX.Warden.Core.Database.Mysql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task PurgeAuxiliaryAsync(string tenantId, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(tenantId);
+            List<SqlStatement> batch = new List<SqlStatement>();
+            batch.Add(new SqlStatement(MysqlTenantQueries.Purge0).With("guid", tenantId));
+            batch.Add(new SqlStatement(MysqlTenantQueries.Purge1).With("guid", tenantId));
+            batch.Add(new SqlStatement(MysqlTenantQueries.Purge2).With("guid", tenantId));
+            batch.Add(new SqlStatement(MysqlTenantQueries.Purge3).With("guid", tenantId));
+            await _Database.ExecuteAsync(batch, true, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
         public async Task<EnumerationResult<Tenant>> EnumerateAsync(EnumerationQuery query, CancellationToken token = default)
         {
             EnumerationPlan plan = new EnumerationPlan("tenants", MysqlTenantQueries.Columns, String.Empty, "name", new string[] { "name" }, MysqlTenantQueries.Paging);

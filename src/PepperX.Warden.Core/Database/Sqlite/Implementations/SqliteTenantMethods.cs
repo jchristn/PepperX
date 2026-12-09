@@ -89,6 +89,18 @@ namespace PepperX.Warden.Core.Database.Sqlite.Implementations
         }
 
         /// <inheritdoc />
+        public async Task PurgeAuxiliaryAsync(string tenantId, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(tenantId);
+            List<SqlStatement> batch = new List<SqlStatement>();
+            batch.Add(new SqlStatement(SqliteTenantQueries.Purge0).With("guid", tenantId));
+            batch.Add(new SqlStatement(SqliteTenantQueries.Purge1).With("guid", tenantId));
+            batch.Add(new SqlStatement(SqliteTenantQueries.Purge2).With("guid", tenantId));
+            batch.Add(new SqlStatement(SqliteTenantQueries.Purge3).With("guid", tenantId));
+            await _Database.ExecuteAsync(batch, true, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
         public async Task<EnumerationResult<Tenant>> EnumerateAsync(EnumerationQuery query, CancellationToken token = default)
         {
             EnumerationPlan plan = new EnumerationPlan("tenants", SqliteTenantQueries.Columns, String.Empty, "name", new string[] { "name" }, SqliteTenantQueries.Paging);
