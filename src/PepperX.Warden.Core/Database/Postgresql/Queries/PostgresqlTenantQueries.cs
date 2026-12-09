@@ -101,6 +101,26 @@ namespace PepperX.Warden.Core.Database.Postgresql.Queries
         public const string Cascade12 = "DELETE FROM users WHERE tenantguid = @guid";
 
         /// <summary>
+        /// Purge step 0 (tables outside the identity cascade): RESP index mappings.
+        /// </summary>
+        public const string Purge0 = "DELETE FROM containerrespindexes WHERE tenantguid = @guid";
+
+        /// <summary>
+        /// Purge step 1: backup ownership.
+        /// </summary>
+        public const string Purge1 = "DELETE FROM backupownership WHERE tenantguid = @guid";
+
+        /// <summary>
+        /// Purge step 2: MCP sessions.
+        /// </summary>
+        public const string Purge2 = "DELETE FROM mcpsessions WHERE tenantguid = @guid";
+
+        /// <summary>
+        /// Purge step 3: signed-request nonces.
+        /// </summary>
+        public const string Purge3 = "DELETE FROM requestnonces WHERE tenantguid = @guid";
+
+        /// <summary>
         /// Paging clause for enumerations.
         /// </summary>
         public const string Paging = "LIMIT @take OFFSET @skip";

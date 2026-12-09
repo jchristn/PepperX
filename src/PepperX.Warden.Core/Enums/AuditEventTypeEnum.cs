@@ -259,6 +259,38 @@ namespace PepperX.Warden.Core.Enums
         /// <summary>
         /// Audit records were bulk deleted or pruned through the API (the purge itself is audited).
         /// </summary>
-        AuditPurged
+        AuditPurged,
+
+        /// <summary>
+        /// A system administrator created an account.
+        /// </summary>
+        AccountCreated,
+
+        /// <summary>
+        /// A system administrator changed an account.
+        /// </summary>
+        AccountUpdated,
+
+        /// <summary>
+        /// A system administrator deleted an account.
+        /// </summary>
+        AccountDeleted,
+
+        /// <summary>
+        /// A system administrator deleted a tenant and everything it owned, backend containers included (the tenant
+        /// nuke). Recorded at system level, so it outlives the tenant.
+        /// </summary>
+        TenantNuked,
+
+        /// <summary>
+        /// A tenant nuke stopped partway because a backend container could not be deleted; the tenant stays disabled
+        /// until a retry finishes it. Recorded at system level.
+        /// </summary>
+        TenantNukeIncomplete,
+
+        /// <summary>
+        /// A user and everything the user owned were deleted (the user nuke).
+        /// </summary>
+        UserNuked
     }
 }

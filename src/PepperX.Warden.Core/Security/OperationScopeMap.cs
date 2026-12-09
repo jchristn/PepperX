@@ -366,8 +366,13 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("POST", "/v1.0/tenants/enumerate", SystemOnly("TenantEnumerate", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("PUT", "/v1.0/tenants", SystemOnly("TenantCreate", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("DELETE", _Tenant, SystemOnly("TenantDelete", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", _Tenant + "/nuke", SystemOnly("TenantNuke", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("GET", "/v1.0/audit", SystemOnly("AuditListAll", ResourceTypeEnum.Audit, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("POST", "/v1.0/audit/enumerate", SystemOnly("AuditEnumerateAll", ResourceTypeEnum.Audit, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("GET", "/v1.0/audit/{auditGuid}", SystemOnly("AuditReadAll", ResourceTypeEnum.Audit, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("DELETE", "/v1.0/audit/{auditGuid}", SystemOnly("AuditDeleteAll", ResourceTypeEnum.Audit, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/audit/delete", SystemOnly("AuditDeleteManyAll", ResourceTypeEnum.Audit, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/audit/prune", SystemOnly("AuditPruneAll", ResourceTypeEnum.Audit, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("GET", "/v1.0/proxy/nodes", SystemOnly("ProxyNodes", ResourceTypeEnum.Proxy, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("GET", "/v1.0/proxy/instances", SystemOnly("ProxyInstances", ResourceTypeEnum.Proxy, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("POST", "/v1.0/proxy/nodes/{nodeId}/drain", SystemOnly("ProxyDrain", ResourceTypeEnum.Proxy, OperationTypeEnum.Admin)));
@@ -391,6 +396,7 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("POST", _Tenant + "/sessions/enumerate", Admin("SessionEnumerate", ResourceTypeEnum.Session, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("DELETE", _Tenant + "/sessions/{sessionGuid}", Admin("SessionRevoke", ResourceTypeEnum.Session, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("DELETE", _Tenant + "/users/{userGuid}/sessions", Admin("SessionRevokeUser", ResourceTypeEnum.Session, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", _Tenant + "/users/{userGuid}/nuke", Admin("UserNuke", ResourceTypeEnum.User, OperationTypeEnum.Admin)));
             Collection(r, _Tenant + "/roles", "roleGuid", ResourceTypeEnum.Role, "Role", false);
             r.Add(new RouteTemplate("GET", _Tenant + "/roles/builtin", Admin("RoleListBuiltIn", ResourceTypeEnum.Role, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("POST", _Tenant + "/roles/{roleGuid}/clone", Admin("RoleClone", ResourceTypeEnum.Role, OperationTypeEnum.Admin)));
@@ -424,6 +430,7 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("GET", _Tenant + "/containers", Listing("ContainerRegistryList", ResourceTypeEnum.Container)));
             r.Add(new RouteTemplate("POST", _Tenant + "/containers/enumerate", Listing("ContainerRegistryEnumerate", ResourceTypeEnum.Container)));
             r.Add(new RouteTemplate("GET", _Tenant + "/containers/{containerGuid}", Authorized("ContainerRegistryRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "containerGuid")));
+            r.Add(new RouteTemplate("PUT", _Tenant + "/containers/{containerGuid}/resp-index", Authorized("ContainerRegistryRespIndex", ResourceTypeEnum.Container, OperationTypeEnum.Update, "containerGuid")));
 
             return Sort(r);
         }

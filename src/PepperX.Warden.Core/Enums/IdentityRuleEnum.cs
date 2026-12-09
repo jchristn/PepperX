@@ -28,6 +28,12 @@ namespace PepperX.Warden.Core.Enums
         /// <summary>
         /// A value is missing or malformed (400).
         /// </summary>
-        Invalid
+        Invalid,
+
+        /// <summary>
+        /// The caller may not do this to this record even though the route permits it, for example a tenant
+        /// administrator changing a system administrator's user record or a caller nuking itself (403).
+        /// </summary>
+        Forbidden
     }
 }
