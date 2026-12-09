@@ -1,0 +1,289 @@
+namespace PepperX.Warden.Core.Backend
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Diagnostics;
+    using System.Globalization;
+    using System.Net.Http;
+    using System.Text;
+    using System.Text.Json;
+    using System.Text.Json.Nodes;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Telemetry;
+
+    /// <summary>
+    /// <see cref="IBackendContainerClient"/> over PepperX's REST container API (<c>docs/REST_API.md</c>, Containers):
+    /// <c>PUT /v1.0/containers</c>, <c>DELETE /v1.0/containers/{name}</c>, <c>HEAD /v1.0/containers/{name}</c>, and
+    /// <c>POST /v1.0/containers/enumerate</c> with a <c>Prefix</c>. The base URL names the node service (for example
+    /// <c>http://node:8000</c>); DNS spreads calls over the replicas. Each call is counted on
+    /// <c>warden_backend_calls_total</c> (surface <c>container</c>) and traced. Thread-safe.
+    /// </summary>
+    public sealed class RestBackendContainerClient : IBackendContainerClient, IDisposable
+    {
+        /// <summary>
+        /// Base URL, without a trailing slash.
+        /// </summary>
+        public string BaseUrl { get; }
+
+        private const string _Surface = "container";
+        private const int _PageSize = 1000;
+        private const int _MaxPages = 10000;
+        private readonly HttpClient _Http;
+        private readonly bool _OwnsClient;
+        private bool _Disposed = false;
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="baseUrl">Node REST base URL, for example <c>http://127.0.0.1:8000</c>.</param>
+        /// <param name="timeout">Per-call timeout, or null for 30 seconds.</param>
+        /// <exception cref="ArgumentException"><paramref name="baseUrl"/> is null, empty, or not an absolute HTTP URL.</exception>
+        public RestBackendContainerClient(string baseUrl, TimeSpan? timeout = null) : this(baseUrl, new HttpClient(), true)
+        {
+            _Http.Timeout = timeout ?? TimeSpan.FromSeconds(30);
+        }
+
+        /// <summary>
+        /// Instantiate over an existing client (its timeout and handler are used as they are).
+        /// </summary>
+        /// <param name="baseUrl">Node REST base URL.</param>
+        /// <param name="http">HTTP client; not disposed by this instance.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="http"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="baseUrl"/> is null, empty, or not an absolute HTTP URL.</exception>
+        public RestBackendContainerClient(string baseUrl, HttpClient http) : this(baseUrl, http, false)
+        {
+        }
+
+        private RestBackendContainerClient(string baseUrl, HttpClient http, bool ownsClient)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(baseUrl);
+            ArgumentNullException.ThrowIfNull(http);
+            Uri? uri;
+            if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                throw new ArgumentException("The base URL must be an absolute HTTP or HTTPS URL.", nameof(baseUrl));
+            }
+
+            BaseUrl = baseUrl.TrimEnd('/');
+            _Http = http;
+            _OwnsClient = ownsClient;
+        }
+
+        /// <inheritdoc />
+        public async Task<BackendResult> CreateAsync(string backendName, string? body, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(backendName);
+            string json = BuildCreateBody(backendName, body);
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, BaseUrl + "/v1.0/containers"))
+            {
+                request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+                return await SendAsync(request, "create", token).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<BackendResult> DeleteAsync(string backendName, bool force, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(backendName);
+            string url = BaseUrl + "/v1.0/containers/" + Uri.EscapeDataString(backendName) + (force ? "?force=true" : String.Empty);
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Delete, url))
+            {
+                return await SendAsync(request, "delete", token).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<BackendResult> ExistsAsync(string backendName, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(backendName);
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Head, BaseUrl + "/v1.0/containers/" + Uri.EscapeDataString(backendName)))
+            {
+                BackendResult result = await SendAsync(request, "exists", token).ConfigureAwait(false);
+                if (result.Outcome == BackendOutcomeEnum.Success || result.Outcome == BackendOutcomeEnum.NotFound) return result;
+                return new BackendResult(BackendOutcomeEnum.Unavailable, result.StatusCode, result.Body, result.Message);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<List<BackendContainer>> ListAsync(string prefix, CancellationToken token = default)
+        {
+            List<BackendContainer> list = new List<BackendContainer>();
+            string? continuation = null;
+            for (int page = 0; page < _MaxPages; page++)
+            {
+                JsonObject query = new JsonObject();
+                query["MaxResults"] = _PageSize;
+                query["Ordering"] = "KeyAscending";
+                if (!String.IsNullOrEmpty(prefix)) query["Prefix"] = prefix;
+                if (continuation != null) query["ContinuationToken"] = continuation;
+
+                BackendResult result;
+                using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/v1.0/containers/enumerate"))
+                {
+                    request.Content = new StringContent(query.ToJsonString(), Encoding.UTF8, "application/json");
+                    result = await SendAsync(request, "list", token).ConfigureAwait(false);
+                }
+
+                if (!result.IsSuccess || String.IsNullOrEmpty(result.Body)) throw new BackendUnavailableException("Container listing failed: " + (result.Message ?? result.ToString()));
+
+                bool end;
+                try
+                {
+                    using (JsonDocument doc = JsonDocument.Parse(result.Body))
+                    {
+                        JsonElement root = doc.RootElement;
+                        JsonElement objects;
+                        if (TryGet(root, "Objects", out objects) && objects.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (JsonElement item in objects.EnumerateArray())
+                            {
+                                JsonElement name;
+                                if (!TryGet(item, "Name", out name) || name.ValueKind != JsonValueKind.String) continue;
+                                BackendContainer container = new BackendContainer();
+                                container.Name = name.GetString() ?? String.Empty;
+                                JsonElement created;
+                                DateTime createdUtc;
+                                if (TryGet(item, "CreatedUtc", out created) && created.ValueKind == JsonValueKind.String
+                                    && DateTime.TryParse(created.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out createdUtc))
+                                {
+                                    container.CreatedUtc = createdUtc;
+                                }
+
+                                if (!String.IsNullOrEmpty(prefix) && !container.Name.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                                list.Add(container);
+                            }
+                        }
+
+                        JsonElement endElement;
+                        JsonElement tokenElement;
+                        end = !TryGet(root, "EndOfResults", out endElement) || endElement.ValueKind != JsonValueKind.False;
+                        continuation = TryGet(root, "ContinuationToken", out tokenElement) && tokenElement.ValueKind == JsonValueKind.String ? tokenElement.GetString() : null;
+                    }
+                }
+                catch (JsonException ex)
+                {
+                    throw new BackendUnavailableException("Container listing was not valid JSON.", ex);
+                }
+
+                if (end || String.IsNullOrEmpty(continuation)) return list;
+            }
+
+            throw new BackendUnavailableException("Container listing did not end after " + _MaxPages + " pages.");
+        }
+
+        /// <summary>
+        /// Dispose the HTTP client if this instance created it.
+        /// </summary>
+        public void Dispose()
+        {
+            if (_Disposed) return;
+            _Disposed = true;
+            if (_OwnsClient) _Http.Dispose();
+        }
+
+        /// <summary>
+        /// Build the create body: the client's JSON object with <c>Name</c> replaced and <c>RespDatabaseIndex</c>
+        /// removed (property names matched case-insensitively).
+        /// </summary>
+        /// <param name="backendName">Backend name.</param>
+        /// <param name="body">Client body, or null.</param>
+        /// <returns>JSON. Never null.</returns>
+        /// <exception cref="ArgumentException"><paramref name="body"/> is not a JSON object.</exception>
+        public static string BuildCreateBody(string backendName, string? body)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(backendName);
+            JsonObject obj;
+            if (String.IsNullOrWhiteSpace(body))
+            {
+                obj = new JsonObject();
+            }
+            else
+            {
+                JsonNode? parsed;
+                try
+                {
+                    parsed = JsonNode.Parse(body);
+                }
+                catch (JsonException ex)
+                {
+                    throw new ArgumentException("The create body is not valid JSON.", nameof(body), ex);
+                }
+
+                obj = parsed as JsonObject ?? throw new ArgumentException("The create body must be a JSON object.", nameof(body));
+            }
+
+            List<string> drop = new List<string>();
+            foreach (KeyValuePair<string, JsonNode?> property in obj)
+            {
+                if (String.Equals(property.Key, "Name", StringComparison.OrdinalIgnoreCase) || String.Equals(property.Key, "RespDatabaseIndex", StringComparison.OrdinalIgnoreCase))
+                {
+                    drop.Add(property.Key);
+                }
+            }
+
+            foreach (string key in drop) obj.Remove(key);
+            obj["Name"] = backendName;
+            return obj.ToJsonString();
+        }
+
+        private async Task<BackendResult> SendAsync(HttpRequestMessage request, string operation, CancellationToken token)
+        {
+            ObjectDisposedException.ThrowIf(_Disposed, this);
+            using (Activity? activity = WardenTelemetry.StartBackendCall("pepperx", "container." + operation))
+            {
+                BackendResult result;
+                try
+                {
+                    using (HttpResponseMessage response = await _Http.SendAsync(request, token).ConfigureAwait(false))
+                    {
+                        string? body = null;
+                        if (request.Method != HttpMethod.Head)
+                        {
+                            body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+                            if (body.Length == 0) body = null;
+                        }
+
+                        result = BackendResult.FromStatus((int)response.StatusCode, body);
+                    }
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (OperationCanceledException)
+                {
+                    result = BackendResult.Unreachable("timed out");
+                }
+                catch (HttpRequestException ex)
+                {
+                    result = BackendResult.Unreachable(ex.GetType().Name + ": " + ex.Message);
+                }
+
+                activity?.SetTag("warden.outcome", result.Outcome.ToString());
+                if (result.StatusCode > 0) activity?.SetTag("http.response.status_code", result.StatusCode);
+                WardenTelemetry.RecordBackendCall(_Surface, operation + "_" + result.Outcome.ToString().ToLowerInvariant());
+                return result;
+            }
+        }
+
+        private static bool TryGet(JsonElement element, string name, out JsonElement value)
+        {
+            value = default;
+            if (element.ValueKind != JsonValueKind.Object) return false;
+            if (element.TryGetProperty(name, out value)) return true;
+            foreach (JsonProperty property in element.EnumerateObject())
+            {
+                if (String.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = property.Value;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+}
