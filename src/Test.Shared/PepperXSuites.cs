@@ -32,6 +32,7 @@ namespace Test.Shared
                     ProxyProtocolSuite.Build(),
                     RespWireSuite.Build(),
                     RespReplyReaderSuite.Build(),
+                    CommandCatalogSuite.Build(),
                     DataTypeAlgorithmSuite.Build(),
                     AnalyticsHistogramSuite.Build(),
                     AnalyticsRecorderSuite.Build(),

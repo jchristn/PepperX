@@ -9,7 +9,7 @@ namespace Test.Shared.Suites.Redis8
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Enums;
-    using PepperX.Server.Api.Resp;
+    using PepperX.Core.Resp;
     using Touchstone.Core;
 
     /// <summary>

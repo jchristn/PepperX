@@ -15,7 +15,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="PepperX.Server" />
     <InternalsVisibleTo Include="Test.Shared" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- COMMAND INFO and COMMAND DOCS of the pinned Redis, captured by tests/resp/capture_command_table.py. -->
+    <EmbeddedResource Include="Resp\Metadata\command-info.resp3" LogicalName="PepperX.Core.Resp.command-info.resp3" />
+    <EmbeddedResource Include="Resp\Metadata\command-docs.resp3" LogicalName="PepperX.Core.Resp.command-docs.resp3" />
   </ItemGroup>
 
 </Project>

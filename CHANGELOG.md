@@ -14,6 +14,14 @@ All notable changes to PepperX are documented here. The format follows
   environment overrides, refuses missing or all-zero token and secret keys, serves anonymous
   `GET /v1.0/api/health` and `GET /v1.0/api/ready` on the management port (9000), and drains on SIGINT or
   SIGTERM. It does not proxy traffic yet. PepperX without Warden is unchanged.
+- **Command catalog in PepperX.Core.** `PepperX.Core.DataTypes.DataTypeCommandCatalog` lists every command PepperX
+  accepts over RESP, data-type commands and connection and server commands alike, with arity, flags, ACL
+  categories, key specs, and subcommands, so a library can classify a command (read-only or write,
+  container-wide, blocking, key positions) without PepperX.Server. `TryGet` and `TryResolve` ignore case and do
+  not allocate. To make it complete, the RESP command table (`RespCommandTable`, `RespCommandSpec`,
+  `RespKeySpec`), the list of server commands (`RespServerCommandNames`), and the embedded Redis `COMMAND INFO`
+  and `COMMAND DOCS` captures moved from PepperX.Server to `PepperX.Core.Resp`; the handlers stay in
+  PepperX.Server. `RespCommandSpec` gains `CommandFlags` and `IsReadOnly`. No behavior change for PepperX.
 
 ### Changed
 

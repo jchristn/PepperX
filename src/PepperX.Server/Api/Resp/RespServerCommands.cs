@@ -11,6 +11,7 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Resp;
 
     /// <summary>
     /// The connection and server commands the RESP layer answers itself: <c>PING</c>, <c>ECHO</c>, <c>HELLO</c>,
@@ -23,44 +24,15 @@ namespace PepperX.Server.Api.Resp
         #region Public-Members
 
         /// <summary>
-        /// The commands answered here, each with its implemented subcommands (empty for a plain command).
+        /// The commands answered here, each with its implemented subcommands (empty for a plain command). The list
+        /// lives in PepperX.Core (<see cref="RespServerCommandNames.All"/>) so the command catalog is complete
+        /// without PepperX.Server.
         /// </summary>
-        public static IReadOnlyDictionary<string, IReadOnlyList<string>> Names => _Names;
+        public static IReadOnlyDictionary<string, IReadOnlyList<string>> Names => RespServerCommandNames.All;
 
         #endregion
 
         #region Private-Members
-
-        private static readonly Dictionary<string, IReadOnlyList<string>> _Names = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
-        {
-            { "ping", Array.Empty<string>() },
-            { "echo", Array.Empty<string>() },
-            { "hello", Array.Empty<string>() },
-            { "auth", Array.Empty<string>() },
-            { "select", Array.Empty<string>() },
-            { "quit", Array.Empty<string>() },
-            { "reset", Array.Empty<string>() },
-            { "time", Array.Empty<string>() },
-            { "lastsave", Array.Empty<string>() },
-            { "info", Array.Empty<string>() },
-            { "client", new string[] { "id", "getname", "setname", "info", "list", "no-evict", "no-touch", "setinfo", "unblock", "help" } },
-            { "command", new string[] { "count", "docs", "info", "list", "getkeys", "getkeysandflags", "help" } },
-            { "config", new string[] { "get", "set", "resetstat", "help" } },
-            { "multi", Array.Empty<string>() },
-            { "exec", Array.Empty<string>() },
-            { "discard", Array.Empty<string>() },
-            { "watch", Array.Empty<string>() },
-            { "unwatch", Array.Empty<string>() },
-            { "subscribe", Array.Empty<string>() },
-            { "psubscribe", Array.Empty<string>() },
-            { "ssubscribe", Array.Empty<string>() },
-            { "unsubscribe", Array.Empty<string>() },
-            { "punsubscribe", Array.Empty<string>() },
-            { "sunsubscribe", Array.Empty<string>() },
-            { "publish", Array.Empty<string>() },
-            { "spublish", Array.Empty<string>() },
-            { "pubsub", new string[] { "channels", "numsub", "numpat", "shardchannels", "shardnumsub", "help" } }
-        };
 
         private readonly RespProtocolHandler _Handler;
         private readonly RespConfigCommands _Config;

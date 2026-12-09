@@ -7,6 +7,7 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core.Analytics;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enums;
+    using PepperX.Core.Resp;
 
     /// <summary>
     /// The analytics side of one RESP connection (M25.3): arrival times of queued commands, the commands whose

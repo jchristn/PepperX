@@ -1,0 +1,61 @@
+namespace PepperX.Core.Resp
+{
+    using System;
+    using System.Collections.Generic;
+
+    /// <summary>
+    /// The connection and server commands PepperX's RESP layer answers itself (<c>PING</c>, <c>HELLO</c>,
+    /// <c>SELECT</c>, <c>CLIENT</c>, <c>CONFIG</c>, <c>INFO</c>, <c>MULTI</c>, pub/sub, and the rest), each with its
+    /// implemented subcommands. Their arity, flags, ACL categories, and key specs come from the pinned Redis's
+    /// <c>COMMAND INFO</c> through <see cref="RespCommandTable"/>; their handlers stay in PepperX.Server. Every other
+    /// command PepperX accepts is a data-type command (<see cref="PepperX.Core.DataTypes.Parsing.DataTypeCommandParser.Specs"/>).
+    /// Thread safety: immutable after type initialization.
+    /// </summary>
+    public static class RespServerCommandNames
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// The commands by lower-case name, in table order, each with its implemented subcommands (short lower-case
+        /// names; empty for a plain command). Never null.
+        /// </summary>
+        public static IReadOnlyDictionary<string, IReadOnlyList<string>> All => _Names;
+
+        #endregion
+
+        #region Private-Members
+
+        private static readonly Dictionary<string, IReadOnlyList<string>> _Names = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
+        {
+            { "ping", Array.Empty<string>() },
+            { "echo", Array.Empty<string>() },
+            { "hello", Array.Empty<string>() },
+            { "auth", Array.Empty<string>() },
+            { "select", Array.Empty<string>() },
+            { "quit", Array.Empty<string>() },
+            { "reset", Array.Empty<string>() },
+            { "time", Array.Empty<string>() },
+            { "lastsave", Array.Empty<string>() },
+            { "info", Array.Empty<string>() },
+            { "client", new string[] { "id", "getname", "setname", "info", "list", "no-evict", "no-touch", "setinfo", "unblock", "help" } },
+            { "command", new string[] { "count", "docs", "info", "list", "getkeys", "getkeysandflags", "help" } },
+            { "config", new string[] { "get", "set", "resetstat", "help" } },
+            { "multi", Array.Empty<string>() },
+            { "exec", Array.Empty<string>() },
+            { "discard", Array.Empty<string>() },
+            { "watch", Array.Empty<string>() },
+            { "unwatch", Array.Empty<string>() },
+            { "subscribe", Array.Empty<string>() },
+            { "psubscribe", Array.Empty<string>() },
+            { "ssubscribe", Array.Empty<string>() },
+            { "unsubscribe", Array.Empty<string>() },
+            { "punsubscribe", Array.Empty<string>() },
+            { "sunsubscribe", Array.Empty<string>() },
+            { "publish", Array.Empty<string>() },
+            { "spublish", Array.Empty<string>() },
+            { "pubsub", new string[] { "channels", "numsub", "numpat", "shardchannels", "shardnumsub", "help" } }
+        };
+
+        #endregion
+    }
+}
