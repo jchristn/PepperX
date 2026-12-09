@@ -291,6 +291,16 @@ namespace PepperX.Warden.Core.Enums
         /// <summary>
         /// A user and everything the user owned were deleted (the user nuke).
         /// </summary>
-        UserNuked
+        UserNuked,
+
+        /// <summary>
+        /// A system administrator drained a PepperX node (W14.5): every replica stops sending it new work.
+        /// </summary>
+        NodeDrained,
+
+        /// <summary>
+        /// A system administrator ended a PepperX node's drain (W14.5).
+        /// </summary>
+        NodeUndrained
     }
 }

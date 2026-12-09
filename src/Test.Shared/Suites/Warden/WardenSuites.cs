@@ -38,7 +38,8 @@ namespace Test.Shared.Suites.Warden
                     WardenS3EndToEndSuite.Build(),
                     WardenRestSuite.Build(),
                     WardenRestEndToEndSuite.Build(),
-                    WardenManagementSuite.Build()
+                    WardenManagementSuite.Build(),
+                    WardenProxySuite.Build()
                 };
             }
         }

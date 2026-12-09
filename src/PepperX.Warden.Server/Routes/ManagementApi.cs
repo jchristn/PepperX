@@ -105,6 +105,11 @@ namespace PepperX.Warden.Server.Routes
         public SwitchboardHost? DataPlane { get; set; } = null;
 
         /// <summary>
+        /// Proxy status and node drain (W14.5), or null when not available (the proxy routes then answer 503).
+        /// </summary>
+        public ProxyControl? Proxy { get; set; } = null;
+
+        /// <summary>
         /// Where settings changes are saved, or null to keep them in memory only.
         /// </summary>
         public string? SettingsFilePath { get; set; } = null;
