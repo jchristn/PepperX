@@ -28,7 +28,7 @@ def const(name, doc, value):
 
 def write(path, text):
     full = os.path.join(CORE, path)
-    assert '—' not in text and '–' not in text
+    assert chr(0x2014) not in text and chr(0x2013) not in text
     open(full, 'w').write(text)
 
 # A write that reports the rows it touched: RETURNING (SQLite, PostgreSQL), OUTPUT (SQL Server), or ROW_COUNT()

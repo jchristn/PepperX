@@ -47,7 +47,26 @@ namespace PepperX.Warden.Server.Settings
             }
         }
 
+        /// <summary>
+        /// Pub/sub channel for container namespace cache invalidations (W7.1). Default <c>wx.containers</c>. Never null
+        /// or empty.
+        /// </summary>
+        /// <exception cref="ArgumentNullException">The value is null or empty.</exception>
+        public string ContainerChannel
+        {
+            get
+            {
+                return _ContainerChannel;
+            }
+            set
+            {
+                if (String.IsNullOrWhiteSpace(value)) throw new ArgumentNullException(nameof(ContainerChannel));
+                _ContainerChannel = value.Trim();
+            }
+        }
+
         private string _Container = "wx-system-state";
         private string _AuthzChannel = "wx.authz";
+        private string _ContainerChannel = "wx.containers";
     }
 }
