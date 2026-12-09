@@ -19,6 +19,7 @@ namespace PepperX.Warden.Server
     using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server.DataPlane;
     using PepperX.Warden.Server.DataPlane.Mcp;
+    using PepperX.Warden.Server.DataPlane.McpTcp;
     using PepperX.Warden.Server.DataPlane.Rest;
     using PepperX.Warden.Server.DataPlane.S3;
     using PepperX.Warden.Server.DataPlane.Resp;
@@ -132,6 +133,12 @@ namespace PepperX.Warden.Server
         /// listener is enabled. Null before then.
         /// </summary>
         public RespSessionHandlerFactory? RespSessions { get; private set; } = null;
+
+        /// <summary>
+        /// The MCP over TCP data plane's session handler factory (W13), created by <see cref="RunAsync"/> when the MCP
+        /// over TCP listener is enabled. Null before then.
+        /// </summary>
+        public McpTcpSessionHandlerFactory? McpTcpSessions { get; private set; } = null;
 
         /// <summary>
         /// The container namespace (W7.1): frontend to backend name resolution per tenant, cached per replica and
@@ -325,7 +332,7 @@ namespace PepperX.Warden.Server
                     S3.Register(host.Gate);
                 }
 
-                if ((_Settings.DataPlane.Rest.Enabled || _Settings.DataPlane.McpHttp.Enabled) && Authorization != null && Namespace != null && Provisioning != null && RespIndexes != null)
+                if ((_Settings.DataPlane.Rest.Enabled || _Settings.DataPlane.McpHttp.Enabled || _Settings.DataPlane.McpTcp.Enabled) && Authorization != null && Namespace != null && Provisioning != null && RespIndexes != null)
                 {
                     string nodeUrl = "http://" + HostForUrl(_Settings.Backend.NodeHostname) + ":" + _Settings.Backend.RestPort;
                     _RestNode = new RestNodeClient(nodeUrl, TimeSpan.FromMilliseconds(_Settings.Backend.RequestTimeoutMs));
@@ -341,6 +348,16 @@ namespace PepperX.Warden.Server
                         McpSessionBinder bindings = new McpSessionBinder(Database, TimeSpan.FromSeconds(_Settings.DataPlane.McpProtocol.SessionTtlSeconds), _Logging);
                         Mcp = new McpDecisionHandler(surface, bindings, _Settings.DataPlane.McpProtocol);
                         Mcp.Register(host.Gate);
+                    }
+
+                    if (_Settings.DataPlane.McpTcp.Enabled)
+                    {
+                        McpTcpSessionOptions mcpTcpOptions = new McpTcpSessionOptions();
+                        mcpTcpOptions.IsTls = _Settings.DataPlane.McpTcp.Ssl;
+                        mcpTcpOptions.MaxMessageBytes = _Settings.DataPlane.McpProtocol.DecisionBodyLimitBytes;
+                        mcpTcpOptions.MaxReplyBytes = _Settings.DataPlane.McpProtocol.ResponseBufferLimitBytes;
+                        McpTcpSessions = new McpTcpSessionHandlerFactory(surface, mcpTcpOptions, _AuthzMonitor, _Logging);
+                        host.RegisterTcpHandler(DataPlaneIds.McpTcpHandler, McpTcpSessions);
                     }
                 }
 
@@ -384,6 +401,7 @@ namespace PepperX.Warden.Server
             _Disposed = true;
             DataPlane?.Dispose();
             RespSessions?.Dispose();
+            McpTcpSessions?.Dispose();
             StopNamespace();
             SharedStore?.Dispose();
             StopManagement();
@@ -599,6 +617,7 @@ namespace PepperX.Warden.Server
 
             if (DataPlane != null) await DataPlane.StopAsync().ConfigureAwait(false);
             RespSessions?.Dispose();
+            McpTcpSessions?.Dispose();
             if (Reconciler != null) await Reconciler.DisposeAsync().ConfigureAwait(false);
             StopNamespace();
             StopManagement();
