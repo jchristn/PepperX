@@ -70,7 +70,7 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | W10 | MCP over HTTP data plane | W8, SB-E4, SB-E5 | In progress |
 | W11 | WebSocket data plane | W8, SB-E7 | In progress |
 | W12 | RESP data plane | W4, W5, W7, P1, P3, P4, SB-E6, SB-E8, SB-E9 | In progress |
-| W13 | MCP over TCP data plane | W10, SB-E8, SB-E9 | Not started |
+| W13 | MCP over TCP data plane | W10, SB-E8, SB-E9 | In progress |
 | W14 | Embedded Switchboard host and high availability | W1, SB-E1, SB-E2, SB-E9, SB-E10 | In progress |
 | W15 | Management REST API and OpenAPI | W3, W4, W5, W6, W7, W14 | Done |
 | W16 | Warden dashboard | W15 | In progress |
@@ -1860,3 +1860,15 @@ Record each departure here with the item ID, the date, and the reason.
   PepperX container, but Switchboard's PepperX store (`SharedState.PepperX`) selects a numeric RESP database, not a
   container by name, so it cannot reach `wx-system-state`. Until W14.4 settles it, learned affinity is per replica.
   Candidate Switchboard improvement: a container name (`PEPPERX.SELECT`) on `SharedState.PepperX`.
+- W14.5 and W14.6, 2026-12-09: proxy routes return the standard paged result rather than a bare array, and counts are
+  for the replica that answered. Each replica renews a heartbeat lease every 10 seconds to appear in
+  `GET /v1.0/proxy/instances`. `rolling-restart.sh` has no `.bat` twin; on Windows run it from Git Bash or WSL.
+- W11, 2026-12-09: the setting is `DataPlane.WebsocketProtocol.CloseAfterDenials` (the `Websockets` block is the
+  listener). Messages are capped at Switchboard's 64 MiB, so writes between 64 and 128 MiB close with 1009.
+  Authentication happens only at the upgrade; the first-message Authenticate alternative is not built.
+  `ObjectWrite` to a missing container returns 404.
+- W13, 2026-12-09: both PepperX framings (`Content-Length` and newline-delimited JSON) are accepted, and replies use
+  the client's framing. Connections that do not authenticate within 30 seconds are closed, re-authentication is
+  refused, and the admin API key is not accepted.
+- W10.5 and the streamed MCP reply (502): both need Switchboard changes, planned in
+  `~/Code/Switchboard/IMPROVEMENTS_FROM_PEPPERX_WARDEN.md` for another agent to implement.
