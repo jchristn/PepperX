@@ -77,12 +77,13 @@ namespace PepperX.Core.Memory.Engine
             Dictionary<string, SearchLoadedDocument> docs = new Dictionary<string, SearchLoadedDocument>(StringComparer.Ordinal);
             MemoryContainer? container = _Core.FindContainer(context.Container);
             if (container == null) return docs;
-            using (MemoryMultiLock held = await _Core.LockKeysAsync(container, keys, token).ConfigureAwait(false))
+            // Loading result documents reads them only: the stripes are shared unless a key needs lazy expiry.
+            using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, keys, token).ConfigureAwait(false))
             {
                 long now = _Core.Store.Clock.UnixTimeMilliseconds;
                 foreach (string key in keys)
                 {
-                    MemoryEntry? entry = _Core.Lookup(container, key);
+                    MemoryEntry? entry = _Core.ReadLookup(held.Shared, container, key);
                     if (entry == null) continue;
                     SearchLoadedDocument? doc = Load(entry, now);
                     if (doc != null) docs[key] = doc;

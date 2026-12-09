@@ -7,10 +7,12 @@ namespace PepperX.Core.Memory
 
     /// <summary>
     /// Async-aware key lock stripes. A key maps to one stripe by hashing its container and key; every change to
-    /// a key, including expiry and eviction, happens while holding its stripe. Commands over several keys take
-    /// their stripes in ascending stripe order (<see cref="GetOrderedStripes"/>), so two such commands never
-    /// deadlock. The evictor and active expiry use <see cref="TryWait"/> and skip a busy stripe, so a writer
-    /// that triggers eviction never waits on itself. Stripes are not reentrant.
+    /// a key, including expiry and eviction, happens while holding its stripe exclusively. A read-only command may
+    /// hold the stripe shared instead (WARDEN_PLAN.md PF5): readers of one key run at once, and none of them changes
+    /// the key while it holds the stripe shared. Commands over several keys take their stripes in ascending stripe
+    /// order (<see cref="GetOrderedStripes"/>), shared or exclusive alike, so two such commands never deadlock. The
+    /// evictor and active expiry use <see cref="TryWait"/> and skip a busy stripe, so a writer that triggers
+    /// eviction never waits on itself. Stripes are not reentrant.
     /// </summary>
     public sealed class MemoryLockTable : IDisposable
     {
@@ -31,7 +33,7 @@ namespace PepperX.Core.Memory
 
         #region Private-Members
 
-        private readonly SemaphoreSlim[] _Stripes;
+        private readonly MemoryStripeLock[] _Stripes;
         private readonly int _Mask;
 
         #endregion
@@ -45,8 +47,8 @@ namespace PepperX.Core.Memory
         public MemoryLockTable(int stripes)
         {
             int count = (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)Math.Max(1, stripes));
-            _Stripes = new SemaphoreSlim[count];
-            for (int i = 0; i < count; i++) _Stripes[i] = new SemaphoreSlim(1, 1);
+            _Stripes = new MemoryStripeLock[count];
+            for (int i = 0; i < count; i++) _Stripes[i] = new MemoryStripeLock();
             _Mask = count - 1;
         }
 
@@ -92,7 +94,7 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// Wait for a stripe.
+        /// Wait for a stripe, exclusively.
         /// </summary>
         /// <param name="stripe">Stripe index.</param>
         /// <param name="token">Cancellation token.</param>
@@ -103,40 +105,52 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// Wait for several stripes in the given (ascending) order. On cancellation every stripe already taken is
-        /// released before the exception propagates.
+        /// Wait for a stripe, shared with other readers. Release it with <see cref="ReleaseRead"/>.
+        /// </summary>
+        /// <param name="stripe">Stripe index.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public Task WaitReadAsync(int stripe, CancellationToken token = default)
+        {
+            return _Stripes[stripe].WaitReadAsync(token);
+        }
+
+        /// <summary>
+        /// Wait for several stripes exclusively, in the given (ascending) order. On cancellation every stripe already
+        /// taken is released before the exception propagates.
         /// </summary>
         /// <param name="orderedStripes">Stripes from <see cref="GetOrderedStripes"/>.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
-        public async Task WaitAllAsync(int[] orderedStripes, CancellationToken token = default)
+        public Task WaitAllAsync(int[] orderedStripes, CancellationToken token = default)
         {
-            if (orderedStripes == null) throw new ArgumentNullException(nameof(orderedStripes));
-            int taken = 0;
-            try
-            {
-                for (; taken < orderedStripes.Length; taken++)
-                    await _Stripes[orderedStripes[taken]].WaitAsync(token).ConfigureAwait(false);
-            }
-            catch (Exception)
-            {
-                for (int i = taken - 1; i >= 0; i--) _Stripes[orderedStripes[i]].Release();
-                throw;
-            }
+            return WaitAllAsync(orderedStripes, false, token);
         }
 
         /// <summary>
-        /// Take a stripe only when it is free.
+        /// Wait for several stripes shared, in the given (ascending) order. On cancellation every stripe already
+        /// taken is released before the exception propagates. Release them with <see cref="ReleaseAllRead"/>.
+        /// </summary>
+        /// <param name="orderedStripes">Stripes from <see cref="GetOrderedStripes"/>.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public Task WaitAllReadAsync(int[] orderedStripes, CancellationToken token = default)
+        {
+            return WaitAllAsync(orderedStripes, true, token);
+        }
+
+        /// <summary>
+        /// Take a stripe exclusively only when it is free (no reader, no writer, nobody waiting).
         /// </summary>
         /// <param name="stripe">Stripe index.</param>
         /// <returns>True when taken.</returns>
         public bool TryWait(int stripe)
         {
-            return _Stripes[stripe].Wait(0);
+            return _Stripes[stripe].TryWait();
         }
 
         /// <summary>
-        /// Release a stripe.
+        /// Release a stripe held exclusively.
         /// </summary>
         /// <param name="stripe">Stripe index.</param>
         public void Release(int stripe)
@@ -145,7 +159,16 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// Release several stripes.
+        /// Release a stripe held shared.
+        /// </summary>
+        /// <param name="stripe">Stripe index.</param>
+        public void ReleaseRead(int stripe)
+        {
+            _Stripes[stripe].ReleaseRead();
+        }
+
+        /// <summary>
+        /// Release several stripes held exclusively.
         /// </summary>
         /// <param name="orderedStripes">Stripes.</param>
         public void ReleaseAll(int[] orderedStripes)
@@ -155,11 +178,69 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// Dispose the stripes.
+        /// Release several stripes held shared.
+        /// </summary>
+        /// <param name="orderedStripes">Stripes.</param>
+        public void ReleaseAllRead(int[] orderedStripes)
+        {
+            if (orderedStripes == null) throw new ArgumentNullException(nameof(orderedStripes));
+            for (int i = orderedStripes.Length - 1; i >= 0; i--) _Stripes[orderedStripes[i]].ReleaseRead();
+        }
+
+        /// <summary>
+        /// Readers holding a stripe shared (diagnostics and tests).
+        /// </summary>
+        /// <param name="stripe">Stripe index.</param>
+        /// <returns>Reader count.</returns>
+        public int ReaderCount(int stripe)
+        {
+            return _Stripes[stripe].ReaderCount;
+        }
+
+        /// <summary>
+        /// Whether a writer holds a stripe (diagnostics and tests).
+        /// </summary>
+        /// <param name="stripe">Stripe index.</param>
+        /// <returns>True when held exclusively.</returns>
+        public bool IsWriterHeld(int stripe)
+        {
+            return _Stripes[stripe].WriterHeld;
+        }
+
+        /// <summary>
+        /// Dispose the table. The stripes hold no unmanaged resources; this is kept for callers that own the table.
         /// </summary>
         public void Dispose()
         {
-            foreach (SemaphoreSlim stripe in _Stripes) stripe.Dispose();
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private async Task WaitAllAsync(int[] orderedStripes, bool shared, CancellationToken token)
+        {
+            if (orderedStripes == null) throw new ArgumentNullException(nameof(orderedStripes));
+            int taken = 0;
+            try
+            {
+                for (; taken < orderedStripes.Length; taken++)
+                {
+                    MemoryStripeLock stripe = _Stripes[orderedStripes[taken]];
+                    Task wait = shared ? stripe.WaitReadAsync(token) : stripe.WaitAsync(token);
+                    if (!wait.IsCompletedSuccessfully) await wait.ConfigureAwait(false);
+                }
+            }
+            catch (Exception)
+            {
+                for (int i = taken - 1; i >= 0; i--)
+                {
+                    if (shared) _Stripes[orderedStripes[i]].ReleaseRead();
+                    else _Stripes[orderedStripes[i]].Release();
+                }
+
+                throw;
+            }
         }
 
         #endregion

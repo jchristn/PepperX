@@ -41,6 +41,7 @@ namespace Test.Performance
             list.Add(GetSetSmall());
             list.Add(SetLarge());
             list.Add(IncrHotKey());
+            list.Add(GetHotKey());
             list.Add(Pipeline16());
             list.Add(HashSession());
             list.Add(HashFieldTtl());
@@ -249,6 +250,23 @@ namespace Test.Performance
                         long expected = ctx.Get("incr");
                         return value == expected ? null : "counter is " + value + ", expected " + expected;
                     }
+                }
+            };
+        }
+
+        private static Workload GetHotKey()
+        {
+            // WARDEN_PLAN.md PF5: reads of one key all map to one lock stripe, so they scale with connections only
+            // when readers share the stripe.
+            return new Workload
+            {
+                Name = "get-hot-key",
+                Description = "GET of one 64-byte key from every connection (hot-key reads)",
+                SetupAsync = (ctx, t) => LoadStrings(ctx, "hotread", 1, t),
+                OperationAsync = (ctx, w, t) =>
+                {
+                    w.Connection!.Builder.Begin(2).Arg("GET").Key(ctx.Key("hotread"), 0);
+                    return SendAsync(w, 1, t);
                 }
             };
         }

@@ -264,6 +264,105 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
+        /// Take the container gate's read side and a key's stripe for a read-only command (WARDEN_PLAN.md PF5):
+        /// shared with other readers when the key needs no lazy work, otherwise exclusively (see
+        /// <see cref="NeedsExclusive"/>), so the command's lookups (<see cref="ReadLookup(bool, MemoryContainer?, string)"/>)
+        /// can expire what is due. Never creates the container. Allocation-free when uncontended.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The lock; dispose it. <see cref="MemoryKeyLock.Shared"/> says how the stripe is held.</returns>
+        internal ValueTask<MemoryKeyLock> LockKeyReadAsync(DataTypeContext context, string key, CancellationToken token)
+        {
+            if (InTransaction) return LockKeyAsync(context, key, false, token);
+            MemoryContainer? container = FindContainer(context.Container);
+            if (container == null) return new ValueTask<MemoryKeyLock>(_NoLock);
+
+            ValueTask gate = container.Gate.EnterReadAsync(token);
+            if (!gate.IsCompletedSuccessfully) return LockKeyReadSlowAsync(container, key, gate, token);
+            gate.GetAwaiter().GetResult();
+
+            int stripe = Store.Locks.GetStripe(container.Id, key);
+            Task wait;
+            try
+            {
+                wait = Store.Locks.WaitReadAsync(stripe, token);
+            }
+            catch (Exception)
+            {
+                container.Gate.ExitRead();
+                throw;
+            }
+
+            if (!wait.IsCompletedSuccessfully) return LockKeyReadWaitAsync(container, key, stripe, wait, token);
+            if (!NeedsExclusive(container, key)) return new ValueTask<MemoryKeyLock>(new MemoryKeyLock(container, Store, stripe, true, true));
+            Store.Locks.ReleaseRead(stripe);
+            return LockKeyExclusiveAsync(container, stripe, token);
+        }
+
+        /// <summary>
+        /// Take the gate's read side and the stripes of several keys of one container for a read-only command: shared
+        /// when none of the keys needs lazy work, otherwise every stripe exclusively (see <see cref="NeedsExclusive"/>).
+        /// </summary>
+        /// <param name="container">Container, or null (nothing is taken).</param>
+        /// <param name="keys">Keys.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The lock; dispose it. <see cref="MemoryMultiLock.Shared"/> says how the stripes are held.</returns>
+        internal async Task<MemoryMultiLock> LockKeysReadAsync(MemoryContainer? container, IReadOnlyList<string> keys, CancellationToken token)
+        {
+            if (container == null || InTransaction) return MemoryMultiLock.None;
+            int[] stripes = Store.Locks.GetOrderedStripes(container.Id, keys);
+            MemoryMultiLock held = new MemoryMultiLock(Store, Array.Empty<int>());
+            await container.Gate.EnterReadAsync(token).ConfigureAwait(false);
+            held.AddReadGate(container);
+            try
+            {
+                await Store.Locks.WaitAllReadAsync(stripes, token).ConfigureAwait(false);
+                bool exclusive = false;
+                for (int i = 0; i < keys.Count && !exclusive; i++) exclusive = NeedsExclusive(container, keys[i]);
+                if (!exclusive)
+                {
+                    held.SetStripes(stripes, true);
+                    return held;
+                }
+
+                Store.Locks.ReleaseAllRead(stripes);
+                await Store.Locks.WaitAllAsync(stripes, token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                held.Dispose();
+                throw;
+            }
+
+            held.SetStripes(stripes, false);
+            return held;
+        }
+
+        /// <summary>
+        /// Whether a read-only command must hold a key's stripe exclusively rather than shared: the key has expired
+        /// (its lookup removes it and publishes <c>Expired</c>), or it is a hash with field expiries or a set with
+        /// member expiries (its lookup may remove due fields or members and notify them). Caller holds the stripe,
+        /// shared or exclusive, so nothing it checks can change except by the clock.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <returns>True when the stripe must be held exclusively.</returns>
+        internal bool NeedsExclusive(MemoryContainer container, string key)
+        {
+            MemoryEntry entry;
+            if (!container.TryGetEntry(key, out entry)) return false;
+            if (entry.IsExpiredAt(Store.Clock.UtcNow)) return true;
+            MemoryValue value = entry.Value;
+            MemoryHashValue? hash = value as MemoryHashValue;
+            if (hash != null) return hash.FieldExpiryCount > 0;
+            MemorySetValue? set = value as MemorySetValue;
+            if (set != null) return set.MemberExpiryCount > 0;
+            return false;
+        }
+
+        /// <summary>
         /// Take the gate's read side and the stripes of several keys of one container, in ascending order.
         /// </summary>
         /// <param name="container">Container, or null (nothing is taken).</param>
@@ -612,6 +711,94 @@ namespace PepperX.Core.Memory.Engine
             T? value = entry.Value as T;
             if (value == null) throw new CommandException(RedisErrors.WrongType);
             return value;
+        }
+
+        /// <summary>
+        /// The live entry for a key, for a read-only command (WARDEN_PLAN.md PF5): with the stripe held shared, a
+        /// lookup that changes nothing (<see cref="Peek"/>); held exclusively, the usual <see cref="Lookup(MemoryContainer?, string)"/>.
+        /// </summary>
+        /// <param name="shared">Whether the caller holds the key's stripe shared.</param>
+        /// <param name="container">Container, or null.</param>
+        /// <param name="key">Key.</param>
+        /// <returns>The entry, or null.</returns>
+        internal MemoryEntry? ReadLookup(bool shared, MemoryContainer? container, string key)
+        {
+            return shared ? Peek(container, key) : Lookup(container, key);
+        }
+
+        /// <summary>
+        /// The live value of a key with a type check, for a read-only command, as
+        /// <see cref="ReadLookup(bool, MemoryContainer?, string)"/>.
+        /// </summary>
+        /// <typeparam name="T">Expected value type.</typeparam>
+        /// <param name="shared">Whether the caller holds the key's stripe shared.</param>
+        /// <param name="container">Container, or null.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="entry">The entry, or null when missing.</param>
+        /// <returns>The value, or null when the key is missing.</returns>
+        /// <exception cref="CommandException">The key holds another type (<c>WRONGTYPE</c>).</exception>
+        internal T? ReadLookup<T>(bool shared, MemoryContainer? container, string key, out MemoryEntry? entry) where T : MemoryValue
+        {
+            entry = ReadLookup(shared, container, key);
+            if (entry == null) return null;
+            T? value = entry.Value as T;
+            if (value == null) throw new CommandException(RedisErrors.WrongType);
+            return value;
+        }
+
+        /// <summary>
+        /// The live value of a hash key with a type check, for a read-only command: as <see cref="LookupHash"/> when
+        /// the stripe is held exclusively; with it held shared the hash has no field expiries (see
+        /// <see cref="NeedsExclusive"/>), so nothing is purged.
+        /// </summary>
+        /// <param name="shared">Whether the caller holds the key's stripe shared.</param>
+        /// <param name="container">Container, or null.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="entry">The entry, or null when missing.</param>
+        /// <param name="purge">Hash fields removed by this lookup, or null.</param>
+        /// <returns>The hash, or null when the key is missing.</returns>
+        /// <exception cref="CommandException">The key holds another type (<c>WRONGTYPE</c>).</exception>
+        internal MemoryHashValue? ReadLookupHash(bool shared, MemoryContainer? container, string key, out MemoryEntry? entry, out MemorySetExpiryPurge? purge)
+        {
+            if (!shared) return LookupHash(container, key, out entry, out purge);
+            purge = null;
+            return ReadLookup<MemoryHashValue>(true, container, key, out entry);
+        }
+
+        /// <summary>
+        /// The live value of a set key with a type check, for a read-only command: as <see cref="LookupSet"/> when
+        /// the stripe is held exclusively; with it held shared the set has no member expiries (see
+        /// <see cref="NeedsExclusive"/>), so nothing is purged.
+        /// </summary>
+        /// <param name="shared">Whether the caller holds the key's stripe shared.</param>
+        /// <param name="container">Container, or null.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="entry">The entry, or null when missing.</param>
+        /// <param name="purge">Set members removed by this lookup, or null.</param>
+        /// <returns>The set, or null when the key is missing.</returns>
+        /// <exception cref="CommandException">The key holds another type (<c>WRONGTYPE</c>).</exception>
+        internal MemorySetValue? ReadLookupSet(bool shared, MemoryContainer? container, string key, out MemoryEntry? entry, out MemorySetExpiryPurge? purge)
+        {
+            if (!shared) return LookupSet(container, key, out entry, out purge);
+            purge = null;
+            return ReadLookup<MemorySetValue>(true, container, key, out entry);
+        }
+
+        /// <summary>
+        /// The live entry for a key without changing anything, for a caller that holds the key's stripe shared. A key
+        /// whose expiry passed after the stripe was taken is reported missing and left in place: the next exclusive
+        /// holder, or active expiry, removes it and publishes <c>Expired</c>.
+        /// </summary>
+        /// <param name="container">Container, or null.</param>
+        /// <param name="key">Key.</param>
+        /// <returns>The entry, or null.</returns>
+        internal MemoryEntry? Peek(MemoryContainer? container, string key)
+        {
+            if (container == null) return null;
+            MemoryEntry entry;
+            if (!container.TryGetEntry(key, out entry)) return null;
+            if (entry.IsExpiredAt(Store.Clock.UtcNow)) return null;
+            return entry;
         }
 
         /// <summary>
@@ -1018,6 +1205,59 @@ namespace PepperX.Core.Memory.Engine
             }
 
             return new MemoryKeyLock(container, Store, stripe, true);
+        }
+
+        private async ValueTask<MemoryKeyLock> LockKeyReadSlowAsync(MemoryContainer container, string key, ValueTask gate, CancellationToken token)
+        {
+            await gate.ConfigureAwait(false);
+            int stripe = Store.Locks.GetStripe(container.Id, key);
+            try
+            {
+                await Store.Locks.WaitReadAsync(stripe, token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                container.Gate.ExitRead();
+                throw;
+            }
+
+            if (!NeedsExclusive(container, key)) return new MemoryKeyLock(container, Store, stripe, true, true);
+            Store.Locks.ReleaseRead(stripe);
+            return await LockKeyExclusiveAsync(container, stripe, token).ConfigureAwait(false);
+        }
+
+        private async ValueTask<MemoryKeyLock> LockKeyReadWaitAsync(MemoryContainer container, string key, int stripe, Task wait, CancellationToken token)
+        {
+            try
+            {
+                await wait.ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                container.Gate.ExitRead();
+                throw;
+            }
+
+            if (!NeedsExclusive(container, key)) return new MemoryKeyLock(container, Store, stripe, true, true);
+            Store.Locks.ReleaseRead(stripe);
+            return await LockKeyExclusiveAsync(container, stripe, token).ConfigureAwait(false);
+        }
+
+        private async ValueTask<MemoryKeyLock> LockKeyExclusiveAsync(MemoryContainer container, int stripe, CancellationToken token)
+        {
+            // The gate's read side is held; the shared stripe was released, so the key may have changed meanwhile:
+            // the command's lookups see whatever is there now.
+            try
+            {
+                await Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                container.Gate.ExitRead();
+                throw;
+            }
+
+            return new MemoryKeyLock(container, Store, stripe, true, false);
         }
 
         private async ValueTask<MemoryKeyLock> LockKeyWaitAsync(MemoryContainer container, int stripe, Task wait)

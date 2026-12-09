@@ -73,10 +73,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<BitValueResult> BitGetAsync(DataTypeContext context, BitGetRequest request, CancellationToken token)
         {
             BitValueResult result = new BitValueResult();
-            using (MemoryKeyLock l = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock l = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(l.Container, request.Key, out entry);
+                MemoryStringValue? value = _Core.ReadLookup<MemoryStringValue>(l.Shared, l.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 long position = request.Offset >> 3;
                 if (value == null || value.Payload == null || position >= value.Length) return result;
@@ -98,10 +98,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<CountResult> BitCountAsync(DataTypeContext context, BitCountRequest request, CancellationToken token)
         {
             CountResult result = new CountResult();
-            using (MemoryKeyLock l = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock l = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(l.Container, request.Key, out entry);
+                MemoryStringValue? value = _Core.ReadLookup<MemoryStringValue>(l.Shared, l.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (value == null) return result;
                 byte[] bytes = MemoryEngineCore.StringBytes(value);
@@ -124,10 +124,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<CountResult> BitPositionAsync(DataTypeContext context, BitPositionRequest request, CancellationToken token)
         {
             CountResult result = new CountResult();
-            using (MemoryKeyLock l = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock l = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(l.Container, request.Key, out entry);
+                MemoryStringValue? value = _Core.ReadLookup<MemoryStringValue>(l.Shared, l.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (value == null)
                 {
@@ -208,10 +208,14 @@ namespace PepperX.Core.Memory.Engine
                 if (bytes > needed) needed = bytes;
             }
 
-            using (MemoryKeyLock l = await _Core.LockKeyAsync(context, request.Key, hasWrite, token).ConfigureAwait(false))
+            // BITFIELD with GET subcommands only (and BITFIELD_RO) changes nothing: the stripe is shared.
+            ValueTask<MemoryKeyLock> locking = hasWrite ? _Core.LockKeyAsync(context, request.Key, true, token) : _Core.LockKeyReadAsync(context, request.Key, token);
+            using (MemoryKeyLock l = await locking.ConfigureAwait(false))
             {
                 MemoryEntry? existing;
-                MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(l.Container, request.Key, out existing);
+                MemoryStringValue? value = hasWrite
+                    ? _Core.Lookup<MemoryStringValue>(l.Container, request.Key, out existing)
+                    : _Core.ReadLookup<MemoryStringValue>(l.Shared, l.Container, request.Key, out existing);
                 byte[] bytes;
                 if (hasWrite)
                 {
@@ -262,10 +266,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<BitOffsetsResult> BitRangeIntArrayAsync(DataTypeContext context, BitRangeIntArrayRequest request, CancellationToken token)
         {
             BitOffsetsResult result = new BitOffsetsResult();
-            using (MemoryKeyLock l = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock l = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(l.Container, request.Key, out entry);
+                MemoryStringValue? value = _Core.ReadLookup<MemoryStringValue>(l.Shared, l.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (value == null || value.Length == 0) return result;
                 if (request.Limit.HasValue && request.Limit.Value <= 0) return result;

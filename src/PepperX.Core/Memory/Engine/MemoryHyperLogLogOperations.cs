@@ -127,12 +127,13 @@ namespace PepperX.Core.Memory.Engine
 
             MemoryContainer? container = _Core.FindContainer(context.Container);
             byte[] max = new byte[HyperLogLog.Registers];
-            using (MemoryMultiLock held = await _Core.LockKeysAsync(container, request.Keys, token).ConfigureAwait(false))
+            // Several keys: Redis merges them into a scratch register set and caches nothing, so the stripes are shared.
+            using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, request.Keys, token).ConfigureAwait(false))
             {
                 for (int i = 0; i < request.Keys.Count; i++)
                 {
                     MemoryEntry? entry;
-                    MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(container, request.Keys[i], out entry);
+                    MemoryStringValue? value = _Core.ReadLookup<MemoryStringValue>(held.Shared, container, request.Keys[i], out entry);
                     _Core.Accessed(context, entry);
                     if (value == null) continue;
                     byte[] stored = MemoryEngineCore.StringBytes(value);

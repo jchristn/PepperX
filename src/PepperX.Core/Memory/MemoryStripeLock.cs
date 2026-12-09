@@ -1,0 +1,271 @@
+namespace PepperX.Core.Memory
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Threading;
+    using System.Threading.Tasks;
+
+    /// <summary>
+    /// One stripe of <see cref="MemoryLockTable"/>: an async reader-writer lock (WARDEN_PLAN.md PF5). Read-only
+    /// commands hold it shared, so reads of one hot key run on every core; everything that changes a key holds it
+    /// exclusively. The uncontended paths are one compare-and-swap and allocate nothing; a caller that has to wait
+    /// is queued and handed the lock directly when it is its turn. Waiting writers hold new readers back, and a
+    /// writer that leaves lets every waiting reader in before the next writer, so neither side starves. The lock is
+    /// not reentrant and has no owner: release it exactly once, from any thread.
+    /// </summary>
+    internal sealed class MemoryStripeLock
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// Readers holding the lock.
+        /// </summary>
+        internal int ReaderCount
+        {
+            get
+            {
+                return Volatile.Read(ref _State) & _ReaderMask;
+            }
+        }
+
+        /// <summary>
+        /// Whether a writer holds the lock.
+        /// </summary>
+        internal bool WriterHeld
+        {
+            get
+            {
+                return (Volatile.Read(ref _State) & _WriterHeld) != 0;
+            }
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        // The state word: a writer holds the lock, writers wait, readers wait, and the number of readers holding it.
+        // The two waiting bits change only under _Sync; the fast paths succeed only while they are clear.
+        private const int _WriterHeld = 1 << 30;
+        private const int _WritersWaiting = 1 << 29;
+        private const int _ReadersWaiting = 1 << 28;
+        private const int _ReaderMask = _ReadersWaiting - 1;
+        private const int _BlocksReaders = _WriterHeld | _WritersWaiting;
+
+        private static readonly Action<object?> _CancelCallback = CancelCallback;
+
+        private readonly object _Sync = new object();
+        private int _State = 0;
+        private LinkedList<MemoryStripeWaiter>? _Writers = null;
+        private LinkedList<MemoryStripeWaiter>? _Readers = null;
+        private bool _WriterReleased = false;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate a free lock.
+        /// </summary>
+        internal MemoryStripeLock()
+        {
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Take the lock exclusively.
+        /// </summary>
+        /// <param name="token">Cancellation token; a caller canceled while waiting never holds the lock.</param>
+        /// <returns>A task that completes when the caller holds the lock (already completed when it was free).</returns>
+        internal Task WaitAsync(CancellationToken token)
+        {
+            if (Interlocked.CompareExchange(ref _State, _WriterHeld, 0) == 0) return Task.CompletedTask;
+            return Enqueue(true, token);
+        }
+
+        /// <summary>
+        /// Take the lock shared.
+        /// </summary>
+        /// <param name="token">Cancellation token; a caller canceled while waiting never holds the lock.</param>
+        /// <returns>A task that completes when the caller holds the lock (already completed when no writer holds or
+        /// waits for it).</returns>
+        internal Task WaitReadAsync(CancellationToken token)
+        {
+            if (TryEnterReadFast()) return Task.CompletedTask;
+            return Enqueue(false, token);
+        }
+
+        /// <summary>
+        /// Take the lock exclusively only when it is free (no reader, no writer, nobody waiting).
+        /// </summary>
+        /// <returns>True when taken.</returns>
+        internal bool TryWait()
+        {
+            return Interlocked.CompareExchange(ref _State, _WriterHeld, 0) == 0;
+        }
+
+        /// <summary>
+        /// Release the lock held exclusively.
+        /// </summary>
+        internal void Release()
+        {
+            if (Interlocked.CompareExchange(ref _State, 0, _WriterHeld) == _WriterHeld) return;
+            lock (_Sync)
+            {
+                Interlocked.And(ref _State, ~_WriterHeld);
+                _WriterReleased = true;
+                Grant();
+            }
+        }
+
+        /// <summary>
+        /// Release the lock held shared.
+        /// </summary>
+        internal void ReleaseRead()
+        {
+            int state = Interlocked.Decrement(ref _State);
+            if ((state & _ReaderMask) != 0 || (state & (_WritersWaiting | _ReadersWaiting)) == 0) return;
+            lock (_Sync)
+            {
+                Grant();
+            }
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private bool TryEnterReadFast()
+        {
+            while (true)
+            {
+                int state = Volatile.Read(ref _State);
+                if ((state & _BlocksReaders) != 0 || (state & _ReaderMask) == _ReaderMask) return false;
+                if (Interlocked.CompareExchange(ref _State, state + 1, state) == state) return true;
+            }
+        }
+
+        private Task Enqueue(bool writer, CancellationToken token)
+        {
+            if (token.IsCancellationRequested) return Task.FromCanceled(token);
+
+            MemoryStripeWaiter waiter = new MemoryStripeWaiter(this, writer);
+            lock (_Sync)
+            {
+                if (writer)
+                {
+                    if (_Writers == null) _Writers = new LinkedList<MemoryStripeWaiter>();
+                    _Writers.AddLast(waiter.Node);
+                    Interlocked.Or(ref _State, _WritersWaiting);
+                }
+                else
+                {
+                    if (_Readers == null) _Readers = new LinkedList<MemoryStripeWaiter>();
+                    _Readers.AddLast(waiter.Node);
+                    Interlocked.Or(ref _State, _ReadersWaiting);
+                }
+
+                // The holder may have left between the failed fast path and the waiting bit: hand the lock over now.
+                Grant();
+            }
+
+            if (token.CanBeCanceled && !waiter.Source.Task.IsCompleted)
+            {
+                CancellationTokenRegistration registration = token.UnsafeRegister(_CancelCallback, waiter);
+                lock (_Sync)
+                {
+                    if (waiter.Node.List != null)
+                    {
+                        waiter.Registration = registration;
+                        registration = default;
+                    }
+                }
+
+                // Granted (or canceled) before the registration was recorded: it has nothing left to do.
+                registration.Dispose();
+            }
+
+            return waiter.Source.Task;
+        }
+
+        private static void CancelCallback(object? state)
+        {
+            MemoryStripeWaiter waiter = (MemoryStripeWaiter)state!;
+            waiter.Owner.Cancel(waiter);
+        }
+
+        private void Cancel(MemoryStripeWaiter waiter)
+        {
+            lock (_Sync)
+            {
+                LinkedList<MemoryStripeWaiter>? queue = waiter.Node.List;
+                if (queue == null) return;
+                queue.Remove(waiter.Node);
+                if (queue.Count == 0) Interlocked.And(ref _State, waiter.Writer ? ~_WritersWaiting : ~_ReadersWaiting);
+                waiter.Source.TrySetCanceled();
+
+                // A writer that stops waiting may have been the only thing holding readers back.
+                Grant();
+            }
+        }
+
+        private void Grant()
+        {
+            // Caller holds _Sync.
+            bool writerReleased = _WriterReleased;
+            _WriterReleased = false;
+            int state = Volatile.Read(ref _State);
+            if ((state & _WriterHeld) != 0) return;
+
+            bool writers = _Writers != null && _Writers.Count > 0;
+            bool readers = _Readers != null && _Readers.Count > 0;
+            if (readers && (!writers || writerReleased))
+            {
+                GrantReaders();
+                return;
+            }
+
+            if (writers && (state & _ReaderMask) == 0) GrantWriter();
+        }
+
+        private void GrantReaders()
+        {
+            LinkedList<MemoryStripeWaiter> readers = _Readers!;
+            Interlocked.Add(ref _State, readers.Count);
+            Interlocked.And(ref _State, ~_ReadersWaiting);
+            while (readers.First != null)
+            {
+                MemoryStripeWaiter waiter = readers.First.Value;
+                readers.RemoveFirst();
+                Complete(waiter);
+            }
+        }
+
+        private void GrantWriter()
+        {
+            LinkedList<MemoryStripeWaiter> writers = _Writers!;
+            MemoryStripeWaiter waiter = writers.First!.Value;
+            writers.RemoveFirst();
+            int clear = writers.Count == 0 ? _WritersWaiting : 0;
+            while (true)
+            {
+                int state = Volatile.Read(ref _State);
+                if (Interlocked.CompareExchange(ref _State, (state | _WriterHeld) & ~clear, state) == state) break;
+            }
+
+            Complete(waiter);
+        }
+
+        private static void Complete(MemoryStripeWaiter waiter)
+        {
+            // Unregister does not wait for a running callback (which would need _Sync); the callback finds the waiter
+            // already out of its queue and does nothing.
+            waiter.Registration.Unregister();
+            waiter.Source.TrySetResult(true);
+        }
+
+        #endregion
+    }
+}

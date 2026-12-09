@@ -115,11 +115,11 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<HashValuesResult> HashGetAsync(DataTypeContext context, HashFieldsRequest request, CancellationToken token)
         {
             HashValuesResult result = new HashValuesResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
                 MemorySetExpiryPurge? purge;
-                MemoryHashValue? hash = _Core.LookupHash(held.Container, request.Key, out entry, out purge);
+                MemoryHashValue? hash = _Core.ReadLookupHash(held.Shared, held.Container, request.Key, out entry, out purge);
                 _Core.NotifyHashExpiryTouched(purge, request.Fields);
                 _Core.Accessed(context, entry);
                 for (int i = 0; i < request.Fields.Count; i++)
@@ -143,10 +143,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<HashEntriesResult> HashGetAllAsync(DataTypeContext context, HashGetAllRequest request, CancellationToken token)
         {
             HashEntriesResult result = new HashEntriesResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryHashValue? hash = _Core.Lookup<MemoryHashValue>(held.Container, request.Key, out entry);
+                MemoryHashValue? hash = _Core.ReadLookup<MemoryHashValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (hash == null) return result;
                 result.Entries.Capacity = hash.Fields.Count;
@@ -209,11 +209,11 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<BooleanResult> HashExistsAsync(DataTypeContext context, HashFieldRequest request, CancellationToken token)
         {
             BooleanResult result = new BooleanResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
                 MemorySetExpiryPurge? purge;
-                MemoryHashValue? hash = _Core.LookupHash(held.Container, request.Key, out entry, out purge);
+                MemoryHashValue? hash = _Core.ReadLookupHash(held.Shared, held.Container, request.Key, out entry, out purge);
                 _Core.NotifyHashExpiryTouched(purge, new byte[][] { request.Field });
                 _Core.Accessed(context, entry);
                 result.Value = hash != null && hash.Fields.ContainsKey(new ByteKey(request.Field));
@@ -232,10 +232,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<CountResult> HashLengthAsync(DataTypeContext context, KeyRequest request, CancellationToken token)
         {
             CountResult result = new CountResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryHashValue? hash = _Core.Lookup<MemoryHashValue>(held.Container, request.Key, out entry);
+                MemoryHashValue? hash = _Core.ReadLookup<MemoryHashValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 result.Count = hash != null ? hash.MemberCount : 0;
             }
@@ -253,11 +253,11 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<CountResult> HashStringLengthAsync(DataTypeContext context, HashFieldRequest request, CancellationToken token)
         {
             CountResult result = new CountResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
                 MemorySetExpiryPurge? purge;
-                MemoryHashValue? hash = _Core.LookupHash(held.Container, request.Key, out entry, out purge);
+                MemoryHashValue? hash = _Core.ReadLookupHash(held.Shared, held.Container, request.Key, out entry, out purge);
                 _Core.NotifyHashExpiryTouched(purge, new byte[][] { request.Field });
                 _Core.Accessed(context, entry);
                 byte[] value;
@@ -350,11 +350,11 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<HashEntriesResult> HashRandomFieldAsync(DataTypeContext context, HashRandomFieldRequest request, CancellationToken token)
         {
             HashEntriesResult result = new HashEntriesResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
                 MemorySetExpiryPurge? purge;
-                MemoryHashValue? hash = _Core.LookupHash(held.Container, request.Key, out entry, out purge);
+                MemoryHashValue? hash = _Core.ReadLookupHash(held.Shared, held.Container, request.Key, out entry, out purge);
                 _Core.NotifySetExpiryAll(purge);
                 _Core.Accessed(context, entry);
                 if (hash == null || hash.Fields.Count == 0) return result;
@@ -407,10 +407,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<HashScanResult> HashScanAsync(DataTypeContext context, MemberScanRequest request, CancellationToken token)
         {
             HashScanResult result = new HashScanResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryHashValue? hash = _Core.Lookup<MemoryHashValue>(held.Container, request.Key, out entry);
+                MemoryHashValue? hash = _Core.ReadLookup<MemoryHashValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (hash == null) return result;
 
@@ -722,10 +722,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<HashFieldExpiryResult> HashFieldExpiryAsync(DataTypeContext context, HashFieldsRequest request, CancellationToken token)
         {
             HashFieldExpiryResult result = new HashFieldExpiryResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryHashValue? hash = _Core.Lookup<MemoryHashValue>(held.Container, request.Key, out entry);
+                MemoryHashValue? hash = _Core.ReadLookup<MemoryHashValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 result.NowUnixMs = _Core.NowMs(context);
                 for (int i = 0; i < request.Fields.Count; i++)
