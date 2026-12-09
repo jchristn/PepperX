@@ -86,7 +86,9 @@ namespace PepperX.Warden.Server.DataPlane
             if (warden.DataPlane.Websockets.Enabled)
             {
                 config.Origins.Add(Origin(DataPlaneIds.WebsocketOrigin, OriginTypeEnum.Http, backend.WebsocketsPort, DataPlaneIds.RestOrigin, backend));
-                config.Endpoints.Add(Http(DataPlaneIds.WebsocketEndpoint, DataPlaneIds.WebsocketListener, DataPlaneIds.WebsocketOrigin, DataPlaneIds.WebsocketHandler, true, backend));
+                ApiEndpoint websocket = Http(DataPlaneIds.WebsocketEndpoint, DataPlaneIds.WebsocketListener, DataPlaneIds.WebsocketOrigin, DataPlaneIds.WebsocketHandler, true, backend);
+                websocket.Hooks.WebSocketMaxMessageBytes = warden.DataPlane.WebsocketProtocol.MaxMessageBytes;
+                config.Endpoints.Add(websocket);
             }
 
             if (warden.DataPlane.McpHttp.Enabled)

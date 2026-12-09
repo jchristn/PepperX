@@ -200,7 +200,11 @@ namespace Test.Shared.Suites.Warden
                     }
 
                     await ExpectUnavailableAsync(http, "http://127.0.0.1:" + settings.DataPlane.S3.Port + "/").ConfigureAwait(false);
-                    await ExpectUnavailableAsync(http, "http://127.0.0.1:" + settings.DataPlane.Websockets.Port + "/").ConfigureAwait(false);
+                    using (HttpResponseMessage plain = await http.GetAsync("http://127.0.0.1:" + settings.DataPlane.Websockets.Port + "/").ConfigureAwait(false))
+                    {
+                        Check.Equal(426, (int)plain.StatusCode, "the WebSocket surface (W11) takes upgrades only");
+                    }
+
                     await ExpectUnavailableAsync(http, "http://127.0.0.1:" + settings.DataPlane.McpHttp.Port + "/mcp").ConfigureAwait(false);
                     await ExpectRespPreAuthAsync(settings.DataPlane.Resp.Port).ConfigureAwait(false);
                     await ExpectClosedAsync(settings.DataPlane.McpTcp.Port, "MCP over TCP").ConfigureAwait(false);

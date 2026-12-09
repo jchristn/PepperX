@@ -84,6 +84,16 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
+        /// WebSocket protocol limits and policy (W11): the largest message, closing after repeated denials, the
+        /// <c>access_token</c> query parameter, and the credential recheck interval. Never null.
+        /// </summary>
+        public WebsocketProtocolSettings WebsocketProtocol
+        {
+            get { return _WebsocketProtocol; }
+            set { _WebsocketProtocol = value ?? new WebsocketProtocolSettings(); }
+        }
+
+        /// <summary>
         /// Time allowed for each Switchboard hook call (decision, transform, interceptor message), in milliseconds.
         /// Default 5000, minimum 100, maximum 60000.
         /// </summary>
@@ -110,5 +120,6 @@ namespace PepperX.Warden.Server.Settings
         private int _HookTimeoutMs = 5000;
         private S3Options _S3Protocol = new S3Options();
         private RestProtocolSettings _RestProtocol = new RestProtocolSettings();
+        private WebsocketProtocolSettings _WebsocketProtocol = new WebsocketProtocolSettings();
     }
 }
