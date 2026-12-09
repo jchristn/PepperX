@@ -52,11 +52,11 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | ID | Item | Depends on | Status |
 |---|---|---|---|
 | W0 | Dependency gate: Switchboard enhancements | SB-E13 (Done: 7.1.0) | Done |
-| P1 | PepperX: select a RESP container by name | | Not started |
-| P2 | PepperX: container enumeration by name list | | Not started |
+| P1 | PepperX: select a RESP container by name | | Done |
+| P2 | PepperX: container enumeration by name list | | Done |
 | P3 | PepperX: public command catalog in PepperX.Core | | Not started |
 | P4 | PepperX: RESP wire parser reusable from PepperX.Core | | Not started |
-| P5 | PepperX: container filters on analytics, backups, and request history | | Not started |
+| P5 | PepperX: container filters on analytics, backups, and request history | | Done |
 | P6 | PepperX: trusted forwarded client address on HTTP surfaces | | Done |
 | W1 | Projects, settings, host, and logging | W0 | In progress |
 | W2 | Database layer: four providers and migrations | W1 | Done |
@@ -434,16 +434,16 @@ Log:
 
 ### P1. PepperX: select a RESP container by name
 
-Status: Not started · Depends on: none
+Status: Done · Depends on: none
 
 Backend RESP database indexes are global and capped at 256 (`Resp.DatabaseCount`), which would cap the whole
 cluster at 256 RESP-reachable containers. Warden instead selects backend containers by name.
 
-- [ ] P1.1 Add `PEPPERX.SELECT <container>` to the RESP surface: selects the named container for the connection,
+- [x] P1.1 (claude, 2026-12-09) Add `PEPPERX.SELECT <container>` to the RESP surface: selects the named container for the connection,
       creating it on first write under the same rules as `resp<n>` defaults. Name validation matches container rules.
-- [ ] P1.2 `CLIENT INFO` and `CLIENT LIST` show the selected container name. `MULTI`, `WATCH`, blocking commands, and
+- [x] P1.2 (claude, 2026-12-09) `CLIENT INFO` and `CLIENT LIST` show the selected container name. `MULTI`, `WATCH`, blocking commands, and
       keyspace notifications behave as after `SELECT`.
-- [ ] P1.3 Register the command in the command table with flags, document it in `docs/RESP_API.md`, add parity tests
+- [x] P1.3 (claude, 2026-12-09) Register the command in the command table with flags, document it in `docs/RESP_API.md`, add parity tests
       in `RespWireSuite`.
 
 Acceptance criteria: a StackExchange.Redis client uses `PEPPERX.SELECT` to switch among 1,000 containers on one
@@ -451,17 +451,37 @@ connection.
 
 Log:
 
+- 2026-12-09: `PEPPERX.SELECT <container>` (arity 2, flags `loading`, `stale`, `fast`; ACL `@fast`, `@connection`) with
+  full `COMMAND INFO` and `COMMAND DOCS` entries through a new `RespExtensionCommand` table. The name is validated
+  with `Container.IsValidName` and resolved lazily; the container is created on first use like `resp<n>`.
+  `SELECT n` clears the selection; `EXEC` follows a queued `PEPPERX.SELECT` as it follows `SELECT`.
+- `CLIENT INFO` and `CLIENT LIST` add ` container=<name>` after `db=` only while a name is selected, so connections
+  that never use the command see exactly today's line (D14). Keyspace notifications publish on the selected
+  container's database index; a container with no index publishes nothing, as a REST write to it does today.
+- StackExchange.Redis sends `SELECT <db>` before the next command after any command it does not know, which undoes
+  the selection; clients set `CommandMap.Create(new HashSet<string> { "SELECT" }, false)`. Documented in
+  `docs/RESP_API.md`; Warden does not use StackExchange.Redis for this. Recorded for RedisRespServer (D15).
+- Tests are in a new `RespContainerSelect` suite (T-PXSEL-01 to 10, both targets; they need a running node), not
+  `RespWireSuite`. The 1,000-container acceptance case passes. 607 RESP cases rerun: 0 failures.
+
 ### P2. PepperX: container enumeration by name list
 
-Status: Not started · Depends on: none
+Status: Done · Depends on: none
 
-- [ ] P2.1 Add a typed `Names` filter (up to 1000 names) to `POST /v1.0/containers/enumerate` and the WebSocket and
+- [x] P2.1 (claude, 2026-12-09) Add a typed `Names` filter (up to 1000 names) to `POST /v1.0/containers/enumerate` and the WebSocket and
       MCP equivalents. Paging and ordering work as for any other filter.
-- [ ] P2.2 Tests and `docs/REST_API.md`.
+- [x] P2.2 (claude, 2026-12-09) Tests and `docs/REST_API.md`.
 
 Acceptance criteria: one call returns details for a page of 1000 named containers.
 
 Log:
+
+- 2026-12-09: `EnumerationQuery.Names` (exact, case-sensitive, at most 1000; more is a 400) and `names=a,b` on the
+  GET form, on REST, WebSocket (`ContainerList`, `ContainerEnumerate`), and MCP (`pepperx_container_list`,
+  `pepperx_container_enumerate`). Durable filters with `name = ANY(@names)`; Memory looks each name up. Unknown
+  names are skipped and `TotalRecords` counts only existing containers. A missing or empty list means no filter, so
+  Warden must never send an empty list to mean "none".
+- Tests: `ContainerNames` (12 cases, both targets), including one page of 1000 named containers.
 
 ### P3. PepperX: public command catalog in PepperX.Core
 
@@ -494,18 +514,36 @@ Log:
 
 ### P5. PepperX: container filters on analytics, backups, and request history
 
-Status: Not started · Depends on: none
+Status: Done · Depends on: none
 
 Tenants should see analytics and backups for their own containers only.
 
-- [ ] P5.1 Verify which `/v1.0/admin/analytics/*` routes accept a container filter. Add a typed `Containers` filter
+- [x] P5.1 (claude, 2026-12-09) Verify which `/v1.0/admin/analytics/*` routes accept a container filter. Add a typed `Containers` filter
       (up to 1000) where missing.
-- [ ] P5.2 Add a `Containers` filter to `GET /v1.0/backups` and record the container on every container backup.
-- [ ] P5.3 Tests and docs.
+- [x] P5.2 (claude, 2026-12-09) Add a `Containers` filter to `GET /v1.0/backups` and record the container on every container backup.
+- [x] P5.3 (claude, 2026-12-09) Tests and docs.
 
 Acceptance criteria: every analytics and backup list can be restricted to a given set of containers in one call.
 
 Log:
+
+- 2026-12-09: Analytics: all 8 views take `containers` (at most 1000). Before this only a single `container` was
+  accepted, applied in memory after reading every row; both now run in SQL (`container` plus `containers` means
+  both must match). With `containers`, PepperX answers 400 for filters the per-container rollups cannot honour
+  (`operation` except on slow requests, `excludeStatus`, `groupBy` of `statusCode`, `client`, or `errorKind`, and
+  histogram measures other than `total`) rather than silently returning node-wide data. Node-wide gauges, live
+  connections and capacity, and the catalog's operation list stay node-wide: Warden must not show them to tenants.
+- Backups: `GET /v1.0/backups?containers=`, a new `POST /v1.0/backups/enumerate`, WebSocket `BackupList`, and MCP
+  `pepperx_backup_list` filter on `container_name`. Every container backup already recorded its container ID and
+  name; a test now checks it.
+- Request history: no filter added. PepperX request history entries carry no container, so a filter would need a
+  schema change, and Warden keeps its own request history (W6), which records the container.
+- Public Core change (not HTTP): `AnalyticsQueryService.LiveUploads` gained a container-IDs parameter and
+  `ResolveContainers` is a new delegate. Known flake, not in changed code: `[Memory] T-ANL-57` fails about one run
+  in three (a BLPOP record lands after the query).
+- Tests: `ContainerScopedLists` (13 pass; 3 backup cases skip in Memory mode); 1000 realistic names work on the
+  analytics and backup GET routes; 426 regression cases across 25 suites. SDKs do not expose `Names` or
+  `containers` yet.
 
 ### P6. PepperX: trusted forwarded client address on HTTP surfaces
 
