@@ -3,7 +3,7 @@ namespace PepperX.Core.DataTypes.Search.Index
     using PepperX.Core.DataTypes.Search.Scoring;
 
     /// <summary>
-    /// One scored match from <see cref="MemorySearchIndex.Search"/>.
+    /// One scored match from <see cref="MemorySearchIndex.Search(QueryNode, MemorySearchRequest)"/>.
     /// </summary>
     public sealed class MemorySearchHit
     {

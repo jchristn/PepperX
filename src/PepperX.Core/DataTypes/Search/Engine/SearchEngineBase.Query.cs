@@ -244,7 +244,11 @@ namespace PepperX.Core.DataTypes.Search.Engine
 
         #region Private-Methods-Query
 
-        private async Task<List<SearchQueryHit>> MatchAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, SearchQueryRequestBase request, SearchProfile? profile, CancellationToken token)
+        /// <summary>
+        /// Run a query's match and scoring step. <paramref name="top"/> keeps only the first that many hits in the
+        /// default order (FT.SEARCH without SORTBY, PF6.3), or -1 keeps every hit; the total counts every match.
+        /// </summary>
+        private async Task<SearchMatches> MatchAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, SearchQueryRequestBase request, SearchProfile? profile, int top, CancellationToken token)
         {
             await PrepareAsync(context, state, handle, token).ConfigureAwait(false);
             int dialect = request.Options.Dialect ?? SearchCommandParser.DefaultDialect;
@@ -270,9 +274,11 @@ namespace PepperX.Core.DataTypes.Search.Engine
                     FieldMask = plan.FieldMask,
                     ExplainScore = request.ExplainScore,
                     Payload = request.Payload,
-                    TanhFactor = tanh
+                    TanhFactor = tanh,
+                    Top = top
                 };
-                List<MemorySearchHit> hits = index.Search(plan.Root, msr);
+                long total;
+                List<MemorySearchHit> hits = index.Search(plan.Root, msr, out total);
                 List<SearchQueryHit> ret = new List<SearchQueryHit>(hits.Count);
                 foreach (MemorySearchHit h in hits)
                 {
@@ -294,19 +300,31 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 if (profile != null)
                 {
                     profile.IteratorMs = sw.Elapsed.TotalMilliseconds;
-                    profile.Matches = ret.Count;
+                    profile.Matches = total;
                 }
-                return ret;
+                return new SearchMatches { Hits = ret, Total = total };
             });
         }
 
         private async Task<SearchQueryResult> RunSearchAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, SearchQueryRequest request, SearchProfile? profile, CancellationToken token)
         {
-            List<SearchQueryHit> hits = await MatchAsync(context, state, handle, request, profile, token).ConfigureAwait(false);
-            SearchIndexDefinition def = handle.Definition;
-            int dialect = request.Options.Dialect ?? SearchCommandParser.DefaultDialect;
             SearchPipelineStep? arrange = null;
             foreach (SearchPipelineStep s in request.Steps) if (s.Type == SearchPipelineStepTypeEnum.Arrange) arrange = s;
+            long offset = arrange != null && arrange.IsLimited ? arrange.Offset : 0;
+            long limit = arrange != null && arrange.IsLimited ? arrange.Limit : 10;
+
+            // Without SORTBY the page is the first offset plus limit hits in score order, so only those are kept
+            // (PF6.3); NOCONTENT LIMIT 0 0 keeps none and only counts.
+            int top = -1;
+            if (arrange == null || arrange.SortKeys.Count == 0)
+            {
+                if (request.NoRows) top = 0;
+                else if (offset >= 0 && limit >= 0 && offset < Int32.MaxValue && limit < Int32.MaxValue - offset) top = (int)(offset + limit);
+            }
+            SearchMatches matches = await MatchAsync(context, state, handle, request, profile, top, token).ConfigureAwait(false);
+            List<SearchQueryHit> hits = matches.Hits;
+            SearchIndexDefinition def = handle.Definition;
+            int dialect = request.Options.Dialect ?? SearchCommandParser.DefaultDialect;
             SearchFieldDefinition? sortField = null;
             string? sortYield = null;
             bool ascending = true;
@@ -341,9 +359,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 hits = new List<SearchQueryHit>(indexed.Count);
                 foreach (KeyValuePair<int, SearchQueryHit> kv in indexed) hits.Add(kv.Value);
             }
-            long offset = arrange != null && arrange.IsLimited ? arrange.Offset : 0;
-            long limit = arrange != null && arrange.IsLimited ? arrange.Limit : 10;
-            SearchQueryResult result = new SearchQueryResult { IsSearch = true, TotalResults = hits.Count, Origin = request };
+            SearchQueryResult result = new SearchQueryResult { IsSearch = true, TotalResults = matches.Total, Origin = request };
             if (request.NoRows) return result;
             List<SearchQueryHit> page = new List<SearchQueryHit>();
             for (long i = offset; i < hits.Count && page.Count < limit; i++) page.Add(hits[(int)i]);
@@ -386,7 +402,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
         private async Task<SearchQueryResult> RunAggregateAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, SearchAggregateRequest request, SearchProfile? profile, CancellationToken token)
         {
             if (profile != null && request.Cursor != null) throw new CommandException(SearchErrors.ProfileNoCursor);
-            List<SearchQueryHit> hits = await MatchAsync(context, state, handle, request, profile, token).ConfigureAwait(false);
+            List<SearchQueryHit> hits = (await MatchAsync(context, state, handle, request, profile, -1, token).ConfigureAwait(false)).Hits;
             hits.Sort((a, b) => a.DocId.CompareTo(b.DocId));
             SearchIndexDefinition def = handle.Definition;
             int dialect = request.Options.Dialect ?? SearchCommandParser.DefaultDialect;
