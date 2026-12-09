@@ -21,6 +21,17 @@ All notable changes to PepperX are documented here. The format follows
   `Names` in the body, and the MCP `pepperx_container_list` and `pepperx_container_enumerate` tools take
   `names`. More than 1000 names is a `400`. The filter runs in SQL in Durable mode and by name lookup in
   Memory mode. Without `Names`, enumeration is unchanged.
+- **Container filters on analytics and backups (P5).** Every `/v1.0/admin/analytics/*` view takes
+  `containers`, up to 1000 container names (comma-separated on REST, an array or comma-joined string
+  over the WebSocket `Analytics` operation and the MCP `pepperx_analytics` tool), and answers for those
+  containers only: series, breakdown, histogram, slow requests, and top keys from the per-container
+  rows, gauges for the per-container gauges, the live view's multipart upload list, and the catalog's
+  container list. `GET /v1.0/backups` takes `containers=a,b,c`, the new `POST /v1.0/backups/enumerate`
+  takes the same query as a JSON body (`MaxResults`, `ContinuationToken`, `Container`, `Containers`),
+  and the WebSocket `BackupList` operation and MCP `pepperx_backup_list` tool take `Containers` and
+  `containers`. More than 1000 names is a `400`, and names that match no container match nothing. In
+  Durable mode the filters run in the SQL that reads analytics rows and backups. Without the filter,
+  every route answers as before.
 
 ## [0.2.0] - 2026-12-07
 

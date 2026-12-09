@@ -72,6 +72,7 @@ namespace PepperX.Core.Services
 
         private const string _MemoryRefusal = "Backups are not available in Memory mode: a Memory-mode node keeps no extent files. Use a Durable-mode node.";
         private const int _MaxWarnings = 1000;
+        private const int _MaxContainerNames = 1000;
         private readonly string _Header = "[BackupService] ";
         private readonly IMetadataDatabaseDriver _Db;
         private readonly IExtentStorageDriver _Storage;
@@ -214,6 +215,37 @@ namespace PepperX.Core.Services
         {
             IBackupMethods backups = Require();
             return backups.EnumerateAsync(maxResults, continuationToken, containerName, token);
+        }
+
+        /// <summary>
+        /// List backups newest first, optionally only those of some containers.
+        /// </summary>
+        /// <param name="maxResults">Page size, 1 to 1000.</param>
+        /// <param name="continuationToken">Token from the previous page, or null.</param>
+        /// <param name="containerName">Only backups of this container, or null.</param>
+        /// <param name="containerNames">Only backups of these containers (any of them), at most 1000; null or empty for all. Combined with <paramref name="containerName"/>, both apply.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Page.</returns>
+        /// <exception cref="PepperXException">More than 1000 container names (400).</exception>
+        public Task<EnumerationResult<Backup>> ListAsync(int maxResults, string? continuationToken, string? containerName, IReadOnlyCollection<string>? containerNames, CancellationToken token = default)
+        {
+            IBackupMethods backups = Require();
+            List<string>? names = null;
+            if (containerNames != null)
+            {
+                HashSet<string> distinct = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string? name in containerNames)
+                {
+                    if (!String.IsNullOrWhiteSpace(name)) distinct.Add(name.Trim());
+                }
+                if (distinct.Count > _MaxContainerNames)
+                {
+                    throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Containers accepts at most " + _MaxContainerNames + " container names; " + distinct.Count + " were given.");
+                }
+                if (distinct.Count > 0) names = new List<string>(distinct);
+            }
+            if (names == null) return backups.EnumerateAsync(maxResults, continuationToken, containerName, token);
+            return backups.EnumerateAsync(maxResults, continuationToken, containerName, names, token);
         }
 
         /// <summary>

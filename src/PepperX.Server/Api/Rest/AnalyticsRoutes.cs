@@ -74,7 +74,7 @@ namespace PepperX.Server.Api.Rest
 
             server.Get("/v1.0/admin/analytics/gauges", request => ViewAsync(request, AnalyticsViewEnum.Gauges), openApi => openApi
                 .WithTag(Tag)
-                .WithDescription("Sampled gauges (connections, multipart uploads, capacity, container and object counts, keyspace and cache counters) folded per bucket as last, min, max, sum, average, and sample count; SampleCount 0 is a gap. Capacity gauges add a growth Projection. Only the container and node filters apply.")
+                .WithDescription("Sampled gauges (connections, multipart uploads, capacity, container and object counts, keyspace and cache counters) folded per bucket as last, min, max, sum, average, and sample count; SampleCount 0 is a gap. Capacity gauges add a growth Projection. Only the container, containers, and node filters apply; container filters restrict the per-container gauges and leave node and cluster gauges as they are.")
                 .WithParameter(OpenApiParameterMetadata.Query("metric", "Gauge names, comma-separated, case-insensitive (Connections, ConnectionsPeak, MultipartUploadsActive, ContainerBytes, DiskFreeBytes, ...)", true))
                 .WithParameter(OpenApiParameterMetadata.Query("groupBy", "none (default), protocol, container, node, or valueType", false))
                 .WithParameter(OpenApiParameterMetadata.Query("range", "hour, day (default), week, or month", false))
@@ -82,6 +82,7 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Query("toUtc", "Window end (ISO 8601)", false))
                 .WithParameter(OpenApiParameterMetadata.Query("bucketMinutes", "1, 15, 60, or 360", false))
                 .WithParameter(OpenApiParameterMetadata.Query("container", "Container name", false))
+                .WithParameter(OpenApiParameterMetadata.Query("containers", "Container names, comma-separated, at most 1000: only these containers (names that match no container are skipped)", false))
                 .WithParameter(OpenApiParameterMetadata.Query("node", "Node id", false))
                 .WithResponse(200, DataTypeOpenApi.Json("Gauges", "AnalyticsGaugeResponse"))
                 .WithResponse(400, DataTypeOpenApi.Error("metric is missing or unknown, or protocol or operation was given (BadRequest)")));
@@ -90,6 +91,7 @@ namespace PepperX.Server.Api.Rest
                 .WithTag(Tag)
                 .WithDescription("Values read now rather than from rollups: connections per protocol and node with the peak of the last hour, WebSocket subscriptions, RESP clients by library, open multipart uploads, and capacity. Mode-specific fields are null in the other mode.")
                 .WithParameter(OpenApiParameterMetadata.Query("maxUploads", "Uploads listed, 1 to 100 (default 20)", false))
+                .WithParameter(OpenApiParameterMetadata.Query("containers", "Container names, comma-separated, at most 1000: list only these containers' multipart uploads", false))
                 .WithResponse(200, DataTypeOpenApi.Json("Live values", "AnalyticsLiveResponse")));
 
             server.Get("/v1.0/admin/analytics/slow-requests", request => ViewAsync(request, AnalyticsViewEnum.SlowRequests), openApi => Window(openApi)
@@ -107,6 +109,7 @@ namespace PepperX.Server.Api.Rest
                 .WithDescription("What the filters can offer: protocols, the operations seen in the window, containers, nodes, tiers with retention and oldest bucket, stored bytes, the series count, and the analytics settings.")
                 .WithParameter(OpenApiParameterMetadata.Query("range", "hour, day (default), week, or month", false))
                 .WithParameter(OpenApiParameterMetadata.Query("node", "Node id", false))
+                .WithParameter(OpenApiParameterMetadata.Query("containers", "Container names, comma-separated, at most 1000: list only these containers", false))
                 .WithResponse(200, DataTypeOpenApi.Json("Catalog", "AnalyticsCatalog")));
 
             server.Delete("/v1.0/admin/analytics", ResetAsync, openApi => openApi
@@ -132,6 +135,7 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Query("protocol", "Rest, S3, Resp, Websocket, McpHttp, McpTcp; comma-separated", false))
                 .WithParameter(OpenApiParameterMetadata.Query("operation", "Operation names, comma-separated (case-insensitive)", false))
                 .WithParameter(OpenApiParameterMetadata.Query("container", "Container name", false))
+                .WithParameter(OpenApiParameterMetadata.Query("containers", "Container names, comma-separated, at most 1000: only these containers (names that match no container are skipped)", false))
                 .WithParameter(OpenApiParameterMetadata.Query("node", "Node id", false))
                 .WithParameter(OpenApiParameterMetadata.Query("statusClass", "Success, ClientError, or ServerError", false));
         }

@@ -114,6 +114,7 @@ namespace PepperX.Server.Api.Rest
             Add(s, typeof(BackupCreateRequest), "A backup request: a container (Container) or the whole node.", new { Name = "nightly", Container = "orders", RetentionDays = 7 });
             Add(s, typeof(BackupRestoreRequest), "A restore request: into the original containers or TargetContainer.", new { TargetContainer = "orders-restored", ClearTarget = false });
             Add(s, typeof(BackupRestoreResult), "The result of a restore.", null);
+            Add(s, typeof(BackupListRequest), "A backup list query: a page of backups, optionally only those of some containers.", new { MaxResults = 100, Containers = new string[] { "orders", "users" } });
             Add(s, typeof(EnumerationResult<Backup>), "A page of backups, newest first.", null, "BackupList");
         }
 

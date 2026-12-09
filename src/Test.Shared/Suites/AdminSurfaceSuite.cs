@@ -490,6 +490,7 @@ namespace Test.Shared.Suites
                         { "/v1.0/admin/restart", new string[] { "post" } },
                         { "/v1.0/admin/rehydrate", new string[] { "post" } },
                         { "/v1.0/backups", new string[] { "get", "post" } },
+                        { "/v1.0/backups/enumerate", new string[] { "post" } },
                         { "/v1.0/backups/{id}", new string[] { "get", "delete" } },
                         { "/v1.0/backups/{id}/restore", new string[] { "post" } }
                     };

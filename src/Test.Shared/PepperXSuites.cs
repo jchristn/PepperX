@@ -43,6 +43,8 @@ namespace Test.Shared
                     TestTarget.Retarget(AnalyticsApiSuite.Build(TestTargetEnum.Memory), TestTargetEnum.Memory, AnalyticsApiSuite.MemorySkips),
                     ContainerNamesSuite.Build(),
                     ContainerNamesSuite.Build(TestTargetEnum.Memory),
+                    ContainerScopedListsSuite.Build(),
+                    TestTarget.Retarget(ContainerScopedListsSuite.Build(), TestTargetEnum.Memory, ContainerScopedListsSuite.MemorySkips),
                     RdbValueSuite.Build(),
                     ValueEnvelopeSuite.Build(),
                     JsonSuite.Build(),

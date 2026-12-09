@@ -56,6 +56,12 @@ namespace PepperX.Core.Analytics
         public Func<CancellationToken, Task<List<AnalyticsContainerRef>>>? ListContainers { get; set; } = null;
 
         /// <summary>
+        /// The containers among some names, with their ids, in one read; names that match no container are left
+        /// out. Null to resolve each name through <see cref="ResolveContainerId"/> instead.
+        /// </summary>
+        public Func<IReadOnlyCollection<string>, CancellationToken, Task<List<AnalyticsContainerRef>>>? ResolveContainers { get; set; } = null;
+
+        /// <summary>
         /// Every node of the cluster (Durable); null in Memory mode, where this node is the only one.
         /// </summary>
         public Func<CancellationToken, Task<IReadOnlyList<NodeRecord>>>? ListNodes { get; set; } = null;
@@ -76,9 +82,10 @@ namespace PepperX.Core.Analytics
         public Func<List<AnalyticsClientGroup>>? LiveRespClients { get; set; } = null;
 
         /// <summary>
-        /// Open multipart uploads, oldest first, at most the given count, with the total count.
+        /// Open multipart uploads, oldest first, at most the given count, with the total count; only uploads in
+        /// the given container ids when they are not null.
         /// </summary>
-        public Func<int, CancellationToken, Task<AnalyticsUploadList>>? LiveUploads { get; set; } = null;
+        public Func<int, IReadOnlyCollection<string>?, CancellationToken, Task<AnalyticsUploadList>>? LiveUploads { get; set; } = null;
 
         /// <summary>
         /// Capacity read now.
@@ -299,7 +306,7 @@ namespace PepperX.Core.Analytics
             DateTime now = DateTime.UtcNow;
             Window w = ResolveWindow(q, now);
             if (q.GroupBy.HasValue && q.GroupBy.Value != AnalyticsGroupByEnum.None) throw new ArgumentException("The 'groupBy' parameter does not apply to the histogram.");
-            if (q.Container != null && (q.Measure == AnalyticsMeasureEnum.Ttfb || q.Measure == AnalyticsMeasureEnum.RequestBytes || q.Measure == AnalyticsMeasureEnum.ResponseBytes))
+            if (q.HasContainerFilter && (q.Measure == AnalyticsMeasureEnum.Ttfb || q.Measure == AnalyticsMeasureEnum.RequestBytes || q.Measure == AnalyticsMeasureEnum.ResponseBytes))
             {
                 throw new ArgumentException("With the 'container' filter only measure=total is kept (container rollups hold the total-time histogram only).");
             }
@@ -344,6 +351,7 @@ namespace PepperX.Core.Analytics
                 containerId = await ContainerIdAsync(q.Container, token).ConfigureAwait(false);
                 if (containerId == null) throw new ArgumentException("The container '" + q.Container + "' does not exist.");
             }
+            HashSet<string>? containerIds = await ContainerIdsAsync(q, containerId, token).ConfigureAwait(false);
 
             HashSet<AnalyticsGaugeEnum> wanted = new HashSet<AnalyticsGaugeEnum>(q.Gauges);
             AnalyticsGaugeEnum? capacityMetric = null;
@@ -366,13 +374,13 @@ namespace PepperX.Core.Analytics
                 read.Add(AnalyticsGaugeEnum.DatabaseBytes);
             }
 
-            List<AnalyticsSampleRow> rows = await _Store.ReadSamplesAsync(w.Tier, w.From, w.To, new List<AnalyticsGaugeEnum>(read), token).ConfigureAwait(false);
+            List<AnalyticsSampleRow> rows = await _Store.ReadSamplesAsync(w.Tier, w.From, w.To, new List<AnalyticsGaugeEnum>(read), containerIds, token).ConfigureAwait(false);
             Dictionary<string, GaugeGroup> groups = new Dictionary<string, GaugeGroup>(StringComparer.Ordinal);
             List<AnalyticsSampleRow> capacityRows = new List<AnalyticsSampleRow>();
             foreach (AnalyticsSampleRow row in rows)
             {
                 if (q.Node != null && row.ScopeNodeId.Length > 0 && !String.Equals(row.ScopeNodeId, q.Node, StringComparison.Ordinal)) continue;
-                if (containerId != null && IsContainerGauge(row.Metric) && !String.Equals(row.Dimension, containerId, StringComparison.Ordinal)) continue;
+                if (containerIds != null && IsContainerGauge(row.Metric) && !containerIds.Contains(row.Dimension)) continue;
                 int index = (int)((row.BucketUtc - w.From).Ticks / (w.Tier * TimeSpan.TicksPerMinute));
                 if (index < 0 || index >= w.Points) continue;
                 if (capacityMetric.HasValue && IsCapacityGauge(row.Metric)) capacityRows.Add(row);
@@ -495,7 +503,8 @@ namespace PepperX.Core.Analytics
             if (LiveRespClients != null) response.RespClients = LiveRespClients();
             if (LiveUploads != null)
             {
-                AnalyticsUploadList uploads = await LiveUploads(q.MaxUploads, token).ConfigureAwait(false);
+                HashSet<string>? uploadContainers = q.Containers.Count > 0 ? await ContainerIdsAsync(q, null, token).ConfigureAwait(false) : null;
+                AnalyticsUploadList uploads = await LiveUploads(q.MaxUploads, uploadContainers, token).ConfigureAwait(false);
                 response.MultipartUploads = uploads.Uploads;
                 response.MultipartUploadCount = uploads.TotalCount;
             }
@@ -528,8 +537,10 @@ namespace PepperX.Core.Analytics
                 containerId = await ContainerIdAsync(q.Container, token).ConfigureAwait(false);
                 if (containerId == null) return response;
             }
+            HashSet<string>? containerIds = await ContainerIdsAsync(q, containerId, token).ConfigureAwait(false);
+            if (containerIds != null && containerIds.Count == 0) return response;
             int limit = q.Limit ?? 100;
-            List<AnalyticsSlowRequest> rows = await _Store.ReadSlowRequestsAsync(w.From, w.To, 10000, token).ConfigureAwait(false);
+            List<AnalyticsSlowRequest> rows = await _Store.ReadSlowRequestsAsync(w.From, w.To, 10000, containerIds, token).ConfigureAwait(false);
             rows.Sort((a, b) => b.CreatedUtc.CompareTo(a.CreatedUtc));
             foreach (AnalyticsSlowRequest r in rows)
             {
@@ -537,7 +548,7 @@ namespace PepperX.Core.Analytics
                 if (q.Operations.Count > 0 && !q.Operations.Contains(r.Operation)) continue;
                 if (q.Node != null && !String.Equals(r.NodeId, q.Node, StringComparison.Ordinal)) continue;
                 if (q.StatusClass.HasValue && r.StatusClass != q.StatusClass.Value) continue;
-                if (containerId != null && !String.Equals(r.ContainerId, containerId, StringComparison.Ordinal)) continue;
+                if (containerIds != null && (r.ContainerId == null || !containerIds.Contains(r.ContainerId))) continue;
                 AnalyticsSlowRequestEntry e = new AnalyticsSlowRequestEntry
                 {
                     Id = r.Id,
@@ -584,16 +595,19 @@ namespace PepperX.Core.Analytics
                 containerId = await ContainerIdAsync(q.Container, token).ConfigureAwait(false);
                 if (containerId == null) return response;
             }
+            HashSet<string>? containerIds = await ContainerIdsAsync(q, containerId, token).ConfigureAwait(false);
+            if (containerIds != null && containerIds.Count == 0) return response;
             List<AnalyticsStoredBucket> buckets = await _Store.ReadBucketsAsync(new AnalyticsBucketQuery
             {
-                Tier = w.Tier, FromUtc = w.From, ToUtc = w.To, NodeId = q.Node, Series = false, Containers = false, Dimensions = false, TopKeys = true
+                Tier = w.Tier, FromUtc = w.From, ToUtc = w.To, NodeId = q.Node, Series = false, Containers = false, Dimensions = false, TopKeys = true,
+                ContainerIds = containerIds != null ? new List<string>(containerIds) : null
             }, token).ConfigureAwait(false);
             Dictionary<string, SpaceSavingSketch> merged = new Dictionary<string, SpaceSavingSketch>(StringComparer.Ordinal);
             foreach (AnalyticsStoredBucket b in buckets)
             {
                 foreach (KeyValuePair<string, SpaceSavingSketch> pair in b.Rows.TopKeys)
                 {
-                    if (containerId != null && !String.Equals(pair.Key, containerId, StringComparison.Ordinal)) continue;
+                    if (containerIds != null && !containerIds.Contains(pair.Key)) continue;
                     SpaceSavingSketch? sketch;
                     if (!merged.TryGetValue(pair.Key, out sketch))
                     {
@@ -680,7 +694,20 @@ namespace PepperX.Core.Analytics
             response.Operations = new List<AnalyticsOperationCount>(ops.Values);
             response.Operations.Sort((a, b) => b.Count != a.Count ? b.Count.CompareTo(a.Count) : String.CompareOrdinal(a.Operation, b.Operation));
 
-            if (ListContainers != null) response.Containers = await ListContainers(token).ConfigureAwait(false);
+            if (q.Containers.Count > 0)
+            {
+                // Only the named containers (and only the one named by 'container' as well, when given).
+                List<AnalyticsContainerRef> named = await ResolveNamesAsync(q.Containers, token).ConfigureAwait(false);
+                response.Containers = new List<AnalyticsContainerRef>();
+                foreach (AnalyticsContainerRef r in named)
+                {
+                    if (q.Container == null || String.Equals(r.Name, q.Container, StringComparison.Ordinal)) response.Containers.Add(r);
+                }
+            }
+            else if (ListContainers != null)
+            {
+                response.Containers = await ListContainers(token).ConfigureAwait(false);
+            }
 
             Dictionary<int, DateTime> oldest = await _Store.ReadOldestBucketsAsync(token).ConfigureAwait(false);
             foreach (int tier in AnalyticsTiers.Minutes)
@@ -863,7 +890,7 @@ namespace PepperX.Core.Analytics
             Collected c = new Collected();
             c.PointHistograms = perPoint && q.Metric == AnalyticsMetricEnum.Latency;
             bool dimensionGroup = groupBy == AnalyticsGroupByEnum.StatusCode || groupBy == AnalyticsGroupByEnum.Client || groupBy == AnalyticsGroupByEnum.ErrorKind;
-            bool containerRows = q.Container != null || groupBy == AnalyticsGroupByEnum.Container;
+            bool containerRows = q.HasContainerFilter || groupBy == AnalyticsGroupByEnum.Container;
 
             string? containerId = null;
             if (q.Container != null)
@@ -871,6 +898,7 @@ namespace PepperX.Core.Analytics
                 containerId = await ContainerIdAsync(q.Container, token).ConfigureAwait(false);
                 if (containerId == null) throw new ArgumentException("The container '" + q.Container + "' does not exist.");
             }
+            HashSet<string>? containerIds = dimensionGroup ? null : await ContainerIdsAsync(q, containerId, token).ConfigureAwait(false);
             if (containerRows && !dimensionGroup && q.Operations.Count > 0) throw new ArgumentException("The 'container' and 'operation' filters cannot be combined.");
             if (containerRows && !dimensionGroup && (groupBy == AnalyticsGroupByEnum.Operation || groupBy == AnalyticsGroupByEnum.CommandFamily))
             {
@@ -881,16 +909,20 @@ namespace PepperX.Core.Analytics
                 throw new ArgumentException("Container rollups keep error counts, not status classes: groupBy=statusClass cannot be combined with the 'container' filter.");
             }
 
-            List<AnalyticsStoredBucket> buckets = await _Store.ReadBucketsAsync(new AnalyticsBucketQuery
-            {
-                Tier = w.Tier,
-                FromUtc = w.From,
-                ToUtc = w.To,
-                NodeId = q.Node,
-                Series = !containerRows && !dimensionGroup,
-                Containers = containerRows && !dimensionGroup,
-                Dimensions = dimensionGroup || q.ExcludeStatus.Count > 0
-            }, token).ConfigureAwait(false);
+            // A container filter naming no existing container matches nothing: nothing to read.
+            List<AnalyticsStoredBucket> buckets = containerIds != null && containerIds.Count == 0
+                ? new List<AnalyticsStoredBucket>()
+                : await _Store.ReadBucketsAsync(new AnalyticsBucketQuery
+                {
+                    Tier = w.Tier,
+                    FromUtc = w.From,
+                    ToUtc = w.To,
+                    NodeId = q.Node,
+                    ContainerIds = containerIds != null ? new List<string>(containerIds) : null,
+                    Series = !containerRows && !dimensionGroup,
+                    Containers = containerRows && !dimensionGroup,
+                    Dimensions = dimensionGroup || q.ExcludeStatus.Count > 0
+                }, token).ConfigureAwait(false);
 
             long tierTicks = w.Tier * TimeSpan.TicksPerMinute;
             c.TtfbObserved = !containerRows || dimensionGroup;
@@ -948,7 +980,7 @@ namespace PepperX.Core.Analytics
                     foreach (AnalyticsContainerRollup r in b.Rows.Containers)
                     {
                         if (r.RequestCount == 0) continue;
-                        if (containerId != null && !String.Equals(r.ContainerId, containerId, StringComparison.Ordinal)) continue;
+                        if (containerIds != null && !containerIds.Contains(r.ContainerId)) continue;
                         if (q.Protocols.Count > 0 && !q.Protocols.Contains(r.Protocol)) continue;
                         Agg a = new Agg();
                         a.Count = r.RequestCount;
@@ -1350,9 +1382,7 @@ namespace PepperX.Core.Analytics
 
         private static bool IsContainerGauge(AnalyticsGaugeEnum metric)
         {
-            return metric == AnalyticsGaugeEnum.MultipartUploadsActive || metric == AnalyticsGaugeEnum.MultipartStagedBytes
-                || metric == AnalyticsGaugeEnum.ContainerObjects || metric == AnalyticsGaugeEnum.ContainerBytes
-                || metric == AnalyticsGaugeEnum.CacheHits || metric == AnalyticsGaugeEnum.CacheMisses || metric == AnalyticsGaugeEnum.CacheEvictions;
+            return AnalyticsContainerGauges.Contains(metric);
         }
 
         private static bool IsCapacityGauge(AnalyticsGaugeEnum metric)
@@ -1436,6 +1466,37 @@ namespace PepperX.Core.Analytics
                 if (days >= 0 && days < 36500) p.ProjectedFullUtc = now.AddDays(days);
             }
             return p;
+        }
+
+        private async Task<HashSet<string>?> ContainerIdsAsync(AnalyticsQuery q, string? singleId, CancellationToken token)
+        {
+            // Null: no container filter. Empty: a filter that matches no existing container.
+            if (q.Containers.Count == 0)
+            {
+                if (singleId == null) return null;
+                HashSet<string> single = new HashSet<string>(StringComparer.Ordinal);
+                single.Add(singleId);
+                return single;
+            }
+            HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (AnalyticsContainerRef r in await ResolveNamesAsync(q.Containers, token).ConfigureAwait(false))
+            {
+                if (singleId == null || String.Equals(r.Id, singleId, StringComparison.Ordinal)) ids.Add(r.Id);
+            }
+            return ids;
+        }
+
+        private async Task<List<AnalyticsContainerRef>> ResolveNamesAsync(IReadOnlyCollection<string> names, CancellationToken token)
+        {
+            if (ResolveContainers != null) return await ResolveContainers(names, token).ConfigureAwait(false);
+            List<AnalyticsContainerRef> result = new List<AnalyticsContainerRef>();
+            foreach (string name in names)
+            {
+                token.ThrowIfCancellationRequested();
+                string? id = await ContainerIdAsync(name, token).ConfigureAwait(false);
+                if (id != null) result.Add(new AnalyticsContainerRef { Id = id, Name = name });
+            }
+            return result;
         }
 
         private async Task<string?> ContainerIdAsync(string name, CancellationToken token)

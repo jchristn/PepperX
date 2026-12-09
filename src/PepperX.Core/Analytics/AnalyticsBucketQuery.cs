@@ -1,6 +1,7 @@
 namespace PepperX.Core.Analytics
 {
     using System;
+    using System.Collections.Generic;
 
     /// <summary>
     /// What <see cref="IAnalyticsStore.ReadBucketsAsync"/> reads: one tier, a window of bucket starts
@@ -30,6 +31,12 @@ namespace PepperX.Core.Analytics
         /// Only this node's rows; null for every node.
         /// </summary>
         public string? NodeId { get; set; } = null;
+
+        /// <summary>
+        /// Only container rows and top keys of these container ids; null for every container. Series and
+        /// dimension rows are not kept per container and are not filtered.
+        /// </summary>
+        public List<string>? ContainerIds { get; set; } = null;
 
         /// <summary>
         /// Fill series detail rows.

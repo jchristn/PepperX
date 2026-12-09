@@ -13229,6 +13229,55 @@
               "id": "5986b43a-c2bd-5dd1-b8a0-2b548ba2fd91"
             },
             {
+              "name": "Enumerate backups of several containers",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const memory = pm.variables.get('serverMode') === 'Memory';",
+                      "pm.test(\"Status is 200 (Durable) or 409 (Memory)\", function () { pm.expect(pm.response.code).to.eql(memory ? 409 : 200); });",
+                      "if (!memory) { pm.test(\"Lists the backup\", function () { pm.expect(pm.response.json().Objects.map(function (b) { return b.Id; })).to.include(pm.variables.get(\"backupId\")); }); }",
+                      "if (!memory) { pm.test(\"Only backups of the named containers\", function () { pm.response.json().Objects.forEach(function (b) { pm.expect(b.ContainerName).to.eql(pm.variables.get(\"container\")); }); }); }"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/backups/enumerate",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "backups",
+                    "enumerate"
+                  ]
+                },
+                "description": "Backups newest first with the query in a JSON body: MaxResults, ContinuationToken, Container, and Containers (at most 1000 names, only backups of those containers). GET /v1.0/backups takes the same list as containers=a,b,c.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"MaxResults\": 100,\n  \"Containers\": [\"{{container}}\", \"no-such-container\"]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "3f6b2a52-6a1e-4c55-9a51-5b0c7e0e0001"
+            },
+            {
               "name": "Read backup",
               "event": [
                 {

@@ -1,6 +1,7 @@
 namespace PepperX.Server.Api.Rest
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading.Tasks;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Models;
@@ -62,7 +63,16 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Query("maxResults", "Maximum results (1-1000, default 100)", false))
                 .WithParameter(OpenApiParameterMetadata.Query("continuationToken", "Token from the previous page", false))
                 .WithParameter(OpenApiParameterMetadata.Query("container", "Only backups of this container", false))
+                .WithParameter(OpenApiParameterMetadata.Query("containers", "Only backups of these containers: names, comma-separated, at most 1000", false))
                 .WithResponse(200, DataTypeOpenApi.Json("Paginated backups", "BackupList"))
+                .WithResponse(400, DataTypeOpenApi.Error("Invalid maxResults, or more than 1000 container names (BadRequest)"))
+                .WithResponse(409, DataTypeOpenApi.Error("Not supported in Memory mode (NotSupportedInMode)")));
+
+            server.Post<BackupListRequest>("/v1.0/backups/enumerate", EnumerateAsync, openApi => openApi
+                .WithTag("Backups").WithDescription("List backups, newest first, with the query in a JSON body: MaxResults (1-1000, default 100), ContinuationToken, Container, and Containers (at most 1000 names). The form to use when the container list is too long for a URL.")
+                .WithRequestBody(AdminOpenApi.Body("BackupListRequest", "Backup list query: MaxResults, ContinuationToken, Container, Containers (all optional)"))
+                .WithResponse(200, DataTypeOpenApi.Json("Paginated backups", "BackupList"))
+                .WithResponse(400, DataTypeOpenApi.Error("Invalid MaxResults, or more than 1000 container names (BadRequest)"))
                 .WithResponse(409, DataTypeOpenApi.Error("Not supported in Memory mode (NotSupportedInMode)")));
 
             server.Get("/v1.0/backups/{id}", ReadAsync, openApi => openApi
@@ -123,7 +133,25 @@ namespace PepperX.Server.Api.Rest
                 }
                 string? continuation = RouteHelpers.OptionalQuery(request, "continuationToken");
                 string? container = RouteHelpers.OptionalQuery(request, "container");
-                EnumerationResult<Backup> page = await _Backups.ListAsync(maxResults, continuation, container, request.CancellationToken).ConfigureAwait(false);
+                string? containers = RouteHelpers.OptionalQuery(request, "containers");
+                List<string>? names = null;
+                if (containers != null)
+                {
+                    names = new List<string>();
+                    foreach (string part in containers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) names.Add(part);
+                }
+                EnumerationResult<Backup> page = await _Backups.ListAsync(maxResults, continuation, container, names, request.CancellationToken).ConfigureAwait(false);
+                return page;
+            });
+        }
+
+        private Task<object> EnumerateAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                BackupListRequest body = request.GetData<BackupListRequest>() ?? new BackupListRequest();
+                if (body.MaxResults < 1 || body.MaxResults > 1000) throw new ArgumentException("MaxResults must be from 1 to 1000.");
+                EnumerationResult<Backup> page = await _Backups.ListAsync(body.MaxResults, body.ContinuationToken, body.Container, body.Containers, request.CancellationToken).ConfigureAwait(false);
                 return page;
             });
         }

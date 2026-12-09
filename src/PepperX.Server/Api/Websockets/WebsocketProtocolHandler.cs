@@ -426,7 +426,7 @@ namespace PepperX.Server.Api.Websockets
                 {
                     BackupListRequest body = Bind<BackupListRequest>(request.Body) ?? new BackupListRequest();
                     if (body.MaxResults < 1 || body.MaxResults > 1000) throw new ArgumentException("MaxResults must be from 1 to 1000.");
-                    return Ok(request, await RequireBackups().ListAsync(body.MaxResults, body.ContinuationToken, body.Container ?? request.Container, ct).ConfigureAwait(false));
+                    return Ok(request, await RequireBackups().ListAsync(body.MaxResults, body.ContinuationToken, body.Container ?? request.Container, body.Containers, ct).ConfigureAwait(false));
                 }
 
                 case WsOperationEnum.BackupRead:

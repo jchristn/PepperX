@@ -448,6 +448,7 @@ namespace PepperX.Server.Api.Mcp
                 protocol = Prop("string", "Rest, S3, Resp, Websocket, McpHttp, McpTcp; comma-separated."),
                 operation = Prop("string", "Operation names, comma-separated (GET /v1.0/containers/{container}/object, ObjectRead, GET, HSET)."),
                 container = Prop("string", "Container name."),
+                containers = StringArray("Only these containers, at most 1000 names; names that match no container are skipped. Applies to series, breakdown, histogram, gauges (per-container gauges), slowRequests, topKeys, live (multipart uploads), and catalog (container list)."),
                 node = Prop("string", "Node id."),
                 statusClass = Prop("string", "Success, ClientError, or ServerError."),
                 excludeStatus = Prop("string", "Status codes to leave out, comma-separated (for example 404)."),
@@ -513,13 +514,14 @@ namespace PepperX.Server.Api.Mcp
             Reg("pepperx_backup_list", "List backups, newest first.", Schema(new
             {
                 container = Prop("string", "Only backups of this container."),
+                containers = StringArray("Only backups of these containers, at most 1000 names."),
                 maxResults = Prop("integer", "Maximum results to return (1-1000). Defaults to 100."),
                 continuationToken = Prop("string", "ContinuationToken from the previous page, to fetch the next one.")
             }), async (a, ct) =>
             {
                 int max = a.MaxResults ?? 100;
                 if (max < 1 || max > 1000) return Err("maxResults must be from 1 to 1000.");
-                return Ok(await RequireBackups().ListAsync(max, a.ContinuationToken, a.Container, ct).ConfigureAwait(false));
+                return Ok(await RequireBackups().ListAsync(max, a.ContinuationToken, a.Container, a.Containers, ct).ConfigureAwait(false));
             });
 
             Reg("pepperx_backup_read", "Read a backup, with its state and progress.", Schema(new

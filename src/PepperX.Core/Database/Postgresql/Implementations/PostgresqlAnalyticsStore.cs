@@ -209,7 +209,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
                 if (query.Containers)
                 {
-                    await using (NpgsqlCommand cmd = WindowCommand(connection, AnalyticsQueries.SelectContainers, query.Tier, from, to, query.NodeId))
+                    await using (NpgsqlCommand cmd = WithContainerIds(WindowCommand(connection, AnalyticsQueries.SelectContainers, query.Tier, from, to, query.NodeId), query.ContainerIds))
                     await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
                         while (await reader.ReadAsync(token).ConfigureAwait(false))
@@ -241,7 +241,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 if (query.TopKeys)
                 {
                     Dictionary<string, List<TopKeyRow>> groups = new Dictionary<string, List<TopKeyRow>>(StringComparer.Ordinal);
-                    await using (NpgsqlCommand cmd = WindowCommand(connection, AnalyticsQueries.SelectTopKeys, query.Tier, from, to, query.NodeId))
+                    await using (NpgsqlCommand cmd = WithContainerIds(WindowCommand(connection, AnalyticsQueries.SelectTopKeys, query.Tier, from, to, query.NodeId), query.ContainerIds))
                     await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
                         while (await reader.ReadAsync(token).ConfigureAwait(false))
@@ -280,7 +280,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<List<AnalyticsSampleRow>> ReadSamplesAsync(int tier, DateTime fromUtc, DateTime toUtc, IReadOnlyCollection<AnalyticsGaugeEnum>? metrics, CancellationToken token)
+        public Task<List<AnalyticsSampleRow>> ReadSamplesAsync(int tier, DateTime fromUtc, DateTime toUtc, IReadOnlyCollection<AnalyticsGaugeEnum>? metrics, CancellationToken token)
+        {
+            return ReadSamplesAsync(tier, fromUtc, toUtc, metrics, null, token);
+        }
+
+        /// <inheritdoc />
+        public async Task<List<AnalyticsSampleRow>> ReadSamplesAsync(int tier, DateTime fromUtc, DateTime toUtc, IReadOnlyCollection<AnalyticsGaugeEnum>? metrics, IReadOnlyCollection<string>? containerIds, CancellationToken token)
         {
             List<AnalyticsSampleRow> result = new List<AnalyticsSampleRow>();
             short[]? wanted = null;
@@ -296,6 +302,10 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("from", NpgsqlDbType.TimestampTz, Clamp(fromUtc));
                 cmd.Parameters.AddWithValue("to", NpgsqlDbType.TimestampTz, Clamp(toUtc));
                 cmd.Parameters.AddWithValue("metrics", NpgsqlDbType.Array | NpgsqlDbType.Smallint, (object?)wanted ?? DBNull.Value);
+                short[] containerMetrics = new short[AnalyticsContainerGauges.All.Count];
+                for (int i = 0; i < containerMetrics.Length; i++) containerMetrics[i] = (short)AnalyticsContainerGauges.All[i];
+                cmd.Parameters.AddWithValue("cmetrics", NpgsqlDbType.Array | NpgsqlDbType.Smallint, containerMetrics);
+                WithContainerIds(cmd, containerIds);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     while (await reader.ReadAsync(token).ConfigureAwait(false))
@@ -320,11 +330,18 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<List<AnalyticsSlowRequest>> ReadSlowRequestsAsync(DateTime fromUtc, DateTime toUtc, int limit, CancellationToken token)
+        public Task<List<AnalyticsSlowRequest>> ReadSlowRequestsAsync(DateTime fromUtc, DateTime toUtc, int limit, CancellationToken token)
+        {
+            return ReadSlowRequestsAsync(fromUtc, toUtc, limit, null, token);
+        }
+
+        /// <inheritdoc />
+        public async Task<List<AnalyticsSlowRequest>> ReadSlowRequestsAsync(DateTime fromUtc, DateTime toUtc, int limit, IReadOnlyCollection<string>? containerIds, CancellationToken token)
         {
             List<AnalyticsSlowRequest> result = new List<AnalyticsSlowRequest>();
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(AnalyticsQueries.SelectSlowRequests))
             {
+                WithContainerIds(cmd, containerIds);
                 cmd.Parameters.AddWithValue("from", NpgsqlDbType.TimestampTz, Clamp(fromUtc));
                 cmd.Parameters.AddWithValue("to", NpgsqlDbType.TimestampTz, Clamp(toUtc));
                 cmd.Parameters.AddWithValue("limit", Math.Max(1, limit));
@@ -625,6 +642,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             cmd.Parameters.AddWithValue("from", NpgsqlDbType.TimestampTz, from);
             cmd.Parameters.AddWithValue("to", NpgsqlDbType.TimestampTz, to);
             cmd.Parameters.AddWithValue("node", NpgsqlDbType.Varchar, (object?)node ?? DBNull.Value);
+            return cmd;
+        }
+
+        private static NpgsqlCommand WithContainerIds(NpgsqlCommand cmd, IReadOnlyCollection<string>? containerIds)
+        {
+            object value = containerIds != null ? new List<string>(containerIds).ToArray() : DBNull.Value;
+            cmd.Parameters.AddWithValue("cids", NpgsqlDbType.Array | NpgsqlDbType.Varchar, value);
             return cmd;
         }
 

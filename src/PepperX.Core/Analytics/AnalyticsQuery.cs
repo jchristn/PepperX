@@ -56,6 +56,35 @@ namespace PepperX.Core.Analytics
         public string? Container { get; set; } = null;
 
         /// <summary>
+        /// Container names filter (<c>containers</c>, comma-separated): only these containers, any of them. Empty
+        /// for no filter. At most <see cref="MaxContainers"/> names. Names that match no container are skipped, so
+        /// a list of unknown names matches nothing. Combined with <see cref="Container"/>, both apply.
+        /// </summary>
+        public HashSet<string> Containers { get; } = new HashSet<string>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// True when <see cref="Container"/> or <see cref="Containers"/> restricts the query.
+        /// </summary>
+        public bool HasContainerFilter
+        {
+            get
+            {
+                return Container != null || Containers.Count > 0;
+            }
+        }
+
+        /// <summary>
+        /// The most names <see cref="Containers"/> may carry: 1000.
+        /// </summary>
+        public static int MaxContainers
+        {
+            get
+            {
+                return _MaxContainers;
+            }
+        }
+
+        /// <summary>
         /// Node filter.
         /// </summary>
         public string? Node { get; set; } = null;
@@ -122,6 +151,12 @@ namespace PepperX.Core.Analytics
 
         #endregion
 
+        #region Private-Members
+
+        private static readonly int _MaxContainers = 1000;
+
+        #endregion
+
         #region Constructors-and-Factories
 
         /// <summary>
@@ -142,6 +177,8 @@ namespace PepperX.Core.Analytics
         {
             ArgumentNullException.ThrowIfNull(get);
             AnalyticsQuery q = new AnalyticsQuery { View = view };
+
+            ParseContainers(q, Value(get, "containers"));
 
             if (view == AnalyticsViewEnum.Live)
             {
@@ -252,6 +289,20 @@ namespace PepperX.Core.Analytics
             {
                 throw new ArgumentException("The 'container' and 'operation' filters cannot be combined: container rollups are kept per protocol, not per operation.");
             }
+            if (q.Containers.Count > 0 && q.Operations.Count > 0 && view != AnalyticsViewEnum.SlowRequests)
+            {
+                throw new ArgumentException("The 'containers' and 'operation' filters cannot be combined: container rollups are kept per protocol, not per operation.");
+            }
+            if (q.Containers.Count > 0 && q.GroupBy.HasValue
+                && (q.GroupBy.Value == AnalyticsGroupByEnum.StatusCode || q.GroupBy.Value == AnalyticsGroupByEnum.Client || q.GroupBy.Value == AnalyticsGroupByEnum.ErrorKind))
+            {
+                throw new ArgumentException("The 'containers' filter cannot be combined with groupBy=" + q.GroupBy.Value + ": status code, client, and error kind counts are not kept per container.");
+            }
+            if (q.Containers.Count > 0 && q.ExcludeStatus.Count > 0
+                && (view == AnalyticsViewEnum.Series || view == AnalyticsViewEnum.Breakdown || view == AnalyticsViewEnum.Histogram))
+            {
+                throw new ArgumentException("The 'containers' and 'excludeStatus' filters cannot be combined: status codes are not kept per container.");
+            }
             if (q.GroupBy == AnalyticsGroupByEnum.ValueType && view != AnalyticsViewEnum.Gauges)
             {
                 throw new ArgumentException("The 'groupBy' value valueType applies to gauges only.");
@@ -262,6 +313,16 @@ namespace PepperX.Core.Analytics
         #endregion
 
         #region Private-Methods
+
+        private static void ParseContainers(AnalyticsQuery q, string? value)
+        {
+            if (value == null) return;
+            foreach (string part in Split(value)) q.Containers.Add(part);
+            if (q.Containers.Count > _MaxContainers)
+            {
+                throw new ArgumentException("The 'containers' parameter accepts at most " + _MaxContainers + " container names; " + q.Containers.Count + " were given.");
+            }
+        }
 
         private static string? Value(Func<string, string?> get, string name)
         {

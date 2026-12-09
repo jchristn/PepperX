@@ -1271,14 +1271,22 @@ retention, the extent states, and the `rehydrate --from-backup` command are desc
 | Route | Purpose |
 |---|---|
 | `POST /v1.0/backups` | Take a backup. Body (all optional): `Name`, `Container` (omit for the whole node), `RetentionDays`. `201` with the completed record, or with `?async=true`, `202` at once with the record in state `Creating`. `404` if the container does not exist |
-| `GET /v1.0/backups` | List backups, newest first. Query: `maxResults` (1 to 1000, default 100), `continuationToken`, `container` |
+| `GET /v1.0/backups` | List backups, newest first. Query: `maxResults` (1 to 1000, default 100), `continuationToken`, `container`, `containers` (names, comma-separated, at most 1000: only backups of those containers) |
+| `POST /v1.0/backups/enumerate` | The same list with the query in a JSON body: `MaxResults`, `ContinuationToken`, `Container`, `Containers` (an array of at most 1000 names). Use it when the container list is too long for a URL |
 | `GET /v1.0/backups/{id}` | Read one backup, with its state (`Creating`, `Completed`, `Failed`) and progress (`PlannedObjects`, `ProcessedObjects`). `404` if unknown |
 | `DELETE /v1.0/backups/{id}` | Delete a backup and release its references; extents nothing else uses are reclaimed. `204`; `409` while it is still being taken |
 | `POST /v1.0/backups/{id}/restore` | Restore it. Body (all optional): `TargetContainer` (created when missing; omit to restore into the original containers), `SourceContainer` (one container of a node backup), `ClearTarget`. Restored objects share the backup's extents. `200` with the restore result; `409` if the backup is not completed |
 
+Every container backup records the container's id and name (`ContainerId`, `ContainerName`); a node
+backup has neither. `container` and `containers` match on the name, and when both are given both
+apply. A name with no backups matches nothing. More than 1000 names is a `400`.
+
 ```bash
 curl -X POST 'http://localhost:8000/v1.0/backups' \
   -H 'Content-Type: application/json' -d '{"Name":"before-migration","Container":"users"}'
+
+curl -X POST 'http://127.0.0.1:8000/v1.0/backups/enumerate' \
+  -H 'Content-Type: application/json' -d '{"Containers":["users","orders"],"MaxResults":100}'
 
 curl -X POST 'http://localhost:8000/v1.0/backups/bkp_mxb0f1x2_Q8sLr2PzV1a/restore' \
   -H 'Content-Type: application/json' -d '{"TargetContainer":"users-restored"}'
@@ -1761,11 +1769,16 @@ This section lists the routes.
 
 Common parameters: `range` (`hour`, `day`, `week`, `month`; default `day`) or `fromUtc` and `toUtc`
 (not both), `bucketMinutes` (1, 15, 60, 360), `protocol` (`Rest`, `S3`, `Resp`, `Websocket`,
-`McpHttp`, `McpTcp`, comma-separated), `operation`, `container`, `node`, `statusClass`,
+`McpHttp`, `McpTcp`, comma-separated), `operation`, `container`, `containers` (up to 1000 names,
+comma-separated: only those containers), `node`, `statusClass`,
 `excludeStatus` (status codes to leave out, for example `404`), `groupBy`, `top` (default 8, the rest
 as `(other)`), `latency` (`ttfb` or `total`), and `excludeBlocking` (default `true`). A window that
-would return more than 1,000 points is refused with `400`. The gauges route takes only the `container`
-and `node` filters; `live` takes only `maxUploads` (1 to 100, default 20).
+would return more than 1,000 points is refused with `400`. The gauges route takes only the `container`,
+`containers`, and `node` filters; `live` takes only `maxUploads` (1 to 100, default 20) and
+`containers` (which narrows the upload list); `catalog` takes `containers` to list only those
+containers. More than 1000 `containers` is a `400`; what each view does with the list, and which
+filters cannot be combined with it, is in
+[`ANALYTICS.md`](ANALYTICS.md#restricting-to-a-set-of-containers).
 
 ```bash
 curl 'http://localhost:8000/v1.0/admin/analytics/series?metric=latency&range=day&latency=ttfb&groupBy=protocol'

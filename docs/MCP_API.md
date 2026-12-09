@@ -223,7 +223,7 @@ pointing to `pepperx_command`; see
 | Tool | Required | Notes |
 |---|---|---|
 | `pepperx_backup_create` | | `name`, `container` (omit for the whole node), `retentionDays`. Waits for the backup to complete |
-| `pepperx_backup_list` | | `container`, `maxResults` (1 to 1000, default 100), `continuationToken`. Newest first |
+| `pepperx_backup_list` | | `container`, `containers` (an array of at most 1000 names: only backups of those containers), `maxResults` (1 to 1000, default 100), `continuationToken`. Newest first |
 | `pepperx_backup_read` | `backupId` | State and progress |
 | `pepperx_backup_delete` | `backupId` | Extents only this backup kept are reclaimed |
 | `pepperx_backup_restore` | `backupId` | `targetContainer`, `sourceContainer`, `clearTarget` |
@@ -434,6 +434,7 @@ On a Durable node the two reports return `Applicable: false` and `pepperx_memory
 | `bucketMinutes` | windowed views | 1, 15, 60, or 360 |
 | `protocol` | windowed views | `Rest`, `S3`, `Resp`, `Websocket`, `McpHttp`, `McpTcp`, comma-separated |
 | `operation`, `container`, `node`, `statusClass` | windowed views | Filters |
+| `containers` | every view | Only these containers: an array of at most 1000 names. `live` narrows its upload list and `catalog` its container list. See [`ANALYTICS.md`](ANALYTICS.md#restricting-to-a-set-of-containers) |
 | `groupBy`, `top` | `series`, `breakdown`, `gauges` | Groups past `top` (default 8) merge into `(other)` |
 | `latency`, `excludeBlocking` | `series`, `breakdown` | `ttfb` or `total` (default); blocking RESP commands are left out of latency by default |
 | `metric` | `series`, `gauges` | `requests`, `errors`, `latency`, `throughput`; or gauge names for `gauges` |

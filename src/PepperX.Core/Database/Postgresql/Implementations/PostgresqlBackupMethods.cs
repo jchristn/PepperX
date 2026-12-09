@@ -410,20 +410,28 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<EnumerationResult<Backup>> EnumerateAsync(int maxResults, string? continuationToken, string? containerName, CancellationToken token = default)
+        public Task<EnumerationResult<Backup>> EnumerateAsync(int maxResults, string? continuationToken, string? containerName, CancellationToken token = default)
+        {
+            return EnumerateAsync(maxResults, continuationToken, containerName, null, token);
+        }
+
+        /// <inheritdoc />
+        public async Task<EnumerationResult<Backup>> EnumerateAsync(int maxResults, string? continuationToken, string? containerName, IReadOnlyCollection<string>? containerNames, CancellationToken token = default)
         {
             maxResults = Math.Clamp(maxResults, 1, 1000);
             string? after = String.IsNullOrEmpty(continuationToken) ? null : continuationToken;
             string? cname = String.IsNullOrEmpty(containerName) ? null : containerName;
+            string[]? cnames = containerNames != null ? new List<string>(containerNames).ToArray() : null;
 
-            long total = await CountAsync(BackupQueries.Count, null, cname, token).ConfigureAwait(false);
-            long available = after == null ? total : await CountAsync(BackupQueries.CountAfter, after, cname, token).ConfigureAwait(false);
+            long total = await CountAsync(BackupQueries.Count, null, cname, cnames, token).ConfigureAwait(false);
+            long available = after == null ? total : await CountAsync(BackupQueries.CountAfter, after, cname, cnames, token).ConfigureAwait(false);
 
             List<Backup> page = new List<Backup>();
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT " + BackupQueries.Columns + BackupQueries.PageWhere))
             {
                 cmd.Parameters.Add(new NpgsqlParameter("after", NpgsqlDbType.Varchar) { Value = (object?)after ?? DBNull.Value });
                 cmd.Parameters.Add(new NpgsqlParameter("cname", NpgsqlDbType.Varchar) { Value = (object?)cname ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("cnames", NpgsqlDbType.Array | NpgsqlDbType.Varchar) { Value = (object?)cnames ?? DBNull.Value });
                 cmd.Parameters.AddWithValue("limit", maxResults);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
@@ -972,12 +980,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             return names.TryGetValue(containerId, out string? name) ? name : String.Empty;
         }
 
-        private async Task<long> CountAsync(string sql, string? after, string? cname, CancellationToken token)
+        private async Task<long> CountAsync(string sql, string? after, string? cname, string[]? cnames, CancellationToken token)
         {
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(sql))
             {
                 if (sql.Contains("@after", StringComparison.Ordinal)) cmd.Parameters.Add(new NpgsqlParameter("after", NpgsqlDbType.Varchar) { Value = (object?)after ?? DBNull.Value });
                 cmd.Parameters.Add(new NpgsqlParameter("cname", NpgsqlDbType.Varchar) { Value = (object?)cname ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("cnames", NpgsqlDbType.Array | NpgsqlDbType.Varchar) { Value = (object?)cnames ?? DBNull.Value });
                 object? value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
                 return value == null || value == DBNull.Value ? 0 : Convert.ToInt64(value);
             }
