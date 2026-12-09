@@ -102,6 +102,11 @@ namespace PepperX.Warden.Core.Database
         public IRequestNonceMethods RequestNonces { get; protected set; } = null!;
 
         /// <summary>
+        /// Leases for singleton jobs.
+        /// </summary>
+        public ILeaseMethods Leases { get; protected set; } = null!;
+
+        /// <summary>
         /// Instantiate the driver.
         /// </summary>
         /// <param name="settings">Database settings.</param>

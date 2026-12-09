@@ -79,6 +79,7 @@ namespace PepperX.Warden.Core.Database.Mysql
             CredentialScopeAssignments = new MysqlCredentialScopeAssignmentMethods(this);
             AuthzVersions = new MysqlAuthzVersionMethods(this);
             RequestNonces = new MysqlRequestNonceMethods(this);
+            Leases = new MysqlLeaseMethods(this);
         }
 
         /// <inheritdoc />

@@ -48,6 +48,16 @@ namespace PepperX.Warden.Server
         public SwitchboardHost? DataPlane { get; private set; } = null;
 
         /// <summary>
+        /// This replica's leases for singleton jobs (W14.3). Null before <see cref="RunAsync"/> opens the database.
+        /// </summary>
+        public LeaseKeeper? Leases { get; private set; } = null;
+
+        /// <summary>
+        /// Lease name for the maintenance job (pruning sessions and nonces).
+        /// </summary>
+        public const string MaintenanceLease = "maintenance";
+
+        /// <summary>
         /// Raised once the management listener accepts requests. Used by tests and the bootstrapper.
         /// </summary>
         public event EventHandler? Started;
@@ -61,6 +71,7 @@ namespace PepperX.Warden.Server
         private DatabaseHealthCheck? _DatabaseCheck = null;
         private Task? _Maintenance = null;
         private static readonly TimeSpan _PruneInterval = TimeSpan.FromMinutes(5);
+        private DateTime _LastPruneUtc = DateTime.MinValue;
         private bool _Disposed = false;
 
         /// <summary>
@@ -96,6 +107,8 @@ namespace PepperX.Warden.Server
             _DatabaseCheck = new DatabaseHealthCheck(Database);
             Readiness.Add(_DatabaseCheck);
             Authentication = BuildAuthentication(Database);
+            Leases = new LeaseKeeper(Database);
+            Leases.Track(MaintenanceLease);
 
             StartManagement();
             if (SwitchboardSettingsBuilder.AnyEnabled(_Settings))
@@ -180,6 +193,18 @@ namespace PepperX.Warden.Server
                 }
             }
 
+            if (Leases != null)
+            {
+                try
+                {
+                    await Leases.ReleaseAllAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception e)
+                {
+                    _Logging.Warn(_Header + "lease release failed: " + e.Message);
+                }
+            }
+
             if (Database != null) await Database.CloseAsync(CancellationToken.None).ConfigureAwait(false);
             _Logging.Info(_Header + "stopped");
         }
@@ -239,8 +264,21 @@ namespace PepperX.Warden.Server
             {
                 try
                 {
-                    await Task.Delay(_PruneInterval, token).ConfigureAwait(false);
-                    if (Authentication != null) await Authentication.PruneAsync(token).ConfigureAwait(false);
+                    if (Leases != null)
+                    {
+                        await Leases.TickAsync(token).ConfigureAwait(false);
+                        if (Leases.IsHeld(MaintenanceLease) && DateTime.UtcNow - _LastPruneUtc >= _PruneInterval && Authentication != null)
+                        {
+                            _LastPruneUtc = DateTime.UtcNow;
+                            await Authentication.PruneAsync(token).ConfigureAwait(false);
+                        }
+
+                        await Task.Delay(Leases.RenewInterval, token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await Task.Delay(_PruneInterval, token).ConfigureAwait(false);
+                    }
                 }
                 catch (OperationCanceledException)
                 {

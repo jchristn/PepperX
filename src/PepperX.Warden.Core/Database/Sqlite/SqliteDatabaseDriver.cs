@@ -77,6 +77,7 @@ namespace PepperX.Warden.Core.Database.Sqlite
             CredentialScopeAssignments = new SqliteCredentialScopeAssignmentMethods(this);
             AuthzVersions = new SqliteAuthzVersionMethods(this);
             RequestNonces = new SqliteRequestNonceMethods(this);
+            Leases = new SqliteLeaseMethods(this);
         }
 
         /// <inheritdoc />

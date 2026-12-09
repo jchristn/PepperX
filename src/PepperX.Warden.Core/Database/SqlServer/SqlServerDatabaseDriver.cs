@@ -69,6 +69,7 @@ namespace PepperX.Warden.Core.Database.SqlServer
             CredentialScopeAssignments = new SqlServerCredentialScopeAssignmentMethods(this);
             AuthzVersions = new SqlServerAuthzVersionMethods(this);
             RequestNonces = new SqlServerRequestNonceMethods(this);
+            Leases = new SqlServerLeaseMethods(this);
         }
 
         /// <inheritdoc />

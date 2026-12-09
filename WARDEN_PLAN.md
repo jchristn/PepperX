@@ -1183,7 +1183,7 @@ Status: In progress · Depends on: W1, SB-E1, SB-E2, SB-E9, SB-E10
 - [ ] W14.2 Settings changes that affect origins, endpoints, or TCP endpoints are applied with
       `ApplyConfigurationAsync` (SB-E2), whose returned warnings are logged and audited; listener changes (ports,
       TLS, inbound PROXY v2) are flagged restart-required.
-- [ ] W14.3 Leases: `leases` table rows with holder and expiry, renewed every 10 seconds, taken over after 30, for the
+- [x] W14.3 (claude, 2026-12-09) Leases: `leases` table rows with holder and expiry, renewed every 10 seconds, taken over after 30, for the
       reconciler, pruning, and any other singleton job.
 - [ ] W14.4 Shared state store: the reserved container `wx-system-state` on the nodes over RESP, reached directly, for
       rate limits, learned affinity, and the `wx.authz` pub/sub channel; an in-memory fallback with a degraded
@@ -1229,6 +1229,15 @@ Log:
   - Tests: `WardenDataPlane` (configuration from settings; a full start with all six surfaces on their own ports,
     a token issued and used on the REST data port and the management port, 503 on unbuilt HTTP surfaces, closed TCP
     surfaces, readiness, and ports refused after shutdown).
+- 2026-12-09 (W14.3): `Database.Leases` on all four providers (`TryAcquireAsync`, `ReleaseAsync`, `ReadAsync`) and
+  `LeaseKeeper` in Core. Acquisition is a conditional `UPDATE` (free, ours, or expired), a read of the holder, and an
+  `INSERT` when the row does not exist (the unique name index settles a tie); the drivers return no affected-row
+  counts, so the read decides. A keeper counts a lease as held only until the expiry computed from the start of the
+  tick that renewed it, so a stalled replica stops acting before another can take over. `WardenServer` ticks every
+  10 s with 30 s leases and runs the 5-minute prune only on the replica holding `maintenance`; shutdown releases
+  its leases so another replica takes over at once. Tests: `WardenLeases` (exclusive holding, renewal, takeover,
+  release, an 8-way race across two replicas for a free and an expired lease, and the keeper's stall rule) passes
+  on all four providers, 5 runs each; added to the CI provider job.
 
 ### W15. Management REST API and OpenAPI
 
