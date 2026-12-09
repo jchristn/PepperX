@@ -584,7 +584,7 @@ The first S1 run (before this round's fixes) put `get-set-small` at 0.61, `pipel
 `set-large` at 0.007. Profiling showed the RESP parsing layer (RedisRespServer 0.3.0) cost grew quadratically with
 value size and pipeline depth. Replacing it with an in-repo byte-level parser and listener moved every one of
 these workloads above Redis or to 0.75. The changes RedisRespServer needs so PepperX can return to the package
-are logged in `REDIS_RESP_SERVER_IMPROVEMENTS.md`.
+are logged in `~/Code/RedisRespServer/REDIS_RESP_SERVER_IMPROVEMENTS.md`.
 
 ### A2. Efficiency: PepperX wins by using more cores, at about 3x the CPU per operation
 
@@ -644,6 +644,9 @@ taken this round:
 
 Status as of 2026-12-09. Done items stay listed with what was done; open items are ordered by priority.
 
+Open items in this plan moved to `WARDEN_PLAN.md`, Phase 8 (items PF0 to PF17), on 2026-12-09. Progress is tracked
+there; the tables below are kept as the record of what was done in this round and how each item was framed.
+
 ### Phase 0: A fair baseline (prerequisite for everything else)
 
 | ID | Item | Status |
@@ -659,7 +662,7 @@ Status as of 2026-12-09. Done items stay listed with what was done; open items a
 
 | ID | Gap | Approach | Status / exit criterion |
 |---|---|---|---|
-| P1-0 | RESP layer | Replace RedisRespServer 0.3.0's parsing with a byte-level incremental parser and listener; run a read's commands inline with one flush | **Done** (A1). Upstream the changes: `REDIS_RESP_SERVER_IMPROVEMENTS.md` |
+| P1-0 | RESP layer | Replace RedisRespServer 0.3.0's parsing with a byte-level incremental parser and listener; run a read's commands inline with one flush | **Done** (A1). Upstream the changes: `~/Code/RedisRespServer/REDIS_RESP_SERVER_IMPROVEMENTS.md` |
 | P1-1 | G-P2 CPU per operation (largest gap) | CPU and allocation profile of `get-set-small` on Linux (`perf` plus `dotnet-trace` GC allocation sampling). Measure analytics cost (`BENCH_PX_ANALYTICS=false`). Avoid `Task` and closure allocations on synchronous command paths, cache common reply frames, and measure thread-pool spinning (`DOTNET_ThreadPool_UnfairSemaphoreSpinLimit`) | CPU per op within 2x of Redis; core sweep (section 7.3) run at 1, 2, 4, 8 cores |
 | P1-2 | G-P3 pipelined tail | One flush per read is done. Next: GC latency mode and gen0 budget (`GCgen0size`), allocation per pipelined command | `pipeline-16` p99 under 3 ms |
 | P1-3 | G-P1 large values | **Done for up to 256 KiB:** bulk replies of 64 KiB and more are sent from the stored bytes; LOH threshold 1 MiB (`PepperX.Server.csproj`). Next for 1 MiB and over: parse bulk strings straight into the final array, allocate uninitialized, and consider pooled or segmented value storage | `value-size-1m` ≥ 0.8 of Redis, p99 under 25 ms |
