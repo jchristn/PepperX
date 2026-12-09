@@ -11,9 +11,33 @@ described in [docker/README.md](../README.md#pepperxwarden).
 | `postgres-init/10-warden.sql` | Creates the `warden` and `edge` roles and databases on a fresh PostgreSQL volume |
 | `grafana/dashboards.yaml` | Grafana dashboard providers for this stack: `PepperX.Warden`, `PepperX`, and the `Switchboard` folders |
 | `server/Dockerfile` | The `pepperx-warden` image |
+| `rolling-restart.sh` | Restarts every node, then every Warden replica, one at a time with drains (see below) |
 
-Pending (WARDEN_PLAN.md): `seed/` and `docker/factory/seed_warden.py` (W17.6, needs the management API, W15),
-`dashboard/Dockerfile` (W16), and `rolling-restart.sh` (W14.6, needs Warden's drain API, W15).
+Pending (WARDEN_PLAN.md): `seed/` and `docker/factory/seed_warden.py` (W17.6, needs the management API, W15) and
+`dashboard/Dockerfile` (W16).
+
+## rolling-restart.sh
+
+Restarts the stack's containers one at a time without failing requests that are not in flight:
+
+```bash
+./warden/rolling-restart.sh --dry-run        # show the drains, restarts, and undrains it would do
+./warden/rolling-restart.sh                  # every node, then every Warden replica
+./warden/rolling-restart.sh --nodes-only     # or --wardens-only
+```
+
+- Each node is drained through Warden's management API (`POST /v1.0/proxy/nodes/{address}/drain` with
+  `WARDEN_ADMIN_API_KEY`). Every replica applies the drain within about 10 seconds; the script reads each replica's
+  own view with `docker exec <replica> curl` until every one shows the node draining with nothing in flight, restarts
+  the container, waits for its healthcheck and for every replica to see it healthy again, and undrains it.
+- Each Warden replica is drained on the edge (`POST /_sb/v1.0/origins/warden-rest@<address>/drain` with the edge
+  admin token), restarted once the edge has nothing in flight to it, and undrained after an edge health check made
+  after the restart passes.
+- It refuses to drain the last node or replica in rotation unless `--force` is given. TCP sessions and WebSockets
+  are closed at Warden's drain deadline (`Shutdown.DrainTimeoutMs`) or by the restart and reconnect elsewhere;
+  `WAIT_TCP=1` waits for them too. The header of the script lists every environment variable.
+
+It needs `docker`, `curl`, and `jq`. There is no `.bat` version; on Windows run it from Git Bash or WSL.
 
 ## warden.json
 

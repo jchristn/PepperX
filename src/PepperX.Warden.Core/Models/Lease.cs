@@ -21,5 +21,15 @@ namespace PepperX.Warden.Core.Models
         /// Expiry (UTC). After it, another replica may take the lease.
         /// </summary>
         public DateTime ExpiresUtc { get; set; }
+
+        /// <summary>
+        /// When the row was first written (UTC). Renewals by the same holder keep it.
+        /// </summary>
+        public DateTime CreatedUtc { get; set; }
+
+        /// <summary>
+        /// When the row was last taken or renewed (UTC).
+        /// </summary>
+        public DateTime LastUpdateUtc { get; set; }
     }
 }

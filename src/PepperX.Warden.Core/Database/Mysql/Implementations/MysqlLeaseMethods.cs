@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Core.Database.Mysql.Implementations
 {
     using System;
+    using System.Collections.Generic;
     using System.Data;
     using System.Data.Common;
     using System.Threading;
@@ -63,11 +64,28 @@ namespace PepperX.Warden.Core.Database.Mysql.Implementations
             ArgumentException.ThrowIfNullOrEmpty(name);
             DataTable table = await _Database.ExecuteAsync(new SqlStatement(MysqlLeaseQueries.Read).With("name", name), false, token).ConfigureAwait(false);
             if (table.Rows.Count == 0) return null;
-            DataRow row = table.Rows[0];
+            return FromRow(table.Rows[0]);
+        }
+
+        /// <inheritdoc />
+        public async Task<List<Lease>> ListAsync(string prefix, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(prefix);
+            if (prefix.IndexOfAny(new char[] { '%', '_', '[', '\\' }) >= 0) throw new ArgumentException("A lease name prefix may not contain a pattern character.", nameof(prefix));
+            DataTable table = await _Database.ExecuteAsync(new SqlStatement(MysqlLeaseQueries.List).With("prefix", prefix + "%"), false, token).ConfigureAwait(false);
+            List<Lease> leases = new List<Lease>(table.Rows.Count);
+            foreach (DataRow row in table.Rows) leases.Add(FromRow(row));
+            return leases;
+        }
+
+        private static Lease FromRow(DataRow row)
+        {
             Lease lease = new Lease();
             lease.Name = RowReader.GetRequiredString(row, "name");
             lease.Holder = RowReader.GetRequiredString(row, "holder");
             lease.ExpiresUtc = RowReader.GetDateTime(row, "expiresutc");
+            lease.CreatedUtc = RowReader.GetDateTime(row, "createdutc");
+            lease.LastUpdateUtc = RowReader.GetDateTime(row, "lastupdateutc");
             return lease;
         }
     }

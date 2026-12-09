@@ -71,6 +71,12 @@ namespace PepperX.Warden.Server
         public RespSharedStore? SharedStore { get; private set; } = null;
 
         /// <summary>
+        /// Proxy status, node drain, and the replica heartbeat (W14.5). Null before <see cref="RunAsync"/> opens the
+        /// database.
+        /// </summary>
+        public ProxyControl? Proxy { get; private set; } = null;
+
+        /// <summary>
         /// Lease name for the maintenance job (pruning sessions and nonces).
         /// </summary>
         public const string MaintenanceLease = "maintenance";
@@ -300,6 +306,9 @@ namespace PepperX.Warden.Server
             Authentication = BuildAuthentication(Database);
             Leases = new LeaseKeeper(Database);
             Leases.Track(MaintenanceLease);
+            Leases.Track(ProxyControl.InstanceLeaseName(Leases.HolderId));
+            Proxy = new ProxyControl(Database, Leases.HolderId, () => DataPlane, () => _Settings, Readiness, SharedStore, _Logging);
+            Readiness.Add(Proxy);
 
             await new BuiltInRoleSeeder(Database, _Logging).SeedAsync(token).ConfigureAwait(false);
             AuthorizationOptions authorizationOptions = new AuthorizationOptions();
@@ -385,6 +394,7 @@ namespace PepperX.Warden.Server
             DataPlane?.Dispose();
             RespSessions?.Dispose();
             StopNamespace();
+            Proxy?.Dispose();
             SharedStore?.Dispose();
             StopManagement();
             _NodeCheck.Dispose();
@@ -430,6 +440,7 @@ namespace PepperX.Warden.Server
                 new AuditRoutes(_Api).Register(_Management);
                 new ContainerRoutes(_Api).Register(_Management);
                 new SettingsRoutes(_Api).Register(_Management);
+                new ProxyRoutes(_Api).Register(_Management);
                 List<string> unmapped = _Api.UnmappedRoutes();
                 if (unmapped.Count > 0) throw new InvalidOperationException("Management routes without an operation scope map row (they could never be authorized): " + String.Join(", ", unmapped));
             }
@@ -453,6 +464,7 @@ namespace PepperX.Warden.Server
             new string[] { "Audit", "Audit records" },
             new string[] { "Containers", "The container registry, RESP indexes, findings, adopt, and release" },
             new string[] { "Settings", "Settings and restart" },
+            new string[] { "Proxy", "PepperX nodes, node drain, and Warden replicas" },
             new string[] { "Request History", "Captured requests and summaries" }
         };
 
@@ -463,7 +475,7 @@ namespace PepperX.Warden.Server
             {
                 typeof(Account), typeof(Administrator), typeof(Tenant), typeof(User), typeof(Credential), typeof(AuthSession), typeof(UserRole),
                 typeof(Permission), typeof(RolePermissionMap), typeof(UserRoleAssignment), typeof(UserRoleMap), typeof(CredentialScopeAssignment),
-                typeof(AuditRecord), typeof(ContainerRegistryEntry), typeof(ReconcileFinding)
+                typeof(AuditRecord), typeof(ContainerRegistryEntry), typeof(ReconcileFinding), typeof(ProxyNode), typeof(WardenInstance)
             };
             foreach (Type type in listed)
             {
@@ -477,7 +489,7 @@ namespace PepperX.Warden.Server
                 typeof(CredentialRequest), typeof(RoleRequest), typeof(PermissionRequest), typeof(RolePermissionMapRequest), typeof(UserRoleAssignmentRequest),
                 typeof(UserRoleMapRequest), typeof(CredentialScopeAssignmentRequest), typeof(ContainerAdoptRequest), typeof(RespIndexRequest),
                 typeof(AuditPruneRequest), typeof(TenantNukeRequest), typeof(CredentialSecret), typeof(EffectivePermissionsResponse), typeof(TenantNukeResult),
-                typeof(UserNukeResult), typeof(DeleteCountResponse), typeof(SettingsUpdateResult)
+                typeof(UserNukeResult), typeof(DeleteCountResponse), typeof(SettingsUpdateResult), typeof(ProxyNodeSurface)
             };
             foreach (Type type in others) ManagementOpenApi.AddSchema(schemas, type);
         }
@@ -493,6 +505,7 @@ namespace PepperX.Warden.Server
             api.Reconciler = _ContainerReconciler;
             if (_ContainerBackend != null) api.TenantNuke = new TenantNukeService(database, _ContainerBackend, _ContainerNamespace, Audit, _AuthzMonitor, _Logging);
             api.DataPlane = DataPlane;
+            api.Proxy = Proxy;
             api.SettingsFilePath = SettingsFilePath;
             api.RequestRestart = RequestRestart;
             return api;
@@ -592,6 +605,13 @@ namespace PepperX.Warden.Server
         {
             _Logging.Info(_Header + "shutting down: reporting not ready for " + _Settings.Shutdown.ReadinessGraceMs + " ms");
             Readiness.BeginDraining();
+            if (Proxy != null)
+            {
+                using (CancellationTokenSource mark = new CancellationTokenSource(2000))
+                {
+                    await Proxy.MarkDrainingAsync(TimeSpan.FromMilliseconds(_Settings.Shutdown.ReadinessGraceMs + _Settings.Shutdown.DrainTimeoutMs + 30000), mark.Token).ConfigureAwait(false);
+                }
+            }
             if (_Settings.Shutdown.ReadinessGraceMs > 0)
             {
                 await Task.Delay(_Settings.Shutdown.ReadinessGraceMs).ConfigureAwait(false);
@@ -627,6 +647,7 @@ namespace PepperX.Warden.Server
                 }
             }
 
+            Proxy?.Dispose();
             SharedStore?.Dispose();
             if (_Pruner != null) await _Pruner.DisposeAsync().ConfigureAwait(false);
             if (RequestHistory != null) await RequestHistory.StopAsync(TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
@@ -755,6 +776,7 @@ namespace PepperX.Warden.Server
                     if (Leases != null)
                     {
                         await Leases.TickAsync(token).ConfigureAwait(false);
+                        if (Proxy != null) await Proxy.SyncAsync(token).ConfigureAwait(false);
                         if (Leases.IsHeld(MaintenanceLease) && DateTime.UtcNow - _LastPruneUtc >= _PruneInterval && Authentication != null)
                         {
                             _LastPruneUtc = DateTime.UtcNow;

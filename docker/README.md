@@ -43,7 +43,7 @@ rolling restarts, upgrades, backups, and troubleshooting.
 | `compose.warden.yaml` | The Warden stack ([PepperX.Warden](#pepperxwarden)) |
 | `compose.test.yaml` | Test dependencies ([Test dependencies](#test-dependencies)) |
 | `.env` | Every variable the stacks read, with its default |
-| `warden/` | The Warden stack's settings: `warden.json`, `node.json`, `edge/sb.json`, `postgres-init/`, `grafana/`, and `server/Dockerfile` ([warden/README.md](warden/README.md)) |
+| `warden/` | The Warden stack's settings: `warden.json`, `node.json`, `edge/sb.json`, `postgres-init/`, `grafana/`, `server/Dockerfile`, and `rolling-restart.sh` ([warden/README.md](warden/README.md)) |
 | `config/` | PepperX settings files: `node.json` (shared by every Durable node) and `memory.json` |
 | `switchboard/sb.json` | Switchboard settings: listeners, origins, endpoints, TCP endpoints, telemetry |
 | `switchboard/rolling-restart.sh` | Restarts every node, one at a time, through Switchboard's drain API |
@@ -458,6 +458,7 @@ curl http://127.0.0.1:9000/v1.0/api/health                                # live
 docker compose -f compose.warden.yaml logs -f warden                      # every replica's log
 docker compose -f compose.warden.yaml up -d --scale warden=3 --scale node=3
 ./update.sh --warden                                                      # pull, restart, keep data
+./warden/rolling-restart.sh                                               # restart nodes, then replicas, with drains
 ./factory/reset.sh --warden --empty                                       # delete everything and restart
 ```
 
@@ -466,8 +467,10 @@ docker compose -f compose.warden.yaml up -d --scale warden=3 --scale node=3
   stop signal, so the edge moves traffic away before the replica stops. Compose's healthcheck uses the
   same URL. Losing the shared state container only marks the check `degraded`; the replica stays ready.
 - **Restarting a replica** (`docker restart pepperx-warden-warden-1`) drops only what it was serving at
-  that moment; the edge already sends new requests to the other replica. Rolling restarts through
-  Warden's drain API (`warden/rolling-restart.sh`, W14.6) are pending the management API.
+  that moment; the edge already sends new requests to the other replica. `warden/rolling-restart.sh`
+  restarts every node (drained through Warden's `/v1.0/proxy/nodes/{address}/drain`) and then every
+  replica (drained on the edge), one at a time; `--dry-run` shows the steps first
+  ([warden/README.md](warden/README.md#rolling-restartsh)).
 - **Factory reset.** `factory/reset.sh --warden` (or `reset.bat --warden`) removes every volume, starts
   the stack, and waits for readiness through the edge. Seeding tenants, users, and credentials (W17.6)
   needs the management API, so for now the stack is left empty; pass `--empty` to skip the notice.
