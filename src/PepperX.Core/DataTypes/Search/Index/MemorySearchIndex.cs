@@ -415,12 +415,12 @@ namespace PepperX.Core.DataTypes.Search.Index
             // BM25STD.NORM divides every score by the highest, known only once all are scored, so it keeps them all.
             int top = scorer.NormalizeByMax ? -1 : request.Top;
             List<MemorySearchHit> hits;
-            if (root.Type == QueryNodeTypeEnum.Token)
+            UInt128 mask;
+            QueryNode? term = SingleTerm(root, request.FieldMask, out mask);
+            if (term != null)
             {
-                // Eval narrows the node's mask by the request's (twice) before TermSet: the same mask as here.
-                UInt128 mask = root.FieldMask & request.FieldMask;
-                if (top >= 0) return SearchTermTop(root.Term, root.Weight, mask, request, scorer, ctx, top, out total);
-                List<SearchIndexResult> records = TermRecords(root.Term, root.Weight, mask);
+                if (top >= 0) return SearchTermTop(term.Term, term.Weight, mask, request, scorer, ctx, top, out total);
+                List<SearchIndexResult> records = TermRecords(term.Term, term.Weight, mask);
                 total = records.Count;
                 hits = ScoreAll(records, request, scorer, ctx);
             }
@@ -714,6 +714,36 @@ namespace PepperX.Core.DataTypes.Search.Index
         #endregion
 
         #region Private-Methods-Evaluation
+
+        /// <summary>
+        /// The one term a query evaluates to, or null. A bare term qualifies, and so does a union of terms of which
+        /// exactly one has postings: the expander turns a term into such a union with its stem form (<c>w5</c> becomes
+        /// <c>w5 | +w5</c>), and when the stem form is not indexed <see cref="BuildUnion"/> drops its empty child and
+        /// returns the other child's set as is (no union record, the child's own weight). <paramref name="mask"/>
+        /// gets the field mask <see cref="Eval"/> would pass to <see cref="TermSet"/>.
+        /// </summary>
+        private QueryNode? SingleTerm(QueryNode root, UInt128 requestMask, out UInt128 mask)
+        {
+            mask = UInt128.Zero;
+            if (root.Type == QueryNodeTypeEnum.Token)
+            {
+                mask = root.FieldMask & requestMask;
+                return root;
+            }
+            if (root.Type != QueryNodeTypeEnum.Union || root.Children.Count == 0) return null;
+            QueryNode? found = null;
+            foreach (QueryNode c in root.Children)
+            {
+                if (c.Type != QueryNodeTypeEnum.Token) return null;
+                SearchPostingList? postings;
+                if (!_Terms.TryGetValue(c.Term, out postings) || postings.Count == 0) continue;
+                if (found != null) return null;
+                found = c;
+            }
+            if (found == null) return null;
+            mask = found.FieldMask & root.FieldMask & requestMask;
+            return found;
+        }
 
         /// <summary>
         /// Score every match and sort them all; normalizes by the highest score for <c>BM25STD.NORM</c>.

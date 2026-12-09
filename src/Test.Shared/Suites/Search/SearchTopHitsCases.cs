@@ -9,7 +9,7 @@ namespace Test.Shared.Suites.Search
     using Touchstone.Core;
 
     /// <summary>
-    /// T-SSC-40 to T-SSC-47 (PF6): sorted-array postings and the bounded top-hits path of
+    /// T-SSC-40 to T-SSC-48 (PF6): sorted-array postings and the bounded top-hits path of
     /// <see cref="MemorySearchIndex"/>. Each case compares the bounded result (<see cref="MemorySearchRequest.Top"/>)
     /// with the first hits of the full sort, hit for hit: key, document id, exact score, and explanation, with the
     /// total match count; ties are common by construction, so tie-breaking by document id is checked throughout.
@@ -42,6 +42,7 @@ namespace Test.Shared.Suites.Search
             cases.Add(Fixed("T-SSC-45", "EXPLAINSCORE with LIMIT: the kept hits carry the same explanations as in the full sort", Explain));
             cases.Add(Fixed("T-SSC-46", "INFIELDS on one term: the direct postings path honors the field mask", FieldMask));
             cases.Add(Fixed("T-SSC-47", "Top 0 counts the matches and keeps no hit; an unknown term matches nothing", CountOnly));
+            cases.Add(Fixed("T-SSC-48", "A term expanded to a union with an unindexed stem form takes the one-term path and ranks as the general evaluation does (weights, masks, both forms indexed)", ExpandedTerm));
         }
 
         #endregion
@@ -269,6 +270,52 @@ namespace Test.Shared.Suites.Search
             none.Top = 10;
             Check.Equal(0, idx.Search(Tok("nosuchterm"), none, out total).Count, "unknown term");
             Check.Equal(0L, total, "unknown term count");
+        }
+
+        private static void ExpandedTerm()
+        {
+            MemorySearchIndex idx = Corpus(300, 13);
+            UInt128 onlyB = idx.Definition.GetField("b")!.TextFieldBit();
+            List<KeyValuePair<string, QueryNode>> queries = new List<KeyValuePair<string, QueryNode>>();
+            queries.Add(new KeyValuePair<string, QueryNode>("alpha | +alpha", Node(QueryNodeTypeEnum.Union, Tok("alpha"), Tok("+alpha"))));
+            queries.Add(new KeyValuePair<string, QueryNode>("+nosuch | beta", Node(QueryNodeTypeEnum.Union, Tok("+nosuch"), Tok("beta"))));
+            QueryNode weighted = Node(QueryNodeTypeEnum.Union, Tok("gamma"), Tok("+gamma"));
+            weighted.Children[0].Weight = 3.5;
+            weighted.Weight = 0.25;
+            queries.Add(new KeyValuePair<string, QueryNode>("weighted gamma", weighted));
+            QueryNode masked = Node(QueryNodeTypeEnum.Union, Tok("delta"), Tok("+delta"));
+            masked.FieldMask = onlyB;
+            queries.Add(new KeyValuePair<string, QueryNode>("@b:(delta | +delta)", masked));
+            QueryNode childMasked = Node(QueryNodeTypeEnum.Union, Tok("omega"), Tok("+omega"));
+            childMasked.Children[0].FieldMask = onlyB;
+            queries.Add(new KeyValuePair<string, QueryNode>("child mask omega", childMasked));
+            queries.Add(new KeyValuePair<string, QueryNode>("alpha | beta (both indexed)", Node(QueryNodeTypeEnum.Union, Tok("alpha"), Tok("beta"))));
+            queries.Add(new KeyValuePair<string, QueryNode>("+none | +nothing", Node(QueryNodeTypeEnum.Union, Tok("+none"), Tok("+nothing"))));
+            foreach (KeyValuePair<string, QueryNode> q in queries)
+            {
+                // A phrase of one child evaluates to that child's set through the general path: the reference.
+                QueryNode reference = Node(QueryNodeTypeEnum.Phrase, q.Value);
+                foreach (string scorer in _Scorers)
+                {
+                    foreach (bool explain in new bool[] { false, true })
+                    {
+                        foreach (UInt128 mask in new UInt128[] { UInt128.MaxValue, onlyB })
+                        {
+                            string label = q.Key + " " + scorer + (explain ? " explain" : "") + (mask == onlyB ? " INFIELDS b" : "");
+                            long fullTotal;
+                            List<MemorySearchHit> full = idx.Search(reference, Request(scorer, explain, mask, -1), out fullTotal);
+                            long allTotal;
+                            List<MemorySearchHit> all = idx.Search(q.Value, Request(scorer, explain, mask, -1), out allTotal);
+                            Check.Equal(fullTotal, allTotal, label + ": total of every hit");
+                            Check.Equal(Keys(full), Keys(all), label + ": every hit");
+                            foreach (int top in new int[] { 0, 1, 4, 10, full.Count, full.Count + 3 })
+                            {
+                                CompareTop(idx, q.Value, scorer, explain, mask, top, label, full, fullTotal);
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         #endregion
