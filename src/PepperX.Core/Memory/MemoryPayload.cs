@@ -114,7 +114,7 @@ namespace PepperX.Core.Memory
             for (int i = 0; i < count; i++)
             {
                 int size = Math.Min(_SegmentBytes, data.Length - offset);
-                byte[] segment = new byte[size];
+                byte[] segment = GC.AllocateUninitializedArray<byte>(size);
                 data.Slice(offset, size).CopyTo(segment);
                 segments[i] = segment;
                 offset += size;
@@ -173,7 +173,7 @@ namespace PepperX.Core.Memory
         public byte[] ToArray()
         {
             if (_Length > Int32.MaxValue) throw new InvalidOperationException("The payload is too large for one array.");
-            byte[] result = new byte[_Length];
+            byte[] result = GC.AllocateUninitializedArray<byte>((int)_Length);
             Read(0, result);
             return result;
         }

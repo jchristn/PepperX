@@ -2,6 +2,7 @@ namespace PepperX.Core.DataTypes.Parsing
 {
     using System;
     using System.Collections.Generic;
+    using System.Runtime.InteropServices;
     using System.Text;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Exceptions;
@@ -33,11 +34,19 @@ namespace PepperX.Core.DataTypes.Parsing
         /// </summary>
         public string Name => Text(0).ToUpperInvariant();
 
+        /// <summary>
+        /// True when each argument is a whole array that belongs to this command alone: nothing else keeps, reuses,
+        /// or changes it (RESP, whose reader allocates every argument for its request). <see cref="Take"/> then
+        /// hands out the array itself instead of a copy. Default false.
+        /// </summary>
+        public bool OwnsArrays => _OwnsArrays;
+
         #endregion
 
         #region Private-Members
 
         private readonly IReadOnlyList<ReadOnlyMemory<byte>> _Args;
+        private readonly bool _OwnsArrays;
 
         #endregion
 
@@ -48,8 +57,19 @@ namespace PepperX.Core.DataTypes.Parsing
         /// </summary>
         /// <param name="args">Arguments, index 0 being the command name.</param>
         public CommandArguments(IReadOnlyList<ReadOnlyMemory<byte>> args)
+            : this(args, false)
+        {
+        }
+
+        /// <summary>
+        /// Instantiate over raw arguments (not copied).
+        /// </summary>
+        /// <param name="args">Arguments, index 0 being the command name.</param>
+        /// <param name="ownsArrays">See <see cref="OwnsArrays"/>.</param>
+        public CommandArguments(IReadOnlyList<ReadOnlyMemory<byte>> args, bool ownsArrays)
         {
             _Args = args ?? throw new ArgumentNullException(nameof(args));
+            _OwnsArrays = ownsArrays;
         }
 
         /// <summary>
@@ -88,6 +108,23 @@ namespace PepperX.Core.DataTypes.Parsing
         public byte[] Bytes(int index)
         {
             return _Args[index].ToArray();
+        }
+
+        /// <summary>
+        /// A value to store as it is: the argument's own array when <see cref="OwnsArrays"/> is set and the argument
+        /// spans a whole array, otherwise a copy (as <see cref="Bytes"/>). The caller must not change it. Used for
+        /// string values, where a copy of a large value would cost as much as receiving it.
+        /// </summary>
+        /// <param name="index">Index.</param>
+        /// <returns>Bytes.</returns>
+        public byte[] Take(int index)
+        {
+            ReadOnlyMemory<byte> arg = _Args[index];
+            if (_OwnsArrays
+                && MemoryMarshal.TryGetArray(arg, out ArraySegment<byte> segment)
+                && segment.Array != null && segment.Offset == 0 && segment.Count == segment.Array.Length)
+                return segment.Array;
+            return arg.ToArray();
         }
 
         /// <summary>
