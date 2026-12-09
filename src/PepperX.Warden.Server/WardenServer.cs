@@ -8,10 +8,12 @@ namespace PepperX.Warden.Server
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Responses;
+    using PepperX.Warden.Core.S3;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Core.SharedState;
     using PepperX.Warden.Server.DataPlane;
+    using PepperX.Warden.Server.DataPlane.S3;
     using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server.Routes;
     using PepperX.Warden.Server.Security;
@@ -84,6 +86,18 @@ namespace PepperX.Warden.Server
         /// <c>RecordTcpSessionCompleted</c>.
         /// </summary>
         public RequestHistoryRecorder? RequestHistory { get; private set; } = null;
+
+        /// <summary>
+        /// The container namespace as the S3 surface sees it (W9, backed by W7). Set before <see cref="RunAsync"/>; when
+        /// null the S3 surface stays closed (503, fails closed) because buckets cannot be resolved.
+        /// </summary>
+        public IS3ContainerResolver? S3Containers { get; set; } = null;
+
+        /// <summary>
+        /// The S3 decision handler (W9), registered by <see cref="RunAsync"/> when <see cref="S3Containers"/> is set and
+        /// the S3 listener is enabled. Null otherwise.
+        /// </summary>
+        public S3DecisionHandler? S3 { get; private set; } = null;
 
         /// <summary>
         /// Raised once the management listener accepts requests. Used by tests and the bootstrapper.
@@ -169,6 +183,12 @@ namespace PepperX.Warden.Server
                 SwitchboardHost host = new SwitchboardHost(_Settings, _Logging, new DataPlaneGate(new TokenApi(Authentication, _Resolver), _HealthRoutes));
                 host.RequestCompleted = summary => RequestHistory?.RecordRequestCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
                 host.TcpSessionCompleted = summary => RequestHistory?.RecordTcpSessionCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
+                if (S3Containers != null && Authorization != null && _Settings.DataPlane.S3.Enabled)
+                {
+                    S3 = new S3DecisionHandler(Authentication, Authorization, S3Containers, _Settings.DataPlane.S3Protocol, _Logging);
+                    S3.Register(host.Gate);
+                }
+
                 await host.StartAsync(token).ConfigureAwait(false);
                 DataPlane = host;
                 Readiness.Add(host);

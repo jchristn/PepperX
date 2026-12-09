@@ -1,0 +1,55 @@
+namespace PepperX.Warden.Server.DataPlane.S3
+{
+    using System;
+    using System.Collections.Generic;
+    using PepperX.Warden.Core.S3;
+    using PepperX.Warden.Core.Services;
+
+    /// <summary>
+    /// What an S3 decision hands to its response transform and to request history (the decision <c>State</c>): the
+    /// tenant and principal, the frontend path, the buckets the request touched (backend name to frontend name, for the
+    /// outbound rewrite), and a pending create or delete to finish. Not thread-safe; one per request.
+    /// </summary>
+    public sealed class S3RequestState : RequestHistoryState
+    {
+        /// <summary>
+        /// Operation name, or null when unsupported.
+        /// </summary>
+        public string? Operation { get; set; } = null;
+
+        /// <summary>
+        /// The bucket the path names, or null.
+        /// </summary>
+        public S3BucketMapping? Bucket { get; set; } = null;
+
+        /// <summary>
+        /// Whether <see cref="Bucket"/> is a <c>CreateBucket</c> reservation to finish.
+        /// </summary>
+        public bool PendingCreate { get; set; } = false;
+
+        /// <summary>
+        /// Whether <see cref="Bucket"/> is marked for deletion and the delete must be finished.
+        /// </summary>
+        public bool PendingDelete { get; set; } = false;
+
+        /// <summary>
+        /// Whether the response body carries bucket names that must be rewritten (lists and multipart results).
+        /// </summary>
+        public bool RewritesBody { get; set; } = false;
+
+        /// <summary>
+        /// Backend name to frontend name for every bucket the request touched. Never null.
+        /// </summary>
+        public Dictionary<string, string> Names { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Record a bucket the request touched.
+        /// </summary>
+        /// <param name="mapping">Mapping.</param>
+        public void Touch(S3BucketMapping mapping)
+        {
+            ArgumentNullException.ThrowIfNull(mapping);
+            if (!String.IsNullOrEmpty(mapping.BackendName)) Names[mapping.BackendName] = mapping.Name;
+        }
+    }
+}

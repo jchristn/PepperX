@@ -22,6 +22,7 @@ namespace PepperX.Warden.Server.DataPlane
     public sealed class DataPlaneGate
     {
         private readonly ConcurrentDictionary<string, Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>>> _Handlers = new ConcurrentDictionary<string, Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>>>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, Func<GatewayResponseContext, CancellationToken, Task>> _Transforms = new ConcurrentDictionary<string, Func<GatewayResponseContext, CancellationToken, Task>>(StringComparer.Ordinal);
         private readonly TokenApi? _Tokens;
         private readonly HealthRoutes? _Health;
         private readonly WardenSerializer _Serializer = new WardenSerializer();
@@ -47,6 +48,34 @@ namespace PepperX.Warden.Server.DataPlane
             ArgumentException.ThrowIfNullOrEmpty(key);
             ArgumentNullException.ThrowIfNull(handler);
             _Handlers[key] = handler;
+        }
+
+        /// <summary>
+        /// Register or replace a surface's response transform (SB-E5), run for responses whose decision set a
+        /// <c>ResponseMode</c>.
+        /// </summary>
+        /// <param name="key">Handler key from <see cref="DataPlaneIds"/>.</param>
+        /// <param name="transform">Transform.</param>
+        public void RegisterTransform(string key, Func<GatewayResponseContext, CancellationToken, Task> transform)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(key);
+            ArgumentNullException.ThrowIfNull(transform);
+            _Transforms[key] = transform;
+        }
+
+        /// <summary>
+        /// The <c>TransformResponse</c> callback: dispatches by handler key to the surface's transform. A response
+        /// without a registered transform passes unchanged.
+        /// </summary>
+        /// <param name="context">Response context.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A task.</returns>
+        public Task TransformAsync(GatewayResponseContext context, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            Func<GatewayResponseContext, CancellationToken, Task>? transform;
+            if (_Transforms.TryGetValue(context.HandlerKey ?? String.Empty, out transform)) return transform(context, token);
+            return Task.CompletedTask;
         }
 
         /// <summary>

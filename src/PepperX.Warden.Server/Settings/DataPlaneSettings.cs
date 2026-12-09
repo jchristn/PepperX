@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Server.Settings
 {
     using System;
+    using PepperX.Warden.Core.S3;
 
     /// <summary>
     /// The client-facing listeners, one per PepperX surface. Ports default to PepperX's own so existing clients
@@ -63,6 +64,16 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
+        /// S3 protocol options (W9): accepted SigV4 regions and service, clock skew, presigned URL lifetime, and the
+        /// response buffer limits for bucket name rewriting. Never null.
+        /// </summary>
+        public S3Options S3Protocol
+        {
+            get { return _S3Protocol; }
+            set { _S3Protocol = value ?? new S3Options(); }
+        }
+
+        /// <summary>
         /// Time allowed for each Switchboard hook call (decision, transform, interceptor message), in milliseconds.
         /// Default 5000, minimum 100, maximum 60000.
         /// </summary>
@@ -87,5 +98,6 @@ namespace PepperX.Warden.Server.Settings
         private ListenerSettings _McpTcp = new ListenerSettings(8004);
         private ListenerSettings _Resp = new ListenerSettings(6379);
         private int _HookTimeoutMs = 5000;
+        private S3Options _S3Protocol = new S3Options();
     }
 }
