@@ -1,0 +1,50 @@
+# Build context rules for docker/dashboard/Dockerfile only. BuildKit reads this file instead of the root
+# .dockerignore when it sits next to the Dockerfile, so it repeats the root rules and adds the Warden app.
+
+# Build output
+**/bin/
+**/obj/
+**/dist/
+**/artifacts/
+**/TestResults/
+**/test-artifacts/
+**/.vs/
+**/.vite/
+**/.idea/
+**/*.user
+
+# Dependencies: restored inside the image, never copied in
+**/node_modules/
+
+# Python SDK artifacts
+**/__pycache__/
+**/*.egg-info/
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+**/.venv/
+
+# Runtime state
+data/
+logs/
+*.log
+results.json
+perf-baseline.json
+
+# Not read by this image
+.git/
+.github/
+.gitignore
+.dockerignore
+sdk/
+postman/
+archive/
+assets/
+dashboard/qa/
+dashboard/qa-output*/
+*.md
+*.bat
+
+# The Warden dashboard is a separate app with its own image (docker/warden/dashboard/Dockerfile).
+# Keeping it out of this context means a Warden change never invalidates the PepperX dashboard build.
+dashboard/warden/
