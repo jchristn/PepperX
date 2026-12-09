@@ -63,7 +63,7 @@ namespace PepperX.Warden.Server.DataPlane
         public Action<TcpSessionSummary>? TcpSessionCompleted { get; set; } = null;
 
         private const string _Header = "[SwitchboardHost] ";
-        private readonly WardenSettings _Settings;
+        private WardenSettings _Settings;
         private SwitchboardDaemon? _Daemon = null;
         private readonly LoggingModule _Logging;
         private readonly ConcurrentDictionary<string, ITcpSessionHandlerFactory> _TcpHandlers = new ConcurrentDictionary<string, ITcpSessionHandlerFactory>(StringComparer.Ordinal);
@@ -162,6 +162,69 @@ namespace PepperX.Warden.Server.DataPlane
         }
 
         /// <summary>
+        /// Apply new settings to the running data plane (W14.2): origins, endpoints, and TCP endpoints change at once
+        /// through <c>ApplyConfigurationAsync</c>; listener changes are reported as restart-required and not applied.
+        /// </summary>
+        /// <param name="settings">New Warden settings.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Warnings and restart-required settings.</returns>
+        /// <exception cref="InvalidOperationException">The data plane is not started.</exception>
+        /// <exception cref="WardenConfigurationException">The configuration is invalid or names an unregistered handler; nothing changed.</exception>
+        public async Task<DataPlaneApplyResult> ApplyAsync(WardenSettings settings, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            SwitchboardDaemon daemon = Daemon ?? throw new InvalidOperationException("The data plane is not started.");
+            DataPlaneApplyResult result = new DataPlaneApplyResult();
+            result.RestartRequired = ListenerChanges(_Settings, settings);
+            WardenSettings effective = settings;
+            if (result.RestartRequired.Count > 0)
+            {
+                effective = WithListeners(settings, _Settings);
+            }
+
+            List<ConfigurationIssue> warnings;
+            try
+            {
+                warnings = await daemon.ApplyConfigurationAsync(SwitchboardSettingsBuilder.Configuration(effective), token).ConfigureAwait(false);
+            }
+            catch (SwitchboardConfigurationException e)
+            {
+                throw new WardenConfigurationException("The data plane configuration is invalid: " + String.Join("; ", e.Issues) + ".");
+            }
+
+            foreach (ConfigurationIssue warning in warnings)
+            {
+                result.Warnings.Add(warning.Code + ": " + warning.Message);
+                _Logging.Warn(_Header + "configuration warning " + warning.Code + ": " + warning.Message);
+            }
+
+            foreach (string field in result.RestartRequired) _Logging.Warn(_Header + field + " changed; restart to apply");
+            _Settings = effective;
+            return result;
+        }
+
+        /// <summary>
+        /// The listener settings that differ between two settings objects.
+        /// </summary>
+        /// <param name="current">Running settings.</param>
+        /// <param name="next">New settings.</param>
+        /// <returns>Field names such as <c>DataPlane.Rest.Port</c>. Never null.</returns>
+        public static List<string> ListenerChanges(WardenSettings current, WardenSettings next)
+        {
+            ArgumentNullException.ThrowIfNull(current);
+            ArgumentNullException.ThrowIfNull(next);
+            List<string> changes = new List<string>();
+            Compare(changes, "DataPlane.Rest", current.DataPlane.Rest, next.DataPlane.Rest);
+            Compare(changes, "DataPlane.S3", current.DataPlane.S3, next.DataPlane.S3);
+            Compare(changes, "DataPlane.Websockets", current.DataPlane.Websockets, next.DataPlane.Websockets);
+            Compare(changes, "DataPlane.McpHttp", current.DataPlane.McpHttp, next.DataPlane.McpHttp);
+            Compare(changes, "DataPlane.McpTcp", current.DataPlane.McpTcp, next.DataPlane.McpTcp);
+            Compare(changes, "DataPlane.Resp", current.DataPlane.Resp, next.DataPlane.Resp);
+            if (current.DataPlane.HookTimeoutMs != next.DataPlane.HookTimeoutMs) changes.Add("DataPlane.HookTimeoutMs");
+            return changes;
+        }
+
+        /// <summary>
         /// Stop gracefully: stop accepting, close intercepted WebSockets, and drain.
         /// </summary>
         /// <returns>A task.</returns>
@@ -192,6 +255,37 @@ namespace PepperX.Warden.Server.DataPlane
         {
             SwitchboardDaemon? daemon = Interlocked.Exchange(ref _Daemon, null);
             daemon?.Dispose();
+        }
+
+        private static void Compare(List<string> changes, string prefix, ListenerSettings a, ListenerSettings b)
+        {
+            if (a.Enabled != b.Enabled) changes.Add(prefix + ".Enabled");
+            if (!String.Equals(a.Hostname, b.Hostname, StringComparison.OrdinalIgnoreCase)) changes.Add(prefix + ".Hostname");
+            if (a.Port != b.Port) changes.Add(prefix + ".Port");
+            if (a.Ssl != b.Ssl) changes.Add(prefix + ".Ssl");
+            if (a.AcceptProxyProtocol != b.AcceptProxyProtocol) changes.Add(prefix + ".AcceptProxyProtocol");
+            if (!SameList(a.TrustedProxies, b.TrustedProxies)) changes.Add(prefix + ".TrustedProxies");
+        }
+
+        private static bool SameList(List<string> a, List<string> b)
+        {
+            if (a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++)
+            {
+                if (!String.Equals(a[i], b[i], StringComparison.Ordinal)) return false;
+            }
+
+            return true;
+        }
+
+        private static WardenSettings WithListeners(WardenSettings next, WardenSettings running)
+        {
+            WardenSettings merged = new WardenSettings();
+            merged.Backend = next.Backend;
+            merged.SharedState = next.SharedState;
+            merged.Logging = next.Logging;
+            merged.DataPlane = running.DataPlane;
+            return merged;
         }
 
         private SwitchboardCallbacks BuildCallbacks()

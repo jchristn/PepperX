@@ -1180,7 +1180,7 @@ Status: In progress · Depends on: W1, SB-E1, SB-E2, SB-E9, SB-E10
       PersistGeneratedSecrets = false, SettingsFilePath = null }`; `:memory:` configuration store;
       `Callbacks.HookTimeoutMs` from `DataPlane.HookTimeoutMs`. Hooks are assigned before `StartAsync`, and a
       `HookHandlerNotRegistered` warning at start fails Warden's startup.
-- [ ] W14.2 Settings changes that affect origins, endpoints, or TCP endpoints are applied with
+- [x] W14.2 (claude, 2026-12-09) Settings changes that affect origins, endpoints, or TCP endpoints are applied with
       `ApplyConfigurationAsync` (SB-E2), whose returned warnings are logged and audited; listener changes (ports,
       TLS, inbound PROXY v2) are flagged restart-required.
 - [x] W14.3 (claude, 2026-12-09) Leases: `leases` table rows with holder and expiry, renewed every 10 seconds, taken over after 30, for the
@@ -1255,6 +1255,12 @@ Log:
   - Tests: `WardenSharedState` (counters with lifetime and expiry in the reserved container and not in database 0,
     pub/sub between two replicas, a limit shared by two replicas, and the fallback with degraded readiness) against
     an in-process node.
+- 2026-12-09 (W14.2): `SwitchboardHost.ApplyAsync(settings)` applies origins, endpoints, and TCP endpoints live and
+  returns `DataPlaneApplyResult` (Switchboard's warnings, plus `RestartRequired` field names from
+  `ListenerChanges`: each surface's `Enabled`, `Hostname`, `Port`, `Ssl`, `AcceptProxyProtocol`, `TrustedProxies`,
+  and `DataPlane.HookTimeoutMs`). With listener changes present, the running listener settings are kept and the
+  rest applies. Nothing calls it yet: the settings routes (W15) will, and will audit the warnings (W6). Tested in
+  `WardenDataPlane` (`Apply`: a backend move applied live, a port change flagged while the old port keeps serving).
 
 ### W15. Management REST API and OpenAPI
 

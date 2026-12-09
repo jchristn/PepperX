@@ -14,6 +14,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Server.DataPlane;
     using PepperX.Warden.Server.Settings;
     using Switchboard.Core;
+    using Switchboard.Core.Models;
     using SyslogLogging;
     using Touchstone.Core;
 
@@ -36,6 +37,7 @@ namespace Test.Shared.Suites.Warden
                 cases: new List<TestCaseDescriptor>
                 {
                     new TestCaseDescriptor("WardenDataPlane", "Configuration", "Listeners, origins, endpoints, and handler keys follow the settings", _ => ConfigurationAsync()),
+                    new TestCaseDescriptor("WardenDataPlane", "Apply", "Origin and endpoint changes apply live; listener changes are restart-required", _ => ApplyAsync()),
                     new TestCaseDescriptor("WardenDataPlane", "EndToEnd", "Every surface listens; token routes answer on REST; unbuilt surfaces fail closed", _ => EndToEndAsync())
                 });
         }
@@ -182,6 +184,69 @@ namespace Test.Shared.Suites.Warden
                     Check.True(run.IsCompleted, "server stopped");
                     if (run.IsFaulted) throw run.Exception!.GetBaseException();
                     await ExpectRefusedAsync(settings.DataPlane.Rest.Port).ConfigureAwait(false);
+                }
+            }
+        }
+
+        private static async Task ApplyAsync()
+        {
+            WardenSettings a = new WardenSettings();
+            WardenSettings b = new WardenSettings();
+            Check.Equal(0, SwitchboardHost.ListenerChanges(a, b).Count, "identical settings");
+            b.DataPlane.Rest.Port = 9100;
+            b.DataPlane.Resp.AcceptProxyProtocol = true;
+            b.DataPlane.S3.TrustedProxies = new List<string> { "10.0.0.1" };
+            b.DataPlane.Websockets.Enabled = false;
+            List<string> changes = SwitchboardHost.ListenerChanges(a, b);
+            Check.Equal(4, changes.Count, "four listener changes: " + String.Join(", ", changes));
+            Check.True(changes.Contains("DataPlane.Rest.Port") && changes.Contains("DataPlane.Resp.AcceptProxyProtocol") && changes.Contains("DataPlane.S3.TrustedProxies") && changes.Contains("DataPlane.Websockets.Enabled"), "named changes");
+
+            using (FakeNode node = new FakeNode())
+            using (FakeNode other = new FakeNode())
+            using (HttpClient http = new HttpClient())
+            {
+                WardenSettings settings = NewSettings(node.Port);
+                LoggingModule logging = new LoggingModule();
+                logging.Settings.EnableConsole = false;
+                using (CancellationTokenSource cts = new CancellationTokenSource())
+                using (WardenServer server = new WardenServer(settings, logging))
+                {
+                    TaskCompletionSource<bool> started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    server.Started += (s, e) => started.TrySetResult(true);
+                    Task run = server.RunAsync(cts.Token);
+                    await Task.WhenAny(started.Task, run, Task.Delay(20000)).ConfigureAwait(false);
+                    if (run.IsFaulted) throw run.Exception!.GetBaseException();
+                    SwitchboardHost host = server.DataPlane!;
+
+                    WardenSettings moved = NewSettings(other.Port);
+                    moved.DataPlane = settings.DataPlane;
+                    DataPlaneApplyResult live = await host.ApplyAsync(moved).ConfigureAwait(false);
+                    Check.Equal(0, live.RestartRequired.Count, "a backend change needs no restart");
+                    bool found = false;
+                    foreach (OriginStatus status in host.Daemon!.Origins.List())
+                    {
+                        if (status.Identifier == DataPlaneIds.RestOrigin) found = status.Health.Port == other.Port;
+                    }
+
+                    Check.True(found, "the REST origin now points at the other node");
+
+                    WardenSettings relisten = NewSettings(other.Port);
+                    relisten.DataPlane = new DataPlaneSettings();
+                    relisten.DataPlane.Rest = new ListenerSettings(WardenTestPorts.Free());
+                    relisten.DataPlane.S3 = settings.DataPlane.S3;
+                    relisten.DataPlane.Websockets = settings.DataPlane.Websockets;
+                    relisten.DataPlane.McpHttp = settings.DataPlane.McpHttp;
+                    relisten.DataPlane.McpTcp = settings.DataPlane.McpTcp;
+                    relisten.DataPlane.Resp = settings.DataPlane.Resp;
+                    DataPlaneApplyResult flagged = await host.ApplyAsync(relisten).ConfigureAwait(false);
+                    Check.True(flagged.RestartRequired.Contains("DataPlane.Rest.Port"), "a port change is restart-required");
+                    using (HttpResponseMessage response = await http.GetAsync("http://127.0.0.1:" + settings.DataPlane.Rest.Port + "/v1.0/token").ConfigureAwait(false))
+                    {
+                        Check.Equal(401, (int)response.StatusCode, "the original REST port still serves");
+                    }
+
+                    cts.Cancel();
+                    await Task.WhenAny(run, Task.Delay(20000)).ConfigureAwait(false);
                 }
             }
         }
