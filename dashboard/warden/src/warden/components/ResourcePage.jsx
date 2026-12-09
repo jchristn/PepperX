@@ -1,0 +1,308 @@
+/**
+ * A record page built from configuration (W16.7, W16.8): header with `+ Add`, KPI-free toolbar with search and
+ * ordering, server-side paging above the table, a column selector, sortable Name and Created headers, a row menu
+ * (View, Edit, View JSON, Duplicate, Delete, plus page actions), row click opening Edit (or View when the record or
+ * the caller cannot edit), and custom confirmation dialogs.
+ *
+ * Every call goes through `api.collection(...)`, so the page knows nothing about URLs. A route that does not exist
+ * yet (W15) turns into the "not available on this server" state instead of an error.
+ */
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+
+import ActionMenu from '@components/ActionMenu.jsx';
+import ConfirmModal from '@components/ConfirmModal.jsx';
+import JsonViewer from '@components/JsonViewer.jsx';
+import Modal from '@components/Modal.jsx';
+import PageHeader from '@components/PageHeader.jsx';
+import TableFrame from '@components/TableFrame.jsx';
+import { persistedPageSize } from '@components/TablePagination.jsx';
+import { PlusIcon } from '@components/Icons.jsx';
+import { useApp } from '@context/AppContext.jsx';
+import useFormatters from '@hooks/useFormatters.js';
+import { useAuth } from '../auth/AuthContext.jsx';
+import { duplicateOf } from '../format.js';
+import ColumnSelector, { initialColumns } from './ColumnSelector.jsx';
+import RecordModal from './RecordModal.jsx';
+import { ChooseTenantState, FailureState, UnavailableState } from './UnavailableState.jsx';
+
+/** Column header that sorts through the server's ordering. */
+function SortHeader({ label, ascending, descending, ordering, onOrdering }) {
+  const { t } = useTranslation();
+  const direction = ordering === ascending ? 'ascending' : ordering === descending ? 'descending' : null;
+  const next = direction === 'ascending' ? descending : ascending;
+  return (
+    <button
+      type="button"
+      className={`sort-header${direction ? ' is-active' : ''}`}
+      onClick={() => onOrdering(next)}
+      aria-label={direction ? `${label}, ${t(direction === 'ascending' ? 'table.sortAscending' : 'table.sortDescending')}` : label}
+    >
+      {label}
+      <span aria-hidden="true">{direction === 'ascending' ? ' ▲' : direction === 'descending' ? ' ▼' : ''}</span>
+    </button>
+  );
+}
+
+export default function ResourcePage({ config, embedded = false }) {
+  const { t } = useTranslation();
+  const formatters = useFormatters();
+  const { notify } = useApp();
+  const navigate = useNavigate();
+  const auth = useAuth();
+  const { api, allows } = auth;
+  const tenantId = config.tenantScoped ? auth.tenantId : null;
+
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(() => persistedPageSize(`wardenTable.${config.id}`));
+  const [ordering, setOrdering] = useState(config.defaultOrdering || 'CreatedDescending');
+  const [searchDraft, setSearchDraft] = useState('');
+  const [search, setSearch] = useState('');
+  const [result, setResult] = useState({ items: [], totalRecords: 0 });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [modal, setModal] = useState(null);
+  const [json, setJson] = useState(null);
+  const [confirm, setConfirm] = useState(null);
+  const [extraDialog, setExtraDialog] = useState(null);
+
+  const needsTenant = config.tenantScoped && !tenantId;
+  const collection = useMemo(() => (needsTenant ? null : api.collection(config.collection, tenantId)), [api, config.collection, tenantId, needsTenant]);
+  const mayCreate = allows(config.permissions?.create ?? 'tenantAdmin') && collection?.has('create');
+  const mayUpdate = allows(config.permissions?.update ?? 'tenantAdmin') && collection?.has('update');
+  const mayDelete = allows(config.permissions?.remove ?? 'tenantAdmin') && collection?.has('remove');
+
+  const load = useCallback(async () => {
+    if (!collection) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const next = await collection.list({ page, pageSize, ordering, search: search || undefined }, config.filters || {});
+      setResult(next);
+    } catch (caught) {
+      setError(caught);
+    } finally {
+      setLoading(false);
+    }
+  }, [collection, page, pageSize, ordering, search, config.filters]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const ctx = { api, auth, navigate, tenantId, reload: load, notify, t, formatters, openDialog: setExtraDialog, allows };
+
+  // ------------------------------------------------------------------ columns
+
+  const allColumns = useMemo(() => config.columns(ctx), [config, t, formatters, tenantId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [visible, setVisible] = useState(() => initialColumns(`${config.id}`, allColumns));
+
+  const sortable = { name: ['NameAscending', 'NameDescending'], createdUtc: ['CreatedAscending', 'CreatedDescending'] };
+  const columns = [
+    ...allColumns
+      .filter((column) => column.pinned || visible.has(column.key))
+      .map((column) =>
+        sortable[column.key]
+          ? {
+              ...column,
+              label: (
+                <SortHeader
+                  label={column.label}
+                  ascending={sortable[column.key][0]}
+                  descending={sortable[column.key][1]}
+                  ordering={ordering}
+                  onOrdering={(next) => {
+                    setOrdering(next);
+                    setPage(1);
+                  }}
+                />
+              ),
+            }
+          : column,
+      ),
+    {
+      key: '__actions',
+      label: <span className="visually-hidden">{t('warden.table.actions')}</span>,
+      style: { width: 48 },
+      render: (item) => <ActionMenu items={rowActions(item)} label={t('warden.table.actionsFor', { name: config.titleOf?.(item) || item.id })} />,
+    },
+  ];
+
+  // ------------------------------------------------------------------ actions
+
+  const canEdit = (item) => mayUpdate && (config.editable ? config.editable(item) : !item.isProtected);
+  const canDelete = (item) => mayDelete && (config.deletable ? config.deletable(item) : !item.isProtected);
+
+  function rowActions(item) {
+    return [
+      { key: 'view', label: t('warden.actions.view'), onClick: () => setModal({ mode: 'view', record: item }) },
+      { key: 'edit', label: t('warden.actions.edit'), hidden: !canEdit(item), onClick: () => setModal({ mode: 'edit', record: item }) },
+      { key: 'json', label: t('warden.actions.viewJson'), onClick: () => setJson(item) },
+      {
+        key: 'duplicate',
+        label: t('warden.actions.duplicate'),
+        hidden: !mayCreate || config.duplicable === false,
+        onClick: () => setModal({ mode: 'duplicate', record: duplicateOf(item, config.uniqueFields) }),
+      },
+      ...(config.rowActions ? config.rowActions(item, ctx) : []),
+      {
+        key: 'delete',
+        label: t(config.deleteLabelKey || 'warden.actions.delete'),
+        variant: 'danger',
+        hidden: !canDelete(item),
+        onClick: () => setConfirm(item),
+      },
+    ];
+  }
+
+  const save = async (body) => {
+    if (modal.mode === 'edit') {
+      await collection.update(modal.record.id, { ...body });
+      notify(t('warden.toasts.saved'), 'success');
+    } else {
+      const created = await collection.create(config.createBody ? config.createBody(body, ctx) : body);
+      notify(t('warden.toasts.created'), 'success');
+      config.onCreated?.(created, ctx);
+    }
+    setModal(null);
+    await load();
+  };
+
+  const remove = async () => {
+    try {
+      await collection.remove(confirm.id);
+      notify(t('warden.toasts.deleted'), 'success');
+      setConfirm(null);
+      await load();
+    } catch (caught) {
+      notify(caught?.message || t('warden.states.failed'), 'danger');
+      setConfirm(null);
+    }
+  };
+
+  // ------------------------------------------------------------------ render
+
+  const headerActions = (
+    <>
+      {config.headerActions ? config.headerActions(ctx) : null}
+      {mayCreate ? (
+        <button type="button" className="button-primary" onClick={() => setModal({ mode: 'create', record: config.defaults || {} })} disabled={Boolean(error?.isMissingRoute)}>
+          <PlusIcon size={14} /> {t('warden.actions.add')}
+        </button>
+      ) : null}
+    </>
+  );
+
+  const header = embedded ? (
+    <div className="row-between warden-section-header">
+      <div>
+        <h2 className="card-title">{t(`warden.pages.${config.id}.title`)}</h2>
+        <p className="card-help">{t(`warden.pages.${config.id}.summary`)}</p>
+      </div>
+      <div className="row">{headerActions}</div>
+    </div>
+  ) : (
+    <PageHeader
+      title={t(`warden.nav.${config.id}`, { defaultValue: t(`warden.pages.${config.id}.title`) })}
+      subtitle={t(`warden.pages.${config.id}.summary`)}
+      actions={headerActions}
+    />
+  );
+
+  if (needsTenant) {
+    return (
+      <div className={embedded ? 'warden-embedded' : 'page'}>
+        {header}
+        <ChooseTenantState />
+      </div>
+    );
+  }
+
+  const confirmName = confirm ? config.typedConfirm?.(confirm) : null;
+
+  return (
+    <div className={embedded ? 'warden-embedded' : 'page'}>
+      {header}
+      {config.intro ? config.intro(ctx) : null}
+
+      {error?.isMissingRoute ? (
+        <UnavailableState route={`GET ${config.routeLabel || config.collection}`} planItem={config.planItem || 'W15'} />
+      ) : (
+        <>
+          {error ? <FailureState error={error} onRetry={() => void load()} /> : null}
+          <TableFrame
+            columns={columns}
+            items={result.items}
+            totalRecords={result.totalRecords}
+            pageNumber={page}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={(next) => {
+              setPageSize(next);
+              setPage(1);
+            }}
+            onRefresh={() => void load()}
+            autoRefresh={false}
+            loading={loading}
+            storageKey={`wardenTable.${config.id}`}
+            emptyMessage={search ? t('warden.table.noMatches') : t(`warden.pages.${config.id}.empty`)}
+            onRowClick={(item) => setModal({ mode: canEdit(item) ? 'edit' : 'view', record: item })}
+            leftSlot={
+              <form
+                className="warden-table-search"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  setSearch(searchDraft.trim());
+                  setPage(1);
+                }}
+              >
+                <label className="visually-hidden" htmlFor={`search-${config.id}`}>
+                  {t('warden.table.search')}
+                </label>
+                <input id={`search-${config.id}`} type="search" value={searchDraft} placeholder={t('warden.table.searchPlaceholder')} onChange={(event) => setSearchDraft(event.target.value)} />
+                <button type="submit" className="button-secondary button-small">
+                  {t('warden.table.apply')}
+                </button>
+              </form>
+            }
+            rightSlot={<ColumnSelector tableId={config.id} columns={allColumns} visible={visible} onChange={setVisible} />}
+          />
+        </>
+      )}
+
+      {modal ? (
+        <RecordModal
+          open
+          mode={modal.mode}
+          record={modal.record}
+          fields={config.fields}
+          title={t(`warden.modal.${modal.mode}`, { noun: t(`warden.pages.${config.id}.noun`) })}
+          readOnlyReason={modal.mode === 'view' && modal.record?.isProtected ? t('warden.states.protected') : null}
+          onClose={() => setModal(null)}
+          onSave={save}
+        />
+      ) : null}
+
+      <Modal open={Boolean(json)} onClose={() => setJson(null)} title={t('warden.actions.viewJson')} size="large">
+        <JsonViewer value={json} />
+      </Modal>
+
+      <ConfirmModal
+        open={Boolean(confirm)}
+        danger
+        title={t('warden.confirm.deleteTitle', { noun: t(`warden.pages.${config.id}.noun`) })}
+        message={t('warden.confirm.deleteMessage', { name: config.titleOf?.(confirm) || confirm?.id || '' })}
+        detail={config.deleteDetailKey ? t(config.deleteDetailKey) : null}
+        requireText={confirmName || null}
+        requireTextLabel={confirmName ? t('warden.confirm.typeName', { name: confirmName }) : null}
+        confirmLabel={t(config.deleteLabelKey || 'warden.actions.delete')}
+        onConfirm={remove}
+        onCancel={() => setConfirm(null)}
+      />
+
+      {extraDialog}
+    </div>
+  );
+}

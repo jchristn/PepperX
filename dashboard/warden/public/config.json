@@ -1,0 +1,13 @@
+{
+  "managementUrl": "http://127.0.0.1:9000",
+  "dataUrl": "http://127.0.0.1:8000",
+  "defaultServerUrl": "http://127.0.0.1:8000",
+  "developmentCredentials": [],
+  "externalServices": {
+    "grafana": "http://127.0.0.1:3001",
+    "grafanaCredentials": "admin / admin",
+    "edgeUi": "http://127.0.0.1:3002",
+    "prometheus": "",
+    "tempo": ""
+  }
+}

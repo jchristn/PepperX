@@ -44,5 +44,7 @@ archive/
 assets/
 dashboard/qa/
 dashboard/qa-output*/
+dashboard/warden/qa/
+dashboard/warden/qa-output*/
 *.md
 *.bat

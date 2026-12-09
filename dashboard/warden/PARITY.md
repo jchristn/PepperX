@@ -1,0 +1,53 @@
+# Parity log: PepperX dashboard to Warden dashboard
+
+The Warden dashboard started as a copy of the PepperX dashboard (`dashboard/`) rather than a shared package
+(`WARDEN_PLAN.md`, Q5). A copy drifts unless someone watches it, so this file records where the copy came from and
+every PepperX dashboard change since, with what happened to it here.
+
+## Source
+
+| Field | Value |
+|---|---|
+| Copied from | `dashboard/` |
+| Commit | `8044a3db781b3d68776414c12b148b0a28b06c32` (2026-12-08, "Dashboard API Explorer: credential, container dropdown, card padding") |
+| Copied on | 2026-12-09, on `feature/warden` |
+| Method | `git archive` of `dashboard/` at that commit, extracted into `dashboard/warden/` |
+
+Copied files keep their paths (`src/views/ContainersView.jsx` here is the PepperX view), so
+`diff -r dashboard/src dashboard/warden/src` shows the PepperX side of any drift at a glance. Warden's own code lives
+under `src/warden/`, plus the shell and entry files listed below.
+
+## Deliberate differences from the source
+
+These were changed in the copy on purpose and are not drift:
+
+- Package name `pepperx-warden-dashboard` (the version stays the PepperX version), page title, and dev server port
+  3010 so both dev servers can run at once.
+- Every em-dash and en-dash replaced: placeholders for a missing value are `-`, numeric ranges use `-`, and one
+  comment and one German string were reworded. The repository rule bans both characters.
+- The loopback host name replaced with `127.0.0.1` in defaults, QA scripts, snippets, and tests.
+- `public/config.json` carries both server URLs (management and data plane) instead of one node URL.
+- The PepperX route table moved from `src/App.jsx` to `src/PepperXApp.jsx` unchanged (its tests import it from
+  there). `src/App.jsx` is Warden's: login at `/`, the protected `/dashboard/*` routes, and role gates. The copied
+  PepperX views, `Layout.jsx`, `Sidebar.jsx`, `Topbar.jsx`, and `ConnectView.jsx` stay in place, unrouted, until
+  W16.6 brings the data plane pages back through Warden.
+- `src/main.jsx` imports `src/warden/warden.css` after the PepperX styles.
+- `src/utils/runtimeConfig.js` fetches `config.json` from the site root (`import.meta.env.BASE_URL`) instead of
+  relative to the page, because Warden's routes are nested (`/dashboard/users` would otherwise fetch
+  `/dashboard/config.json` and get `index.html`).
+- `src/i18n/resources.js` merges `src/i18n/warden/<locale>.json` under the `warden` key; `src/i18n/index.js` and
+  `src/i18n/localeRegistry.js` gain two pseudo-locales (`en-XA`, `ar-XB`) in development and tests.
+- 47 keys that no source file references were removed from the six copied catalogs (found by `npm run i18n:check`,
+  for example `app.tagline`, `nav.requests`, `errors.retry`, `explorer.invalidJson`). The same keys are orphans in
+  `dashboard/src/i18n/` and can be removed there too.
+- `eslint.config.js` adds the hard-coded string rule (`eslint/no-hardcoded-strings.js`); four copied files with
+  code samples (`JsonTree.jsx`, `ObjectsView.jsx`, `QueryView.jsx`, `RequestHistoryView.jsx`) are exempt.
+- `scripts/i18nScan.mjs` and `scripts/i18n-check.mjs` (missing, orphan, drift, and encoding checks) are new.
+
+## PepperX dashboard changes since the copy
+
+Add a row for every commit that touches `dashboard/` (outside `dashboard/warden/`) after the source commit.
+
+| PepperX commit | Date | Change | Warden status |
+|---|---|---|---|
+| (none yet) | | | |

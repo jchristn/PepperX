@@ -1,0 +1,35 @@
+/**
+ * Warden's runtime configuration, read from the `config.json` the container writes at start (W16.12).
+ *
+ * The file is loaded once by `utils/runtimeConfig.js` before the first render. Every field has a default, so the
+ * dev server (which has only `public/config.json`) and an image started without variables both work.
+ */
+
+import { runtimeConfig } from '@utils/runtimeConfig.js';
+
+const DEFAULTS = Object.freeze({
+  managementUrl: 'http://127.0.0.1:9000',
+  dataUrl: 'http://127.0.0.1:8000',
+  repositoryUrl: 'https://github.com/jchristn/PepperX',
+  // Seeded development sign-ins (W17.6) offered on the login page. Empty in production images.
+  developmentCredentials: [],
+  // Browser-reachable URLs of the bundled tools, for the Home page's external services card.
+  externalServices: {
+    grafana: 'http://127.0.0.1:3001',
+    edgeUi: 'http://127.0.0.1:3002',
+    prometheus: '',
+    tempo: '',
+  },
+});
+
+/** The effective Warden configuration. */
+export function wardenConfig() {
+  const loaded = runtimeConfig() || {};
+  return {
+    managementUrl: loaded.managementUrl || DEFAULTS.managementUrl,
+    dataUrl: loaded.dataUrl || loaded.defaultServerUrl || DEFAULTS.dataUrl,
+    repositoryUrl: loaded.repositoryUrl || DEFAULTS.repositoryUrl,
+    developmentCredentials: Array.isArray(loaded.developmentCredentials) ? loaded.developmentCredentials : DEFAULTS.developmentCredentials,
+    externalServices: { ...DEFAULTS.externalServices, ...(loaded.externalServices || {}) },
+  };
+}

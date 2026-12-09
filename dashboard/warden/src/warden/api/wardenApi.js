@@ -1,0 +1,759 @@
+/**
+ * The typed Warden management API client: every route the dashboard calls, in one table, with the response shapes.
+ *
+ * Routes marked `assumed: true` belong to W15 (management REST API), which is not built yet. Their methods and paths
+ * come from the provisional management table in `src/PepperX.Warden.Core/Security/OperationScopeMap.cs` (collections
+ * are `GET` list, `POST .../enumerate`, `PUT` create on the collection, `GET`/`PUT`/`DELETE` on the item); their
+ * request and response shapes are this module's best reading of the plan and the Core models. When W15 lands,
+ * reconcile here: `WARDEN_ROUTES` and the typedefs below are the whole contract the dashboard depends on, and
+ * `HANDOFF.md` lists the same assumptions for review.
+ *
+ * Wire format: camelCase JSON, string enums (`WardenSerializer`). Enum values arrive either PascalCase (fields the
+ * server fills with `ToString()`, such as `principalType` on token responses) or camelCase (enum-typed model
+ * properties); display code goes through `enumLabel` in `../format.js`, which accepts both.
+ */
+
+import { createTransport, fillPath } from './transport.js';
+import { toEnumerationQuery, toPage } from './enumeration.js';
+
+// ------------------------------------------------------------------------------------------------ shapes
+
+/**
+ * @typedef {object} ErrorResponse
+ * @property {string} error Stable code the dashboard localizes (`warden.errors.<code>`).
+ * @property {string} message
+ * @property {string} [requestId]
+ * @property {string} [traceId]
+ * @property {*} [details]
+ */
+
+/**
+ * `POST /v1.0/token` and `POST /v1.0/token/refresh` (W4, exists: `TokenResponse`).
+ * @typedef {object} TokenResponse
+ * @property {string} token `wt1.` plus base64url.
+ * @property {string} expiresUtc
+ * @property {string} sessionId
+ * @property {string} principalType `Administrator`, `User`, or `Credential`.
+ * @property {string} [tenantId]
+ */
+
+/**
+ * One effective grant in `whoami` (W4 and W5, exists: `PermissionSummary`).
+ * @typedef {object} PermissionSummary
+ * @property {string} name
+ * @property {string} type `Permit` or `Deny`.
+ * @property {string[]} resourceTypes `ResourceTypeEnum` names, `All` included.
+ * @property {string[]} operationTypes `OperationTypeEnum` names, `All` and `Write` included.
+ * @property {string} scope `Tenant` or `Resource`.
+ * @property {string} [resourceId]
+ * @property {string} [role]
+ */
+
+/**
+ * `GET /v1.0/whoami` and `GET /v1.0/token/details` (W4, exists: `TokenDetailsResponse`; `token/details` has no
+ * `fullAccess`, `roles`, or `permissions`).
+ * @typedef {object} WhoAmI
+ * @property {string} [principalType]
+ * @property {string} [principalId]
+ * @property {string} [scheme] `BearerToken`, `AccessKeySecret`, ...
+ * @property {string} [sessionId]
+ * @property {string} [userId]
+ * @property {string} [email]
+ * @property {string} [tenantId]
+ * @property {string} [tenantName]
+ * @property {string} [accountId]
+ * @property {boolean} isAdmin
+ * @property {boolean} isTenantAdmin
+ * @property {string} [expiresUtc]
+ * @property {string} [issuedUtc]
+ * @property {boolean} fullAccess
+ * @property {string[]} roles
+ * @property {PermissionSummary[]} permissions
+ */
+
+/**
+ * `GET /v1.0/api/health` (W1, exists: `HealthReport`) and `GET /v1.0/api/ready` (`ReadinessReport`).
+ * @typedef {object} HealthReport
+ * @property {string} status
+ * @property {string} product
+ * @property {string} version
+ * @property {string} startTimeUtc
+ * @property {number} uptimeMs
+ */
+/**
+ * @typedef {object} ReadinessReport
+ * @property {boolean} ready
+ * @property {boolean} draining
+ * @property {string} timestampUtc
+ */
+
+/**
+ * @template T
+ * @typedef {object} EnumerationResult
+ * @property {boolean} success
+ * @property {number} maxResults
+ * @property {number} skip
+ * @property {string} [continuationToken]
+ * @property {boolean} endOfResults
+ * @property {number} totalRecords
+ * @property {number} recordsRemaining
+ * @property {number} totalMs
+ * @property {T[]} objects
+ */
+
+/**
+ * Request history (W6, exists: `RequestHistoryEntry`). List rows omit headers and bodies.
+ * @typedef {object} RequestHistoryEntry
+ * @property {string} id
+ * @property {string} [tenantId]
+ * @property {string} [userId]
+ * @property {string} [principalName]
+ * @property {string} protocol
+ * @property {string} method `SESSION` for a RESP or MCP/TCP connection entry.
+ * @property {string} path
+ * @property {string} url
+ * @property {number} statusCode
+ * @property {number} durationMs
+ * @property {string} [sourceIp]
+ * @property {Object<string,string>} [requestHeaders]
+ * @property {string} [requestBody]
+ * @property {number} requestBodyBytes
+ * @property {boolean} requestBodyTruncated
+ * @property {Object<string,string>} [responseHeaders]
+ * @property {string} [responseBody]
+ * @property {number} responseBodyBytes
+ * @property {boolean} responseBodyTruncated
+ * @property {number} [sessionCommands]
+ * @property {number} [sessionDenials]
+ * @property {string} createdUtc
+ * @property {string} [completedUtc]
+ */
+/**
+ * @typedef {object} RequestHistorySummary
+ * @property {number} totalCount
+ * @property {number} totalSuccess
+ * @property {number} totalFailure
+ * @property {number} averageDurationMs
+ * @property {{bucketStartUtc: string, bucketEndUtc: string, successCount: number, failureCount: number, averageDurationMs: number}[]} buckets
+ */
+
+/**
+ * W15 (assumed): the Core models (`PepperX.Warden.Core.Models`) as returned by the management routes, without
+ * password hashes, salts, or encrypted secrets.
+ *
+ * @typedef {object} Tenant
+ * @property {string} id `ten_...`
+ * @property {string} [accountId]
+ * @property {string} [parentId]
+ * @property {string} name
+ * @property {string} [region]
+ * @property {string} [restBaseDomain]
+ * @property {boolean} isProtected
+ * @property {boolean} active
+ * @property {string} createdUtc
+ * @property {string} lastUpdateUtc
+ *
+ * @typedef {object} Account
+ * @property {string} id `acc_...`
+ * @property {string} name
+ * @property {boolean} isProtected
+ * @property {boolean} active
+ * @property {string} createdUtc
+ * @property {string} lastUpdateUtc
+ *
+ * @typedef {object} Administrator
+ * @property {string} id `adm_...`
+ * @property {string} [accountId]
+ * @property {string} firstName
+ * @property {string} lastName
+ * @property {string} email
+ * @property {string} [telephone]
+ * @property {boolean} isProtected
+ * @property {boolean} active
+ * @property {string} createdUtc
+ * @property {string} lastUpdateUtc
+ * Create and update accept `password` (write only, assumed).
+ *
+ * @typedef {object} User
+ * @property {string} id `usr_...`
+ * @property {string} tenantId
+ * @property {string} firstName
+ * @property {string} lastName
+ * @property {string} email
+ * @property {boolean} isAdmin
+ * @property {boolean} isTenantAdmin
+ * @property {boolean} isProtected
+ * @property {boolean} active
+ * @property {string} createdUtc
+ * @property {string} lastUpdateUtc
+ * Create and update accept `password` (write only, assumed).
+ *
+ * @typedef {object} Credential
+ * @property {string} id `crd_...`
+ * @property {string} tenantId
+ * @property {string} userId Owner.
+ * @property {string} name
+ * @property {string} accessKey
+ * @property {string} authMode `AuthModeEnum`: `DirectHeader`, `SignedRequest`, `SessionExchange`, or `Hybrid`.
+ * @property {string} [secretKeyLast4] Assumed: the redacted secret (D10 says the last 4 characters).
+ * @property {string} [lastUsedUtc]
+ * @property {string} [expiresUtc]
+ * @property {boolean} isProtected
+ * @property {boolean} active
+ * @property {string} createdUtc
+ * @property {string} lastUpdateUtc
+ *
+ * @typedef {object} CredentialSecret Assumed answer to create and rotate: the record plus the secret, shown once.
+ * @property {Credential} credential
+ * @property {string} secretKey
+ *
+ * @typedef {object} AuthSession
+ * @property {string} id `ses_...`
+ * @property {string} [tenantId]
+ * @property {string} [administratorId]
+ * @property {string} [userId]
+ * @property {string} [credentialId]
+ * @property {string} principalType
+ * @property {string} authScheme
+ * @property {string} [sourceIp]
+ * @property {string} [userAgent]
+ * @property {string} expiresUtc
+ * @property {string} [lastUsedUtc]
+ * @property {string} [revokedUtc]
+ * @property {string} [revocationReason]
+ * @property {boolean} active
+ * @property {string} createdUtc
+ *
+ * @typedef {object} Role `UserRole`.
+ * @property {string} id `rol_...`
+ * @property {string} [tenantId] Null for built-ins.
+ * @property {string} name
+ * @property {string} [description]
+ * @property {boolean} isBuiltIn
+ * @property {boolean} isProtected
+ * @property {boolean} active
+ * @property {string} createdUtc
+ *
+ * @typedef {object} Permission
+ * @property {string} id `prm_...`
+ * @property {string} [tenantId]
+ * @property {string} name
+ * @property {string} permissionType `Permit` or `Deny`.
+ * @property {string[]} resourceTypes Assumed: W2.4 child rows flattened onto the record.
+ * @property {string[]} operationTypes Assumed, as above.
+ * @property {boolean} isProtected
+ * @property {boolean} active
+ * @property {string} createdUtc
+ *
+ * @typedef {object} RolePermissionMap
+ * @property {string} id `rpm_...`
+ * @property {string} [tenantId]
+ * @property {string} roleId
+ * @property {string} permissionId
+ * @property {string} createdUtc
+ *
+ * @typedef {object} UserRoleAssignment
+ * @property {string} id `ura_...`
+ * @property {string} tenantId
+ * @property {string} userId
+ * @property {string} [roleId]
+ * @property {string} [roleName]
+ * @property {string} resourceScope `Tenant` or `Resource`.
+ * @property {string} [resourceId]
+ * @property {boolean} inheritsToChildren
+ * @property {string} createdUtc
+ *
+ * @typedef {object} UserRoleMap
+ * @property {string} id `urm_...`
+ * @property {string} tenantId
+ * @property {string} userId
+ * @property {string} roleId
+ * @property {string} createdUtc
+ *
+ * @typedef {object} CredentialScopeAssignment
+ * @property {string} id `csa_...`
+ * @property {string} tenantId
+ * @property {string} credentialId
+ * @property {string} [roleId]
+ * @property {string} [roleName]
+ * @property {string} resourceScope
+ * @property {string} [resourceId]
+ * @property {string} createdUtc
+ *
+ * @typedef {object} EffectivePermissions Assumed: the same summary `whoami` carries.
+ * @property {boolean} fullAccess
+ * @property {string[]} roles
+ * @property {PermissionSummary[]} permissions
+ *
+ * @typedef {object} AuditRecord
+ * @property {string} id `aud_...`
+ * @property {string} eventType `AuditEventTypeEnum`.
+ * @property {string} [requestId]
+ * @property {string} [correlationId]
+ * @property {string} [protocol]
+ * @property {string} [principalType]
+ * @property {string} [principalId]
+ * @property {string} [tenantId]
+ * @property {string} [resourceId]
+ * @property {string} [requestType]
+ * @property {string} [httpMethod]
+ * @property {string} [urlPath]
+ * @property {string} [sourceIp]
+ * @property {string} [authenticationResult]
+ * @property {string} [authorizationResult]
+ * @property {string} [denialReason]
+ * @property {string} [bypassReason]
+ * @property {string} [requiredPermission]
+ * @property {number} [statusCode]
+ * @property {string} createdUtc
+ *
+ * @typedef {object} FrontendContainer Assumed (W7 registry): a tenant's container and the PepperX container behind it.
+ * @property {string} id `wct_...`
+ * @property {string} tenantId
+ * @property {string} name
+ * @property {string} backendName `wx-...`
+ * @property {number} [respIndex]
+ * @property {boolean} active
+ * @property {string} createdUtc
+ *
+ * @typedef {object} ReconcileFinding Assumed (W7.7).
+ * @property {string} id
+ * @property {string} kind For example `Unmapped`, `Orphaned`, `Missing`.
+ * @property {string} [backendName]
+ * @property {string} [tenantId]
+ * @property {string} [frontendName]
+ * @property {string} [detail]
+ * @property {string} createdUtc
+ *
+ * @typedef {object} ProxyNode Assumed (W14): a PepperX origin as the embedded Switchboard sees it.
+ * @property {string} id
+ * @property {string} [hostname]
+ * @property {number} [port]
+ * @property {boolean} healthy
+ * @property {boolean} draining
+ * @property {string} [lastCheckUtc]
+ *
+ * @typedef {object} WardenInstance Assumed (W14): a Warden replica.
+ * @property {string} id
+ * @property {string} [hostname]
+ * @property {string} [version]
+ * @property {boolean} draining
+ * @property {string} [startedUtc]
+ * @property {string} [lastHeartbeatUtc]
+ *
+ * @typedef {object} SettingsUpdateResult Assumed (W15.2: "per-field errors and live or restart-required metadata").
+ * @property {object} settings The redacted settings after the update.
+ * @property {string[]} appliedLive Dotted paths applied without a restart.
+ * @property {string[]} restartRequired Dotted paths that need a restart.
+ * @property {{field: string, message: string}[]} [errors]
+ */
+
+// ------------------------------------------------------------------------------------------------ routes
+
+const T = '/v1.0/tenants/{tenantGuid}';
+
+/**
+ * Every route the dashboard calls. `source` names the plan item that owns it; `assumed` marks W15 routes that do not
+ * exist yet. `returns` names the typedef above.
+ */
+export const WARDEN_ROUTES = Object.freeze({
+  // Health and OpenAPI (W1, exists).
+  health: { method: 'GET', path: '/v1.0/api/health', source: 'W1', assumed: false, anonymous: true, returns: 'HealthReport' },
+  ready: { method: 'GET', path: '/v1.0/api/ready', source: 'W1', assumed: false, anonymous: true, returns: 'ReadinessReport' },
+  openApi: { method: 'GET', path: '/openapi.json', source: 'W1', assumed: false, anonymous: true, returns: 'OpenAPI 3 document' },
+
+  // Token routes (W4, exist).
+  tokenIssue: { method: 'POST', path: '/v1.0/token', source: 'W4', assumed: false, anonymous: true, returns: 'TokenResponse' },
+  tokenRefresh: { method: 'POST', path: '/v1.0/token/refresh', source: 'W4', assumed: false, returns: 'TokenResponse' },
+  tokenValidate: { method: 'GET', path: '/v1.0/token', source: 'W4', assumed: false, returns: '{ valid: boolean }' },
+  tokenDetails: { method: 'GET', path: '/v1.0/token/details', source: 'W4', assumed: false, returns: 'WhoAmI' },
+  tokenRevoke: { method: 'DELETE', path: '/v1.0/token', source: 'W4', assumed: false, returns: '204' },
+  whoami: { method: 'GET', path: '/v1.0/whoami', source: 'W4', assumed: false, returns: 'WhoAmI' },
+
+  // Request history (W6, exists).
+  requestHistoryList: { method: 'GET', path: '/v1.0/api/request-history', source: 'W6', assumed: false, returns: 'EnumerationResult<RequestHistoryEntry>' },
+  requestHistoryEnumerate: { method: 'POST', path: '/v1.0/api/request-history/enumerate', source: 'W6', assumed: false, returns: 'EnumerationResult<RequestHistoryEntry>' },
+  requestHistorySummary: { method: 'GET', path: '/v1.0/api/request-history/summary', source: 'W6', assumed: false, returns: 'RequestHistorySummary' },
+  requestHistoryRead: { method: 'GET', path: '/v1.0/api/request-history/{id}', source: 'W6', assumed: false, returns: 'RequestHistoryEntry' },
+  requestHistoryDelete: { method: 'DELETE', path: '/v1.0/api/request-history/{id}', source: 'W6', assumed: false, returns: '204' },
+  requestHistoryDeleteMany: { method: 'DELETE', path: '/v1.0/api/request-history', source: 'W6', assumed: false, returns: '{ deletedCount: number }' },
+
+  // System administrators (W15, assumed).
+  accountList: { method: 'GET', path: '/v1.0/accounts', source: 'W15', assumed: true, returns: 'EnumerationResult<Account>' },
+  accountEnumerate: { method: 'POST', path: '/v1.0/accounts/enumerate', source: 'W15', assumed: true, returns: 'EnumerationResult<Account>' },
+  accountCreate: { method: 'PUT', path: '/v1.0/accounts', source: 'W15', assumed: true, returns: 'Account' },
+  accountRead: { method: 'GET', path: '/v1.0/accounts/{accountGuid}', source: 'W15', assumed: true, returns: 'Account' },
+  accountUpdate: { method: 'PUT', path: '/v1.0/accounts/{accountGuid}', source: 'W15', assumed: true, returns: 'Account' },
+  accountDelete: { method: 'DELETE', path: '/v1.0/accounts/{accountGuid}', source: 'W15', assumed: true, returns: '204' },
+  adminList: { method: 'GET', path: '/v1.0/admins', source: 'W15', assumed: true, returns: 'EnumerationResult<Administrator>' },
+  adminEnumerate: { method: 'POST', path: '/v1.0/admins/enumerate', source: 'W15', assumed: true, returns: 'EnumerationResult<Administrator>' },
+  adminCreate: { method: 'PUT', path: '/v1.0/admins', source: 'W15', assumed: true, returns: 'Administrator' },
+  adminRead: { method: 'GET', path: '/v1.0/admins/{adminGuid}', source: 'W15', assumed: true, returns: 'Administrator' },
+  adminUpdate: { method: 'PUT', path: '/v1.0/admins/{adminGuid}', source: 'W15', assumed: true, returns: 'Administrator' },
+  adminDelete: { method: 'DELETE', path: '/v1.0/admins/{adminGuid}', source: 'W15', assumed: true, returns: '204' },
+  tenantList: { method: 'GET', path: '/v1.0/tenants', source: 'W15', assumed: true, returns: 'EnumerationResult<Tenant>' },
+  tenantEnumerate: { method: 'POST', path: '/v1.0/tenants/enumerate', source: 'W15', assumed: true, returns: 'EnumerationResult<Tenant>' },
+  tenantCreate: { method: 'PUT', path: '/v1.0/tenants', source: 'W15', assumed: true, returns: 'Tenant' },
+  tenantRead: { method: 'GET', path: T, source: 'W15', assumed: true, returns: 'Tenant' },
+  tenantUpdate: { method: 'PUT', path: T, source: 'W15', assumed: true, returns: 'Tenant' },
+  tenantDelete: { method: 'DELETE', path: T, source: 'W15', assumed: true, returns: '204' },
+  auditListAll: { method: 'GET', path: '/v1.0/audit', source: 'W15', assumed: true, returns: 'EnumerationResult<AuditRecord>' },
+  auditEnumerateAll: { method: 'POST', path: '/v1.0/audit/enumerate', source: 'W15', assumed: true, returns: 'EnumerationResult<AuditRecord>' },
+  proxyNodes: { method: 'GET', path: '/v1.0/proxy/nodes', source: 'W15', assumed: true, returns: 'ProxyNode[]' },
+  proxyInstances: { method: 'GET', path: '/v1.0/proxy/instances', source: 'W15', assumed: true, returns: 'WardenInstance[]' },
+  proxyDrain: { method: 'POST', path: '/v1.0/proxy/nodes/{nodeId}/drain', source: 'W15', assumed: true, returns: 'ProxyNode' },
+  proxyUndrain: { method: 'POST', path: '/v1.0/proxy/nodes/{nodeId}/undrain', source: 'W15', assumed: true, returns: 'ProxyNode' },
+  settingsRead: { method: 'GET', path: '/v1.0/settings', source: 'W15', assumed: true, returns: 'WardenSettings (redacted, with overriddenFields)' },
+  settingsUpdate: { method: 'PUT', path: '/v1.0/settings', source: 'W15', assumed: true, returns: 'SettingsUpdateResult' },
+  restart: { method: 'POST', path: '/v1.0/restart', source: 'W15', assumed: true, returns: '202' },
+  containerFindings: { method: 'GET', path: '/v1.0/containers/findings', source: 'W15', assumed: true, returns: 'EnumerationResult<ReconcileFinding>' },
+  containerAdopt: { method: 'POST', path: `${T}/containers/adopt`, source: 'W15', assumed: true, returns: 'FrontendContainer' },
+  containerRelease: { method: 'POST', path: `${T}/containers/{containerGuid}/release`, source: 'W15', assumed: true, returns: '204' },
+
+  // Tenant-scoped (W15, assumed).
+  userList: { method: 'GET', path: `${T}/users`, source: 'W15', assumed: true, returns: 'EnumerationResult<User>' },
+  userEnumerate: { method: 'POST', path: `${T}/users/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<User>' },
+  userCreate: { method: 'PUT', path: `${T}/users`, source: 'W15', assumed: true, returns: 'User' },
+  userRead: { method: 'GET', path: `${T}/users/{userGuid}`, source: 'W15', assumed: true, returns: 'User' },
+  userUpdate: { method: 'PUT', path: `${T}/users/{userGuid}`, source: 'W15', assumed: true, returns: 'User' },
+  userDelete: { method: 'DELETE', path: `${T}/users/{userGuid}`, source: 'W15', assumed: true, returns: '204' },
+  userPermissions: { method: 'GET', path: `${T}/users/{userGuid}/permissions`, source: 'W15', assumed: true, returns: 'EffectivePermissions' },
+  userSessionsRevoke: { method: 'DELETE', path: `${T}/users/{userGuid}/sessions`, source: 'W15', assumed: true, returns: '204' },
+  credentialList: { method: 'GET', path: `${T}/credentials`, source: 'W15', assumed: true, returns: 'EnumerationResult<Credential>' },
+  credentialEnumerate: { method: 'POST', path: `${T}/credentials/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<Credential>' },
+  credentialCreate: { method: 'PUT', path: `${T}/credentials`, source: 'W15', assumed: true, returns: 'CredentialSecret' },
+  credentialRead: { method: 'GET', path: `${T}/credentials/{credentialGuid}`, source: 'W15', assumed: true, returns: 'Credential' },
+  credentialUpdate: { method: 'PUT', path: `${T}/credentials/{credentialGuid}`, source: 'W15', assumed: true, returns: 'Credential' },
+  credentialDelete: { method: 'DELETE', path: `${T}/credentials/{credentialGuid}`, source: 'W15', assumed: true, returns: '204' },
+  credentialRotate: { method: 'POST', path: `${T}/credentials/{credentialGuid}/rotate`, source: 'W15', assumed: true, returns: 'CredentialSecret' },
+  credentialPermissions: { method: 'GET', path: `${T}/credentials/{credentialGuid}/permissions`, source: 'W15', assumed: true, returns: 'EffectivePermissions' },
+  sessionList: { method: 'GET', path: `${T}/sessions`, source: 'W15', assumed: true, returns: 'EnumerationResult<AuthSession>' },
+  sessionEnumerate: { method: 'POST', path: `${T}/sessions/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<AuthSession>' },
+  sessionRevoke: { method: 'DELETE', path: `${T}/sessions/{sessionGuid}`, source: 'W15', assumed: true, returns: '204' },
+  roleList: { method: 'GET', path: `${T}/roles`, source: 'W15', assumed: true, returns: 'EnumerationResult<Role>' },
+  roleEnumerate: { method: 'POST', path: `${T}/roles/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<Role>' },
+  roleCreate: { method: 'PUT', path: `${T}/roles`, source: 'W15', assumed: true, returns: 'Role' },
+  roleRead: { method: 'GET', path: `${T}/roles/{roleGuid}`, source: 'W15', assumed: true, returns: 'Role' },
+  roleUpdate: { method: 'PUT', path: `${T}/roles/{roleGuid}`, source: 'W15', assumed: true, returns: 'Role' },
+  roleDelete: { method: 'DELETE', path: `${T}/roles/{roleGuid}`, source: 'W15', assumed: true, returns: '204' },
+  roleBuiltIn: { method: 'GET', path: `${T}/roles/builtin`, source: 'W15', assumed: true, returns: 'Role[]' },
+  roleClone: { method: 'POST', path: `${T}/roles/{roleGuid}/clone`, source: 'W15', assumed: true, returns: 'Role' },
+  permissionList: { method: 'GET', path: `${T}/permissions`, source: 'W15', assumed: true, returns: 'EnumerationResult<Permission>' },
+  permissionEnumerate: { method: 'POST', path: `${T}/permissions/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<Permission>' },
+  permissionCreate: { method: 'PUT', path: `${T}/permissions`, source: 'W15', assumed: true, returns: 'Permission' },
+  permissionRead: { method: 'GET', path: `${T}/permissions/{permissionGuid}`, source: 'W15', assumed: true, returns: 'Permission' },
+  permissionUpdate: { method: 'PUT', path: `${T}/permissions/{permissionGuid}`, source: 'W15', assumed: true, returns: 'Permission' },
+  permissionDelete: { method: 'DELETE', path: `${T}/permissions/{permissionGuid}`, source: 'W15', assumed: true, returns: '204' },
+  rolePermissionMapList: { method: 'GET', path: `${T}/rolepermissionmaps`, source: 'W15', assumed: true, returns: 'EnumerationResult<RolePermissionMap>' },
+  rolePermissionMapEnumerate: { method: 'POST', path: `${T}/rolepermissionmaps/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<RolePermissionMap>' },
+  rolePermissionMapCreate: { method: 'PUT', path: `${T}/rolepermissionmaps`, source: 'W15', assumed: true, returns: 'RolePermissionMap' },
+  rolePermissionMapRead: { method: 'GET', path: `${T}/rolepermissionmaps/{mapGuid}`, source: 'W15', assumed: true, returns: 'RolePermissionMap' },
+  rolePermissionMapUpdate: { method: 'PUT', path: `${T}/rolepermissionmaps/{mapGuid}`, source: 'W15', assumed: true, returns: 'RolePermissionMap' },
+  rolePermissionMapDelete: { method: 'DELETE', path: `${T}/rolepermissionmaps/{mapGuid}`, source: 'W15', assumed: true, returns: '204' },
+  userRoleAssignmentList: { method: 'GET', path: `${T}/userroleassignments`, source: 'W15', assumed: true, returns: 'EnumerationResult<UserRoleAssignment>' },
+  userRoleAssignmentEnumerate: { method: 'POST', path: `${T}/userroleassignments/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<UserRoleAssignment>' },
+  userRoleAssignmentCreate: { method: 'PUT', path: `${T}/userroleassignments`, source: 'W15', assumed: true, returns: 'UserRoleAssignment' },
+  userRoleAssignmentRead: { method: 'GET', path: `${T}/userroleassignments/{assignmentGuid}`, source: 'W15', assumed: true, returns: 'UserRoleAssignment' },
+  userRoleAssignmentUpdate: { method: 'PUT', path: `${T}/userroleassignments/{assignmentGuid}`, source: 'W15', assumed: true, returns: 'UserRoleAssignment' },
+  userRoleAssignmentDelete: { method: 'DELETE', path: `${T}/userroleassignments/{assignmentGuid}`, source: 'W15', assumed: true, returns: '204' },
+  userRoleMapList: { method: 'GET', path: `${T}/userrolemaps`, source: 'W15', assumed: true, returns: 'EnumerationResult<UserRoleMap>' },
+  userRoleMapEnumerate: { method: 'POST', path: `${T}/userrolemaps/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<UserRoleMap>' },
+  userRoleMapCreate: { method: 'PUT', path: `${T}/userrolemaps`, source: 'W15', assumed: true, returns: 'UserRoleMap' },
+  userRoleMapRead: { method: 'GET', path: `${T}/userrolemaps/{mapGuid}`, source: 'W15', assumed: true, returns: 'UserRoleMap' },
+  userRoleMapUpdate: { method: 'PUT', path: `${T}/userrolemaps/{mapGuid}`, source: 'W15', assumed: true, returns: 'UserRoleMap' },
+  userRoleMapDelete: { method: 'DELETE', path: `${T}/userrolemaps/{mapGuid}`, source: 'W15', assumed: true, returns: '204' },
+  credentialScopeAssignmentList: { method: 'GET', path: `${T}/credentialscopeassignments`, source: 'W15', assumed: true, returns: 'EnumerationResult<CredentialScopeAssignment>' },
+  credentialScopeAssignmentEnumerate: { method: 'POST', path: `${T}/credentialscopeassignments/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<CredentialScopeAssignment>' },
+  credentialScopeAssignmentCreate: { method: 'PUT', path: `${T}/credentialscopeassignments`, source: 'W15', assumed: true, returns: 'CredentialScopeAssignment' },
+  credentialScopeAssignmentRead: { method: 'GET', path: `${T}/credentialscopeassignments/{assignmentGuid}`, source: 'W15', assumed: true, returns: 'CredentialScopeAssignment' },
+  credentialScopeAssignmentUpdate: { method: 'PUT', path: `${T}/credentialscopeassignments/{assignmentGuid}`, source: 'W15', assumed: true, returns: 'CredentialScopeAssignment' },
+  credentialScopeAssignmentDelete: { method: 'DELETE', path: `${T}/credentialscopeassignments/{assignmentGuid}`, source: 'W15', assumed: true, returns: '204' },
+  auditList: { method: 'GET', path: `${T}/audit`, source: 'W15', assumed: true, returns: 'EnumerationResult<AuditRecord>' },
+  auditEnumerate: { method: 'POST', path: `${T}/audit/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<AuditRecord>' },
+  auditRead: { method: 'GET', path: `${T}/audit/{auditGuid}`, source: 'W15', assumed: true, returns: 'AuditRecord' },
+  auditDelete: { method: 'DELETE', path: `${T}/audit/{auditGuid}`, source: 'W15', assumed: true, returns: '204' },
+  auditDeleteMany: { method: 'POST', path: `${T}/audit/delete`, source: 'W15', assumed: true, returns: '{ deletedCount: number }' },
+  auditPrune: { method: 'POST', path: `${T}/audit/prune`, source: 'W15', assumed: true, returns: '{ deletedCount: number }' },
+  registryList: { method: 'GET', path: `${T}/containers`, source: 'W15', assumed: true, returns: 'EnumerationResult<FrontendContainer>' },
+  registryEnumerate: { method: 'POST', path: `${T}/containers/enumerate`, source: 'W15', assumed: true, returns: 'EnumerationResult<FrontendContainer>' },
+  registryRead: { method: 'GET', path: `${T}/containers/{containerGuid}`, source: 'W15', assumed: true, returns: 'FrontendContainer' },
+});
+
+/** Route IDs whose backing W15 route is assumed. */
+export const ASSUMED_ROUTE_IDS = Object.freeze(Object.keys(WARDEN_ROUTES).filter((id) => WARDEN_ROUTES[id].assumed));
+
+// ----------------------------------------------------------------------------------------- collections
+
+/**
+ * Standard collections, keyed by the name pages use. `scope: 'tenant'` means the path carries `{tenantGuid}`.
+ * `idParam` is the route parameter for one record; `routes` names the `WARDEN_ROUTES` entries.
+ */
+export const COLLECTIONS = Object.freeze({
+  accounts: { scope: 'system', idParam: 'accountGuid', routes: { list: 'accountList', enumerate: 'accountEnumerate', create: 'accountCreate', read: 'accountRead', update: 'accountUpdate', remove: 'accountDelete' } },
+  admins: { scope: 'system', idParam: 'adminGuid', routes: { list: 'adminList', enumerate: 'adminEnumerate', create: 'adminCreate', read: 'adminRead', update: 'adminUpdate', remove: 'adminDelete' } },
+  tenants: { scope: 'system', idParam: 'tenantGuid', routes: { list: 'tenantList', enumerate: 'tenantEnumerate', create: 'tenantCreate', read: 'tenantRead', update: 'tenantUpdate', remove: 'tenantDelete' } },
+  users: { scope: 'tenant', idParam: 'userGuid', routes: { list: 'userList', enumerate: 'userEnumerate', create: 'userCreate', read: 'userRead', update: 'userUpdate', remove: 'userDelete' } },
+  credentials: { scope: 'tenant', idParam: 'credentialGuid', routes: { list: 'credentialList', enumerate: 'credentialEnumerate', create: 'credentialCreate', read: 'credentialRead', update: 'credentialUpdate', remove: 'credentialDelete' } },
+  sessions: { scope: 'tenant', idParam: 'sessionGuid', routes: { list: 'sessionList', enumerate: 'sessionEnumerate', remove: 'sessionRevoke' } },
+  roles: { scope: 'tenant', idParam: 'roleGuid', routes: { list: 'roleList', enumerate: 'roleEnumerate', create: 'roleCreate', read: 'roleRead', update: 'roleUpdate', remove: 'roleDelete' } },
+  permissions: { scope: 'tenant', idParam: 'permissionGuid', routes: { list: 'permissionList', enumerate: 'permissionEnumerate', create: 'permissionCreate', read: 'permissionRead', update: 'permissionUpdate', remove: 'permissionDelete' } },
+  rolePermissionMaps: { scope: 'tenant', idParam: 'mapGuid', routes: { list: 'rolePermissionMapList', enumerate: 'rolePermissionMapEnumerate', create: 'rolePermissionMapCreate', read: 'rolePermissionMapRead', update: 'rolePermissionMapUpdate', remove: 'rolePermissionMapDelete' } },
+  userRoleAssignments: { scope: 'tenant', idParam: 'assignmentGuid', routes: { list: 'userRoleAssignmentList', enumerate: 'userRoleAssignmentEnumerate', create: 'userRoleAssignmentCreate', read: 'userRoleAssignmentRead', update: 'userRoleAssignmentUpdate', remove: 'userRoleAssignmentDelete' } },
+  userRoleMaps: { scope: 'tenant', idParam: 'mapGuid', routes: { list: 'userRoleMapList', enumerate: 'userRoleMapEnumerate', create: 'userRoleMapCreate', read: 'userRoleMapRead', update: 'userRoleMapUpdate', remove: 'userRoleMapDelete' } },
+  credentialScopeAssignments: { scope: 'tenant', idParam: 'assignmentGuid', routes: { list: 'credentialScopeAssignmentList', enumerate: 'credentialScopeAssignmentEnumerate', create: 'credentialScopeAssignmentCreate', read: 'credentialScopeAssignmentRead', update: 'credentialScopeAssignmentUpdate', remove: 'credentialScopeAssignmentDelete' } },
+  audit: { scope: 'tenant', idParam: 'auditGuid', routes: { list: 'auditList', enumerate: 'auditEnumerate', read: 'auditRead', remove: 'auditDelete' } },
+  auditAll: { scope: 'system', idParam: 'auditGuid', routes: { list: 'auditListAll', enumerate: 'auditEnumerateAll' } },
+  registry: { scope: 'tenant', idParam: 'containerGuid', routes: { list: 'registryList', enumerate: 'registryEnumerate', read: 'registryRead' } },
+  findings: { scope: 'system', idParam: 'id', routes: { list: 'containerFindings' } },
+});
+
+// ---------------------------------------------------------------------------------------------- client
+
+/**
+ * The Warden management client.
+ *
+ * @param {object} options See `createTransport`.
+ */
+export default class WardenApi {
+  constructor(options) {
+    this.transport = createTransport(options);
+    this.baseUrl = this.transport.baseUrl;
+  }
+
+  /**
+   * Call a route by its `WARDEN_ROUTES` ID.
+   *
+   * @param {string} routeId
+   * @param {object} [options]
+   * @param {object} [options.params] Path parameters.
+   * @param {object} [options.query]
+   * @param {*} [options.body]
+   * @param {object} [options.headers]
+   * @param {AbortSignal} [options.signal]
+   */
+  call(routeId, { params = {}, query, body, headers, signal } = {}) {
+    const route = WARDEN_ROUTES[routeId];
+    if (!route) throw new Error(`Unknown Warden route ${routeId}.`);
+    return this.transport.request(route.method, fillPath(route.path, params), {
+      query,
+      body,
+      headers,
+      signal,
+      authenticated: !route.anonymous,
+    });
+  }
+
+  // ------------------------------------------------------------------ health and OpenAPI
+
+  /** @returns {Promise<HealthReport>} */
+  health() {
+    return this.call('health');
+  }
+
+  /** @returns {Promise<ReadinessReport>} */
+  ready() {
+    return this.call('ready');
+  }
+
+  /** @returns {Promise<object>} The management API's OpenAPI document. */
+  openApi() {
+    return this.call('openApi');
+  }
+
+  // ------------------------------------------------------------------ tokens
+
+  /**
+   * Issue a session token.
+   *
+   * @param {object} login
+   * @param {'password'|'accessKey'} login.method
+   * @param {string} [login.email]
+   * @param {string} [login.password]
+   * @param {string} [login.tenantId] Sent as `x-tenant-guid`. Without it, an email and password sign in an administrator.
+   * @param {string} [login.accessKey]
+   * @param {string} [login.secretKey]
+   * @returns {Promise<TokenResponse>}
+   */
+  issueToken({ method, email, password, tenantId, accessKey, secretKey }) {
+    const headers = {};
+    if (method === 'accessKey') {
+      headers['x-access-key'] = accessKey;
+      headers['x-secret-key'] = secretKey;
+    } else {
+      headers['x-email'] = email;
+      headers['x-password'] = password;
+    }
+    if (tenantId) headers['x-tenant-guid'] = tenantId;
+    return this.call('tokenIssue', { headers });
+  }
+
+  /** @returns {Promise<TokenResponse>} */
+  refreshToken() {
+    return this.call('tokenRefresh');
+  }
+
+  /** @returns {Promise<{valid: boolean}>} */
+  validateToken() {
+    return this.call('tokenValidate');
+  }
+
+  /** @returns {Promise<WhoAmI>} */
+  tokenDetails() {
+    return this.call('tokenDetails');
+  }
+
+  /** @returns {Promise<null>} */
+  revokeToken() {
+    return this.call('tokenRevoke');
+  }
+
+  /** @returns {Promise<WhoAmI>} */
+  whoami() {
+    return this.call('whoami');
+  }
+
+  // ------------------------------------------------------------------ request history (W6)
+
+  /**
+   * One page of request history.
+   *
+   * @param {object} [filters] `method`, `statusCode`, `pathContains`, `protocol`, `userId`, `tenantId` (system
+   *   administrators), `fromUtc`, `toUtc`, plus table state for `toEnumerationQuery`.
+   */
+  async requestHistory(filters = {}) {
+    const { page, pageSize, ordering, ...rest } = filters;
+    const query = { ...toEnumerationQuery({ page, pageSize, ordering }), ...rest };
+    return toPage(await this.call('requestHistoryList', { query }));
+  }
+
+  /** @returns {Promise<RequestHistorySummary>} */
+  requestHistorySummary({ fromUtc, toUtc, bucketMinutes, ...filters }) {
+    return this.call('requestHistorySummary', { query: { fromUtc, toUtc, bucketMinutes, ...filters } });
+  }
+
+  /** @returns {Promise<RequestHistoryEntry>} */
+  requestHistoryEntry(id) {
+    return this.call('requestHistoryRead', { params: { id } });
+  }
+
+  deleteRequestHistoryEntry(id) {
+    return this.call('requestHistoryDelete', { params: { id } });
+  }
+
+  /** @returns {Promise<{deletedCount: number}>} */
+  deleteRequestHistory(filters = {}) {
+    return this.call('requestHistoryDeleteMany', { query: filters });
+  }
+
+  // ------------------------------------------------------------------ collections (W15, assumed)
+
+  /**
+   * Operations on a standard collection.
+   *
+   * @param {string} name A `COLLECTIONS` key.
+   * @param {string} [tenantId] Required for tenant-scoped collections.
+   */
+  collection(name, tenantId = null) {
+    const definition = COLLECTIONS[name];
+    if (!definition) throw new Error(`Unknown collection ${name}.`);
+    const base = definition.scope === 'tenant' ? { tenantGuid: tenantId } : {};
+    const id = (recordId) => ({ ...base, [definition.idParam]: recordId });
+    const has = (operation) => Boolean(definition.routes[operation]);
+
+    return {
+      definition,
+      has,
+      /** One page, through `GET` with query parameters. */
+      list: async (state = {}, filters = {}) =>
+        toPage(await this.call(definition.routes.list, { params: base, query: { ...toEnumerationQuery(state), ...filters } })),
+      /** One page, through `POST .../enumerate` with the query in the body. */
+      enumerate: async (state = {}, filters = {}) =>
+        toPage(await this.call(definition.routes.enumerate, { params: base, body: { ...toEnumerationQuery(state), ...filters } })),
+      read: (recordId) => this.call(definition.routes.read, { params: id(recordId) }),
+      create: (body) => this.call(definition.routes.create, { params: base, body }),
+      update: (recordId, body) => this.call(definition.routes.update, { params: id(recordId), body }),
+      remove: (recordId) => this.call(definition.routes.remove, { params: id(recordId) }),
+    };
+  }
+
+  /** @returns {Promise<CredentialSecret>} */
+  rotateCredential(tenantId, credentialId) {
+    return this.call('credentialRotate', { params: { tenantGuid: tenantId, credentialGuid: credentialId } });
+  }
+
+  /** @returns {Promise<Role>} */
+  cloneRole(tenantId, roleId, body = {}) {
+    return this.call('roleClone', { params: { tenantGuid: tenantId, roleGuid: roleId }, body });
+  }
+
+  /** @returns {Promise<Role[]>} */
+  builtInRoles(tenantId) {
+    return this.call('roleBuiltIn', { params: { tenantGuid: tenantId } });
+  }
+
+  revokeUserSessions(tenantId, userId) {
+    return this.call('userSessionsRevoke', { params: { tenantGuid: tenantId, userGuid: userId } });
+  }
+
+  /** @returns {Promise<EffectivePermissions>} */
+  effectivePermissions(tenantId, principalType, principalId) {
+    return principalType === 'Credential'
+      ? this.call('credentialPermissions', { params: { tenantGuid: tenantId, credentialGuid: principalId } })
+      : this.call('userPermissions', { params: { tenantGuid: tenantId, userGuid: principalId } });
+  }
+
+  /** @returns {Promise<{deletedCount: number}>} Body is assumed: `{ olderThanUtc }`. */
+  pruneAudit(tenantId, olderThanUtc) {
+    return this.call('auditPrune', { params: { tenantGuid: tenantId }, body: { olderThanUtc } });
+  }
+
+  /** @returns {Promise<FrontendContainer>} Body is assumed: `{ backendName, name }`. */
+  adoptContainer(tenantId, { backendName, name }) {
+    return this.call('containerAdopt', { params: { tenantGuid: tenantId }, body: { backendName, name } });
+  }
+
+  releaseContainer(tenantId, containerId) {
+    return this.call('containerRelease', { params: { tenantGuid: tenantId, containerGuid: containerId } });
+  }
+
+  /** @returns {Promise<ProxyNode[]>} */
+  proxyNodes() {
+    return this.call('proxyNodes');
+  }
+
+  /** @returns {Promise<WardenInstance[]>} */
+  proxyInstances() {
+    return this.call('proxyInstances');
+  }
+
+  drainNode(nodeId, drain = true) {
+    return this.call(drain ? 'proxyDrain' : 'proxyUndrain', { params: { nodeId } });
+  }
+
+  /** @returns {Promise<object>} Redacted settings; secrets read `[redacted]`. */
+  settings() {
+    return this.call('settingsRead');
+  }
+
+  /**
+   * Save changed settings. Send only what changed; never send `[redacted]` back.
+   * @returns {Promise<SettingsUpdateResult>}
+   */
+  updateSettings(changes) {
+    return this.call('settingsUpdate', { body: changes });
+  }
+
+  restart() {
+    return this.call('restart');
+  }
+
+  // ------------------------------------------------------------------ API Explorer
+
+  /** Run any request with the session token and return the raw `Response`. */
+  executeRaw(request) {
+    return this.transport.executeRaw(request);
+  }
+}
+
+/** The value Warden puts in place of a secret (`SettingsRedactor.Redacted`). */
+export const REDACTED = '[redacted]';

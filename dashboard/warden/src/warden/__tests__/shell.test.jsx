@@ -1,0 +1,181 @@
+/**
+ * The Warden shell end to end against a mocked management API (W16.3, W16.4, W16.7, W16.9): sign-in, session
+ * restore, role-gated navigation, the "not available on this server" state for W15 routes, and the pseudo locales.
+ */
+
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import '@testing-library/jest-dom/vitest';
+
+import i18n, { setLocale } from '../../i18n/index.js';
+import App from '../../App.jsx';
+import { SESSION_KEY, TENANT_KEY } from '../auth/AuthContext.jsx';
+
+const BASE = 'http://127.0.0.1:9000';
+
+const ADMIN = { principalType: 'Administrator', principalId: 'adm1', email: 'admin@example.com', isAdmin: true, fullAccess: true, roles: [], permissions: [], expiresUtc: '2030-01-01T00:00:00Z' };
+const VIEWER = {
+  principalType: 'User',
+  principalId: 'usr1',
+  email: 'viewer@example.com',
+  tenantId: 'ten1',
+  tenantName: 'Acme',
+  isAdmin: false,
+  isTenantAdmin: false,
+  roles: ['Reader'],
+  permissions: [{ name: 'read', type: 'Permit', resourceTypes: ['Object'], operationTypes: ['Read'], scope: 'Tenant', role: 'Reader' }],
+  expiresUtc: '2030-01-01T00:00:00Z',
+};
+
+function reply(status, json) {
+  const body = json === undefined ? '' : JSON.stringify(json);
+  return { ok: status >= 200 && status < 300, status, headers: { get: () => null }, text: async () => body };
+}
+
+/** A management API with the W1, W4, and W6 routes; every W15 route answers 404 "No route matches". */
+function mockServer({ whoami = ADMIN, login = 'ok' } = {}) {
+  return vi.fn(async (url, init = {}) => {
+    const { pathname } = new URL(url);
+    const method = init.method || 'GET';
+    if (pathname === '/config.json') return reply(404);
+    if (pathname === '/v1.0/api/health') return reply(200, { status: 'Healthy', product: 'Warden', version: '0.1.0', uptimeMs: 60_000 });
+    if (pathname === '/v1.0/api/ready') return reply(200, { ready: true, draining: false });
+    if (pathname === '/v1.0/token' && method === 'POST') {
+      return login === 'ok' ? reply(200, { token: 'tok', expiresUtc: '2030-01-01T00:00:00Z' }) : reply(401, { error: 'NotAuthorized', message: 'Invalid credentials.' });
+    }
+    if (pathname === '/v1.0/token' && method === 'DELETE') return reply(204);
+    if (pathname === '/v1.0/whoami') return reply(200, whoami);
+    if (pathname === '/v1.0/api/request-history/summary') return reply(200, { totalCount: 0, totalSuccess: 0, totalFailure: 0, buckets: [] });
+    if (pathname === '/v1.0/api/request-history') return reply(200, { objects: [], totalRecords: 0 });
+    return reply(404, { error: 'NotFound', message: `No route matches ${method} ${pathname}` });
+  });
+}
+
+function renderAt(path) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <App />
+    </MemoryRouter>,
+  );
+}
+
+function storeSession(whoami) {
+  window.localStorage.setItem(SESSION_KEY, JSON.stringify({ token: 'tok', managementUrl: BASE, dataUrl: 'http://127.0.0.1:8000', principalType: whoami.principalType }));
+}
+
+beforeEach(async () => {
+  window.localStorage.clear();
+  await i18n.changeLanguage('en');
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.localStorage.clear();
+});
+
+describe('sign-in', () => {
+  it('signs an administrator in and lands on Home with the full sidebar', async () => {
+    const fetchMock = mockServer();
+    vi.stubGlobal('fetch', fetchMock);
+    renderAt('/');
+
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'admin@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret-password' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    await waitFor(() => {
+      const nav = screen.getByRole('navigation', { name: 'Main navigation' });
+      expect(within(nav).getByText('Tenants')).toBeInTheDocument();
+      expect(within(nav).getByText('Settings')).toBeInTheDocument();
+    });
+    expect(await screen.findByText('System administrator')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument();
+
+    const tokenCall = fetchMock.mock.calls.find(([url, init]) => url.endsWith('/v1.0/token') && init.method === 'POST');
+    expect(tokenCall[1].headers['x-email']).toBe('admin@example.com');
+    expect(tokenCall[1].headers['x-password']).toBe('secret-password');
+  });
+
+  it('explains rejected credentials and stays on the login page', async () => {
+    vi.stubGlobal('fetch', mockServer({ login: 'fail' }));
+    renderAt('/');
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'admin@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'wrong' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByText('Those credentials were not accepted.')).toBeInTheDocument();
+  });
+
+  it('sends a signed-out visitor from a deep link back to login', async () => {
+    vi.stubGlobal('fetch', mockServer());
+    renderAt('/dashboard/users');
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+  });
+});
+
+describe('roles and missing routes', () => {
+  it('restores a viewer session and hides administration pages', async () => {
+    storeSession(VIEWER);
+    vi.stubGlobal('fetch', mockServer({ whoami: VIEWER }));
+    renderAt('/dashboard/home');
+
+    const nav = await screen.findByRole('navigation', { name: 'Main navigation' });
+    expect(within(nav).queryByText('Tenants')).not.toBeInTheDocument();
+    expect(within(nav).queryByText('Users')).not.toBeInTheDocument();
+    expect(within(nav).getByText('Request history')).toBeInTheDocument();
+    expect(await screen.findByText('Viewer')).toBeInTheDocument();
+  });
+
+  it('shows "not allowed" when a viewer types an administration URL', async () => {
+    storeSession(VIEWER);
+    vi.stubGlobal('fetch', mockServer({ whoami: VIEWER }));
+    renderAt('/dashboard/tenants');
+    expect(await screen.findByText('Not allowed')).toBeInTheDocument();
+  });
+
+  it('shows "not available on this server" for a W15 route', async () => {
+    storeSession(ADMIN);
+    vi.stubGlobal('fetch', mockServer());
+    renderAt('/dashboard/tenants');
+    expect(await screen.findByText('Not available on this server yet')).toBeInTheDocument();
+    expect(screen.getByText(/GET \/v1\.0\/tenants/)).toBeInTheDocument();
+  });
+
+  it('asks an administrator to choose a tenant on a tenant page', async () => {
+    storeSession(ADMIN);
+    window.localStorage.setItem(TENANT_KEY, 'null');
+    vi.stubGlobal('fetch', mockServer());
+    renderAt('/dashboard/users');
+    expect(await screen.findByText('Choose a tenant')).toBeInTheDocument();
+  });
+
+  it('shows the effective permissions of the signed-in principal', async () => {
+    storeSession(VIEWER);
+    vi.stubGlobal('fetch', mockServer({ whoami: VIEWER }));
+    renderAt('/dashboard/effective-permissions');
+    expect(await screen.findByText('Your permissions')).toBeInTheDocument();
+    expect(await screen.findByText('Reader', { selector: '.badge, span' })).toBeInTheDocument();
+  });
+});
+
+describe('pseudo locales', () => {
+  it('expands strings in en-XA with no raw keys', async () => {
+    vi.stubGlobal('fetch', mockServer());
+    setLocale('en-XA');
+    renderAt('/');
+    const buttons = await screen.findAllByRole('button', { name: /\[.*\]/ });
+    expect(buttons.length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toMatch(/warden\.[a-z]+\.[a-z]/i);
+  });
+
+  it('switches the document to right to left in ar-XB', async () => {
+    vi.stubGlobal('fetch', mockServer());
+    setLocale('ar-XB');
+    renderAt('/');
+    await screen.findAllByRole('button');
+    await waitFor(() => expect(document.documentElement.dir).toBe('rtl'));
+    expect(document.body.textContent).not.toMatch(/warden\.[a-z]+\.[a-z]/i);
+    setLocale('en');
+  });
+});
