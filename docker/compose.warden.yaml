@@ -1,0 +1,347 @@
+# PepperX.Warden: authentication, RBAC, and multitenancy in front of PepperX, highly available.
+# An edge Switchboard in front of two Warden replicas, in front of two PepperX nodes, with PostgreSQL
+# and an observability stack.
+#
+#   cd docker && docker compose -f compose.warden.yaml up -d
+#   curl http://127.0.0.1:8000/v1.0/api/ready
+#
+# Only the edge publishes ports, and the edge reaches only Warden. The nodes publish nothing: in this
+# stack a PepperX node is reachable only through Warden (WARDEN_PLAN.md D12).
+#
+#   8000  REST                     8004  MCP over TCP             3000  Warden dashboard (pending)
+#   8001  S3                       6379  RESP                     3001  Grafana (telemetry profile)
+#   8002  WebSockets               9000  Warden management API    3002  edge Switchboard dashboard
+#   8003  MCP over HTTP            9001  edge management API
+#
+#                      clients, browsers, operators
+#                                  |
+#                     edge (Switchboard, vanilla image)   L7 pass-through for HTTP,
+#                                  |                      L4 with PROXY v2 for RESP and MCP over TCP
+#                 warden (WARDEN_REPLICAS, 2 by default)  authenticate, resolve the tenant, authorize,
+#                                  |                      rewrite names, account (embedded Switchboard)
+#                  node (WARDEN_NODES, 2 by default)      PepperX, Durable mode, no ports published
+#                                  |
+#        postgres (databases pepperx, warden, edge)   extent-data volume (shared by the nodes)
+#
+# "warden" and "node" are scalable services. The edge resolves the name "warden" into one origin
+# instance per replica, and each Warden replica resolves "node" the same way, so
+#
+#   docker compose -f compose.warden.yaml up -d --scale warden=3 --scale node=3
+#
+# needs no configuration change. Every published port, image, key, and replica count comes from
+# docker/.env (the WARDEN_* variables); override any of them in the shell or with --env-file.
+# docker/README.md ("PepperX.Warden") lists the services, ports, and credentials.
+#
+# The keys and passwords in this stack are public development defaults. Change every one of them
+# before the stack is reachable by anyone else.
+#
+# Compose profiles (COMPOSE_PROFILES in .env):
+#   telemetry   otel-collector, Prometheus, Tempo, Loki, and Grafana, as in compose.yaml. Grafana adds a
+#               PepperX.Warden folder. Leave it out to send OTLP elsewhere (WARDEN_OTLP_ENDPOINT,
+#               PEPPERX_OTLP_ENDPOINT) or to run without telemetry.
+#   dashboard   the Warden dashboard. Its image does not exist until WARDEN_PLAN.md W16 ships, so the
+#               profile stays off and the edge's port 3000 answers 502 until then.
+
+name: ${WARDEN_PROJECT_NAME:-pepperx-warden}
+
+services:
+
+  # PostgreSQL: PepperX's metadata (database pepperx), Warden's identity, audit, request history, and
+  # leases (database warden), and the edge Switchboard's configuration (database edge). The last two
+  # are created by warden/postgres-init/10-warden.sql on a fresh volume. Not published; inspect it with
+  #   docker exec -it pepperx-warden-postgres psql -U warden -d warden
+  postgres:
+    image: postgres:17
+    container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pepperx
+      POSTGRES_PASSWORD: pepperx
+      POSTGRES_DB: pepperx
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./warden/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pepperx -d pepperx"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - pepperx-warden
+
+  # PepperX nodes (Durable mode), reachable only by Warden. Container names are chosen by compose:
+  # <project>-node-<n>. Warden needs a PepperX server with WARDEN_PLAN.md P1 to P6 (newer than v0.2.0):
+  # container selection by name over RESP, and PROXY v2 and forwarded addresses from Warden.
+  node:
+    image: ${WARDEN_NODE_IMAGE:-jchristn77/pepperx-server}:${WARDEN_NODE_VERSION:-v0.2.0}
+    restart: unless-stopped
+    deploy:
+      replicas: ${WARDEN_NODES:-2}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+        required: false
+    environment:
+      PEPPERX_TELEMETRY_ENABLED: "${PEPPERX_TELEMETRY_ENABLED:-true}"
+      PEPPERX_TELEMETRY_OTLP_ENDPOINT: "${PEPPERX_OTLP_ENDPOINT:-http://otel-collector:4317}"
+      PEPPERX_TELEMETRY_OTLP_PROTOCOL: "${PEPPERX_OTLP_PROTOCOL:-grpc}"
+    volumes:
+      # One settings file for every node: config/node.json plus trust for Warden's forwarded client
+      # addresses (HTTP) and PROXY v2 headers (RESP, MCP over TCP) from the compose network.
+      - ./warden/node.json:/app/pepperx.json
+      # Every node mounts the same extent volume: any node must be able to serve any object.
+      - extent-data:/app/data/extents
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/v1.0/api/health"]
+      interval: 5s
+      timeout: 5s
+      start_period: 20s
+      retries: 2
+    networks:
+      - pepperx-warden
+
+  # PepperX.Warden replicas. Each one runs the management API on 9000 and an embedded Switchboard with
+  # the six data-plane listeners (8000 to 8004, 6379); origins are the "node" service. Every replica
+  # reads the same settings file and shares the token and secret keys (from .env), so a token issued
+  # by one replica is accepted by the other. Singleton jobs are coordinated with database leases.
+  warden:
+    image: ${WARDEN_IMAGE:-jchristn77/pepperx-warden}:${WARDEN_VERSION:-v0.2.0}
+    restart: unless-stopped
+    deploy:
+      replicas: ${WARDEN_REPLICAS:-2}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      node:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+        required: false
+    environment:
+      # Development keys from .env. Both are base64 of 32 bytes that spell out "not for production".
+      PEPPERX_WARDEN_AUTH_TOKEN_KEY: "${WARDEN_TOKEN_KEY:-ZGV2LXRva2VuLWtleS1ub3QtZm9yLXByb2R1Y3Rpb24=}"
+      PEPPERX_WARDEN_AUTH_SECRET_KEY: "${WARDEN_SECRET_KEY:-ZGV2LXNlY3JldGtleS1ub3QtZm9yLXByb2R1Y3Rpb24=}"
+      # Bootstrap administrator API key (AUTHENTICATION.md); empty for none.
+      PEPPERX_WARDEN_ADMIN_API_KEY: "${WARDEN_ADMIN_API_KEY:-pepperx-warden-dev-admin-key-not-for-production}"
+      # Where Warden sends OTLP metrics and traces. Empty turns export off.
+      PEPPERX_WARDEN_OTLP_ENDPOINT: "${WARDEN_OTLP_ENDPOINT-http://otel-collector:4317}"
+    volumes:
+      # Read-write, like the nodes' file, so settings saved through the management API persist.
+      - ./warden/warden.json:/app/warden.json
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      # Readiness, not liveness: the database, at least one healthy node, and not draining. The edge
+      # checks the same URL, so a replica that is not ready receives no traffic.
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:9000/v1.0/api/ready"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 2
+    networks:
+      - pepperx-warden
+
+  # The edge: the vanilla Switchboard image and the only service that publishes ports. HTTP endpoints
+  # pass through to "warden" (health-checked at /v1.0/api/ready); RESP and MCP over TCP are TCP
+  # endpoints that send PROXY v2 to Warden. Configuration in warden/edge/sb.json.
+  edge:
+    image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.0.0}
+    container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-edge
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      warden:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+        required: false
+    ports:
+      - "${WARDEN_REST_PORT:-8000}:8000"                     # REST
+      - "${WARDEN_S3_PORT:-8001}:8001"                       # S3
+      - "${WARDEN_WS_PORT:-8002}:8002"                       # WebSockets
+      - "${WARDEN_MCP_HTTP_PORT:-8003}:8003"                 # MCP over HTTP
+      - "${WARDEN_MCP_TCP_PORT:-8004}:8004"                  # MCP over TCP
+      - "${WARDEN_RESP_PORT:-6379}:6379"                     # RESP
+      - "${WARDEN_MANAGEMENT_PORT:-9000}:9000"               # Warden management API
+      - "${WARDEN_EDGE_MANAGEMENT_PORT:-9001}:9001"          # edge Switchboard management API
+      - "${WARDEN_DASHBOARD_PORT:-3000}:3000"                # Warden dashboard
+      - "${WARDEN_GRAFANA_PORT:-3001}:3001"                  # Grafana
+      - "${WARDEN_EDGE_UI_PORT:-3002}:3002"                  # edge Switchboard dashboard
+    volumes:
+      - ./warden/edge/sb.json:/app/sb.json:ro
+      - edge-logs:/app/logs
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      # The image's own check: the liveness URL Switchboard writes at startup.
+      test: ["CMD-SHELL", "curl -fsk \"$$(cat /tmp/switchboard-health-url 2>/dev/null || echo http://127.0.0.1:9001/_sb/health)\" || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 2
+    networks:
+      - pepperx-warden
+
+  # The edge Switchboard's dashboard, served through the edge on 3002. Sign in with the edge management
+  # URL (http://127.0.0.1:9001) and the edge admin token.
+  edge-ui:
+    image: ${SWITCHBOARD_UI_IMAGE:-jchristn77/switchboard-ui}:${SWITCHBOARD_VERSION:-v7.0.0}
+    container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-edge-ui
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:80/"]
+      interval: 5s
+      timeout: 5s
+      retries: 2
+    networks:
+      - pepperx-warden
+
+  # The Warden dashboard (WARDEN_PLAN.md W16), served through the edge on 3000. Pending: the image is
+  # built by build-warden-dashboard.sh once W16 ships, and the "dashboard" profile turns it on.
+  warden-dashboard:
+    profiles: ["dashboard"]
+    image: ${WARDEN_DASHBOARD_IMAGE:-jchristn77/pepperx-warden-dashboard}:${WARDEN_VERSION:-v0.2.0}
+    container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-dashboard
+    restart: unless-stopped
+    environment:
+      # Pre-filled on the sign-in screen: the edge's management port. The browser resolves it.
+      WARDEN_SERVER_URL: "${WARDEN_DASHBOARD_SERVER_URL:-http://127.0.0.1:9000}"
+    networks:
+      - pepperx-warden
+
+  # ---------------------------------------------------------------------------------------------------
+  # Observability (the "telemetry" profile), pinned to the versions compose.yaml uses. The nodes, the
+  # Warden replicas, and the edge push OTLP to the collector, which feeds metrics to Prometheus, traces
+  # to Tempo, and logs to Loki. Grafana is served through the edge on 3001 with the PepperX.Warden,
+  # PepperX, and Switchboard folders. None of these publish ports. The collector image has no shell, so
+  # it has no healthcheck; the services that export to it wait for it to start.
+  # ---------------------------------------------------------------------------------------------------
+
+  otel-collector:
+    profiles: ["telemetry"]
+    image: otel/opentelemetry-collector-contrib:0.115.1
+    container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-otel-collector
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      tempo:
+        condition: service_healthy
+      loki:
+        condition: service_started
+    networks:
+      - pepperx-warden
+
+  prometheus:
+    profiles: ["telemetry"]
+    image: prom/prometheus:v3.1.0
+    container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-prometheus
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yaml"
+      - "--storage.tsdb.retention.time=15d"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./prometheus/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      # The image has wget, not curl.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 2
+    networks:
+      - pepperx-warden
+
+  tempo:
+    profiles: ["telemetry"]
+    image: grafana/tempo:2.7.0
+    container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-tempo
+    restart: unless-stopped
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3200/ready"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 2
+    networks:
+      - pepperx-warden
+
+  loki:
+    profiles: ["telemetry"]
+    image: grafana/loki:3.3.2
+    container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-loki
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes:
+      - ./loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki-data:/loki
+    healthcheck:
+      # Loki reports ready only after its ingester settles (about 15 seconds), so the collector waits
+      # for it to start, not to be ready; the collector retries its exports meanwhile.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3100/ready"]
+      interval: 5s
+      timeout: 5s
+      start_period: 60s
+      retries: 2
+    networks:
+      - pepperx-warden
+
+  grafana:
+    profiles: ["telemetry"]
+    image: grafana/grafana:11.4.0
+    container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-grafana
+    restart: unless-stopped
+    environment:
+      # Default credentials. Change them for anything but a local stack.
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_DEFAULT_THEME: dark
+      GF_INSTALL_PLUGINS: ""
+    volumes:
+      # The shared datasources, and this stack's own dashboard providers: the PepperX.Warden folder plus
+      # the PepperX and Switchboard folders compose.yaml provisions.
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./warden/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      tempo:
+        condition: service_healthy
+      loki:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 2
+    networks:
+      - pepperx-warden
+
+volumes:
+  postgres-data:
+  extent-data:
+  edge-logs:
+  prometheus-data:
+  tempo-data:
+  loki-data:
+  grafana-data:
+
+networks:
+  pepperx-warden:
+    name: ${WARDEN_PROJECT_NAME:-pepperx-warden}
+    driver: bridge
