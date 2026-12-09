@@ -23,6 +23,7 @@ namespace PepperX.Warden.Server.DataPlane
     {
         private readonly ConcurrentDictionary<string, Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>>> _Handlers = new ConcurrentDictionary<string, Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>>>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, Func<GatewayResponseContext, CancellationToken, Task>> _Transforms = new ConcurrentDictionary<string, Func<GatewayResponseContext, CancellationToken, Task>>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, Func<GatewayEventStreamContext, CancellationToken, Task>> _EventTransforms = new ConcurrentDictionary<string, Func<GatewayEventStreamContext, CancellationToken, Task>>(StringComparer.Ordinal);
         private readonly TokenApi? _Tokens;
         private readonly HealthRoutes? _Health;
         private readonly WardenSerializer _Serializer = new WardenSerializer();
@@ -61,6 +62,35 @@ namespace PepperX.Warden.Server.DataPlane
             ArgumentException.ThrowIfNullOrEmpty(key);
             ArgumentNullException.ThrowIfNull(transform);
             _Transforms[key] = transform;
+        }
+
+        /// <summary>
+        /// Register or replace a surface's server-sent event transform (SB-E5 <c>EventStream</c>), run for each event of
+        /// a stream whose decision asked for <c>EventStream</c>.
+        /// </summary>
+        /// <param name="key">Handler key from <see cref="DataPlaneIds"/>.</param>
+        /// <param name="transform">Transform.</param>
+        public void RegisterEventTransform(string key, Func<GatewayEventStreamContext, CancellationToken, Task> transform)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(key);
+            ArgumentNullException.ThrowIfNull(transform);
+            _EventTransforms[key] = transform;
+        }
+
+        /// <summary>
+        /// The <c>TransformEvent</c> callback: dispatches by handler key to the surface's event transform. An event of a
+        /// surface without one is dropped (fails closed): only a surface that asked for <c>EventStream</c> gets here.
+        /// </summary>
+        /// <param name="context">Event context.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A task.</returns>
+        public Task TransformEventAsync(GatewayEventStreamContext context, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            Func<GatewayEventStreamContext, CancellationToken, Task>? transform;
+            if (_EventTransforms.TryGetValue(context.HandlerKey ?? String.Empty, out transform)) return transform(context, token);
+            context.Drop();
+            return Task.CompletedTask;
         }
 
         /// <summary>

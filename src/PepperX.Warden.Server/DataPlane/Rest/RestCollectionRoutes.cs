@@ -69,7 +69,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
             List<FrontendContainer> all = await _Surface.TenantContainersAsync(context.TenantId!, token).ConfigureAwait(false);
             List<FrontendContainer> readable = await _Surface.PermittedAsync(context, decision.Bypass, all, ResourceTypeEnum.Object, OperationTypeEnum.Read, false, token).ConfigureAwait(false);
-            List<FrontendContainer> selected = Select(readable, names);
+            List<FrontendContainer> selected = ContainerSelection.Select(readable, names);
             if (selected.Count == 0) return _Surface.DeniedNone(state, context, scope, "the caller can read none of the named containers");
 
             JsonArray backends = new JsonArray();
@@ -118,7 +118,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             string? many = query.Get("containers");
             if (!String.IsNullOrEmpty(many))
             {
-                selected = Select(readable, new List<string>(many.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
+                selected = ContainerSelection.Select(readable, new List<string>(many.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
             }
             else if (single != null)
             {
@@ -140,7 +140,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             foreach (FrontendContainer container in selected) state.Touch(container);
             if (single != null) state.Touch(single);
             Dictionary<string, string> replace = new Dictionary<string, string>(StringComparer.Ordinal);
-            replace["containers"] = Join(selected);
+            replace["containers"] = ContainerSelection.JoinBackendNames(selected);
             if (single != null) replace["container"] = single.BackendName;
             state.Mode = RestRewriteModeEnum.Json;
             return _Surface.Forward(state, context, path, RebuildQuery(query, replace), true);
@@ -183,11 +183,11 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             if (names != null && names.Count > _MaxNames) return _Surface.Error(state, context, 400, "BadRequest", "Containers accepts at most 1000 names.");
             List<FrontendContainer> all = await _Surface.TenantContainersAsync(context.TenantId!, token).ConfigureAwait(false);
             List<FrontendContainer> readable = await _Surface.PermittedAsync(context, decision.Bypass, all, ResourceTypeEnum.Backup, OperationTypeEnum.Read, true, token).ConfigureAwait(false);
-            List<FrontendContainer> selected = Select(readable, names);
+            List<FrontendContainer> selected = ContainerSelection.Select(readable, names);
             FrontendContainer? single = null;
             if (!String.IsNullOrEmpty(singleName))
             {
-                single = Find(readable, singleName);
+                single = ContainerSelection.Find(readable, singleName);
                 List<FrontendContainer> narrowed = new List<FrontendContainer>();
                 if (single != null && selected.Contains(single)) narrowed.Add(single);
                 selected = narrowed;
@@ -210,7 +210,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             }
 
             Dictionary<string, string> replace = new Dictionary<string, string>(StringComparer.Ordinal);
-            replace["containers"] = Join(selected);
+            replace["containers"] = ContainerSelection.JoinBackendNames(selected);
             replace["container"] = String.Empty;
             return _Surface.Forward(state, context, "/v1.0/backups", RebuildQuery(RestSurface.Query(gateway), replace), true);
         }
@@ -339,7 +339,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         private async Task<RestResolution> RequireAsync(RestRequestState state, RequestContext context, OperationScope scope, List<FrontendContainer> all, string name, CancellationToken token)
         {
             RestResolution resolution = new RestResolution();
-            FrontendContainer? container = Find(all, name);
+            FrontendContainer? container = ContainerSelection.Find(all, name);
             AuthorizationDecision decision = await _Surface.AuthorizeAsync(context, scope, container?.Id, token).ConfigureAwait(false);
             if (!decision.IsPermitted) resolution.Refusal = _Surface.Denied(state, context, scope, decision);
             else if (container == null) resolution.Refusal = NotFound(state, context, "The container does not exist.");
@@ -356,44 +356,6 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         {
             int? max = RestPayload.GetInt(body, "MaxResults");
             if (max != null && max.Value > _Surface.Options.MaxListResults) RestPayload.Set(body, "MaxResults", _Surface.Options.MaxListResults);
-        }
-
-        private static List<FrontendContainer> Select(List<FrontendContainer> permitted, List<string>? names)
-        {
-            if (names == null || names.Count == 0) return permitted;
-            Dictionary<string, FrontendContainer> byName = new Dictionary<string, FrontendContainer>(StringComparer.Ordinal);
-            foreach (FrontendContainer container in permitted) byName[container.Name] = container;
-            List<FrontendContainer> selected = new List<FrontendContainer>();
-            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (string name in names)
-            {
-                FrontendContainer? container;
-                if (seen.Add(name) && byName.TryGetValue(name, out container)) selected.Add(container);
-            }
-
-            return selected;
-        }
-
-        private static FrontendContainer? Find(List<FrontendContainer> containers, string name)
-        {
-            foreach (FrontendContainer container in containers)
-            {
-                if (String.Equals(container.Name, name, StringComparison.Ordinal)) return container;
-            }
-
-            return null;
-        }
-
-        private static string Join(List<FrontendContainer> containers)
-        {
-            StringBuilder sb = new StringBuilder();
-            foreach (FrontendContainer container in containers)
-            {
-                if (sb.Length > 0) sb.Append(',');
-                sb.Append(container.BackendName);
-            }
-
-            return sb.ToString();
         }
 
         private static string RebuildQuery(NameValueCollection query, Dictionary<string, string> replace)

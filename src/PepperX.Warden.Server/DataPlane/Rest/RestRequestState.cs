@@ -8,9 +8,10 @@ namespace PepperX.Warden.Server.DataPlane.Rest
     /// <summary>
     /// What a REST decision hands to its response transform and to request history (the decision <c>State</c>): the
     /// tenant and principal, the frontend path, the rewrite mode, and every container the response may name (backend
-    /// name to frontend view). Not thread-safe; one per request.
+    /// name to frontend view). The MCP over HTTP surface extends it, so the shared container helpers serve both. Not
+    /// thread-safe; one per request.
     /// </summary>
-    public sealed class RestRequestState : RequestHistoryState
+    public class RestRequestState : RequestHistoryState
     {
         /// <summary>
         /// Request type from the operation scope map, or null before classification.

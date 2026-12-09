@@ -133,7 +133,22 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// <param name="resourceId">Frontend container ID, or null.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The decision. Never null.</returns>
-        public async Task<AuthorizationDecision> AuthorizeAsync(RequestContext context, OperationScope scope, string? resourceId, CancellationToken token)
+        public Task<AuthorizationDecision> AuthorizeAsync(RequestContext context, OperationScope scope, string? resourceId, CancellationToken token)
+        {
+            return AuthorizeAsync(context, scope, resourceId, ProtocolEnum.Rest, token);
+        }
+
+        /// <summary>
+        /// Authorize, with the stage span and metrics labeled for a surface. Denials are audited by the evaluator's
+        /// sink.
+        /// </summary>
+        /// <param name="context">Request.</param>
+        /// <param name="scope">Operation.</param>
+        /// <param name="resourceId">Frontend container ID, or null.</param>
+        /// <param name="protocol">The surface the request arrived on, for telemetry.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The decision. Never null.</returns>
+        public async Task<AuthorizationDecision> AuthorizeAsync(RequestContext context, OperationScope scope, string? resourceId, ProtocolEnum protocol, CancellationToken token)
         {
             Stopwatch watch = Stopwatch.StartNew();
             AuthorizationDecision decision;
@@ -142,7 +157,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 decision = await Authorization.AuthorizeAsync(context, scope, resourceId, token).ConfigureAwait(false);
             }
 
-            WardenTelemetry.RecordStage(ProtocolEnum.Rest, RequestStageEnum.Authorize, watch.Elapsed.TotalSeconds);
+            WardenTelemetry.RecordStage(protocol, RequestStageEnum.Authorize, watch.Elapsed.TotalSeconds);
             WardenTelemetry.RecordAuthorization(decision.Result, scope.RequestType);
             return decision;
         }
@@ -397,6 +412,23 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// <returns>The decision. Never null.</returns>
         public GatewayDecision DeniedNone(RestRequestState state, RequestContext context, OperationScope scope, string reason)
         {
+            AuthorizationDecision decision = RecordDenial(context, scope, reason);
+            return Denied(state, context, scope, decision);
+        }
+
+        /// <summary>
+        /// Record a denial Warden decided without the evaluator (the caller can reach none of the containers it named, an
+        /// MCP session that belongs to someone else): the request context is filled, the denial audited and counted.
+        /// </summary>
+        /// <param name="context">Request.</param>
+        /// <param name="scope">Operation.</param>
+        /// <param name="reason">Reason.</param>
+        /// <returns>The implicit denial. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> or <paramref name="scope"/> is null.</exception>
+        public AuthorizationDecision RecordDenial(RequestContext context, OperationScope scope, string reason)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            ArgumentNullException.ThrowIfNull(scope);
             AuthorizationDecision decision = AuthorizationDecision.Deny(PepperX.Warden.Core.Enums.AuthorizationResultEnum.DeniedImplicit, reason);
             context.RequestType = scope.RequestType;
             context.Authorization.ResourceType = scope.ResourceType;
@@ -412,7 +444,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             }
 
             WardenTelemetry.RecordAuthorization(decision.Result, scope.RequestType);
-            return Denied(state, context, scope, decision);
+            return decision;
         }
 
         /// <summary>

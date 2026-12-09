@@ -94,6 +94,56 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         }
 
         /// <summary>
+        /// Rewrite a parsed JSON node in place, with the rules of <see cref="RewriteJson"/>. A string scalar cannot be
+        /// changed in place, so the node to keep is returned.
+        /// </summary>
+        /// <param name="node">Node, or null.</param>
+        /// <param name="containers">Backend name to the tenant's view, for every container the node may show.</param>
+        /// <param name="dropUnmapped">Drop array elements that name a backend container outside <paramref name="containers"/>.</param>
+        /// <returns>The node to keep: <paramref name="node"/> rewritten in place, or a new string value. Null when
+        /// <paramref name="node"/> is null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="containers"/> is null.</exception>
+        public JsonNode? RewriteNode(JsonNode? node, IReadOnlyDictionary<string, RestContainerRef> containers, bool dropUnmapped)
+        {
+            ArgumentNullException.ThrowIfNull(containers);
+            if (node == null) return null;
+            JsonValue? scalar = node as JsonValue;
+            if (scalar != null)
+            {
+                string? s = StringOf(scalar);
+                if (s == null) return node;
+                RestContainerRef? view;
+                if (containers.TryGetValue(s, out view)) return JsonValue.Create(view.Name);
+                if (LooksLikeBackend(s)) return JsonValue.Create(String.Empty);
+                string embedded = RewriteText(s, containers);
+                return ReferenceEquals(embedded, s) ? node : JsonValue.Create(embedded);
+            }
+
+            Visit(node, containers, dropUnmapped);
+            return node;
+        }
+
+        /// <summary>
+        /// Whether every backend-shaped name in a text is one of <paramref name="containers"/>: false when the text names
+        /// a backend container the caller may not see. Used to drop whole events rather than blank them.
+        /// </summary>
+        /// <param name="text">Text, or null.</param>
+        /// <param name="containers">Backend name to the tenant's view.</param>
+        /// <returns>True when nothing foreign is named.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="containers"/> is null.</exception>
+        public bool AllMapped(string? text, IReadOnlyDictionary<string, RestContainerRef> containers)
+        {
+            ArgumentNullException.ThrowIfNull(containers);
+            if (String.IsNullOrEmpty(text) || text.IndexOf(_Prefix, StringComparison.Ordinal) < 0) return true;
+            foreach (Match match in _Embedded.Matches(text))
+            {
+                if (!containers.ContainsKey(match.Value)) return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
         /// Rewrite free text (an error body that may not be JSON, a header value): mapped backend names become frontend
         /// names and any other backend-shaped name becomes <see cref="Hidden"/>.
         /// </summary>

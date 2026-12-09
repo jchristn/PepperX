@@ -294,6 +294,7 @@ namespace PepperX.Warden.Server.DataPlane
             callbacks.HookTimeoutMs = _Settings.DataPlane.HookTimeoutMs;
             callbacks.DecideRequest = Gate.DecideAsync;
             callbacks.TransformResponse = Gate.TransformAsync;
+            callbacks.TransformEvent = Gate.TransformEventAsync;
             foreach (KeyValuePair<string, IWebSocketInterceptorFactory> kv in _Interceptors) callbacks.WebSocketInterceptors[kv.Key] = kv.Value;
             foreach (KeyValuePair<string, ITcpSessionHandlerFactory> kv in _TcpHandlers) callbacks.TcpSessionHandlers[kv.Key] = kv.Value;
             callbacks.RequestCompleted = OnRequestCompleted;
