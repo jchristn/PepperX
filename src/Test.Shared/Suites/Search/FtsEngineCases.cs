@@ -555,7 +555,14 @@ namespace Test.Shared.Suites.Search
 
         #region Harness
 
-        private static void Both(List<TestCaseDescriptor> cases, string id, string name, Func<FtsEnv, CancellationToken, Task> body)
+        /// <summary>
+        /// Add a case twice: on the Memory engine and on two Durable nodes (skipped without PostgreSQL).
+        /// </summary>
+        /// <param name="cases">Case list.</param>
+        /// <param name="id">Case id; the targets add -Memory and -Durable.</param>
+        /// <param name="name">Display name.</param>
+        /// <param name="body">Body.</param>
+        internal static void Both(List<TestCaseDescriptor> cases, string id, string name, Func<FtsEnv, CancellationToken, Task> body)
         {
             cases.Add(FtsKit.Async(id + "-Memory", "[Memory] " + name, async ct =>
             {

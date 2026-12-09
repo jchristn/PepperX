@@ -272,6 +272,16 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
             return sb.ToString();
         }
 
+        /// <summary>
+        /// Append the value's <see cref="DistinctKey"/> to a builder.
+        /// </summary>
+        /// <param name="sb">Builder.</param>
+        public void AppendDistinctKey(StringBuilder sb)
+        {
+            if (sb == null) throw new ArgumentNullException(nameof(sb));
+            AppendKey(sb);
+        }
+
         /// <inheritdoc/>
         public override string ToString()
         {

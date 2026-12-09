@@ -241,7 +241,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
         protected async Task<Dictionary<string, SearchLoadedDocument>> LoadManyAsync(DataTypeContext context, IReadOnlyList<string> keys, HashSet<string>? hashFields, CancellationToken token)
         {
             if (keys.Count <= _LoadBatchSize) return await LoadAsync(context, keys, hashFields, token).ConfigureAwait(false);
-            Dictionary<string, SearchLoadedDocument> all = new Dictionary<string, SearchLoadedDocument>(StringComparer.Ordinal);
+            Dictionary<string, SearchLoadedDocument> all = new Dictionary<string, SearchLoadedDocument>(keys.Count, StringComparer.Ordinal);
             for (int i = 0; i < keys.Count; i += _LoadBatchSize)
             {
                 List<string> batch = new List<string>();

@@ -83,9 +83,12 @@ namespace PepperX.Core.DataTypes.Search.Engine
         }
 
         /// <summary>
-        /// The hash fields a pipeline can read from documents: the properties of GROUPBY, reducers, LOAD, and
-        /// SORTBY (APPLY and FILTER read only pipeline and sortable properties), as stored field names. Null when
-        /// it needs whole documents (<c>LOAD *</c> or a JSON index).
+        /// The hash fields a pipeline can read from documents, as stored field names: what <c>LOAD</c> names, and
+        /// the properties of <c>GROUPBY</c>, reducers, and <c>SORTBY</c> that load implicitly. A SORTABLE schema
+        /// field is left out unless <c>LOAD</c> names it, because those steps read it from the index (as Redis reads
+        /// its sorting vector); <c>APPLY</c> and <c>FILTER</c> read only pipeline and SORTABLE properties, so they
+        /// add nothing. Null when the pipeline needs whole documents (<c>LOAD *</c> or a JSON index); an empty set
+        /// when it needs none.
         /// </summary>
         /// <param name="definition">Index definition.</param>
         /// <param name="steps">Steps.</param>
@@ -100,31 +103,32 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 {
                     case SearchPipelineStepTypeEnum.Load:
                         if (s.LoadAll) return null;
-                        foreach (SearchLoadField lf in s.LoadFields) AddDocumentField(definition, fields, lf.Path);
+                        foreach (SearchLoadField lf in s.LoadFields) AddDocumentField(definition, fields, lf.Path, false);
                         break;
                     case SearchPipelineStepTypeEnum.GroupBy:
-                        foreach (string p in s.GroupProperties) AddDocumentField(definition, fields, p);
+                        foreach (string p in s.GroupProperties) AddDocumentField(definition, fields, p, true);
                         foreach (PepperX.Core.DataTypes.Search.SearchReducer rd in s.Reducers)
                         {
-                            foreach (string a in rd.Arguments) AddDocumentField(definition, fields, a);
+                            foreach (string a in rd.Arguments) AddDocumentField(definition, fields, a, true);
                         }
                         break;
                     case SearchPipelineStepTypeEnum.Apply:
                     case SearchPipelineStepTypeEnum.Filter:
                         break;
                     default:
-                        foreach (SearchSortKey k in s.SortKeys) AddDocumentField(definition, fields, k.Name);
+                        foreach (SearchSortKey k in s.SortKeys) AddDocumentField(definition, fields, k.Name, true);
                         break;
                 }
             }
             return fields;
         }
 
-        private static void AddDocumentField(SearchIndexDefinition definition, HashSet<string> fields, string property)
+        private static void AddDocumentField(SearchIndexDefinition definition, HashSet<string> fields, string property, bool sortableFromIndex)
         {
             string name = Strip(property);
             if (name.Length == 0 || name == "__key" || name == "__score") return;
             SearchFieldDefinition? field = definition.GetField(name);
+            if (field != null && field.Sortable && sortableFromIndex) return;
             fields.Add(field != null ? field.Path : name);
         }
 
@@ -424,13 +428,34 @@ namespace PepperX.Core.DataTypes.Search.Engine
             }
             Dictionary<string, KeyValuePair<AggregateRow, object[]>> groups = new Dictionary<string, KeyValuePair<AggregateRow, object[]>>(StringComparer.Ordinal);
             List<string> order = new List<string>();
+            AggValue[] values = new AggValue[fields.Count];
+            StringBuilder sb = new StringBuilder();
             foreach (AggregateRow row in rows)
             {
+                // A row whose group values are all scalars falls in exactly one group; its key is built in one
+                // reused builder (the same text as joining each value's distinct key with U+0001).
+                bool scalar = true;
+                for (int i = 0; i < fields.Count; i++)
+                {
+                    AggValue v = row.Get(fields[i]) ?? AggValue.NullValue;
+                    if (v.Kind == PepperX.Core.DataTypes.Search.Aggregate.SearchValueKindEnum.Array) scalar = false;
+                    values[i] = v;
+                }
+                if (scalar)
+                {
+                    sb.Clear();
+                    for (int i = 0; i < values.Length; i++)
+                    {
+                        if (i > 0) sb.Append('\u0001');
+                        values[i].AppendDistinctKey(sb);
+                    }
+                    AddToGroup(groups, order, sb.ToString(), fields, values, reducers, row);
+                    continue;
+                }
                 List<List<AggValue>> combos = new List<List<AggValue>>();
                 combos.Add(new List<AggValue>());
-                foreach (string f in fields)
+                foreach (AggValue v in values)
                 {
-                    AggValue v = row.Get(f) ?? AggValue.NullValue;
                     List<AggValue> choices = new List<AggValue>();
                     if (v.Kind == PepperX.Core.DataTypes.Search.Aggregate.SearchValueKindEnum.Array && v.Items!.Count > 0) choices.AddRange(v.Items);
                     else choices.Add(v.Kind == PepperX.Core.DataTypes.Search.Aggregate.SearchValueKindEnum.Array ? AggValue.NullValue : v);
@@ -450,19 +475,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 {
                     List<string> parts = new List<string>();
                     foreach (AggValue v in combo) parts.Add(v.DistinctKey());
-                    string key = String.Join("\u0001", parts);
-                    KeyValuePair<AggregateRow, object[]> g;
-                    if (!groups.TryGetValue(key, out g))
-                    {
-                        AggregateRow outRow = new AggregateRow();
-                        for (int i = 0; i < fields.Count; i++) outRow.Set(fields[i], combo[i]);
-                        object[] states = new object[reducers.Count];
-                        for (int i = 0; i < states.Length; i++) states[i] = reducers[i].CreateState();
-                        g = new KeyValuePair<AggregateRow, object[]>(outRow, states);
-                        groups[key] = g;
-                        order.Add(key);
-                    }
-                    for (int i = 0; i < reducers.Count; i++) reducers[i].Add(g.Value[i], row);
+                    AddToGroup(groups, order, String.Join("\u0001", parts), fields, combo, reducers, row);
                 }
             }
             List<AggregateRow> ret = new List<AggregateRow>();
@@ -476,6 +489,22 @@ namespace PepperX.Core.DataTypes.Search.Engine
             Names = new List<string>(fields);
             foreach (string a in aliases) AddName(a);
             return ret;
+        }
+
+        private static void AddToGroup(Dictionary<string, KeyValuePair<AggregateRow, object[]>> groups, List<string> order, string key, List<string> fields, IReadOnlyList<AggValue> combo, List<AggReducer> reducers, AggregateRow row)
+        {
+            KeyValuePair<AggregateRow, object[]> g;
+            if (!groups.TryGetValue(key, out g))
+            {
+                AggregateRow outRow = new AggregateRow();
+                for (int i = 0; i < fields.Count; i++) outRow.Set(fields[i], combo[i]);
+                object[] states = new object[reducers.Count];
+                for (int i = 0; i < states.Length; i++) states[i] = reducers[i].CreateState();
+                g = new KeyValuePair<AggregateRow, object[]>(outRow, states);
+                groups[key] = g;
+                order.Add(key);
+            }
+            for (int i = 0; i < reducers.Count; i++) reducers[i].Add(g.Value[i], row);
         }
 
         private List<AggregateRow> RunArrange(SearchPipelineStep step, List<AggregateRow> rows, ref bool blocked)
