@@ -269,7 +269,38 @@ namespace Test.Shared.Suites.Search
             new string[] { "T-FTS-P30", "attributes in queries", Docs +
                 "FT.SEARCH {p}i \"(hello)=>{$weight:5.0} | world\" WITHSCORES NOCONTENT\n" +
                 "FT.SEARCH {p}i \"(quick fox)=>{$slop:1; $inorder:true}\" NOCONTENT\n" +
-                "FT.SEARCH {p}i \"(fox quick)=>{$slop:3; $inorder:true}\" NOCONTENT\n" }
+                "FT.SEARCH {p}i \"(fox quick)=>{$slop:3; $inorder:true}\" NOCONTENT\n" },
+            new string[] { "T-FTS-P31", "LIMIT pages over tied scores (PF6): one and several terms, counts, INFIELDS, then an update and a delete", "FT.CREATE {p}k PREFIX 1 {p}k: SCHEMA t TEXT u TEXT\n" +
+                "HSET {p}k:01 t \"alpha beta\"\n" +
+                "HSET {p}k:02 t \"alpha beta\"\n" +
+                "HSET {p}k:03 t \"alpha alpha beta\"\n" +
+                "HSET {p}k:04 t \"alpha gamma\"\n" +
+                "HSET {p}k:05 t \"beta gamma\" u alpha\n" +
+                "HSET {p}k:06 t \"alpha beta\"\n" +
+                "HSET {p}k:07 t \"alpha alpha beta\"\n" +
+                "HSET {p}k:08 t \"gamma delta\"\n" +
+                "HSET {p}k:09 t \"alpha beta\" u alpha\n" +
+                "HSET {p}k:10 t \"alpha delta\"\n" +
+                "HSET {p}k:11 t \"alpha beta gamma delta\"\n" +
+                "HSET {p}k:12 t \"alpha beta\"\n" +
+                "FT.SEARCH {p}k alpha NOCONTENT WITHSCORES LIMIT 0 3\n" +
+                "FT.SEARCH {p}k alpha NOCONTENT LIMIT 3 4\n" +
+                "FT.SEARCH {p}k alpha NOCONTENT\n" +
+                "FT.SEARCH {p}k alpha NOCONTENT WITHSCORES LIMIT 0 100\n" +
+                "FT.SEARCH {p}k alpha LIMIT 0 0\n" +
+                "FT.SEARCH {p}k alpha NOCONTENT LIMIT 50 5\n" +
+                "FT.SEARCH {p}k alpha RETURN 1 t LIMIT 1 2\n" +
+                "FT.SEARCH {p}k \"alpha beta\" NOCONTENT WITHSCORES LIMIT 1 4\n" +
+                "FT.SEARCH {p}k \"alpha|delta\" NOCONTENT LIMIT 2 5\n" +
+                "FT.SEARCH {p}k \"alpha|delta\" LIMIT 0 0\n" +
+                "FT.SEARCH {p}k \"@u:alpha\" NOCONTENT WITHSCORES\n" +
+                "FT.SEARCH {p}k alpha INFIELDS 1 u NOCONTENT LIMIT 0 1\n" +
+                "HSET {p}k:02 t \"alpha delta\"\n" +
+                "FT.SEARCH {p}k alpha NOCONTENT LIMIT 0 6\n" +
+                "DEL {p}k:01\n" +
+                "FT.SEARCH {p}k alpha NOCONTENT LIMIT 0 6\n" +
+                "FT.SEARCH {p}k alpha NOCONTENT LIMIT 6 6\n" +
+                "FT.SEARCH {p}k alpha LIMIT 0 0\n" }
         };
 
         #endregion

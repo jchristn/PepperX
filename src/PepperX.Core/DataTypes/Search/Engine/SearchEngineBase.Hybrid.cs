@@ -51,7 +51,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
             text.Options.Parameters = h.Parameters;
             text.Options.Dialect = 2;
             if (h.Scorer != null) text.Options.Scorer = h.Scorer;
-            List<SearchQueryHit> textHits = await MatchAsync(context, state, handle, text, null, token).ConfigureAwait(false);
+            List<SearchQueryHit> textHits = (await MatchAsync(context, state, handle, text, null, -1, token).ConfigureAwait(false)).Hits;
             SearchFieldDefinition? field = handle.Definition.GetField(h.VectorField);
             if (field == null || (field.Type & SearchFieldTypeEnum.Vector) == 0) throw new CommandException("SEARCH_PROP_NOT_FOUND Unknown field `" + h.VectorField + "`");
             byte[] blob = h.VectorBlob ?? Array.Empty<byte>();

@@ -45,6 +45,7 @@ namespace Test.Shared.Suites.Search
             Both(cases, "T-FTS-E13", "RESTORE into the prefix indexes the document; RESTORE REPLACE reindexes it; a type change by RESTORE removes it", RestoreAsync);
             Both(cases, "T-FTS-E14", "FT.INFO field flags in Redis 8.12.1's order: inline in RESP2, a flags array in each RESP3 attribute map", InfoFlagsAsync);
             Both(cases, "T-FTS-E15", "FT.AGGREGATE over 1,500 matches loads the GROUPBY, reducer, and LOAD fields of every document (Durable loads them in parallel chunks) and returns the stored values", AggregateLoadAsync);
+            Both(cases, "T-FTS-E16", "FT.SEARCH LIMIT pages over tied scores (PF6): every page is its slice of the full order, ties in indexing order, counts in full; after updates and deletes too", LimitPagesAsync);
             cases.Add(MemoryOnly("T-FTS-E10-Memory", "Eviction removes evicted documents from the index (allkeys-lru)", EvictionAsync));
             cases.Add(DurableOnly("T-FTS-E11-Durable", "Two nodes: definitions, aliases, synonyms, and dictionaries made on one node apply on the other", TwoNodeCatalogAsync));
             cases.Add(DurableOnly("T-FTS-E12-Durable", "Two nodes: a write on one node is searchable on the other as soon as it commits; deletes and updates too", TwoNodeWritesAsync));
@@ -112,6 +113,75 @@ namespace Test.Shared.Suites.Search
                 Check.Equal(k < 2 ? 215 : 214, rows, "rows loading Tag" + I(k));
             }
             Check.False(loaded.Contains("unused", StringComparison.Ordinal), "LOAD reads only the named field");
+        }
+
+        private static async Task LimitPagesAsync(FtsEnv env, CancellationToken token)
+        {
+            // Three tie groups for "alpha" under BM25STD: twice in three words (best), once in two words, once in
+            // four words. Within a group the order is the indexing order (document id).
+            const int count = 120;
+            await env.OkAsync(token, "FT.CREATE", "lp", "PREFIX", "1", "lp:", "SCHEMA", "t", "TEXT").ConfigureAwait(false);
+            for (int i = 0; i < count; i++) await env.OkAsync(token, "HSET", "lp:" + I(i), "t", LimitText(i % 3)).ConfigureAwait(false);
+            List<string> expected = new List<string>();
+            for (int g = 0; g < 3; g++) for (int i = g; i < count; i += 3) expected.Add("lp:" + I(i));
+            await CheckPagesAsync(env, expected, "inserted", token).ConfigureAwait(false);
+
+            // Re-indexing a document (same text) gives it a new id: last of its group. A delete removes it.
+            await env.OkAsync(token, "HSET", "lp:3", "t", LimitText(0)).ConfigureAwait(false);
+            expected.Remove("lp:3");
+            expected.Insert(count / 3 - 1, "lp:3");
+            await env.OkAsync(token, "DEL", "lp:1").ConfigureAwait(false);
+            expected.Remove("lp:1");
+            await env.OkAsync(token, "HSET", "lp:4", "t", LimitText(2)).ConfigureAwait(false);
+            expected.Remove("lp:4");
+            expected.Add("lp:4");
+            await CheckPagesAsync(env, expected, "after an update, a delete, and a move between groups", token).ConfigureAwait(false);
+
+            // Several terms take the general path: the same slices of the full order.
+            string all = await env.OkAsync(token, "FT.SEARCH", "lp", "alpha beta", "NOCONTENT", "LIMIT", "0", "1000").ConfigureAwait(false);
+            List<string> full = FtsKit.Keys(all);
+            Check.Equal((long)full.Count, FtsKit.Total(all), "two terms: full count");
+            for (int offset = 0; offset < full.Count + 10; offset += 7)
+            {
+                string page = await env.OkAsync(token, "FT.SEARCH", "lp", "alpha beta", "NOCONTENT", "LIMIT", I(offset), "7").ConfigureAwait(false);
+                Check.Equal((long)full.Count, FtsKit.Total(page), "two terms: total at offset " + I(offset));
+                Check.Equal(String.Join(",", Slice(full, offset, 7)), String.Join(",", FtsKit.Keys(page)), "two terms: page at offset " + I(offset));
+            }
+        }
+
+        private static async Task CheckPagesAsync(FtsEnv env, List<string> expected, string label, CancellationToken token)
+        {
+            string all = await env.OkAsync(token, "FT.SEARCH", "lp", "alpha", "NOCONTENT", "LIMIT", "0", "1000").ConfigureAwait(false);
+            Check.Equal((long)expected.Count, FtsKit.Total(all), label + ": total");
+            Check.Equal(String.Join(",", expected), String.Join(",", FtsKit.Keys(all)), label + ": full order");
+            string first = await env.OkAsync(token, "FT.SEARCH", "lp", "alpha", "NOCONTENT").ConfigureAwait(false);
+            Check.Equal(String.Join(",", Slice(expected, 0, 10)), String.Join(",", FtsKit.Keys(first)), label + ": default LIMIT 0 10");
+            Check.Equal((long)expected.Count, FtsKit.Total(first), label + ": default LIMIT total");
+            Check.Equal((long)expected.Count, FtsKit.Total(await env.OkAsync(token, "FT.SEARCH", "lp", "alpha", "LIMIT", "0", "0").ConfigureAwait(false)), label + ": LIMIT 0 0 count");
+            foreach (int size in new int[] { 1, 9, 40 })
+            {
+                for (int offset = 0; offset <= expected.Count + size; offset += size)
+                {
+                    string page = await env.OkAsync(token, "FT.SEARCH", "lp", "alpha", "NOCONTENT", "LIMIT", I(offset), I(size)).ConfigureAwait(false);
+                    string at = label + ": LIMIT " + I(offset) + " " + I(size);
+                    Check.Equal((long)expected.Count, FtsKit.Total(page), at + " total");
+                    Check.Equal(String.Join(",", Slice(expected, offset, size)), String.Join(",", FtsKit.Keys(page)), at);
+                }
+            }
+        }
+
+        private static string LimitText(int group)
+        {
+            if (group == 0) return "alpha alpha beta";
+            if (group == 1) return "alpha beta";
+            return "alpha beta gamma delta";
+        }
+
+        private static List<string> Slice(List<string> list, int offset, int size)
+        {
+            List<string> slice = new List<string>();
+            for (int i = offset; i < list.Count && slice.Count < size; i++) slice.Add(list[i]);
+            return slice;
         }
 
         private static async Task HashWritesAsync(FtsEnv env, CancellationToken token)

@@ -9,7 +9,7 @@ namespace PepperX.Core.DataTypes.Search.Index
     /// <summary>
     /// An in-memory reference index for one <see cref="SearchIndexDefinition"/>: an inverted index of text terms
     /// (weighted frequencies, field masks, positions, document lengths) and per-document numeric, tag, geo, geoshape,
-    /// vector, and missing-field data. <see cref="Search"/> evaluates a <see cref="QueryNode"/> tree the way RediSearch
+    /// vector, and missing-field data. <see cref="Search(QueryNode, MemorySearchRequest)"/> evaluates a <see cref="QueryNode"/> tree the way RediSearch
     /// 8.12.1's iterators do (including their reductions and child ordering, which the score explanations expose) and
     /// scores the matches with a <see cref="SearchScorer"/>. Documents get ids in insertion order; re-indexing a key
     /// gives it a new id, as in Redis.
@@ -383,8 +383,25 @@ namespace PepperX.Core.DataTypes.Search.Index
         /// </summary>
         /// <param name="root">Query root (already expanded, see <see cref="SearchQueryExpander"/>).</param>
         /// <param name="request">Options.</param>
-        /// <returns>Hits.</returns>
+        /// <returns>Hits (the first <see cref="MemorySearchRequest.Top"/> when it is set).</returns>
         public List<MemorySearchHit> Search(QueryNode root, MemorySearchRequest request)
+        {
+            long total;
+            return Search(root, request, out total);
+        }
+
+        /// <summary>
+        /// Evaluate and score a query: hits by score descending, ties by document id ascending (Redis's default
+        /// order without <c>SORTBY</c>). With <see cref="MemorySearchRequest.Top"/> set, only that many hits are
+        /// kept, in a bounded heap, and the rest are counted without being kept or sorted; the hits returned are
+        /// exactly the first of the full order. A query of one term is scored straight from the term's postings,
+        /// without building a tree of results first.
+        /// </summary>
+        /// <param name="root">Query root (already expanded, see <see cref="SearchQueryExpander"/>).</param>
+        /// <param name="request">Options.</param>
+        /// <param name="total">Number of matching documents, whatever <see cref="MemorySearchRequest.Top"/> is.</param>
+        /// <returns>Hits.</returns>
+        public List<MemorySearchHit> Search(QueryNode root, MemorySearchRequest request, out long total)
         {
             if (root == null) throw new ArgumentNullException(nameof(root));
             if (request == null) throw new ArgumentNullException(nameof(request));
@@ -394,36 +411,27 @@ namespace PepperX.Core.DataTypes.Search.Index
             ctx.AverageDocLength = AverageDocLength;
             ctx.QueryPayload = request.Payload;
             ctx.TanhFactor = request.TanhFactor;
-            SortedDictionary<long, SearchIndexResult> matched = Evaluate(root, request);
-            List<MemorySearchHit> hits = new List<MemorySearchHit>(matched.Count);
-            double max = 0;
-            foreach (KeyValuePair<long, SearchIndexResult> kv in matched)
+
+            // BM25STD.NORM divides every score by the highest, known only once all are scored, so it keeps them all.
+            int top = scorer.NormalizeByMax ? -1 : request.Top;
+            List<MemorySearchHit> hits;
+            if (root.Type == QueryNodeTypeEnum.Token)
             {
-                SearchDocumentMetadata md = _DocsById[kv.Key].Metadata;
-                SearchScoreExplanation? exp = request.ExplainScore ? new SearchScoreExplanation() : null;
-                double score = scorer.Score(ctx, kv.Value, md, 0, ref exp);
-                MemorySearchHit hit = new MemorySearchHit();
-                hit.Document = md;
-                hit.Score = score;
-                hit.Explanation = exp;
-                hit.Result = kv.Value;
-                hits.Add(hit);
-                max = Math.Max(max, score);
+                // Eval narrows the node's mask by the request's (twice) before TermSet: the same mask as here.
+                UInt128 mask = root.FieldMask & request.FieldMask;
+                if (top >= 0) return SearchTermTop(root.Term, root.Weight, mask, request, scorer, ctx, top, out total);
+                List<SearchIndexResult> records = TermRecords(root.Term, root.Weight, mask);
+                total = records.Count;
+                hits = ScoreAll(records, request, scorer, ctx);
             }
-            if (scorer.NormalizeByMax)
+            else
             {
-                foreach (MemorySearchHit h in hits)
-                {
-                    double old = h.Score;
-                    if (max != 0) h.Score = h.Score / max;
-                    if (h.Explanation != null)
-                    {
-                        h.Explanation.Text = "Final BM25STD.NORM: " + SearchFormat.Fixed(h.Score, 2) + " = Original Score: " + SearchFormat.Fixed(old, 2)
-                            + " / Max Score: " + SearchFormat.Fixed(max, 2);
-                    }
-                }
+                SortedDictionary<long, SearchIndexResult> matched = Evaluate(root, request);
+                total = matched.Count;
+                if (top >= 0) return ScoreTop(matched.Values, request, scorer, ctx, top);
+                hits = ScoreAll(matched.Values, request, scorer, ctx);
             }
-            hits.Sort(CompareHits);
+            if (request.Top >= 0 && hits.Count > request.Top) hits.RemoveRange(request.Top, hits.Count - request.Top);
             return hits;
         }
 
@@ -707,11 +715,154 @@ namespace PepperX.Core.DataTypes.Search.Index
 
         #region Private-Methods-Evaluation
 
-        private static int CompareHits(MemorySearchHit a, MemorySearchHit b)
+        /// <summary>
+        /// Score every match and sort them all; normalizes by the highest score for <c>BM25STD.NORM</c>.
+        /// </summary>
+        private List<MemorySearchHit> ScoreAll(IEnumerable<SearchIndexResult> matched, MemorySearchRequest request, SearchScorer scorer, SearchScoringContext ctx)
         {
-            int c = b.Score.CompareTo(a.Score);
-            if (c != 0) return c;
-            return a.Document.DocId.CompareTo(b.Document.DocId);
+            List<MemorySearchHit> hits = new List<MemorySearchHit>();
+            double max = 0;
+            foreach (SearchIndexResult result in matched)
+            {
+                SearchDocumentMetadata md = _DocsById[result.DocId].Metadata;
+                SearchScoreExplanation? exp = request.ExplainScore ? new SearchScoreExplanation() : null;
+                double score = scorer.Score(ctx, result, md, 0, ref exp);
+                MemorySearchHit hit = new MemorySearchHit();
+                hit.Document = md;
+                hit.Score = score;
+                hit.Explanation = exp;
+                hit.Result = result;
+                hits.Add(hit);
+                max = Math.Max(max, score);
+            }
+            if (scorer.NormalizeByMax)
+            {
+                foreach (MemorySearchHit h in hits)
+                {
+                    double old = h.Score;
+                    if (max != 0) h.Score = h.Score / max;
+                    if (h.Explanation != null)
+                    {
+                        h.Explanation.Text = "Final BM25STD.NORM: " + SearchFormat.Fixed(h.Score, 2) + " = Original Score: " + SearchFormat.Fixed(old, 2)
+                            + " / Max Score: " + SearchFormat.Fixed(max, 2);
+                    }
+                }
+            }
+            hits.Sort(SearchHitCollector.Compare);
+            return hits;
+        }
+
+        /// <summary>
+        /// Score every match but keep only the first <paramref name="top"/> (PF6.3): a hit is built only for a match
+        /// that enters the bounded heap. Not for scorers that normalize by the highest score.
+        /// </summary>
+        private List<MemorySearchHit> ScoreTop(IEnumerable<SearchIndexResult> matched, MemorySearchRequest request, SearchScorer scorer, SearchScoringContext ctx, int top)
+        {
+            SearchHitCollector collector = new SearchHitCollector(top);
+            if (top == 0) return collector.Drain();
+            foreach (SearchIndexResult result in matched)
+            {
+                SearchDocumentMetadata md = _DocsById[result.DocId].Metadata;
+                SearchScoreExplanation? exp = request.ExplainScore ? new SearchScoreExplanation() : null;
+                double score = scorer.Score(ctx, result, md, 0, ref exp);
+                if (!collector.Accepts(score, result.DocId)) continue;
+                MemorySearchHit hit = new MemorySearchHit();
+                hit.Document = md;
+                hit.Score = score;
+                hit.Explanation = exp;
+                hit.Result = result;
+                collector.Add(hit);
+            }
+            return collector.Drain();
+        }
+
+        /// <summary>
+        /// A one-term query scored straight from the term's postings (PF6.2) into a bounded heap (PF6.3). Each
+        /// posting is scored through one reused record; a record of its own is built only for a posting that enters
+        /// the heap, so a term with 1,000 matches and <c>LIMIT 0 10</c> builds a few records instead of 1,000
+        /// records, a tree of them, and 1,000 hits to sort.
+        /// </summary>
+        private List<MemorySearchHit> SearchTermTop(string term, double weight, UInt128 mask, MemorySearchRequest request, SearchScorer scorer, SearchScoringContext ctx, int top, out long total)
+        {
+            total = 0;
+            SearchHitCollector collector = new SearchHitCollector(top);
+            SearchPostingList? postings;
+            if (!_Terms.TryGetValue(term, out postings) || postings.Count == 0) return collector.Drain();
+            double idf;
+            double bm25Idf;
+            TermIdf(postings.Count, out idf, out bm25Idf);
+            SearchIndexResult scratch = TermRecord(term, weight, idf, bm25Idf, null);
+            foreach (SearchPostingSlot slot in postings.Slots)
+            {
+                SearchTermPosting? p = slot.Posting;
+                if (p == null || (p.FieldMask & mask) == UInt128.Zero) continue;
+                total++;
+                if (top == 0) continue;
+                SearchDocumentMetadata md = p.Document ?? _DocsById[p.DocId].Metadata;
+                scratch.DocId = p.DocId;
+                scratch.Frequency = p.Frequency;
+                scratch.FieldMask = p.FieldMask;
+                scratch.Offsets = p.Offsets;
+                SearchScoreExplanation? exp = request.ExplainScore ? new SearchScoreExplanation() : null;
+                double score = scorer.Score(ctx, scratch, md, 0, ref exp);
+                if (!collector.Accepts(score, p.DocId)) continue;
+                MemorySearchHit hit = new MemorySearchHit();
+                hit.Document = md;
+                hit.Score = score;
+                hit.Explanation = exp;
+                hit.Result = TermRecord(term, weight, idf, bm25Idf, p);
+                collector.Add(hit);
+            }
+            return collector.Drain();
+        }
+
+        /// <summary>
+        /// A one-term query's records in document id order, in a list rather than a tree (PF6.2).
+        /// </summary>
+        private List<SearchIndexResult> TermRecords(string term, double weight, UInt128 mask)
+        {
+            SearchPostingList? postings;
+            if (!_Terms.TryGetValue(term, out postings) || postings.Count == 0) return new List<SearchIndexResult>();
+            double idf;
+            double bm25Idf;
+            TermIdf(postings.Count, out idf, out bm25Idf);
+            List<SearchIndexResult> records = new List<SearchIndexResult>(postings.Count);
+            foreach (SearchPostingSlot slot in postings.Slots)
+            {
+                SearchTermPosting? p = slot.Posting;
+                if (p == null || (p.FieldMask & mask) == UInt128.Zero) continue;
+                records.Add(TermRecord(term, weight, idf, bm25Idf, p));
+            }
+            return records;
+        }
+
+        /// <summary>
+        /// A term's inverse document frequencies (<c>calculate_idf</c> and <c>calculate_idf_bm25</c>) from its document
+        /// frequency.
+        /// </summary>
+        private void TermIdf(int documentFrequency, out double idf, out double bm25Idf)
+        {
+            idf = Math.ILogB(1.0 + (_Docs.Count + 1) / (double)documentFrequency);
+            long n = Math.Max(_Docs.Count, documentFrequency);
+            bm25Idf = Math.Log(1.0 + (n - documentFrequency + 0.5) / (documentFrequency + 0.5));
+        }
+
+        private static SearchIndexResult TermRecord(string term, double weight, double idf, double bm25Idf, SearchTermPosting? posting)
+        {
+            SearchIndexResult r = new SearchIndexResult();
+            r.Kind = SearchResultKindEnum.Term;
+            r.Weight = weight;
+            r.Term = term;
+            r.Idf = idf;
+            r.Bm25Idf = bm25Idf;
+            if (posting != null)
+            {
+                r.DocId = posting.DocId;
+                r.Frequency = posting.Frequency;
+                r.FieldMask = posting.FieldMask;
+                r.Offsets = posting.Offsets;
+            }
+            return r;
         }
 
         private SearchEvalSet Eval(QueryNode node, MemorySearchRequest req, UInt128 mask, bool inNot)
@@ -768,24 +919,14 @@ namespace PepperX.Core.DataTypes.Search.Index
             if (!_Terms.TryGetValue(term, out postings) || postings.Count == 0) return SearchEvalSet.Empty();
             SearchEvalSet set = new SearchEvalSet();
             set.Estimate = postings.Count;
-            double idf = Math.ILogB(1.0 + (_Docs.Count + 1) / (double)postings.Count);
-            long n = Math.Max(_Docs.Count, postings.Count);
-            double bm25Idf = Math.Log(1.0 + (n - postings.Count + 0.5) / (postings.Count + 0.5));
+            double idf;
+            double bm25Idf;
+            TermIdf(postings.Count, out idf, out bm25Idf);
             foreach (SearchPostingSlot slot in postings.Slots)
             {
                 SearchTermPosting? p = slot.Posting;
                 if (p == null || (p.FieldMask & mask) == UInt128.Zero) continue;
-                SearchIndexResult r = new SearchIndexResult();
-                r.Kind = SearchResultKindEnum.Term;
-                r.DocId = p.DocId;
-                r.Frequency = p.Frequency;
-                r.FieldMask = p.FieldMask;
-                r.Weight = weight;
-                r.Term = term;
-                r.Idf = idf;
-                r.Bm25Idf = bm25Idf;
-                r.Offsets = p.Offsets;
-                set.Results[p.DocId] = r;
+                set.Results[p.DocId] = TermRecord(term, weight, idf, bm25Idf, p);
             }
             return set;
         }
