@@ -101,6 +101,14 @@ namespace PepperX.Core.Enumeration
         public List<string>? Containers { get; set; } = null;
 
         /// <summary>
+        /// Keep only containers whose name is one of these (exact, case-sensitive match). Null or empty disables
+        /// the filter. At most <see cref="MaxNames"/> names; more fail <see cref="Validate"/>. Null and empty
+        /// entries are ignored, and a name that matches no container is ignored. Applies to container
+        /// enumeration only.
+        /// </summary>
+        public List<string>? Names { get; set; } = null;
+
+        /// <summary>
         /// Restrict results to these value types (any of them). Null or empty means every type.
         /// </summary>
         public List<ValueTypeEnum>? ValueTypes { get; set; } = null;
@@ -118,10 +126,22 @@ namespace PepperX.Core.Enumeration
         /// </summary>
         public string? KeyAtOrAfter { get; set; } = null;
 
+        /// <summary>
+        /// The most names <see cref="Names"/> may carry: 1000.
+        /// </summary>
+        public static int MaxNames
+        {
+            get
+            {
+                return _MaxNames;
+            }
+        }
+
         #endregion
 
         #region Private-Members
 
+        private static readonly int _MaxNames = 1000;
         private int _MaxResults = 100;
         private int _Skip = 0;
 
@@ -213,6 +233,18 @@ namespace PepperX.Core.Enumeration
                 if (parsedTags.Count > 0) result.Tags = parsedTags;
             }
 
+            string? names = query["names"];
+            if (names != null)
+            {
+                List<string> parsedNames = new List<string>();
+                foreach (string segment in names.Split(','))
+                {
+                    string trimmed = segment.Trim();
+                    if (trimmed.Length > 0) parsedNames.Add(trimmed);
+                }
+                if (parsedNames.Count > 0) result.Names = parsedNames;
+            }
+
             string? ci = query["caseInsensitive"];
             if (!String.IsNullOrEmpty(ci))
             {
@@ -264,6 +296,12 @@ namespace PepperX.Core.Enumeration
                 && Ordering != EnumerationOrderEnum.CreatedDescending)
             {
                 errorMessage = "ContinuationToken is only valid with a creation-ordered enumeration.";
+                return false;
+            }
+
+            if (Names != null && Names.Count > _MaxNames)
+            {
+                errorMessage = "Names accepts at most " + _MaxNames + " container names; " + Names.Count + " were given.";
                 return false;
             }
 

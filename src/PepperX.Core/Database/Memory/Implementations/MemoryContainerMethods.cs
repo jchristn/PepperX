@@ -98,8 +98,27 @@ namespace PepperX.Core.Database.Memory.Implementations
             if (query == null) throw new ArgumentNullException(nameof(query));
             DateTime start = DateTime.UtcNow;
 
+            // A name list is answered by lookup, one per name, rather than by scanning every container.
+            List<MemoryContainer> candidates;
+            if (query.Names != null && query.Names.Count > 0)
+            {
+                candidates = new List<MemoryContainer>();
+                HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string? name in query.Names)
+                {
+                    if (String.IsNullOrEmpty(name) || !seen.Add(name)) continue;
+                    MemoryContainer? named = _Store.GetContainerByName(name);
+                    if (named != null) candidates.Add(named);
+                }
+                if (seen.Count == 0) candidates = _Store.GetContainers();
+            }
+            else
+            {
+                candidates = _Store.GetContainers();
+            }
+
             List<Container> matched = new List<Container>();
-            foreach (MemoryContainer container in _Store.GetContainers())
+            foreach (MemoryContainer container in candidates)
             {
                 Container model = container.ToContainer();
                 if (!String.IsNullOrEmpty(query.Prefix) && !model.Name.StartsWith(query.Prefix, StringComparison.Ordinal)) continue;

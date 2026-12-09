@@ -145,7 +145,7 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `ContainerRead` | yes | | | `GET /v1.0/containers/{c}` |
 | `ContainerExists` | yes | | | `HEAD /v1.0/containers/{c}` |
 | `ContainerList` | | | enumeration query | `GET /v1.0/containers` |
-| `ContainerEnumerate` | | | enumeration query | `POST /v1.0/containers/enumerate` |
+| `ContainerEnumerate` | | | enumeration query; `Names` (up to 1000 exact container names) returns only those containers | `POST /v1.0/containers/enumerate` |
 | `ContainerUpdateTags` | yes | | tag map | `PUT /v1.0/containers/{c}/tags` |
 | `ContainerDelete` | yes | | | `DELETE /v1.0/containers/{c}` |
 | `ObjectWrite` | yes | yes | write body (below) | `POST /v1.0/containers/{c}/object` |

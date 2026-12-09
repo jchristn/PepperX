@@ -14,6 +14,13 @@ All notable changes to PepperX are documented here. The format follows
   environment overrides, refuses missing or all-zero token and secret keys, serves anonymous
   `GET /v1.0/api/health` and `GET /v1.0/api/ready` on the management port (9000), and drains on SIGINT or
   SIGTERM. It does not proxy traffic yet. PepperX without Warden is unchanged.
+- **Container enumeration by name list (P2).** `POST /v1.0/containers/enumerate` takes `Names`, up to
+  1000 exact container names, and returns only those containers, with paging, ordering, and the other
+  filters working as usual. Names that match no container are skipped. `GET /v1.0/containers` takes the
+  same list as `names=a,b,c`, the WebSocket `ContainerList` and `ContainerEnumerate` operations take
+  `Names` in the body, and the MCP `pepperx_container_list` and `pepperx_container_enumerate` tools take
+  `names`. More than 1000 names is a `400`. The filter runs in SQL in Durable mode and by name lookup in
+  Memory mode. Without `Names`, enumeration is unchanged.
 
 ## [0.2.0] - 2026-12-07
 

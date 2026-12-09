@@ -255,7 +255,7 @@ namespace PepperX.Server.Api.Mcp
             Reg("pepperx_container_list", "List containers.", SchemaContainerEnumerate(), async (a, ct) =>
                 Ok(await _Containers.EnumerateAsync(BuildQuery(a), ct).ConfigureAwait(false)));
 
-            Reg("pepperx_container_enumerate", "Enumerate containers by name prefix. To search objects, use pepperx_object_enumerate or pepperx_search.", SchemaContainerEnumerate(), async (a, ct) =>
+            Reg("pepperx_container_enumerate", "Enumerate containers by name prefix or by a list of names. To search objects, use pepperx_object_enumerate or pepperx_search.", SchemaContainerEnumerate(), async (a, ct) =>
                 Ok(await _Containers.EnumerateAsync(BuildQuery(a), ct).ConfigureAwait(false)));
 
             Reg("pepperx_container_update_tags", "Replace a container's tags.", SchemaContainerTags(), async (a, ct) =>
@@ -819,6 +819,7 @@ namespace PepperX.Server.Api.Mcp
             return Schema(new
             {
                 prefix = Prop("string", "Return only containers whose name starts with this prefix."),
+                names = StringArray("Return only containers with these exact names, at most 1000. Names that match no container are ignored."),
                 maxResults = Prop("integer", "Maximum results to return. Defaults to 100."),
                 continuationToken = Prop("string", "ContinuationToken from the previous page, to fetch the next one.")
             });
@@ -1034,6 +1035,8 @@ namespace PepperX.Server.Api.Mcp
             if (a.LabelsFilter != null && a.LabelsFilter.Count > 0) query.Labels = a.LabelsFilter;
             if (a.TagsFilter != null && a.TagsFilter.Count > 0) query.Tags = a.TagsFilter;
             if (a.Containers != null && a.Containers.Count > 0) query.Containers = a.Containers;
+            if (a.Names != null && a.Names.Count > 0) query.Names = a.Names;
+            if (!query.Validate(out string? error)) throw new ArgumentException(error);
             return query;
         }
 

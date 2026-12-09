@@ -150,6 +150,19 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 where.Append(" AND created_utc < @before");
                 parameters.Add(new NpgsqlParameter("before", Converters.AsUtc(query.CreatedBeforeUtc.Value)));
             }
+            if (query.Names != null && query.Names.Count > 0)
+            {
+                HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string? name in query.Names)
+                {
+                    if (!String.IsNullOrEmpty(name)) names.Add(name);
+                }
+                if (names.Count > 0)
+                {
+                    where.Append(" AND name = ANY(@names)");
+                    parameters.Add(new NpgsqlParameter("names", new List<string>(names).ToArray()));
+                }
+            }
 
             long total = await CountAsync(where.ToString(), parameters, token).ConfigureAwait(false);
 

@@ -237,6 +237,17 @@ List containers. Accepts the [enumeration query parameters](#via-query-string).
 The same listing with the query in a JSON body, which is the form to use when filters get long enough
 to strain a URL. See [search and enumeration](#search-and-enumeration).
 
+To read a known set of containers in one call, pass `Names`, up to 1000 exact container names. Only
+those containers come back, with paging, ordering, and the other filters applied as usual. A name that
+matches no container is skipped, so `TotalRecords` counts the containers that exist. More than 1000
+names is a `400`.
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/enumerate' \
+  -H 'Content-Type: application/json' \
+  -d '{"Names":["users","orders","sessions"],"MaxResults":1000,"Ordering":"KeyAscending"}'
+```
+
 ### `GET /v1.0/containers/{container}`
 
 Read one container by name, including its live object count and byte total.
@@ -992,6 +1003,7 @@ geo, and vector search over the contents of hashes and JSON documents is the Que
   "Tags": { "resolution": "1m" },
   "ValueTypes": ["Hash", "SortedSet"],
   "Containers": ["telemetry", "backups"],
+  "Names": ["telemetry", "backups"],
   "CreatedAfterUtc": "2026-07-01T00:00:00Z",
   "CreatedBeforeUtc": "2026-08-01T00:00:00Z",
   "CaseInsensitive": false,
@@ -1009,6 +1021,7 @@ geo, and vector search over the contents of hashes and JSON documents is the Que
 | `Tags` | object | null | **All** listed pairs must match |
 | `ValueTypes` | array | null | Keep only values of these types (`String`, `Hash`, `List`, `Set`, `SortedSet`, `Stream`, `Json`, `BloomFilter`, `CuckooFilter`, `CountMinSketch`, `TopK`, `TDigest`, `TimeSeries`, `VectorSet`). Any listed type matches |
 | `Containers` | array | null | Cross-container search only; omit for all |
+| `Names` | array | null | Container enumeration only: exact container names, at most 1000 (more is a `400`). Names that match no container are skipped. Omit, or pass an empty array, for every container |
 | `CreatedAfterUtc` / `CreatedBeforeUtc` | timestamp | null | Half-open range |
 | `CaseInsensitive` | bool | false | Applies to prefix, suffix, labels, and tags |
 | `ContinuationToken` | string | null | From a previous response |
@@ -1042,7 +1055,8 @@ plus `KeyBase64` for a key that is not valid UTF-8 ([binary keys](#binary-keys-a
 ### Via query string
 
 `GET /v1.0/containers` and `GET /v1.0/containers/{container}/objects` accept the simple subset as
-query parameters: `maxResults`, `skip`, `ordering`, `prefix`, `suffix`, `caseInsensitive`, and, for
+query parameters: `maxResults`, `skip`, `ordering`, `prefix`, `suffix`, `caseInsensitive`, for
+containers `names` (a comma-separated list such as `names=users,orders`, at most 1000), and, for
 objects, `valueType` (a comma-separated list such as `valueType=Hash,List`). Label and tag filters
 need the POST form.
 

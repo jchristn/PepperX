@@ -178,7 +178,7 @@ The smoke test in [`docker/smoke/smoke.py`](../docker/smoke/smoke.py) shows the 
 |---|---|---|
 | `pepperx_container_create` | `name` | Optional `tags`, `defaultTtlSeconds` |
 | `pepperx_container_read` | `container` | |
-| `pepperx_container_list` | | Optional `prefix` (container name), `maxResults`, `continuationToken` |
+| `pepperx_container_list` | | Optional `prefix` (container name), `names` (up to 1000 exact container names; only the existing ones come back, and more than 1000 is an error), `maxResults`, `continuationToken` |
 | `pepperx_container_enumerate` | | Same as list. Filters containers by name only; label and tag filters are refused |
 | `pepperx_container_update_tags` | `container`, `tags` | Replaces the whole tag map |
 | `pepperx_container_set_default_ttl` | `container` | `defaultTtlSeconds`; omit or `null` to clear. Applies to later writes that give no expiry, structured values included |
