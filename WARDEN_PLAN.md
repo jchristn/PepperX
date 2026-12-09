@@ -64,32 +64,32 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | W4 | Authentication | W3 | Done |
 | W5 | Authorization (RBAC) | W3 | Done |
 | W6 | Accounting: audit, request history, metrics | W2, SB-E6 | Done |
-| W7 | Container namespace: frontend and backend containers | W5, P2, SB-E3 | Not started |
-| W8 | REST data plane | W4, W5, W7, P3, P5, SB-E3, SB-E4, SB-E5 | Not started |
-| W9 | S3 data plane | W4, W5, W7, SB-E3, SB-E5 | Not started |
+| W7 | Container namespace: frontend and backend containers | W5, P2, SB-E3 | Done |
+| W8 | REST data plane | W4, W5, W7, P3, P5, SB-E3, SB-E4, SB-E5 | In progress |
+| W9 | S3 data plane | W4, W5, W7, SB-E3, SB-E5 | In progress |
 | W10 | MCP over HTTP data plane | W8, SB-E4, SB-E5 | Not started |
 | W11 | WebSocket data plane | W8, SB-E7 | Not started |
-| W12 | RESP data plane | W4, W5, W7, P1, P3, P4, SB-E6, SB-E8, SB-E9 | Not started |
+| W12 | RESP data plane | W4, W5, W7, P1, P3, P4, SB-E6, SB-E8, SB-E9 | In progress |
 | W13 | MCP over TCP data plane | W10, SB-E8, SB-E9 | Not started |
 | W14 | Embedded Switchboard host and high availability | W1, SB-E1, SB-E2, SB-E9, SB-E10 | In progress |
-| W15 | Management REST API and OpenAPI | W3, W4, W5, W6, W7, W14 | Not started |
-| W16 | Warden dashboard | W15 | Not started |
-| W17 | Docker deployment, factory reset, and observability | W14, W15, W16 | Not started |
-| W18 | SDKs | W15 | Not started |
+| W15 | Management REST API and OpenAPI | W3, W4, W5, W6, W7, W14 | In progress |
+| W16 | Warden dashboard | W15 | In progress |
+| W17 | Docker deployment, factory reset, and observability | W14, W15, W16 | In progress |
+| W18 | SDKs | W15 | In progress |
 | W19 | Benchmarks | W17, SB-E12 | Not started |
-| W20 | Documentation and Postman | all W items | Not started |
-| W21 | Test coverage gates and CI | W8 to W13 | Not started |
+| W20 | Documentation and Postman | all W items | In progress |
+| W21 | Test coverage gates and CI | W8 to W13 | In progress |
 | W22 | Simulated user testing | W17, W20 | Not started |
 | W23 | Release | all | Not started |
 | PF0 | Performance: fair baseline on the reference environment | | Not started |
 | PF1 | Performance: CPU per operation | PF0 | Not started |
 | PF2 | Performance: pipelined tail latency | PF1 | Not started |
-| PF3 | Performance: values of 1 MiB and over | | Not started |
+| PF3 | Performance: values of 1 MiB and over | | In progress |
 | PF4 | Performance: memory footprint | PF1 | Not started |
-| PF5 | Performance: shared read locks | | Not started |
-| PF6 | Performance: full-text search | | Not started |
-| PF7 | Performance: aggregation tail | | Not started |
-| PF8 | Performance: hybrid search pre-filter | | Not started |
+| PF5 | Performance: shared read locks | | In progress |
+| PF6 | Performance: full-text search | | In progress |
+| PF7 | Performance: aggregation tail | | In progress |
+| PF8 | Performance: hybrid search pre-filter | | In progress |
 | PF9 | Performance: eviction accounting | | Done |
 | PF10 | Performance: Durable string write path | PF0 | Not started |
 | PF11 | Performance: Durable hot-key contention | PF0 | Not started |
@@ -98,7 +98,7 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | PF14 | Performance: Durable failover | PF0 | Not started |
 | PF15 | Performance: capability gap decisions | | In progress |
 | PF16 | Performance: CI gate and publishing | PF0 | Not started |
-| PF17 | Upstream RESP improvements to RedisRespServer | | Not started |
+| PF17 | Upstream RESP improvements to RedisRespServer | | In progress |
 
 Suggested order: W0 and P1 to P6 in parallel with W1 to W6 (Switchboard 7.1.0 is released, so nothing waits on it),
 then W7 and W14, then the data planes (W8 first, because W10 and W11 reuse its classification), then W15 to W17,
@@ -178,6 +178,13 @@ review.
   Compatibility) stays available in `AuthorizationOptions` but is off by default: a user or credential with no role
   assignment and no direct grant is denied. Transactions keep the requirement's rule (every command checked, plus
   Update on the transaction). Decided by the user, 2026-12-09.
+- **D18. Tenant deletion is refused while containers exist; nuke APIs do the cascade.** Deleting a tenant that
+  still has containers answers 409. A system-administrator-only "tenant nuke" API cascade-deletes all of a
+  tenant's data (backend containers and their data, mappings, identities, RBAC, sessions, history, audit), with an
+  explicit confirmation and one surviving system audit event. A "user nuke" API, for system administrators or a
+  tenant administrator within their own tenant, deletes a user and everything the user owns. Users carry
+  `IsAdmin` (system administrator) and `IsTenantAdmin` (tenant administrator); only system administrators grant
+  `IsAdmin`. Built in W15. Decided by the user, 2026-12-09.
 
 ## Open questions
 
