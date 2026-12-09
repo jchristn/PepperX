@@ -158,7 +158,9 @@ namespace Test.Shared.Suites.Warden
                         details.Headers.Add("x-token", token);
                         using (HttpResponseMessage response = await http.SendAsync(details).ConfigureAwait(false))
                         {
+                            string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                             Check.Equal(200, (int)response.StatusCode, "the same token works on the management port");
+                            Check.True(body.Contains("\"fullAccess\":true", StringComparison.Ordinal), "token/details agrees with whoami on full access for an administrator: " + body);
                         }
                     }
 

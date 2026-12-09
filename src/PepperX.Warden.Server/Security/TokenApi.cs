@@ -44,7 +44,7 @@ namespace PepperX.Warden.Server.Security
         /// Instantiate.
         /// </summary>
         /// <param name="auth">Authentication service.</param>
-        /// <param name="permissions">Effective permission resolver for the <c>whoami</c> summary, or null.</param>
+        /// <param name="permissions">Effective permission resolver for the <c>whoami</c> and <c>token/details</c> summary, or null.</param>
         /// <exception cref="ArgumentNullException"><paramref name="auth"/> is null.</exception>
         public TokenApi(AuthenticationService auth, EffectivePermissionResolver? permissions = null)
         {
@@ -120,7 +120,13 @@ namespace PepperX.Warden.Server.Security
             }
 
             if (!hasSession) return Failure(context, SessionRequired());
-            if (path == DetailsPath) return Ok(await DescribeAsync(context, token).ConfigureAwait(false));
+            if (path == DetailsPath)
+            {
+                TokenDetailsResponse details = await DescribeAsync(context, token).ConfigureAwait(false);
+                await SummarizeAsync(context, details, token).ConfigureAwait(false);
+                return Ok(details);
+            }
+
             return Ok(new TokenValidResponse());
         }
 

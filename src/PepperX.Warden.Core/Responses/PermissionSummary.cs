@@ -4,7 +4,7 @@ namespace PepperX.Warden.Core.Responses
     using System.Collections.Generic;
 
     /// <summary>
-    /// One effective grant as <c>GET /v1.0/whoami</c> reports it, for the dashboard.
+    /// One effective grant as <c>GET /v1.0/whoami</c> and <c>GET /v1.0/token/details</c> report it, for the dashboard.
     /// </summary>
     public class PermissionSummary
     {

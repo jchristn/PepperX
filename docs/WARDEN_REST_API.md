@@ -404,9 +404,8 @@ curl http://127.0.0.1:8000/v1.0/whoami -H "Authorization: Bearer $BOB_TOKEN"
 ```
 
 `scheme` is `BearerToken`, `XToken`, `AccessKeySecret`, `SignedRequest`, or `AdminApiKey`. `fullAccess` is true for
-the three bypasses. `GET /v1.0/token/details` returns the same fields without `roles` and `permissions` (they are
-always empty there), and reports `fullAccess: false` even for an administrator; use `whoami` to see what a caller can
-do.
+the three bypasses. `GET /v1.0/token/details` returns the same fields, including `fullAccess`, `roles`, and
+`permissions`, but requires a session token.
 
 ### `POST /v1.0/token/refresh` and `DELETE /v1.0/token`
 
