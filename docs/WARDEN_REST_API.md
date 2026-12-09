@@ -1,0 +1,1297 @@
+# PepperX.Warden management API
+
+Warden's control plane: tenants, accounts, administrators, users, credentials, sessions, roles and permissions,
+audit, request history, the container registry, and settings. It listens on its own port (9000 by default,
+`management.port` in `warden.json`), apart from the data-plane ports that carry PepperX's own APIs (decision D7 in
+[`WARDEN_PLAN.md`](../WARDEN_PLAN.md)). What Warden is and how a request flows through it is in
+[`WARDEN.md`](WARDEN.md). How PepperX's REST API behaves through Warden's data port is in
+[REST_API.md, Through Warden](REST_API.md#through-warden).
+
+A running Warden serves its own description of this API, generated from the same route definitions it serves:
+
+- OpenAPI document: `http://127.0.0.1:9000/openapi.json`
+- Swagger UI: `http://127.0.0.1:9000/swagger`
+
+If this file and `/openapi.json` disagree, the OpenAPI document wins for the list of routes and their shapes. The
+places where this file knows more than the OpenAPI document (filters it leaves out, the ordering values it does not
+list) are called out where they apply. Every example below was captured from a real Warden in front of a real
+PepperX node; IDs and timestamps are from that run, and tokens and secrets are shortened.
+
+---
+
+## Contents
+
+- [Conventions](#conventions)
+- [Who may call what](#who-may-call-what)
+- [Paging: EnumerationQuery and EnumerationResult](#paging-enumerationquery-and-enumerationresult)
+- [Errors](#errors)
+- [Health and OpenAPI](#health-and-openapi)
+- [Tokens](#tokens)
+- [Accounts](#accounts)
+- [Administrators](#administrators)
+- [Tenants](#tenants)
+- [Users](#users)
+- [Credentials](#credentials)
+- [Sessions](#sessions)
+- [Roles](#roles)
+- [Permissions](#permissions)
+- [Role permission maps](#role-permission-maps)
+- [User role assignments](#user-role-assignments)
+- [User role maps](#user-role-maps)
+- [Credential scope assignments](#credential-scope-assignments)
+- [Audit](#audit)
+- [Request history](#request-history)
+- [Containers](#containers)
+- [Settings and restart](#settings-and-restart)
+- [Not in this version](#not-in-this-version)
+- [See also](#see-also)
+
+---
+
+## Conventions
+
+### Base URL
+
+Every example uses `http://127.0.0.1:9000`, the default management listener. The token routes and `whoami` also
+answer on the REST data port (`http://127.0.0.1:8000` by default); nothing else in this file does.
+
+### Authentication
+
+Every route except health, readiness, `/openapi.json`, `/swagger`, and `POST /v1.0/token` needs exactly one of
+these:
+
+| Scheme | Headers |
+|---|---|
+| Session token | `Authorization: Bearer <token>`, or `x-token: <token>`. Sending both with different tokens is a `400`. |
+| Administrator API key | `x-api-key: <key>`, a key from `auth.adminApiKeys`. Management port only; on the REST data port it is a `400`. |
+| Access key and secret | `x-access-key` and `x-secret-key`, for a credential in `DirectHeader` or `Hybrid` mode. |
+| Signed request | `x-access-key`, `x-signature`, `x-date`, `x-nonce`, `x-tenant-guid`, `x-content-sha256`, for a credential in `SignedRequest` or `Hybrid` mode. The canonical string is in [WARDEN.md](WARDEN.md#signed-requests). |
+
+Sending two schemes at once is refused before anything else happens:
+
+```json
+{ "error": "BadRequest", "message": "More than one authentication scheme was presented.", "requestId": "ee74a5c1-0311-416e-a3ee-6d088059f12b" }
+```
+
+A wrong password, an unknown or revoked token, an unknown API key, and a disabled principal all answer the same
+`401` with `"message": "Authentication failed."`. The real reason is in the audit record. `x-password` and
+`x-secret-key` are refused on a listener without TLS unless `security.allowSecretsWithoutTls` is true.
+
+Most people use the API like this: sign in once with `POST /v1.0/token`, keep the token, and call
+`POST /v1.0/token/refresh` before it expires. An administrator's token lives at most 15 minutes; a user's or a
+credential's lives `auth.accessTokenLifetimeSeconds` (one hour by default).
+
+### JSON
+
+Property names are camelCase in both directions. Enum values are read case-insensitively, so `"Permit"`,
+`"permit"`, and `"PERMIT"` are the same. Records come back with enum values in camelCase (`"permissionType":
+"permit"`, `"resourceScope": "tenant"`, `"authMode": "hybrid"`), while the effective-permission summaries
+(`whoami`, `.../permissions`) use PascalCase (`"type": "Permit"`). Compare enum values without regard to case.
+Properties whose value is null are left out of responses.
+
+Timestamps are ISO 8601 in UTC. IDs are K-sortable strings with a type prefix: `acc_`, `adm_`, `ten_`, `usr_`,
+`crd_`, `ses_`, `rol_`, `prm_`, `rpm_`, `ura_`, `urm_`, `csa_`, `aud_`, `req_`, and `wct_` for containers.
+
+### Create and update
+
+Records are created with `PUT` on the collection and updated with `PUT` on the record, following the PepperX
+convention. An update is partial: a property you leave out keeps its value. A create answers `201` with the
+record; an update answers `200` with the record; a delete answers `204` with no body.
+
+### Tenant routes
+
+Routes under `/v1.0/tenants/{tenantGuid}/...` act in that tenant. A user or credential may only name its own
+tenant; naming any other tenant, real or not, answers `404 NotFound` (and writes a `TenantConflict` audit record),
+so a caller cannot probe for other tenants' IDs. System administrators may name any tenant; an unknown one is a
+`404`. Administrators do not need `x-tenant-guid` on the management port: the route names the tenant.
+
+---
+
+## Who may call what
+
+Every route has a row in Warden's operation scope map, and the row decides who may call it. A route with no row
+cannot be registered: Warden refuses to start. There are five kinds of row.
+
+**Anonymous.** Health, readiness, `/openapi.json`, `/swagger`, and `POST /v1.0/token`.
+
+**Any authenticated caller.** The caller's own token routes and `GET /v1.0/whoami`.
+
+**System administrators only.** Accounts, administrators, the tenant list, tenant create, delete, and nuke, the
+system audit routes (`/v1.0/audit...`), container adoption, release, and findings, settings, and restart. Tenant
+RBAC can never grant these, whatever a role says.
+
+**Admin-class tenant routes.** Users, credentials, sessions, roles, permissions, the maps and assignments, tenant
+audit, tenant update, and request history. Each needs a permission named in the section below, such as
+`User:Admin` to create a user or `Audit:Read` to list audit records. These routes never use the unassigned-principal
+fallback (decision D17).
+
+**Container routes.** `GET .../containers` lists only the containers the caller may read; reading one needs
+`Container:Read` on it, and setting its RESP index needs `Container:Update` on it.
+
+Bypasses come before RBAC. Three kinds of caller skip the permission check:
+
+| Caller | Bypass | Covers |
+|---|---|---|
+| An administrator (`adm_...`), signed in or with an API key | `Administrator` | Everything |
+| A user with `isAdmin: true` | `IsAdmin` | Everything, in any tenant: a system administrator |
+| A user with `isTenantAdmin: true` | `IsTenantAdmin` | Everything in its own tenant, except the system-administrators-only routes |
+
+A credential never inherits its owner's bypass. Every bypass is audited (`authorizationBypass`), and so is every
+denial (`authorizationDenied`).
+
+A denial by RBAC looks like this. It names the permission that was missing, never the permissions the caller has:
+
+```json
+{
+  "error": "AuthorizationDenied",
+  "message": "The request is not permitted.",
+  "requestId": "3b2d5cee-8cc3-4f70-b151-331d7ddf5912",
+  "details": {
+    "reason": "no permission grants User:Read",
+    "requiredPermission": "User:Read",
+    "requestType": "UserList",
+    "result": "deniedImplicit",
+    "tenantGuid": "ten_mxgodfhy_CXurpQqrgZ9"
+  }
+}
+```
+
+A tenant administrator calling a system route gets the same shape with `"reason": "system administrators only"`.
+
+### The admin flags
+
+`isAdmin` and `isTenantAdmin` are properties of a user (decision D18). They are guarded more tightly than the rest of
+the user record, and the rules apply on create, update, delete, nuke, and session revocation:
+
+- Only a system administrator may set or clear `isAdmin`.
+- Only a system administrator, or a tenant administrator of the same tenant, may set or clear `isTenantAdmin`.
+- Only a system administrator may change, delete, nuke, or revoke the sessions of a user that has `isAdmin`, or
+  create, change, rotate, or delete that user's credentials.
+- Nobody may delete or nuke themselves.
+- A tenant administrator may enable or disable nothing above its tenant: changing a tenant's `active` flag or its
+  `accountId` is for system administrators.
+
+A refusal under these rules is a `403` with error `Forbidden` and a sentence that says which rule applied:
+
+```bash
+# A tenant administrator tries to create a system administrator
+curl -X PUT http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/users \
+  -H "Authorization: Bearer $TENANT_ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"firstName":"Eve","email":"eve@acme.example","password":"correct-horse-3","isAdmin":true}'
+```
+
+```json
+{ "error": "Forbidden", "message": "Only a system administrator may set or clear IsAdmin.", "requestId": "1757e8cf-9089-40d9-926a-ffaf1f7f47e9" }
+```
+
+The same body with `"isTenantAdmin": true` instead succeeds: tenant administrators can make more tenant
+administrators in their own tenant.
+
+---
+
+## Paging: EnumerationQuery and EnumerationResult
+
+Every collection has two list routes that return the same page: `GET` on the collection with query parameters,
+and `POST .../enumerate` with an `EnumerationQuery` body. They answer an `EnumerationResult<T>`.
+
+`EnumerationQuery`:
+
+| Property | Query parameter | Notes |
+|---|---|---|
+| `maxResults` | `maxResults` | Page size. Default 100. Values outside 1 to 1000 are clamped, not refused. |
+| `skip` | `skip` | Records to skip. Ignored when `continuationToken` is set. |
+| `continuationToken` | `continuationToken` | The `continuationToken` of the previous page. An unknown token is a `400`. |
+| `ordering` | `ordering` | `CreatedDescending` (default), `CreatedAscending`, `NameAscending`, `NameDescending`. The OpenAPI document lists only the first two. |
+| `createdAfterUtc`, `createdBeforeUtc` | same names | Exclusive bounds on `createdUtc`. Not listed in the OpenAPI document for the `GET` routes. |
+| `search` | `search` | Case-insensitive substring of the record's name, or email for users and administrators. |
+
+`EnumerationResult<T>`:
+
+```json
+{
+  "success": true,
+  "maxResults": 1,
+  "skip": 0,
+  "continuationToken": "ten_mxgodfhy_CXurpQqrgZ9",
+  "endOfResults": false,
+  "totalRecords": 2,
+  "recordsRemaining": 1,
+  "totalMs": 0.3643,
+  "objects": [ { "id": "ten_mxgodfhy_CXurpQqrgZ9", "name": "acme", "region": "us-west-1", "...": "..." } ]
+}
+```
+
+`totalRecords` counts everything that matches the filter; `recordsRemaining` counts what is after this page. Keep
+calling with the returned `continuationToken` until `endOfResults` is true. The token is the ID of the last record on
+the page, and paging by token is keyset paging, so records inserted while you page do not shift what you see the way
+`skip` does.
+
+```bash
+curl -X POST http://127.0.0.1:9000/v1.0/tenants/enumerate \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"maxResults":1,"ordering":"CreatedDescending"}'
+
+curl "http://127.0.0.1:9000/v1.0/tenants?maxResults=1&continuationToken=ten_mxgodfhy_CXurpQqrgZ9" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+A few lists take extra filters, listed in their sections: credentials by `userId`, role permission maps by `roleId`
+and `permissionId`, user role assignments and user role maps by `userId`, credential scope assignments by
+`credentialId`. These are query parameters on the `GET` route only, and the OpenAPI document does not list them.
+
+---
+
+## Errors
+
+Every error Warden raises on the management port has this body:
+
+```json
+{ "error": "Conflict", "message": "The email address is already used in this tenant.", "requestId": "daea9b48-f39e-4fb9-b4f4-30ad747b755a" }
+```
+
+`requestId` matches the request history entry and the audit record, when there is one. `traceId` appears when
+tracing is on. `details` appears on some errors and is described with them.
+
+| `error` | HTTP | Meaning |
+|---|---|---|
+| `BadRequest` | 400 | Malformed JSON, a value out of range, a missing required field, two authentication schemes, an unknown `ordering`, a bad continuation token |
+| `ConfirmationRequired` | 400 | A tenant nuke without the matching `confirm` value |
+| `InvalidSettings` | 400 | A settings update that failed validation; `details` lists `{ field, message }` pairs |
+| `InvalidName`, `ReservedName`, `IndexOutOfRange` | 400 | Container adoption and RESP index errors |
+| `NotAuthorized` | 401 | No credentials, or authentication failed |
+| `AuthorizationDenied` | 403 | The operation scope map or RBAC refused the request; `details` says what was needed |
+| `AuthorizationFailed` | 403 | Adopt and release refused a caller that is not a system administrator (these routes authorize in the container service, so the body is shorter) |
+| `Forbidden` | 403 | One of the identity rules above refused the change |
+| `NotFound` | 404 | No such record, no such route, or a tenant the caller may not name |
+| `BackendContainerNotFound` | 404 | Adoption named a PepperX container that does not exist |
+| `Conflict` | 409 | A duplicate name or email |
+| `Protected` | 409 | The record is protected (the bootstrap account, tenant, and administrator) |
+| `BuiltIn` | 409 | A built-in role or permission cannot be changed |
+| `TenantHasContainers` | 409 | Tenant delete while the tenant still has containers; `details.containerCount` |
+| `IndexInUse` | 409 | Another container in the tenant holds that RESP index |
+| `TooManyRequests` | 429 | Too many failed sign-ins; see `Retry-After` |
+| `TenantNukeIncomplete` | 503 | A tenant nuke could not delete every backend container; `details` is the nuke result |
+| `BackendUnavailable`, `Unavailable` | 503 | The container services, the audit service, or restart are not available in this process |
+
+---
+
+## Health and OpenAPI
+
+| Route | Answers |
+|---|---|
+| `GET /v1.0/api/health` | `200` while the process runs and its database answers, `503` otherwise |
+| `GET /v1.0/api/ready` | `200` when every readiness check passes and the replica is not draining, `503` otherwise |
+| `GET /openapi.json` | The OpenAPI 3 document for this port |
+| `GET /swagger` | Swagger UI |
+
+All four are anonymous. Health and readiness also answer on the REST data port.
+
+```bash
+curl http://127.0.0.1:9000/v1.0/api/health
+```
+
+```json
+{ "status": "Healthy", "product": "PepperX.Warden", "version": "0.2.0", "startTimeUtc": "2026-12-09T22:02:09.500399Z", "uptimeMs": 234228.545 }
+```
+
+Readiness has four checks. With the node stopped it answers `503`:
+
+```json
+{
+  "ready": false,
+  "draining": false,
+  "timestampUtc": "2026-12-09T22:05:39.949093Z",
+  "checks": [
+    { "name": "nodes", "ready": false, "detail": "0 of 1 nodes healthy", "degraded": false, "durationMs": 0.5215 },
+    { "name": "database", "ready": true, "detail": "Sqlite, schema version 1", "degraded": false, "durationMs": 0.1513 },
+    { "name": "sharedstate", "ready": true, "detail": "degraded: per-replica fallback (The node closed the connection.)", "degraded": true, "durationMs": 0.2033 },
+    { "name": "dataplane", "ready": true, "detail": "listening", "degraded": false, "durationMs": 0.0039 }
+  ]
+}
+```
+
+`OPTIONS` on any path is a CORS preflight, answered `204` with the `Access-Control-*` headers for the origins in
+`management.corsOrigins`.
+
+---
+
+## Tokens
+
+The six token routes answer on the management port and on the REST data port, with the same behaviour. Warden
+answers them itself; they never reach a PepperX node.
+
+| Route | Who | Does |
+|---|---|---|
+| `POST /v1.0/token` | Anonymous | Issue a token |
+| `GET /v1.0/token` | The token's holder | `200 {"valid": true}`, or `401` |
+| `GET /v1.0/token/details` | The token's holder | The session, principal, tenant, and expiry |
+| `POST /v1.0/token/refresh` | The token's holder | A new token for the same session; the old one stops working |
+| `DELETE /v1.0/token` | The token's holder | Revoke the session (log out); `204` |
+| `GET /v1.0/whoami` | Any authenticated caller, any scheme | The caller, its roles, and its effective permissions |
+
+### `POST /v1.0/token`
+
+Three ways in, all with headers and no body:
+
+| Headers | Signs in |
+|---|---|
+| `x-email`, `x-password`, and `x-tenant-guid` (or a host matching the tenant's `restBaseDomain`) | A user of that tenant |
+| `x-email`, `x-password`, no tenant hint | An administrator |
+| `x-access-key`, `x-secret-key` | A credential in `SessionExchange` or `Hybrid` mode |
+
+```bash
+# An administrator
+curl -X POST http://127.0.0.1:9000/v1.0/token \
+  -H "x-email: admin@pepperx.warden" -H "x-password: $ADMIN_PASSWORD"
+```
+
+```json
+{
+  "token": "wt1.LtlAd2lw3K6Lgf2pLHY3NvZAwLT3h96s...",
+  "expiresUtc": "2026-12-09T22:18:34.469658Z",
+  "sessionId": "ses_mxgod8lh_s6EusoqgxEP",
+  "principalType": "Administrator"
+}
+```
+
+```bash
+# A user, on the REST data port
+curl -X POST http://127.0.0.1:8000/v1.0/token \
+  -H "x-tenant-guid: ten_mxgodfhy_CXurpQqrgZ9" -H "x-email: bob@acme.example" -H "x-password: $PASSWORD"
+```
+
+```json
+{
+  "token": "wt1.tqVP7P-uHZaGXLstsyv8Ti2CxAr_UUfS...",
+  "expiresUtc": "2026-12-09T23:04:25.063144Z",
+  "sessionId": "ses_mxgoebmv_BPAQyTFoZEL",
+  "principalType": "User",
+  "tenantId": "ten_mxgodfhy_CXurpQqrgZ9"
+}
+```
+
+Failures are `401 Authentication failed.` whatever went wrong, including an unknown `x-tenant-guid`. After
+`auth.loginRateLimitAttempts` failures (10) in `auth.loginRateLimitWindowSeconds` (300) from one address, email, or
+access key, further attempts get `429 TooManyRequests` with `Retry-After`.
+
+### `GET /v1.0/whoami`
+
+```bash
+curl http://127.0.0.1:8000/v1.0/whoami -H "Authorization: Bearer $BOB_TOKEN"
+```
+
+```json
+{
+  "principalType": "User",
+  "principalId": "usr_mxgodfkx_ZXPcHgxrtJm",
+  "scheme": "BearerToken",
+  "sessionId": "ses_mxgoebmv_BPAQyTFoZEL",
+  "userId": "usr_mxgodfkx_ZXPcHgxrtJm",
+  "email": "bob@acme.example",
+  "tenantId": "ten_mxgodfhy_CXurpQqrgZ9",
+  "tenantName": "acme",
+  "isAdmin": false,
+  "isTenantAdmin": false,
+  "expiresUtc": "2026-12-09T23:04:25.063144Z",
+  "issuedUtc": "2026-12-09T22:04:25.063144Z",
+  "fullAccess": false,
+  "roles": [ "Editor", "Uploader" ],
+  "permissions": [
+    { "name": "Edit container contents: read the container", "type": "Permit", "resourceTypes": [ "Container" ], "operationTypes": [ "Read" ], "scope": "Tenant", "role": "Editor" },
+    { "name": "Edit container contents", "type": "Permit", "resourceTypes": [ "Object", "SearchIndex", "Channel" ], "operationTypes": [ "Read", "Write", "Delete" ], "scope": "Tenant", "role": "Editor" }
+  ]
+}
+```
+
+`scheme` is `BearerToken`, `XToken`, `AccessKeySecret`, `SignedRequest`, or `AdminApiKey`. `fullAccess` is true for
+the three bypasses. `GET /v1.0/token/details` returns the same fields without `roles` and `permissions` (they are
+always empty there), and reports `fullAccess: false` even for an administrator; use `whoami` to see what a caller can
+do.
+
+### `POST /v1.0/token/refresh` and `DELETE /v1.0/token`
+
+Refresh answers like `POST /v1.0/token`, with the same `sessionId`. The token you presented stops working at once,
+so a client must switch to the new one before its next call. A session can be refreshed until
+`auth.sessionLifetimeSeconds` (7 days) after it was created. `DELETE /v1.0/token` revokes the session; the token is
+then refused with `401`.
+
+---
+
+## Accounts
+
+System administrators only. An account is an optional parent of tenants and administrators; disabling one disables
+what hangs under it. The first run creates `acc_default` ("Default"), which is protected.
+
+| Route | Body | Answers |
+|---|---|---|
+| `GET /v1.0/accounts` | | `EnumerationResult<Account>` |
+| `POST /v1.0/accounts/enumerate` | `EnumerationQuery` | `EnumerationResult<Account>` |
+| `PUT /v1.0/accounts` | `AccountRequest` | `201` Account |
+| `GET /v1.0/accounts/{accountGuid}` | | Account |
+| `PUT /v1.0/accounts/{accountGuid}` | `AccountRequest` | Account |
+| `DELETE /v1.0/accounts/{accountGuid}` | | `204`; `409 Protected` for a protected account |
+
+`AccountRequest` is `{ "name": "Globex", "active": true }`.
+
+```json
+{ "id": "acc_mxgof472_nLd0ceymYsh", "name": "Globex", "isProtected": false, "active": true, "createdUtc": "2026-12-09T22:05:02.078133Z", "lastUpdateUtc": "2026-12-09T22:05:02.078133Z" }
+```
+
+---
+
+## Administrators
+
+System administrators only. An administrator sits outside every tenant and passes every authorization check. The
+first run creates `adm_default` with the email in `bootstrap.administratorEmail`; see
+[WARDEN.md](WARDEN.md#first-run) for where its password comes from.
+
+| Route | Body | Answers |
+|---|---|---|
+| `GET /v1.0/admins` | | `EnumerationResult<Administrator>` |
+| `POST /v1.0/admins/enumerate` | `EnumerationQuery` | `EnumerationResult<Administrator>` |
+| `PUT /v1.0/admins` | `AdministratorRequest` | `201` Administrator |
+| `GET /v1.0/admins/{adminGuid}` | | Administrator |
+| `PUT /v1.0/admins/{adminGuid}` | `AdministratorRequest` | Administrator |
+| `DELETE /v1.0/admins/{adminGuid}` | | `204` |
+
+`AdministratorRequest` has `accountId`, `firstName`, `lastName`, `email`, `password` (8 characters or more),
+`telephone`, and `active`. The password is never returned. An email already used by another administrator is
+`409 Conflict`. An administrator cannot delete itself (`403 Forbidden`), and a protected administrator cannot be
+disabled or deleted (`409 Protected`).
+
+```bash
+curl -X PUT http://127.0.0.1:9000/v1.0/admins -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"firstName":"Ops","lastName":"Two","email":"ops2@example.com","password":"another-long-pass"}'
+```
+
+```json
+{ "id": "adm_mxgof47k_yQ0TOvgl4Ic", "firstName": "Ops", "lastName": "Two", "email": "ops2@example.com", "isProtected": false, "active": true, "createdUtc": "2026-12-09T22:05:02.096226Z", "lastUpdateUtc": "2026-12-09T22:05:02.096226Z" }
+```
+
+---
+
+## Tenants
+
+| Route | Who | Answers |
+|---|---|---|
+| `GET /v1.0/tenants` | System administrators | `EnumerationResult<Tenant>` |
+| `POST /v1.0/tenants/enumerate` | System administrators | `EnumerationResult<Tenant>` |
+| `PUT /v1.0/tenants` | System administrators | `201` Tenant |
+| `GET /v1.0/tenants/{tenantGuid}` | `Tenant:Read` in that tenant (`TenantMember`, `Auditor`, `SecurityAdmin`, and `TenantAdmin` grant it) | Tenant |
+| `PUT /v1.0/tenants/{tenantGuid}` | `Tenant:Admin` in that tenant | Tenant |
+| `DELETE /v1.0/tenants/{tenantGuid}` | System administrators | `204` |
+| `DELETE /v1.0/tenants/{tenantGuid}/nuke` | System administrators | `TenantNukeResult` |
+
+`TenantRequest` has `name` (1 to 256 characters, required on create), `accountId`, `parentId`, `region`,
+`restBaseDomain`, `s3BaseDomain`, and `active`. A host matching `restBaseDomain` or `s3BaseDomain` is a tenant hint
+on the data plane. Only a system administrator may change `active` or `accountId`; a tenant administrator who tries
+gets `403 Forbidden`. A protected tenant (the bootstrap `ten_default`) cannot be disabled, deleted, or nuked.
+
+```bash
+curl -X PUT http://127.0.0.1:9000/v1.0/tenants -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name":"acme","region":"us-west-1"}'
+```
+
+```json
+{ "id": "ten_mxgodfhy_CXurpQqrgZ9", "name": "acme", "region": "us-west-1", "isProtected": false, "active": true, "createdUtc": "2026-12-09T22:03:43.414773Z", "lastUpdateUtc": "2026-12-09T22:03:43.414773Z" }
+```
+
+### Deleting a tenant
+
+`DELETE /v1.0/tenants/{tenantGuid}` deletes the tenant and its identity records (users, credentials, sessions, roles,
+permissions, assignments) in one transaction, but only when the tenant has no containers (decision D18). With
+containers left it answers `409`:
+
+```json
+{
+  "error": "TenantHasContainers",
+  "message": "The tenant still has 2 container(s). Delete or release them first, or nuke the tenant.",
+  "requestId": "d788de18-ee1d-4b54-bf14-d6fa9b23d28b",
+  "details": { "containerCount": 2 }
+}
+```
+
+The refusal is deliberate. A plain delete never touches PepperX data, so it cannot leave a tenant's containers
+orphaned on the nodes. Delete the containers through the data plane, release them, or use the nuke.
+
+### Nuking a tenant
+
+`DELETE /v1.0/tenants/{tenantGuid}/nuke` deletes the tenant and everything it owns: its backend containers and the
+data in them, container and RESP index mappings, users, credentials, sessions, roles, permissions, maps,
+assignments, credential scopes, request history, and audit records. It is for system administrators only; a tenant
+administrator gets `403` with `"reason": "system administrators only"`.
+
+There is no undo, so the request must echo the tenant ID, either as `?confirm=<tenantGuid>` or as a body
+`{"confirm": "<tenantGuid>"}`. Anything else is a `400`:
+
+```json
+{
+  "error": "ConfirmationRequired",
+  "message": "Confirm the nuke by passing the tenant ID as ?confirm=ten_mxgodfhy_CXurpQqrgZ9 or in the body as {\"confirm\": \"ten_mxgodfhy_CXurpQqrgZ9\"}.",
+  "requestId": "6fac0289-41cc-4a67-8a0c-a3e7db52e9ec"
+}
+```
+
+```bash
+curl -X DELETE "http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/nuke?confirm=ten_mxgodfhy_CXurpQqrgZ9" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "tenantId": "ten_mxgodfhy_CXurpQqrgZ9",
+  "tenantName": "acme",
+  "completed": true,
+  "containersDeleted": 2,
+  "remainingContainers": [],
+  "respIndexesDeleted": 0,
+  "usersDeleted": 1,
+  "credentialsDeleted": 0,
+  "sessionsDeleted": 1,
+  "rolesDeleted": 2,
+  "permissionsDeleted": 2,
+  "rolePermissionMapsDeleted": 2,
+  "userRoleAssignmentsDeleted": 0,
+  "userRoleMapsDeleted": 0,
+  "credentialScopeAssignmentsDeleted": 0,
+  "requestHistoryDeleted": 93,
+  "auditRecordsDeleted": 135,
+  "auditRecordId": "aud_mxgofm50_FbC6w1ykRuL"
+}
+```
+
+One record survives: a system audit record of type `tenantNuked` (`auditRecordId`), with no tenant, whose
+`statusDescription` lists the counts. Its own request history entry is also written at system level, so nothing left
+behind points at the deleted tenant. After a completed nuke the tenant ID answers `404`.
+
+**When a nuke cannot finish.** Backend containers are deleted first, one by one, through the nodes. If one cannot be
+deleted (a node is down, or answers an error), Warden stops before removing any identity record, leaves the tenant in
+place but disabled, so nobody in it can sign in or reach data, and answers `503` with the result in `details`:
+
+```json
+{
+  "error": "TenantNukeIncomplete",
+  "message": "2 backend container(s) could not be deleted. The tenant is disabled and kept; run the nuke again.",
+  "requestId": "1b4390e8-d471-4d36-9a7e-2b5aab585543",
+  "details": {
+    "tenantId": "ten_mxgofr8w_KCuxOSHhlRq",
+    "tenantName": "beta",
+    "completed": false,
+    "containersDeleted": 0,
+    "remainingContainers": [
+      { "containerId": "wct_mxgofrdc_PHWg1UjdK4d", "name": "images", "backendName": "wx-0mxgofrdcgfnhvp6tnbl", "state": "Deleting", "reason": "the node answered Unavailable" },
+      { "containerId": "wct_mxgofrdh_oE5tfIFcY1p", "name": "logs", "backendName": "wx-0mxgofrdhhy5gizv3z0q", "state": "Deleting", "reason": "the node answered Unavailable" }
+    ],
+    "...": "the other counts, all 0"
+  }
+}
+```
+
+A `tenantNukeIncomplete` system audit record is written. The remaining containers are left in the `Deleting` state.
+Fix the cause and send the same request again: the nuke is resumable, and a backend container that is already gone
+counts as deleted. In the run above, the second attempt after the node came back answered `200` with
+`"completed": true` and `"containersDeleted": 2`.
+
+---
+
+## Users
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /v1.0/tenants/{tenantGuid}/users` | `User:Read` | `EnumerationResult<User>` |
+| `POST /v1.0/tenants/{tenantGuid}/users/enumerate` | `User:Read` | `EnumerationResult<User>` |
+| `PUT /v1.0/tenants/{tenantGuid}/users` | `User:Admin` | `201` User |
+| `GET /v1.0/tenants/{tenantGuid}/users/{userGuid}` | `User:Read`, or the user itself | User |
+| `PUT /v1.0/tenants/{tenantGuid}/users/{userGuid}` | `User:Admin` | User |
+| `DELETE /v1.0/tenants/{tenantGuid}/users/{userGuid}` | `User:Admin` | `204` |
+| `DELETE /v1.0/tenants/{tenantGuid}/users/{userGuid}/nuke` | `User:Admin`, and see below | `UserNukeResult` |
+| `DELETE /v1.0/tenants/{tenantGuid}/users/{userGuid}/sessions` | `Session:Admin` | `204` |
+| `GET /v1.0/tenants/{tenantGuid}/users/{userGuid}/permissions` | `Admin:Admin`, or the user itself | `EffectivePermissionsResponse` |
+
+`UserRequest` has `firstName`, `lastName`, `email` (unique within the tenant), `password` (8 characters or more,
+required on create), `isAdmin`, `isTenantAdmin`, and `active`. The [admin flag rules](#the-admin-flags) apply to
+every write. Changing `password` on an update records a `passwordChanged` audit event; disabling a user or changing
+its password revokes its sessions.
+
+```bash
+curl -X PUT http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/users \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"firstName":"Ana","lastName":"Lima","email":"ana@acme.example","password":"correct-horse-1","isTenantAdmin":true}'
+```
+
+```json
+{
+  "id": "usr_mxgodfiq_0RBmoxlnfur",
+  "tenantId": "ten_mxgodfhy_CXurpQqrgZ9",
+  "firstName": "Ana",
+  "lastName": "Lima",
+  "email": "ana@acme.example",
+  "isAdmin": false,
+  "isTenantAdmin": true,
+  "isProtected": false,
+  "active": true,
+  "createdUtc": "2026-12-09T22:03:43.442887Z",
+  "lastUpdateUtc": "2026-12-09T22:03:43.442887Z"
+}
+```
+
+| Failure | Answer |
+|---|---|
+| Email already used in the tenant | `409 Conflict` |
+| Password under 8 characters | `400 BadRequest`, "The password must be at least 8 characters." |
+| A flag change the caller may not make | `403 Forbidden` |
+| Deleting yourself | `403 Forbidden`, "A user cannot delete itself." |
+
+A user created with no role assignment can sign in and do nothing else: there is no access without an assignment
+(decision D17). Assign a role with [user role assignments](#user-role-assignments).
+
+### Nuking a user
+
+`DELETE .../users/{userGuid}/nuke` deletes the user and everything it owns: its credentials and their scope grants,
+its sessions, its role assignments and role maps, and its request history. Audit records are kept, and a
+`userNuked` record is added. No confirmation parameter is needed; the scope is one user.
+
+A system administrator may nuke any user. A tenant administrator may nuke users of its own tenant, never a user with
+`isAdmin` (`403`, "Only a system administrator may change a system administrator's user record."). Nobody may nuke
+themselves (`403`, "A caller cannot nuke itself."), and a protected user is a `409`. A second nuke of the same user is
+a `404`.
+
+```json
+{
+  "tenantId": "ten_mxgodfhy_CXurpQqrgZ9",
+  "userId": "usr_mxgodfkx_ZXPcHgxrtJm",
+  "email": "bob@acme.example",
+  "credentialsDeleted": 1,
+  "credentialScopeAssignmentsDeleted": 2,
+  "sessionsDeleted": 1,
+  "userRoleAssignmentsDeleted": 1,
+  "userRoleMapsDeleted": 1,
+  "requestHistoryDeleted": 8,
+  "auditRecordId": "aud_mxgofm39_Lyss84dlCEP"
+}
+```
+
+A plain `DELETE` on the user also removes its credentials, sessions, and assignments; the nuke additionally purges its
+request history and reports the counts.
+
+### Effective permissions
+
+`GET .../users/{userGuid}/permissions` shows what a user can do, computed the same way a request is authorized. A
+user may read its own; anyone else needs `Admin:Admin` (a tenant administrator has it by bypass).
+
+```json
+{
+  "tenantId": "ten_mxgodfhy_CXurpQqrgZ9",
+  "principalType": "User",
+  "principalId": "usr_mxgodfkx_ZXPcHgxrtJm",
+  "fullAccess": false,
+  "roles": [ "Editor", "Uploader" ],
+  "permissions": [
+    { "name": "Edit container contents: read the container", "type": "Permit", "resourceTypes": [ "Container" ], "operationTypes": [ "Read" ], "scope": "Tenant", "role": "Editor" },
+    { "name": "objects-write", "type": "Permit", "resourceTypes": [ "Object", "Container" ], "operationTypes": [ "Read", "Write" ], "scope": "Tenant", "role": "Uploader" }
+  ]
+}
+```
+
+For a user with `isAdmin` or `isTenantAdmin`, `bypass` names the flag and `fullAccess` is true.
+
+---
+
+## Credentials
+
+A credential is a non-interactive principal owned by a user: an access key and a secret key. It can never do more
+than its owner (the owner ceiling), and it never inherits the owner's admin flags.
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /v1.0/tenants/{tenantGuid}/credentials` | `Credential:Read` | `EnumerationResult<Credential>`; `?userId=` filters by owner |
+| `POST /v1.0/tenants/{tenantGuid}/credentials/enumerate` | `Credential:Read` | `EnumerationResult<Credential>` |
+| `PUT /v1.0/tenants/{tenantGuid}/credentials` | `Credential:Admin` | `201` `CredentialSecret` |
+| `GET /v1.0/tenants/{tenantGuid}/credentials/{credentialGuid}` | `Credential:Read`, or the credential itself | Credential |
+| `PUT /v1.0/tenants/{tenantGuid}/credentials/{credentialGuid}` | `Credential:Admin` | Credential |
+| `DELETE /v1.0/tenants/{tenantGuid}/credentials/{credentialGuid}` | `Credential:Admin` | `204` |
+| `POST /v1.0/tenants/{tenantGuid}/credentials/{credentialGuid}/rotate` | `Credential:Admin` | `CredentialSecret` |
+| `GET /v1.0/tenants/{tenantGuid}/credentials/{credentialGuid}/permissions` | `Admin:Admin`, or the credential itself | `EffectivePermissionsResponse` |
+
+`CredentialRequest` has `userId` (required on create, fixed afterwards), `name`, `authMode`, `expiresUtc`, and
+`active`. `authMode` decides how the credential may authenticate:
+
+| `authMode` | Accepted as |
+|---|---|
+| `DirectHeader` | `x-access-key` and `x-secret-key` on each request; RESP `AUTH <access key> <secret key>` |
+| `SignedRequest` | Signed requests; S3 Signature Version 4 |
+| `SessionExchange` | Only to get a token from `POST /v1.0/token` |
+| `Hybrid` (default) | All of the above |
+
+Create and rotate return the secret key once, in a `CredentialSecret`. Store it then: afterwards only its last four
+characters are shown (`secretKeyLast4`).
+
+```bash
+curl -X PUT http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/credentials \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"userId":"usr_mxgodfkx_ZXPcHgxrtJm","name":"bob-ci","authMode":"Hybrid"}'
+```
+
+```json
+{
+  "credential": {
+    "id": "crd_mxgodfnk_NFhLuIpqjM5",
+    "tenantId": "ten_mxgodfhy_CXurpQqrgZ9",
+    "userId": "usr_mxgodfkx_ZXPcHgxrtJm",
+    "name": "bob-ci",
+    "accessKey": "access_IixG8h23M36ZoY58pVW3TdsCUMBmutxV",
+    "secretKeyLast4": "YbLH",
+    "authMode": "hybrid",
+    "isProtected": false,
+    "active": true,
+    "createdUtc": "2026-12-09T22:03:43.6166Z",
+    "lastUpdateUtc": "2026-12-09T22:03:43.6166Z"
+  },
+  "secretKey": "secret_VQOMQou6Q6Yh...YbLH"
+}
+```
+
+Rotation replaces the secret key, keeps the access key, and revokes the credential's sessions (their
+`revocationReason` is "Secret rotated"). Disabling a credential revokes its sessions too. Only a system
+administrator may create, change, rotate, or delete the credentials of a user with `isAdmin`.
+
+---
+
+## Sessions
+
+A session is the server-side record of an issued token. Token values are never returned.
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /v1.0/tenants/{tenantGuid}/sessions` | `Session:Read` | `EnumerationResult<AuthSession>` |
+| `POST /v1.0/tenants/{tenantGuid}/sessions/enumerate` | `Session:Read` | `EnumerationResult<AuthSession>` |
+| `DELETE /v1.0/tenants/{tenantGuid}/sessions/{sessionGuid}` | `Session:Admin` | `204`; `404` for an unknown session |
+| `DELETE /v1.0/tenants/{tenantGuid}/users/{userGuid}/sessions` | `Session:Admin` | `204`: every session of the user and of its credentials |
+
+```json
+{
+  "id": "ses_mxgodp50_qZsbXOjoThi",
+  "tenantId": "ten_mxgodfhy_CXurpQqrgZ9",
+  "userId": "usr_mxgodfkx_ZXPcHgxrtJm",
+  "credentialId": "crd_mxgodfnk_NFhLuIpqjM5",
+  "principalType": "credential",
+  "authScheme": "accessKeySecret",
+  "sourceIp": "127.0.0.1",
+  "userAgent": "Python-urllib/3.14",
+  "expiresUtc": "2026-12-09T23:03:55.908551Z",
+  "revokedUtc": "2026-12-09T22:04:11.018214Z",
+  "revocationReason": "Secret rotated",
+  "...": "isProtected, active, createdUtc, lastUpdateUtc, lastUsedUtc"
+}
+```
+
+Revoked sessions stay in the list with `revokedUtc` set until they expire and are pruned. A revoked token is refused
+at once, on every replica.
+
+---
+
+## Roles
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /v1.0/tenants/{tenantGuid}/roles` | `Role:Read` | `EnumerationResult<UserRole>`: the tenant's own roles |
+| `POST /v1.0/tenants/{tenantGuid}/roles/enumerate` | `Role:Read` | `EnumerationResult<UserRole>` |
+| `GET /v1.0/tenants/{tenantGuid}/roles/builtin` | `Role:Read` | An array of the built-in roles |
+| `PUT /v1.0/tenants/{tenantGuid}/roles` | `Role:Admin` | `201` UserRole |
+| `GET /v1.0/tenants/{tenantGuid}/roles/{roleGuid}` | `Role:Read` | UserRole; built-in IDs work too |
+| `PUT /v1.0/tenants/{tenantGuid}/roles/{roleGuid}` | `Role:Admin` | UserRole |
+| `DELETE /v1.0/tenants/{tenantGuid}/roles/{roleGuid}` | `Role:Admin` | `204` |
+| `POST /v1.0/tenants/{tenantGuid}/roles/{roleGuid}/clone` | `Role:Admin` | `201` UserRole |
+
+`RoleRequest` is `{ "name": "Uploader", "description": "Writes objects", "active": true }`. A role starts with no
+permissions; add them with [role permission maps](#role-permission-maps).
+
+The built-in roles (`TenantAdmin`, `SecurityAdmin`, `Auditor`, `ContainerAdmin`, `Editor`, `Viewer`,
+`TenantMember`, `Custom`) have stable IDs, `rol_builtin_` plus the lowercase name, and are shared by every tenant.
+What each grants is in [WARDEN.md](WARDEN.md#built-in-roles). They cannot be changed or deleted (`409 BuiltIn`).
+Clone one to get an editable copy: the clone copies the role's permissions into new tenant permissions and maps
+them to the new role.
+
+```bash
+curl -X POST http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/roles/rol_builtin_viewer/clone \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name":"ReportViewer","description":"Viewer, cloned"}'
+```
+
+```json
+{ "id": "rol_mxgoe0p4_9CWGe7edA2K", "tenantId": "ten_mxgodfhy_CXurpQqrgZ9", "name": "ReportViewer", "description": "Viewer, cloned", "isBuiltIn": false, "isProtected": false, "active": true, "createdUtc": "2026-12-09T22:04:10.888389Z", "lastUpdateUtc": "2026-12-09T22:04:10.888389Z" }
+```
+
+---
+
+## Permissions
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /v1.0/tenants/{tenantGuid}/permissions` | `Permission:Read` | `EnumerationResult<Permission>` |
+| `POST /v1.0/tenants/{tenantGuid}/permissions/enumerate` | `Permission:Read` | `EnumerationResult<Permission>` |
+| `PUT /v1.0/tenants/{tenantGuid}/permissions` | `Permission:Admin` | `201` Permission |
+| `GET /v1.0/tenants/{tenantGuid}/permissions/{permissionGuid}` | `Permission:Read` | Permission |
+| `PUT /v1.0/tenants/{tenantGuid}/permissions/{permissionGuid}` | `Permission:Admin` | Permission |
+| `DELETE /v1.0/tenants/{tenantGuid}/permissions/{permissionGuid}` | `Permission:Admin` | `204` |
+
+`PermissionRequest`:
+
+| Property | Values |
+|---|---|
+| `name` | Free text |
+| `permissionType` | `Permit` or `Deny`. A matching deny wins over any permit. |
+| `resourceTypes` | Any of `All`, `Account`, `Tenant`, `Admin`, `User`, `Credential`, `Session`, `Role`, `Permission`, `Assignment`, `Audit`, `Container`, `Object`, `SearchIndex`, `Channel`, `Backup`, `Analytics`, `RequestHistory`, `Node`, `Proxy`, `Settings` |
+| `operationTypes` | Any of `All`, `Create`, `Read`, `Write` (Create, Update, and Delete), `Update`, `Delete`, `Execute`, `Admin` |
+| `active` | `true` or `false` |
+
+An unknown value is a `400` whose message comes from the JSON reader. Built-in permissions (those with no tenant)
+cannot be changed (`409 BuiltIn`).
+
+```bash
+curl -X PUT http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/permissions \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name":"objects-write","permissionType":"Permit","resourceTypes":["Object","Container"],"operationTypes":["Read","Write"]}'
+```
+
+```json
+{
+  "id": "prm_mxgoe0ps_89Exs3Jfeqx",
+  "tenantId": "ten_mxgodfhy_CXurpQqrgZ9",
+  "name": "objects-write",
+  "permissionType": "permit",
+  "isProtected": false,
+  "active": true,
+  "createdUtc": "2026-12-09T22:04:10.91207Z",
+  "lastUpdateUtc": "2026-12-09T22:04:10.91207Z",
+  "resourceTypes": [ "object", "container" ],
+  "operationTypes": [ "read", "write" ]
+}
+```
+
+---
+
+## Role permission maps
+
+A map puts one permission in one role. Routes are under `/v1.0/tenants/{tenantGuid}/rolepermissionmaps`, with the
+standard six (list, enumerate, create, read, update, delete); reads need `Role:Read` and writes `Role:Admin`. The
+`GET` list takes `?roleId=` and `?permissionId=`.
+
+`RolePermissionMapRequest` is `{ "roleId": "rol_...", "permissionId": "prm_...", "active": true }`. Both IDs are
+required on create and cannot change afterwards ("A map's pair cannot change; create a new map."); an update can
+only change `active`.
+
+```json
+{ "id": "rpm_mxgoe0q6_n5qc61AjZ1J", "tenantId": "ten_mxgodfhy_CXurpQqrgZ9", "roleId": "rol_mxgoe0pf_Xz92N1nllpZ", "permissionId": "prm_mxgoe0ps_89Exs3Jfeqx", "isProtected": false, "active": true, "createdUtc": "2026-12-09T22:04:10.926306Z", "lastUpdateUtc": "2026-12-09T22:04:10.926306Z" }
+```
+
+---
+
+## User role assignments
+
+The way to give a user a role. Routes are under `/v1.0/tenants/{tenantGuid}/userroleassignments`, with the standard
+six; reads need `Assignment:Read` and writes `Assignment:Admin`. The `GET` list takes `?userId=`.
+
+`UserRoleAssignmentRequest`:
+
+| Property | Notes |
+|---|---|
+| `userId` | Required; cannot change after create |
+| `roleId` or `roleName` | One of them; `roleName` works for built-in roles (`"Editor"`). Cannot change after create. |
+| `resourceScope` | `Tenant` (every resource of the role's types in the tenant) or `Resource` (one container) |
+| `resourceId` | The container's ID (`wct_...`) when `resourceScope` is `Resource`; required then |
+| `inheritsToChildren` | Default `true` |
+| `active` | Default `true` |
+
+```bash
+curl -X PUT http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/userroleassignments \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"userId":"usr_mxgodfkx_ZXPcHgxrtJm","roleName":"Editor","resourceScope":"Tenant"}'
+```
+
+```json
+{ "id": "ura_mxgoe0qi_vI2i6HQn70p", "tenantId": "ten_mxgodfhy_CXurpQqrgZ9", "userId": "usr_mxgodfkx_ZXPcHgxrtJm", "roleName": "Editor", "resourceScope": "tenant", "inheritsToChildren": true, "isProtected": false, "active": true, "createdUtc": "2026-12-09T22:04:10.938744Z", "lastUpdateUtc": "2026-12-09T22:04:10.938744Z" }
+```
+
+`Resource` scope without a `resourceId` is `400`, "A resource-scoped grant needs a resource ID." Remember that
+`Channel` grants count only at tenant scope: an `Editor` assigned to one container gets no pub/sub.
+
+---
+
+## User role maps
+
+The older form of an assignment from `AUTHENTICATION.md`: a user and a role, with no scope of its own. Routes are
+under `/v1.0/tenants/{tenantGuid}/userrolemaps`, with the standard six; reads need `Assignment:Read` and writes
+`Assignment:Admin`. The `GET` list takes `?userId=`. `UserRoleMapRequest` is
+`{ "userId": "usr_...", "roleId": "rol_...", "active": true }`; the pair cannot change after create. Prefer user
+role assignments for new work.
+
+---
+
+## Credential scope assignments
+
+A credential's grants. Routes are under `/v1.0/tenants/{tenantGuid}/credentialscopeassignments`, with the standard
+six; reads need `Assignment:Read` and writes `Assignment:Admin`. The `GET` list takes `?credentialId=`.
+
+A grant is either a role (`roleId` or `roleName`) or direct permissions (`resourceTypes` and `operationTypes`), at
+`Tenant` or `Resource` scope like a user assignment. The credential, the role, and the direct permissions cannot
+change after create; an update can change only `active`.
+
+```bash
+# A role
+curl -X PUT http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/credentialscopeassignments \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"credentialId":"crd_mxgodfnk_NFhLuIpqjM5","roleName":"Viewer","resourceScope":"Tenant"}'
+
+# Direct permissions
+curl -X PUT http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/credentialscopeassignments \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"credentialId":"crd_mxgodfnk_NFhLuIpqjM5","resourceScope":"Tenant","resourceTypes":["Channel"],"operationTypes":["Read"]}'
+```
+
+The credential's effective permissions then show both, still capped by what its owner can do:
+
+```json
+{
+  "tenantId": "ten_mxgodfhy_CXurpQqrgZ9",
+  "principalType": "Credential",
+  "principalId": "crd_mxgodfnk_NFhLuIpqjM5",
+  "fullAccess": false,
+  "roles": [ "Viewer" ],
+  "permissions": [
+    { "name": "Direct credential grant", "type": "Permit", "resourceTypes": [ "Channel" ], "operationTypes": [ "Read" ], "scope": "Tenant" },
+    { "name": "View container contents", "type": "Permit", "resourceTypes": [ "Container", "Object", "SearchIndex", "Channel" ], "operationTypes": [ "Read" ], "scope": "Tenant", "role": "Viewer" }
+  ]
+}
+```
+
+---
+
+## Audit
+
+Audit records answer "who did what to security": sign-ins and failures, rate limiting, tenant conflicts, every use of
+an API key, every authorization bypass and denial, and every change made through this API (tenant, user, credential,
+role, permission, assignment, container, settings, restart, nuke). They are written at the point of decision.
+
+There are two sets of routes over the same store. The tenant routes see only that tenant's records; the system
+routes see everything, including system records with no tenant, and are for system administrators only.
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /v1.0/tenants/{tenantGuid}/audit` | `Audit:Read` | `EnumerationResult<AuditRecord>`, newest first |
+| `POST /v1.0/tenants/{tenantGuid}/audit/enumerate` | `Audit:Read` | Same, with an `AuditQuery` body |
+| `GET /v1.0/tenants/{tenantGuid}/audit/{auditGuid}` | `Audit:Read` | AuditRecord |
+| `DELETE /v1.0/tenants/{tenantGuid}/audit/{auditGuid}` | `Audit:Admin` | `204` |
+| `POST /v1.0/tenants/{tenantGuid}/audit/delete` | `Audit:Admin` | `{ "deletedCount": n }` for every match of the `AuditQuery` |
+| `POST /v1.0/tenants/{tenantGuid}/audit/prune` | `Audit:Admin` | `{ "deletedCount": n }` for records created before `olderThanUtc` |
+| `GET /v1.0/audit`, `POST /v1.0/audit/enumerate` | System administrators | Every record; `tenantId` narrows to one tenant |
+| `GET /v1.0/audit/{auditGuid}`, `DELETE /v1.0/audit/{auditGuid}` | System administrators | One record |
+| `POST /v1.0/audit/delete`, `POST /v1.0/audit/prune` | System administrators | `{ "deletedCount": n }` |
+
+The `GET` lists take the paging parameters plus `tenantId` (system routes only), `eventType` (comma-separated for
+several), `principalId`, `userId`, `credentialId`, `sessionId`, `resourceId`, `requestId`, `correlationId`,
+`fromUtc`, and `toUtc`. `AuditQuery` has the same filters as properties, with `eventTypes` as an array, plus
+`protocol` and the `EnumerationQuery` properties. `AuditPruneRequest` is `{ "olderThanUtc": "..." }`; without it the
+prune is a `400`.
+
+Event types: `AuthSuccess`, `AuthFailure`, `AdminApiKeyUsed`, `RateLimited`, `TenantConflict`, `SessionIssued`,
+`SessionRefreshed`, `SessionRevoked`, `SessionExpired`, `Logout`, `CredentialCreated`, `CredentialRotated`,
+`CredentialDisabled`, `CredentialEnabled`, `CredentialDeleted`, `CredentialUsed`, `UserCreated`, `UserUpdated`,
+`UserDisabled`, `UserDeleted`, `PasswordChanged`, `AdministratorCreated`, `AdministratorUpdated`,
+`AdministratorDeleted`, `TenantCreated`, `TenantUpdated`, `TenantDeleted`, `RoleCreated`, `RoleUpdated`,
+`RoleDeleted`, `PermissionCreated`, `PermissionUpdated`, `PermissionDeleted`, `RolePermissionMapped`,
+`RolePermissionUnmapped`, `RoleAssigned`, `RoleUnassigned`, `CredentialScopeGranted`, `CredentialScopeRevoked`,
+`AuthorizationDenied`, `AuthorizationBypass`, `SettingsChanged`, `ConfigurationWarning`, `RestartRequested`,
+`ContainerProvisioned`, `ContainerProvisionFailed`, `ContainerDeleted`, `ContainerAdopted`, `ContainerReleased`,
+`ReconcileFinding`, `AuditPurged`, `AccountCreated`, `AccountUpdated`, `AccountDeleted`, `TenantNuked`,
+`TenantNukeIncomplete`, `UserNuked`. In a body, an unknown event type is a `400`; records return them in camelCase.
+
+```bash
+curl "http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/audit?eventType=UserCreated,TenantUpdated&maxResults=2" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+A record, from the system list:
+
+```json
+{
+  "id": "aud_mxgoh0f6_eAOfd4BnmWw",
+  "eventType": "tenantNuked",
+  "requestId": "bd4de5c0-a36e-4ffb-93ab-a13d167cc0f2",
+  "correlationId": "bd4de5c0-a36e-4ffb-93ab-a13d167cc0f2",
+  "protocol": "management",
+  "authScheme": "adminApiKey",
+  "principalType": "administrator",
+  "resourceId": "ten_mxgogyvj_PrgqIqDco4d",
+  "requestType": "TenantNuke",
+  "httpMethod": "DELETE",
+  "urlPath": "/v1.0/tenants/ten_mxgogyvj_PrgqIqDco4d/nuke",
+  "sourceIp": "127.0.0.1",
+  "authenticationResult": "success",
+  "authorizationResult": "permitted",
+  "bypassReason": "Administrator",
+  "requiredPermission": "Admin",
+  "resourceType": "Tenant",
+  "statusCode": 200,
+  "statusDescription": "tenant ten_mxgogyvj_PrgqIqDco4d (gamma) nuked: containers 1, remaining containers 0, resp indexes 0, users 1, credentials 0, sessions 1, roles 0, permissions 0, role permission maps 0, role assignments 0, role maps 0, credential scopes 0, request history 1",
+  "active": true,
+  "createdUtc": "2026-12-09T22:06:30.498585Z",
+  "lastUpdateUtc": "2026-12-09T22:06:30.498585Z"
+}
+```
+
+Records are kept `audit.retentionDays` (365) and pruned by the replica holding the `maintenance` lease.
+
+---
+
+## Request history
+
+Every management request and every proxied HTTP request is recorded; a RESP or MCP over TCP connection is one entry.
+Credentials are scrubbed before anything is stored, and data-plane bodies are not captured unless
+`requestHistory.captureDataPlaneBodies` is true.
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /v1.0/api/request-history` | `RequestHistory:Read` | `EnumerationResult` of entries, newest first, without headers and bodies |
+| `POST /v1.0/api/request-history/enumerate` | `RequestHistory:Read` | Same, with the filters and paging in the body |
+| `GET /v1.0/api/request-history/summary` | `RequestHistory:Read` | Time-bucketed counts |
+| `GET /v1.0/api/request-history/{id}` | `RequestHistory:Read` | One entry, with redacted headers and any captured bodies |
+| `DELETE /v1.0/api/request-history/{id}` | `RequestHistory:Delete` | `204` |
+| `DELETE /v1.0/api/request-history` | `RequestHistory:Delete` | `{ "deletedCount": n }` for every match of the filter |
+
+Filters: `tenantId`, `userId`, `method`, `statusCode`, `pathContains` (case-insensitive), `protocol` (`Management`,
+`Rest`, `S3`, `WebSocket`, `McpHttp`, `McpTcp`, `Resp`), `fromUtc` (inclusive), `toUtc` (exclusive), plus
+`maxResults`, `skip`, `continuationToken`, and `ordering` (`CreatedDescending` or `CreatedAscending`) on the lists.
+The summary needs `fromUtc`, `toUtc`, and `bucketMinutes`, and refuses a range of more than 1000 buckets with `400`.
+
+A tenant caller sees only its own tenant's entries. Naming another tenant with `tenantId` is a `403`:
+
+```json
+{ "error": "Forbidden", "message": "Only system administrators may name another tenant." }
+```
+
+These routes are not under `/v1.0/tenants/{tenantGuid}`, so the tenant comes from the caller. A system administrator
+sees every tenant unless it passes `tenantId`.
+
+```bash
+curl "http://127.0.0.1:9000/v1.0/api/request-history?maxResults=1" -H "x-api-key: $ADMIN_API_KEY"
+```
+
+```json
+{
+  "success": true,
+  "maxResults": 1,
+  "skip": 0,
+  "continuationToken": "req_mxgoike9_FhfPQOchd0S",
+  "endOfResults": false,
+  "totalRecords": 112,
+  "recordsRemaining": 111,
+  "totalMs": 2.2095,
+  "objects": [
+    {
+      "id": "req_mxgoike9_FhfPQOchd0S",
+      "protocol": "management",
+      "method": "GET",
+      "path": "/v1.0/audit",
+      "url": "/v1.0/audit?maxResults=1&eventType=TenantNuked",
+      "statusCode": 200,
+      "durationMs": 3.6,
+      "sourceIp": "127.0.0.1",
+      "requestHeaders": {},
+      "requestBodyBytes": 0,
+      "requestBodyTruncated": false,
+      "responseHeaders": {},
+      "responseBodyBytes": 1141,
+      "responseBodyTruncated": false,
+      "createdUtc": "2026-12-09T22:07:43.03751Z",
+      "completedUtc": "2026-12-09T22:07:43.041109Z"
+    }
+  ]
+}
+```
+
+An entry made by a tenant principal also carries `tenantId`, `userId`, and `principalName`.
+Reading one entry by ID fills `requestHeaders` and `responseHeaders`, with `Authorization` and the other credential
+headers shown as `"[redacted]"`.
+
+The summary:
+
+```bash
+curl "http://127.0.0.1:9000/v1.0/api/request-history/summary?bucketMinutes=60&fromUtc=2026-12-09T00:00:00Z&toUtc=2026-12-10T00:00:00Z" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "totalCount": 87,
+  "totalSuccess": 58,
+  "totalFailure": 29,
+  "averageDurationMs": 8.40027011494253,
+  "buckets": [
+    { "bucketStartUtc": "2026-12-09T00:00:00Z", "bucketEndUtc": "2026-12-09T01:00:00Z", "successCount": 0, "failureCount": 0, "averageDurationMs": 0 }
+  ]
+}
+```
+
+Every bucket in the range is returned, empty ones as zeros. The example shows the first of 24.
+
+---
+
+## Containers
+
+The registry of the tenant's frontend containers and their backend names. Creating and deleting containers happens
+on the data plane (`PUT` and `DELETE /v1.0/containers/...` on the REST port, S3 `CreateBucket` and `DeleteBucket`,
+or a first write after RESP `SELECT`); these routes read the registry and do what only an operator should.
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /v1.0/tenants/{tenantGuid}/containers` | `Container:Read` on at least one container; rows the caller cannot read are dropped | `EnumerationResult<ContainerRegistryEntry>` |
+| `POST /v1.0/tenants/{tenantGuid}/containers/enumerate` | Same | Same |
+| `GET /v1.0/tenants/{tenantGuid}/containers/{containerGuid}` | `Container:Read` on it | ContainerRegistryEntry |
+| `PUT /v1.0/tenants/{tenantGuid}/containers/{containerGuid}/resp-index` | `Container:Update` on it | ContainerRegistryEntry |
+| `POST /v1.0/tenants/{tenantGuid}/containers/adopt` | System administrators | `201` ContainerRegistryEntry |
+| `POST /v1.0/tenants/{tenantGuid}/containers/{containerGuid}/release` | System administrators | `204` |
+| `GET /v1.0/containers/findings` | System administrators | `EnumerationResult<ReconcileFinding>` |
+
+```json
+{
+  "id": "wct_mxgoebo7_pT2m6xXcFPU",
+  "tenantId": "ten_mxgodfhy_CXurpQqrgZ9",
+  "name": "reports",
+  "backendName": "wx-0mxgoebo7shfoandq0fd",
+  "createdBy": "usr_mxgodfiq_0RBmoxlnfur",
+  "state": "active",
+  "respIndex": 3,
+  "active": true,
+  "createdUtc": "2026-12-09T22:04:25.111138Z",
+  "lastUpdateUtc": "2026-12-09T22:04:25.112113Z"
+}
+```
+
+`state` is `provisioning`, `active`, or `deleting`. `respIndex` appears when the container holds one of the
+tenant's RESP database indexes. When paging the list as a caller without a bypass, `totalRecords` counts the
+tenant's containers, not only those you can read; page by `continuationToken` and stop at `endOfResults`.
+
+### RESP index
+
+`PUT .../resp-index` with `{ "index": 3 }` maps the tenant's RESP database 3 to this container, so `SELECT 3`
+reaches it; `{ "index": null }` clears the mapping. It changes only the tenant's mapping and never reaches a node.
+An index outside 0 to `namespace.respDatabasesPerTenant - 1` is `400 IndexOutOfRange`; an index another container
+holds is `409 IndexInUse`. The REST data port's `PUT /v1.0/containers/{name}/resp-index` does the same by name.
+
+### Adopt and release
+
+Adoption maps a PepperX container that existed before Warden (made through a plain stack, say) into a tenant under
+a frontend name. The body is `ContainerAdoptRequest`:
+
+```bash
+curl -X POST http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/containers/adopt \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"backendName":"legacy-logs","name":"logs"}'
+```
+
+```json
+{ "id": "wct_mxgoebra_nb95ooieR0v", "tenantId": "ten_mxgodfhy_CXurpQqrgZ9", "name": "logs", "backendName": "legacy-logs", "createdBy": "adm_default", "state": "active", "active": true, "createdUtc": "2026-12-09T22:04:25.222093Z", "lastUpdateUtc": "2026-12-09T22:04:25.222093Z" }
+```
+
+| Refusal | Answer |
+|---|---|
+| A frontend name that breaks PepperX's naming rules (3 to 63 lowercase letters, digits, or hyphens) | `400 InvalidName` |
+| A reserved backend name (`wx-system-*`, or `namespace.reservedNames`) | `400 ReservedName` |
+| No such backend container on the nodes | `404 BackendContainerNotFound` |
+| A caller that is not a system administrator | `403 AuthorizationFailed`, "Access denied: system administrators only" |
+
+Release removes the container from the tenant and keeps the backend container and its data. A released `wx-`
+container shows up in the findings as `orphaned`.
+
+### Findings
+
+The reconciler runs on the replica holding the `reconciler` lease every `namespace.reconcileIntervalSeconds` (60).
+`GET /v1.0/containers/findings` returns what the last pass found; `?refresh=true` runs a pass first.
+
+```json
+{ "kind": "orphaned", "backendName": "wx-0mxgonq2tapoqqalcke7", "detectedUtc": "2026-12-09T22:11:43.702423Z" }
+```
+
+`kind` is one of `orphaned` (a `wx-` backend container with no mapping), `missingBackend` (a mapping whose backend
+container is gone), `provisionCompleted`, `provisionRolledBack`, `deleteCompleted`, or `deleteRolledBack` (an
+interrupted create or delete the reconciler finished or undid). The reconciler never deletes backend data.
+
+---
+
+## Settings and restart
+
+System administrators only.
+
+| Route | Answers |
+|---|---|
+| `GET /v1.0/settings` | The running settings, with secrets redacted, plus `overriddenFields` |
+| `PUT /v1.0/settings` | `SettingsUpdateResult` |
+| `POST /v1.0/restart` | `202`, then the process drains and exits with code 3 |
+
+`GET` returns the same document as `warden.json`, with `auth.tokenEncryptionKey`, `auth.secretEncryptionKey`,
+`auth.previousTokenEncryptionKeys`, `auth.adminApiKeys`, `database.password`, and `bootstrap.administratorPassword` replaced by `"[redacted]"`, and
+`overriddenFields` listing the fields set from environment variables.
+
+`PUT` takes a partial document in the same shape: only the properties you send change. A `"[redacted]"` value keeps
+the current value, so you can send back what `GET` returned. Validation happens before anything changes: one bad
+field and nothing is applied.
+
+```bash
+curl -X PUT http://127.0.0.1:9000/v1.0/settings -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"requestHistory":{"retentionDays":14},"backend":{"healthCheckIntervalMs":3000},"dataPlane":{"rest":{"port":18100}}}'
+```
+
+```json
+{
+  "settings": { "management": { "...": "..." }, "...": "the running settings, redacted" },
+  "appliedLive": [ "RequestHistory.RetentionDays" ],
+  "restartRequired": [ "DataPlane.Rest.Port", "Backend.HealthCheckIntervalMs" ],
+  "warnings": [],
+  "persisted": true
+}
+```
+
+`appliedLive` lists the fields in effect now: `management.corsOrigins`, `requestHistory.retentionDays`,
+`audit.retentionDays`, the `shutdown` section, and data-plane fields the embedded Switchboard accepts without
+reopening a listener. Everything else is in `restartRequired`: it is saved to `warden.json` (`persisted: true`) and
+takes effect at the next start, and `GET` keeps showing the running value until then. A field that an environment
+variable overrides gets a warning, because the saved value is used only once the variable is removed.
+
+A failed update is a `400` with one entry per bad field:
+
+```json
+{
+  "error": "InvalidSettings",
+  "message": "The settings were not changed: 1 field(s) are invalid.",
+  "requestId": "221c5c3b-126b-4c8f-9a14-61c4c2d53134",
+  "details": [ { "field": "RequestHistory.RetentionDays", "message": "RetentionDays must be between 1 and 3650. (Parameter 'RetentionDays')" } ]
+}
+```
+
+A new key that is not base64 of 32 bytes is refused the same way, with `field` set to `Auth`. A body that is not a
+JSON object is a `400 BadRequest`.
+
+`POST /v1.0/restart` answers `202` with no body, records a `restartRequested` audit event, and a quarter of a second
+later starts the same drain as `SIGTERM`: readiness goes to `503`, the replica waits `shutdown.readinessGraceMs`, and
+the process exits with code 3. Something outside Warden (Docker's restart policy, systemd) must start it again; run
+by hand, it simply stops.
+
+---
+
+## Not in this version
+
+The operation scope map already has rows for the node status and drain routes planned in W14.5
+(`GET /v1.0/proxy/nodes`, `GET /v1.0/proxy/instances`, `POST /v1.0/proxy/nodes/{nodeId}/drain`, and `.../undrain`),
+but no handler is registered. A system administrator calling them gets
+`404 {"error":"NotFound","message":"No route matches GET /v1.0/proxy/nodes."}`.
+
+---
+
+## See also
+
+- [`WARDEN.md`](WARDEN.md): what Warden is, identity, roles, authentication, accounting, and configuration
+- [`REST_API.md`](REST_API.md#through-warden): PepperX's REST API through Warden's data port
+- [`S3_API.md`](S3_API.md#through-warden) and [`RESP_API.md`](RESP_API.md#through-warden): S3 and RESP through Warden
+- [`postman/PepperX.Warden.postman_collection.json`](../postman/PepperX.Warden.postman_collection.json): every route in this file, runnable with Newman
+- [`WARDEN_PLAN.md`](../WARDEN_PLAN.md): decisions D1 to D18 and the work items
