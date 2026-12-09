@@ -197,7 +197,14 @@ namespace PepperX.Core.Analytics
         /// <inheritdoc />
         public Task<List<AnalyticsSampleRow>> ReadSamplesAsync(int tier, DateTime fromUtc, DateTime toUtc, IReadOnlyCollection<AnalyticsGaugeEnum>? metrics, CancellationToken token)
         {
+            return ReadSamplesAsync(tier, fromUtc, toUtc, metrics, null, token);
+        }
+
+        /// <inheritdoc />
+        public Task<List<AnalyticsSampleRow>> ReadSamplesAsync(int tier, DateTime fromUtc, DateTime toUtc, IReadOnlyCollection<AnalyticsGaugeEnum>? metrics, IReadOnlyCollection<string>? containerIds, CancellationToken token)
+        {
             HashSet<AnalyticsGaugeEnum>? wanted = metrics != null ? new HashSet<AnalyticsGaugeEnum>(metrics) : null;
+            HashSet<string>? containers = containerIds != null ? new HashSet<string>(containerIds, StringComparer.Ordinal) : null;
             List<AnalyticsSampleRow> result = new List<AnalyticsSampleRow>();
             lock (_Lock)
             {
@@ -208,6 +215,7 @@ namespace PepperX.Core.Analytics
                     foreach (AnalyticsSampleRow row in pair.Value.Values)
                     {
                         if (wanted != null && !wanted.Contains(row.Metric)) continue;
+                        if (containers != null && AnalyticsContainerGauges.Contains(row.Metric) && !containers.Contains(row.Dimension)) continue;
                         result.Add(row.Clone());
                     }
                 }
@@ -218,12 +226,20 @@ namespace PepperX.Core.Analytics
         /// <inheritdoc />
         public Task<List<AnalyticsSlowRequest>> ReadSlowRequestsAsync(DateTime fromUtc, DateTime toUtc, int limit, CancellationToken token)
         {
+            return ReadSlowRequestsAsync(fromUtc, toUtc, limit, null, token);
+        }
+
+        /// <inheritdoc />
+        public Task<List<AnalyticsSlowRequest>> ReadSlowRequestsAsync(DateTime fromUtc, DateTime toUtc, int limit, IReadOnlyCollection<string>? containerIds, CancellationToken token)
+        {
             List<AnalyticsSlowRequest> result = new List<AnalyticsSlowRequest>();
+            HashSet<string>? containers = containerIds != null ? new HashSet<string>(containerIds, StringComparer.Ordinal) : null;
             lock (_Lock)
             {
                 foreach (AnalyticsSlowRequest request in _Slow)
                 {
                     if (request.CreatedUtc < fromUtc || request.CreatedUtc >= toUtc) continue;
+                    if (containers != null && (request.ContainerId == null || !containers.Contains(request.ContainerId))) continue;
                     result.Add(request);
                     if (result.Count >= limit) break;
                 }

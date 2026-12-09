@@ -125,6 +125,17 @@ namespace PepperX.Core.Database.Interfaces
         Task<EnumerationResult<Backup>> EnumerateAsync(int maxResults, string? continuationToken, string? containerName, CancellationToken token = default);
 
         /// <summary>
+        /// List backups of some containers newest first, in pages.
+        /// </summary>
+        /// <param name="maxResults">Page size, 1 to 1000.</param>
+        /// <param name="continuationToken">Token from the previous page, or null.</param>
+        /// <param name="containerName">Only backups of this container, or null for all.</param>
+        /// <param name="containerNames">Only backups of these containers (any of them); null for all, empty for none.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Page.</returns>
+        Task<EnumerationResult<Backup>> EnumerateAsync(int maxResults, string? continuationToken, string? containerName, IReadOnlyCollection<string>? containerNames, CancellationToken token = default);
+
+        /// <summary>
         /// Record progress of a backup being taken.
         /// </summary>
         /// <param name="id">Backup identifier.</param>

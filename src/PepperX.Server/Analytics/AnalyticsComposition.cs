@@ -86,6 +86,16 @@ namespace PepperX.Server.Analytics
                 while (continuation != null && result.Count < 100000);
                 return result;
             };
+            query.ResolveContainers = async (names, token) =>
+            {
+                // One enumeration filtered by name in the data layer (at most 1000 names, one page).
+                List<AnalyticsContainerRef> result = new List<AnalyticsContainerRef>();
+                if (names.Count == 0) return result;
+                EnumerationQuery byName = new EnumerationQuery { MaxResults = 1000, Ordering = EnumerationOrderEnum.KeyAscending, Names = new List<string>(names) };
+                EnumerationResult<Container> page = await db.Containers.EnumerateAsync(byName, token).ConfigureAwait(false);
+                foreach (Container c in page.Objects) result.Add(new AnalyticsContainerRef { Id = c.Id, Name = c.Name });
+                return result;
+            };
             if (durable) query.ListNodes = token => db.Nodes.ListAsync(token);
             query.LiveConnections = gauges.LiveConnections;
             query.LiveWebsocketSubscriptions = () => gauges.Websocket != null ? gauges.Websocket.SubscriptionCount : 0;

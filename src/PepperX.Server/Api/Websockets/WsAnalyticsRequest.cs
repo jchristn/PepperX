@@ -57,6 +57,11 @@ namespace PepperX.Server.Api.Websockets
         public string? Container { get; set; } = null;
 
         /// <summary>
+        /// Container names filter (<c>containers</c>), comma-joined or an array, at most 1000.
+        /// </summary>
+        public string? Containers { get; set; } = null;
+
+        /// <summary>
         /// Node filter (<c>node</c>), comma-joined for several.
         /// </summary>
         public string? Node { get; set; } = null;
@@ -150,6 +155,7 @@ namespace PepperX.Server.Api.Websockets
                     case "protocol": request.Protocol = property.Value; break;
                     case "operation": request.Operation = property.Value; break;
                     case "container": request.Container = property.Value; break;
+                    case "containers": request.Containers = property.Value; break;
                     case "node": request.Node = property.Value; break;
                     case "statusclass": request.StatusClass = property.Value; break;
                     case "groupby": request.GroupBy = property.Value; break;
@@ -197,6 +203,7 @@ namespace PepperX.Server.Api.Websockets
                 case "protocol": return Protocol;
                 case "operation": return Operation;
                 case "container": return Container;
+                case "containers": return Containers;
                 case "node": return Node;
                 case "statusClass": return StatusClass;
                 case "groupBy": return GroupBy;

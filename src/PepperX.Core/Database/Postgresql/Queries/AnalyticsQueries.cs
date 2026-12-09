@@ -87,11 +87,11 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "FROM analytics_rollups WHERE tier = @tier AND bucket_utc >= @from AND bucket_utc < @to AND protocol <> 0 AND operation <> '' AND (@node::varchar IS NULL OR node_id = @node);";
 
         /// <summary>
-        /// Container rows of a tier and window, optionally of one node.
+        /// Container rows of a tier and window, optionally of one node and of some containers (<c>@cids</c>, null for all).
         /// </summary>
         internal const string SelectContainers =
             "SELECT bucket_utc, node_id, container_id, protocol, request_count, error_count, server_error_count, bytes_in, bytes_out, total_histogram " +
-            "FROM analytics_container_rollups WHERE tier = @tier AND bucket_utc >= @from AND bucket_utc < @to AND (@node::varchar IS NULL OR node_id = @node);";
+            "FROM analytics_container_rollups WHERE tier = @tier AND bucket_utc >= @from AND bucket_utc < @to AND (@node::varchar IS NULL OR node_id = @node) AND (@cids::varchar[] IS NULL OR container_id = ANY(@cids));";
 
         /// <summary>
         /// Dimension rows of a tier and window, optionally of one node.
@@ -101,25 +101,26 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "FROM analytics_dimension_counts WHERE tier = @tier AND bucket_utc >= @from AND bucket_utc < @to AND (@node::varchar IS NULL OR node_id = @node);";
 
         /// <summary>
-        /// Top-key rows of a tier and window, optionally of one node.
+        /// Top-key rows of a tier and window, optionally of one node and of some containers (<c>@cids</c>, null for all).
         /// </summary>
         internal const string SelectTopKeys =
             "SELECT bucket_utc, node_id, container_id, object_key, count, error_bound, complete " +
-            "FROM analytics_top_keys WHERE tier = @tier AND bucket_utc >= @from AND bucket_utc < @to AND (@node::varchar IS NULL OR node_id = @node);";
+            "FROM analytics_top_keys WHERE tier = @tier AND bucket_utc >= @from AND bucket_utc < @to AND (@node::varchar IS NULL OR node_id = @node) AND (@cids::varchar[] IS NULL OR container_id = ANY(@cids));";
 
         /// <summary>
-        /// Sample rows of a tier and window, optionally of some metrics (<c>@metrics</c>, null for all).
+        /// Sample rows of a tier and window, optionally of some metrics (<c>@metrics</c>, null for all), with the rows of the
+        /// per-container gauges (<c>@cmetrics</c>) kept only for some containers (<c>@cids</c>, null for all).
         /// </summary>
         internal const string SelectSamples =
             "SELECT bucket_utc, scope_node_id, metric, dimension, value_last, value_min, value_max, value_sum, sample_count " +
-            "FROM analytics_samples WHERE tier = @tier AND bucket_utc >= @from AND bucket_utc < @to AND (@metrics::smallint[] IS NULL OR metric = ANY(@metrics));";
+            "FROM analytics_samples WHERE tier = @tier AND bucket_utc >= @from AND bucket_utc < @to AND (@metrics::smallint[] IS NULL OR metric = ANY(@metrics)) AND (@cids::varchar[] IS NULL OR NOT (metric = ANY(@cmetrics)) OR dimension = ANY(@cids));";
 
         /// <summary>
-        /// Slow requests of a window, newest first.
+        /// Slow requests of a window, optionally of some containers (<c>@cids</c>, null for all), newest first.
         /// </summary>
         internal const string SelectSlowRequests =
             "SELECT id, node_id, created_utc, protocol, operation, container_id, container_name, object_key, status_class, status_code, ttfb_us, total_us, bytes_in, bytes_out, client " +
-            "FROM analytics_slow_requests WHERE created_utc >= @from AND created_utc < @to ORDER BY created_utc DESC, id DESC LIMIT @limit;";
+            "FROM analytics_slow_requests WHERE created_utc >= @from AND created_utc < @to AND (@cids::varchar[] IS NULL OR container_id = ANY(@cids)) ORDER BY created_utc DESC, id DESC LIMIT @limit;";
 
         /// <summary>
         /// Every node's latest flushed minute: the newest 1-minute all-protocol cube row, written on every flush.

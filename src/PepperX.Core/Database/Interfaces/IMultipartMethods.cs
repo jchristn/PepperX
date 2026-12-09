@@ -131,14 +131,31 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="maxUploads">Most uploads returned; 0 or less for all.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Uploads, oldest first.</returns>
-        async Task<IReadOnlyList<MultipartUpload>> ListActiveUploadsAsync(int maxUploads, CancellationToken token = default)
+        Task<IReadOnlyList<MultipartUpload>> ListActiveUploadsAsync(int maxUploads, CancellationToken token = default)
         {
+            return ListActiveUploadsAsync(maxUploads, null, token);
+        }
+
+        /// <summary>
+        /// List in-progress uploads in some containers, oldest first, at most <paramref name="maxUploads"/> (the
+        /// analytics live view with a container filter). The default implementation reads each id from
+        /// <see cref="ListActiveUploadIdsAsync"/> through <see cref="ReadUploadAsync"/> and keeps the uploads of
+        /// the given containers; drivers may override it.
+        /// </summary>
+        /// <param name="maxUploads">Most uploads returned; 0 or less for all.</param>
+        /// <param name="containerIds">Container ids to keep; null for every container, empty for none.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Uploads, oldest first.</returns>
+        async Task<IReadOnlyList<MultipartUpload>> ListActiveUploadsAsync(int maxUploads, IReadOnlyCollection<string>? containerIds, CancellationToken token = default)
+        {
+            List<MultipartUpload> uploads = new List<MultipartUpload>();
+            if (containerIds != null && containerIds.Count == 0) return uploads;
+            HashSet<string>? keep = containerIds != null ? new HashSet<string>(containerIds, StringComparer.Ordinal) : null;
             IReadOnlyList<string> ids = await ListActiveUploadIdsAsync(token).ConfigureAwait(false);
-            List<MultipartUpload> uploads = new List<MultipartUpload>(ids.Count);
             foreach (string id in ids)
             {
                 MultipartUpload? upload = await ReadUploadAsync(id, token).ConfigureAwait(false);
-                if (upload != null) uploads.Add(upload);
+                if (upload != null && (keep == null || keep.Contains(upload.ContainerId))) uploads.Add(upload);
             }
             uploads.Sort((a, b) => a.InitiatedUtc.CompareTo(b.InitiatedUtc));
             if (maxUploads > 0 && uploads.Count > maxUploads) uploads.RemoveRange(maxUploads, uploads.Count - maxUploads);

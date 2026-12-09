@@ -33,20 +33,20 @@ namespace PepperX.Core.Database.Postgresql.Queries
 
         /// <summary>
         /// A page of backups newest first, after <c>@after</c> (null for the first page), optionally for one
-        /// container name; the column list is prepended by the caller.
+        /// container name (<c>@cname</c>) and some container names (<c>@cnames</c>); the column list is prepended by the caller.
         /// </summary>
         internal const string PageWhere =
-            " FROM backups WHERE (@after::varchar IS NULL OR id < @after) AND (@cname::varchar IS NULL OR container_name = @cname) ORDER BY id DESC LIMIT @limit;";
+            " FROM backups WHERE (@after::varchar IS NULL OR id < @after) AND (@cname::varchar IS NULL OR container_name = @cname) AND (@cnames::varchar[] IS NULL OR container_name = ANY(@cnames)) ORDER BY id DESC LIMIT @limit;";
 
         /// <summary>
-        /// Count backups, optionally for one container name.
+        /// Count backups, optionally for one container name (<c>@cname</c>) and some container names (<c>@cnames</c>).
         /// </summary>
-        internal const string Count = "SELECT count(*) FROM backups WHERE (@cname::varchar IS NULL OR container_name = @cname);";
+        internal const string Count = "SELECT count(*) FROM backups WHERE (@cname::varchar IS NULL OR container_name = @cname) AND (@cnames::varchar[] IS NULL OR container_name = ANY(@cnames));";
 
         /// <summary>
         /// Count backups after a token.
         /// </summary>
-        internal const string CountAfter = "SELECT count(*) FROM backups WHERE (@after::varchar IS NULL OR id < @after) AND (@cname::varchar IS NULL OR container_name = @cname);";
+        internal const string CountAfter = "SELECT count(*) FROM backups WHERE (@after::varchar IS NULL OR id < @after) AND (@cname::varchar IS NULL OR container_name = @cname) AND (@cnames::varchar[] IS NULL OR container_name = ANY(@cnames));";
 
         /// <summary>
         /// Record progress.

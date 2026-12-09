@@ -312,10 +312,13 @@ only. It does not bring back objects whose extents are `Retained`; use `--from-b
 | Action | REST | WebSocket operation | MCP tool |
 |---|---|---|---|
 | Take | `POST /v1.0/backups` | `BackupCreate` (Body: `Name`, `Container`, `RetentionDays`; the envelope's `Container` is used when the body names none) | `pepperx_backup_create` (`name`, `container`, `retentionDays`) |
-| List | `GET /v1.0/backups` | `BackupList` (Body: `MaxResults`, `ContinuationToken`, `Container`) | `pepperx_backup_list` (`container`, `maxResults`, `continuationToken`) |
+| List | `GET /v1.0/backups` (`containers=a,b` for several containers), or `POST /v1.0/backups/enumerate` with the same fields in a JSON body | `BackupList` (Body: `MaxResults`, `ContinuationToken`, `Container`, `Containers`) | `pepperx_backup_list` (`container`, `containers`, `maxResults`, `continuationToken`) |
 | Read | `GET /v1.0/backups/{id}` | `BackupRead` (Key: the backup id) | `pepperx_backup_read` (`backupId`) |
 | Delete | `DELETE /v1.0/backups/{id}` | `BackupDelete` (Key: the backup id) | `pepperx_backup_delete` (`backupId`) |
 | Restore | `POST /v1.0/backups/{id}/restore` | `BackupRestore` (Key: the backup id; Body: `TargetContainer`, `SourceContainer`, `ClearTarget`) | `pepperx_backup_restore` (`backupId`, `targetContainer`, `sourceContainer`, `clearTarget`) |
+
+Every container backup records its container's id and name. `Containers` takes up to 1000 container
+names and lists only the backups of those containers, in one call; more than 1000 is a `400`.
 
 The WebSocket and MCP create operations wait for the backup to complete; only REST offers
 `?async=true`. Status codes and errors match the REST routes (`BackupCreate` answers `201`,

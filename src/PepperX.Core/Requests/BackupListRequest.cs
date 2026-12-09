@@ -1,7 +1,10 @@
 namespace PepperX.Core.Requests
 {
+    using System.Collections.Generic;
+
     /// <summary>
-    /// Parameters for listing backups over WebSockets and MCP (D37); REST takes the same as query parameters.
+    /// Parameters for listing backups over WebSockets, MCP, and <c>POST /v1.0/backups/enumerate</c> (D37);
+    /// <c>GET /v1.0/backups</c> takes the same as query parameters.
     /// </summary>
     public class BackupListRequest
     {
@@ -21,6 +24,12 @@ namespace PepperX.Core.Requests
         /// Only backups of this container, or null for all.
         /// </summary>
         public string? Container { get; set; } = null;
+
+        /// <summary>
+        /// Only backups of these containers (any of them), or null or empty for all. At most 1000 names. Combined
+        /// with <see cref="Container"/>, both apply.
+        /// </summary>
+        public List<string>? Containers { get; set; } = null;
 
         #endregion
 

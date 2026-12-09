@@ -31,6 +31,24 @@ All notable changes to PepperX are documented here. The format follows
   selected. `MULTI`, `WATCH`, blocking commands, and keyspace notifications work as they do after
   `SELECT`. Listed by `COMMAND` as `pepperx.select`. Connections that never send it are unchanged. See
   `docs/RESP_API.md`.
+- **Container enumeration by name list (P2).** `POST /v1.0/containers/enumerate` takes `Names`, up to
+  1000 exact container names, and returns only those containers, with paging, ordering, and the other
+  filters working as usual. Names that match no container are skipped. `GET /v1.0/containers` takes the
+  same list as `names=a,b,c`, the WebSocket `ContainerList` and `ContainerEnumerate` operations take
+  `Names` in the body, and the MCP `pepperx_container_list` and `pepperx_container_enumerate` tools take
+  `names`. More than 1000 names is a `400`. The filter runs in SQL in Durable mode and by name lookup in
+  Memory mode. Without `Names`, enumeration is unchanged.
+- **Container filters on analytics and backups (P5).** Every `/v1.0/admin/analytics/*` view takes
+  `containers`, up to 1000 container names (comma-separated on REST, an array or comma-joined string
+  over the WebSocket `Analytics` operation and the MCP `pepperx_analytics` tool), and answers for those
+  containers only: series, breakdown, histogram, slow requests, and top keys from the per-container
+  rows, gauges for the per-container gauges, the live view's multipart upload list, and the catalog's
+  container list. `GET /v1.0/backups` takes `containers=a,b,c`, the new `POST /v1.0/backups/enumerate`
+  takes the same query as a JSON body (`MaxResults`, `ContinuationToken`, `Container`, `Containers`),
+  and the WebSocket `BackupList` operation and MCP `pepperx_backup_list` tool take `Containers` and
+  `containers`. More than 1000 names is a `400`, and names that match no container match nothing. In
+  Durable mode the filters run in the SQL that reads analytics rows and backups. Without the filter,
+  every route answers as before.
 
 ## [0.2.0] - 2026-12-07
 

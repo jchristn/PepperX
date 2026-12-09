@@ -65,6 +65,9 @@ namespace PepperX.Server.Api.Mcp
         /// <summary>Container names to restrict a cross-container search.</summary>
         public List<string>? Containers { get; set; } = null;
 
+        /// <summary>Container names to enumerate (container enumeration), at most 1000.</summary>
+        public List<string>? Names { get; set; } = null;
+
         /// <summary>Time-to-live in whole seconds (greater than zero) for a write or an expiry change.</summary>
         public long? TtlSeconds { get; set; } = null;
 

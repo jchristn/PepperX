@@ -273,11 +273,12 @@ namespace PepperX.Server.Analytics
         /// Open multipart uploads, oldest first.
         /// </summary>
         /// <param name="maxUploads">Most listed.</param>
+        /// <param name="containerIds">Only uploads in these containers; null for every container.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Uploads and the total count.</returns>
-        public async Task<AnalyticsUploadList> LiveUploadsAsync(int maxUploads, CancellationToken token)
+        public async Task<AnalyticsUploadList> LiveUploadsAsync(int maxUploads, IReadOnlyCollection<string>? containerIds, CancellationToken token)
         {
-            IReadOnlyList<MultipartUpload> all = await _Db.MultipartUploads.ListActiveUploadsAsync(0, token).ConfigureAwait(false);
+            IReadOnlyList<MultipartUpload> all = await _Db.MultipartUploads.ListActiveUploadsAsync(0, containerIds, token).ConfigureAwait(false);
             AnalyticsUploadList list = new AnalyticsUploadList { TotalCount = all.Count };
             Dictionary<string, string> names = new Dictionary<string, string>(StringComparer.Ordinal);
             for (int i = 0; i < all.Count && i < maxUploads; i++)

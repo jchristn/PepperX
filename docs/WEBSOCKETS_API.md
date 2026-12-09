@@ -145,7 +145,7 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `ContainerRead` | yes | | | `GET /v1.0/containers/{c}` |
 | `ContainerExists` | yes | | | `HEAD /v1.0/containers/{c}` |
 | `ContainerList` | | | enumeration query | `GET /v1.0/containers` |
-| `ContainerEnumerate` | | | enumeration query | `POST /v1.0/containers/enumerate` |
+| `ContainerEnumerate` | | | enumeration query; `Names` (up to 1000 exact container names) returns only those containers | `POST /v1.0/containers/enumerate` |
 | `ContainerUpdateTags` | yes | | tag map | `PUT /v1.0/containers/{c}/tags` |
 | `ContainerDelete` | yes | | | `DELETE /v1.0/containers/{c}` |
 | `ObjectWrite` | yes | yes | write body (below) | `POST /v1.0/containers/{c}/object` |
@@ -161,7 +161,7 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `Command` | yes | optional | `{ Key, Command, Arguments, ArgumentEncoding }` | `POST /v1.0/containers/{c}/command` |
 | `Transaction` | yes | | `{ Watch, Commands }` | `POST /v1.0/containers/{c}/transaction` |
 | `BackupCreate` | optional | | `{ Name, Container, RetentionDays }` | `POST /v1.0/backups` |
-| `BackupList` | optional | | `{ MaxResults, ContinuationToken, Container }` | `GET /v1.0/backups` |
+| `BackupList` | optional | | `{ MaxResults, ContinuationToken, Container, Containers }` | `POST /v1.0/backups/enumerate` |
 | `BackupRead` | | backup id | | `GET /v1.0/backups/{id}` |
 | `BackupDelete` | | backup id | | `DELETE /v1.0/backups/{id}` |
 | `BackupRestore` | | backup id | `{ TargetContainer, SourceContainer, ClearTarget }` | `POST /v1.0/backups/{id}/restore` |
@@ -354,7 +354,7 @@ explains what a backup is and what restoring does. The backup id travels in `Key
 | Operation | Result |
 |---|---|
 | `BackupCreate` | The completed backup (`StatusCode` `201`). `Body.Container`, or the envelope's `Container`, scopes it to one container; with neither, the whole node is backed up. The operation waits for the backup to finish |
-| `BackupList` | One page of backups: `MaxResults` from 1 to 1000 (default 100), `ContinuationToken`, and an optional `Container` filter |
+| `BackupList` | One page of backups: `MaxResults` from 1 to 1000 (default 100), `ContinuationToken`, an optional `Container` filter, and an optional `Containers` array (at most 1000 names; more is a `400`) for the backups of several containers |
 | `BackupRead` | The backup record, with `State` (`Creating`, `Completed`, `Failed`) and `Progress` |
 | `BackupDelete` | `{ "Deleted": true }` with `StatusCode` `204`; extents only this backup kept are reclaimed |
 | `BackupRestore` | `{ BackupId, ObjectsRestored, StructuredRestored, ExpiredSkipped, Failed, BytesRestored, Registered, Containers, Warnings, DurationMs }` |
@@ -404,13 +404,15 @@ route returns. What the data means is in [`ANALYTICS.md`](ANALYTICS.md).
 | `Breakdown` | `.../breakdown` | `GroupBy`, `OrderBy`, `Limit` |
 | `Histogram` | `.../histogram` | `Measure` (`ttfb`, `total`, `requestBytes`, `responseBytes`) |
 | `Gauges` | `.../gauges` | `Metric` (comma-separated gauge names) |
-| `Live` | `.../live` | `MaxUploads` |
+| `Live` | `.../live` | `MaxUploads`, `Containers` |
 | `SlowRequests` | `.../slow-requests` | `Limit` |
 | `TopKeys` | `.../top-keys` | `Container`, `Limit` |
-| `Catalog` | `.../catalog` | |
+| `Catalog` | `.../catalog` | `Containers` |
 
 The common fields are `Range`, `FromUtc`, `ToUtc`, `BucketMinutes`, `Protocol`, `Operation`,
-`Container`, `Node`, `StatusClass`, `ExcludeStatus`, `GroupBy`, `Top`, `Latency`, and `ExcludeBlocking`.
+`Container`, `Containers`, `Node`, `StatusClass`, `ExcludeStatus`, `GroupBy`, `Top`, `Latency`, and
+`ExcludeBlocking`. `Containers` (up to 1000 names) restricts the view to those containers, as
+described in [`ANALYTICS.md`](ANALYTICS.md#restricting-to-a-set-of-containers).
 
 ```json
 { "RequestId": "a1", "Operation": "Analytics",
@@ -419,7 +421,7 @@ The common fields are `Range`, `FromUtc`, `ToUtc`, `BucketMinutes`, `Protocol`, 
 
 Field names match case-insensitively. Values are read as the query string reads them: a number or
 boolean may be sent as JSON or as a string, and a multi-valued filter (`Protocol`, `Operation`,
-`Container`, `Node`, `StatusClass`, `ExcludeStatus`) as a comma-joined string or an array. Fields the
+`Container`, `Containers`, `Node`, `StatusClass`, `ExcludeStatus`) as a comma-joined string or an array. Fields the
 view does not use are ignored. Invalid parameters fail as on REST, with `400 BadRequest` naming the
 field. Clearing analytics (`DELETE /v1.0/admin/analytics?confirm=true`) is REST only.
 

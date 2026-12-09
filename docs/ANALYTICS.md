@@ -348,6 +348,7 @@ everything else in PepperX, there is no authentication.
 | `protocol` | `Rest`, `S3`, `Resp`, `Websocket`, `McpHttp`, `McpTcp` | Comma-separated |
 | `operation` | Operation names | Comma-separated; case-insensitive for RESP commands |
 | `container` | Container name | |
+| `containers` | Container names, comma-separated, at most 1000 | Only these containers; see [Restricting to a set of containers](#restricting-to-a-set-of-containers) |
 | `node` | Node id | Durable mode |
 | `statusClass` | `Success`, `ClientError`, `ServerError` | |
 | `excludeStatus` | Status codes from 400 to 599, comma-separated | Left out before aggregation, so charts and totals agree; for example `excludeStatus=404` |
@@ -359,6 +360,33 @@ everything else in PepperX, there is no authentication.
 The `slow-requests` and `top-keys` routes take the `protocol`, `operation`, `container`, and `node`
 filters. The `gauges` route takes only `container` and `node`; `protocol` or `operation` there is a
 `400` (group by protocol instead).
+
+### Restricting to a set of containers
+
+`containers` restricts a view to a list of containers in one call: up to 1000 names, comma-separated
+on REST, or an array (or a comma-joined string) over WebSockets and MCP. More than 1000 names is a
+`400`. A name that matches no container is skipped, so a list of unknown names returns an empty
+view rather than an error. With `container` as well, both apply.
+
+| View | What `containers` restricts |
+|---|---|
+| `series`, `breakdown`, `histogram` | Counts, bytes, and total time come from the per-container rollups of those containers |
+| `gauges` | The per-container gauges (`MultipartUploadsActive`, `MultipartStagedBytes`, `ContainerObjects`, `ContainerBytes`, `CacheHits`, `CacheMisses`, `CacheEvictions`); node and cluster gauges are unchanged |
+| `slow-requests` | Entries against those containers; `limit` counts only them |
+| `top-keys` | Keys of those containers |
+| `live` | The multipart upload list and `MultipartUploadCount`; connections and capacity are node-wide |
+| `catalog` | `Containers` lists only those containers; the other fields are unchanged |
+
+Per-container rollups keep counts per protocol, not per operation or status code, so with
+`containers` the `operation` filter (except on `slow-requests`), `excludeStatus`, `groupBy` of
+`operation`, `commandFamily`, `statusClass`, `statusCode`, `client`, or `errorKind`, and a histogram
+`measure` other than `total` are refused with `400`. `breakdown` therefore needs `groupBy` of
+`protocol`, `container`, or `node` with `containers`. In Durable mode the filter is applied in the
+SQL that reads the rollups.
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/admin/analytics/breakdown?range=day&groupBy=container&containers=orders,users'
+```
 
 Every response from the windowed routes (`series`, `breakdown`, `histogram`, `gauges`,
 `slow-requests`, `top-keys`, `catalog`) also carries:
@@ -673,6 +701,8 @@ parameter at fault:
 - `bucketMinutes` that is not 1, 15, 60, or 360, or that the window and retention cannot serve;
 - `top` outside 1 to 50, or an `excludeStatus` code outside 400 to 599;
 - a `container` that does not exist;
+- more than 1000 `containers`, or `containers` with a filter or grouping that per-container rollups
+  cannot answer (see [Restricting to a set of containers](#restricting-to-a-set-of-containers));
 - `protocol` or `operation` on the `gauges` route, or a `groupBy` the route does not take (`valueType`
   outside `gauges`);
 - `DELETE` without `confirm=true`.
@@ -692,8 +722,8 @@ REST only.
 ```
 
 **MCP:** one read-only tool, `pepperx_analytics`, with `view` and the same arguments in camelCase
-(`range`, `fromUtc`, `toUtc`, `bucketMinutes`, `protocol`, `operation`, `container`, `node`,
-`statusClass`, `excludeStatus`, `groupBy`, `top`, `latency`, `excludeBlocking`, `metric`, `orderBy`,
+(`range`, `fromUtc`, `toUtc`, `bucketMinutes`, `protocol`, `operation`, `container`, `containers`
+(an array of names), `node`, `statusClass`, `excludeStatus`, `groupBy`, `top`, `latency`, `excludeBlocking`, `metric`, `orderBy`,
 `limit`, `measure`, `maxUploads`). Its description explains each view, the ranges, what time to first byte means per
 protocol, and that keys appear only with `CaptureKeys`, so an agent can use it from `tools/list`
 alone. There is no reset tool.

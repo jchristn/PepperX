@@ -65,13 +65,15 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Query("maxResults", "Maximum results (1-1000)", false))
                 .WithParameter(OpenApiParameterMetadata.Query("skip", "Records to skip", false))
                 .WithParameter(OpenApiParameterMetadata.Query("prefix", "Name prefix filter", false))
+                .WithParameter(OpenApiParameterMetadata.Query("names", "Exact container names, comma-separated, at most 1000", false))
                 .WithParameter(OpenApiParameterMetadata.Query("order", "Ordering", false))
                 .WithResponse(200, OpenApiResponseMetadata.Json("Paginated containers", null)));
 
             server.Post<EnumerationQuery>("/v1.0/containers/enumerate", EnumerateAsync, openApi => openApi
-                .WithTag("Containers").WithDescription("Enumerate containers with a query body.")
+                .WithTag("Containers").WithDescription("Enumerate containers with a query body. Names (at most 1000 exact container names) returns only those containers, paged and ordered like any other filter.")
                 .WithRequestBody(OpenApiRequestBodyMetadata.Json(null, "Enumeration query", false))
-                .WithResponse(200, OpenApiResponseMetadata.Json("Paginated containers", null)));
+                .WithResponse(200, OpenApiResponseMetadata.Json("Paginated containers", null))
+                .WithResponse(400, OpenApiResponseMetadata.Create("Invalid query, or more than 1000 names")));
 
             server.Get("/v1.0/containers/{container}", ReadAsync, openApi => openApi
                 .WithTag("Containers").WithDescription("Read a container by name.")
