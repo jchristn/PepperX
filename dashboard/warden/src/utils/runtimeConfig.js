@@ -8,7 +8,7 @@
  */
 
 const DEFAULT_CONFIG = {
-  // 127.0.0.1, not localhost: Windows browsers prefer IPv6 (::1) for localhost, and the WSL2 port
+  // 127.0.0.1, not the loopback host name: Windows browsers prefer IPv6 (::1) for that name, and the WSL2 port
   // relay can wedge that path after a container recreate. Pinning IPv4 avoids the resulting hang.
   defaultServerUrl: 'http://127.0.0.1:8000',
 };
@@ -25,7 +25,7 @@ export async function loadRuntimeConfig() {
   try {
     // cache: 'no-store' because the file is rewritten on every container start, and a cached copy
     // would quietly serve the previous deployment's endpoint.
-    const response = await fetch('config.json', { cache: 'no-store' });
+    const response = await fetch(`${import.meta.env.BASE_URL}config.json`, { cache: 'no-store' });
     if (!response.ok) return config;
 
     const loaded = await response.json();
