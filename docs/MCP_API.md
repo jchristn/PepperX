@@ -546,7 +546,8 @@ object tool, `key` and `keyBase64` naming different keys, and invalid `keyBase64
 PepperX.Warden ([`WARDEN.md`](WARDEN.md)) serves the HTTP transport on its MCP data port (8003 by default), in
 front of the PepperX nodes, for many tenants at once. The paths (`POST /mcp`, `GET /mcp`, `DELETE /mcp`,
 `POST /rpc`, `GET /events`), the tools, their arguments, and their results are the ones in this file. Any other
-path is refused (`403`). MCP over TCP through Warden is not available yet. What changes:
+path is refused (`403`). MCP over TCP is covered in [MCP over TCP through Warden](#mcp-over-tcp-through-warden)
+below. What changes:
 
 **Every request is authenticated.** Send a session token (`Authorization: Bearer ...` or `x-token`, from
 `POST /v1.0/token` on Warden's REST port), or a credential's `x-access-key` with `x-secret-key` (TLS only unless
@@ -634,6 +635,52 @@ ensures.
 | `-32042` | 200 or 400 | A system administrator must name the tenant with `x-tenant-guid` |
 | `-32043` | 413, 411 | The body is too large, or has no `Content-Length` |
 | `-32601`, `-32602`, `-32600`, `-32700` | 200 or 400 | Unknown method, unknown tool or bad arguments, invalid message, not JSON |
+
+### MCP over TCP through Warden
+
+Warden also serves the TCP transport on its MCP over TCP port (8004 by default). The framing is PepperX's: a
+`Content-Length: N\r\n\r\n` header before each message, or newline-delimited JSON, chosen by the first byte the
+client sends (`{` or `[` starts newline-delimited JSON) and used for every reply. Only `Content-Length` and
+`Content-Type` headers are accepted, so anything else (an HTTP request, for example) closes the connection.
+Everything above about tenants, container names, authorization, `tools/list`, lists, searches, refusals, and
+batches applies message by message. What differs:
+
+**Authenticate first.** TCP has no headers, so the first request must be `warden/authenticate`, which Warden answers
+itself. Send a session token, or a credential's access and secret key (TLS only unless
+`security.allowSecretsWithoutTls` is set). A system administrator names a tenant with `tenantGuid`. Email and
+password are not accepted, and any other parameter is refused (`-32602`).
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"warden/authenticate","params":{"token":"<token>"}}
+{"jsonrpc":"2.0","id":1,"method":"warden/authenticate","params":{"accessKey":"<access key>","secretKey":"<secret key>"}}
+```
+
+The reply is `{"authenticated":true,"tenantGuid":"...","principalType":"Credential","isAdmin":false}`. A failure is
+`-32040` with `data.status` (`401`, `400`, or `429` with `data.retryAfterSeconds`) and is audited; the connection stays
+open for another attempt. Before authenticating, every other request is `-32040` and notifications are dropped;
+nothing reaches a node. `warden/authenticate` cannot be batched, and once a connection has authenticated it cannot
+change principal (`-32600`): open a new connection. A connection that has not authenticated within 30 seconds is
+closed.
+
+**One connection, one node session.** After authenticating, Warden opens one connection to a node (with a PROXY v2
+header, so the node sees the client's address), and the client sends `initialize` and the rest as usual. The
+connection is the session: there is no `MCP-Session-Id`. Request IDs must be unique among requests still in flight
+(`-32600` otherwise).
+
+**Keepalive pings pass through.** The node's `ping` requests reach the client and the client's answers reach the
+node, so [Keepalive pings](#keepalive-pings) apply unchanged. A notification from the node that names a container you
+cannot read is dropped.
+
+**Batches** come back as one array: the node's replies and Warden's refusals together.
+
+**Revocation.** When your session token is revoked, your user or credential is disabled or deleted, or your tenant
+is disabled, Warden writes `{"jsonrpc":"2.0","id":null,"error":{"code":-32040,"message":"Warden closed the
+connection: its session or credential is no longer valid."}}` and closes the connection.
+
+**Limits.** A message is at most `dataPlane.mcpProtocol.decisionBodyLimitBytes` (16 MiB; over it is `-32043` with a
+`null` ID and the connection closes), and a node message at most `dataPlane.mcpProtocol.responseBufferLimitBytes`
+(32 MiB; over it is `-32603` and the connection closes). Each connection is one request history entry, with its
+message and denial counts.
 
 ---
 

@@ -57,7 +57,8 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 | Container namespace: frontend and backend containers, the reconciler, per-tenant RESP indexes (W7) | Built, used by the REST data plane |
 | REST data plane (W8) | Built: see [Through Warden](REST_API.md#through-warden) in `REST_API.md` |
 | MCP over HTTP data plane (W10) | Built: see [Through Warden](MCP_API.md#through-warden) in `MCP_API.md` |
-| S3, WebSocket, RESP, and MCP over TCP data planes (W9, W11 to W13) | Not yet available in this version |
+| MCP over TCP data plane (W13) | Built: see [MCP over TCP through Warden](MCP_API.md#mcp-over-tcp-through-warden) in `MCP_API.md` |
+| S3, WebSocket, and RESP data planes (W9, W11, W12) | Not yet available in this version |
 | Node status and drain through the API, rolling restarts, failover drills (W14.5 to W14.7) | Not yet available in this version |
 | Management API for tenants, users, credentials, roles, audit, settings, and proxy status (W15) | Not yet available in this version |
 | Warden dashboard (W16) | Not yet available in this version |
@@ -66,8 +67,8 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 The data-plane listeners already open, and they already refuse everything they cannot handle. The REST port
 forwards PepperX's REST API for authenticated, authorized callers (W8), and the MCP over HTTP port does the same for
 PepperX's MCP tools (W10). An HTTP request on any other data port,
-other than health and readiness, gets a `503` with error code `SurfaceUnavailable`. A RESP or MCP over TCP
-connection is closed as soon as it opens. That is the fail-closed rule (decision D6) doing its job: a surface Warden
+other than health and readiness, gets a `503` with error code `SurfaceUnavailable`. The MCP over TCP port answers
+only `warden/authenticate` until a connection authenticates (W13); a RESP connection is closed as soon as it opens. That is the fail-closed rule (decision D6) doing its job: a surface Warden
 cannot classify is a surface Warden does not forward, and on the REST port a route Warden has no row for is refused
 with `403`.
 
@@ -426,7 +427,7 @@ each its own form. None of these is **available in this version**:
 | MCP over HTTP | Bearer token or access key on every request; the `MCP-Session-Id` issued at `initialize` is bound to its principal and tenant. (W10) |
 | WebSockets | Bearer token at the upgrade, or an `access_token` query parameter for browsers. (W11) |
 | RESP | `AUTH <token>` for a session token, `AUTH <accessKey> <secretKey>` for a credential, and `HELLO 3 AUTH` with the same two forms. Email and password are not accepted. Before authenticating, only `AUTH`, `HELLO`, `PING`, `QUIT`, and `RESET` are answered. (W12) |
-| MCP over TCP | The first request must be `warden/authenticate` with a token or an access and secret key pair. (W13) |
+| MCP over TCP | The first request must be `warden/authenticate` with a token or an access and secret key pair. Built: see [MCP over TCP through Warden](MCP_API.md#mcp-over-tcp-through-warden). (W13) |
 
 ---
 
@@ -688,7 +689,8 @@ curl -H "x-api-key: dev-admin-key" http://127.0.0.1:9000/v1.0/whoami
 
 The same key on the REST data port is refused with a `400`, by design: API keys are management-only. Apart from
 health, readiness, and the token routes, every HTTP data-plane request answers `503 SurfaceUnavailable` in this
-version, and RESP and MCP over TCP connections are closed as soon as they open.
+version, RESP connections are closed as soon as they open, and MCP over TCP answers only `warden/authenticate` until a
+connection authenticates.
 
 ---
 
