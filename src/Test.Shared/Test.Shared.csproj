@@ -21,6 +21,8 @@
     <ProjectReference Include="..\PepperX.Server\PepperX.Server.csproj" />
     <ProjectReference Include="..\PepperX.Warden.Core\PepperX.Warden.Core.csproj" />
     <ProjectReference Include="..\PepperX.Warden.Server\PepperX.Warden.Server.csproj" />
+    <!-- W11: the C# SDK's WebSocket client against Warden. -->
+    <ProjectReference Include="..\..\sdk\csharp\src\PepperX.Sdk\PepperX.Sdk.csproj" />
   </ItemGroup>
 
 </Project>
