@@ -99,6 +99,12 @@ catch (PepperXException ex) when (ex.ErrorType == ApiErrorEnum.Conflict)
 }
 ```
 
+Through PepperX.Warden, a refusal carries one of Warden's codes instead of PepperX's, and `ErrorType` classifies it:
+`AuthenticationFailed` is `NotAuthorized`, `AuthorizationDenied` is `Forbidden` (`NotAuthorized` at status 401),
+`TenantRequired` is `BadRequest`, and so on (`PepperXErrorMap.WardenErrorTypes`). A code the SDK does not know is
+classified by the HTTP status (`PepperXErrorMap.ForStatus`); `PepperXErrorMap.Classify(code, status)` does both. On
+the WebSocket client, `ApiErrorResponse.Code` keeps the code as Warden sent it.
+
 Reads of missing resources return `null` rather than throwing: `ReadContainerAsync`,
 `ReadObjectAsync`, `ReadObjectMetadataAsync`, and `OpenObjectAsync`.
 

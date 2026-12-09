@@ -101,6 +101,11 @@ except PepperXError as exc:
         raise
 ```
 
+Through PepperX.Warden, a refusal carries one of Warden's codes instead of PepperX's, and `error_type` classifies it:
+`AuthenticationFailed` is `NOT_AUTHORIZED`, `AuthorizationDenied` is `FORBIDDEN` (`NOT_AUTHORIZED` at status 401),
+`TenantRequired` is `BAD_REQUEST`, and so on (`WARDEN_ERROR_TYPES`). A code the SDK does not know is classified by the
+HTTP status (`error_type_for_status`); `classify_error(code, status)` does both.
+
 Reads of missing resources return `None` rather than raising: `read_container`, `read_object`,
 `read_object_metadata`, and `update_expiry`.
 

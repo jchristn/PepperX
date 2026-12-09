@@ -737,7 +737,7 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
 
   private throwIfError(response: ResponseEnvelope): void {
     if (response.Success) return;
-    const errorType = response.Error?.Error ?? 'InternalError';
+    const errorType = response.Error?.Error ?? null;
     const status = response.StatusCode ?? 500;
     const message = response.Error?.Message ?? `The operation failed with status ${status}.`;
     throw createPepperXError(errorType, status, message);

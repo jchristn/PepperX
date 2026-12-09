@@ -24,7 +24,7 @@ from urllib.parse import quote
 
 import httpx
 
-from .errors import PepperXError, create_error
+from .errors import PepperXError, classify_error, create_error, error_type_for_status
 from .models import ApiError
 
 UNSIGNED_PAYLOAD = "UNSIGNED-PAYLOAD"
@@ -329,12 +329,12 @@ def raise_for_response(response: httpx.Response) -> None:
     if response.is_success:
         return
     body = response.text
-    error_type = ApiError.INTERNAL_ERROR
+    error_type = error_type_for_status(response.status_code)
     message = f"Request failed with status {response.status_code}."
     if body:
         try:
             payload = json.loads(body)
-            error_type = ApiError.parse(payload.get("Error") or payload.get("error"))
+            error_type = classify_error(payload.get("Error") or payload.get("error"), response.status_code)
             text = payload.get("Message") or payload.get("message")
             if text:
                 message = text

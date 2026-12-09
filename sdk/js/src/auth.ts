@@ -347,7 +347,7 @@ export function toTokenDetails(data: Record<string, any>): TokenDetails {
 export async function throwForResponse(response: Response): Promise<void> {
   if (response.ok) return;
   const body = await response.text().catch(() => '');
-  let errorType = 'InternalError';
+  let errorType: string | null = null;
   let message = `Request failed with status ${response.status}.`;
   if (body) {
     try {

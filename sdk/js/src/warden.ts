@@ -7,7 +7,7 @@
  */
 
 import { PepperXAuthenticator, TokenRoutes, toTokenDetails, type PepperXAuthOptions, type TokenDetails, type TokenResult } from './auth.js';
-import { PepperXError } from './errors.js';
+import { PepperXError, errorTypeForStatus } from './errors.js';
 import type { ApiError } from './types.js';
 import type {
   WardenAccount,
@@ -59,26 +59,7 @@ import type {
 
 /** The error classification for an HTTP status, as {@link WardenError} reports it in `errorType`. */
 export function wardenErrorType(statusCode: number): ApiError {
-  switch (statusCode) {
-    case 400:
-      return 'BadRequest';
-    case 401:
-      return 'NotAuthorized';
-    case 403:
-      return 'Forbidden';
-    case 404:
-      return 'NotFound';
-    case 409:
-      return 'Conflict';
-    case 413:
-      return 'TooLarge';
-    case 429:
-      return 'TooManyRequests';
-    case 501:
-      return 'NotImplemented';
-    default:
-      return 'InternalError';
-  }
+  return errorTypeForStatus(statusCode);
 }
 
 /**

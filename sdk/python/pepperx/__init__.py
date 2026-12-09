@@ -76,6 +76,7 @@ from .auth import (
 )
 from .datatypes import DataTypeCommands
 from .errors import (
+    WARDEN_ERROR_TYPES,
     CommandError,
     CommandNotAllowedError,
     DataLossConfirmationRequiredError,
@@ -84,6 +85,7 @@ from .errors import (
     NotSupportedInModeError,
     PepperXError,
     WardenError,
+    classify_error,
     create_error,
     error_type_for_status,
 )
@@ -349,6 +351,7 @@ __all__ = [
     "VectorElement",
     "VectorMatch",
     "VectorSetValue",
+    "classify_error",
     "create_error",
     "format_key",
     "is_text_key",
@@ -465,6 +468,7 @@ __all__ += [
     "WardenEnumerationQuery",
     "WardenEnumerationResult",
     "WardenError",
+    "WARDEN_ERROR_TYPES",
     "WardenHealth",
     "WardenListCollection",
     "WardenManagementClient",

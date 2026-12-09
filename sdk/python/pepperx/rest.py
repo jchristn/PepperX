@@ -31,10 +31,9 @@ from .auth import (
     token_issue_request,
 )
 from .datatypes import DataTypeCommands
-from .errors import create_error
+from .errors import classify_error, create_error, error_type_for_status
 from .keys import KeyLike, key_query, key_text, key_to_bytes
 from .models import (
-    ApiError,
     Backup,
     BackupCreateRequest,
     BackupRestoreRequest,
@@ -146,13 +145,13 @@ def _raise_for_status(response: httpx.Response) -> None:
         return
 
     body = response.text
-    error_type = ApiError.INTERNAL_ERROR
+    error_type = error_type_for_status(response.status_code)
     message = f"Request failed with status {response.status_code}."
 
     if body:
         try:
             payload = json.loads(body)
-            error_type = ApiError.parse(payload.get("Error") or payload.get("error"))
+            error_type = classify_error(payload.get("Error") or payload.get("error"), response.status_code)
             text = payload.get("Message") or payload.get("message")
             if text:
                 message = text

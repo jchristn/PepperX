@@ -1,6 +1,7 @@
 namespace PepperX.Sdk.Models
 {
     using System;
+    using System.Text.Json.Serialization;
 
     /// <summary>
     /// Error payload returned by the server.
@@ -9,8 +10,19 @@ namespace PepperX.Sdk.Models
     {
         #region Public-Members
 
-        /// <summary>Machine-readable error classification.</summary>
+        /// <summary>
+        /// Machine-readable error classification. A code this enumeration does not name (for example one of
+        /// PepperX.Warden's) reads as <see cref="ApiErrorEnum.InternalError"/> here; <see cref="Code"/> keeps the code as
+        /// sent, and the clients classify it with <see cref="PepperXErrorMap.Classify"/>.
+        /// </summary>
         public ApiErrorEnum Error { get; set; } = ApiErrorEnum.InternalError;
+
+        /// <summary>
+        /// The error code exactly as the server sent it (for example <c>AuthenticationFailed</c> from PepperX.Warden),
+        /// when the client read it from the response; otherwise null. Not serialized.
+        /// </summary>
+        [JsonIgnore]
+        public string? Code { get; set; } = null;
 
         /// <summary>Human-readable error message.</summary>
         public string Message { get; set; } = String.Empty;

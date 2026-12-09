@@ -546,6 +546,7 @@ def test_signed_data_plane_requests(s: Session) -> None:
         with pytest.raises(PepperXError) as caught:
             client.read_container(name)
         assert caught.value.status_code == 401
+        assert caught.value.error_type == ApiError.NOT_AUTHORIZED
 
 
 def test_direct_access_key_data_plane(s: Session) -> None:
@@ -562,6 +563,7 @@ def test_direct_access_key_data_plane(s: Session) -> None:
         with pytest.raises(PepperXError) as caught:
             client.read_container(name)
         assert caught.value.status_code == 401
+        assert caught.value.error_type == ApiError.NOT_AUTHORIZED
 
 
 # ------------------------------------------------------------------------------------------- nukes and escalation

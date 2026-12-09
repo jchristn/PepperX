@@ -437,13 +437,51 @@ namespace PepperX.Sdk.Test.Automated
                     catch (PepperXException ex) when (!(ex is WardenException))
                     {
                         SdkSuites.AssertEqual(401, ex.StatusCode, "a bad secret is 401");
+                        SdkSuites.AssertEqual(ApiErrorEnum.NotAuthorized, ex.ErrorType, "a bad secret is NotAuthorized");
                     }
                 }
+
+                await WebsocketDenialAsync(h, key.Credential.AccessKey!, key.SecretKey!, t.TenantId, ct).ConfigureAwait(false);
 
                 WardenException conflict = await ExpectAsync(() => admin.Tenants.DeleteAsync(t.TenantId, ct), 409, "TenantHasContainers", "a tenant with containers cannot be deleted").ConfigureAwait(false);
                 SdkSuites.AssertEqual(ApiErrorEnum.Conflict, conflict.ErrorType, "classification");
                 WardenTenantNukeResult nuked = await admin.Tenants.NukeAsync(t.TenantId, t.TenantId, ct).ConfigureAwait(false);
                 SdkSuites.Assert(nuked.Completed && nuked.ContainersDeleted == 1 && nuked.RespIndexesDeleted == 1, "the nuke deletes the container and its RESP index");
+            }
+        }
+
+        private static async Task WebsocketDenialAsync(WardenHarness h, string accessKey, string secretKey, string tenantId, CancellationToken ct)
+        {
+            // Warden routes WebSocket upgrades a moment after it reports ready (its WebSocket endpoint checks the node
+            // on its own schedule), so a 502 upgrade is retried for a while.
+            DateTime deadline = DateTime.UtcNow.AddSeconds(30);
+            while (true)
+            {
+                await using (PepperXWebsocketClient ws = new PepperXWebsocketClient(h.WebsocketUrl, PepperXAuthOptions.FromAccessKey(accessKey, secretKey, tenantId)))
+                {
+                    try
+                    {
+                        await ws.ConnectAsync(ct).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (!(ex is PepperXException) && ex.ToString().Contains("502", StringComparison.Ordinal) && DateTime.UtcNow < deadline)
+                    {
+                        await Task.Delay(250, ct).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    try
+                    {
+                        await ws.MemoryStatisticsAsync(ct).ConfigureAwait(false);
+                        throw new Exception("Assertion failed: a tenant must be refused the Memory operation");
+                    }
+                    catch (PepperXException ex)
+                    {
+                        SdkSuites.AssertEqual(403, ex.StatusCode, "the Memory operation is 403 for a tenant");
+                        SdkSuites.AssertEqual(ApiErrorEnum.Forbidden, ex.ErrorType, "Warden's AuthorizationDenied is Forbidden");
+                    }
+
+                    return;
+                }
             }
         }
 

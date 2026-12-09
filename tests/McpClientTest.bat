@@ -2,18 +2,30 @@
 setlocal enabledelayedexpansion
 ::============================================================================
 :: McpClientTest.bat - exercises the PepperX MCP (Model Context Protocol) surface
-:: over the Streamable HTTP transport via cURL. MCP is JSON-RPC 2.0.
-:: Matches McpClientTest.sh step for step.
+:: over the Streamable HTTP transport via cURL. MCP is JSON-RPC 2.0. Runs
+:: against a PepperX node directly or through PepperX.Warden.
+:: Matches McpClientTest.sh step for step over HTTP; the TCP transport and
+:: --replica-endpoint are in McpClientTest.sh only.
 ::
 :: Usage:
-::   McpClientTest.bat [--endpoint URL]
+::   McpClientTest.bat [--endpoint URL] [--token TOKEN] [--access-key KEY --secret-key SECRET]
+::                     [--tenant TENANT_GUID]
 ::
 :: Arguments (all optional):
-::   --endpoint URL   MCP Streamable HTTP endpoint. Default: http://localhost:8003/mcp
+::   --endpoint URL       MCP Streamable HTTP endpoint. Default: http://localhost:8003/mcp
+::   --token TOKEN        Warden session token (POST /v1.0/token).
+::   --access-key KEY     Warden credential access key (with --secret-key).
+::   --secret-key SECRET  Warden credential secret key.
+::   --tenant GUID        Tenant a Warden system administrator acts in.
 ::
-:: MCP is unauthenticated by design, so no credentials are required. The script
-:: sends initialize, keeps the MCP-Session-Id the reply carries, and sends it on
-:: every later request; it ends the session with DELETE. Tool results are
+:: Without credentials the endpoint is a PepperX node, which is unauthenticated
+:: by design. With --token or --access-key the endpoint is PepperX.Warden's MCP
+:: over HTTP port, and the credentials go on every request from a header file
+:: (auth.hdr in the work directory), so they never appear on a command line.
+:: The principal must be able to create containers in its tenant (TenantAdmin,
+:: for example). The script sends initialize, keeps the MCP-Session-Id the
+:: reply carries, and sends it on every later request; it ends the session
+:: with DELETE. Tool results are
 :: checked exactly with jq. cURL and jq come from PEPPERX_CLIENT_CURL /
 :: PEPPERX_CLIENT_JQ, the PATH, or the images pinned in tests\clients.env.
 :: Exits 0 when every step passes, 1 on a mismatch, 2 on bad arguments, and 3
@@ -22,15 +34,34 @@ setlocal enabledelayedexpansion
 
 set "PXLIB=%~dp0clients-lib.bat"
 set "ENDPOINT=http://localhost:8003/mcp"
+set "TOKEN="
+set "ACCESS_KEY="
+set "SECRET_KEY="
+set "TENANT="
 
 :parse
 if "%~1"=="" goto parsed
-if /i "%~1"=="--endpoint" ( set "ENDPOINT=%~2" & shift & shift & goto parse )
-if /i "%~1"=="--help"     ( goto usage )
+if /i "%~1"=="--endpoint"   ( set "ENDPOINT=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--token"      ( set "TOKEN=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--access-key" ( set "ACCESS_KEY=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--secret-key" ( set "SECRET_KEY=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--tenant"     ( set "TENANT=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--help"       ( goto usage )
 echo Unknown argument: %~1
 goto usage
 :parsed
 if "%ENDPOINT:~-1%"=="/" set "ENDPOINT=%ENDPOINT:~0,-1%"
+if /i "%ENDPOINT:~0,6%"=="tcp://" ( echo MCP over TCP is tested by McpClientTest.sh. & exit /b 2 )
+if defined TOKEN if defined ACCESS_KEY ( echo Use --token or --access-key, not both. & exit /b 2 )
+if defined ACCESS_KEY if not defined SECRET_KEY ( echo --access-key needs --secret-key. & exit /b 2 )
+set "WARDEN=0"
+if defined TOKEN set "WARDEN=1"
+if defined ACCESS_KEY set "WARDEN=1"
+if "%WARDEN%"=="0" if defined TENANT ( echo --tenant needs --token or --access-key. & exit /b 2 )
+:: A Warden tenant principal sees neither the system administrator tools nor
+:: their results; a system administrator (--tenant) sees what the node serves.
+set "TENANTVIEW=0"
+if "%WARDEN%"=="1" if not defined TENANT set "TENANTVIEW=1"
 
 call "%PXLIB%" :loadenv
 call "%PXLIB%" :work
@@ -41,6 +72,16 @@ set "EP=!PX_URL!"
 set "CURL=!PX_CMD_CURL!"
 set "JQ=!PX_CMD_JQ!"
 set "SESSION="
+set "AUTH="
+if "%WARDEN%"=="0" goto auth_done
+:: Credentials for cURL live in a header file in the work directory.
+type nul > auth.hdr
+if defined TOKEN >> auth.hdr echo Authorization: Bearer !TOKEN!
+if defined ACCESS_KEY >> auth.hdr echo x-access-key: !ACCESS_KEY!
+if defined ACCESS_KEY >> auth.hdr echo x-secret-key: !SECRET_KEY!
+if defined TENANT >> auth.hdr echo x-tenant-guid: !TENANT!
+set "AUTH=-H @auth.hdr"
+:auth_done
 set "CT=mcptest%RANDOM%%RANDOM%"
 set "KEY=notes/hello.txt"
 :: Checks every :call result with one filter: ok, isError, or no-result.
@@ -53,6 +94,29 @@ echo Running MCP client tests against %ENDPOINT%
 echo curl: !DCURL!    jq: !PX_DESC!
 echo Test container: %CT%
 echo.
+
+:: --- Warden authentication -------------------------------------------------------
+if "%WARDEN%"=="0" goto warden_auth_done
+type nul > none.hdr
+> req.json echo {"jsonrpc":"2.0","id":1,"method":"ping"}
+call :post_with none.hdr
+> f.jq echo .error.code
+call :jb -r
+set "A=!OUT!"
+set "OUT=!CODE! !A!"
+set "EXP=401 -32040"
+call "%PXLIB%" :eq "request without credentials is 401"
+type nul > bad.hdr
+if defined TOKEN >> bad.hdr echo Authorization: Bearer wt1.not-a-token
+if defined ACCESS_KEY >> bad.hdr echo x-access-key: !ACCESS_KEY!
+if defined ACCESS_KEY >> bad.hdr echo x-secret-key: secret_wrong
+call :post_with bad.hdr
+call :jb -r
+set "A=!OUT!"
+set "OUT=!CODE! !A!"
+set "EXP=401 -32040"
+call "%PXLIB%" :eq "bad credentials are 401"
+:warden_auth_done
 
 :: --- handshake ----------------------------------------------------------------
 > req.json echo {"jsonrpc":"2.0","id":1,"method":"tools/list"}
@@ -84,8 +148,19 @@ call :post
 > f.jq echo .result.tools ^| length
 call :jb -r
 set "OUT=!OUT!"
-set "EXP=28"
-call "%PXLIB%" :eq "tools/list returns 28 tools"
+if "%TENANTVIEW%"=="0" goto tools_all
+set "EXP=24"
+call "%PXLIB%" :eq "tools/list returns 24 tools"
+> f.jq echo [.result.tools[].name ^| select(. == "pepperx_stats" or . == "pepperx_nodes" or startswith("pepperx_memory_"))]
+call :jb -c
+set "OUT=!OUT!"
+set "EXP=[]"
+call "%PXLIB%" :eq "tools/list hides the system administrator tools"
+goto tools_done
+:tools_all
+set "EXP=29"
+call "%PXLIB%" :eq "tools/list returns 29 tools"
+:tools_done
 > f.jq echo [.result.tools[].name] ^| index("pepperx_command") != null
 call :jb -r
 set "OUT=!OUT!"
@@ -112,8 +187,15 @@ call :jb -r
 set "OUT=!OUT!"
 set "EXP=-32601"
 call "%PXLIB%" :eq "bare tool method is refused (tools/call only)"
+if "%WARDEN%"=="0" goto undeclared_node
+:: Warden answers pepperx_container_list itself and checks its arguments.
+> req.json echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pepperx_container_list","arguments":{"verbose":true}}}
+call :callerr "undeclared argument is refused" "BadRequest: Arguments have unexpected property 'verbose'"
+goto undeclared_done
+:undeclared_node
 > req.json echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pepperx_stats","arguments":{"verbose":true}}}
 call :callerr "undeclared argument is refused" "Tool 'pepperx_stats' arguments has unexpected property 'verbose'"
+:undeclared_done
 
 :: --- containers ---------------------------------------------------------------
 > req.json echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pepperx_container_create","arguments":{"name":"%CT%","tags":{"team":"platform"}}}}
@@ -123,6 +205,13 @@ call :jb -r
 set "OUT=!OUT!"
 set "EXP=%CT%"
 call "%PXLIB%" :eq "created container name"
+if "%WARDEN%"=="0" goto id_done
+> f.jq echo .result.content[0].text ^| fromjson ^| .Id[0:4]
+call :jb -r
+set "OUT=!OUT!"
+set "EXP=wct_"
+call "%PXLIB%" :eq "container Id is Warden's (wct_)"
+:id_done
 > req.json echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pepperx_container_read","arguments":{"container":"%CT%"}}}
 call :call "pepperx_container_read"
 > f.jq echo .result.content[0].text ^| fromjson ^| .Tags.team
@@ -211,6 +300,26 @@ call :jb -r
 set "OUT=!OUT!"
 set "EXP=3"
 call "%PXLIB%" :eq "search finds 3 keys"
+if "%TENANTVIEW%"=="0" goto admin_tools
+> req.json echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pepperx_stats","arguments":{}}}
+call :rpcerr "pepperx_stats is for system administrators" "-32041"
+> req.json echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pepperx_nodes","arguments":{}}}
+call :rpcerr "pepperx_nodes is for system administrators" "-32041"
+> req.json echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pepperx_memory_stats","arguments":{}}}
+call :rpcerr "pepperx_memory_stats is for system administrators" "-32041"
+:: A tenant cannot read the node's mode; a backup of its container tells it.
+> req.json echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pepperx_backup_create","arguments":{"name":"mcp-test","container":"%CT%"}}}
+call :post
+> f.jq echo if .result.isError == true then (.result.content[0].text ^| split(":")[0]) elif .result != null then "ok" else "error" end
+call :jb -r
+set "MODE=unknown"
+if "!OUT!"=="NotSupportedInMode" set "MODE=Memory"
+if "!OUT!"=="ok" set "MODE=Durable"
+echo        node mode: !MODE! ^(from pepperx_backup_create^)
+if "!MODE!"=="Memory" ( call "%PXLIB%" :pass "pepperx_backup_create is refused" & goto mode_done )
+if "!MODE!"=="unknown" ( call "%PXLIB%" :fail "pepperx_backup_create" "http !CODE!" & goto mode_done )
+goto durable_backup
+:admin_tools
 > req.json echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pepperx_stats","arguments":{}}}
 call :call "pepperx_stats"
 > f.jq echo .result.content[0].text ^| fromjson ^| .Mode
@@ -229,6 +338,8 @@ set "EXP=true"
 call "%PXLIB%" :eq "memory stats Applicable on a Memory node"
 > req.json echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pepperx_backup_create","arguments":{"container":"%CT%"}}}
 call :callerr "pepperx_backup_create is refused" "NotSupportedInMode"
+if "%WARDEN%"=="1" goto mode_done
+:: Warden answers pepperx_backup_list from its own records.
 > req.json echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pepperx_backup_list","arguments":{}}}
 call :callerr "pepperx_backup_list is refused" "NotSupportedInMode"
 goto mode_done
@@ -240,6 +351,7 @@ set "EXP=false"
 call "%PXLIB%" :eq "memory stats not Applicable on a Durable node"
 > req.json echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pepperx_backup_create","arguments":{"name":"mcp-test","container":"%CT%"}}}
 call :call "pepperx_backup_create"
+:durable_backup
 > f.jq echo .result.content[0].text ^| fromjson ^| .Id
 call :jb -r
 set "BACKUPID=!OUT!"
@@ -254,7 +366,7 @@ call :call "pepperx_backup_delete"
 
 :: --- negative: tool error is surfaced as isError, not a transport fault -------
 > req.json echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pepperx_container_read","arguments":{"container":"no-such-container-zzz"}}}
-call :callerr "pepperx_container_read (missing) is a tool error" "Container not found."
+if "%WARDEN%"=="1" ( call :callerr "pepperx_container_read (missing) is a tool error" "NotFound: The container does not exist." ) else ( call :callerr "pepperx_container_read (missing) is a tool error" "Container not found." )
 
 :: --- cleanup ------------------------------------------------------------------
 > req.json echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pepperx_object_delete","arguments":{"container":"%CT%","key":"%KEY%"}}}
@@ -262,7 +374,7 @@ call :call "pepperx_object_delete"
 > req.json echo {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pepperx_container_delete","arguments":{"container":"%CT%","force":true}}}
 call :call "pepperx_container_delete"
 set "CODE="
-for /f "usebackq delims=" %%c in (`!CURL! -s -o nul -w "%%{http_code}" -X DELETE -H "MCP-Session-Id: !SESSION!" "!EP!" 2^>nul`) do set "CODE=%%c"
+for /f "usebackq delims=" %%c in (`!CURL! -s -o nul -w "%%{http_code}" -X DELETE !AUTH! -H "MCP-Session-Id: !SESSION!" "!EP!" 2^>nul`) do set "CODE=%%c"
 set "OUT=!CODE!"
 set "EXP=200"
 call "%PXLIB%" :eq "DELETE ends the session"
@@ -287,7 +399,24 @@ exit /b !errorlevel!
 set "SH="
 if defined SESSION set "SH=-H "MCP-Session-Id: !SESSION!""
 set "CODE="
-for /f "usebackq delims=" %%c in (`!CURL! -s -o body.out -D headers.out -w "%%{http_code}" -X POST -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" !SH! --data-binary @req.json "!EP!" 2^>nul`) do set "CODE=%%c"
+for /f "usebackq delims=" %%c in (`!CURL! -s -o body.out -D headers.out -w "%%{http_code}" -X POST -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" !AUTH! !SH! --data-binary @req.json "!EP!" 2^>nul`) do set "CODE=%%c"
+exit /b 0
+
+:post_with
+:: %1 = header file with other credentials (empty for none). POST req.json
+:: without a session. Body in body.out; sets CODE.
+set "CODE="
+for /f "usebackq delims=" %%c in (`!CURL! -s -o body.out -w "%%{http_code}" -X POST -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -H @%~1 --data-binary @req.json "!EP!" 2^>nul`) do set "CODE=%%c"
+exit /b 0
+
+:rpcerr
+:: %1 = step name, %2 = expected JSON-RPC error code for req.json.
+call :post
+> f.jq echo .error.code
+call :jb -r
+set "OUT=!OUT!"
+set "EXP=%~2"
+call "%PXLIB%" :eq "%~1"
 exit /b 0
 
 :jb
@@ -317,6 +446,10 @@ call "%PXLIB%" :eq "%~1"
 exit /b 0
 
 :usage
-echo Usage: McpClientTest.bat [--endpoint URL]
-echo   --endpoint URL   MCP Streamable HTTP endpoint ^(default http://localhost:8003/mcp^)
+echo Usage: McpClientTest.bat [--endpoint URL] [--token TOKEN ^| --access-key KEY --secret-key SECRET] [--tenant GUID]
+echo   --endpoint URL       MCP Streamable HTTP endpoint ^(default http://localhost:8003/mcp^)
+echo   --token TOKEN        Warden session token
+echo   --access-key KEY     Warden credential access key ^(with --secret-key^)
+echo   --secret-key SECRET  Warden credential secret key
+echo   --tenant GUID        Tenant a Warden system administrator acts in
 exit /b 2

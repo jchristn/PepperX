@@ -22,7 +22,7 @@ import websockets
 from .analytics import AnalyticsWebsocketMethods
 from .auth import AuthLike, AuthMode, PepperXAuth, build_auth
 from .datatypes import DataTypeCommands
-from .errors import PepperXError, create_error
+from .errors import PepperXError, classify_error, create_error
 from .keys import KeyLike, key_fields, key_text, key_to_bytes
 from .models import (
     ApiError,
@@ -767,8 +767,8 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
             return
 
         error = response.get("Error") or {}
-        error_type = ApiError.parse(error.get("Error"))
         status = response.get("StatusCode", 500)
+        error_type = classify_error(error.get("Error"), status)
         message = error.get("Message") or f"The operation failed with status {status}."
         raise create_error(error_type, status, message)
 

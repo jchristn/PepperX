@@ -45,7 +45,10 @@ export {
   InvalidValueEnvelopeError,
   NotSupportedInModeError,
   PepperXError,
+  WARDEN_ERROR_TYPES,
+  classifyError,
   createPepperXError,
+  errorTypeForStatus,
   parseJsonPath,
 } from './errors.js';
 export {
