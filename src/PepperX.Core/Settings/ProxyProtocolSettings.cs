@@ -2,7 +2,6 @@ namespace PepperX.Core.Settings
 {
     using System;
     using System.Collections.Generic;
-    using System.Net;
 
     /// <summary>
     /// PROXY protocol v2 on a TCP listener (RESP, MCP over TCP). Behind a TCP load balancer such as Switchboard, every
@@ -83,14 +82,7 @@ namespace PepperX.Core.Settings
         /// <returns>True when valid.</returns>
         public bool Validate(string field, out string? error)
         {
-            foreach (string entry in _TrustedProxies)
-            {
-                if (!IsValidEntry(entry))
-                {
-                    error = field + ".TrustedProxies: '" + entry + "' is not an IP address or CIDR range.";
-                    return false;
-                }
-            }
+            if (!TrustedProxyEntries.Validate(field + ".TrustedProxies", _TrustedProxies, out error)) return false;
 
             if (Enabled && _TrustedProxies.Count == 0)
             {
@@ -100,25 +92,6 @@ namespace PepperX.Core.Settings
 
             error = null;
             return true;
-        }
-
-        #endregion
-
-        #region Private-Methods
-
-        private static bool IsValidEntry(string? entry)
-        {
-            if (String.IsNullOrWhiteSpace(entry)) return false;
-            string text = entry.Trim();
-            int slash = text.IndexOf('/');
-            string address = slash >= 0 ? text.Substring(0, slash) : text;
-            IPAddress? parsed;
-            if (!IPAddress.TryParse(address, out parsed)) return false;
-            if (slash < 0) return true;
-            int prefix;
-            if (!Int32.TryParse(text.Substring(slash + 1), out prefix)) return false;
-            int bits = parsed.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && !parsed.IsIPv4MappedToIPv6 ? 128 : 32;
-            return prefix >= 0 && prefix <= bits;
         }
 
         #endregion

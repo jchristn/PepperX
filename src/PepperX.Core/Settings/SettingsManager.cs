@@ -1,6 +1,7 @@
 namespace PepperX.Core.Settings
 {
     using System;
+    using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
     using System.Linq;
@@ -196,6 +197,11 @@ namespace PepperX.Core.Settings
 
             OverrideProxyProtocol("PEPPERX_RESP_PROXY_PROTOCOL", "PEPPERX_RESP_TRUSTED_PROXIES", settings.Resp.ProxyProtocol);
             OverrideProxyProtocol("PEPPERX_MCP_TCP_PROXY_PROTOCOL", "PEPPERX_MCP_TCP_TRUSTED_PROXIES", settings.Mcp.ProxyProtocol);
+
+            settings.Rest.TrustedProxies = OverrideList("PEPPERX_REST_TRUSTED_PROXIES", settings.Rest.TrustedProxies);
+            settings.S3.TrustedProxies = OverrideList("PEPPERX_S3_TRUSTED_PROXIES", settings.S3.TrustedProxies);
+            settings.Websocket.TrustedProxies = OverrideList("PEPPERX_WS_TRUSTED_PROXIES", settings.Websocket.TrustedProxies);
+            settings.Mcp.HttpTrustedProxies = OverrideList("PEPPERX_MCP_HTTP_TRUSTED_PROXIES", settings.Mcp.HttpTrustedProxies);
         }
 
         #endregion
@@ -244,13 +250,16 @@ namespace PepperX.Core.Settings
             string? enabled = Environment.GetEnvironmentVariable(enabledVariable);
             if (!String.IsNullOrEmpty(enabled)) target.Enabled = IsTruthy(enabled.Trim());
 
-            string? trusted = Environment.GetEnvironmentVariable(trustedVariable);
-            if (!String.IsNullOrWhiteSpace(trusted))
-            {
-                target.TrustedProxies = trusted
-                    .Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .ToList();
-            }
+            target.TrustedProxies = OverrideList(trustedVariable, target.TrustedProxies);
+        }
+
+        private static List<string> OverrideList(string variable, List<string> current)
+        {
+            string? value = Environment.GetEnvironmentVariable(variable);
+            if (String.IsNullOrWhiteSpace(value)) return current;
+            return value
+                .Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToList();
         }
 
         private static bool IsTruthy(string value)

@@ -1,6 +1,7 @@
 namespace PepperX.Core.Settings
 {
     using System;
+    using System.Collections.Generic;
 
     /// <summary>
     /// WebSockets listener configuration.
@@ -75,6 +76,26 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// Addresses (<c>10.0.0.5</c>) or CIDR ranges (<c>172.16.0.0/12</c>, <c>fd00::/8</c>) of the reverse proxies
+        /// or load balancers in front of the WebSocket listener. A request whose peer address is in this list may
+        /// carry the client's address in <c>X-Forwarded-For</c>: the right-most entry that is not itself a trusted
+        /// proxy becomes the client address recorded in analytics. The header is ignored on a request from any other peer, so a
+        /// client cannot claim another address. Empty (the default) trusts no one: the peer address is used and
+        /// <c>X-Forwarded-For</c> is ignored, as before. Never null.
+        /// </summary>
+        public List<string> TrustedProxies
+        {
+            get
+            {
+                return _TrustedProxies;
+            }
+            set
+            {
+                _TrustedProxies = value ?? new List<string>();
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -83,6 +104,7 @@ namespace PepperX.Core.Settings
         private int _Port = 8002;
         private long _MaxMessageBytes = 134217728L;
         private int _KeepAliveSeconds = 30;
+        private List<string> _TrustedProxies = new List<string>();
 
         #endregion
 
@@ -93,6 +115,20 @@ namespace PepperX.Core.Settings
         /// </summary>
         public WebsocketSettings()
         {
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Report invalid values, naming the field: a <c>Websocket.TrustedProxies</c> entry that is not an IP address or CIDR range.
+        /// </summary>
+        /// <param name="error">Reason when the result is false.</param>
+        /// <returns>True when valid.</returns>
+        public bool Validate(out string? error)
+        {
+            return TrustedProxyEntries.Validate("Websocket.TrustedProxies", _TrustedProxies, out error);
         }
 
         #endregion

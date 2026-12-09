@@ -21,6 +21,7 @@ namespace PepperX.Server
     using PepperX.Core.Storage;
     using PepperX.Core.Telemetry;
     using PepperX.Server.Analytics;
+    using PepperX.Server.Api;
     using PepperX.Server.Api.Mcp;
     using PepperX.Server.Api.Resp;
     using PepperX.Server.Api.Rest;
@@ -245,6 +246,7 @@ namespace PepperX.Server
         private ExpirySweeperService? _Sweeper;
         private ObjectEventBus? _Events;
         private RequestHistoryCaptureService? _Capture;
+        private ForwardedClientResolver _RestForwarded = ForwardedClientResolver.None;
         private Webserver? _RestServer;
         private S3ProtocolHandler? _S3Handler;
         private RespProtocolHandler? _RespHandler;
@@ -373,7 +375,8 @@ namespace PepperX.Server
             BackupService backupsForJanitor = Backups;
             if (backupsForJanitor.Available) _Janitor.BackupMaintenance = async ct => { await backupsForJanitor.RunMaintenanceAsync(ct).ConfigureAwait(false); };
 
-            _Capture = new RequestHistoryCaptureService(_Db, _Settings.RequestHistory, _Logging);
+            _RestForwarded = new ForwardedClientResolver(_Settings.Rest.TrustedProxies);
+            _Capture = new RequestHistoryCaptureService(_Db, _Settings.RequestHistory, _Logging, _RestForwarded);
 
             // M13-03, M13-04, M15: the settings and memory surfaces, and telemetry registration.
             statistics.Snapshots = _Snapshots;
@@ -703,7 +706,7 @@ namespace PepperX.Server
                 (context.Timestamp.TotalMs.HasValue ? context.Timestamp.TotalMs.Value.ToString("F2") : "?") + "ms)");
 
             RecordHttpMetrics(context);
-            if (context.Request.Method != WatsonWebserver.Core.HttpMethod.OPTIONS) Analytics?.RecordRest(context);
+            if (context.Request.Method != WatsonWebserver.Core.HttpMethod.OPTIONS) Analytics?.RecordRest(context, _RestForwarded);
 
             if (_Settings.RequestHistory.Enabled && context.Request.Method != WatsonWebserver.Core.HttpMethod.OPTIONS)
             {

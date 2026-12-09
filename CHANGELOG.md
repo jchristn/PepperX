@@ -18,6 +18,12 @@ All notable changes to PepperX are documented here. The format follows
   PostgreSQL, or SQL Server 2022, with handwritten SQL per provider, versioned migrations that several replicas can
   run at once, and a `database` health check. `docker/compose.test.yaml` adds MySQL and SQL Server for the
   provider tests (`Test.Automated --provider <name>`).
+- **Trusted forwarded client addresses on HTTP.** `Rest.TrustedProxies`, `S3.TrustedProxies`,
+  `Websocket.TrustedProxies`, and `Mcp.HttpTrustedProxies` (addresses or CIDR ranges, IPv4 and IPv6; environment
+  `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`,
+  `PEPPERX_MCP_HTTP_TRUSTED_PROXIES`). From a trusted peer, `X-Forwarded-For` sets the client address in request
+  history and on analytics slow requests. The lists are empty by default, and a node without them ignores the
+  header as before. See `docs/HIGH_AVAILABILITY.md`, "Forwarded client addresses on HTTP".
 
 ## [0.2.0] - 2026-12-07
 

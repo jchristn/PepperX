@@ -57,7 +57,7 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | P3 | PepperX: public command catalog in PepperX.Core | | Not started |
 | P4 | PepperX: RESP wire parser reusable from PepperX.Core | | Not started |
 | P5 | PepperX: container filters on analytics, backups, and request history | | Not started |
-| P6 | PepperX: trusted forwarded client address on HTTP surfaces | | Not started |
+| P6 | PepperX: trusted forwarded client address on HTTP surfaces | | Done |
 | W1 | Projects, settings, host, and logging | W0 | In progress |
 | W2 | Database layer: four providers and migrations | W1 | Done |
 | W3 | Identity model and identity services | W2 | Not started |
@@ -509,17 +509,33 @@ Log:
 
 ### P6. PepperX: trusted forwarded client address on HTTP surfaces
 
-Status: Not started · Depends on: none
+Status: Done · Depends on: none
 
-- [ ] P6.1 Add `Rest.TrustedProxies` (and the S3, WebSocket, and MCP equivalents). From a trusted peer,
+- [x] P6.1 (claude, 2026-12-09) Add `Rest.TrustedProxies` (and the S3, WebSocket, and MCP equivalents). From a trusted peer,
       `X-Forwarded-For` sets the client address used in analytics, request history, and logs.
-- [ ] P6.2 Tests and docs. The default is no trusted proxies (the peer address is used, as today).
+- [x] P6.2 (claude, 2026-12-09) Tests and docs. The default is no trusted proxies (the peer address is used, as today).
       `compose.warden.yaml` sets the trusted ranges; `compose.yaml` and `compose.memory.yaml` are not changed.
 
 Acceptance criteria: PepperX's request history shows the real client address for requests that came through Warden,
 and a node with no `TrustedProxies` setting ignores `X-Forwarded-For` as it does today.
 
 Log:
+
+- 2026-12-09: Settings `Rest.TrustedProxies`, `S3.TrustedProxies`, `Websocket.TrustedProxies`, and
+  `Mcp.HttpTrustedProxies` (the MCP name differs because `Mcp.ProxyProtocol.TrustedProxies` already covers MCP over
+  TCP), with `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`, and
+  `PEPPERX_MCP_HTTP_TRUSTED_PROXIES`. One resolver (`ForwardedClientResolver`) serves all four listeners and reuses
+  RedisRespServer's `ProxyProtocolSettings.IsTrusted` matcher; validation moved into a shared
+  `TrustedProxyEntries`. Nothing new for RedisRespServer (D15).
+- Only REST has request history, so on S3, WebSocket, and MCP over HTTP the forwarded address shows in analytics
+  slow requests. No PepperX HTTP log line carries a client address today, so "logs" changed nothing. MCP over HTTP
+  gives tools no request access, so with `Mcp.HttpTrustedProxies` set PepperX installs a pass-through Voltaic
+  authentication handler that carries the resolved address and sets `ClientIdentifier` (Voltaic's per-client limits
+  then use the real client). WebSocket resolves once, at the upgrade.
+- Resolution: walk `X-Forwarded-For` from the right while entries are trusted; ports are dropped; a non-address entry
+  stops the walk; all-trusted uses the left-most; IPv4-mapped IPv6 counts as IPv4.
+- Tests: `ForwardedClient` (10 cases) plus the affected protocol, settings, and analytics suites pass. The
+  `compose.warden.yaml` trusted ranges are set when that file is written (W23.3).
 
 ## Phase 1: Foundations
 

@@ -10,6 +10,7 @@ namespace PepperX.Server.Services
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
+    using PepperX.Server.Api;
     using SyslogLogging;
     using WatsonWebserver.Core;
 
@@ -29,6 +30,7 @@ namespace PepperX.Server.Services
         private readonly LoggingModule? _Logging;
         private readonly HashSet<string> _RedactExact;
         private readonly List<Regex> _ExcludeBodyPatterns;
+        private readonly ForwardedClientResolver _Forwarded;
 
         #endregion
 
@@ -40,9 +42,12 @@ namespace PepperX.Server.Services
         /// <param name="db">Metadata database driver.</param>
         /// <param name="settings">Request history settings.</param>
         /// <param name="logging">Optional logging module.</param>
+        /// <param name="forwarded">Resolves the source address of a request behind trusted proxies
+        /// (<c>Rest.TrustedProxies</c>); null (the default) records the peer address.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public RequestHistoryCaptureService(IMetadataDatabaseDriver db, RequestHistorySettings settings, LoggingModule? logging = null)
+        public RequestHistoryCaptureService(IMetadataDatabaseDriver db, RequestHistorySettings settings, LoggingModule? logging = null, ForwardedClientResolver? forwarded = null)
         {
+            _Forwarded = forwarded ?? ForwardedClientResolver.None;
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Logging = logging;
@@ -108,7 +113,7 @@ namespace PepperX.Server.Services
                 Url = context.Request.Url.RawWithQuery ?? path,
                 StatusCode = context.Response.StatusCode,
                 DurationMs = context.Timestamp.TotalMs ?? 0,
-                SourceIp = context.Request.Source?.IpAddress,
+                SourceIp = _Forwarded.Resolve(context),
                 CreatedUtc = context.Timestamp.Start,
                 CompletedUtc = context.Timestamp.End,
                 RequestHeaders = RedactHeaders(context.Request.Headers)
