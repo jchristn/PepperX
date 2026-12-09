@@ -1,114 +1,129 @@
-# Warden dashboard handoff (W16.13 draft)
+# Warden dashboard handoff (W16.13)
 
-Status as of 2026-12-09, on `feature/warden`. This is a draft: W15 (the management API) is not built, so the
-administration pages run against an assumed contract, listed in full below, to be reconciled when W15 lands.
+Status as of 2026-12-09, on `feature/warden`, after W15 (the management API) and W8 (the REST data plane) landed. The
+dashboard was reconciled with a live Warden's `/openapi.json`, wired to it, and checked against a local Warden and a
+local PepperX node.
 
-## What is built
+## What is live and what is not
 
 | Item | State |
 |---|---|
 | W16.1 App from a copy of `dashboard/` | Done. Source commit and deliberate differences in `PARITY.md`. |
-| W16.2 Route inventory | Done before coding: `ROUTES.md`. |
-| W16.3 Auth | Done against the W4 token API: email and password (optional tenant) or access key and secret; session restore through `whoami`; refresh before expiry; logout revokes the token; a 401 anywhere ends the session. |
-| W16.4 Shell | Done: grouped sidebar (Start, Data, Provision, Govern, Observe, System) filtered by role; topbar with server and health, tenant (switcher for administrators), principal, role badge, language, theme, repository link, sign out. |
-| W16.5 Required pages | Home, Request history, API Explorer, and Server work against today's routes (W1, W4, W6). Settings is built against the assumed W15.2 contract. |
-| W16.7 Administration pages | Skeletons on the assumed W15 contract: Tenants, Accounts, Administrators, Users, Credentials (one-time secret dialog, rotate), Container registry (adopt, release, findings), Roles (clone, built-ins read-only), Permissions, Role permissions, Assignments (three tabs), Effective permissions (self works today), Sessions (revoke), Audit (system or tenant scope, prune), Proxy (nodes, instances, drain). |
-| W16.8 Table rules | In `ResourcePage`: server paging with the pager above, search, Name and Created sort through `ordering`, column selector (saved per table), row menu (View, Edit, View JSON, Duplicate, Delete), row click opens Edit or View, typed confirmation for tenant deletion. |
-| W16.9 i18n | Done: six locales, `warden.*` keys in `src/i18n/warden/`; missing, orphan, drift, and encoding checks (`npm run i18n:check`, also a test); hard-coded JSX string lint rule; pseudo-locales `en-XA` (long) and `ar-XB` (right to left) in development. |
-| W16.12 Docker | Done: `docker/warden/dashboard/` (node build, nginx, `/health`, curl health check, `config.json` written at start). Not yet wired into a compose file (W17.1). |
-| W16.6, W16.10, W16.11 | Not started. The data plane pages are routed to a "coming soon" state until W8. |
+| W16.2 Route inventory | Done: `ROUTES.md`, kept current. |
+| W16.3 Auth | Live: email and password (optional tenant) or access key and secret; session restore through `whoami`; refresh before expiry; logout revokes the token; a 401 from either server ends the session. |
+| W16.4 Shell | Live: grouped sidebar filtered by role; topbar with server and health, tenant switcher (system administrators), principal, role badge, language, theme, repository link, sign out. Fits 390 px. |
+| W16.5 Required pages | Live: Home, Request history, API Explorer, Server, Settings. |
+| W16.6 Data pages | Live through the data plane: Containers, Container detail (objects), Objects, Uploads, Search, Query. Later: Backups, Clients, Analytics, Capacity, Node settings (see "Missing backend capabilities"). |
+| W16.7 Administration pages | Live: Tenants (delete refused explained, nuke), Accounts, Administrators, Users (admin flag rules, nuke), Credentials (one-time secret, rotate), Container registry (adopt, release, RESP index, findings, reconcile), Roles (clone with a name), Permissions, Role permissions, Assignments, Effective permissions, Sessions, Audit (tenant and system scope, delete, prune). Skeleton: Proxy (W14 routes are not registered; the page says so). |
+| W16.8 Table rules | Done in `ResourcePage`: server paging with the pager above, search and per-page filters, sort through `ordering`, column selector (saved per table), row menu (View, Edit, View JSON, Duplicate, Delete, plus page actions), row click opens Edit or View, `+ Add` forms, custom confirm dialogs (no browser dialogs). Gating uses `whoami`; the server still decides. |
+| W16.9 i18n | Done: six locales (1965 keys), missing, orphan, drift, encoding, and hard-coded string checks; pseudo-locales in development. |
+| W16.10 Setup wizard and tour | Live: `/dashboard/setup` (tenant, first user, credential with one-time secret, first container through the data plane; skip, back, run again) and a tour started from Home or the setup page. |
+| W16.11 Visual QA | Done against the live Warden: `qa/warden-live.mjs` at 1280, 768, and 390 px in light and dark (see "QA done"). |
+| W16.12 Docker | Done earlier: `docker/warden/dashboard/`. Not yet in a compose file (W17.1). |
+
+Nothing is mocked in the running app any more. Mocks remain only in the unit tests (`src/warden/__tests__/`) and the
+older smoke script `qa/warden-smoke.mjs`.
 
 ## Route inventory
 
-`ROUTES.md`, one row per page with group, user job, roles, backend routes, table and modal behavior, and status.
+`ROUTES.md`: one row per page with group, user job, roles, backend routes, table and modal behavior, and status.
 
 ## Reference dashboards used and why
 
-- The PepperX dashboard (`dashboard/`) is the base, per Q5: the same toolchain, tokens, components (tables, pager,
-  modals, charts, body viewer, JSON viewer), and locales, so the two consoles look and behave alike.
+- The PepperX dashboard (`dashboard/`) is the base, per Q5: the same toolchain, tokens, components, and locales, so the
+  two consoles look and behave alike. The data pages are the PepperX views themselves, given a Warden client.
 - The requirement documents in `~/Code/Agents/requirements/` (dashboard style and usability, frontend architecture)
   set the shell, table, modal, and i18n rules.
-- No other dashboard was copied from in this pass.
 
-## Assumed W15 contract
+## Reconciled management contract
 
-Every path lives in one place, `WARDEN_ROUTES` in `src/warden/api/wardenApi.js`: 15 existing routes (W1, W4, W6) and
-96 assumed W15 routes, each marked `assumed: true`. `ASSUMED_ROUTE_IDS` lists them. The paths follow
-`OperationScopeMap.cs`; when W15 lands, compare that table with the server's `/openapi.json` and fix any difference
-there and nowhere else.
+Every path lives in `WARDEN_ROUTES` in `src/warden/api/wardenApi.js`: 118 routes. 114 are confirmed against the
+server's `/openapi.json` (115 operations; only `GET /swagger` is unused). The four W14 proxy routes stay
+`assumed: true` (`ASSUMED_ROUTE_IDS`) and answer 404 "No route matches" today, which the Proxy page shows as "not
+available on this server". `src/warden/__tests__/fixtures/management-routes.json` is the server's route list; a test
+fails if a confirmed route is missing from it or an assumed one appears in it.
 
-### Routes
+### What changed in the reconciliation
 
-Collections follow one pattern: `GET` list with query parameters, `POST .../enumerate` with the same fields in the
-body, `PUT` on the collection to create, and `GET`, `PUT`, `DELETE` on an item.
+- No path or method of the 96 previously assumed routes was wrong.
+- Added: `DELETE /v1.0/tenants/{t}/nuke?confirm=<tenant id>`, `DELETE /v1.0/tenants/{t}/users/{u}/nuke`,
+  `PUT /v1.0/tenants/{t}/containers/{c}/resp-index` (`{ index }`), and the system audit routes `GET` and `DELETE
+  /v1.0/audit/{id}`, `POST /v1.0/audit/delete`, `POST /v1.0/audit/prune`.
+- Shapes fixed: enums are camelCase on records (`hybrid`, `permit`, `tenant`, `active`) and accepted in either case
+  in requests; `principalType` on token answers and the permission summary's `type` and `scope` are PascalCase.
+  Registry rows are `ContainerRegistryEntry` (container plus `respIndex`); states are `provisioning`, `active`,
+  `deleting` (no `orphaned`). Findings are `{ kind, backendName, tenantId, containerId, name, detectedUtc }` with
+  kinds `orphaned`, `missingBackend`, `provisionCompleted`, `provisionRolledBack`, `deleteCompleted`,
+  `deleteRolledBack`; `GET /v1.0/containers/findings?refresh=true` runs a reconcile pass. Role clone requires
+  `{ name }`. Settings `GET` lists `overriddenFields` in PascalCase dotted form (`Bootstrap.AdministratorEmail`);
+  `PUT` answers `SettingsUpdateResult { settings, appliedLive, restartRequired, warnings, persisted }`, and a 400
+  `InvalidSettings` carries `[{ field, message }]` in `details`. Restart answers 202. Effective permissions carry
+  `bypass` for administrators.
+- D18 behavior the pages rely on: a tenant delete with containers answers 409 `TenantHasContainers` with
+  `details.containerCount`; a protected record answers 409 `Protected`; a wrong nuke confirmation answers 400
+  `ConfirmationRequired`; a partial tenant nuke answers 503 `TenantNukeIncomplete` with the `TenantNukeResult` and
+  `remainingContainers` in `details`; only a system administrator sets `IsAdmin` (403 otherwise); `IsTenantAdmin` is
+  set by a system administrator or that tenant's administrator; only a system administrator may change a user that
+  has `IsAdmin`; a tenant administrator may nuke only non-`IsAdmin` users of their tenant, never themselves.
+- A non-administrator naming another tenant gets 404 "Not found."; a route the server lacks gets 404 "No route
+  matches"; the dashboard shows the second as "not available on this server" and the first as a normal error.
 
-| Scope | Collections (pattern above) | Extra routes |
-|---|---|---|
-| System | `/v1.0/accounts`, `/v1.0/admins`, `/v1.0/tenants` | `GET /v1.0/audit` and `POST /v1.0/audit/enumerate` (every tenant); `GET /v1.0/proxy/nodes`; `GET /v1.0/proxy/instances`; `POST /v1.0/proxy/nodes/{nodeId}/drain` and `/undrain`; `GET` and `PUT /v1.0/settings`; `POST /v1.0/restart`; `GET /v1.0/containers/findings` |
-| Tenant, under `/v1.0/tenants/{tenantGuid}` | `users`, `credentials`, `roles`, `permissions`, `rolepermissionmaps`, `userroleassignments`, `userrolemaps`, `credentialscopeassignments` | `sessions` (list, enumerate, `DELETE` one); `users/{u}/sessions` (`DELETE` all); `users/{u}/permissions` and `credentials/{c}/permissions` (`GET`); `credentials/{c}/rotate` (`POST`); `roles/builtin` (`GET`); `roles/{r}/clone` (`POST`); `audit` (list, enumerate, read, delete one, `POST audit/delete`, `POST audit/prune`); `containers` (list, enumerate, read, `POST containers/adopt`, `POST containers/{c}/release`) |
+## Data plane (W16.6)
 
-### Query and answer shapes
+`src/warden/api/dataPlaneClient.js` subclasses the copied PepperX `ApiClient`: every call goes to the data plane URL
+(`dataUrl` in `config.json` or on the login page, Warden's REST port, 8000 in compose) with `Authorization: Bearer`
+and `x-tenant-guid` set to the active tenant, reads Warden's camelCase errors, and ends the session on 401.
+`src/warden/components/DataPlane.jsx` checks the data plane answers, asks a system administrator to choose a tenant,
+and otherwise renders the PepperX view with that client.
 
-- List query parameters: `maxResults`, `skip`, `continuationToken`, `ordering` (`CreatedDescending`,
-  `CreatedAscending`, `NameAscending`, `NameDescending`), `search`, `createdAfterUtc`, `createdBeforeUtc` (the
-  fields of `PepperX.Warden.Core.Requests.EnumerationQuery`, camelCase).
-- Lists answer `EnumerationResult<T>` in camelCase: `objects`, `totalRecords`, `recordsRemaining`, `endOfResults`,
-  `continuationToken`, `maxResults`, `skip`, `totalMs`.
-- Records are the W2 models in camelCase. Fields the pages read beyond the models: `Credential.secretKeyLast4`;
-  `Permission.resourceTypes` and `operationTypes` as arrays (W2.4 child rows flattened onto the record);
-  `Role.isBuiltIn`; `isProtected` on any record that may not be changed; `UserRoleAssignment.roleName`.
-- Credential create and rotate answer `{ credential, secretKey }` (`CredentialSecret`), the only time the secret is
-  sent (D10).
-- Effective permissions (`.../permissions`) answer the `whoami` summary: `fullAccess`, `roles`, `permissions[]` with
-  `name`, `type`, `resourceTypes`, `operationTypes`, `scope`, `resourceId`, `role`.
-- Settings `GET` answers the redacted settings with secrets as `[redacted]` and `overriddenFields` (dotted paths set
-  by environment variables). `PUT` takes only the changed fields, nested, and answers `SettingsUpdateResult`:
-  `{ settings, appliedLive[], restartRequired[], errors[{ field, message }] }`; a 400 carries the same `errors` in
-  `ErrorResponse.details`.
-- Audit prune takes `{ olderThanUtc }`; audit delete-many and request-history delete-many answer `{ deletedCount }`.
-- Container adopt takes `{ backendName, name }`. A frontend container carries `state` (`Provisioning`, `Active`,
-  `Deleting`, `Orphaned`), `backendName`, and `respIndex`. A finding carries `kind`, `backendName`, `tenantId`,
-  `detail`, `createdUtc`.
-- Proxy nodes answer `ProxyNode[]` (`id`, `hostname`, `port`, `healthy`, `draining`, `lastCheckUtc`) or an
-  `EnumerationResult` of them; instances answer `WardenInstance[]` (`id`, `hostname`, `version`, `draining`,
-  `lastHeartbeatUtc`).
-- A route the server does not have answers 404 with `NotFound` and "No route matches" (as today), or 405. The
-  dashboard shows "not available on this server" for those, and a normal error for every other failure.
+## Missing backend capabilities and server bugs
 
-## Missing backend capabilities
-
-1. W15, the whole management API above. Every administration page shows the "not available" state until then.
-2. CORS preflight on the management port. Today the server sends `Access-Control-Allow-Origin: *` but has no
-   `OPTIONS` handler, and the dashboard's requests carry `Authorization`, `Content-Type: application/json`,
-   `x-email`, `x-password`, `x-tenant-guid`, `x-access-key`, `x-secret-key`, `x-correlation-id`, and
-   `Accept-Language`, so a browser on another origin sends a preflight first. W15.1 needs to answer it.
-3. A first administrator. Nothing is seeded yet (W3 and W5.2 now own seeding), so there is no account to sign in
-   with on a fresh server; the login page's development sign-ins stay empty until then.
-4. The data plane (W8) for the W16.6 pages, and W14 for node settings and the proxy routes.
-5. `whoami.tenantName` is used for the tenant chip when present; the tenant ID is shown otherwise.
+1. **CORS on answers Warden builds itself (W8).** Data plane responses that Warden answers without forwarding
+   (`RestSurface.Answer` in `src/PepperX.Warden.Server/DataPlane/Rest/RestSurface.cs`, used for `GET
+   /v1.0/containers`, `POST /v1.0/containers/enumerate`, and every refusal) carry no `Access-Control-Allow-Origin`,
+   so a browser on another origin cannot read them: the container list and every data plane error fail in the
+   browser. Forwarded answers keep PepperX's CORS headers and work. Not fixed here: the fix adds the header in
+   `Answer` (and the refusal paths) from the data plane's CORS setting, more than one line.
+2. **Doubled `Access-Control-Allow-Origin` on the management `/openapi.json` (W15).** The answer carries `*` twice
+   (Watson's OpenAPI handler and Warden's `CorsPolicy.Apply` both add it); browsers reject a doubled header, so the
+   API Explorer cannot load the route list from another origin. Using `Headers.Set` instead of `Headers.Add` in
+   `CorsPolicy.Apply` would likely fix it, but `Set` would also override other answers' values, so it is left to
+   the server owner.
+3. `/v1.0/admin/analytics/*` is not mapped by Warden's data plane (denied, "the operation is not mapped"), so
+   Analytics stays "later". `/v1.0/admin/stats`, `/v1.0/admin/settings`, and `/v1.0/backups` are forwarded for a
+   system administrator (stats are denied to tenants, "system administrators only"); Capacity, Backups, Clients,
+   and Node settings were not wired in this pass and stay "later". Backups could not be exercised: the local node
+   runs in Memory mode (409 `NotSupportedInMode`).
+4. The W14 proxy routes are not registered.
+5. A data plane object write answers PepperX's `ContainerId` (`ctr_...`), the backend container ID, to the tenant.
+6. Signing in over plain HTTP needs `security.allowSecretsWithoutTls: true` on the server.
 
 ## Open items
 
-- The CLAUDE.md rule from Q5 (mirror every `dashboard/` change into `dashboard/warden/` or log it in `PARITY.md`)
-  is not added; that needs the owner.
-- The 47 orphan keys removed from the copied catalogs are orphans in `dashboard/src/i18n/` as well.
+- Object download links in the copied views (`client.objectUrl` in `ObjectsView`, `ObjectModals`,
+  `ObjectValueModal`) are plain URLs with no token, so they answer 401 through Warden. They need a fetch-and-save
+  path or a signed URL from the server.
+- The Containers summary cards call `/v1.0/admin/stats`, which Warden denies to tenants (the cards stay empty) and
+  which for a system administrator counts the whole node, not the selected tenant.
+- The CLAUDE.md rule from Q5 (mirror every `dashboard/` change or log it in `PARITY.md`) needs the owner.
 - Compose wiring (W17.1) for the dashboard image.
-- W16.11 asks for 768 and 390 px as well; the smoke test covers 1280 px only.
+- The tenant switcher lists the first 100 tenants; past that it should search.
 
 ## QA done
 
 Run on 2026-12-09 in `dashboard/warden/`:
 
-- `npm test`: 9 files, 279 tests pass. That covers the copied PepperX suites plus 40 Warden tests: transport,
-  route table, enumeration, access, session timing, sign-in, role gating, the missing-route state, and the
-  i18n checks and pseudo-locales.
-- `npm run lint`: clean, with the hard-coded string rule on.
-- `npm run i18n:check`: 1853 keys; no missing, orphan, drifted, or badly encoded entries.
-- `npm run build`: succeeds. Vite warns that the locales chunk is over 500 kB, because all six catalogs are
-  bundled together, as in the PepperX dashboard.
-- `qa/warden-smoke.mjs` against `vite preview` with a mocked API: 15 pages at 1280 px in the light and dark
-  themes, with no console errors, raw keys, or horizontal overflow. The screenshots were reviewed. That review
-  fixed a crowded topbar and card content that sat flush with the card edge.
-- Docker: the image builds. `/health` answers 200 and the in-container curl health check passes.
-  `config.json` reflects the environment, and `/dashboard/users` falls back to `index.html`.
-- Not done: 768 and 390 px (W16.11), and runs against a live Warden server.
+- `npm test`: 12 files, 294 tests pass, including the route table against the server's route list, the D18 dialogs
+  and admin flag rules (`admin.test.jsx`), the data plane client (`dataPlane.test.js`), and the setup wizard and
+  tour (`setup.test.jsx`).
+- `npm run lint`: clean. `npm run i18n:check`: 1965 keys, nothing missing, orphaned, drifted, or badly encoded.
+- `npm run build`: succeeds (Vite warns that the locales chunk is over 500 kB, as in the PepperX dashboard).
+- Live: a Warden built from this branch (management and REST data plane on local ports) in front of a PepperX node in
+  Memory mode, no Docker. `qa/warden-live.mjs` signed in as a system administrator and visited 25 pages, the D18
+  dialogs (delete refused, tenant nuke, user form, user nuke), and two tour steps at 1280, 768, and 390 px in light
+  and dark: no horizontal overflow, raw keys, or unexpected console errors; 186 screenshots in
+  `qa-output-live/` (gitignored), reviewed. It ran with `WARDEN_QA_CORS_SHIM=1` because of server bugs 1 and 2;
+  without it the run reports them. The review fixed wide tables widening the page, a topbar and pager that did not
+  fit a phone, and nuke confirmations that showed the value to type uppercased.
+- The setup wizard was run end to end against the live servers: new tenant, user, credential (secret shown once),
+  and a container created through the data plane, then opened.
