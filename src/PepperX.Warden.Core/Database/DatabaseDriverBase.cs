@@ -107,6 +107,11 @@ namespace PepperX.Warden.Core.Database
         public ILeaseMethods Leases { get; protected set; } = null!;
 
         /// <summary>
+        /// MCP over HTTP session bindings (W10.1).
+        /// </summary>
+        public IMcpSessionMethods McpSessions { get; protected set; } = null!;
+
+        /// <summary>
         /// Audit records (W6.1).
         /// </summary>
         public IAuditRecordMethods AuditRecords { get; protected set; } = null!;

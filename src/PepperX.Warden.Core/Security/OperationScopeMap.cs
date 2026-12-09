@@ -612,6 +612,7 @@ namespace PepperX.Warden.Core.Security
             d["warden/authenticate"] = Anonymous("McpAuthenticate");
             d["initialize"] = AuthenticatedOnly("McpInitialize");
             d["ping"] = AuthenticatedOnly("McpPing");
+            d["server/discover"] = AuthenticatedOnly("McpDiscover");
             d["tools/list"] = AuthenticatedOnly("McpToolsList");
             d["notifications/initialized"] = AuthenticatedOnly("McpNotification");
             d["notifications/cancelled"] = AuthenticatedOnly("McpNotification");

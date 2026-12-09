@@ -70,6 +70,7 @@ namespace PepperX.Warden.Core.Database.SqlServer
             AuthzVersions = new SqlServerAuthzVersionMethods(this);
             RequestNonces = new SqlServerRequestNonceMethods(this);
             Leases = new SqlServerLeaseMethods(this);
+            McpSessions = new SqlServerMcpSessionMethods(this);
             AuditRecords = new SqlServerAuditRecordMethods(this);
             RequestHistory = new SqlServerRequestHistoryMethods(this);
             Containers = new SqlServerFrontendContainerMethods(this);
