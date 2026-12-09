@@ -4,6 +4,17 @@ All notable changes to PepperX are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **PepperX.Warden (in progress, `WARDEN_PLAN.md`).** New projects `src/PepperX.Warden.Core` and
+  `src/PepperX.Warden.Server` (executable `PepperX.Warden`), built on `SwitchboardApplicationProxy` 7.1.0. This
+  first step (W1) loads `warden.json` (path from `PEPPERX_WARDEN_SETTINGS_FILE`) with `PEPPERX_WARDEN_*`
+  environment overrides, refuses missing or all-zero token and secret keys, serves anonymous
+  `GET /v1.0/api/health` and `GET /v1.0/api/ready` on the management port (9000), and drains on SIGINT or
+  SIGTERM. It does not proxy traffic yet. PepperX without Warden is unchanged.
+
 ## [0.2.0] - 2026-12-07
 
 PepperX 0.2.0 adds native Redis data types and a second deployment mode. The release is alpha.

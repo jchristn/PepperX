@@ -20,7 +20,7 @@ namespace Test.Shared
             get
             {
                 DurableContractTarget durable = new DurableContractTarget();
-                return new List<TestSuiteDescriptor>
+                List<TestSuiteDescriptor> suites = new List<TestSuiteDescriptor>
                 {
                     IdentifierSuite.Build(),
                     ModelValidationSuite.Build(),
@@ -224,6 +224,8 @@ namespace Test.Shared
                     ExternalClientSuite.Build(TestTargetEnum.Durable),
                     ExternalClientSuite.Build(TestTargetEnum.Memory)
                 };
+                suites.AddRange(Test.Shared.Suites.Warden.WardenSuites.All);
+                return suites;
             }
         }
     }

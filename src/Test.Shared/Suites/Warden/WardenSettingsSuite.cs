@@ -1,0 +1,201 @@
+namespace Test.Shared.Suites.Warden
+{
+    using System;
+    using System.Collections.Generic;
+    using System.IO;
+    using System.Threading.Tasks;
+    using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Security;
+    using PepperX.Warden.Server.Settings;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// W1.4 to W1.6: Warden settings defaults, validation, file handling, environment overrides, key checks, and
+    /// redaction.
+    /// </summary>
+    public static class WardenSettingsSuite
+    {
+        /// <summary>
+        /// Build the suite.
+        /// </summary>
+        /// <returns>Suite descriptor.</returns>
+        public static TestSuiteDescriptor Build()
+        {
+            return new TestSuiteDescriptor(
+                suiteId: "WardenSettings",
+                displayName: "Warden settings",
+                cases: new List<TestCaseDescriptor>
+                {
+                    new TestCaseDescriptor("WardenSettings", "Defaults", "Defaults bind 127.0.0.1 and use PepperX's ports", _ =>
+                    {
+                        WardenSettings settings = new WardenSettings();
+                        Check.Equal("127.0.0.1", settings.Management.Hostname, "management host");
+                        Check.Equal(9000, settings.Management.Port, "management port");
+                        Check.Equal(8000, settings.DataPlane.Rest.Port, "rest port");
+                        Check.Equal(8001, settings.DataPlane.S3.Port, "s3 port");
+                        Check.Equal(8002, settings.DataPlane.Websockets.Port, "websockets port");
+                        Check.Equal(8003, settings.DataPlane.McpHttp.Port, "mcp http port");
+                        Check.Equal(8004, settings.DataPlane.McpTcp.Port, "mcp tcp port");
+                        Check.Equal(6379, settings.DataPlane.Resp.Port, "resp port");
+                        Check.Equal("127.0.0.1", settings.DataPlane.Rest.Hostname, "rest host");
+                        Check.Equal("node", settings.Backend.NodeHostname, "node hostname");
+                        Check.Equal(DatabaseTypeEnum.Sqlite, settings.Database.Type, "database type");
+                        Check.Equal("wx-", settings.Namespace.BackendPrefix, "backend prefix");
+                        Check.Equal("wx-system-state", settings.SharedState.Container, "shared state container");
+                        Check.False(settings.Security.AllowInsecureDefaultKeys, "insecure keys off");
+                        Check.False(settings.RequestHistory.CaptureDataPlaneBodies, "no data-plane bodies");
+                        return Task.CompletedTask;
+                    }),
+
+                    new TestCaseDescriptor("WardenSettings", "RangeValidation", "Out-of-range values are refused", _ =>
+                    {
+                        WardenSettings settings = new WardenSettings();
+                        Check.Throws<ArgumentOutOfRangeException>(() => settings.Management.Port = 0, "port 0");
+                        Check.Throws<ArgumentOutOfRangeException>(() => settings.DataPlane.Resp.Port = 70000, "port 70000");
+                        Check.Throws<ArgumentOutOfRangeException>(() => settings.Namespace.RespDatabasesPerTenant = 257, "databases 257");
+                        Check.Throws<ArgumentException>(() => settings.Namespace.BackendPrefix = "WX_", "uppercase prefix");
+                        Check.Throws<ArgumentOutOfRangeException>(() => settings.RequestHistory.DataPlaneSampleRate = 1.5, "sample rate");
+                        Check.Throws<ArgumentNullException>(() => settings.Backend.NodeHostname = " ", "blank hostname");
+                        Check.Throws<ArgumentException>(() => settings.Telemetry.OtlpProtocol = "udp", "otlp protocol");
+                        settings.Management = null!;
+                        Check.NotNull(settings.Management, "null section replaced");
+                        return Task.CompletedTask;
+                    }),
+
+                    new TestCaseDescriptor("WardenSettings", "NewFileGetsKeys", "A missing file is created with random keys", _ =>
+                    {
+                        string path = TempPath();
+                        try
+                        {
+                            WardenSettings settings = WardenSettingsManager.Load(path);
+                            Check.True(File.Exists(path), "file created");
+                            byte[]? key;
+                            Check.True(KeyMaterial.TryDecode(settings.Auth.TokenEncryptionKey, out key), "token key decodes");
+                            Check.True(KeyMaterial.TryDecode(settings.Auth.SecretEncryptionKey, out key), "secret key decodes");
+                            Check.True(settings.Auth.TokenEncryptionKey != settings.Auth.SecretEncryptionKey, "keys differ");
+                            Check.Equal(0, WardenSettingsManager.ValidateKeys(settings).Count, "no warnings");
+
+                            WardenSettings again = WardenSettingsManager.Load(path);
+                            Check.Equal(settings.Auth.TokenEncryptionKey, again.Auth.TokenEncryptionKey, "key persisted");
+                            string text = File.ReadAllText(path);
+                            Check.True(text.Contains("\"management\""), "camelCase section names");
+                            Check.True(text.Contains("\"sqlite\""), "string enums");
+                        }
+                        finally
+                        {
+                            if (File.Exists(path)) File.Delete(path);
+                        }
+
+                        return Task.CompletedTask;
+                    }),
+
+                    new TestCaseDescriptor("WardenSettings", "InvalidFile", "An unreadable file stops startup with a configuration error", _ =>
+                    {
+                        string path = TempPath();
+                        try
+                        {
+                            File.WriteAllText(path, "{ \"management\": { \"port\": 0 } }");
+                            Check.Throws<WardenConfigurationException>(() => WardenSettingsManager.Load(path), "port 0 in file");
+                            File.WriteAllText(path, "{ not json");
+                            Check.Throws<WardenConfigurationException>(() => WardenSettingsManager.Load(path), "malformed file");
+                        }
+                        finally
+                        {
+                            if (File.Exists(path)) File.Delete(path);
+                        }
+
+                        return Task.CompletedTask;
+                    }),
+
+                    new TestCaseDescriptor("WardenSettings", "EnvironmentOverrides", "PEPPERX_WARDEN_* variables override and are reported", _ =>
+                    {
+                        Dictionary<string, string> env = new Dictionary<string, string>
+                        {
+                            { "PEPPERX_WARDEN_DB_TYPE", "postgresql" },
+                            { "PEPPERX_WARDEN_DB_SERVER", "db" },
+                            { "PEPPERX_WARDEN_DB_PORT", "5433" },
+                            { "PEPPERX_WARDEN_DB_DATABASE", "wardendb" },
+                            { "PEPPERX_WARDEN_DB_USERNAME", "warden" },
+                            { "PEPPERX_WARDEN_DB_PASSWORD", "pw" },
+                            { "PEPPERX_WARDEN_NODE_HOSTNAME", "nodes" },
+                            { "PEPPERX_WARDEN_ADMIN_API_KEY", "admin-key" },
+                            { "PEPPERX_WARDEN_OTLP_ENDPOINT", "http://127.0.0.1:4317" }
+                        };
+                        WardenSettings settings = new WardenSettings();
+                        WardenSettingsManager.ApplyEnvironmentOverrides(settings, name => env.ContainsKey(name) ? env[name] : null);
+                        Check.Equal(DatabaseTypeEnum.Postgresql, settings.Database.Type, "db type");
+                        Check.Equal("db", settings.Database.Hostname, "db host");
+                        Check.Equal(5433, settings.Database.Port, "db port");
+                        Check.Equal("wardendb", settings.Database.DatabaseName, "db name");
+                        Check.Equal("nodes", settings.Backend.NodeHostname, "node host");
+                        Check.Equal("admin-key", settings.Auth.AdminApiKeys[0], "admin key");
+                        Check.True(settings.OverriddenFields.Contains("Database.Type"), "type reported");
+                        Check.True(settings.OverriddenFields.Contains("Backend.NodeHostname"), "node reported");
+                        Check.False(settings.OverriddenFields.Contains("Auth.TokenEncryptionKey"), "unset not reported");
+
+                        WardenSettings bad = new WardenSettings();
+                        Check.Throws<WardenConfigurationException>(() => WardenSettingsManager.ApplyEnvironmentOverrides(bad, name => name == "PEPPERX_WARDEN_DB_TYPE" ? "oracle" : null), "unknown provider");
+                        Check.Throws<WardenConfigurationException>(() => WardenSettingsManager.ApplyEnvironmentOverrides(bad, name => name == "PEPPERX_WARDEN_DB_PORT" ? "abc" : null), "bad port");
+                        return Task.CompletedTask;
+                    }),
+
+                    new TestCaseDescriptor("WardenSettings", "KeyChecks", "Missing, malformed, and all-zero keys stop startup unless allowed", _ =>
+                    {
+                        string zero = Convert.ToBase64String(new byte[32]);
+
+                        WardenSettings missing = new WardenSettings();
+                        Check.Throws<WardenConfigurationException>(() => WardenSettingsManager.ValidateKeys(missing), "missing keys");
+
+                        WardenSettings allZero = new WardenSettings();
+                        allZero.Auth.TokenEncryptionKey = zero;
+                        allZero.Auth.SecretEncryptionKey = KeyMaterial.Generate();
+                        Check.Throws<WardenConfigurationException>(() => WardenSettingsManager.ValidateKeys(allZero), "all-zero token key");
+
+                        WardenSettings shortKey = new WardenSettings();
+                        shortKey.Auth.TokenEncryptionKey = Convert.ToBase64String(new byte[16] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 });
+                        shortKey.Auth.SecretEncryptionKey = KeyMaterial.Generate();
+                        Check.Throws<WardenConfigurationException>(() => WardenSettingsManager.ValidateKeys(shortKey), "16-byte key");
+
+                        WardenSettings previous = new WardenSettings();
+                        previous.Auth.TokenEncryptionKey = KeyMaterial.Generate();
+                        previous.Auth.SecretEncryptionKey = KeyMaterial.Generate();
+                        previous.Auth.PreviousTokenEncryptionKeys = new List<string> { zero };
+                        Check.Throws<WardenConfigurationException>(() => WardenSettingsManager.ValidateKeys(previous), "all-zero previous key");
+
+                        WardenSettings allowed = new WardenSettings();
+                        allowed.Security.AllowInsecureDefaultKeys = true;
+                        allowed.Auth.SecretEncryptionKey = zero;
+                        List<string> warnings = WardenSettingsManager.ValidateKeys(allowed);
+                        Check.Equal(3, warnings.Count, "one general and two key warnings");
+                        byte[]? key;
+                        Check.True(KeyMaterial.TryDecode(allowed.Auth.TokenEncryptionKey, out key) && key != null && !KeyMaterial.IsAllZero(key), "token key replaced");
+                        Check.True(KeyMaterial.TryDecode(allowed.Auth.SecretEncryptionKey, out key) && key != null && !KeyMaterial.IsAllZero(key), "secret key replaced");
+                        return Task.CompletedTask;
+                    }),
+
+                    new TestCaseDescriptor("WardenSettings", "Redaction", "Logged settings contain no keys or passwords", _ =>
+                    {
+                        WardenSettings settings = new WardenSettings();
+                        settings.Auth.TokenEncryptionKey = KeyMaterial.Generate();
+                        settings.Auth.SecretEncryptionKey = KeyMaterial.Generate();
+                        settings.Auth.PreviousTokenEncryptionKeys = new List<string> { KeyMaterial.Generate() };
+                        settings.Auth.AdminApiKeys = new List<string> { "super-secret-admin-key" };
+                        settings.Database.Password = "db-password-123";
+                        string json = SettingsRedactor.ToSafeJson(settings, false);
+                        Check.False(json.Contains(settings.Auth.TokenEncryptionKey), "token key");
+                        Check.False(json.Contains(settings.Auth.SecretEncryptionKey), "secret key");
+                        Check.False(json.Contains(settings.Auth.PreviousTokenEncryptionKeys[0]), "previous key");
+                        Check.False(json.Contains("super-secret-admin-key"), "admin key");
+                        Check.False(json.Contains("db-password-123"), "db password");
+                        Check.True(json.Contains(SettingsRedactor.Redacted), "redaction marker");
+                        return Task.CompletedTask;
+                    })
+                });
+        }
+
+        private static string TempPath()
+        {
+            return Path.Combine(Path.GetTempPath(), "warden-settings-" + Guid.NewGuid().ToString("N") + ".json");
+        }
+    }
+}

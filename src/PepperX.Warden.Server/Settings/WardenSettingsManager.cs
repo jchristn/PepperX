@@ -1,0 +1,212 @@
+namespace PepperX.Warden.Server.Settings
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Globalization;
+    using System.IO;
+    using System.Text.Json;
+    using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Security;
+    using PepperX.Warden.Server.Serialization;
+
+    /// <summary>
+    /// Loads <c>warden.json</c>, applies environment overrides, and checks the keys (W1.4 to W1.6). Order: file
+    /// (created with defaults and freshly generated keys when missing), then environment. This type is thread-safe.
+    /// </summary>
+    public static class WardenSettingsManager
+    {
+        /// <summary>
+        /// Environment variable naming the settings file.
+        /// </summary>
+        public const string SettingsFileVariable = "PEPPERX_WARDEN_SETTINGS_FILE";
+
+        /// <summary>
+        /// Settings file used when <see cref="SettingsFileVariable"/> is not set.
+        /// </summary>
+        public const string DefaultSettingsFile = "warden.json";
+
+        private static readonly WardenSerializer _Serializer = new WardenSerializer();
+
+        /// <summary>
+        /// Load settings from a file, creating it when absent, then apply environment overrides.
+        /// </summary>
+        /// <param name="path">File path. Null uses <see cref="SettingsFileVariable"/>, then <see cref="DefaultSettingsFile"/>.</param>
+        /// <returns>The settings. Never null.</returns>
+        /// <exception cref="WardenConfigurationException">The file or an environment value is invalid.</exception>
+        public static WardenSettings Load(string? path = null)
+        {
+            string resolved = ResolvePath(path);
+            WardenSettings settings;
+            if (File.Exists(resolved))
+            {
+                try
+                {
+                    settings = _Serializer.DeserializeJson<WardenSettings>(File.ReadAllText(resolved)) ?? new WardenSettings();
+                }
+                catch (JsonException ex)
+                {
+                    throw new WardenConfigurationException("Settings file '" + resolved + "' is not valid: " + ex.Message, ex);
+                }
+                catch (ArgumentException ex)
+                {
+                    throw new WardenConfigurationException("Settings file '" + resolved + "' has an invalid value: " + ex.Message, ex);
+                }
+            }
+            else
+            {
+                // A new file gets its own random keys, so "dotnet run" with defaults starts safely. An existing file
+                // with missing keys is refused at validation instead (W1.6).
+                settings = new WardenSettings();
+                settings.Auth.TokenEncryptionKey = KeyMaterial.Generate();
+                settings.Auth.SecretEncryptionKey = KeyMaterial.Generate();
+                Save(settings, resolved);
+            }
+
+            ApplyEnvironmentOverrides(settings, Environment.GetEnvironmentVariable);
+            return settings;
+        }
+
+        /// <summary>
+        /// Write settings to a file.
+        /// </summary>
+        /// <param name="settings">Settings.</param>
+        /// <param name="path">File path.</param>
+        /// <exception cref="ArgumentNullException">An argument is null or empty.</exception>
+        public static void Save(WardenSettings settings, string path)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            if (String.IsNullOrWhiteSpace(path)) throw new ArgumentNullException(nameof(path));
+            string? directory = Path.GetDirectoryName(Path.GetFullPath(path));
+            if (!String.IsNullOrEmpty(directory) && !Directory.Exists(directory)) Directory.CreateDirectory(directory);
+            File.WriteAllText(path, _Serializer.SerializeJson(settings, true));
+        }
+
+        /// <summary>
+        /// Apply the <c>PEPPERX_WARDEN_*</c> environment overrides in place (W1.5), recording each overridden field
+        /// in <see cref="WardenSettings.OverriddenFields"/>.
+        /// </summary>
+        /// <param name="settings">Settings.</param>
+        /// <param name="read">Reads one variable; returns null when unset.</param>
+        /// <exception cref="ArgumentNullException">An argument is null.</exception>
+        /// <exception cref="WardenConfigurationException">A variable has an invalid value.</exception>
+        public static void ApplyEnvironmentOverrides(WardenSettings settings, Func<string, string?> read)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            ArgumentNullException.ThrowIfNull(read);
+
+            Apply(settings, read, "PEPPERX_WARDEN_DB_TYPE", "Database.Type", v =>
+            {
+                DatabaseTypeEnum type;
+                if (!Enum.TryParse(v, true, out type) || !Enum.IsDefined(typeof(DatabaseTypeEnum), type))
+                {
+                    throw new ArgumentException("must be Sqlite, Mysql, Postgresql, or SqlServer");
+                }
+
+                settings.Database.Type = type;
+            });
+            Apply(settings, read, "PEPPERX_WARDEN_DB_SERVER", "Database.Hostname", v => settings.Database.Hostname = v);
+            Apply(settings, read, "PEPPERX_WARDEN_DB_PORT", "Database.Port", v => settings.Database.Port = ParseInt(v));
+            Apply(settings, read, "PEPPERX_WARDEN_DB_DATABASE", "Database.DatabaseName", v =>
+            {
+                if (settings.Database.Type == DatabaseTypeEnum.Sqlite) settings.Database.Filename = v;
+                else settings.Database.DatabaseName = v;
+            });
+            Apply(settings, read, "PEPPERX_WARDEN_DB_USERNAME", "Database.Username", v => settings.Database.Username = v);
+            Apply(settings, read, "PEPPERX_WARDEN_DB_PASSWORD", "Database.Password", v => settings.Database.Password = v);
+            Apply(settings, read, "PEPPERX_WARDEN_AUTH_TOKEN_KEY", "Auth.TokenEncryptionKey", v => settings.Auth.TokenEncryptionKey = v);
+            Apply(settings, read, "PEPPERX_WARDEN_AUTH_SECRET_KEY", "Auth.SecretEncryptionKey", v => settings.Auth.SecretEncryptionKey = v);
+            Apply(settings, read, "PEPPERX_WARDEN_ADMIN_API_KEY", "Auth.AdminApiKeys", v => settings.Auth.AdminApiKeys = new List<string> { v });
+            Apply(settings, read, "PEPPERX_WARDEN_NODE_HOSTNAME", "Backend.NodeHostname", v => settings.Backend.NodeHostname = v);
+            Apply(settings, read, "PEPPERX_WARDEN_OTLP_ENDPOINT", "Telemetry.OtlpEndpoint", v => settings.Telemetry.OtlpEndpoint = v);
+        }
+
+        /// <summary>
+        /// Check the token and secret keys (W1.6). A missing, malformed, or all-zero key stops startup unless
+        /// <see cref="SecuritySettings.AllowInsecureDefaultKeys"/> is true; then each such key is replaced in memory by
+        /// a random one and a warning is returned.
+        /// </summary>
+        /// <param name="settings">Settings.</param>
+        /// <returns>Warnings to log on every start. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="settings"/> is null.</exception>
+        /// <exception cref="WardenConfigurationException">A key is unusable and insecure keys are not allowed.</exception>
+        public static List<string> ValidateKeys(WardenSettings settings)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            List<string> warnings = new List<string>();
+
+            string? tokenProblem = KeyProblem(settings.Auth.TokenEncryptionKey);
+            string? secretProblem = KeyProblem(settings.Auth.SecretEncryptionKey);
+
+            if (settings.Security.AllowInsecureDefaultKeys)
+            {
+                warnings.Add("Security.AllowInsecureDefaultKeys is true: do not use this configuration in production.");
+                if (tokenProblem != null)
+                {
+                    settings.Auth.TokenEncryptionKey = KeyMaterial.Generate();
+                    warnings.Add("Auth.TokenEncryptionKey " + tokenProblem + "; using a random key for this process only, so tokens do not survive a restart or work across replicas.");
+                }
+
+                if (secretProblem != null)
+                {
+                    settings.Auth.SecretEncryptionKey = KeyMaterial.Generate();
+                    warnings.Add("Auth.SecretEncryptionKey " + secretProblem + "; using a random key for this process only, so stored credential secrets cannot be read after a restart.");
+                }
+
+                return warnings;
+            }
+
+            if (tokenProblem != null) throw new WardenConfigurationException("Auth.TokenEncryptionKey " + tokenProblem + ". Set it to base64 of 32 random bytes (PEPPERX_WARDEN_AUTH_TOKEN_KEY), or set Security.AllowInsecureDefaultKeys for development.");
+            if (secretProblem != null) throw new WardenConfigurationException("Auth.SecretEncryptionKey " + secretProblem + ". Set it to base64 of 32 random bytes (PEPPERX_WARDEN_AUTH_SECRET_KEY), or set Security.AllowInsecureDefaultKeys for development.");
+
+            for (int i = 0; i < settings.Auth.PreviousTokenEncryptionKeys.Count; i++)
+            {
+                if (KeyProblem(settings.Auth.PreviousTokenEncryptionKeys[i]) != null)
+                {
+                    throw new WardenConfigurationException("Auth.PreviousTokenEncryptionKeys[" + i + "] is not base64 of 32 non-zero bytes.");
+                }
+            }
+
+            return warnings;
+        }
+
+        private static string ResolvePath(string? path)
+        {
+            if (!String.IsNullOrWhiteSpace(path)) return path;
+            string? fromEnvironment = Environment.GetEnvironmentVariable(SettingsFileVariable);
+            if (!String.IsNullOrWhiteSpace(fromEnvironment)) return fromEnvironment;
+            return DefaultSettingsFile;
+        }
+
+        private static void Apply(WardenSettings settings, Func<string, string?> read, string variable, string field, Action<string> set)
+        {
+            string? value = read(variable);
+            if (String.IsNullOrEmpty(value)) return;
+            try
+            {
+                set(value);
+            }
+            catch (ArgumentException ex)
+            {
+                throw new WardenConfigurationException(variable + " is invalid: " + ex.Message, ex);
+            }
+
+            if (!settings.OverriddenFields.Contains(field)) settings.OverriddenFields.Add(field);
+        }
+
+        private static int ParseInt(string value)
+        {
+            int parsed;
+            if (!Int32.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed)) throw new ArgumentException("must be a whole number");
+            return parsed;
+        }
+
+        private static string? KeyProblem(string? value)
+        {
+            if (String.IsNullOrWhiteSpace(value)) return "is not set";
+            byte[]? key;
+            if (!KeyMaterial.TryDecode(value, out key) || key == null) return "is not base64 of 32 bytes";
+            if (KeyMaterial.IsAllZero(key)) return "is all zero";
+            return null;
+        }
+    }
+}

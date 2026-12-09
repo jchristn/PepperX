@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Description>PepperX.Warden core: identity, authorization, tenancy, and the protocol-aware data planes that put authentication and multitenancy in front of PepperX.</Description>
+    <RootNamespace>PepperX.Warden.Core</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PrettyId" Version="2.0.3" />
+    <PackageReference Include="SwitchboardApplicationProxy" Version="7.1.0" />
+    <PackageReference Include="SyslogLogging" Version="2.4.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PepperX.Core\PepperX.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Test.Shared" />
+  </ItemGroup>
+
+</Project>

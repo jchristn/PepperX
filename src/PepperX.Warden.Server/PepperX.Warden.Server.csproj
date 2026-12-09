@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>PepperX.Warden</AssemblyName>
+    <RootNamespace>PepperX.Warden.Server</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Description>PepperX.Warden server: authentication, RBAC, and multitenancy in front of PepperX, with high availability through an embedded Switchboard.</Description>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SyslogLogging" Version="2.4.2" />
+    <PackageReference Include="Watson" Version="8.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PepperX.Warden.Core\PepperX.Warden.Core.csproj" />
+  </ItemGroup>
+
+</Project>

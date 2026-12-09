@@ -19,6 +19,8 @@
   <ItemGroup>
     <ProjectReference Include="..\PepperX.Core\PepperX.Core.csproj" />
     <ProjectReference Include="..\PepperX.Server\PepperX.Server.csproj" />
+    <ProjectReference Include="..\PepperX.Warden.Core\PepperX.Warden.Core.csproj" />
+    <ProjectReference Include="..\PepperX.Warden.Server\PepperX.Warden.Server.csproj" />
   </ItemGroup>
 
 </Project>

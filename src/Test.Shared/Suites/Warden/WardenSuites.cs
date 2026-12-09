@@ -1,0 +1,27 @@
+namespace Test.Shared.Suites.Warden
+{
+    using System.Collections.Generic;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// Every PepperX.Warden suite, in execution order. Included in <see cref="PepperXSuites.All"/>.
+    /// </summary>
+    public static class WardenSuites
+    {
+        /// <summary>
+        /// The Warden suites.
+        /// </summary>
+        public static IReadOnlyList<TestSuiteDescriptor> All
+        {
+            get
+            {
+                return new List<TestSuiteDescriptor>
+                {
+                    WardenSettingsSuite.Build(),
+                    WardenReadinessSuite.Build(),
+                    WardenHostSuite.Build()
+                };
+            }
+        }
+    }
+}
