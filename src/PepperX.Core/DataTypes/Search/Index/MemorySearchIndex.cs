@@ -14,7 +14,7 @@ namespace PepperX.Core.DataTypes.Search.Index
     /// scores the matches with a <see cref="SearchScorer"/>. Documents get ids in insertion order; re-indexing a key
     /// gives it a new id, as in Redis.
     /// </summary>
-    public sealed class MemorySearchIndex
+    public sealed partial class MemorySearchIndex
     {
         #region Public-Members
 
@@ -112,6 +112,12 @@ namespace PepperX.Core.DataTypes.Search.Index
         /// </summary>
         public Func<string, IReadOnlyList<string>?>? Synonyms { get; set; } = null;
 
+        /// <summary>
+        /// Whether a hybrid query's prefilter is tested per document inside the vector scan (PF8, default true).
+        /// Off, the prefilter is evaluated in full first, as before; tests compare the two.
+        /// </summary>
+        internal bool ProbeVectorFilters { get; set; } = true;
+
         #endregion
 
         #region Private-Members
@@ -134,6 +140,12 @@ namespace PepperX.Core.DataTypes.Search.Index
         // Documents holding more than one indexed value in a numeric field, per field; while a field has none, the
         // documents matching a range can be counted from the sorted values without looking them up (M21).
         private readonly Dictionary<int, int> _NumericMultiValued = new Dictionary<int, int>();
+        // Sorted-array copies of tag values' document ids, walked by a hybrid query's KNN scan (PF8): built once
+        // the walks of a set since it last changed add up to its size, dropped when it changes. Queries share the
+        // index's read lock, so these are guarded by their own lock; writes hold the write lock.
+        private readonly object _TagIdsSync = new object();
+        private readonly Dictionary<SortedSet<long>, long[]> _TagIdArrays = new Dictionary<SortedSet<long>, long[]>(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<SortedSet<long>, long> _TagIdsWalked = new Dictionary<SortedSet<long>, long>(ReferenceEqualityComparer.Instance);
         private static readonly Comparer<KeyValuePair<long, double>> _FarthestFirst = Comparer<KeyValuePair<long, double>>.Create((a, b) => CompareDistance(b, a));
 
         private static readonly IComparer<KeyValuePair<double, long>> _NumericOrder = Comparer<KeyValuePair<double, long>>.Create((a, b) =>
@@ -218,6 +230,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                         values[tag] = ids;
                     }
                     ids.Add(id);
+                    InvalidateTagIds(ids);
                 }
             }
             foreach (KeyValuePair<int, List<double>> kv in entry.Numerics)
@@ -271,6 +284,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                     if (values.TryGetValue(tag, out ids))
                     {
                         ids.Remove(id);
+                        InvalidateTagIds(ids);
                         if (ids.Count == 0) values.Remove(tag);
                     }
                 }
@@ -720,7 +734,7 @@ namespace PepperX.Core.DataTypes.Search.Index
         /// exactly one has postings: the expander turns a term into such a union with its stem form (<c>w5</c> becomes
         /// <c>w5 | +w5</c>), and when the stem form is not indexed <see cref="BuildUnion"/> drops its empty child and
         /// returns the other child's set as is (no union record, the child's own weight). <paramref name="mask"/>
-        /// gets the field mask <see cref="Eval"/> would pass to <see cref="TermSet"/>.
+        /// gets the field mask <see cref="Eval(QueryNode, MemorySearchRequest, UInt128, bool)"/> would pass to <see cref="TermSet(string, double, UInt128)"/>.
         /// </summary>
         private QueryNode? SingleTerm(QueryNode root, UInt128 requestMask, out UInt128 mask)
         {
@@ -897,35 +911,47 @@ namespace PepperX.Core.DataTypes.Search.Index
 
         private SearchEvalSet Eval(QueryNode node, MemorySearchRequest req, UInt128 mask, bool inNot)
         {
+            return Eval(node, req, mask, inNot, null);
+        }
+
+        /// <summary>
+        /// Evaluate a query node. With <paramref name="only"/> (document ids, ascending), the token, tag, numeric,
+        /// wildcard, phrase, union, not, and optional nodes build records only for those documents: each record and
+        /// each set's emptiness and estimate are what the full evaluation gives, so the records of those documents
+        /// are the same (PF8: the records of a hybrid query's nearest documents). Other nodes ignore it and build
+        /// every record, which is still correct.
+        /// </summary>
+        private SearchEvalSet Eval(QueryNode node, MemorySearchRequest req, UInt128 mask, bool inNot, long[]? only)
+        {
             UInt128 effective = node.FieldMask & mask;
             switch (node.Type)
             {
                 case QueryNodeTypeEnum.Token:
-                    return TermSet(node.Term, node.Weight, effective & req.FieldMask);
+                    return TermSet(node.Term, node.Weight, effective & req.FieldMask, only);
                 case QueryNodeTypeEnum.Phrase:
-                    return EvalPhrase(node, req, effective, inNot);
+                    return EvalPhrase(node, req, effective, inNot, only);
                 case QueryNodeTypeEnum.Union:
                     {
                         List<SearchEvalSet> children = new List<SearchEvalSet>();
-                        foreach (QueryNode c in node.Children) children.Add(Eval(c, req, effective, inNot));
+                        foreach (QueryNode c in node.Children) children.Add(Eval(c, req, effective, inNot, only));
                         return BuildUnion(children, inNot || node.Weight == 0, node.Weight);
                     }
                 case QueryNodeTypeEnum.Not:
-                    return EvalNot(node, req, effective);
+                    return EvalNot(node, req, effective, only);
                 case QueryNodeTypeEnum.Optional:
-                    return EvalOptional(node, req, effective, inNot);
+                    return EvalOptional(node, req, effective, inNot, only);
                 case QueryNodeTypeEnum.Wildcard:
-                    return WildcardSet(node.Weight, 1);
+                    return WildcardSet(node.Weight, 1, only);
                 case QueryNodeTypeEnum.Null:
                     return SearchEvalSet.Empty();
                 case QueryNodeTypeEnum.Numeric:
-                    return EvalNumeric(node);
+                    return EvalNumeric(node, only);
                 case QueryNodeTypeEnum.Geo:
                     return EvalGeo(node);
                 case QueryNodeTypeEnum.Geometry:
                     return EvalGeometry(node);
                 case QueryNodeTypeEnum.Tag:
-                    return EvalTag(node, inNot);
+                    return EvalTag(node, inNot, only);
                 case QueryNodeTypeEnum.Prefix:
                     return EvalPattern(node, effective & req.FieldMask, PatternKindEnum.Affix);
                 case QueryNodeTypeEnum.Fuzzy:
@@ -945,6 +971,11 @@ namespace PepperX.Core.DataTypes.Search.Index
 
         private SearchEvalSet TermSet(string term, double weight, UInt128 mask)
         {
+            return TermSet(term, weight, mask, null);
+        }
+
+        private SearchEvalSet TermSet(string term, double weight, UInt128 mask, long[]? only)
+        {
             SearchPostingList? postings;
             if (!_Terms.TryGetValue(term, out postings) || postings.Count == 0) return SearchEvalSet.Empty();
             SearchEvalSet set = new SearchEvalSet();
@@ -952,6 +983,16 @@ namespace PepperX.Core.DataTypes.Search.Index
             double idf;
             double bm25Idf;
             TermIdf(postings.Count, out idf, out bm25Idf);
+            if (only != null)
+            {
+                foreach (long id in only)
+                {
+                    SearchTermPosting? p = postings.Get(id);
+                    if (p == null || (p.FieldMask & mask) == UInt128.Zero) continue;
+                    set.Results[id] = TermRecord(term, weight, idf, bm25Idf, p);
+                }
+                return set;
+            }
             foreach (SearchPostingSlot slot in postings.Slots)
             {
                 SearchTermPosting? p = slot.Posting;
@@ -961,12 +1002,12 @@ namespace PepperX.Core.DataTypes.Search.Index
             return set;
         }
 
-        private SearchEvalSet WildcardSet(double weight, int freq)
+        private SearchEvalSet WildcardSet(double weight, int freq, long[]? only)
         {
             SearchEvalSet set = new SearchEvalSet();
             set.IsWildcard = true;
             set.Estimate = _Docs.Count;
-            foreach (long id in _Docs.Keys) set.Results[id] = Virtual(id, weight, freq);
+            foreach (long id in DocumentIds(only)) set.Results[id] = Virtual(id, weight, freq);
             return set;
         }
 
@@ -1078,10 +1119,10 @@ namespace PepperX.Core.DataTypes.Search.Index
             return set;
         }
 
-        private SearchEvalSet EvalPhrase(QueryNode node, MemorySearchRequest req, UInt128 mask, bool inNot)
+        private SearchEvalSet EvalPhrase(QueryNode node, MemorySearchRequest req, UInt128 mask, bool inNot, long[]? only)
         {
             if (node.Children.Count == 0) return SearchEvalSet.Empty();
-            if (node.Children.Count == 1) return Eval(node.Children[0], req, mask, inNot);
+            if (node.Children.Count == 1) return Eval(node.Children[0], req, mask, inNot, only);
             int slop;
             bool inOrder;
             if (node.Exact)
@@ -1106,9 +1147,9 @@ namespace PepperX.Core.DataTypes.Search.Index
                     children.Add(SearchEvalSet.Empty());
                     continue;
                 }
-                children.Add(Eval(c, req, mask, inNot));
+                children.Add(Eval(c, req, mask, inNot, only));
             }
-            if (deferred >= 0) children[deferred] = EvalDeferredNumeric(node.Children[deferred], children, deferred);
+            if (deferred >= 0) children[deferred] = EvalDeferredNumeric(node.Children[deferred], children, deferred, only);
             return BuildIntersection(children, node.Weight, slop, inOrder);
         }
 
@@ -1127,7 +1168,7 @@ namespace PepperX.Core.DataTypes.Search.Index
         /// non-wildcard sibling the numeric filter is evaluated in full (M21: a tag and price prefilter built a result
         /// for each of 200,000 documents in the price range).
         /// </summary>
-        private SearchEvalSet EvalDeferredNumeric(QueryNode node, List<SearchEvalSet> children, int position)
+        private SearchEvalSet EvalDeferredNumeric(QueryNode node, List<SearchEvalSet> children, int position, long[]? only)
         {
             SearchEvalSet? smallest = null;
             long largestEstimate = 0;
@@ -1140,7 +1181,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                 if (smallest == null || c.Results.Count < smallest.Results.Count) smallest = c;
                 if (c.Estimate > largestEstimate) largestEstimate = c.Estimate;
             }
-            if (smallest == null) return EvalNumeric(node);
+            if (smallest == null) return EvalNumeric(node, only);
 
             QueryNumericFilter nf = node.Numeric!;
             int fieldIndex = ResolveField(nf.FieldName, nf.FieldIndex);
@@ -1201,14 +1242,14 @@ namespace PepperX.Core.DataTypes.Search.Index
             return n;
         }
 
-        private SearchEvalSet EvalNot(QueryNode node, MemorySearchRequest req, UInt128 mask)
+        private SearchEvalSet EvalNot(QueryNode node, MemorySearchRequest req, UInt128 mask, long[]? only)
         {
-            SearchEvalSet child = node.Children.Count > 0 ? Eval(node.Children[0], req, mask, true) : SearchEvalSet.Empty();
-            if (child.IsEmpty) return WildcardSet(node.Weight, 0);
+            SearchEvalSet child = node.Children.Count > 0 ? Eval(node.Children[0], req, mask, true, only) : SearchEvalSet.Empty();
+            if (child.IsEmpty) return WildcardSet(node.Weight, 0, only);
             if (child.IsWildcard) return SearchEvalSet.Empty();
             SearchEvalSet set = new SearchEvalSet();
             set.Estimate = MaxDocId;
-            foreach (long id in _Docs.Keys)
+            foreach (long id in DocumentIds(only))
             {
                 if (child.Results.ContainsKey(id)) continue;
                 set.Results[id] = Virtual(id, node.Weight, 0);
@@ -1216,10 +1257,10 @@ namespace PepperX.Core.DataTypes.Search.Index
             return set;
         }
 
-        private SearchEvalSet EvalOptional(QueryNode node, MemorySearchRequest req, UInt128 mask, bool inNot)
+        private SearchEvalSet EvalOptional(QueryNode node, MemorySearchRequest req, UInt128 mask, bool inNot, long[]? only)
         {
-            SearchEvalSet child = node.Children.Count > 0 ? Eval(node.Children[0], req, mask, inNot) : SearchEvalSet.Empty();
-            if (child.IsEmpty) return WildcardSet(0, 1);
+            SearchEvalSet child = node.Children.Count > 0 ? Eval(node.Children[0], req, mask, inNot, only) : SearchEvalSet.Empty();
+            if (child.IsEmpty) return WildcardSet(0, 1, only);
             if (child.IsWildcard)
             {
                 foreach (SearchIndexResult r in child.Results.Values) r.Weight = node.Weight;
@@ -1227,7 +1268,7 @@ namespace PepperX.Core.DataTypes.Search.Index
             }
             SearchEvalSet set = new SearchEvalSet();
             set.Estimate = MaxDocId;
-            foreach (long id in _Docs.Keys)
+            foreach (long id in DocumentIds(only))
             {
                 SearchIndexResult? r;
                 if (child.Results.TryGetValue(id, out r))
@@ -1243,11 +1284,12 @@ namespace PepperX.Core.DataTypes.Search.Index
             return set;
         }
 
-        private SearchEvalSet EvalNumeric(QueryNode node)
+        private SearchEvalSet EvalNumeric(QueryNode node, long[]? only)
         {
             QueryNumericFilter? nf = node.Numeric;
             if (nf == null) return SearchEvalSet.Empty();
             int fieldIndex = ResolveField(nf.FieldName, nf.FieldIndex);
+            if (only != null) return EvalNumericOnly(fieldIndex, nf, only);
             SearchEvalSet set = new SearchEvalSet();
             IEnumerable<SearchDocumentEntry> candidates = NumericCandidates(fieldIndex, nf);
             foreach (SearchDocumentEntry e in candidates)
@@ -1392,31 +1434,31 @@ namespace PepperX.Core.DataTypes.Search.Index
             return set;
         }
 
-        private SearchEvalSet EvalTag(QueryNode node, bool inNot)
+        private SearchEvalSet EvalTag(QueryNode node, bool inNot, long[]? only)
         {
             int fieldIndex = ResolveField(node.FieldName, node.FieldIndex);
             SearchFieldDefinition? field = fieldIndex >= 0 && fieldIndex < Definition.Fields.Count ? Definition.Fields[fieldIndex] : null;
             SortedDictionary<string, SortedSet<long>>? values;
             if (field == null || !_TagIndex.TryGetValue(fieldIndex, out values)) values = new SortedDictionary<string, SortedSet<long>>(StringComparer.Ordinal);
             bool caseSensitive = field != null && field.CaseSensitive;
-            if (node.Children.Count == 1) return EvalTagChild(node.Children[0], values, node.Weight, caseSensitive);
+            if (node.Children.Count == 1) return EvalTagChild(node.Children[0], values, node.Weight, caseSensitive, only);
             List<SearchEvalSet> children = new List<SearchEvalSet>();
-            foreach (QueryNode c in node.Children) children.Add(EvalTagChild(c, values, node.Weight, caseSensitive));
+            foreach (QueryNode c in node.Children) children.Add(EvalTagChild(c, values, node.Weight, caseSensitive, only));
             return BuildUnion(children, inNot || node.Weight == 0, node.Weight);
         }
 
-        private SearchEvalSet EvalTagChild(QueryNode child, SortedDictionary<string, SortedSet<long>> values, double weight, bool caseSensitive)
+        private SearchEvalSet EvalTagChild(QueryNode child, SortedDictionary<string, SortedSet<long>> values, double weight, bool caseSensitive, long[]? only)
         {
             string value;
             switch (child.Type)
             {
                 case QueryNodeTypeEnum.Token:
-                    return TagSet(values, NormalizeTag(child.Term, caseSensitive), weight);
+                    return TagSet(values, NormalizeTag(child.Term, caseSensitive), weight, only);
                 case QueryNodeTypeEnum.Phrase:
                     {
                         List<string> parts = new List<string>();
                         foreach (QueryNode c in child.Children) parts.Add(c.Term);
-                        return TagSet(values, NormalizeTag(String.Join(" ", parts), caseSensitive), weight);
+                        return TagSet(values, NormalizeTag(String.Join(" ", parts), caseSensitive), weight, only);
                     }
                 case QueryNodeTypeEnum.Prefix:
                 case QueryNodeTypeEnum.WildcardQuery:
@@ -1427,7 +1469,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                         List<SearchEvalSet> sets = new List<SearchEvalSet>();
                         if (glob && value.Length == 0)
                         {
-                            sets.Add(TagSet(values, "", 1.0));
+                            sets.Add(TagSet(values, "", 1.0, only));
                         }
                         else
                         {
@@ -1436,7 +1478,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                                 bool match = glob ? GlobMatch(value, candidate) : AffixMatch(candidate, value, child.Prefix || !child.Suffix, child.Suffix);
                                 if (!match) continue;
                                 if (sets.Count == _MaxPrefixExpansions) break;
-                                sets.Add(TagSet(values, candidate, 1.0));
+                                sets.Add(TagSet(values, candidate, 1.0, only));
                             }
                         }
                         return BuildUnion(sets, true, weight);
@@ -1451,7 +1493,7 @@ namespace PepperX.Core.DataTypes.Search.Index
             return caseSensitive ? value : SearchText.ToLower(value);
         }
 
-        private SearchEvalSet TagSet(SortedDictionary<string, SortedSet<long>> values, string value, double weight)
+        private SearchEvalSet TagSet(SortedDictionary<string, SortedSet<long>> values, string value, double weight, long[]? only)
         {
             SortedSet<long>? ids;
             if (!values.TryGetValue(value, out ids) || ids.Count == 0) return SearchEvalSet.Empty();
@@ -1460,7 +1502,8 @@ namespace PepperX.Core.DataTypes.Search.Index
             double idf = Math.ILogB(1.0 + (_Docs.Count + 1) / (double)ids.Count);
             long n = Math.Max(_Docs.Count, ids.Count);
             double bm25Idf = Math.Log(1.0 + (n - ids.Count + 0.5) / (ids.Count + 0.5));
-            foreach (long id in ids)
+            IEnumerable<long> members = only != null ? TagIdsWithin(ids, only) : ids;
+            foreach (long id in members)
             {
                 SearchIndexResult r = new SearchIndexResult();
                 r.Kind = SearchResultKindEnum.Term;
@@ -1606,48 +1649,66 @@ namespace PepperX.Core.DataTypes.Search.Index
                     + vf.Vector.Length.ToString(CultureInfo.InvariantCulture) + ") does not match index's expected size ("
                     + expected.ToString(CultureInfo.InvariantCulture) + ").");
             }
-            SearchEvalSet? filter = node.Children.Count > 0 ? Eval(node.Children[0], req, mask, inNot) : null;
+            QueryNode? filterNode = node.Children.Count > 0 ? node.Children[0] : null;
             bool f32 = !String.Equals(field.VectorType, "FLOAT64", StringComparison.OrdinalIgnoreCase);
-            // A prefilter is walked instead of every document, and KNN keeps only the K nearest (M21: a hybrid
-            // query with a 1-in-2,500 prefilter scanned all 1M documents and sorted every distance).
+            // KNN keeps only the K nearest (M21: a hybrid query with a 1-in-2,500 prefilter scanned all 1M documents
+            // and sorted every distance).
             List<KeyValuePair<long, double>> candidates = new List<KeyValuePair<long, double>>();
             PriorityQueue<KeyValuePair<long, double>, KeyValuePair<long, double>>? nearest = null;
             if (vf.Knn && vf.K > 0 && vf.K < 4096) nearest = new PriorityQueue<KeyValuePair<long, double>, KeyValuePair<long, double>>(_FarthestFirst);
-            IEnumerable<SearchDocumentEntry> scan = filter != null ? FilteredDocuments(filter) : _Docs.Values;
-            foreach (SearchDocumentEntry e in scan)
+            SearchEvalSet? filter = null;
+            if (filterNode != null && ProbeVectorFilters && CanProbe(filterNode, req))
             {
-                double[]? v;
-                if (!e.Vectors.TryGetValue(fieldIndex, out v)) continue;
-                double d = SearchVectorDistance.Compute(field.VectorDistanceMetric, query, v, f32);
-                KeyValuePair<long, double> c = new KeyValuePair<long, double>(e.Metadata.DocId, d);
-                if (nearest == null)
+                // PF8: the prefilter is tested per document inside the scan, which walks the filter's smallest
+                // posting list (or every document); records are built for the filter only for the documents kept.
+                SearchFilterProbe probe = PrepareProbe(filterNode, req);
+                long size;
+                QueryNode? implied;
+                IEnumerable<long>? source = ProbeSource(probe, filterNode, mask, out size, out implied);
+                probe.Implied = implied;
+                if (source == null)
                 {
-                    candidates.Add(c);
+                    foreach (SearchDocumentEntry e in _Docs.Values)
+                    {
+                        if (ProbeMatches(probe, filterNode, e, mask)) OfferVector(e, fieldIndex, field, query, f32, vf.K, nearest, candidates);
+                    }
                 }
-                else if (nearest.Count < vf.K)
+                else
                 {
-                    nearest.Enqueue(c, c);
+                    foreach (long id in source)
+                    {
+                        SearchDocumentEntry? e;
+                        if (!_DocsById.TryGetValue(id, out e) || !ProbeMatches(probe, filterNode, e, mask)) continue;
+                        OfferVector(e, fieldIndex, field, query, f32, vf.K, nearest, candidates);
+                    }
                 }
-                else if (CompareDistance(c, nearest.Peek()) < 0)
-                {
-                    nearest.EnqueueDequeue(c, c);
-                }
+            }
+            else
+            {
+                // A prefilter the probe does not cover is evaluated first and its documents are walked.
+                if (filterNode != null) filter = Eval(filterNode, req, mask, inNot);
+                IEnumerable<SearchDocumentEntry> scan = filter != null ? FilteredDocuments(filter) : _Docs.Values;
+                foreach (SearchDocumentEntry e in scan) OfferVector(e, fieldIndex, field, query, f32, vf.K, nearest, candidates);
             }
             if (nearest != null) while (nearest.Count > 0) candidates.Add(nearest.Dequeue());
             candidates.Sort(CompareDistance);
-            SearchEvalSet set = new SearchEvalSet();
-            int taken = 0;
+            List<KeyValuePair<long, double>> kept = new List<KeyValuePair<long, double>>();
             foreach (KeyValuePair<long, double> c in candidates)
             {
                 if (vf.Knn)
                 {
-                    if (taken >= vf.K) break;
+                    if (kept.Count >= vf.K) break;
                 }
                 else if (c.Value > vf.Radius)
                 {
                     continue;
                 }
-                taken++;
+                kept.Add(c);
+            }
+            if (filterNode != null && filter == null && kept.Count > 0) filter = ProbeRecords(filterNode, req, mask, inNot, kept);
+            SearchEvalSet set = new SearchEvalSet();
+            foreach (KeyValuePair<long, double> c in kept)
+            {
                 SearchIndexResult r = new SearchIndexResult();
                 r.Kind = SearchResultKindEnum.Metric;
                 r.DocId = c.Key;
@@ -1673,6 +1734,27 @@ namespace PepperX.Core.DataTypes.Search.Index
             }
             set.Estimate = set.Results.Count;
             return set;
+        }
+
+        private static void OfferVector(SearchDocumentEntry e, int fieldIndex, SearchFieldDefinition field, double[] query, bool f32, long k,
+            PriorityQueue<KeyValuePair<long, double>, KeyValuePair<long, double>>? nearest, List<KeyValuePair<long, double>> candidates)
+        {
+            double[]? v;
+            if (!e.Vectors.TryGetValue(fieldIndex, out v)) return;
+            double d = SearchVectorDistance.Compute(field.VectorDistanceMetric, query, v, f32);
+            KeyValuePair<long, double> c = new KeyValuePair<long, double>(e.Metadata.DocId, d);
+            if (nearest == null)
+            {
+                candidates.Add(c);
+            }
+            else if (nearest.Count < k)
+            {
+                nearest.Enqueue(c, c);
+            }
+            else if (CompareDistance(c, nearest.Peek()) < 0)
+            {
+                nearest.EnqueueDequeue(c, c);
+            }
         }
 
         private IEnumerable<SearchDocumentEntry> FilteredDocuments(SearchEvalSet filter)
