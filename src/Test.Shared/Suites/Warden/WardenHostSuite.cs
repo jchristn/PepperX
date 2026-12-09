@@ -57,7 +57,11 @@ namespace Test.Shared.Suites.Warden
                                 using (HttpResponseMessage ready = await http.GetAsync(baseUrl + "/v1.0/api/ready").ConfigureAwait(false))
                                 {
                                     Check.Equal(200, (int)ready.StatusCode, "ready with node");
+                                    string body = await ready.Content.ReadAsStringAsync().ConfigureAwait(false);
+                                    Check.True(body.Contains("\"name\":\"database\"") && body.Contains("schema version 1"), "database check reported");
                                 }
+
+                                Check.NotNull(server.Database, "database opened");
 
                                 using (HttpResponseMessage missing = await http.GetAsync(baseUrl + "/v1.0/nothing").ConfigureAwait(false))
                                 {
@@ -100,6 +104,7 @@ namespace Test.Shared.Suites.Warden
             settings.Auth.TokenEncryptionKey = KeyMaterial.Generate();
             settings.Auth.SecretEncryptionKey = KeyMaterial.Generate();
             settings.Logging.FileLogging = false;
+            settings.Database.Filename = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "warden-test", "host-" + Guid.NewGuid().ToString("N") + ".db");
             return settings;
         }
     }

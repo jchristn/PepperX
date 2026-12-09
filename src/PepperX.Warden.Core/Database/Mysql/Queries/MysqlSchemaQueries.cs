@@ -1,0 +1,151 @@
+namespace PepperX.Warden.Core.Database.Mysql.Queries
+{
+    using System.Collections.Generic;
+
+    /// <summary>
+    /// Mysql schema for Warden: the <c>schema_migrations</c> table and every migration, as handwritten SQL.
+    /// Tables and columns follow <c>AUTHENTICATION.md</c> (Database Schema Summary) and <c>WARDEN_PLAN.md</c> W2.4.
+    /// </summary>
+    public static class MysqlSchemaQueries
+    {
+        /// <summary>
+        /// Creates <c>schema_migrations</c> when it does not exist.
+        /// </summary>
+        public const string CreateMigrationsTable = "CREATE TABLE IF NOT EXISTS schema_migrations (version INT NOT NULL PRIMARY KEY, description VARCHAR(256) NOT NULL, appliedutc DATETIME(6) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
+
+        /// <summary>
+        /// Every migration, in ascending version order.
+        /// </summary>
+        /// <returns>The migrations. Never null.</returns>
+        public static List<SchemaMigration> Migrations()
+        {
+            // MySQL has no CREATE INDEX IF NOT EXISTS and commits DDL implicitly, so this migration runs under the
+            // GET_LOCK migration lock and is recorded only after every statement succeeds.
+            return new List<SchemaMigration>
+            {
+                new SchemaMigration(1, "Initial schema: identity, RBAC, audit, request history, containers, sessions, leases", Version1())
+            };
+        }
+
+        private static List<string> Version1()
+        {
+            return new List<string>
+            {
+                "CREATE TABLE IF NOT EXISTS accounts (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    name VARCHAR(256) NOT NULL,\n    isprotected TINYINT(1) NOT NULL DEFAULT 0,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_accounts_guid ON accounts (guid)",
+                "CREATE INDEX ix_accounts_created ON accounts (createdutc, id)",
+                "CREATE INDEX ix_accounts_name ON accounts (name, id)",
+                "CREATE TABLE IF NOT EXISTS tenants (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    accountguid VARCHAR(64) NULL,\n    parentguid VARCHAR(64) NULL,\n    name VARCHAR(256) NOT NULL,\n    region VARCHAR(64) NULL,\n    s3basedomain VARCHAR(256) NULL,\n    restbasedomain VARCHAR(256) NULL,\n    isprotected TINYINT(1) NOT NULL DEFAULT 0,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_tenants_guid ON tenants (guid)",
+                "CREATE INDEX ix_tenants_created ON tenants (createdutc, id)",
+                "CREATE INDEX ix_tenants_name ON tenants (name, id)",
+                "CREATE INDEX ix_tenants_account ON tenants (accountguid)",
+                "CREATE TABLE IF NOT EXISTS admins (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    accountguid VARCHAR(64) NULL,\n    firstname VARCHAR(128) NOT NULL,\n    lastname VARCHAR(128) NOT NULL,\n    email VARCHAR(256) NOT NULL,\n    passwordsha256 VARCHAR(128) NOT NULL,\n    passwordsalt VARCHAR(64) NOT NULL,\n    passwordalgorithm VARCHAR(32) NOT NULL,\n    telephone VARCHAR(64) NULL,\n    additionaldata LONGTEXT NULL,\n    isprotected TINYINT(1) NOT NULL DEFAULT 0,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_admins_guid ON admins (guid)",
+                "CREATE UNIQUE INDEX ux_admins_email ON admins (email)",
+                "CREATE INDEX ix_admins_created ON admins (createdutc, id)",
+                "CREATE TABLE IF NOT EXISTS users (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    firstname VARCHAR(128) NOT NULL,\n    lastname VARCHAR(128) NOT NULL,\n    email VARCHAR(256) NOT NULL,\n    passwordsha256 VARCHAR(128) NOT NULL,\n    passwordsalt VARCHAR(64) NOT NULL,\n    passwordalgorithm VARCHAR(32) NOT NULL,\n    isadmin TINYINT(1) NOT NULL DEFAULT 0,\n    istenantadmin TINYINT(1) NOT NULL DEFAULT 0,\n    isprotected TINYINT(1) NOT NULL DEFAULT 0,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_users_guid ON users (guid)",
+                "CREATE UNIQUE INDEX ux_users_tenant_email ON users (tenantguid, email)",
+                "CREATE INDEX ix_users_tenant_created ON users (tenantguid, createdutc, id)",
+                "CREATE INDEX ix_users_tenant_email ON users (tenantguid, email, id)",
+                "CREATE TABLE IF NOT EXISTS credentials (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    userguid VARCHAR(64) NULL,\n    name VARCHAR(256) NOT NULL,\n    accesskey VARCHAR(64) NOT NULL,\n    secretkeyencrypted LONGTEXT NOT NULL,\n    secretkeylast4 VARCHAR(8) NOT NULL,\n    authmode VARCHAR(32) NOT NULL,\n    lastusedutc DATETIME(6) NULL,\n    expiresutc DATETIME(6) NULL,\n    isprotected TINYINT(1) NOT NULL DEFAULT 0,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_credentials_guid ON credentials (guid)",
+                "CREATE UNIQUE INDEX ux_credentials_accesskey ON credentials (accesskey)",
+                "CREATE UNIQUE INDEX ux_credentials_tenant_accesskey ON credentials (tenantguid, accesskey)",
+                "CREATE INDEX ix_credentials_tenant_created ON credentials (tenantguid, createdutc, id)",
+                "CREATE INDEX ix_credentials_tenant_name ON credentials (tenantguid, name, id)",
+                "CREATE INDEX ix_credentials_tenant_user ON credentials (tenantguid, userguid)",
+                "CREATE TABLE IF NOT EXISTS authsessions (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NULL,\n    accountguid VARCHAR(64) NULL,\n    administratorguid VARCHAR(64) NULL,\n    userguid VARCHAR(64) NULL,\n    credentialguid VARCHAR(64) NULL,\n    principaltype VARCHAR(32) NOT NULL,\n    authscheme VARCHAR(32) NOT NULL,\n    tokenid VARCHAR(64) NOT NULL,\n    sourceip VARCHAR(64) NULL,\n    useragent VARCHAR(512) NULL,\n    expiresutc DATETIME(6) NOT NULL,\n    lastusedutc DATETIME(6) NULL,\n    revokedutc DATETIME(6) NULL,\n    revocationreason VARCHAR(512) NULL,\n    isprotected TINYINT(1) NOT NULL DEFAULT 0,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_authsessions_guid ON authsessions (guid)",
+                "CREATE UNIQUE INDEX ux_authsessions_tokenid ON authsessions (tokenid)",
+                "CREATE INDEX ix_authsessions_tenant_created ON authsessions (tenantguid, createdutc, id)",
+                "CREATE INDEX ix_authsessions_user ON authsessions (tenantguid, userguid)",
+                "CREATE INDEX ix_authsessions_credential ON authsessions (tenantguid, credentialguid)",
+                "CREATE INDEX ix_authsessions_expires ON authsessions (expiresutc)",
+                "CREATE TABLE IF NOT EXISTS userroles (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NULL,\n    name VARCHAR(128) NOT NULL,\n    description VARCHAR(512) NULL,\n    isbuiltin TINYINT(1) NOT NULL DEFAULT 0,\n    isprotected TINYINT(1) NOT NULL DEFAULT 0,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_userroles_guid ON userroles (guid)",
+                "CREATE INDEX ix_userroles_tenant_created ON userroles (tenantguid, createdutc, id)",
+                "CREATE INDEX ix_userroles_tenant_name ON userroles (tenantguid, name, id)",
+                "CREATE TABLE IF NOT EXISTS userroleassignments (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    userguid VARCHAR(64) NOT NULL,\n    roleguid VARCHAR(64) NULL,\n    rolename VARCHAR(128) NULL,\n    resourcescope VARCHAR(32) NOT NULL,\n    resourceguid VARCHAR(64) NULL,\n    inheritstochildren TINYINT(1) NOT NULL DEFAULT 1,\n    isprotected TINYINT(1) NOT NULL DEFAULT 0,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_userroleassignments_guid ON userroleassignments (guid)",
+                "CREATE INDEX ix_ura_tenant_created ON userroleassignments (tenantguid, createdutc, id)",
+                "CREATE INDEX ix_ura_tenant_user ON userroleassignments (tenantguid, userguid)",
+                "CREATE INDEX ix_ura_tenant_role ON userroleassignments (tenantguid, roleguid)",
+                "CREATE INDEX ix_ura_tenant_resource ON userroleassignments (tenantguid, resourceguid)",
+                "CREATE TABLE IF NOT EXISTS userrolemaps (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    userguid VARCHAR(64) NOT NULL,\n    roleguid VARCHAR(64) NOT NULL,\n    isprotected TINYINT(1) NOT NULL DEFAULT 0,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_userrolemaps_guid ON userrolemaps (guid)",
+                "CREATE INDEX ix_urm_tenant_created ON userrolemaps (tenantguid, createdutc, id)",
+                "CREATE INDEX ix_urm_tenant_user ON userrolemaps (tenantguid, userguid)",
+                "CREATE INDEX ix_urm_tenant_role ON userrolemaps (tenantguid, roleguid)",
+                "CREATE TABLE IF NOT EXISTS credentialscopeassignments (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    credentialguid VARCHAR(64) NOT NULL,\n    roleguid VARCHAR(64) NULL,\n    rolename VARCHAR(128) NULL,\n    resourcescope VARCHAR(32) NOT NULL,\n    resourceguid VARCHAR(64) NULL,\n    isprotected TINYINT(1) NOT NULL DEFAULT 0,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_credentialscopeassignments_guid ON credentialscopeassignments (guid)",
+                "CREATE INDEX ix_csa_tenant_created ON credentialscopeassignments (tenantguid, createdutc, id)",
+                "CREATE INDEX ix_csa_tenant_credential ON credentialscopeassignments (tenantguid, credentialguid)",
+                "CREATE INDEX ix_csa_tenant_resource ON credentialscopeassignments (tenantguid, resourceguid)",
+                "CREATE TABLE IF NOT EXISTS credentialscopeoperations (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    assignmentguid VARCHAR(64) NOT NULL,\n    operationtype VARCHAR(32) NOT NULL,\n    isprotected TINYINT(1) NOT NULL DEFAULT 0,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_credentialscopeoperations_guid ON credentialscopeoperations (guid)",
+                "CREATE UNIQUE INDEX ux_cso ON credentialscopeoperations (tenantguid, assignmentguid, operationtype)",
+                "CREATE TABLE IF NOT EXISTS credentialscoperesourcetypes (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    assignmentguid VARCHAR(64) NOT NULL,\n    resourcetype VARCHAR(64) NOT NULL,\n    isprotected TINYINT(1) NOT NULL DEFAULT 0,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_credentialscoperesourcetypes_guid ON credentialscoperesourcetypes (guid)",
+                "CREATE UNIQUE INDEX ux_csr ON credentialscoperesourcetypes (tenantguid, assignmentguid, resourcetype)",
+                "CREATE TABLE IF NOT EXISTS permissions (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NULL,\n    name VARCHAR(256) NOT NULL,\n    permissiontype VARCHAR(16) NOT NULL,\n    isprotected TINYINT(1) NOT NULL DEFAULT 0,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_permissions_guid ON permissions (guid)",
+                "CREATE INDEX ix_permissions_tenant_created ON permissions (tenantguid, createdutc, id)",
+                "CREATE INDEX ix_permissions_tenant_name ON permissions (tenantguid, name, id)",
+                "CREATE TABLE IF NOT EXISTS permissionresourcetypes (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NULL,\n    permissionguid VARCHAR(64) NOT NULL,\n    resourcetype VARCHAR(64) NOT NULL,\n    isprotected TINYINT(1) NOT NULL DEFAULT 0,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_permissionresourcetypes_guid ON permissionresourcetypes (guid)",
+                "CREATE UNIQUE INDEX ux_prt ON permissionresourcetypes (permissionguid, resourcetype)",
+                "CREATE INDEX ix_prt_tenant ON permissionresourcetypes (tenantguid, permissionguid)",
+                "CREATE TABLE IF NOT EXISTS permissionoperationtypes (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NULL,\n    permissionguid VARCHAR(64) NOT NULL,\n    operationtype VARCHAR(32) NOT NULL,\n    isprotected TINYINT(1) NOT NULL DEFAULT 0,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_permissionoperationtypes_guid ON permissionoperationtypes (guid)",
+                "CREATE UNIQUE INDEX ux_pot ON permissionoperationtypes (permissionguid, operationtype)",
+                "CREATE INDEX ix_pot_tenant ON permissionoperationtypes (tenantguid, permissionguid)",
+                "CREATE TABLE IF NOT EXISTS rolepermissionmaps (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NULL,\n    roleguid VARCHAR(64) NOT NULL,\n    permissionguid VARCHAR(64) NOT NULL,\n    isprotected TINYINT(1) NOT NULL DEFAULT 0,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_rolepermissionmaps_guid ON rolepermissionmaps (guid)",
+                "CREATE INDEX ix_rpm_tenant_created ON rolepermissionmaps (tenantguid, createdutc, id)",
+                "CREATE INDEX ix_rpm_role ON rolepermissionmaps (roleguid)",
+                "CREATE INDEX ix_rpm_permission ON rolepermissionmaps (permissionguid)",
+                "CREATE TABLE IF NOT EXISTS auditrecords (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    eventtype VARCHAR(64) NOT NULL,\n    requestid VARCHAR(64) NULL,\n    correlationid VARCHAR(128) NULL,\n    traceid VARCHAR(64) NULL,\n    protocol VARCHAR(16) NULL,\n    authscheme VARCHAR(32) NULL,\n    principaltype VARCHAR(32) NULL,\n    principalguid VARCHAR(64) NULL,\n    sessionguid VARCHAR(64) NULL,\n    tenantguid VARCHAR(64) NULL,\n    resourceguid VARCHAR(64) NULL,\n    userguid VARCHAR(64) NULL,\n    credentialguid VARCHAR(64) NULL,\n    requesttype VARCHAR(64) NULL,\n    httpmethod VARCHAR(16) NULL,\n    urlpath TEXT NULL,\n    sourceip VARCHAR(64) NULL,\n    authenticationresult VARCHAR(32) NULL,\n    authorizationresult VARCHAR(32) NULL,\n    denialreason VARCHAR(1024) NULL,\n    bypassreason VARCHAR(1024) NULL,\n    requiredpermission VARCHAR(64) NULL,\n    resourcetype VARCHAR(64) NULL,\n    statuscode INT NULL,\n    statusdescription VARCHAR(256) NULL,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_auditrecords_guid ON auditrecords (guid)",
+                "CREATE INDEX ix_audit_tenant_created ON auditrecords (tenantguid, createdutc, id)",
+                "CREATE INDEX ix_audit_created ON auditrecords (createdutc, id)",
+                "CREATE INDEX ix_audit_tenant_event ON auditrecords (tenantguid, eventtype, createdutc)",
+                "CREATE INDEX ix_audit_principal ON auditrecords (tenantguid, principalguid)",
+                "CREATE TABLE IF NOT EXISTS requesthistory (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NULL,\n    userguid VARCHAR(64) NULL,\n    principalname VARCHAR(256) NULL,\n    protocol VARCHAR(16) NOT NULL,\n    method VARCHAR(16) NOT NULL,\n    path TEXT NOT NULL,\n    url LONGTEXT NOT NULL,\n    statuscode INT NOT NULL DEFAULT 0,\n    durationms DOUBLE NOT NULL DEFAULT 0,\n    sourceip VARCHAR(64) NULL,\n    requestbody LONGTEXT NULL,\n    requestbodybytes BIGINT NOT NULL DEFAULT 0,\n    requestbodytruncated TINYINT(1) NOT NULL DEFAULT 0,\n    responsebody LONGTEXT NULL,\n    responsebodybytes BIGINT NOT NULL DEFAULT 0,\n    responsebodytruncated TINYINT(1) NOT NULL DEFAULT 0,\n    completedutc DATETIME(6) NULL,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_requesthistory_guid ON requesthistory (guid)",
+                "CREATE INDEX ix_rh_tenant_created ON requesthistory (tenantguid, createdutc, id)",
+                "CREATE INDEX ix_rh_created ON requesthistory (createdutc, id)",
+                "CREATE INDEX ix_rh_tenant_status ON requesthistory (tenantguid, statuscode, createdutc)",
+                "CREATE TABLE IF NOT EXISTS requesthistoryheaders (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    requestguid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NULL,\n    direction VARCHAR(16) NOT NULL,\n    name VARCHAR(256) NOT NULL,\n    value LONGTEXT NULL,\n    createdutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE INDEX ix_rhh_request ON requesthistoryheaders (requestguid)",
+                "CREATE TABLE IF NOT EXISTS requestnonces (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    tenantguid VARCHAR(64) NOT NULL,\n    accesskey VARCHAR(64) NOT NULL,\n    nonce VARCHAR(128) NOT NULL,\n    expiresutc DATETIME(6) NOT NULL,\n    createdutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_nonces ON requestnonces (tenantguid, accesskey, nonce)",
+                "CREATE INDEX ix_nonces_expires ON requestnonces (expiresutc)",
+                "CREATE TABLE IF NOT EXISTS containers (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    name VARCHAR(64) NOT NULL,\n    backendname VARCHAR(64) NOT NULL,\n    createdbyguid VARCHAR(64) NULL,\n    state VARCHAR(16) NOT NULL,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_containers_guid ON containers (guid)",
+                "CREATE UNIQUE INDEX ux_containers_tenant_name ON containers (tenantguid, name)",
+                "CREATE UNIQUE INDEX ux_containers_backend ON containers (backendname)",
+                "CREATE INDEX ix_containers_tenant_created ON containers (tenantguid, createdutc, id)",
+                "CREATE INDEX ix_containers_tenant_name ON containers (tenantguid, name, id)",
+                "CREATE TABLE IF NOT EXISTS containerrespindexes (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    respindex INT NOT NULL,\n    containerguid VARCHAR(64) NOT NULL,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_containerrespindexes_guid ON containerrespindexes (guid)",
+                "CREATE UNIQUE INDEX ux_cri_tenant_index ON containerrespindexes (tenantguid, respindex)",
+                "CREATE INDEX ix_cri_container ON containerrespindexes (tenantguid, containerguid)",
+                "CREATE TABLE IF NOT EXISTS backupownership (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    backupid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    containerguid VARCHAR(64) NULL,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_backupownership_guid ON backupownership (guid)",
+                "CREATE UNIQUE INDEX ux_backupownership_backup ON backupownership (backupid)",
+                "CREATE INDEX ix_backupownership_tenant_created ON backupownership (tenantguid, createdutc, id)",
+                "CREATE TABLE IF NOT EXISTS mcpsessions (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    mcpsessionid VARCHAR(128) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    principaltype VARCHAR(32) NOT NULL,\n    principalguid VARCHAR(64) NOT NULL,\n    sessionguid VARCHAR(64) NULL,\n    expiresutc DATETIME(6) NOT NULL,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_mcpsessions_guid ON mcpsessions (guid)",
+                "CREATE UNIQUE INDEX ux_mcpsessions_id ON mcpsessions (mcpsessionid)",
+                "CREATE INDEX ix_mcpsessions_tenant ON mcpsessions (tenantguid, createdutc, id)",
+                "CREATE INDEX ix_mcpsessions_expires ON mcpsessions (expiresutc)",
+                "CREATE TABLE IF NOT EXISTS leases (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    name VARCHAR(64) NOT NULL,\n    holder VARCHAR(128) NOT NULL,\n    expiresutc DATETIME(6) NOT NULL,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_leases_name ON leases (name)",
+                "CREATE TABLE IF NOT EXISTS authzversion (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    scope VARCHAR(64) NOT NULL,\n    version BIGINT NOT NULL DEFAULT 0,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_authzversion_scope ON authzversion (scope)"
+            };
+        }
+    }
+}

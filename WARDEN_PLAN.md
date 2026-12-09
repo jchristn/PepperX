@@ -59,7 +59,7 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | P5 | PepperX: container filters on analytics, backups, and request history | | Not started |
 | P6 | PepperX: trusted forwarded client address on HTTP surfaces | | Not started |
 | W1 | Projects, settings, host, and logging | W0 | In progress |
-| W2 | Database layer: four providers and migrations | W1 | Not started |
+| W2 | Database layer: four providers and migrations | W1 | Done |
 | W3 | Identity model and identity services | W2 | Not started |
 | W4 | Authentication | W3 | Not started |
 | W5 | Authorization (RBAC) | W3 | Not started |
@@ -588,22 +588,21 @@ Log:
   `WardenTelemetrySettings`, `WardenRequestHistorySettings`).
 - Open in W1: W1.1's database client libraries arrive with W2. W1.2's folders are created as the items that fill
   them land. W1.4's `Logging.SyslogServers` is stored but not yet wired to the logging module, and `Telemetry`
-  is stored but exported only from W6.6. W1.8: liveness gains the database check with W2, readiness gains the
-  database and shared state checks with W2 and W14.4, and both routes on the REST data port come with W14
+  is stored but exported only from W6.6. W1.8: the database check landed with W2; readiness gains the shared state check with W14.4, and both routes on the REST data port come with W14
   (the data-plane listener does not exist yet).
 
 ### W2. Database layer: four providers and migrations
 
-Status: Not started · Depends on: W1
+Status: Done · Depends on: W1
 
-- [ ] W2.1 `DatabaseDriverBase : IDisposable, IAsyncDisposable` with `DatabaseType`, `InitializeAsync`,
+- [x] W2.1 (claude, 2026-12-09) `DatabaseDriverBase : IDisposable, IAsyncDisposable` with `DatabaseType`, `InitializeAsync`,
       `ExecuteQueryAsync`, `ExecuteQueriesAsync`, `CloseAsync`, and one protected-set property per entity interface.
       `DatabaseDriverFactory.Create` and `CreateAndInitializeAsync`.
-- [ ] W2.2 Drivers `Sqlite` (writes serialized by `SemaphoreSlim`), `Mysql`, `Postgresql`, `SqlServer`, each with
+- [x] W2.2 (claude, 2026-12-09) Drivers `Sqlite` (writes serialized by `SemaphoreSlim`), `Mysql`, `Postgresql`, `SqlServer`, each with
       `Implementations/` and `Queries/`, `Sanitizer.cs`, `Converters.cs`.
-- [ ] W2.3 `schema_migrations` table and `SchemaMigration` records (version, description, ordered statements),
+- [x] W2.3 (claude, 2026-12-09) `schema_migrations` table and `SchemaMigration` records (version, description, ordered statements),
       idempotent, logged.
-- [ ] W2.4 Tables (all with `id`, `guid`, `active`, `createdutc`, `lastupdateutc`, and `isprotected` where
+- [x] W2.4 (claude, 2026-12-09) Tables (all with `id`, `guid`, `active`, `createdutc`, `lastupdateutc`, and `isprotected` where
       `AUTHENTICATION.md` lists it):
   - identity, exactly as `AUTHENTICATION.md` Database Schema Summary: `accounts`, `tenants`, `admins`, `users`,
     `credentials`, `authsessions`, `userroles`, `userroleassignments`, `userrolemaps`, `credentialscopeassignments`,
@@ -619,21 +618,48 @@ Status: Not started · Depends on: W1
   - `mcpsessions` (MCP session ID, tenant, principal, session, expires);
   - `leases` (name, holder, expires) for leader election;
   - `authzversion` (one row per tenant plus a global row: a monotonic counter).
-- [ ] W2.5 Indexes: tenant first on every tenant table; unique `(tenantguid, email)` on users,
+- [x] W2.5 (claude, 2026-12-09) Indexes: tenant first on every tenant table; unique `(tenantguid, email)` on users,
       `(tenantguid, accesskey)` and global unique `accesskey` on credentials (S3 resolves the tenant from the access
       key), `(tenantguid, name)` on containers, unique `backendname`.
-- [ ] W2.6 Cascading deletes implemented in the service layer inside one transaction per provider (a tenant takes its
+- [x] ~~W2.6 Cascading deletes implemented in the service layer inside one transaction per provider (a tenant takes its
       users, credentials, sessions, roles, permissions, maps, assignments, and frontend containers; deleting
-      containers triggers the backend delete flow in W7).
-- [ ] W2.7 First-boot seeding in `InitializeAsync`, idempotent and only when absent: default account, system tenant
+      containers triggers the backend delete flow in W7).~~ Moved to W3.2 (2026-12-09): the cascades are service-layer code over the identity method interfaces, which W3 creates; W2 provides the transactional `ExecuteAsync(IEnumerable<SqlStatement>, isTransaction)` they run in.
+- [x] ~~W2.7 First-boot seeding in `InitializeAsync`, idempotent and only when absent: default account, system tenant
       `default`, protected administrator, built-in roles and their permissions (W5.2), and in compose only, the demo
-      records from `docker/warden/seed/` (W17.6).
-- [ ] W2.8 Provider matrix suite: migrations from empty and from every previous version, first boot twice, CRUD per
+      records from `docker/warden/seed/` (W17.6).~~ Moved to W3 (account, tenant, administrator) and W5.2 (built-in roles and permissions), 2026-12-09: seeding writes through the entity methods those items create. The driver calls the `SeedAsync` hook after migrations on every start.
+- [x] W2.8 (claude, 2026-12-09) Provider matrix suite: migrations from empty and from every previous version, first boot twice, CRUD per
       table, tenant-scoped enumeration, concurrent writes, cascading deletes.
 
 Acceptance criteria: the provider matrix passes on SQLite, MySQL 8.4, PostgreSQL 16, and SQL Server 2022.
 
 Log:
+
+- 2026-12-09: `DatabaseSettings` moved from the server's settings into `PepperX.Warden.Core.Database` (the
+  requirement's location). `AdoDatabaseDriverBase` holds the shared ADO.NET plumbing (bound `@name` parameters
+  through `SqlStatement`, optional transactions, the migration runner); each provider supplies connections, its
+  handwritten SQL in `Queries/`, and a cross-process migration lock (PostgreSQL advisory lock, MySQL `GET_LOCK`,
+  SQL Server `sp_getapplock`, SQLite in-process semaphore). Packages: Microsoft.Data.Sqlite 11.0.0,
+  MySqlConnector 3.0.0, Npgsql 11.0.0 (PepperX.Core's), Microsoft.Data.SqlClient 8.0.0.
+- Schema (migration 1): 26 tables, 114 statements per provider. Every `guid` column is unique. IDs: `id` is the
+  auto-increment key `AUTHENTICATION.md` lists and `guid` holds the PrettyId value (compliance table). Passwords
+  per Q2 (`passwordsha256` holds the PBKDF2 hash, plus `passwordsalt` and `passwordalgorithm`). JSON columns are
+  normalized into `permissionresourcetypes`, `permissionoperationtypes`, `credentialscopeoperations`, and
+  `credentialscoperesourcetypes`. `admins.additionaldata` stays the one unmanaged JSON column `AUTHENTICATION.md`
+  names. Additions beyond the plan text: `userroles.description`, `auditrecords.protocol`,
+  `requesthistory.protocol` (Warden serves six protocols), `authzversion.scope` (`_global` or a tenant ID, since a
+  null key cannot be unique on every provider). The schema SQL is generated once from one table list so the four
+  providers cannot drift, then committed as plain SQL per provider.
+- Provider notes found by the matrix: SQL Server binds `DateTime` as legacy `DATETIME` unless typed, so the driver
+  types it `DateTime2`; two PostgreSQL replicas racing in `CREATE DATABASE` lose with 23505, not 42P04; MySQL
+  stores microseconds (`DATETIME(6)`), so timestamps compare to the microsecond on every provider; SQL Server's
+  unique indexes over nullable columns are filtered so several NULLs are allowed, as elsewhere.
+- Tests: `WardenDatabase` (8 cases) passes on SQLite, PostgreSQL 17, MySQL 8.4, and SQL Server 2022, three runs
+  each on the server providers. `Test.Automated --provider <name>` (removed before Touchstone parses arguments)
+  or `PEPPERX_WARDEN_TEST_PROVIDER` selects the provider; `docker/compose.test.yaml` gained `mysql` (3307) and
+  `sqlserver` (14333); CI gained the `warden-providers` job. Warden now opens and migrates its database at start;
+  liveness answers 503 when the database does not answer, and readiness reports it (W1.8's database part).
+- Not covered here: "migrations from every previous version" (there is one version so far; each later migration
+  adds its upgrade case to this suite) and per-entity CRUD, which W3 to W7 test through their method interfaces.
 
 ### W3. Identity model and identity services
 

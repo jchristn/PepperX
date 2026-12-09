@@ -1,6 +1,6 @@
 # Build and test PepperX.
 #
-# The .NET suites need PostgreSQL, so it runs as a service container on 5433 — the same port the
+# The .NET suites need PostgreSQL, so it runs as a service container on 5433, the same port the
 # local `docker/compose.test.yaml` uses, so `PEPPERX_TEST_DB_*` overrides behave identically here and
 # on a developer machine.
 #
@@ -80,6 +80,76 @@ jobs:
 
       - name: NUnit
         run: dotnet test src/Test.Nunit/Test.Nunit.csproj -f ${{ matrix.framework }} -c Release
+
+  warden-providers:
+    # WARDEN_PLAN.md W2.8: Warden's database suites against each server provider. The main job covers SQLite.
+    name: Warden database (${{ matrix.provider }})
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [postgresql, mysql, sqlserver]
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: pepperx_test
+          POSTGRES_PASSWORD: pepperx_test
+          POSTGRES_DB: pepperx_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U pepperx_test -d pepperx_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: pepperx_test
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -ppepperx_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "PepperX_test1!"
+        ports:
+          - 14333:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S 127.0.0.1 -U sa -P 'PepperX_test1!' -Q 'SELECT 1' || exit 1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Warden database suites
+        run: >-
+          dotnet run --project src/Test.Automated/Test.Automated.csproj -c Release
+          -- --provider ${{ matrix.provider }} --suite WardenDatabase
+          --results warden-db-${{ matrix.provider }}.json
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: warden-db-${{ matrix.provider }}
+          path: warden-db-${{ matrix.provider }}.json
+          if-no-files-found: warn
 
   dashboard:
     name: Dashboard

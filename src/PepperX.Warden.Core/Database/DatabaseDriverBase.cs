@@ -1,0 +1,124 @@
+namespace PepperX.Warden.Core.Database
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Data;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Warden.Core.Enums;
+
+    /// <summary>
+    /// Base of Warden's database drivers (<c>BACKEND_ARCHITECTURE.md</c>, Database Architecture). Each provider
+    /// keeps its own handwritten SQL in its <c>Queries/</c> folder; domain method interfaces are exposed as
+    /// protected-set properties as the items that need them land. Implementations are thread-safe after
+    /// <see cref="InitializeAsync"/> completes.
+    /// </summary>
+    public abstract class DatabaseDriverBase : IDisposable, IAsyncDisposable
+    {
+        /// <summary>
+        /// The provider.
+        /// </summary>
+        public abstract DatabaseTypeEnum DatabaseType { get; }
+
+        /// <summary>
+        /// The settings the driver was created with. Never null.
+        /// </summary>
+        public DatabaseSettings Settings { get; }
+
+        /// <summary>
+        /// The highest schema version applied, or 0 before <see cref="InitializeAsync"/>.
+        /// </summary>
+        public int SchemaVersion { get; protected set; } = 0;
+
+        /// <summary>
+        /// Instantiate the driver.
+        /// </summary>
+        /// <param name="settings">Database settings.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="settings"/> is null.</exception>
+        protected DatabaseDriverBase(DatabaseSettings settings)
+        {
+            Settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        }
+
+        /// <summary>
+        /// Create the database if the provider allows it and it does not exist, apply every pending migration, and
+        /// seed first-boot records. Safe to call on several replicas at once.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A task.</returns>
+        /// <exception cref="DatabaseException">The database cannot be reached or migrated.</exception>
+        public abstract Task InitializeAsync(CancellationToken token = default);
+
+        /// <summary>
+        /// Execute one statement with no parameters.
+        /// </summary>
+        /// <param name="query">Statement text.</param>
+        /// <param name="isTransaction">Whether to run it in a transaction.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The result rows; empty for statements that return none. Never null.</returns>
+        public abstract Task<DataTable> ExecuteQueryAsync(string query, bool isTransaction = false, CancellationToken token = default);
+
+        /// <summary>
+        /// Execute several statements with no parameters, in order.
+        /// </summary>
+        /// <param name="queries">Statements.</param>
+        /// <param name="isTransaction">Whether to run them in one transaction.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The result rows of the last statement. Never null.</returns>
+        public abstract Task<DataTable> ExecuteQueriesAsync(IEnumerable<string> queries, bool isTransaction = false, CancellationToken token = default);
+
+        /// <summary>
+        /// Execute one parameterized statement.
+        /// </summary>
+        /// <param name="statement">Statement and parameters.</param>
+        /// <param name="isTransaction">Whether to run it in a transaction.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The result rows. Never null.</returns>
+        public abstract Task<DataTable> ExecuteAsync(SqlStatement statement, bool isTransaction = false, CancellationToken token = default);
+
+        /// <summary>
+        /// Execute several parameterized statements in order, optionally in one transaction (for cascading deletes
+        /// and other multi-table changes).
+        /// </summary>
+        /// <param name="statements">Statements.</param>
+        /// <param name="isTransaction">Whether to run them in one transaction.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The result rows of the last statement. Never null.</returns>
+        public abstract Task<DataTable> ExecuteAsync(IEnumerable<SqlStatement> statements, bool isTransaction = true, CancellationToken token = default);
+
+        /// <summary>
+        /// Close the driver. Further calls fail.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A task.</returns>
+        public abstract Task CloseAsync(CancellationToken token = default);
+
+        /// <summary>
+        /// Release resources.
+        /// </summary>
+        public void Dispose()
+        {
+            Dispose(true);
+            GC.SuppressFinalize(this);
+        }
+
+        /// <summary>
+        /// Release resources asynchronously.
+        /// </summary>
+        /// <returns>A task.</returns>
+        public async ValueTask DisposeAsync()
+        {
+            await CloseAsync(CancellationToken.None).ConfigureAwait(false);
+            Dispose(false);
+            GC.SuppressFinalize(this);
+        }
+
+        /// <summary>
+        /// Release resources.
+        /// </summary>
+        /// <param name="disposing">True when called from <see cref="Dispose()"/>.</param>
+        protected virtual void Dispose(bool disposing)
+        {
+        }
+    }
+}

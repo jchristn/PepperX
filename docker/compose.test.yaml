@@ -35,3 +35,35 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+
+  # Warden's provider matrix (WARDEN_PLAN.md W2.8): Warden's database layer runs its suites against MySQL and
+  # SQL Server as well as SQLite and the PostgreSQL above. Select one with `Test.Automated --provider <name>`.
+  mysql:
+    image: mysql:8.4
+    container_name: pepperx-test-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: pepperx_test
+    ports:
+      - "3307:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-ppepperx_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    tmpfs:
+      - /var/lib/mysql
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    container_name: pepperx-test-sqlserver
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "PepperX_test1!"
+    ports:
+      - "14333:1433"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S 127.0.0.1 -U sa -P 'PepperX_test1!' -Q 'SELECT 1' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 40

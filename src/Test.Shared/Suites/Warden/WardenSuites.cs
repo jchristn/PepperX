@@ -19,7 +19,8 @@ namespace Test.Shared.Suites.Warden
                 {
                     WardenSettingsSuite.Build(),
                     WardenReadinessSuite.Build(),
-                    WardenHostSuite.Build()
+                    WardenHostSuite.Build(),
+                    WardenDatabaseSuite.Build()
                 };
             }
         }

@@ -2,6 +2,7 @@ namespace PepperX.Warden.Server.Settings
 {
     using System.Collections.Generic;
     using System.Text.Json.Serialization;
+    using PepperX.Warden.Core.Database;
 
     /// <summary>
     /// Root of <c>warden.json</c>. Every section is never null.
@@ -26,7 +27,7 @@ namespace PepperX.Warden.Server.Settings
         /// <summary>
         /// Warden's database.
         /// </summary>
-        public WardenDatabaseSettings Database { get { return _Database; } set { _Database = value ?? new WardenDatabaseSettings(); } }
+        public DatabaseSettings Database { get { return _Database; } set { _Database = value ?? new DatabaseSettings(); } }
 
         /// <summary>
         /// Authentication keys and limits.
@@ -83,7 +84,7 @@ namespace PepperX.Warden.Server.Settings
         private ManagementSettings _Management = new ManagementSettings();
         private DataPlaneSettings _DataPlane = new DataPlaneSettings();
         private BackendSettings _Backend = new BackendSettings();
-        private WardenDatabaseSettings _Database = new WardenDatabaseSettings();
+        private DatabaseSettings _Database = new DatabaseSettings();
         private AuthSettings _Auth = new AuthSettings();
         private SecuritySettings _Security = new SecuritySettings();
         private NamespaceSettings _Namespace = new NamespaceSettings();

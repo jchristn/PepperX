@@ -4,6 +4,7 @@ namespace PepperX.Warden.Server
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core;
+    using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Server.Routes;
@@ -27,6 +28,11 @@ namespace PepperX.Warden.Server
         public ReadinessService Readiness { get; } = new ReadinessService();
 
         /// <summary>
+        /// Warden's database, opened and migrated by <see cref="RunAsync"/>. Null before then.
+        /// </summary>
+        public DatabaseDriverBase? Database { get; private set; } = null;
+
+        /// <summary>
         /// Raised once the management listener accepts requests. Used by tests and the bootstrapper.
         /// </summary>
         public event EventHandler? Started;
@@ -37,6 +43,7 @@ namespace PepperX.Warden.Server
         private readonly DateTime _StartUtc = DateTime.UtcNow;
         private readonly NodeHealthCheck _NodeCheck;
         private Webserver? _Management;
+        private DatabaseHealthCheck? _DatabaseCheck = null;
         private bool _Disposed = false;
 
         /// <summary>
@@ -67,6 +74,11 @@ namespace PepperX.Warden.Server
         {
             ObjectDisposedException.ThrowIf(_Disposed, this);
 
+            Database = await DatabaseDriverFactory.CreateAndInitializeAsync(_Settings.Database, _Logging, token).ConfigureAwait(false);
+            _Logging.Info(_Header + "database " + Database.DatabaseType + " at schema version " + Database.SchemaVersion);
+            _DatabaseCheck = new DatabaseHealthCheck(Database);
+            Readiness.Add(_DatabaseCheck);
+
             StartManagement();
             _Logging.Info(_Header + "management API listening on " + Scheme(_Settings.Management.Ssl) + _Settings.Management.Hostname + ":" + _Settings.Management.Port);
             Started?.Invoke(this, EventArgs.Empty);
@@ -91,6 +103,7 @@ namespace PepperX.Warden.Server
             _Disposed = true;
             StopManagement();
             _NodeCheck.Dispose();
+            Database?.Dispose();
         }
 
         private void StartManagement()
@@ -111,7 +124,7 @@ namespace PepperX.Warden.Server
                 api.Tags.Add(new OpenApiTag { Name = "Health", Description = "Liveness and readiness" });
             });
 
-            new HealthRoutes(_StartUtc, Readiness).Register(_Management);
+            new HealthRoutes(_StartUtc, Readiness, () => _DatabaseCheck).Register(_Management);
             _Management.Start();
         }
 
@@ -125,6 +138,7 @@ namespace PepperX.Warden.Server
             }
 
             StopManagement();
+            if (Database != null) await Database.CloseAsync(CancellationToken.None).ConfigureAwait(false);
             _Logging.Info(_Header + "stopped");
         }
 

@@ -1,4 +1,4 @@
-namespace PepperX.Warden.Server.Settings
+namespace PepperX.Warden.Core.Database
 {
     using System;
     using PepperX.Warden.Core.Enums;
@@ -6,7 +6,7 @@ namespace PepperX.Warden.Server.Settings
     /// <summary>
     /// Warden's own database (identity, mappings, audit, request history). Separate from PepperX's database.
     /// </summary>
-    public class WardenDatabaseSettings
+    public class DatabaseSettings
     {
         /// <summary>
         /// Provider. Default <see cref="DatabaseTypeEnum.Sqlite"/>.
@@ -82,6 +82,28 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
+        /// Seconds a command may run. Default 30, minimum 1, maximum 3600.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 1 to 3600.</exception>
+        public int CommandTimeoutSeconds
+        {
+            get
+            {
+                return _CommandTimeoutSeconds;
+            }
+            set
+            {
+                if (value < 1 || value > 3600) throw new ArgumentOutOfRangeException(nameof(CommandTimeoutSeconds), "CommandTimeoutSeconds must be between 1 and 3600.");
+                _CommandTimeoutSeconds = value;
+            }
+        }
+
+        /// <summary>
+        /// Whether to require TLS to the database server (MySQL, PostgreSQL, SQL Server). Default false.
+        /// </summary>
+        public bool RequireTls { get; set; } = false;
+
+        /// <summary>
         /// Username. Null for SQLite.
         /// </summary>
         public string? Username { get; set; } = null;
@@ -94,6 +116,7 @@ namespace PepperX.Warden.Server.Settings
         private string _Filename = "data/warden.db";
         private string _Hostname = "127.0.0.1";
         private int _Port = 0;
+        private int _CommandTimeoutSeconds = 30;
         private string _DatabaseName = "warden";
     }
 }

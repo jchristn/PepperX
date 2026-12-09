@@ -14,6 +14,10 @@ All notable changes to PepperX are documented here. The format follows
   environment overrides, refuses missing or all-zero token and secret keys, serves anonymous
   `GET /v1.0/api/health` and `GET /v1.0/api/ready` on the management port (9000), and drains on SIGINT or
   SIGTERM. It does not proxy traffic yet. PepperX without Warden is unchanged.
+- **PepperX.Warden database layer (W2).** Warden stores its records in SQLite (default), MySQL 8.4,
+  PostgreSQL, or SQL Server 2022, with handwritten SQL per provider, versioned migrations that several replicas can
+  run at once, and a `database` health check. `docker/compose.test.yaml` adds MySQL and SQL Server for the
+  provider tests (`Test.Automated --provider <name>`).
 
 ## [0.2.0] - 2026-12-07
 
