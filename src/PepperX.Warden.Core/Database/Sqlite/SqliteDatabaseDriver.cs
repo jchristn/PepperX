@@ -80,6 +80,8 @@ namespace PepperX.Warden.Core.Database.Sqlite
             Leases = new SqliteLeaseMethods(this);
             AuditRecords = new SqliteAuditRecordMethods(this);
             RequestHistory = new SqliteRequestHistoryMethods(this);
+            Containers = new SqliteFrontendContainerMethods(this);
+            ContainerRespIndexes = new SqliteContainerRespIndexMethods(this);
         }
 
         /// <inheritdoc />

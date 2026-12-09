@@ -117,6 +117,16 @@ namespace PepperX.Warden.Core.Database
         public IRequestHistoryMethods RequestHistory { get; protected set; } = null!;
 
         /// <summary>
+        /// Frontend containers and their backend names (W7).
+        /// </summary>
+        public IFrontendContainerMethods Containers { get; protected set; } = null!;
+
+        /// <summary>
+        /// Per-tenant RESP database index mappings (W7.5).
+        /// </summary>
+        public IContainerRespIndexMethods ContainerRespIndexes { get; protected set; } = null!;
+
+        /// <summary>
         /// Instantiate the driver.
         /// </summary>
         /// <param name="settings">Database settings.</param>

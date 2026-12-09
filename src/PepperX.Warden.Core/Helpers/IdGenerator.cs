@@ -82,5 +82,9 @@ namespace PepperX.Warden.Core.Helpers
         /// <summary>Warden container record ID (<c>wct_</c>).</summary>
         /// <returns>The ID.</returns>
         public static string ContainerId() { return Generate("wct_"); }
+
+        /// <summary>Per-tenant RESP database index mapping ID (<c>cri_</c>).</summary>
+        /// <returns>The ID.</returns>
+        public static string ContainerRespIndexId() { return Generate("cri_"); }
     }
 }
