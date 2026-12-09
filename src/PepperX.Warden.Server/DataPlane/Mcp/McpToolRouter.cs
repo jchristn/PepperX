@@ -1,0 +1,469 @@
+namespace PepperX.Warden.Server.DataPlane.Mcp
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Net.Http;
+    using System.Text.Json;
+    using System.Text.Json.Nodes;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Warden.Core.Backend;
+    using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Responses;
+    using PepperX.Warden.Core.Security;
+    using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Server.DataPlane.Rest;
+    using PepperX.Warden.Server.Serialization;
+
+    /// <summary>
+    /// Routes one <c>tools/call</c> of a caller with a tenant (W10.2): every container argument is resolved in the
+    /// caller's namespace (W7) and authorized (W5), then rewritten to the backend name; command and transaction payloads
+    /// are classified from their commands; container create, delete, and list are answered by Warden through the
+    /// namespace; <c>pepperx_search</c>, analytics, and backup lists are narrowed to the containers the caller may use;
+    /// backups by ID are checked against the backup's container. The node never sees a frontend name, and a refusal is
+    /// a JSON-RPC error (authorization) or a tool error (a missing container), never a forward. Thread-safe.
+    /// </summary>
+    public sealed class McpToolRouter
+    {
+        private const int _MaxNames = 1000;
+        private static readonly HashSet<string> _ListArguments = new HashSet<string>(StringComparer.Ordinal) { "prefix", "names", "maxResults", "continuationToken" };
+        private readonly RestSurface _Surface;
+        private readonly RestContainerApi _Containers;
+        private readonly WardenSerializer _Serializer = new WardenSerializer();
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="surface">Shared data plane services.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="surface"/> is null.</exception>
+        public McpToolRouter(RestSurface surface)
+        {
+            _Surface = surface ?? throw new ArgumentNullException(nameof(surface));
+            _Containers = new RestContainerApi(surface);
+        }
+
+        /// <summary>
+        /// Route one tool call. The call's arguments are rewritten in place when it is forwarded.
+        /// </summary>
+        /// <param name="message">The <c>tools/call</c> request, with its tool mapped and its arguments an object.</param>
+        /// <param name="scope">The tool's classification.</param>
+        /// <param name="state">Request state.</param>
+        /// <param name="context">The authenticated request, with its tenant.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The outcome. Never null.</returns>
+        /// <exception cref="ArgumentNullException">An argument is null.</exception>
+        public async Task<McpOutcome> RouteAsync(McpMessage message, OperationScope scope, McpRequestState state, RequestContext context, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(message);
+            ArgumentNullException.ThrowIfNull(scope);
+            ArgumentNullException.ThrowIfNull(state);
+            ArgumentNullException.ThrowIfNull(context);
+            JsonObject args = message.Arguments!;
+            switch (message.ToolName)
+            {
+                case "pepperx_container_create":
+                    return await CreateAsync(message, args, scope, state, context, token).ConfigureAwait(false);
+                case "pepperx_container_delete":
+                    return await DeleteAsync(message, args, scope, state, context, token).ConfigureAwait(false);
+                case "pepperx_container_list":
+                case "pepperx_container_enumerate":
+                    return await ListAsync(message, args, scope, state, context, token).ConfigureAwait(false);
+                case "pepperx_search":
+                    return await SearchAsync(message, args, scope, state, context, token).ConfigureAwait(false);
+                case "pepperx_analytics":
+                    return await AnalyticsAsync(message, args, state, context, token).ConfigureAwait(false);
+                case "pepperx_backup_create":
+                    return await BackupCreateAsync(message, args, scope, state, context, token).ConfigureAwait(false);
+                case "pepperx_backup_list":
+                    return await BackupListAsync(message, args, scope, state, context, token).ConfigureAwait(false);
+                case "pepperx_backup_read":
+                case "pepperx_backup_delete":
+                case "pepperx_backup_restore":
+                    return await BackupByIdAsync(message, args, scope, state, context, token).ConfigureAwait(false);
+            }
+
+            if (String.Equals(scope.ResourceParameter, "container", StringComparison.Ordinal)) return await ContainerToolAsync(message, args, scope, state, context, token).ConfigureAwait(false);
+
+            // A mapped tool Warden has no rewrite for: never forwarded (D6).
+            AuthorizationDecision unknown = await AuthorizeAsync(context, OperationScopeMap.Unmapped, null, token).ConfigureAwait(false);
+            return Denied(message, context, OperationScopeMap.Unmapped, unknown);
+        }
+
+        /// <summary>
+        /// A JSON-RPC error for an authorization denial, with Warden's failure body as its data.
+        /// </summary>
+        /// <param name="message">The request.</param>
+        /// <param name="context">Request.</param>
+        /// <param name="scope">The operation refused.</param>
+        /// <param name="decision">The denial.</param>
+        /// <returns>The outcome. Never null.</returns>
+        public McpOutcome Denied(McpMessage message, RequestContext context, OperationScope scope, AuthorizationDecision decision)
+        {
+            ArgumentNullException.ThrowIfNull(message);
+            ErrorResponse error = AuthorizationFailure.Build(context, scope, decision);
+            JsonNode? data = JsonNode.Parse(_Serializer.SerializeJson(error));
+            string text = AuthorizationFailure.StatusCode(context, decision) == 404 ? "Not found." : "The request is not permitted.";
+            return McpOutcome.Answer(McpJsonRpc.Error(message.Id, McpErrorCodes.Forbidden, text, data));
+        }
+
+        private Task<AuthorizationDecision> AuthorizeAsync(RequestContext context, OperationScope scope, string? resourceId, CancellationToken token)
+        {
+            return _Surface.AuthorizeAsync(context, scope, resourceId, ProtocolEnum.McpHttp, token);
+        }
+
+        private static McpOutcome ToolResult(McpMessage message, JsonNode structured)
+        {
+            return McpOutcome.Answer(McpJsonRpc.Result(message.Id, McpJsonRpc.ToolResult(structured)));
+        }
+
+        private static McpOutcome ToolError(McpMessage message, string? error, string text)
+        {
+            return McpOutcome.Answer(McpJsonRpc.Result(message.Id, McpJsonRpc.ToolError(error, text)));
+        }
+
+        private McpOutcome Failure(McpMessage message, McpRequestState state, RequestContext context, ContainerOperationResult result, OperationScope scope)
+        {
+            if (result.Outcome == ContainerOperationResultEnum.Denied && result.Decision != null) return Denied(message, context, scope, result.Decision);
+            if (result.Container != null) state.Touch(result.Container, result.RespIndex);
+            string? nodeBody = result.Backend?.Body;
+            if (result.Outcome == ContainerOperationResultEnum.BackendRejected && !String.IsNullOrEmpty(nodeBody))
+            {
+                return ToolError(message, result.Error, _Surface.Rewriter.RewriteText(nodeBody, state.Containers));
+            }
+
+            return ToolError(message, result.Error ?? "Error", result.Message);
+        }
+
+        private async Task<McpOutcome> CreateAsync(McpMessage message, JsonObject args, OperationScope scope, McpRequestState state, RequestContext context, CancellationToken token)
+        {
+            string? name = RestPayload.GetString(args, "name") ?? RestPayload.GetString(args, "container");
+            if (String.IsNullOrEmpty(name)) return ToolError(message, "BadRequest", "name is required.");
+            JsonObject body = new JsonObject();
+            JsonNode? tags = RestPayload.Get(args, "tags");
+            if (tags != null) body["Tags"] = tags.DeepClone();
+            JsonNode? ttl = RestPayload.Get(args, "defaultTtlSeconds");
+            if (ttl != null) body["DefaultTtlSeconds"] = ttl.DeepClone();
+            ContainerOperationResult created = await _Surface.Provisioning.CreateAsync(context, name, RestPayload.ToText(body), scope, token).ConfigureAwait(false);
+            if (!created.IsSuccess || created.Container == null) return Failure(message, state, context, created, scope);
+            state.Touch(created.Container);
+            string json = _Containers.ContainerJson(created.Backend?.Body, created.Container, null, state);
+            return ToolResult(message, JsonNode.Parse(json)!);
+        }
+
+        private async Task<McpOutcome> DeleteAsync(McpMessage message, JsonObject args, OperationScope scope, McpRequestState state, RequestContext context, CancellationToken token)
+        {
+            string? name = RestPayload.GetString(args, "container");
+            if (String.IsNullOrEmpty(name)) return ToolError(message, "BadRequest", "container is required.");
+            JsonValue? forceValue = RestPayload.Get(args, "force") as JsonValue;
+            bool force = forceValue != null && forceValue.GetValueKind() == JsonValueKind.True;
+            FrontendContainer? existing = await _Surface.Namespace.ResolveAsync(context.TenantId!, name, token).ConfigureAwait(false);
+            if (existing != null) state.Touch(existing);
+            ContainerOperationResult deleted = await _Surface.Provisioning.DeleteAsync(context, name, force, scope, token).ConfigureAwait(false);
+            if (!deleted.IsSuccess) return Failure(message, state, context, deleted, scope);
+            JsonObject result = new JsonObject();
+            result["Deleted"] = true;
+            return ToolResult(message, result);
+        }
+
+        private async Task<McpOutcome> ListAsync(McpMessage message, JsonObject args, OperationScope scope, McpRequestState state, RequestContext context, CancellationToken token)
+        {
+            AuthorizationDecision decision = await AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
+            if (!decision.IsPermitted) return Denied(message, context, scope, decision);
+            foreach (KeyValuePair<string, JsonNode?> property in args)
+            {
+                if (!_ListArguments.Contains(property.Key)) return ToolError(message, "BadRequest", "Arguments have unexpected property '" + property.Key + "'.");
+            }
+
+            ContainerListQuery query = new ContainerListQuery();
+            string? problem = query.FromBody(args, _Surface.Options.MaxListResults);
+            if (problem != null) return ToolError(message, "BadRequest", problem);
+            ContainerListPage page = await _Containers.ListPageAsync(state, context, decision, query, token).ConfigureAwait(false);
+            if (page.Page == null) return ToolError(message, page.Error, page.Message ?? "The list could not be built.");
+            return ToolResult(message, page.Page);
+        }
+
+        private async Task<McpOutcome> SearchAsync(McpMessage message, JsonObject args, OperationScope scope, McpRequestState state, RequestContext context, CancellationToken token)
+        {
+            AuthorizationDecision decision = await AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
+            if (!decision.IsPermitted) return Denied(message, context, scope, decision);
+            bool valid;
+            List<string>? names = RestPayload.GetStrings(args, "containers", out valid);
+            if (!valid) return ToolError(message, "BadRequest", "containers must be an array of strings.");
+            if (names != null && names.Count > _MaxNames) return ToolError(message, "BadRequest", "containers accepts at most 1000 names.");
+            List<FrontendContainer> all = await _Surface.TenantContainersAsync(context.TenantId!, token).ConfigureAwait(false);
+            List<FrontendContainer> readable = await _Surface.PermittedAsync(context, decision.Bypass, all, ResourceTypeEnum.Object, OperationTypeEnum.Read, false, token).ConfigureAwait(false);
+            List<FrontendContainer> selected = ContainerSelection.Select(readable, names);
+            if (selected.Count == 0) return Denied(message, context, scope, _Surface.RecordDenial(context, scope, "the caller can read none of the named containers"));
+            if (selected.Count > _MaxNames) return ToolError(message, "TooManyContainers", "The search would span more than 1000 containers; name at most 1000 in containers.");
+            RestPayload.Set(args, "containers", Backends(state, selected));
+            CapMax(args);
+            return McpOutcome.Send(McpReplyPlanEnum.Json);
+        }
+
+        private async Task<McpOutcome> AnalyticsAsync(McpMessage message, JsonObject args, McpRequestState state, RequestContext context, CancellationToken token)
+        {
+            OperationScope view = OperationScopeMap.ClassifyAnalyticsView(RestPayload.GetString(args, "view"));
+            if (!view.IsMapped)
+            {
+                AuthorizationDecision unmapped = await AuthorizeAsync(context, OperationScopeMap.Unmapped, null, token).ConfigureAwait(false);
+                return Denied(message, context, OperationScopeMap.Unmapped, unmapped);
+            }
+
+            if (view.Gate == OperationGateEnum.SystemOnly)
+            {
+                AuthorizationDecision system = await AuthorizeAsync(context, view, null, token).ConfigureAwait(false);
+                if (!system.IsPermitted) return Denied(message, context, view, system);
+                return McpOutcome.Send(McpReplyPlanEnum.None);
+            }
+
+            List<FrontendContainer> all = await _Surface.TenantContainersAsync(context.TenantId!, token).ConfigureAwait(false);
+            List<FrontendContainer> readable = await _Surface.PermittedAsync(context, RestSurface.BypassOf(context), all, view.ResourceType, view.OperationType, view.IsAdminClass, token).ConfigureAwait(false);
+            FrontendContainer? single = null;
+            string? singleName = RestPayload.GetString(args, "container");
+            if (!String.IsNullOrEmpty(singleName))
+            {
+                single = ContainerSelection.Find(all, singleName);
+                AuthorizationDecision one = await AuthorizeAsync(context, view, single?.Id, token).ConfigureAwait(false);
+                if (!one.IsPermitted) return Denied(message, context, view, one);
+                if (single == null) return ToolError(message, "NotFound", "The container does not exist.");
+            }
+
+            bool valid;
+            List<string>? names = RestPayload.GetStrings(args, "containers", out valid);
+            if (!valid) return ToolError(message, "BadRequest", "containers must be an array of strings.");
+            List<FrontendContainer> selected;
+            if (names != null && names.Count > 0) selected = ContainerSelection.Select(readable, names);
+            else if (single != null) selected = new List<FrontendContainer> { single };
+            else selected = readable;
+
+            if (selected.Count == 0) return Denied(message, context, view, _Surface.RecordDenial(context, view, "the caller can read analytics for none of the named containers"));
+            if (selected.Count > _MaxNames) return ToolError(message, "TooManyContainers", "Name at most 1000 containers in containers.");
+            if (single == null)
+            {
+                AuthorizationDecision first = await AuthorizeAsync(context, view, selected[0].Id, token).ConfigureAwait(false);
+                if (!first.IsPermitted) return Denied(message, context, view, first);
+            }
+
+            RestPayload.Set(args, "containers", Backends(state, selected));
+            if (single != null)
+            {
+                state.Touch(single);
+                RestPayload.Set(args, "container", single.BackendName);
+            }
+
+            return McpOutcome.Send(McpReplyPlanEnum.Json);
+        }
+
+        private async Task<McpOutcome> BackupCreateAsync(McpMessage message, JsonObject args, OperationScope scope, McpRequestState state, RequestContext context, CancellationToken token)
+        {
+            string? name = RestPayload.GetString(args, "container");
+            if (String.IsNullOrEmpty(name))
+            {
+                AuthorizationDecision node = await AuthorizeAsync(context, RestCollectionRoutes.NodeBackupScope, null, token).ConfigureAwait(false);
+                if (!node.IsPermitted) return Denied(message, context, RestCollectionRoutes.NodeBackupScope, node);
+                return McpOutcome.Send(McpReplyPlanEnum.None);
+            }
+
+            List<FrontendContainer> all = await _Surface.TenantContainersAsync(context.TenantId!, token).ConfigureAwait(false);
+            FrontendContainer? container = ContainerSelection.Find(all, name);
+            AuthorizationDecision decision = await AuthorizeAsync(context, scope, container?.Id, token).ConfigureAwait(false);
+            if (!decision.IsPermitted) return Denied(message, context, scope, decision);
+            if (container == null) return ToolError(message, "NotFound", "The container does not exist.");
+            state.Touch(container);
+            RestPayload.Set(args, "container", container.BackendName);
+            return McpOutcome.Send(McpReplyPlanEnum.Json);
+        }
+
+        private async Task<McpOutcome> BackupListAsync(McpMessage message, JsonObject args, OperationScope scope, McpRequestState state, RequestContext context, CancellationToken token)
+        {
+            AuthorizationDecision decision = await AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
+            if (!decision.IsPermitted) return Denied(message, context, scope, decision);
+            bool valid;
+            List<string>? names = RestPayload.GetStrings(args, "containers", out valid);
+            if (!valid) return ToolError(message, "BadRequest", "containers must be an array of strings.");
+            if (names != null && names.Count > _MaxNames) return ToolError(message, "BadRequest", "containers accepts at most 1000 names.");
+            string? singleName = RestPayload.GetString(args, "container");
+            List<FrontendContainer> all = await _Surface.TenantContainersAsync(context.TenantId!, token).ConfigureAwait(false);
+            List<FrontendContainer> readable = await _Surface.PermittedAsync(context, decision.Bypass, all, ResourceTypeEnum.Backup, OperationTypeEnum.Read, true, token).ConfigureAwait(false);
+            List<FrontendContainer> selected = ContainerSelection.Select(readable, names);
+            if (!String.IsNullOrEmpty(singleName))
+            {
+                FrontendContainer? single = ContainerSelection.Find(readable, singleName);
+                List<FrontendContainer> narrowed = new List<FrontendContainer>();
+                if (single != null && selected.Contains(single)) narrowed.Add(single);
+                selected = narrowed;
+            }
+
+            if (selected.Count == 0) return ToolResult(message, EmptyPage(RestPayload.GetInt(args, "maxResults")));
+            if (selected.Count > _MaxNames) return ToolError(message, "TooManyContainers", "Name at most 1000 containers.");
+            RestPayload.Set(args, "containers", Backends(state, selected));
+            RestPayload.Remove(args, "container");
+            CapMax(args);
+            return McpOutcome.Send(McpReplyPlanEnum.Json);
+        }
+
+        private async Task<McpOutcome> BackupByIdAsync(McpMessage message, JsonObject args, OperationScope scope, McpRequestState state, RequestContext context, CancellationToken token)
+        {
+            string? id = RestPayload.GetString(args, "backupId");
+            if (String.IsNullOrEmpty(id)) return ToolError(message, "BadRequest", "backupId is required.");
+            BackendResult read = await _Surface.Node.SendAsync(HttpMethod.Get, "/v1.0/backups/" + Uri.EscapeDataString(id), null, "backup.read", token).ConfigureAwait(false);
+            if (read.Outcome == BackendOutcomeEnum.NotFound) return ToolError(message, "NotFound", "The backup does not exist.");
+            if (read.Outcome == BackendOutcomeEnum.Unavailable) return ToolError(message, "BackendUnavailable", "The node did not answer.");
+            if (!read.IsSuccess) return ToolError(message, null, _Surface.Rewriter.RewriteText(read.Body ?? ("The node answered " + read.StatusCode + "."), state.Containers));
+
+            JsonObject? backup = null;
+            try
+            {
+                backup = String.IsNullOrEmpty(read.Body) ? null : JsonNode.Parse(read.Body) as JsonObject;
+            }
+            catch (JsonException)
+            {
+                backup = null;
+            }
+
+            if (backup == null) return ToolError(message, "BadGateway", "The node's backup record could not be read.");
+            string? backendName = RestPayload.GetString(backup, "ContainerName");
+            FrontendContainer? container = String.IsNullOrEmpty(backendName) ? null : await _Surface.Namespace.ResolveBackendAsync(context.TenantId!, backendName, token).ConfigureAwait(false);
+            if (container == null)
+            {
+                if (!String.IsNullOrEmpty(backendName) || !context.IsAdmin) return ToolError(message, "NotFound", "The backup does not exist.");
+                AuthorizationDecision node = await AuthorizeAsync(context, RestCollectionRoutes.NodeBackupScope, null, token).ConfigureAwait(false);
+                if (!node.IsPermitted) return ToolError(message, "NotFound", "The backup does not exist.");
+                return McpOutcome.Send(McpReplyPlanEnum.None);
+            }
+
+            AuthorizationDecision decision = await AuthorizeAsync(context, scope, container.Id, token).ConfigureAwait(false);
+            if (!decision.IsPermitted) return Denied(message, context, scope, decision);
+            state.Touch(container);
+            if (!String.Equals(message.ToolName, "pepperx_backup_restore", StringComparison.Ordinal)) return McpOutcome.Send(McpReplyPlanEnum.Json);
+
+            string? source = RestPayload.GetString(args, "sourceContainer");
+            if (!String.IsNullOrEmpty(source))
+            {
+                if (!String.Equals(source, container.Name, StringComparison.Ordinal)) return ToolError(message, "BadRequest", "sourceContainer must name the backup's container.");
+                RestPayload.Set(args, "sourceContainer", container.BackendName);
+            }
+
+            string? target = RestPayload.GetString(args, "targetContainer");
+            if (!String.IsNullOrEmpty(target))
+            {
+                FrontendContainer? into = await _Surface.Namespace.ResolveAsync(context.TenantId!, target, token).ConfigureAwait(false);
+                if (into == null)
+                {
+                    ContainerOperationResult created = await _Surface.Provisioning.CreateAsync(context, target, null, null, token).ConfigureAwait(false);
+                    if (!created.IsSuccess || created.Container == null) return Failure(message, state, context, created, ContainerProvisioningService.CreateScope);
+                    into = created.Container;
+                }
+
+                AuthorizationDecision intoDecision = await AuthorizeAsync(context, scope, into.Id, token).ConfigureAwait(false);
+                if (!intoDecision.IsPermitted) return Denied(message, context, scope, intoDecision);
+                state.Touch(into);
+                RestPayload.Set(args, "targetContainer", into.BackendName);
+            }
+
+            return McpOutcome.Send(McpReplyPlanEnum.Json);
+        }
+
+        private async Task<McpOutcome> ContainerToolAsync(McpMessage message, JsonObject args, OperationScope scope, McpRequestState state, RequestContext context, CancellationToken token)
+        {
+            string? name = RestPayload.GetString(args, "container");
+            if (String.IsNullOrEmpty(name)) return ToolError(message, "BadRequest", "container is required.");
+            string tenantId = context.TenantId!;
+            List<OperationScope> scopes = new List<OperationScope>();
+            if (scope.IsPayloadDependent)
+            {
+                if (String.Equals(scope.RequestType, "Command", StringComparison.Ordinal)) scopes.Add(RestPayload.ClassifyCommand(args));
+                else scopes.AddRange(RestPayload.ClassifyTransaction(args));
+                foreach (OperationScope s in scopes)
+                {
+                    if (!s.IsMapped)
+                    {
+                        AuthorizationDecision unmapped = await AuthorizeAsync(context, OperationScopeMap.Unmapped, null, token).ConfigureAwait(false);
+                        return Denied(message, context, OperationScopeMap.Unmapped, unmapped);
+                    }
+                }
+            }
+            else
+            {
+                scopes.Add(scope);
+            }
+
+            FrontendContainer? container = await _Surface.Namespace.ResolveAsync(tenantId, name, token).ConfigureAwait(false);
+            if (container == null)
+            {
+                if (scope.IsPayloadDependent && Writes(scopes) && ContainerNameRules.IsValidName(name))
+                {
+                    // The command tools create their container on the first write, as PepperX and RESP do (W7.2).
+                    ContainerOperationResult created = await _Surface.Provisioning.CreateAsync(context, name, null, null, token).ConfigureAwait(false);
+                    container = created.IsSuccess ? created.Container : null;
+                    if (container == null && created.Outcome == ContainerOperationResultEnum.Conflict) container = await _Surface.Namespace.ResolveAsync(tenantId, name, token).ConfigureAwait(false);
+                    if (container == null) return Failure(message, state, context, created, ContainerProvisioningService.CreateScope);
+                }
+                else
+                {
+                    AuthorizationDecision missing = await AuthorizeAsync(context, scopes[0], null, token).ConfigureAwait(false);
+                    if (!missing.IsPermitted) return Denied(message, context, scopes[0], missing);
+                    return ToolError(message, "NotFound", "The container does not exist.");
+                }
+            }
+
+            int? respIndex = scope.ResourceType == ResourceTypeEnum.Container ? await _Surface.RespIndexes.GetIndexAsync(tenantId, container.Id, token).ConfigureAwait(false) : null;
+            state.Touch(container, respIndex);
+            HashSet<string> checkedScopes = new HashSet<string>(StringComparer.Ordinal);
+            foreach (OperationScope s in scopes)
+            {
+                if (!checkedScopes.Add(s.ResourceType + ":" + s.OperationType)) continue;
+                AuthorizationDecision decision = await AuthorizeAsync(context, s, container.Id, token).ConfigureAwait(false);
+                if (!decision.IsPermitted) return Denied(message, context, s, decision);
+            }
+
+            RestPayload.Set(args, "container", container.BackendName);
+            bool tenantData = scope.IsPayloadDependent || String.Equals(message.ToolName, "pepperx_object_read", StringComparison.Ordinal);
+            return McpOutcome.Send(tenantData ? McpReplyPlanEnum.ErrorsOnly : McpReplyPlanEnum.Json);
+        }
+
+        private static JsonArray Backends(McpRequestState state, List<FrontendContainer> containers)
+        {
+            JsonArray backends = new JsonArray();
+            foreach (FrontendContainer container in containers)
+            {
+                state.Touch(container);
+                backends.Add(container.BackendName);
+            }
+
+            return backends;
+        }
+
+        private void CapMax(JsonObject args)
+        {
+            int? max = RestPayload.GetInt(args, "maxResults");
+            if (max != null && max.Value > _Surface.Options.MaxListResults) RestPayload.Set(args, "maxResults", _Surface.Options.MaxListResults);
+        }
+
+        private static bool Writes(List<OperationScope> scopes)
+        {
+            foreach (OperationScope s in scopes)
+            {
+                if (s.OperationType != OperationTypeEnum.Read) return true;
+            }
+
+            return false;
+        }
+
+        private JsonObject EmptyPage(int? maxResults)
+        {
+            JsonObject page = new JsonObject();
+            page["Success"] = true;
+            page["StartUtc"] = DateTime.UtcNow;
+            page["EndUtc"] = DateTime.UtcNow;
+            page["MaxResults"] = Math.Clamp(maxResults ?? 100, 1, _Surface.Options.MaxListResults);
+            page["ContinuationToken"] = null;
+            page["EndOfResults"] = true;
+            page["TotalRecords"] = 0;
+            page["RecordsRemaining"] = 0;
+            page["Objects"] = new JsonArray();
+            return page;
+        }
+    }
+}

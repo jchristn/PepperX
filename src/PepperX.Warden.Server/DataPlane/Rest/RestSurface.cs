@@ -204,11 +204,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         public async Task<List<FrontendContainer>> PermittedAsync(RequestContext context, string? bypass, List<FrontendContainer> containers, ResourceTypeEnum resourceType, OperationTypeEnum operation, bool adminClass, CancellationToken token)
         {
             if (bypass != null || containers.Count == 0) return containers;
-            PepperX.Warden.Core.Security.AuthenticationContext auth = context.Authentication;
-            if (auth.PrincipalType == null || String.IsNullOrEmpty(context.TenantId)) return new List<FrontendContainer>();
-            string? principalId = auth.PrincipalType == PrincipalTypeEnum.Credential ? (auth.Credential?.Id ?? auth.PrincipalId) : (auth.User?.Id ?? auth.PrincipalId);
-            if (String.IsNullOrEmpty(principalId)) return new List<FrontendContainer>();
-            EffectivePermissionSet set = await Authorization.Resolver.ResolveAsync(context.TenantId, auth.PrincipalType.Value, principalId, token).ConfigureAwait(false);
+            EffectivePermissionSet? set = await PermissionsAsync(context, token).ConfigureAwait(false);
+            if (set == null) return new List<FrontendContainer>();
             List<string> ids = new List<string>();
             foreach (FrontendContainer container in containers) ids.Add(container.Id);
             HashSet<string> permitted = new HashSet<string>(PermissionEvaluator.Filter(set, resourceType, operation, ids, adminClass), StringComparer.Ordinal);
@@ -219,6 +216,23 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// The caller's effective permissions in its tenant (W5), from the resolver's cache.
+        /// </summary>
+        /// <param name="context">Request, authenticated, with its tenant.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The set, or null when the request has no principal or no tenant.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
+        public async Task<EffectivePermissionSet?> PermissionsAsync(RequestContext context, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            PepperX.Warden.Core.Security.AuthenticationContext auth = context.Authentication;
+            if (auth.PrincipalType == null || String.IsNullOrEmpty(context.TenantId)) return null;
+            string? principalId = auth.PrincipalType == PrincipalTypeEnum.Credential ? (auth.Credential?.Id ?? auth.PrincipalId) : (auth.User?.Id ?? auth.PrincipalId);
+            if (String.IsNullOrEmpty(principalId)) return null;
+            return await Authorization.Resolver.ResolveAsync(context.TenantId, auth.PrincipalType.Value, principalId, token).ConfigureAwait(false);
         }
 
         /// <summary>
