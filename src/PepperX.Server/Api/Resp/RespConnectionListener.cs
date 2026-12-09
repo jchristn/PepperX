@@ -15,7 +15,8 @@ namespace PepperX.Server.Api.Resp
 
     /// <summary>
     /// The RESP TCP listener: accepts connections, reads an optional PROXY protocol v2 header from trusted proxies,
-    /// and parses requests straight from a pooled receive buffer with <see cref="RespRequestParser"/>.
+    /// and parses requests straight from a pooled receive buffer with <see cref="RespRequestReader"/>. The rest of a
+    /// large bulk string is received straight into its argument.
     /// </summary>
     /// <remarks>
     /// Replaces RedisRespServer's listener on the hot path (REDIS_PERFORMANCE_COMPARISON.md, gaps G-P1 to G-P3).
@@ -58,6 +59,10 @@ namespace PepperX.Server.Api.Resp
 
         private const int InitialBufferBytes = 16 * 1024;
         private const int RetainedBufferBytes = 64 * 1024;
+
+        // The rest of a bulk string at least this long is received straight into its argument; a shorter rest is
+        // received through the buffer, so its CRLF and the next requests come in the same read.
+        private const int DirectReceiveBytes = 8 * 1024;
 
         private readonly int _Port;
         private readonly ProxyProtocolSettings _Proxy;
@@ -236,6 +241,7 @@ namespace PepperX.Server.Api.Resp
         private async Task ReadLoopAsync(RespConnection connection, byte[] initial, CancellationToken token)
         {
             Socket socket = connection.TcpClient.Client;
+            RespRequestReader reader = new RespRequestReader();
             byte[] buffer = ArrayPool<byte>.Shared.Rent(Math.Max(InitialBufferBytes, initial.Length));
             int start = 0;
             int end = 0;
@@ -247,7 +253,6 @@ namespace PepperX.Server.Api.Resp
                     end = initial.Length;
                 }
 
-                long needed = 0;
                 while (_Listening)
                 {
                     {
@@ -255,10 +260,9 @@ namespace PepperX.Server.Api.Resp
                         bool parsed = false;
                         while (start < end)
                         {
-                            RespParseStatusEnum status = RespRequestParser.TryParse(
+                            RespParseStatusEnum status = reader.TryRead(
                                 new ReadOnlySpan<byte>(buffer, start, end - start),
-                                out List<byte[]> args, out int consumed, out needed, out string? error);
-                            if (status == RespParseStatusEnum.Incomplete) break;
+                                out List<byte[]>? args, out int consumed, out string? error);
                             if (status == RespParseStatusEnum.Error)
                             {
                                 // As Redis does: answer with the protocol error, after every earlier reply, and close.
@@ -276,10 +280,10 @@ namespace PepperX.Server.Api.Resp
                                 return;
                             }
                             start += consumed;
-                            needed = 0;
-                            if (args.Count > 0)
+                            if (status == RespParseStatusEnum.Incomplete) break;
+                            if (args!.Count > 0)
                             {
-                                Request?.Invoke(connection, args, consumed);
+                                Request?.Invoke(connection, args, reader.RequestBytes);
                                 parsed = true;
                             }
                         }
@@ -297,14 +301,26 @@ namespace PepperX.Server.Api.Resp
                         }
                     }
 
-                    // Make room: slide the partial request to the front, then grow to what it needs.
-                    int pending = end - start;
-                    long want = Math.Max(needed, (long)pending + 1);
-                    if (want > RespRequestParser.MaxBulkBytes + 1024) return;
-                    if (want > buffer.Length)
+                    int read;
+                    if (start == end && reader.PendingBulk.Length >= DirectReceiveBytes)
                     {
-                        int size = (int)Math.Min(Math.Max(want, (long)buffer.Length * 2), Array.MaxLength);
-                        byte[] grown = ArrayPool<byte>.Shared.Rent(size);
+                        // The rest of a large bulk string goes from the socket straight into its argument, which the
+                        // reader allocated at its final size: no receive buffer grows to the value's size and no copy
+                        // is made out of one. Its CRLF, and whatever follows, arrive through the buffer.
+                        read = await socket.ReceiveAsync(reader.PendingBulk, SocketFlags.None, token).ConfigureAwait(false);
+                        if (read == 0) return;
+                        reader.AdvanceBulk(read);
+                        continue;
+                    }
+
+                    // Make room: slide the unread bytes to the front, and grow only when the buffer is full of them.
+                    // The reader takes every byte of a bulk string as it arrives, so only a length line or an inline
+                    // command (each bounded by the reader) can be pending here.
+                    int pending = end - start;
+                    if (pending == buffer.Length)
+                    {
+                        if (buffer.Length > RespRequestParser.MaxInlineBytes) return;
+                        byte[] grown = ArrayPool<byte>.Shared.Rent(buffer.Length * 2);
                         Buffer.BlockCopy(buffer, start, grown, 0, pending);
                         ArrayPool<byte>.Shared.Return(buffer);
                         buffer = grown;
@@ -318,7 +334,7 @@ namespace PepperX.Server.Api.Resp
                         end = pending;
                     }
 
-                    int read = await socket.ReceiveAsync(new Memory<byte>(buffer, end, buffer.Length - end), SocketFlags.None, token).ConfigureAwait(false);
+                    read = await socket.ReceiveAsync(new Memory<byte>(buffer, end, buffer.Length - end), SocketFlags.None, token).ConfigureAwait(false);
                     if (read == 0) return;
                     end += read;
                 }

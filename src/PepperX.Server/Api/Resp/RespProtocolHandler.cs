@@ -707,7 +707,7 @@ namespace PepperX.Server.Api.Resp
 
         private async ValueTask<CommandReply> RunDataTypeAsync(IReadOnlyList<byte[]> args, RespConnectionState state, bool inExec, CancellationToken token)
         {
-            DataTypeCommand command = DataTypeCommandParser.Parse(ToMemory(args));
+            DataTypeCommand command = DataTypeCommandParser.Parse(ToMemory(args), true);
             DataTypeContext context = await ContextAsync(state, token).ConfigureAwait(false);
             context.CanBlock = !inExec;
             CommandReply reply = await command.ExecuteAsync(_Engine, context, token).ConfigureAwait(false);
@@ -942,7 +942,7 @@ namespace PepperX.Server.Api.Resp
 
                 try
                 {
-                    DataTypeCommand command = DataTypeCommandParser.Parse(ToMemory(q));
+                    DataTypeCommand command = DataTypeCommandParser.Parse(ToMemory(q), true);
                     DataTypeContext context = await ContextAsync(state, database, containerName, token).ConfigureAwait(false);
                     context.CanBlock = false;
                     slotEntry.Add(entries.Count);

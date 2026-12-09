@@ -97,6 +97,19 @@ namespace PepperX.Core.DataTypes.Parsing
         }
 
         /// <summary>
+        /// Parse a command whose arguments are whole arrays the command may keep (see
+        /// <see cref="CommandArguments.OwnsArrays"/>): stored values are taken without a copy.
+        /// </summary>
+        /// <param name="args">Arguments, index 0 being the command name.</param>
+        /// <param name="ownsArrays">True when nothing else keeps, reuses, or changes the arrays behind the arguments.</param>
+        /// <returns>The parsed command.</returns>
+        /// <exception cref="CommandException">Unknown command, wrong arity, or invalid arguments, with Redis's text.</exception>
+        public static DataTypeCommand Parse(IReadOnlyList<ReadOnlyMemory<byte>> args, bool ownsArrays)
+        {
+            return Parse(new CommandArguments(args, ownsArrays));
+        }
+
+        /// <summary>
         /// Parse a command given as text arguments (UTF-8).
         /// </summary>
         /// <param name="args">Arguments, index 0 being the command name.</param>

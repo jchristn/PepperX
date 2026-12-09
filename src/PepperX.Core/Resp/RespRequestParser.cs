@@ -6,7 +6,9 @@ namespace PepperX.Core.Resp
     /// <summary>
     /// Parses client requests straight from the receive buffer: a RESP array of bulk strings (what every client
     /// library sends) or an inline command (a plain-text line, as <c>telnet</c> and <c>redis-benchmark</c>'s
-    /// <c>PING_INLINE</c> send). Each argument is copied once, into its own array; nothing else is allocated.
+    /// <c>PING_INLINE</c> send). Each argument is copied once, into its own array allocated uninitialized; nothing
+    /// else is allocated. A connection's read loop uses <see cref="RespRequestReader"/>, which keeps a partly
+    /// received request instead of parsing it again on every read.
     /// </summary>
     public static class RespRequestParser
     {
@@ -101,7 +103,9 @@ namespace PepperX.Core.Resp
                     error = "Protocol error: invalid bulk length";
                     return RespParseStatusEnum.Error;
                 }
-                list.Add(buffer.Slice(pos, (int)length).ToArray());
+                byte[] arg = length == 0 ? Array.Empty<byte>() : GC.AllocateUninitializedArray<byte>((int)length);
+                buffer.Slice(pos, (int)length).CopyTo(arg);
+                list.Add(arg);
                 pos = (int)end;
             }
 
@@ -110,7 +114,17 @@ namespace PepperX.Core.Resp
             return RespParseStatusEnum.Complete;
         }
 
-        private static RespParseStatusEnum ReadLineNumber(ReadOnlySpan<byte> buffer, ref int pos, out long value, string what, int maxLine, out string? error)
+        /// <summary>
+        /// Read a CRLF-terminated decimal number starting at <paramref name="pos"/> (after its type byte).
+        /// </summary>
+        /// <param name="buffer">Bytes.</param>
+        /// <param name="pos">Start of the digits; on success, the byte after the line.</param>
+        /// <param name="value">The number.</param>
+        /// <param name="what">Error text after "Protocol error: ".</param>
+        /// <param name="maxLine">Longest line accepted before the line end arrives.</param>
+        /// <param name="error">Protocol error text.</param>
+        /// <returns>Status.</returns>
+        internal static RespParseStatusEnum ReadLineNumber(ReadOnlySpan<byte> buffer, ref int pos, out long value, string what, int maxLine, out string? error)
         {
             value = 0;
             error = null;

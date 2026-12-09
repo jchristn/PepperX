@@ -121,7 +121,7 @@ namespace PepperX.Core.Memory
         {
             _Payload = payload ?? throw new ArgumentNullException(nameof(payload));
             _Length = payload.Length;
-            _ValueBytes = MemoryAccountant.StringValueBytes(payload.Length, payload.SegmentCount);
+            _ValueBytes = MemoryAccountant.StringValueBytes(payload.Length);
         }
 
         /// <summary>

@@ -141,7 +141,7 @@ namespace PepperX.Core.DataTypes.Strings
 
         private static DataTypeCommand ParseSet(CommandArguments args, DataTypeCommandSpec spec)
         {
-            StringSetRequest request = new StringSetRequest { Key = args.Key(1), Value = args.Bytes(2) };
+            StringSetRequest request = new StringSetRequest { Key = args.Key(1), Value = args.Take(2) };
             ExpirationKindEnum kind = ExpirationKindEnum.None;
             int expireIndex = -1;
             for (int j = 3; j < args.Count; j++)
@@ -192,7 +192,7 @@ namespace PepperX.Core.DataTypes.Strings
 
         private static DataTypeCommand ParseSetNx(CommandArguments args, DataTypeCommandSpec spec)
         {
-            StringSetRequest request = new StringSetRequest { Key = args.Key(1), Value = args.Bytes(2), Condition = StringConditionEnum.IfNotExists };
+            StringSetRequest request = new StringSetRequest { Key = args.Key(1), Value = args.Take(2), Condition = StringConditionEnum.IfNotExists };
             return new DataTypeCommand<StringSetRequest, StringSetResult>(spec, request,
                 (e, c, r, t) => e.StringSetAsync(c, r, t), StringReplies.SetIfNotExists);
         }
@@ -203,7 +203,7 @@ namespace PepperX.Core.DataTypes.Strings
             StringSetRequest request = new StringSetRequest
             {
                 Key = args.Key(1),
-                Value = args.Bytes(3),
+                Value = args.Take(3),
                 Expiration = PositiveExpiration(args, 2, kind, spec.Name)
             };
             return new DataTypeCommand<StringSetRequest, StringSetResult>(spec, request,
@@ -256,7 +256,7 @@ namespace PepperX.Core.DataTypes.Strings
 
         private static DataTypeCommand ParseGetSet(CommandArguments args, DataTypeCommandSpec spec)
         {
-            StringSetRequest request = new StringSetRequest { Key = args.Key(1), Value = args.Bytes(2), ReturnOldValue = true };
+            StringSetRequest request = new StringSetRequest { Key = args.Key(1), Value = args.Take(2), ReturnOldValue = true };
             return new DataTypeCommand<StringSetRequest, StringSetResult>(spec, request,
                 (e, c, r, t) => e.StringSetAsync(c, r, t), StringReplies.Set);
         }
@@ -344,7 +344,7 @@ namespace PepperX.Core.DataTypes.Strings
 
         private static DataTypeCommand ParseAppend(CommandArguments args, DataTypeCommandSpec spec)
         {
-            StringAppendRequest request = new StringAppendRequest { Key = args.Key(1), Value = args.Bytes(2) };
+            StringAppendRequest request = new StringAppendRequest { Key = args.Key(1), Value = args.Take(2) };
             return new DataTypeCommand<StringAppendRequest, CountResult>(spec, request,
                 (e, c, r, t) => e.StringAppendAsync(c, r, t), StringReplies.Append);
         }
@@ -559,7 +559,7 @@ namespace PepperX.Core.DataTypes.Strings
             List<StringKeyValue> entries = new List<StringKeyValue>(count);
             for (int i = 0; i < count; i++)
             {
-                entries.Add(new StringKeyValue { Key = args.Key(start + i * 2), Value = args.Bytes(start + i * 2 + 1) });
+                entries.Add(new StringKeyValue { Key = args.Key(start + i * 2), Value = args.Take(start + i * 2 + 1) });
             }
             return entries;
         }
