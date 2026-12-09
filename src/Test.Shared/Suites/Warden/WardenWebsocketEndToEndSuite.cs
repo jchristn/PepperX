@@ -561,6 +561,7 @@ namespace Test.Shared.Suites.Warden
             foreach (string frame in client.Frames)
             {
                 Check.False(frame.Contains("wx-", StringComparison.Ordinal), "no backend name in any frame: " + frame);
+                Check.False(frame.Contains("ctr_", StringComparison.Ordinal), "no backend container ID in any frame: " + frame);
             }
         }
     }

@@ -1858,7 +1858,8 @@ routes are anonymous. Credential headers are removed before the request reaches 
 **Container names are your tenant's own.** Tenant A's `images` and tenant B's `images` are different containers;
 neither tenant can name, list, search, copy from, back up, or see analytics for the other's. Names are rewritten in
 both directions, in paths, query strings, JSON bodies, `x-pepperx-copy-source`, response headers, and error
-messages. Container `Id` values are Warden's (`wct_...`), and `RespDatabaseIndex` is your tenant's own index.
+messages. Container `Id` values, and the `ContainerId` of object records (an object write's reply included), are
+Warden's (`wct_...`), never the node's `ctr_...`, and `RespDatabaseIndex` is your tenant's own index.
 
 **Every operation is authorized.** Each route needs a permission on the container it names (the OpenAPI document
 lists it as `x-warden-permission`). `/command` and `/transaction` are classified from the body, command by command,

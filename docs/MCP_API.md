@@ -576,7 +576,7 @@ audited. A binding lives `dataPlane.mcpProtocol.sessionTtlSeconds` (3600) withou
 **Container names are your tenant's own.** Tenant A's `images` and tenant B's `images` are different containers;
 neither tenant can name, list, search, back up, or see analytics for the other's. `container` arguments (and
 `containers`, `sourceContainer`, `targetContainer`) are rewritten to the node's names, and results, the JSON text
-block, `structuredContent`, and error messages are rewritten back. Container `Id` values are Warden's (`wct_...`).
+block, `structuredContent`, and error messages are rewritten back. Container `Id` and object `ContainerId` values are Warden's (`wct_...`).
 Results of `pepperx_command`, `pepperx_transaction`, and `pepperx_object_read` are your data and pass as stored;
 only their errors are rewritten.
 

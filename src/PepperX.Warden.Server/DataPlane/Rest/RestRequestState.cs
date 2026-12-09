@@ -24,6 +24,12 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         public string? Origin { get; set; } = null;
 
         /// <summary>
+        /// The container the request addresses, or null: its Warden ID replaces a backend container ID on a reply
+        /// object that names no container (an object write's reply).
+        /// </summary>
+        public RestContainerRef? Target { get; set; } = null;
+
+        /// <summary>
         /// What the transform does with the response.
         /// </summary>
         public RestRewriteModeEnum Mode { get; set; } = RestRewriteModeEnum.None;

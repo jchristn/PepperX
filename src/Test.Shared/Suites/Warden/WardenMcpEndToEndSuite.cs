@@ -420,6 +420,7 @@ namespace Test.Shared.Suites.Warden
         private static void NoLeak(string text, string label)
         {
             Check.False(text.Contains("wx-", StringComparison.Ordinal), label + " never shows a backend name: " + (text.Length > 600 ? text.Substring(0, 600) : text));
+            Check.False(text.Contains("ctr_", StringComparison.Ordinal), label + " never shows a backend container ID: " + (text.Length > 600 ? text.Substring(0, 600) : text));
         }
 
         private static Dictionary<string, string> With(Dictionary<string, string> headers, string session)

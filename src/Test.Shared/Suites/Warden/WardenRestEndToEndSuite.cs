@@ -117,6 +117,7 @@ namespace Test.Shared.Suites.Warden
                 // Objects: the same key in both tenants' images.
                 reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images/object?key=hello.txt", adminA, Text("hello from tenant a"), ct).ConfigureAwait(false);
                 Check.True(reply.Status == 200 || reply.Status == 201, "tenant A writes: " + reply);
+                Check.Equal(imagesA.Id, ContainerIdOf(reply), "the write reply shows Warden's container ID, not the node's: " + reply);
                 reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images/object?key=hello.txt", adminB, Text("tenant b"), ct).ConfigureAwait(false);
                 Check.True(reply.Status == 200 || reply.Status == 201, "tenant B writes: " + reply);
                 reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=hello.txt", adminA, null, ct).ConfigureAwait(false);
@@ -126,6 +127,7 @@ namespace Test.Shared.Suites.Warden
                 reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object/metadata?key=hello.txt", adminA, null, ct).ConfigureAwait(false);
                 Check.Equal(200, reply.Status, "metadata: " + reply);
                 Check.True(reply.Body.Contains("\"ContainerName\":\"images\"", StringComparison.Ordinal), "metadata names the frontend container: " + reply);
+                Check.Equal(imagesA.Id, ContainerIdOf(reply), "metadata shows Warden's container ID: " + reply);
                 reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/archive/object?key=hello.txt", adminB, null, ct).ConfigureAwait(false);
                 Check.Equal(404, reply.Status, "tenant B cannot reach tenant A's archive: " + reply);
                 reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=missing.txt", adminA, null, ct).ConfigureAwait(false);
@@ -229,6 +231,8 @@ namespace Test.Shared.Suites.Warden
                 reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/archive/multipart-uploads/" + uploadId + "/complete", adminA, Json("{\"Parts\":[{\"PartNumber\":1,\"ETag\":\"" + etag + "\"}]}"), ct).ConfigureAwait(false);
                 Check.Equal(200, reply.Status, "complete: " + reply);
                 Check.True(reply.Body.Contains("\"ContainerName\":\"archive\"", StringComparison.Ordinal), "complete names the frontend container: " + reply);
+                string? completed = ContainerIdOf(reply);
+                Check.True(completed == null || completed == archiveA.Id, "complete never shows another container's ID: " + reply);
                 reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/multipart-uploads?key=stolen.txt", adminB, null, ct).ConfigureAwait(false);
                 string uploadB;
                 using (JsonDocument doc = reply.Json()) uploadB = doc.RootElement.GetProperty("UploadId").GetString() ?? String.Empty;
@@ -279,7 +283,7 @@ namespace Test.Shared.Suites.Warden
                     {
                         string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                         Check.True((int)response.StatusCode == 200 || (int)response.StatusCode == 201, "streamed upload: " + (int)response.StatusCode + " " + body);
-                        NoLeak(body, "streamed upload");
+                        NoLeak(body, "streamed upload", true);
                     }
                 }
 
@@ -400,10 +404,21 @@ namespace Test.Shared.Suites.Warden
                     foreach (KeyValuePair<string, IEnumerable<string>> header in response.Headers) sb.Append(header.Key).Append(": ").Append(String.Join(",", header.Value)).Append('\n');
                     foreach (KeyValuePair<string, IEnumerable<string>> header in response.Content.Headers) sb.Append(header.Key).Append(": ").Append(String.Join(",", header.Value)).Append('\n');
                     reply.Headers = sb.ToString();
-                    if (!raw) NoLeak(reply.Body, method + " " + url);
-                    if (!raw) NoLeak(reply.Headers, method + " " + url + " headers");
+                    // The OpenAPI document's examples show PepperX's ID format; it names no container.
+                    bool ids = !url.Contains("/openapi.json", StringComparison.Ordinal);
+                    if (!raw) NoLeak(reply.Body, method + " " + url, ids);
+                    if (!raw) NoLeak(reply.Headers, method + " " + url + " headers", ids);
                     return reply;
                 }
+            }
+        }
+
+        private static string? ContainerIdOf(WardenRestReply reply)
+        {
+            using (JsonDocument doc = reply.Json())
+            {
+                JsonElement id;
+                return doc.RootElement.TryGetProperty("ContainerId", out id) ? id.GetString() : null;
             }
         }
 
@@ -421,9 +436,10 @@ namespace Test.Shared.Suites.Warden
             return value;
         }
 
-        private static void NoLeak(string text, string label)
+        private static void NoLeak(string text, string label, bool ids)
         {
             Check.False(text.Contains("wx-", StringComparison.Ordinal), label + " never shows a backend name: " + (text.Length > 600 ? text.Substring(0, 600) : text));
+            if (ids) Check.False(text.Contains("ctr_", StringComparison.Ordinal), label + " never shows a backend container ID: " + (text.Length > 600 ? text.Substring(0, 600) : text));
         }
 
         private static HttpContent Json(string json)

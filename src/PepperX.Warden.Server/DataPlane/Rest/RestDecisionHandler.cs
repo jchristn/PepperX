@@ -157,7 +157,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             bool error = response.StatusCode >= 400;
             if (state.Mode == RestRewriteModeEnum.ErrorsOnly && !error) return;
             string? text = response.GetBodyText();
-            string result = Surface.Rewriter.RewriteJson(text, state.Containers, !error && state.DropUnmapped);
+            string result = Surface.Rewriter.RewriteJson(text, state.Containers, !error && state.DropUnmapped, state.Target);
             if (!ReferenceEquals(result, text)) response.ReplaceBodyText(result, response.ContentType);
         }
 
@@ -311,7 +311,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             }
 
             int? respIndex = scope.ResourceType == ResourceTypeEnum.Container ? await Surface.RespIndexes.GetIndexAsync(tenantId, container.Id, token).ConfigureAwait(false) : null;
-            state.Touch(container, respIndex);
+            state.Target = state.Touch(container, respIndex);
             HashSet<string> checkedScopes = new HashSet<string>(StringComparer.Ordinal);
             foreach (OperationScope s in scopes)
             {
