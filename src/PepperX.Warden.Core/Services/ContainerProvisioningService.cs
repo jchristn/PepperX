@@ -7,6 +7,7 @@ namespace PepperX.Warden.Core.Services
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
     using SyslogLogging;
 
@@ -412,7 +413,7 @@ namespace PepperX.Warden.Core.Services
         private static ContainerOperationResult Denied(AuthorizationDecision decision, string? name)
         {
             bool hidden = decision.Result == AuthorizationResultEnum.NotFound;
-            return Fail(ContainerOperationResultEnum.Denied, hidden ? 404 : 403, hidden ? "NotFound" : "AuthorizationFailed", hidden ? "Not found." : "Access denied: " + decision.Reason, name, decision);
+            return Fail(ContainerOperationResultEnum.Denied, hidden ? 404 : 403, hidden ? "NotFound" : AuthorizationFailure.DeniedCode, hidden ? "Not found." : "Access denied: " + decision.Reason, name, decision);
         }
 
         private static ContainerOperationResult Exists(string name, AuthorizationDecision decision)

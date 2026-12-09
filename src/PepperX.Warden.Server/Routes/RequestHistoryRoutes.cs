@@ -6,6 +6,7 @@ namespace PepperX.Warden.Server.Routes
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Helpers;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Requests;
     using PepperX.Warden.Core.Responses;
@@ -218,7 +219,7 @@ namespace PepperX.Warden.Server.Routes
             try
             {
                 context = _Context(request.Http);
-                if (context == null || !context.IsAuthenticated) return Error(request, context, 401, "Unauthorized", "Authentication is required.");
+                if (context == null || !context.IsAuthenticated) return Error(request, context, 401, "NotAuthorized", "Authentication is required.");
                 RequestHistoryScope scope = new RequestHistoryScope();
                 scope.System = context.IsAdmin;
                 scope.TenantId = context.TenantId;
@@ -227,11 +228,11 @@ namespace PepperX.Warden.Server.Routes
             }
             catch (EnumerationQueryException ex)
             {
-                return Error(request, context, 400, "BadRequest", ex.Message);
+                return Error(request, context, 400, "BadRequest", ErrorText.Of(ex));
             }
             catch (ArgumentException ex)
             {
-                return Error(request, context, 400, "BadRequest", ex.Message);
+                return Error(request, context, 400, "BadRequest", ErrorText.Of(ex));
             }
             catch (OperationCanceledException)
             {
@@ -239,13 +240,13 @@ namespace PepperX.Warden.Server.Routes
             }
         }
 
-        private static bool ApplyScope(ApiRequest request, RequestHistoryScope scope, RequestHistoryFilter filter, out object? refusal)
+        private bool ApplyScope(ApiRequest request, RequestHistoryScope scope, RequestHistoryFilter filter, out object? refusal)
         {
             refusal = null;
             if (scope.System) return true;
             if (!String.IsNullOrEmpty(filter.TenantId) && !String.Equals(filter.TenantId, scope.TenantId, StringComparison.Ordinal))
             {
-                refusal = Error(request, null, 403, "Forbidden", "Only system administrators may name another tenant.");
+                refusal = Error(request, _Context(request.Http), 403, "Forbidden", "Only system administrators may name another tenant.");
                 return false;
             }
 

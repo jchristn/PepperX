@@ -364,6 +364,7 @@ namespace Test.Shared.Suites.Warden
                     ManagementAnswer invalid = await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "{\"audit\":{\"retentionDays\":0}}", 400, "an invalid value is refused").ConfigureAwait(false);
                     Check.Equal("InvalidSettings", invalid.ErrorCode, "error code");
                     Check.True(invalid.Json.GetProperty("details")[0].GetProperty("field").GetString()!.StartsWith("Audit", StringComparison.Ordinal), "the field is named: " + invalid.Text);
+                    Check.False(invalid.Text.Contains("(Parameter", StringComparison.Ordinal), "no .NET parameter suffix in the message: " + invalid.Text);
                     Check.Equal(100, f.Settings.Audit.RetentionDays, "nothing changed");
                     await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "{\"auth\":{\"tokenEncryptionKey\":\"short\"}}", 400, "a bad key is refused").ConfigureAwait(false);
                     await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "[1]", 400, "a body that is not an object is refused").ConfigureAwait(false);
@@ -434,6 +435,17 @@ namespace Test.Shared.Suites.Warden
                 Check.Equal("TenantHasContainers", refused.ErrorCode, "error code");
                 Check.Equal(1L, refused.Json.GetProperty("details").GetProperty("containerCount").GetInt64(), "the count is reported");
                 Check.NotNull(await f.Server.Database!.Tenants.ReadAsync(a).ConfigureAwait(false), "the tenant is still there");
+
+                // Adopt and release by a caller that is not a system administrator answer the standard denial body.
+                await f.CreateUserAsync(a, "owner@delete.test", false, true).ConfigureAwait(false);
+                Dictionary<string, string> owner = await f.LoginAsync(a, "owner@delete.test").ConfigureAwait(false);
+                ManagementAnswer release = await f.ExpectAsync(HttpMethod.Post, "/v1.0/tenants/" + a + "/containers/" + c.Id + "/release", owner, null, 403, "a tenant administrator cannot release").ConfigureAwait(false);
+                Check.Equal("AuthorizationDenied", release.ErrorCode, "release denial code: " + release.Text);
+                Check.True(release.Json.GetProperty("details").TryGetProperty("requiredPermission", out JsonElement _), "release denial details: " + release.Text);
+                Check.True(!String.IsNullOrEmpty(release.Get("requestId")), "release denial carries the request ID");
+                ManagementAnswer adopt = await f.ExpectAsync(HttpMethod.Post, "/v1.0/tenants/" + a + "/containers/adopt", owner, "{\"backendName\":\"someone-else\",\"name\":\"taken\"}", 403, "a tenant administrator cannot adopt").ConfigureAwait(false);
+                Check.Equal("AuthorizationDenied", adopt.ErrorCode, "adopt denial code: " + adopt.Text);
+                Check.Equal("ContainerAdopt", adopt.Json.GetProperty("details").GetProperty("requestType").GetString(), "adopt denial names the request type: " + adopt.Text);
 
                 await f.ExpectAsync(HttpMethod.Post, "/v1.0/tenants/" + a + "/containers/" + c.Id + "/release", f.AdminKeyHeaders, null, 204, "released").ConfigureAwait(false);
                 Check.True((await f.Backend.Inner.ExistsAsync(c.BackendName).ConfigureAwait(false)).IsSuccess, "a release keeps the backend container");

@@ -6,6 +6,7 @@ namespace PepperX.Warden.Core.Services
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
 
     /// <summary>
@@ -126,7 +127,7 @@ namespace PepperX.Warden.Core.Services
             if (!decision.IsPermitted)
             {
                 bool hidden = decision.Result == AuthorizationResultEnum.NotFound;
-                ContainerOperationResult denied = ContainerOperationResult.Fail(ContainerOperationResultEnum.Denied, hidden ? 404 : 403, hidden ? "NotFound" : "AuthorizationFailed", hidden ? "Not found." : "Access denied: " + decision.Reason);
+                ContainerOperationResult denied = ContainerOperationResult.Fail(ContainerOperationResultEnum.Denied, hidden ? 404 : 403, hidden ? "NotFound" : AuthorizationFailure.DeniedCode, hidden ? "Not found." : "Access denied: " + decision.Reason);
                 denied.Decision = decision;
                 return denied;
             }

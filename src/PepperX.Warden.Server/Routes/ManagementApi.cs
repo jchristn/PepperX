@@ -7,6 +7,7 @@ namespace PepperX.Warden.Server.Routes
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Helpers;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Requests;
     using PepperX.Warden.Core.Responses;
@@ -315,7 +316,7 @@ namespace PepperX.Warden.Server.Routes
             }
             catch (EnumerationQueryException ex)
             {
-                return Error(request, context, 400, "BadRequest", ex.Message);
+                return Error(request, context, 400, "BadRequest", ErrorText.Of(ex));
             }
             catch (JsonException ex)
             {
@@ -323,7 +324,7 @@ namespace PepperX.Warden.Server.Routes
             }
             catch (ArgumentException ex)
             {
-                return Error(request, context, 400, "BadRequest", ex.Message);
+                return Error(request, context, 400, "BadRequest", ErrorText.Of(ex));
             }
             catch (OperationCanceledException)
             {

@@ -269,7 +269,8 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal(400, await StatusAsync(http, HttpMethod.Get, url + "?continuationToken=" + bEntry.Id, "a").ConfigureAwait(false), "another tenant's token");
                     Check.Equal(1000, (await JsonAsync(http, HttpMethod.Get, url + "?maxResults=5000", "a", 200).ConfigureAwait(false)).GetProperty("maxResults").GetInt32(), "clamped to 1000");
 
-                    Check.Equal(403, await StatusAsync(http, HttpMethod.Get, url + "?tenantId=ten_b", "a").ConfigureAwait(false), "a tenant cannot name another tenant");
+                    JsonElement foreign = await JsonAsync(http, HttpMethod.Get, url + "?tenantId=ten_b", "a", 403).ConfigureAwait(false);
+                    Check.True(!String.IsNullOrEmpty(foreign.GetProperty("requestId").GetString()), "the 403 for another tenant carries the request ID: " + foreign);
                     Check.Equal(5L, (await JsonAsync(http, HttpMethod.Get, url + "?tenantId=ten_a", "a", 200).ConfigureAwait(false)).GetProperty("totalRecords").GetInt64(), "naming its own tenant is fine");
                     Check.Equal(7L, (await JsonAsync(http, HttpMethod.Get, url, "admin", 200).ConfigureAwait(false)).GetProperty("totalRecords").GetInt64(), "administrator sees every tenant");
                     Check.Equal(1L, (await JsonAsync(http, HttpMethod.Get, url + "?tenantId=ten_b", "admin", 200).ConfigureAwait(false)).GetProperty("totalRecords").GetInt64(), "administrator narrows by tenant");
@@ -286,7 +287,9 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal(1L, summary.GetProperty("totalFailure").GetInt64(), "failures");
                     Check.Equal(400, await StatusAsync(http, HttpMethod.Get, url + "/summary?fromUtc=" + from + "&toUtc=" + Iso(now.AddDays(1)) + "&bucketMinutes=1", "a").ConfigureAwait(false), "more than 1000 buckets is 400");
                     Check.Equal(400, await StatusAsync(http, HttpMethod.Get, url + "/summary?fromUtc=" + from + "&toUtc=" + to, "a").ConfigureAwait(false), "bucketMinutes required");
-                    Check.Equal(400, await StatusAsync(http, HttpMethod.Get, url + "/summary?bucketMinutes=5", "a").ConfigureAwait(false), "range required");
+                    JsonElement noRange = await JsonAsync(http, HttpMethod.Get, url + "/summary?bucketMinutes=5", "a", 400).ConfigureAwait(false);
+                    string noRangeMessage = noRange.GetProperty("message").GetString() ?? String.Empty;
+                    Check.False(noRangeMessage.Contains("(Parameter", StringComparison.Ordinal), "range required, without the .NET parameter suffix: " + noRangeMessage);
 
                     Check.Equal(403, await StatusAsync(http, HttpMethod.Delete, url + "/" + bEntry.Id, "b").ConfigureAwait(false), "a plain user cannot delete");
                     Check.Equal(404, await StatusAsync(http, HttpMethod.Delete, url + "/" + bEntry.Id, "a-admin").ConfigureAwait(false), "a tenant administrator cannot delete another tenant's entry");

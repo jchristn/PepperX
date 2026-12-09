@@ -260,7 +260,6 @@ tracing is on. `details` appears on some errors and is described with them.
 | `InvalidName`, `ReservedName`, `IndexOutOfRange` | 400 | Container adoption and RESP index errors |
 | `NotAuthorized` | 401 | No credentials, or authentication failed |
 | `AuthorizationDenied` | 403 | The operation scope map or RBAC refused the request; `details` says what was needed |
-| `AuthorizationFailed` | 403 | Adopt and release refused a caller that is not a system administrator (these routes authorize in the container service, so the body is shorter) |
 | `Forbidden` | 403 | One of the identity rules above refused the change |
 | `NotFound` | 404 | No such record, no such route, or a tenant the caller may not name |
 | `BackendContainerNotFound` | 404 | Adoption named a PepperX container that does not exist |
@@ -1199,7 +1198,7 @@ curl -X POST http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/contain
 | A frontend name that breaks PepperX's naming rules (3 to 63 lowercase letters, digits, or hyphens) | `400 InvalidName` |
 | A reserved backend name (`wx-system-*`, or `namespace.reservedNames`) | `400 ReservedName` |
 | No such backend container on the nodes | `404 BackendContainerNotFound` |
-| A caller that is not a system administrator | `403 AuthorizationFailed`, "Access denied: system administrators only" |
+| A caller that is not a system administrator | `403 AuthorizationDenied`, with `details` like every other denial |
 
 Release removes the container from the tenant and keeps the backend container and its data. A released `wx-`
 container shows up in the findings as `orphaned`.

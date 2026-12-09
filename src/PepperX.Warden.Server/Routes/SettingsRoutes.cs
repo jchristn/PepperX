@@ -7,6 +7,7 @@ namespace PepperX.Warden.Server.Routes
     using System.Text.Json.Nodes;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Helpers;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Server.DataPlane;
     using PepperX.Warden.Server.Serialization;
@@ -114,7 +115,7 @@ namespace PepperX.Warden.Server.Routes
                     }
                     catch (WardenConfigurationException ex)
                     {
-                        errors.Add(new SettingsFieldError("Auth", ex.Message));
+                        errors.Add(new SettingsFieldError("Auth", Clean(ex.Message)));
                     }
                 }
 
@@ -147,7 +148,7 @@ namespace PepperX.Warden.Server.Routes
                     }
                     catch (WardenConfigurationException ex)
                     {
-                        errors.Add(new SettingsFieldError("DataPlane", ex.Message));
+                        errors.Add(new SettingsFieldError("DataPlane", Clean(ex.Message)));
                         throw new ManagementException(400, "InvalidSettings", "The settings were not changed: the data plane refused them.", errors);
                     }
                 }
@@ -268,8 +269,7 @@ namespace PepperX.Warden.Server.Routes
 
         private static string Clean(string message)
         {
-            int newline = message.IndexOf('\n');
-            return (newline > 0 ? message.Substring(0, newline) : message).Trim();
+            return ErrorText.Clean(message);
         }
 
         private static void Merge(JsonObject target, JsonObject patch)
