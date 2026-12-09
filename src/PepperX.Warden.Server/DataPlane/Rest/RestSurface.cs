@@ -267,6 +267,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// <returns>The decision. Never null.</returns>
         public GatewayDecision Error(RestRequestState state, RequestContext context, int status, string code, string message, int? retryAfterSeconds = null)
         {
+            if (status == 404) AuditNotFound(context, null, message);
             ErrorResponse error = new ErrorResponse(code, message, context.RequestId);
             error.TraceId = context.TraceId;
             NameValueCollection? headers = null;
@@ -482,6 +483,29 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
             WardenTelemetry.RecordAuthorization(decision.Result, scope.RequestType);
             return decision;
+        }
+
+        /// <summary>
+        /// Account an authenticated request Warden answers 404 because what it names is not in the caller's tenant (a
+        /// container, backup, or route): the same answer another tenant's resource gets, so it is audited as a denial
+        /// with the <c>NotFound</c> result. Unauthenticated requests are ignored.
+        /// </summary>
+        /// <param name="context">Request.</param>
+        /// <param name="scope">Operation, or null when unknown.</param>
+        /// <param name="reason">What was not found.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
+        public void AuditNotFound(RequestContext context, OperationScope? scope, string reason)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            if (!context.IsAuthenticated) return;
+            try
+            {
+                Authorization.AuditSink?.NotFound(context, scope, reason);
+            }
+            catch (Exception ex)
+            {
+                Logging?.Warn("[RestSurface] audit sink failed: " + ex.Message);
+            }
         }
 
         /// <summary>

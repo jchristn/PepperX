@@ -29,5 +29,11 @@ namespace Test.Shared.Suites.Warden
         {
             Denials.Enqueue(scope.RequestType + ":" + decision.Result);
         }
+
+        /// <inheritdoc />
+        public void NotFound(RequestContext context, OperationScope? scope, string reason)
+        {
+            Denials.Enqueue((scope?.RequestType ?? "Unknown") + ":NotFound");
+        }
     }
 }

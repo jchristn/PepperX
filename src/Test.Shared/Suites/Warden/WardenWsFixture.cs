@@ -2,100 +2,145 @@ namespace Test.Shared.Suites.Warden
 {
     using System;
     using System.Collections.Generic;
-    using System.IO;
     using System.Net.Http;
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
-    using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
-    using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Server;
-    using PepperX.Warden.Server.DataPlane;
     using PepperX.Warden.Server.Settings;
-    using Switchboard.Core.Models;
-    using SyslogLogging;
 
     /// <summary>
-    /// W11 test host: an in-process PepperX node (Memory mode, WebSocket listener on) behind a Warden with its REST and
-    /// WebSocket data ports, plus helpers to create tenants' users and credentials.
+    /// W11 test host: an in-process PepperX node behind a Warden with its REST and WebSocket data ports (a
+    /// <see cref="WardenHarness"/> with those two surfaces and one node), plus helpers to create tenants' users and
+    /// credentials.
     /// </summary>
     public sealed class WardenWsFixture : IAsyncDisposable
     {
         /// <summary>
         /// Password used for every test user.
         /// </summary>
-        public const string Password = "correct horse battery";
+        public const string Password = WardenHarness.Password;
+
+        /// <summary>
+        /// The harness underneath.
+        /// </summary>
+        public WardenHarness Harness { get; }
 
         /// <summary>
         /// The node.
         /// </summary>
-        public RestTestServer Node { get; }
+        public RestTestServer Node
+        {
+            get
+            {
+                return Harness.Node;
+            }
+        }
 
         /// <summary>
         /// Warden.
         /// </summary>
-        public WardenServer Server { get; }
+        public WardenServer Server
+        {
+            get
+            {
+                return Harness.Server;
+            }
+        }
 
         /// <summary>
         /// Warden's settings.
         /// </summary>
-        public WardenSettings Settings { get; }
+        public WardenSettings Settings
+        {
+            get
+            {
+                return Harness.Settings;
+            }
+        }
 
         /// <summary>
         /// Warden's WebSocket URL.
         /// </summary>
-        public string WsUrl { get; }
+        public string WsUrl
+        {
+            get
+            {
+                return Harness.WsUrl;
+            }
+        }
 
         /// <summary>
         /// Warden's REST URL.
         /// </summary>
-        public string RestUrl { get; }
+        public string RestUrl
+        {
+            get
+            {
+                return Harness.RestUrl;
+            }
+        }
 
         /// <summary>
         /// HTTP client.
         /// </summary>
-        public HttpClient Http { get; } = new HttpClient();
+        public HttpClient Http
+        {
+            get
+            {
+                return Harness.Http;
+            }
+        }
 
         /// <summary>
         /// Credentials.
         /// </summary>
-        public CredentialService Credentials { get; }
+        public CredentialService Credentials
+        {
+            get
+            {
+                return Harness.Credentials;
+            }
+        }
 
         /// <summary>
         /// Tenants.
         /// </summary>
-        public TenantService Tenants { get; }
+        public TenantService Tenants
+        {
+            get
+            {
+                return Harness.Tenants;
+            }
+        }
 
         /// <summary>
         /// Users.
         /// </summary>
-        public UserService Users { get; }
+        public UserService Users
+        {
+            get
+            {
+                return Harness.Users;
+            }
+        }
 
         /// <summary>
         /// Assignments.
         /// </summary>
-        public AssignmentService Assignments { get; }
-
-        private readonly CancellationTokenSource _Stop;
-        private readonly Task _Run;
-
-        private WardenWsFixture(RestTestServer node, WardenServer server, WardenSettings settings, Task run, CancellationTokenSource stop)
+        public AssignmentService Assignments
         {
-            _Stop = stop;
-            Node = node;
-            Server = server;
-            Settings = settings;
-            _Run = run;
-            WsUrl = "ws://127.0.0.1:" + settings.DataPlane.Websockets.Port + "/";
-            RestUrl = "http://127.0.0.1:" + settings.DataPlane.Rest.Port;
-            byte[]? secretKey;
-            KeyMaterial.TryDecode(settings.Auth.SecretEncryptionKey, out secretKey);
-            Credentials = new CredentialService(server.Database!, new SecretProtector(secretKey!));
-            Tenants = new TenantService(server.Database!);
-            Users = new UserService(server.Database!, new IdentityOptions { PasswordIterations = 1000 });
-            Assignments = new AssignmentService(server.Database!);
+            get
+            {
+                return Harness.Assignments;
+            }
+        }
+
+        private WardenWsFixture(WardenHarness harness)
+        {
+            Harness = harness;
         }
 
         /// <summary>
@@ -106,28 +151,16 @@ namespace Test.Shared.Suites.Warden
         /// <returns>The fixture.</returns>
         public static async Task<WardenWsFixture> StartAsync(Action<WardenSettings>? configure, CancellationToken token)
         {
-            RestTestServer node = await RestTestServer.StartAsync(TestTargetEnum.Memory, false, false, true, false, null, token).ConfigureAwait(false);
-            WardenSettings settings = NewSettings(node);
-            configure?.Invoke(settings);
-            LoggingModule logging = new LoggingModule();
-            logging.Settings.EnableConsole = false;
-            WardenServer server = new WardenServer(settings, logging);
-            TaskCompletionSource<bool> started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            server.Started += (s, e) => started.TrySetResult(true);
-            CancellationTokenSource stop = new CancellationTokenSource();
-            Task run = server.RunAsync(stop.Token);
-            await Task.WhenAny(started.Task, run, Task.Delay(20000, token)).ConfigureAwait(false);
-            if (run.IsFaulted)
-            {
-                await node.DisposeAsync().ConfigureAwait(false);
-                throw run.Exception!.GetBaseException();
-            }
-
-            Check.True(started.Task.IsCompleted, "Warden started");
-            Check.NotNull(server.Websockets, "WebSocket surface registered");
-            WardenWsFixture fixture = new WardenWsFixture(node, server, settings, run, stop);
-            await fixture.WaitForOriginAsync(token).ConfigureAwait(false);
-            return fixture;
+            WardenHarnessOptions options = new WardenHarnessOptions();
+            options.NodeCount = 1;
+            options.S3 = false;
+            options.McpHttp = false;
+            options.McpTcp = false;
+            options.Resp = false;
+            options.Configure = configure;
+            WardenHarness harness = await WardenHarness.StartAsync(options, token).ConfigureAwait(false);
+            Check.NotNull(harness.Server.Websockets, "WebSocket surface registered");
+            return new WardenWsFixture(harness);
         }
 
         /// <summary>
@@ -139,27 +172,9 @@ namespace Test.Shared.Suites.Warden
         /// <param name="containerId">Container scope, or null for tenant scope.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The credential.</returns>
-        public async Task<CredentialSecret> CredentialAsync(string tenantId, string email, string? role, string? containerId, CancellationToken token)
+        public Task<CredentialSecret> CredentialAsync(string tenantId, string email, string? role, string? containerId, CancellationToken token)
         {
-            User user = await Users.CreateAsync(tenantId, new User { FirstName = "Ws", LastName = "Test", Email = email }, Password, token).ConfigureAwait(false);
-            CredentialSecret secret = await Credentials.CreateAsync(tenantId, user.Id, "ws", AuthModeEnum.Hybrid, null, token).ConfigureAwait(false);
-            if (role != null)
-            {
-                UserRoleAssignment assignment = new UserRoleAssignment { UserId = user.Id, RoleName = role, ResourceScope = ResourceScopeEnum.Tenant };
-                CredentialScopeAssignment grant = new CredentialScopeAssignment { CredentialId = secret.Credential.Id, RoleName = role };
-                if (containerId != null)
-                {
-                    assignment.ResourceScope = ResourceScopeEnum.Resource;
-                    assignment.ResourceId = containerId;
-                    grant.ResourceScope = ResourceScopeEnum.Resource;
-                    grant.ResourceId = containerId;
-                }
-
-                await Assignments.AssignAsync(tenantId, assignment, token).ConfigureAwait(false);
-                await Assignments.GrantAsync(tenantId, grant, token).ConfigureAwait(false);
-            }
-
-            return secret;
+            return Harness.CredentialAsync(tenantId, email, role, containerId, token);
         }
 
         /// <summary>
@@ -169,10 +184,7 @@ namespace Test.Shared.Suites.Warden
         /// <returns>Headers.</returns>
         public static Dictionary<string, string> Headers(CredentialSecret secret)
         {
-            Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            headers["x-access-key"] = secret.Credential.AccessKey;
-            headers["x-secret-key"] = secret.SecretKey;
-            return headers;
+            return WardenHarness.Headers(secret);
         }
 
         /// <summary>
@@ -181,94 +193,35 @@ namespace Test.Shared.Suites.Warden
         /// <param name="secret">Credential.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The token.</returns>
-        public async Task<string> TokenAsync(CredentialSecret secret, CancellationToken token)
+        public Task<string> TokenAsync(CredentialSecret secret, CancellationToken token)
         {
-            using (HttpRequestMessage issue = new HttpRequestMessage(HttpMethod.Post, RestUrl + "/v1.0/token"))
-            {
-                issue.Headers.Add("x-access-key", secret.Credential.AccessKey);
-                issue.Headers.Add("x-secret-key", secret.SecretKey);
-                using (HttpResponseMessage response = await Http.SendAsync(issue, token).ConfigureAwait(false))
-                {
-                    string body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
-                    Check.Equal(200, (int)response.StatusCode, "token: " + body);
-                    using (JsonDocument doc = JsonDocument.Parse(body)) return doc.RootElement.GetProperty("token").GetString() ?? String.Empty;
-                }
-            }
+            return IssueAsync(WardenHarness.Headers(secret), token);
         }
 
         /// <summary>
-        /// Create a system administrator and sign it in.
+        /// Sign the system administrator in on the REST port.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Its bearer token.</returns>
-        public async Task<string> AdminTokenAsync(CancellationToken token)
+        public Task<string> AdminTokenAsync(CancellationToken token)
         {
-            Administrator admin = new Administrator { FirstName = "Ws", LastName = "Admin", Email = "root@example.com" };
-            await new AdministratorService(Server.Database!, new IdentityOptions { PasswordIterations = 1000 }).CreateAsync(admin, Password, token).ConfigureAwait(false);
-            using (HttpRequestMessage issue = new HttpRequestMessage(HttpMethod.Post, RestUrl + "/v1.0/token"))
-            {
-                issue.Headers.Add("x-email", "root@example.com");
-                issue.Headers.Add("x-password", Password);
-                using (HttpResponseMessage response = await Http.SendAsync(issue, token).ConfigureAwait(false))
-                {
-                    string body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
-                    Check.Equal(200, (int)response.StatusCode, "administrator token: " + body);
-                    using (JsonDocument doc = JsonDocument.Parse(body)) return doc.RootElement.GetProperty("token").GetString() ?? String.Empty;
-                }
-            }
+            Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            headers["x-email"] = WardenHarness.AdminEmail;
+            headers["x-password"] = WardenHarness.Password;
+            return IssueAsync(headers, token);
         }
 
         /// <inheritdoc />
-        public async ValueTask DisposeAsync()
+        public ValueTask DisposeAsync()
         {
-            _Stop.Cancel();
-            await Task.WhenAny(_Run, Task.Delay(20000)).ConfigureAwait(false);
-            Server.Dispose();
-            await Node.DisposeAsync().ConfigureAwait(false);
-            Http.Dispose();
-            _Stop.Dispose();
+            return Harness.DisposeAsync();
         }
 
-        private async Task WaitForOriginAsync(CancellationToken token)
+        private async Task<string> IssueAsync(Dictionary<string, string> headers, CancellationToken token)
         {
-            DateTime deadline = DateTime.UtcNow.AddSeconds(30);
-            while (DateTime.UtcNow < deadline)
-            {
-                foreach (OriginStatus status in Server.DataPlane!.Daemon!.Origins.List())
-                {
-                    if (status.Identifier == DataPlaneIds.RestOrigin && status.Health.HealthyInstanceCount > 0) return;
-                }
-
-                await Task.Delay(200, token).ConfigureAwait(false);
-            }
-
-            throw new Exception("Assertion failed: the REST origin never became healthy");
-        }
-
-        private static WardenSettings NewSettings(RestTestServer node)
-        {
-            Uri rest = new Uri(node.BaseUrl);
-            WardenSettings settings = new WardenSettings();
-            settings.Management.Port = WardenTestPorts.Free();
-            settings.Backend.NodeHostname = "127.0.0.1";
-            settings.Backend.RestPort = rest.Port;
-            settings.Backend.WebsocketsPort = node.WsPort;
-            settings.Backend.HealthCheckTimeoutMs = 1000;
-            settings.DataPlane.Rest.Port = WardenTestPorts.Free();
-            settings.DataPlane.Websockets.Port = WardenTestPorts.Free();
-            settings.DataPlane.S3.Enabled = false;
-            settings.DataPlane.McpHttp.Enabled = false;
-            settings.DataPlane.McpTcp.Enabled = false;
-            settings.DataPlane.Resp.Enabled = false;
-            settings.Shutdown.ReadinessGraceMs = 0;
-            settings.Security.AllowSecretsWithoutTls = true;
-            settings.Auth.TokenEncryptionKey = KeyMaterial.Generate();
-            settings.Auth.SecretEncryptionKey = KeyMaterial.Generate();
-            settings.Logging.FileLogging = false;
-            settings.Logging.ConsoleLogging = false;
-            settings.SharedState.Enabled = false;
-            settings.Database.Filename = Path.Combine(Path.GetTempPath(), "warden-test", "ws-" + Guid.NewGuid().ToString("N") + ".db");
-            return settings;
+            WardenRestReply reply = await Harness.RestAsync(HttpMethod.Post, "/v1.0/token", headers, null, token).ConfigureAwait(false);
+            Check.Equal(200, reply.Status, "token: " + reply);
+            using (JsonDocument doc = reply.Json()) return doc.RootElement.GetProperty("token").GetString() ?? String.Empty;
         }
     }
 }

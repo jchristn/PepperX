@@ -70,14 +70,14 @@ namespace Test.Shared.Suites.Warden
                     settings.Hostname = Env("PEPPERX_WARDEN_TEST_MYSQL_HOST", "127.0.0.1");
                     settings.Port = Int32.Parse(Env("PEPPERX_WARDEN_TEST_MYSQL_PORT", "3307"), CultureInfo.InvariantCulture);
                     settings.Username = Env("PEPPERX_WARDEN_TEST_MYSQL_USER", "root");
-                    settings.Password = Env("PEPPERX_WARDEN_TEST_MYSQL_PASSWORD", "pepperx_test");
+                    settings.Password = Env("PEPPERX_WARDEN_TEST_MYSQL_PASSWORD", "Test_Passw0rd");
                     settings.DatabaseName = name;
                     break;
                 case DatabaseTypeEnum.SqlServer:
                     settings.Hostname = Env("PEPPERX_WARDEN_TEST_SQLSERVER_HOST", "127.0.0.1");
                     settings.Port = Int32.Parse(Env("PEPPERX_WARDEN_TEST_SQLSERVER_PORT", "14333"), CultureInfo.InvariantCulture);
                     settings.Username = Env("PEPPERX_WARDEN_TEST_SQLSERVER_USER", "sa");
-                    settings.Password = Env("PEPPERX_WARDEN_TEST_SQLSERVER_PASSWORD", "PepperX_test1!");
+                    settings.Password = Env("PEPPERX_WARDEN_TEST_SQLSERVER_PASSWORD", "Test_Passw0rd");
                     settings.DatabaseName = name;
                     break;
             }

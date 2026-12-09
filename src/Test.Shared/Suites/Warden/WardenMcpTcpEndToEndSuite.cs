@@ -3,7 +3,6 @@ namespace Test.Shared.Suites.Warden
     using System;
     using System.Collections.Generic;
     using System.Globalization;
-    using System.IO;
     using System.Reflection;
     using System.Text;
     using System.Text.Json;
@@ -14,10 +13,6 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Server;
-    using PepperX.Warden.Server.DataPlane;
-    using PepperX.Warden.Server.Settings;
-    using Switchboard.Core.Models;
-    using SyslogLogging;
     using Touchstone.Core;
 
     /// <summary>
@@ -31,7 +26,6 @@ namespace Test.Shared.Suites.Warden
     public static class WardenMcpTcpEndToEndSuite
     {
         private const string _SuiteId = "WardenMcpTcpEndToEnd";
-        private const string _Password = "correct horse battery";
         private const string _Version = "2025-03-26";
 
         /// <summary>
@@ -51,51 +45,41 @@ namespace Test.Shared.Suites.Warden
 
         private static async Task McpTcpAsync(CancellationToken ct)
         {
-            await using (RestTestServer node = await RestTestServer.StartAsync(TestTargetEnum.Memory, false, false, false, true, s =>
+            WardenHarnessOptions options = new WardenHarnessOptions();
+            options.NodeCount = 1;
+            options.Rest = false;
+            options.S3 = false;
+            options.Websockets = false;
+            options.McpHttp = false;
+            options.Resp = false;
+            options.Configure = s => s.RequestHistory.Enabled = true;
+            List<McpTcpTestClient> clients = new List<McpTcpTestClient>();
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
             {
-                s.Mcp.ProxyProtocol.Enabled = true;
-                s.Mcp.ProxyProtocol.TrustedProxies = new List<string> { "127.0.0.1" };
-            }, ct).ConfigureAwait(false))
-            {
-                WardenSettings settings = NewSettings(node);
-                LoggingModule logging = new LoggingModule();
-                logging.Settings.EnableConsole = false;
-                List<McpTcpTestClient> clients = new List<McpTcpTestClient>();
-
-                using (CancellationTokenSource cts = new CancellationTokenSource())
-                using (WardenServer server = new WardenServer(settings, logging))
+                try
                 {
-                    try
-                    {
-                        Task run = await StartAsync(server, cts.Token, ct).ConfigureAwait(false);
-                        Check.NotNull(server.McpTcpSessions, "MCP over TCP handler registered");
-                        await RunAsync(server, settings, node, clients, ct).ConfigureAwait(false);
-                        cts.Cancel();
-                        await Task.WhenAny(run, Task.Delay(20000, CancellationToken.None)).ConfigureAwait(false);
-                    }
-                    finally
-                    {
-                        foreach (McpTcpTestClient client in clients) client.Dispose();
-                    }
+                    Check.NotNull(h.Server.McpTcpSessions, "MCP over TCP handler registered");
+                    await RunAsync(h, clients, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    foreach (McpTcpTestClient client in clients) client.Dispose();
                 }
             }
         }
 
-        private static async Task RunAsync(WardenServer server, WardenSettings settings, RestTestServer node, List<McpTcpTestClient> clients, CancellationToken ct)
+        private static async Task RunAsync(WardenHarness h, List<McpTcpTestClient> clients, CancellationToken ct)
         {
-            int port = settings.DataPlane.McpTcp.Port;
-            byte[]? secretKey;
-            KeyMaterial.TryDecode(settings.Auth.SecretEncryptionKey, out secretKey);
-            CredentialService credentials = new CredentialService(server.Database!, new SecretProtector(secretKey!));
-            TenantService tenants = new TenantService(server.Database!);
-            UserService users = new UserService(server.Database!, new IdentityOptions { PasswordIterations = 1000 });
-            AssignmentService assignments = new AssignmentService(server.Database!);
-
-            Tenant a = await tenants.CreateAsync(new Tenant { Name = "tenant-a" }, ct).ConfigureAwait(false);
-            Tenant b = await tenants.CreateAsync(new Tenant { Name = "tenant-b" }, ct).ConfigureAwait(false);
-            string adminA = await CredentialAsync(users, credentials, assignments, a.Id, "admin@a.example", BuiltInRoles.TenantAdmin, ct).ConfigureAwait(false);
-            string adminB = await CredentialAsync(users, credentials, assignments, b.Id, "admin@b.example", BuiltInRoles.TenantAdmin, ct).ConfigureAwait(false);
-            string nobodyA = await CredentialAsync(users, credentials, assignments, a.Id, "nobody@a.example", null, ct).ConfigureAwait(false);
+            WardenServer server = h.Server;
+            RestTestServer node = h.Node;
+            UserService users = h.Users;
+            AssignmentService assignments = h.Assignments;
+            int port = h.McpTcpPort;
+            Tenant a = await h.TenantAsync("tenant-a", ct).ConfigureAwait(false);
+            Tenant b = await h.TenantAsync("tenant-b", ct).ConfigureAwait(false);
+            string adminA = await CredentialAsync(h, a.Id, "admin@a.example", BuiltInRoles.TenantAdmin, ct).ConfigureAwait(false);
+            string adminB = await CredentialAsync(h, b.Id, "admin@b.example", BuiltInRoles.TenantAdmin, ct).ConfigureAwait(false);
+            string nobodyA = await CredentialAsync(h, a.Id, "nobody@a.example", null, ct).ConfigureAwait(false);
             string reply;
 
             // Before authentication: only warden/authenticate; nothing reaches a node.
@@ -120,7 +104,7 @@ namespace Test.Shared.Suites.Warden
             Check.Equal(-32040, ErrorCode(reply), "a bad token: " + reply);
             reply = await anon.CallAsync(Request(8, "warden/authenticate", null), "8", ct).ConfigureAwait(false);
             Check.Equal(-32602, ErrorCode(reply), "no params: " + reply);
-            reply = await anon.CallAsync(Authenticate(9, "{\"email\":\"admin@a.example\",\"password\":\"" + _Password + "\"}"), "9", ct).ConfigureAwait(false);
+            reply = await anon.CallAsync(Authenticate(9, "{\"email\":\"admin@a.example\",\"password\":\"" + WardenHarness.Password + "\"}"), "9", ct).ConfigureAwait(false);
             Check.Equal(-32602, ErrorCode(reply), "email and password are not accepted: " + reply);
             Check.Equal(0, server.McpTcpSessions!.OpenSessions, "no authenticated session yet");
 
@@ -182,9 +166,9 @@ namespace Test.Shared.Suites.Warden
             Check.Equal(-32041, ErrorCode(reply), "an unmapped command is refused: " + reply);
 
             // Roles: a viewer of images authenticates with a session token; it reads but cannot write.
-            User viewerUser = await users.CreateAsync(a.Id, new User { FirstName = "Mcp", LastName = "Viewer", Email = "viewer@a.example" }, _Password, ct).ConfigureAwait(false);
+            User viewerUser = await users.CreateAsync(a.Id, new User { FirstName = "Mcp", LastName = "Viewer", Email = "viewer@a.example" }, WardenHarness.Password, ct).ConfigureAwait(false);
             await assignments.AssignAsync(a.Id, new UserRoleAssignment { UserId = viewerUser.Id, RoleName = BuiltInRoles.Viewer, ResourceScope = ResourceScopeEnum.Resource, ResourceId = imagesA.Id }, ct).ConfigureAwait(false);
-            string viewerToken = await TokenAsync(server, a.Id, viewerUser.Email, ct).ConfigureAwait(false);
+            string viewerToken = await h.UserTokenAsync(a.Id, viewerUser.Email, ct).ConfigureAwait(false);
             McpTcpTestClient cv = await AuthenticatedAsync(port, false, "{\"token\":\"" + viewerToken + "\"}", clients, ct).ConfigureAwait(false);
             reply = await cv.CallAsync(Call(30, "pepperx_object_read", "{\"container\":\"images\",\"key\":\"k1\"}"), "30", ct).ConfigureAwait(false);
             Check.False(IsToolError(reply) || ErrorCode(reply) != 0, "a viewer of images reads: " + reply);
@@ -255,9 +239,7 @@ namespace Test.Shared.Suites.Warden
             Check.False(reply.Contains(Base64("hello from tenant a"), StringComparison.Ordinal), "tenant B's batch never reads tenant A's data");
 
             // System administrators: system tools; tenant tools only with tenantGuid.
-            Administrator admin = new Administrator { FirstName = "Mcp", LastName = "Admin", Email = "root@example.com" };
-            await new AdministratorService(server.Database!, new IdentityOptions { PasswordIterations = 1000 }).CreateAsync(admin, _Password, ct).ConfigureAwait(false);
-            string rootToken = await TokenAsync(server, null, admin.Email, ct).ConfigureAwait(false);
+            string rootToken = await h.AdminTokenAsync(ct).ConfigureAwait(false);
             McpTcpTestClient root = await AuthenticatedAsync(port, false, "{\"token\":\"" + rootToken + "\"}", null, ct).ConfigureAwait(false);
             using (root)
             {
@@ -276,9 +258,9 @@ namespace Test.Shared.Suites.Warden
 
             // Revocation: deleting the user and moving the tenant's authorization version closes its connection after
             // a JSON-RPC error; the other sessions stay open.
-            User doomed = await users.CreateAsync(a.Id, new User { FirstName = "Mcp", LastName = "Doomed", Email = "doomed@a.example" }, _Password, ct).ConfigureAwait(false);
+            User doomed = await users.CreateAsync(a.Id, new User { FirstName = "Mcp", LastName = "Doomed", Email = "doomed@a.example" }, WardenHarness.Password, ct).ConfigureAwait(false);
             await assignments.AssignAsync(a.Id, new UserRoleAssignment { UserId = doomed.Id, RoleName = BuiltInRoles.Editor, ResourceScope = ResourceScopeEnum.Tenant }, ct).ConfigureAwait(false);
-            McpTcpTestClient cd = await AuthenticatedAsync(port, false, "{\"token\":\"" + await TokenAsync(server, a.Id, doomed.Email, ct).ConfigureAwait(false) + "\"}", clients, ct).ConfigureAwait(false);
+            McpTcpTestClient cd = await AuthenticatedAsync(port, false, "{\"token\":\"" + await h.UserTokenAsync(a.Id, doomed.Email, ct).ConfigureAwait(false) + "\"}", clients, ct).ConfigureAwait(false);
             reply = await cd.CallAsync(Request(70, "ping", null), "70", ct).ConfigureAwait(false);
             Check.True(reply.Contains("\"result\"", StringComparison.Ordinal), "the doomed session works first: " + reply);
             await users.DeleteAsync(a.Id, doomed.Id, ct).ConfigureAwait(false);
@@ -293,13 +275,13 @@ namespace Test.Shared.Suites.Warden
 
             // Deactivating a tenant closes its sessions: the tenant's scope is watched once a session authenticates, so
             // the write is seen without a permission lookup first.
-            Tenant paused = await tenants.CreateAsync(new Tenant { Name = "mcp-paused" }, ct).ConfigureAwait(false);
-            User pausedUser = await users.CreateAsync(paused.Id, new User { FirstName = "Mcp", LastName = "Paused", Email = "paused@p.example" }, _Password, ct).ConfigureAwait(false);
-            McpTcpTestClient cpz = await AuthenticatedAsync(port, false, "{\"token\":\"" + await TokenAsync(server, paused.Id, pausedUser.Email, ct).ConfigureAwait(false) + "\"}", clients, ct).ConfigureAwait(false);
+            Tenant paused = await h.TenantAsync("mcp-paused", ct).ConfigureAwait(false);
+            User pausedUser = await users.CreateAsync(paused.Id, new User { FirstName = "Mcp", LastName = "Paused", Email = "paused@p.example" }, WardenHarness.Password, ct).ConfigureAwait(false);
+            McpTcpTestClient cpz = await AuthenticatedAsync(port, false, "{\"token\":\"" + await h.UserTokenAsync(paused.Id, pausedUser.Email, ct).ConfigureAwait(false) + "\"}", clients, ct).ConfigureAwait(false);
             reply = await cpz.CallAsync(Request(72, "ping", null), "72", ct).ConfigureAwait(false);
             Check.True(reply.Contains("\"result\"", StringComparison.Ordinal), "the paused tenant's session works first: " + reply);
             paused.Active = false;
-            await tenants.UpdateAsync(paused, ct).ConfigureAwait(false);
+            await h.Tenants.UpdateAsync(paused, ct).ConfigureAwait(false);
             await server.AuthorizationVersions!.NotifyWriteAsync(paused.Id, ct).ConfigureAwait(false);
             reply = await cpz.ReadAsync(ct).ConfigureAwait(false);
             Check.Equal(-32040, ErrorCode(reply), "a JSON-RPC error is written before closing the deactivated tenant's session: " + reply);
@@ -362,28 +344,6 @@ namespace Test.Shared.Suites.Warden
             interval.SetValue(tcp, intervalMs);
         }
 
-        private static async Task<Task> StartAsync(WardenServer server, CancellationToken stop, CancellationToken ct)
-        {
-            TaskCompletionSource<bool> started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            server.Started += (s, e) => started.TrySetResult(true);
-            Task run = server.RunAsync(stop);
-            await Task.WhenAny(started.Task, run, Task.Delay(20000, ct)).ConfigureAwait(false);
-            if (run.IsFaulted) throw run.Exception!.GetBaseException();
-            Check.True(started.Task.IsCompleted, "Warden started");
-            DateTime deadline = DateTime.UtcNow.AddSeconds(30);
-            while (DateTime.UtcNow < deadline)
-            {
-                foreach (OriginStatus status in server.DataPlane!.Daemon!.Origins.List())
-                {
-                    if (status.Identifier == DataPlaneIds.McpTcpOrigin && status.Health.HealthyInstanceCount > 0) return run;
-                }
-
-                await Task.Delay(200, ct).ConfigureAwait(false);
-            }
-
-            throw new Exception("Assertion failed: the MCP over TCP origin never became healthy");
-        }
-
         private static async Task<McpTcpTestClient> ConnectAsync(int port, bool newline, List<McpTcpTestClient>? clients, CancellationToken ct)
         {
             McpTcpTestClient client = await McpTcpTestClient.ConnectAsync(port, newline, ct).ConfigureAwait(false);
@@ -419,34 +379,9 @@ namespace Test.Shared.Suites.Warden
             return names;
         }
 
-        private static async Task<string> TokenAsync(WardenServer server, string? tenantId, string email, CancellationToken ct)
+        private static async Task<string> CredentialAsync(WardenHarness h, string tenantId, string email, string? role, CancellationToken ct)
         {
-            AuthenticationRequest request = new AuthenticationRequest();
-            request.Protocol = ProtocolEnum.Rest;
-            request.Method = "POST";
-            request.Path = "/v1.0/token";
-            request.IsTls = true;
-            request.SourceIp = "127.0.0.1";
-            Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            headers["x-email"] = email;
-            headers["x-password"] = _Password;
-            if (tenantId != null) headers["x-tenant-guid"] = tenantId;
-            request.Headers = headers;
-            TokenResult result = await server.Authentication!.IssueTokenAsync(request, new RequestContext(), ct).ConfigureAwait(false);
-            if (result.Issue == null) throw new InvalidOperationException("Token not issued: " + result.Outcome.StatusCode + " " + result.Outcome.Message);
-            return result.Issue.Token;
-        }
-
-        private static async Task<string> CredentialAsync(UserService users, CredentialService credentials, AssignmentService assignments, string tenantId, string email, string? role, CancellationToken ct)
-        {
-            User user = await users.CreateAsync(tenantId, new User { FirstName = "Mcp", LastName = "Test", Email = email }, _Password, ct).ConfigureAwait(false);
-            CredentialSecret secret = await credentials.CreateAsync(tenantId, user.Id, "mcp-tcp", AuthModeEnum.Hybrid, null, ct).ConfigureAwait(false);
-            if (role != null)
-            {
-                await assignments.AssignAsync(tenantId, new UserRoleAssignment { UserId = user.Id, RoleName = role, ResourceScope = ResourceScopeEnum.Tenant }, ct).ConfigureAwait(false);
-                await assignments.GrantAsync(tenantId, new CredentialScopeAssignment { CredentialId = secret.Credential.Id, RoleName = role }, ct).ConfigureAwait(false);
-            }
-
+            CredentialSecret secret = await h.CredentialAsync(tenantId, email, role, null, ct).ConfigureAwait(false);
             return "{\"accessKey\":\"" + secret.Credential.AccessKey + "\",\"secretKey\":\"" + secret.SecretKey + "\"}";
         }
 
@@ -567,35 +502,6 @@ namespace Test.Shared.Suites.Warden
             }
 
             return replies;
-        }
-
-        private static WardenSettings NewSettings(RestTestServer node)
-        {
-            Uri rest = new Uri(node.BaseUrl);
-            WardenSettings settings = new WardenSettings();
-            settings.Management.Port = WardenTestPorts.Free();
-            settings.Backend.NodeHostname = "127.0.0.1";
-            settings.Backend.RestPort = rest.Port;
-            settings.Backend.McpTcpPort = node.McpTcpPort;
-            settings.Backend.HealthCheckTimeoutMs = 1000;
-            settings.Backend.HealthCheckIntervalMs = 1000;
-            settings.Backend.ProxyProtocol = true;
-            settings.DataPlane.Rest.Enabled = false;
-            settings.DataPlane.McpHttp.Enabled = false;
-            settings.DataPlane.S3.Enabled = false;
-            settings.DataPlane.Websockets.Enabled = false;
-            settings.DataPlane.Resp.Enabled = false;
-            settings.DataPlane.McpTcp.Port = WardenTestPorts.Free();
-            settings.RequestHistory.Enabled = true;
-            settings.Shutdown.ReadinessGraceMs = 0;
-            settings.Security.AllowSecretsWithoutTls = true;
-            settings.Auth.TokenEncryptionKey = KeyMaterial.Generate();
-            settings.Auth.SecretEncryptionKey = KeyMaterial.Generate();
-            settings.Logging.FileLogging = false;
-            settings.Logging.ConsoleLogging = false;
-            settings.SharedState.Enabled = false;
-            settings.Database.Filename = Path.Combine(Path.GetTempPath(), "warden-test", "mcp-tcp-" + Guid.NewGuid().ToString("N") + ".db");
-            return settings;
         }
     }
 }

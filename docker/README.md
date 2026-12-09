@@ -120,8 +120,8 @@ See [PepperX.Warden](#pepperxwarden): only the edge Switchboard publishes ports.
 |---|---|---|---|
 | `pepperx-test-postgres` | `postgres:17` | `5433` | `pepperx_test` / `pepperx_test`, database `pepperx_test` |
 | `pepperx-test-redis` | `redis:8.12.1` | `6391` | none |
-| `pepperx-test-mysql` | `mysql:8.4` | `3307` | `root` / `pepperx_test` |
-| `pepperx-test-sqlserver` | `mcr.microsoft.com/mssql/server:2022-latest` | `14333` | `sa` / `PepperX_test1!` |
+| `pepperx-test-mysql` | `mysql:8.4` | `3307` | `root` / `Test_Passw0rd` |
+| `pepperx-test-sqlserver` | `mcr.microsoft.com/mssql/server:2022-latest` | `14333` | `sa` / `Test_Passw0rd` |
 
 ---
 
@@ -497,8 +497,9 @@ cd src/Test.Automated && dotnet run -- --suite <id>
 Suites that need either one skip themselves when it is not running. `PEPPERX_TEST_DB_*` and
 `PEPPERX_TEST_REDIS` point the tests elsewhere.
 
-MySQL 8.4 (`127.0.0.1:3307`) and SQL Server 2022 (`127.0.0.1:14333`, `linux/amd64`, emulated on Apple
-silicon) are for Warden's database provider runs. Warden's suites use SQLite unless a provider is named:
+MySQL 8.4 (`127.0.0.1:3307`, `root` / `Test_Passw0rd`) and SQL Server 2022 (`127.0.0.1:14333`, `sa` /
+`Test_Passw0rd`, `linux/amd64`, emulated on Apple silicon) are for Warden's database provider runs, with the
+password the CI provider job uses. Warden's suites use SQLite unless a provider is named:
 
 ```bash
 docker compose -f docker/compose.test.yaml up -d postgres mysql sqlserver
@@ -508,7 +509,8 @@ cd src/Test.Automated && dotnet run -- --provider mysql        # or postgresql, 
 `PEPPERX_WARDEN_TEST_PROVIDER` selects the provider too, and `PEPPERX_WARDEN_TEST_MYSQL_*` and
 `PEPPERX_WARDEN_TEST_SQLSERVER_*` (`HOST`, `PORT`, `USER`, `PASSWORD`) point the suites elsewhere
 (`src/Test.Shared/Suites/Warden/WardenTestDatabase.cs`).
-A named provider that is not running fails the run rather than falling back to SQLite.
+A named provider that is not running fails the run rather than falling back to SQLite. The CI provider job
+runs every suite this way against PostgreSQL 16, MySQL 8.4, and SQL Server 2022 service containers.
 
 ---
 
