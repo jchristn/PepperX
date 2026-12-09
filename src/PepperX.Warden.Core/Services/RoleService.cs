@@ -263,6 +263,58 @@ namespace PepperX.Warden.Core.Services
             await _Database.RolePermissionMaps.DeleteAsync(tenantId, id, token).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Clone a role into a new tenant role (W5.3): the way to customize a built-in role, whose definition cannot be
+        /// changed. Each of the source's active permissions is copied into a new tenant permission (so the copy can be
+        /// edited) and mapped to the new role. The writes are not one transaction: on failure, the partial clone can be
+        /// deleted like any tenant role.
+        /// </summary>
+        /// <param name="tenantId">Tenant, from the request context.</param>
+        /// <param name="sourceRoleId">The source: a built-in role ID, a role of this tenant, or a built-in role's name.</param>
+        /// <param name="name">Name of the new role, unique in the tenant.</param>
+        /// <param name="description">Description, or null to reuse the source's.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The new role.</returns>
+        /// <exception cref="IdentityRuleException">The tenant or source does not exist, or the name is invalid or taken.</exception>
+        public async Task<UserRole> CloneRoleAsync(string tenantId, string sourceRoleId, string name, string? description, CancellationToken token = default)
+        {
+            IdentityRules.Found(await _Database.Tenants.ReadAsync(tenantId, token).ConfigureAwait(false), "Tenant");
+            if (String.IsNullOrWhiteSpace(sourceRoleId)) throw new IdentityRuleException(IdentityRuleEnum.Invalid, "A source role is required.");
+            UserRole? source = await _Database.Roles.ReadBuiltInAsync(sourceRoleId, token).ConfigureAwait(false);
+            if (source == null) source = await _Database.Roles.ReadAsync(tenantId, sourceRoleId, token).ConfigureAwait(false);
+            if (source == null) source = await _Database.Roles.ReadBuiltInByNameAsync(sourceRoleId, token).ConfigureAwait(false);
+            IdentityRules.Found(source, "Role");
+
+            List<Permission> permissions = new List<Permission>();
+            bool builtIn = source!.TenantId == null;
+            EnumerationQuery query = new EnumerationQuery { MaxResults = 1000 };
+            while (true)
+            {
+                EnumerationResult<RolePermissionMap> page = builtIn
+                    ? await _Database.RolePermissionMaps.EnumerateBuiltInByRoleAsync(source.Id, query, token).ConfigureAwait(false)
+                    : await _Database.RolePermissionMaps.EnumerateByRoleAsync(tenantId, source.Id, query, token).ConfigureAwait(false);
+                foreach (RolePermissionMap map in page.Objects)
+                {
+                    if (!map.Active) continue;
+                    Permission? p = builtIn ? null : await _Database.Permissions.ReadAsync(tenantId, map.PermissionId, token).ConfigureAwait(false);
+                    if (p == null) p = await _Database.Permissions.ReadBuiltInAsync(map.PermissionId, token).ConfigureAwait(false);
+                    if (p != null && p.Active) permissions.Add(p);
+                }
+
+                if (page.EndOfResults || String.IsNullOrEmpty(page.ContinuationToken)) break;
+                query = new EnumerationQuery { MaxResults = 1000, ContinuationToken = page.ContinuationToken };
+            }
+
+            UserRole clone = await CreateRoleAsync(tenantId, name, description ?? source.Description, token).ConfigureAwait(false);
+            foreach (Permission p in permissions)
+            {
+                Permission copy = await CreatePermissionAsync(tenantId, p.Name, p.PermissionType, p.ResourceTypes, p.OperationTypes, token).ConfigureAwait(false);
+                await MapAsync(tenantId, clone.Id, copy.Id, token).ConfigureAwait(false);
+            }
+
+            return clone;
+        }
+
         private async Task RefuseBuiltInRoleAsync(string id, CancellationToken token)
         {
             if (await _Database.Roles.ReadBuiltInAsync(id, token).ConfigureAwait(false) != null) throw new IdentityRuleException(IdentityRuleEnum.BuiltIn, "Built-in roles cannot be changed; clone one into a tenant role instead.");

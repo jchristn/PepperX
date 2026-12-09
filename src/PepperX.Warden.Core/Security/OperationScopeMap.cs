@@ -1,0 +1,738 @@
+namespace PepperX.Warden.Core.Security
+{
+    using System;
+    using System.Collections.Generic;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Resp;
+    using PepperX.Warden.Core.Enums;
+
+    /// <summary>
+    /// The one operation scope map (W5.6; <c>AUTHENTICATION.md</c>, Operation Scope Mapping): every management route,
+    /// REST data route, S3 operation, WebSocket operation, MCP method and tool, and RESP command maps to a request type
+    /// and a <c>(ResourceType, OperationType)</c> pair with a gate. Anything the map does not know classifies as
+    /// <see cref="Unmapped"/> (<see cref="OperationTypeEnum.Write"/>, <see cref="OperationScope.IsMapped"/> false), which
+    /// authorization denies (D6). RESP and payload commands classify from PepperX's command catalog (P3, D8):
+    /// <c>ReadOnly</c> is Read, <c>Write</c> is Update, except <c>DEL</c> and <c>UNLINK</c> (Delete on Object) and
+    /// container-wide writes such as <c>FLUSHDB</c> (Delete on Container, admin-class). Thread-safe; the tables are
+    /// built once and never change.
+    /// </summary>
+    public static class OperationScopeMap
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// The fail-closed classification of anything unknown or unparseable. Never null.
+        /// </summary>
+        public static OperationScope Unmapped { get; } = new OperationScope("Unmapped", ResourceTypeEnum.Object, OperationTypeEnum.Write, OperationGateEnum.Authorized, false, false, null, false);
+
+        /// <summary>
+        /// Resource types that take resource-scoped grants (a container ID). For other types a resource ID plays no
+        /// part in matching. Never null.
+        /// </summary>
+        public static IReadOnlySet<ResourceTypeEnum> ResourceScopable { get; } = new HashSet<ResourceTypeEnum>
+        {
+            ResourceTypeEnum.Container,
+            ResourceTypeEnum.Object,
+            ResourceTypeEnum.SearchIndex,
+            ResourceTypeEnum.Backup,
+            ResourceTypeEnum.Analytics
+        };
+
+        /// <summary>
+        /// Warden's management routes (W15), most literal template first. Never null.
+        /// </summary>
+        public static IReadOnlyList<RouteTemplate> ManagementRoutes => _Management.Value;
+
+        /// <summary>
+        /// PepperX's REST data routes as Warden serves them on the REST data port, most literal template first. Never
+        /// null.
+        /// </summary>
+        public static IReadOnlyList<RouteTemplate> RestRoutes => _Rest.Value;
+
+        /// <summary>
+        /// S3 operations by name (<c>GetObject</c>, <c>ListObjectsV2</c>). Never null.
+        /// </summary>
+        public static IReadOnlyDictionary<string, OperationScope> S3Operations => _S3.Value;
+
+        /// <summary>
+        /// WebSocket operations by name (PepperX's <c>WsOperationEnum</c> names). Never null.
+        /// </summary>
+        public static IReadOnlyDictionary<string, OperationScope> WebSocketOperations => _WebSocket.Value;
+
+        /// <summary>
+        /// MCP JSON-RPC methods other than <c>tools/call</c>, by name. Never null.
+        /// </summary>
+        public static IReadOnlyDictionary<string, OperationScope> McpMethods => _McpMethods.Value;
+
+        /// <summary>
+        /// MCP tools by name (<c>pepperx_object_read</c>). Never null.
+        /// </summary>
+        public static IReadOnlyDictionary<string, OperationScope> McpTools => _McpTools.Value;
+
+        /// <summary>
+        /// RESP connection and server commands that PepperX's catalog flags cannot classify, by lower-case name or
+        /// <c>parent|subcommand</c>. Never null.
+        /// </summary>
+        public static IReadOnlyDictionary<string, OperationScope> RespServerCommands => _RespServer.Value;
+
+        #endregion
+
+        #region Private-Members
+
+        private const string _Tenant = "/v1.0/tenants/{tenantGuid}";
+
+        private static readonly Lazy<List<RouteTemplate>> _Management = new Lazy<List<RouteTemplate>>(BuildManagement);
+        private static readonly Lazy<List<RouteTemplate>> _Rest = new Lazy<List<RouteTemplate>>(BuildRest);
+        private static readonly Lazy<Dictionary<string, OperationScope>> _S3 = new Lazy<Dictionary<string, OperationScope>>(BuildS3);
+        private static readonly Lazy<Dictionary<string, OperationScope>> _WebSocket = new Lazy<Dictionary<string, OperationScope>>(BuildWebSocket);
+        private static readonly Lazy<Dictionary<string, OperationScope>> _McpMethods = new Lazy<Dictionary<string, OperationScope>>(BuildMcpMethods);
+        private static readonly Lazy<Dictionary<string, OperationScope>> _McpTools = new Lazy<Dictionary<string, OperationScope>>(BuildMcpTools);
+        private static readonly Lazy<Dictionary<string, OperationScope>> _RespServer = new Lazy<Dictionary<string, OperationScope>>(BuildRespServer);
+        private static readonly Lazy<Dictionary<string, OperationScope>> _AnalyticsViews = new Lazy<Dictionary<string, OperationScope>>(BuildAnalyticsViews);
+
+        private static readonly OperationScope _TransactionBaseline = Authorized("Transaction", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Classify a management request.
+        /// </summary>
+        /// <param name="method">HTTP method.</param>
+        /// <param name="path">Path, with or without a query string.</param>
+        /// <param name="parameters">The matched template's parameters, or null when unmapped.</param>
+        /// <returns>The scope; <see cref="Unmapped"/> when no route matches. Never null.</returns>
+        public static OperationScope ClassifyManagement(string method, string path, out Dictionary<string, string>? parameters)
+        {
+            return Match(_Management.Value, method, path, out parameters);
+        }
+
+        /// <summary>
+        /// Classify a REST data-plane request. Payload-dependent routes (<see cref="OperationScope.IsPayloadDependent"/>)
+        /// still need <see cref="ClassifyCommand"/> or <see cref="ClassifyTransaction"/>.
+        /// </summary>
+        /// <param name="method">HTTP method.</param>
+        /// <param name="path">Path, with or without a query string.</param>
+        /// <param name="parameters">The matched template's parameters, or null when unmapped.</param>
+        /// <returns>The scope; <see cref="Unmapped"/> when no route matches. Never null.</returns>
+        public static OperationScope ClassifyRest(string method, string path, out Dictionary<string, string>? parameters)
+        {
+            return Match(_Rest.Value, method, path, out parameters);
+        }
+
+        /// <summary>
+        /// Classify an S3 operation by name.
+        /// </summary>
+        /// <param name="operation">Operation name, such as <c>GetObject</c>.</param>
+        /// <returns>The scope; <see cref="Unmapped"/> when unknown. Never null.</returns>
+        public static OperationScope ClassifyS3(string? operation)
+        {
+            return Lookup(_S3.Value, operation);
+        }
+
+        /// <summary>
+        /// Classify a WebSocket operation by name. Payload-dependent operations still need their payload classified.
+        /// </summary>
+        /// <param name="operation">Operation name, such as <c>ObjectRead</c>.</param>
+        /// <returns>The scope; <see cref="Unmapped"/> when unknown. Never null.</returns>
+        public static OperationScope ClassifyWebSocket(string? operation)
+        {
+            return Lookup(_WebSocket.Value, operation);
+        }
+
+        /// <summary>
+        /// Classify an MCP request: a JSON-RPC method, or for <c>tools/call</c> the tool.
+        /// </summary>
+        /// <param name="method">JSON-RPC method.</param>
+        /// <param name="tool">Tool name for <c>tools/call</c>, otherwise ignored.</param>
+        /// <returns>The scope; <see cref="Unmapped"/> when unknown. Never null.</returns>
+        public static OperationScope ClassifyMcp(string? method, string? tool)
+        {
+            if (String.Equals(method, "tools/call", StringComparison.Ordinal)) return Lookup(_McpTools.Value, tool);
+            return Lookup(_McpMethods.Value, method);
+        }
+
+        /// <summary>
+        /// Classify an analytics view (<c>series</c>, <c>breakdown</c>, <c>histogram</c>, <c>slowRequests</c>,
+        /// <c>topKeys</c> are per-container; <c>gauges</c>, <c>live</c>, and <c>catalog</c> are node-wide and system
+        /// only). Used by MCP <c>pepperx_analytics</c> and WebSocket <c>Analytics</c>.
+        /// </summary>
+        /// <param name="view">View name, ignoring case and dashes.</param>
+        /// <returns>The scope; <see cref="Unmapped"/> when unknown. Never null.</returns>
+        public static OperationScope ClassifyAnalyticsView(string? view)
+        {
+            if (String.IsNullOrEmpty(view)) return Unmapped;
+            return Lookup(_AnalyticsViews.Value, view.Replace("-", "", StringComparison.Ordinal));
+        }
+
+        /// <summary>
+        /// Classify one RESP command (also the payload of <c>/command</c>, <c>pepperx_command</c>, and WebSocket
+        /// <c>Command</c>). Unknown commands, container commands without a known subcommand, and commands PepperX's
+        /// catalog flags as neither read-only nor write are <see cref="Unmapped"/>.
+        /// </summary>
+        /// <param name="command">Command name, any case.</param>
+        /// <param name="subcommand">Second argument, or null. Used only by commands with subcommands.</param>
+        /// <returns>The scope. Never null.</returns>
+        public static OperationScope ClassifyResp(string? command, string? subcommand)
+        {
+            if (String.IsNullOrWhiteSpace(command)) return Unmapped;
+            string name = command.Trim().ToLowerInvariant();
+            string? sub = String.IsNullOrEmpty(subcommand) ? null : subcommand.ToLowerInvariant();
+            Dictionary<string, OperationScope> server = _RespServer.Value;
+            OperationScope? explicitScope;
+            if (sub != null && server.TryGetValue(name + "|" + sub, out explicitScope)) return explicitScope;
+            if (server.TryGetValue(name, out explicitScope)) return explicitScope;
+
+            if (!DataTypeCommandCatalog.TryGet(name, out RespCommandSpec? spec) || spec == null) return Unmapped;
+            if (spec.Subcommands.Count > 0)
+            {
+                RespCommandSpec? resolved = sub != null ? spec.FindSubcommand(sub) : null;
+                if (resolved == null) return Unmapped;
+                if (String.Equals(sub, "help", StringComparison.Ordinal)) return AuthenticatedOnly("Help");
+                return FromFlags(resolved.Name, resolved.CommandFlags);
+            }
+
+            return FromFlags(spec.Name, spec.CommandFlags);
+        }
+
+        /// <summary>
+        /// Classify a parsed command payload: the first element is the command, the second its subcommand or first
+        /// argument. A null or empty payload is <see cref="Unmapped"/>.
+        /// </summary>
+        /// <param name="arguments">Command and arguments, or null.</param>
+        /// <returns>The scope. Never null.</returns>
+        public static OperationScope ClassifyCommand(IReadOnlyList<string>? arguments)
+        {
+            if (arguments == null || arguments.Count == 0) return Unmapped;
+            return ClassifyResp(arguments[0], arguments.Count > 1 ? arguments[1] : null);
+        }
+
+        /// <summary>
+        /// Classify a transaction payload (<c>/transaction</c>, <c>pepperx_transaction</c>, WebSocket
+        /// <c>Transaction</c>): every command's scope, plus Update on Object, because a transaction mutates even when
+        /// its commands only read (<c>AUTHENTICATION.md</c>, Query And Transaction Scope). Every scope must be permitted.
+        /// </summary>
+        /// <param name="commands">Commands, each a command and its arguments, or null.</param>
+        /// <returns>The scopes; a single <see cref="Unmapped"/> when the payload is null or empty, or contains a null or
+        /// empty command. Never null or empty.</returns>
+        public static List<OperationScope> ClassifyTransaction(IEnumerable<IReadOnlyList<string>?>? commands)
+        {
+            List<OperationScope> scopes = new List<OperationScope>();
+            if (commands == null) return new List<OperationScope> { Unmapped };
+            foreach (IReadOnlyList<string>? c in commands)
+            {
+                if (c == null || c.Count == 0) return new List<OperationScope> { Unmapped };
+                scopes.Add(ClassifyCommand(c));
+            }
+
+            if (scopes.Count == 0) return new List<OperationScope> { Unmapped };
+            scopes.Add(_TransactionBaseline);
+            return scopes;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static OperationScope FromFlags(string name, DataTypeCommandFlagsEnum flags)
+        {
+            string upper = name.ToUpperInvariant();
+            bool write = (flags & DataTypeCommandFlagsEnum.Write) != 0;
+            bool read = (flags & DataTypeCommandFlagsEnum.ReadOnly) != 0;
+            bool wide = (flags & DataTypeCommandFlagsEnum.ContainerWide) != 0;
+            ResourceTypeEnum resource = upper.StartsWith("FT.", StringComparison.Ordinal) && !upper.StartsWith("FT.SUG", StringComparison.Ordinal) ? ResourceTypeEnum.SearchIndex : ResourceTypeEnum.Object;
+            string requestType = "Resp:" + upper;
+
+            if (write && wide) return new OperationScope(requestType, ResourceTypeEnum.Container, OperationTypeEnum.Delete, OperationGateEnum.Authorized, true, false, "container", true);
+            if (write)
+            {
+                OperationTypeEnum op = OperationTypeEnum.Update;
+                if (upper == "DEL" || upper == "UNLINK" || upper == "FT.DROPINDEX" || upper == "FT.DROP") op = OperationTypeEnum.Delete;
+                else if (upper == "FT.CREATE") op = OperationTypeEnum.Create;
+                return new OperationScope(requestType, resource, op, OperationGateEnum.Authorized, false, false, "container", true);
+            }
+
+            if (read) return new OperationScope(requestType, resource, OperationTypeEnum.Read, OperationGateEnum.Authorized, false, false, "container", true);
+            return Unmapped;
+        }
+
+        private static OperationScope Match(List<RouteTemplate> routes, string method, string path, out Dictionary<string, string>? parameters)
+        {
+            parameters = null;
+            if (String.IsNullOrEmpty(method) || String.IsNullOrEmpty(path)) return Unmapped;
+            foreach (RouteTemplate route in routes)
+            {
+                if (route.TryMatch(method, path, out parameters)) return route.Scope;
+            }
+
+            parameters = null;
+            return Unmapped;
+        }
+
+        private static OperationScope Lookup(Dictionary<string, OperationScope> table, string? name)
+        {
+            if (String.IsNullOrEmpty(name)) return Unmapped;
+            return table.TryGetValue(name, out OperationScope? scope) ? scope : Unmapped;
+        }
+
+        private static OperationScope Authorized(string? requestType, ResourceTypeEnum resource, OperationTypeEnum operation, string? parameter = null, bool adminClass = false, bool allowSelf = false)
+        {
+            return new OperationScope(requestType, resource, operation, OperationGateEnum.Authorized, adminClass, allowSelf, parameter, true);
+        }
+
+        private static OperationScope Admin(string? requestType, ResourceTypeEnum resource, OperationTypeEnum operation, string? parameter = null, bool allowSelf = false)
+        {
+            return new OperationScope(requestType, resource, operation, OperationGateEnum.Authorized, true, allowSelf, parameter, true);
+        }
+
+        private static OperationScope Listing(string requestType, ResourceTypeEnum resource, bool adminClass = false)
+        {
+            return new OperationScope(requestType, resource, OperationTypeEnum.Read, OperationGateEnum.Authorized, adminClass, false, null, true, false, true);
+        }
+
+        private static OperationScope SystemOnly(string? requestType, ResourceTypeEnum resource, OperationTypeEnum operation)
+        {
+            return new OperationScope(requestType, resource, operation, OperationGateEnum.SystemOnly, true, false, null, true);
+        }
+
+        private static OperationScope AuthenticatedOnly(string requestType)
+        {
+            return new OperationScope(requestType, ResourceTypeEnum.Session, OperationTypeEnum.Read, OperationGateEnum.Authenticated, false, false, null, true);
+        }
+
+        private static OperationScope Anonymous(string requestType)
+        {
+            return new OperationScope(requestType, ResourceTypeEnum.Session, OperationTypeEnum.Read, OperationGateEnum.Anonymous, false, false, null, true);
+        }
+
+        private static OperationScope Payload(string requestType, string? parameter)
+        {
+            return new OperationScope(requestType, ResourceTypeEnum.Object, OperationTypeEnum.Write, OperationGateEnum.Authorized, false, false, parameter, true, true);
+        }
+
+        private static List<RouteTemplate> Sort(List<RouteTemplate> routes)
+        {
+            List<RouteTemplate> sorted = new List<RouteTemplate>(routes);
+            sorted.Sort((a, b) => b.LiteralCount.CompareTo(a.LiteralCount));
+            return sorted;
+        }
+
+        private static void Collection(List<RouteTemplate> r, string basePath, string idParameter, ResourceTypeEnum resource, string noun, bool allowSelfRead)
+        {
+            r.Add(new RouteTemplate("GET", basePath, Admin(noun + "List", resource, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", basePath + "/enumerate", Admin(noun + "Enumerate", resource, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("PUT", basePath, Admin(noun + "Create", resource, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("GET", basePath + "/{" + idParameter + "}", Admin(noun + "Read", resource, OperationTypeEnum.Read, allowSelfRead ? idParameter : null, allowSelfRead)));
+            r.Add(new RouteTemplate("PUT", basePath + "/{" + idParameter + "}", Admin(noun + "Update", resource, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", basePath + "/{" + idParameter + "}", Admin(noun + "Delete", resource, OperationTypeEnum.Admin)));
+        }
+
+        private static void SystemCollection(List<RouteTemplate> r, string basePath, string idParameter, ResourceTypeEnum resource, string noun)
+        {
+            r.Add(new RouteTemplate("GET", basePath, SystemOnly(noun + "List", resource, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", basePath + "/enumerate", SystemOnly(noun + "Enumerate", resource, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("PUT", basePath, SystemOnly(noun + "Create", resource, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("GET", basePath + "/{" + idParameter + "}", SystemOnly(noun + "Read", resource, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("PUT", basePath + "/{" + idParameter + "}", SystemOnly(noun + "Update", resource, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", basePath + "/{" + idParameter + "}", SystemOnly(noun + "Delete", resource, OperationTypeEnum.Admin)));
+        }
+
+        private static List<RouteTemplate> BuildManagement()
+        {
+            List<RouteTemplate> r = new List<RouteTemplate>();
+
+            // Anonymous: probes, OpenAPI, and token issuance (which authenticates the email and password itself).
+            r.Add(new RouteTemplate("GET", "/", Anonymous("Root")));
+            r.Add(new RouteTemplate("HEAD", "/", Anonymous("Root")));
+            r.Add(new RouteTemplate("GET", Constants.HealthPath, Anonymous("Health")));
+            r.Add(new RouteTemplate("GET", Constants.ReadyPath, Anonymous("Ready")));
+            r.Add(new RouteTemplate("GET", "/openapi.json", Anonymous("OpenApi")));
+            r.Add(new RouteTemplate("GET", "/swagger", Anonymous("OpenApi")));
+            r.Add(new RouteTemplate("POST", "/v1.0/token", Anonymous("TokenIssue")));
+
+            // Authenticated: the caller's own token and identity.
+            r.Add(new RouteTemplate("POST", "/v1.0/token/refresh", AuthenticatedOnly("TokenRefresh")));
+            r.Add(new RouteTemplate("GET", "/v1.0/token", AuthenticatedOnly("TokenRead")));
+            r.Add(new RouteTemplate("GET", "/v1.0/token/details", AuthenticatedOnly("TokenDetails")));
+            r.Add(new RouteTemplate("DELETE", "/v1.0/token", AuthenticatedOnly("TokenRevoke")));
+            r.Add(new RouteTemplate("GET", "/v1.0/whoami", AuthenticatedOnly("WhoAmI")));
+
+            // System administrators only: accounts, administrators, the tenant list, proxy, settings, restart.
+            SystemCollection(r, "/v1.0/accounts", "accountGuid", ResourceTypeEnum.Account, "Account");
+            SystemCollection(r, "/v1.0/admins", "adminGuid", ResourceTypeEnum.Admin, "Admin");
+            r.Add(new RouteTemplate("GET", "/v1.0/tenants", SystemOnly("TenantList", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/tenants/enumerate", SystemOnly("TenantEnumerate", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("PUT", "/v1.0/tenants", SystemOnly("TenantCreate", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", _Tenant, SystemOnly("TenantDelete", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("GET", "/v1.0/audit", SystemOnly("AuditListAll", ResourceTypeEnum.Audit, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/audit/enumerate", SystemOnly("AuditEnumerateAll", ResourceTypeEnum.Audit, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("GET", "/v1.0/proxy/nodes", SystemOnly("ProxyNodes", ResourceTypeEnum.Proxy, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("GET", "/v1.0/proxy/instances", SystemOnly("ProxyInstances", ResourceTypeEnum.Proxy, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/proxy/nodes/{nodeId}/drain", SystemOnly("ProxyDrain", ResourceTypeEnum.Proxy, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/proxy/nodes/{nodeId}/undrain", SystemOnly("ProxyUndrain", ResourceTypeEnum.Proxy, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("GET", "/v1.0/settings", SystemOnly("SettingsRead", ResourceTypeEnum.Settings, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("PUT", "/v1.0/settings", SystemOnly("SettingsUpdate", ResourceTypeEnum.Settings, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/restart", SystemOnly("Restart", ResourceTypeEnum.Settings, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("GET", "/v1.0/containers/findings", SystemOnly("ContainerFindings", ResourceTypeEnum.Container, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", _Tenant + "/containers/adopt", SystemOnly("ContainerAdopt", ResourceTypeEnum.Container, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", _Tenant + "/containers/{containerGuid}/release", SystemOnly("ContainerRelease", ResourceTypeEnum.Container, OperationTypeEnum.Admin)));
+
+            // Tenant metadata.
+            r.Add(new RouteTemplate("GET", _Tenant, Authorized("TenantRead", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("PUT", _Tenant, Admin("TenantUpdate", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+
+            // Identity management: admin-class, never the unassigned fallback (W5.7).
+            Collection(r, _Tenant + "/users", "userGuid", ResourceTypeEnum.User, "User", true);
+            Collection(r, _Tenant + "/credentials", "credentialGuid", ResourceTypeEnum.Credential, "Credential", true);
+            r.Add(new RouteTemplate("POST", _Tenant + "/credentials/{credentialGuid}/rotate", Admin("CredentialRotate", ResourceTypeEnum.Credential, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("GET", _Tenant + "/sessions", Admin("SessionList", ResourceTypeEnum.Session, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", _Tenant + "/sessions/enumerate", Admin("SessionEnumerate", ResourceTypeEnum.Session, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("DELETE", _Tenant + "/sessions/{sessionGuid}", Admin("SessionRevoke", ResourceTypeEnum.Session, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", _Tenant + "/users/{userGuid}/sessions", Admin("SessionRevokeUser", ResourceTypeEnum.Session, OperationTypeEnum.Admin)));
+            Collection(r, _Tenant + "/roles", "roleGuid", ResourceTypeEnum.Role, "Role", false);
+            r.Add(new RouteTemplate("GET", _Tenant + "/roles/builtin", Admin("RoleListBuiltIn", ResourceTypeEnum.Role, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", _Tenant + "/roles/{roleGuid}/clone", Admin("RoleClone", ResourceTypeEnum.Role, OperationTypeEnum.Admin)));
+            Collection(r, _Tenant + "/permissions", "permissionGuid", ResourceTypeEnum.Permission, "Permission", false);
+            Collection(r, _Tenant + "/rolepermissionmaps", "mapGuid", ResourceTypeEnum.Role, "RolePermissionMap", false);
+            Collection(r, _Tenant + "/userroleassignments", "assignmentGuid", ResourceTypeEnum.Assignment, "UserRoleAssignment", false);
+            Collection(r, _Tenant + "/userrolemaps", "mapGuid", ResourceTypeEnum.Assignment, "UserRoleMap", false);
+            Collection(r, _Tenant + "/credentialscopeassignments", "assignmentGuid", ResourceTypeEnum.Assignment, "CredentialScopeAssignment", false);
+
+            // Effective permission inspection: Admin on Admin, or the principal itself (AUTHENTICATION.md).
+            r.Add(new RouteTemplate("GET", _Tenant + "/users/{userGuid}/permissions", Admin("UserEffectivePermissions", ResourceTypeEnum.Admin, OperationTypeEnum.Admin, "userGuid", true)));
+            r.Add(new RouteTemplate("GET", _Tenant + "/credentials/{credentialGuid}/permissions", Admin("CredentialEffectivePermissions", ResourceTypeEnum.Admin, OperationTypeEnum.Admin, "credentialGuid", true)));
+
+            // Audit, tenant-scoped.
+            r.Add(new RouteTemplate("GET", _Tenant + "/audit", Admin("AuditList", ResourceTypeEnum.Audit, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", _Tenant + "/audit/enumerate", Admin("AuditEnumerate", ResourceTypeEnum.Audit, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("GET", _Tenant + "/audit/{auditGuid}", Admin("AuditRead", ResourceTypeEnum.Audit, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("DELETE", _Tenant + "/audit/{auditGuid}", Admin("AuditDelete", ResourceTypeEnum.Audit, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", _Tenant + "/audit/delete", Admin("AuditDeleteMany", ResourceTypeEnum.Audit, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", _Tenant + "/audit/prune", Admin("AuditPrune", ResourceTypeEnum.Audit, OperationTypeEnum.Admin)));
+
+            // Warden request history, filtered to the caller's tenant.
+            r.Add(new RouteTemplate("GET", "/v1.0/api/request-history", Admin("RequestHistoryList", ResourceTypeEnum.RequestHistory, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/api/request-history/enumerate", Admin("RequestHistoryEnumerate", ResourceTypeEnum.RequestHistory, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("GET", "/v1.0/api/request-history/summary", Admin("RequestHistorySummary", ResourceTypeEnum.RequestHistory, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("GET", "/v1.0/api/request-history/{id}", Admin("RequestHistoryRead", ResourceTypeEnum.RequestHistory, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("DELETE", "/v1.0/api/request-history/{id}", Admin("RequestHistoryDelete", ResourceTypeEnum.RequestHistory, OperationTypeEnum.Delete)));
+            r.Add(new RouteTemplate("DELETE", "/v1.0/api/request-history", Admin("RequestHistoryDeleteMany", ResourceTypeEnum.RequestHistory, OperationTypeEnum.Delete)));
+
+            // The frontend container registry (W7), tenant view.
+            r.Add(new RouteTemplate("GET", _Tenant + "/containers", Listing("ContainerRegistryList", ResourceTypeEnum.Container)));
+            r.Add(new RouteTemplate("POST", _Tenant + "/containers/enumerate", Listing("ContainerRegistryEnumerate", ResourceTypeEnum.Container)));
+            r.Add(new RouteTemplate("GET", _Tenant + "/containers/{containerGuid}", Authorized("ContainerRegistryRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "containerGuid")));
+
+            return Sort(r);
+        }
+
+        private static List<RouteTemplate> BuildRest()
+        {
+            List<RouteTemplate> r = new List<RouteTemplate>();
+            const string c = "/v1.0/containers/{container}";
+
+            r.Add(new RouteTemplate("GET", "/", Anonymous("Root")));
+            r.Add(new RouteTemplate("HEAD", "/", Anonymous("Root")));
+            r.Add(new RouteTemplate("GET", "/v1.0/api/health", Anonymous("Health")));
+            r.Add(new RouteTemplate("GET", "/openapi.json", Anonymous("OpenApi")));
+            r.Add(new RouteTemplate("GET", "/swagger", Anonymous("OpenApi")));
+
+            // Token routes are answered by Warden itself on the REST data port too (D7).
+            r.Add(new RouteTemplate("POST", "/v1.0/token", Anonymous("TokenIssue")));
+            r.Add(new RouteTemplate("POST", "/v1.0/token/refresh", AuthenticatedOnly("TokenRefresh")));
+            r.Add(new RouteTemplate("GET", "/v1.0/token", AuthenticatedOnly("TokenRead")));
+            r.Add(new RouteTemplate("GET", "/v1.0/token/details", AuthenticatedOnly("TokenDetails")));
+            r.Add(new RouteTemplate("DELETE", "/v1.0/token", AuthenticatedOnly("TokenRevoke")));
+            r.Add(new RouteTemplate("GET", "/v1.0/whoami", AuthenticatedOnly("WhoAmI")));
+
+            // Containers.
+            r.Add(new RouteTemplate("PUT", "/v1.0/containers", Authorized("ContainerCreate", ResourceTypeEnum.Container, OperationTypeEnum.Create)));
+            r.Add(new RouteTemplate("GET", "/v1.0/containers", Listing("ContainerList", ResourceTypeEnum.Container)));
+            r.Add(new RouteTemplate("POST", "/v1.0/containers/enumerate", Listing("ContainerEnumerate", ResourceTypeEnum.Container)));
+            r.Add(new RouteTemplate("GET", c, Authorized("ContainerRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("HEAD", c, Authorized("ContainerExists", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("DELETE", c, Authorized("ContainerDelete", ResourceTypeEnum.Container, OperationTypeEnum.Delete, "container")));
+            r.Add(new RouteTemplate("PUT", c + "/tags", Authorized("ContainerUpdateTags", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("GET", c + "/cache", Authorized("ContainerReadCache", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("PUT", c + "/cache", Authorized("ContainerUpdateCache", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("PUT", c + "/resp-index", Authorized("ContainerUpdateRespIndex", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("PUT", c + "/multipart-expiry", Authorized("ContainerUpdateMultipartExpiry", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("PUT", c + "/default-ttl", Authorized("ContainerUpdateDefaultTtl", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container")));
+
+            // Multipart uploads write objects.
+            r.Add(new RouteTemplate("GET", c + "/multipart-uploads", Authorized("MultipartList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", c + "/multipart-uploads", Authorized("MultipartInitiate", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("DELETE", c + "/multipart-uploads/{uploadId}", Authorized("MultipartAbort", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("PUT", c + "/multipart-uploads/{uploadId}/parts/{partNumber}", Authorized("MultipartUploadPart", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("GET", c + "/multipart-uploads/{uploadId}/parts", Authorized("MultipartListParts", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", c + "/multipart-uploads/{uploadId}/parts/{partNumber}", Authorized("MultipartReadPart", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("DELETE", c + "/multipart-uploads/{uploadId}/parts/{partNumber}", Authorized("MultipartDeletePart", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("POST", c + "/multipart-uploads/{uploadId}/complete", Authorized("MultipartComplete", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
+
+            // Objects.
+            r.Add(new RouteTemplate("PUT", c + "/object", Authorized("ObjectWrite", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("POST", c + "/object", Authorized("ObjectWriteEnvelope", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("GET", c + "/object", Authorized("ObjectRead", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("HEAD", c + "/object", Authorized("ObjectExists", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("DELETE", c + "/object", Authorized("ObjectDelete", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container")));
+            r.Add(new RouteTemplate("GET", c + "/object/metadata", Authorized("ObjectReadMetadata", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("PUT", c + "/object/metadata", Authorized("ObjectUpdateMetadata", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("PUT", c + "/object/expiry", Authorized("ObjectUpdateExpiry", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("GET", c + "/objects", Authorized("ObjectList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", c + "/objects/enumerate", Authorized("ObjectEnumerate", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", "/v1.0/objects/enumerate", Listing("SearchEnumerate", ResourceTypeEnum.Object)));
+
+            // Payload-classified commands and transactions.
+            r.Add(new RouteTemplate("POST", c + "/command", Payload("Command", "container")));
+            r.Add(new RouteTemplate("POST", c + "/transaction", Payload("Transaction", "container")));
+
+            // Search indexes.
+            r.Add(new RouteTemplate("GET", c + "/indexes", Authorized("SearchIndexList", ResourceTypeEnum.SearchIndex, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", c + "/indexes/{name}", Authorized("SearchIndexRead", ResourceTypeEnum.SearchIndex, OperationTypeEnum.Read, "container")));
+
+            // Backups and restores: admin-class (W5.7). The resource is the backup's container.
+            r.Add(new RouteTemplate("GET", "/v1.0/backups", Listing("BackupList", ResourceTypeEnum.Backup, true)));
+            r.Add(new RouteTemplate("POST", "/v1.0/backups/enumerate", Listing("BackupEnumerate", ResourceTypeEnum.Backup, true)));
+            r.Add(new RouteTemplate("GET", "/v1.0/backups/{id}", Admin("BackupRead", ResourceTypeEnum.Backup, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", "/v1.0/backups", Admin("BackupCreate", ResourceTypeEnum.Backup, OperationTypeEnum.Admin, "container")));
+            r.Add(new RouteTemplate("DELETE", "/v1.0/backups/{id}", Admin("BackupDelete", ResourceTypeEnum.Backup, OperationTypeEnum.Admin, "container")));
+            r.Add(new RouteTemplate("POST", "/v1.0/backups/{id}/restore", Admin("BackupRestore", ResourceTypeEnum.Backup, OperationTypeEnum.Admin, "container")));
+
+            // Analytics: per-container views (P5's containers filter), node-wide views are system only.
+            foreach (string view in new string[] { "series", "breakdown", "histogram", "slow-requests", "top-keys" })
+            {
+                r.Add(new RouteTemplate("GET", "/v1.0/admin/analytics/" + view, Authorized("Analytics", ResourceTypeEnum.Analytics, OperationTypeEnum.Read, "containers")));
+            }
+
+            foreach (string view in new string[] { "gauges", "live", "catalog" })
+            {
+                r.Add(new RouteTemplate("GET", "/v1.0/admin/analytics/" + view, SystemOnly("NodeAnalytics", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            }
+
+            r.Add(new RouteTemplate("DELETE", "/v1.0/admin/analytics", SystemOnly("NodeAnalyticsReset", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+
+            // PepperX node administration (Q9).
+            foreach (string path in new string[] { "/v1.0/admin/stats", "/v1.0/admin/nodes", "/v1.0/admin/memory", "/v1.0/admin/memory/top-keys", "/v1.0/admin/settings", "/v1.0/admin/settings/raw" })
+            {
+                r.Add(new RouteTemplate("GET", path, SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            }
+
+            r.Add(new RouteTemplate("PUT", "/v1.0/admin/memory", SystemOnly("NodeUpdateMemory", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("PUT", "/v1.0/admin/settings", SystemOnly("NodeUpdateSettings", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("PUT", "/v1.0/admin/settings/raw", SystemOnly("NodeUpdateRawSettings", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/restart", SystemOnly("NodeRestart", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/rehydrate", SystemOnly("NodeRehydrate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+
+            // PepperX's own request history is node-wide; tenants use Warden's (W6).
+            r.Add(new RouteTemplate("GET", "/v1.0/api/request-history", SystemOnly("NodeRequestHistory", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("GET", "/v1.0/api/request-history/summary", SystemOnly("NodeRequestHistory", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("GET", "/v1.0/api/request-history/{id}", SystemOnly("NodeRequestHistory", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("DELETE", "/v1.0/api/request-history/{id}", SystemOnly("NodeRequestHistoryDelete", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", "/v1.0/api/request-history", SystemOnly("NodeRequestHistoryDelete", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+
+            return Sort(r);
+        }
+
+        private static Dictionary<string, OperationScope> BuildS3()
+        {
+            Dictionary<string, OperationScope> d = new Dictionary<string, OperationScope>(StringComparer.Ordinal);
+            d["ListBuckets"] = Listing("ContainerList", ResourceTypeEnum.Container);
+            d["CreateBucket"] = Authorized("ContainerCreate", ResourceTypeEnum.Container, OperationTypeEnum.Create);
+            d["HeadBucket"] = Authorized("ContainerExists", ResourceTypeEnum.Container, OperationTypeEnum.Read, "bucket");
+            d["GetBucketLocation"] = Authorized("ContainerRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "bucket");
+            d["DeleteBucket"] = Authorized("ContainerDelete", ResourceTypeEnum.Container, OperationTypeEnum.Delete, "bucket");
+            d["GetBucketTagging"] = Authorized("ContainerRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "bucket");
+            d["PutBucketTagging"] = Authorized("ContainerUpdateTags", ResourceTypeEnum.Container, OperationTypeEnum.Update, "bucket");
+            d["DeleteBucketTagging"] = Authorized("ContainerUpdateTags", ResourceTypeEnum.Container, OperationTypeEnum.Update, "bucket");
+            d["ListObjects"] = Authorized("ObjectList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "bucket");
+            d["ListObjectsV2"] = Authorized("ObjectList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "bucket");
+            d["PutObject"] = Authorized("ObjectWrite", ResourceTypeEnum.Object, OperationTypeEnum.Update, "bucket");
+            d["CopyObject"] = Authorized("ObjectCopy", ResourceTypeEnum.Object, OperationTypeEnum.Update, "bucket");
+            d["GetObject"] = Authorized("ObjectRead", ResourceTypeEnum.Object, OperationTypeEnum.Read, "bucket");
+            d["HeadObject"] = Authorized("ObjectExists", ResourceTypeEnum.Object, OperationTypeEnum.Read, "bucket");
+            d["DeleteObject"] = Authorized("ObjectDelete", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "bucket");
+            d["DeleteObjects"] = Authorized("ObjectDelete", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "bucket");
+            d["GetObjectTagging"] = Authorized("ObjectReadMetadata", ResourceTypeEnum.Object, OperationTypeEnum.Read, "bucket");
+            d["PutObjectTagging"] = Authorized("ObjectUpdateMetadata", ResourceTypeEnum.Object, OperationTypeEnum.Update, "bucket");
+            d["DeleteObjectTagging"] = Authorized("ObjectUpdateMetadata", ResourceTypeEnum.Object, OperationTypeEnum.Update, "bucket");
+            d["CreateMultipartUpload"] = Authorized("MultipartInitiate", ResourceTypeEnum.Object, OperationTypeEnum.Update, "bucket");
+            d["UploadPart"] = Authorized("MultipartUploadPart", ResourceTypeEnum.Object, OperationTypeEnum.Update, "bucket");
+            d["UploadPartCopy"] = Authorized("MultipartUploadPartCopy", ResourceTypeEnum.Object, OperationTypeEnum.Update, "bucket");
+            d["CompleteMultipartUpload"] = Authorized("MultipartComplete", ResourceTypeEnum.Object, OperationTypeEnum.Update, "bucket");
+            d["AbortMultipartUpload"] = Authorized("MultipartAbort", ResourceTypeEnum.Object, OperationTypeEnum.Update, "bucket");
+            d["ListParts"] = Authorized("MultipartListParts", ResourceTypeEnum.Object, OperationTypeEnum.Read, "bucket");
+            d["ListMultipartUploads"] = Authorized("MultipartList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "bucket");
+            return d;
+        }
+
+        private static Dictionary<string, OperationScope> BuildWebSocket()
+        {
+            Dictionary<string, OperationScope> d = new Dictionary<string, OperationScope>(StringComparer.Ordinal);
+            d["Health"] = AuthenticatedOnly("Health");
+            d["ContainerCreate"] = Authorized("ContainerCreate", ResourceTypeEnum.Container, OperationTypeEnum.Create);
+            d["ContainerRead"] = Authorized("ContainerRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+            d["ContainerList"] = Listing("ContainerList", ResourceTypeEnum.Container);
+            d["ContainerEnumerate"] = Listing("ContainerEnumerate", ResourceTypeEnum.Container);
+            d["ContainerUpdateTags"] = Authorized("ContainerUpdateTags", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container");
+            d["ContainerDelete"] = Authorized("ContainerDelete", ResourceTypeEnum.Container, OperationTypeEnum.Delete, "container");
+            d["ContainerExists"] = Authorized("ContainerExists", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+            d["ObjectWrite"] = Authorized("ObjectWrite", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["ObjectRead"] = Authorized("ObjectRead", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["ObjectReadMetadata"] = Authorized("ObjectReadMetadata", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["ObjectUpdateMetadata"] = Authorized("ObjectUpdateMetadata", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["ObjectDelete"] = Authorized("ObjectDelete", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
+            d["ObjectExists"] = Authorized("ObjectExists", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["ObjectList"] = Authorized("ObjectList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["ObjectEnumerate"] = Authorized("ObjectEnumerate", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["SearchEnumerate"] = Listing("SearchEnumerate", ResourceTypeEnum.Object);
+            d["AdminStats"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["AdminNodes"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["ObjectUpdateExpiry"] = Authorized("ObjectUpdateExpiry", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["Subscribe"] = Authorized("ChannelSubscribe", ResourceTypeEnum.Channel, OperationTypeEnum.Read);
+            d["Unsubscribe"] = AuthenticatedOnly("ChannelUnsubscribe");
+            d["Command"] = Payload("Command", "container");
+            d["Transaction"] = Payload("Transaction", "container");
+            d["BackupCreate"] = Admin("BackupCreate", ResourceTypeEnum.Backup, OperationTypeEnum.Admin, "container");
+            d["BackupList"] = Listing("BackupList", ResourceTypeEnum.Backup, true);
+            d["BackupRead"] = Admin("BackupRead", ResourceTypeEnum.Backup, OperationTypeEnum.Read, "container");
+            d["BackupDelete"] = Admin("BackupDelete", ResourceTypeEnum.Backup, OperationTypeEnum.Admin, "container");
+            d["BackupRestore"] = Admin("BackupRestore", ResourceTypeEnum.Backup, OperationTypeEnum.Admin, "container");
+            d["Memory"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["MemoryTopKeys"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["MemoryUpdate"] = SystemOnly("NodeUpdateMemory", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["Analytics"] = new OperationScope("Analytics", ResourceTypeEnum.Analytics, OperationTypeEnum.Read, OperationGateEnum.Authorized, false, false, "containers", true, true);
+            return d;
+        }
+
+        private static Dictionary<string, OperationScope> BuildMcpMethods()
+        {
+            Dictionary<string, OperationScope> d = new Dictionary<string, OperationScope>(StringComparer.Ordinal);
+            d["warden/authenticate"] = Anonymous("McpAuthenticate");
+            d["initialize"] = AuthenticatedOnly("McpInitialize");
+            d["ping"] = AuthenticatedOnly("McpPing");
+            d["tools/list"] = AuthenticatedOnly("McpToolsList");
+            d["notifications/initialized"] = AuthenticatedOnly("McpNotification");
+            d["notifications/cancelled"] = AuthenticatedOnly("McpNotification");
+            return d;
+        }
+
+        private static Dictionary<string, OperationScope> BuildMcpTools()
+        {
+            Dictionary<string, OperationScope> d = new Dictionary<string, OperationScope>(StringComparer.Ordinal);
+            d["pepperx_analytics"] = new OperationScope("Analytics", ResourceTypeEnum.Analytics, OperationTypeEnum.Read, OperationGateEnum.Authorized, false, false, "containers", true, true);
+            d["pepperx_backup_create"] = Admin("BackupCreate", ResourceTypeEnum.Backup, OperationTypeEnum.Admin, "container");
+            d["pepperx_backup_delete"] = Admin("BackupDelete", ResourceTypeEnum.Backup, OperationTypeEnum.Admin, "container");
+            d["pepperx_backup_list"] = Listing("BackupList", ResourceTypeEnum.Backup, true);
+            d["pepperx_backup_read"] = Admin("BackupRead", ResourceTypeEnum.Backup, OperationTypeEnum.Read, "container");
+            d["pepperx_backup_restore"] = Admin("BackupRestore", ResourceTypeEnum.Backup, OperationTypeEnum.Admin, "container");
+            d["pepperx_command"] = Payload("Command", "container");
+            d["pepperx_transaction"] = Payload("Transaction", "container");
+            d["pepperx_container_create"] = Authorized("ContainerCreate", ResourceTypeEnum.Container, OperationTypeEnum.Create);
+            d["pepperx_container_delete"] = Authorized("ContainerDelete", ResourceTypeEnum.Container, OperationTypeEnum.Delete, "container");
+            d["pepperx_container_enumerate"] = Listing("ContainerEnumerate", ResourceTypeEnum.Container);
+            d["pepperx_container_list"] = Listing("ContainerList", ResourceTypeEnum.Container);
+            d["pepperx_container_read"] = Authorized("ContainerRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+            d["pepperx_container_set_default_ttl"] = Authorized("ContainerUpdateDefaultTtl", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container");
+            d["pepperx_container_update_tags"] = Authorized("ContainerUpdateTags", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container");
+            d["pepperx_memory_stats"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["pepperx_memory_top_keys"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["pepperx_memory_update"] = SystemOnly("NodeUpdateMemory", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["pepperx_nodes"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["pepperx_stats"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["pepperx_object_delete"] = Authorized("ObjectDelete", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
+            d["pepperx_object_enumerate"] = Authorized("ObjectEnumerate", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["pepperx_object_exists"] = Authorized("ObjectExists", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["pepperx_object_read_metadata"] = Authorized("ObjectReadMetadata", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["pepperx_object_read"] = Authorized("ObjectRead", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["pepperx_object_set_expiry"] = Authorized("ObjectUpdateExpiry", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["pepperx_object_update_metadata"] = Authorized("ObjectUpdateMetadata", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["pepperx_object_write"] = Authorized("ObjectWrite", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["pepperx_search"] = Listing("SearchEnumerate", ResourceTypeEnum.Object);
+            return d;
+        }
+
+        private static Dictionary<string, OperationScope> BuildAnalyticsViews()
+        {
+            Dictionary<string, OperationScope> d = new Dictionary<string, OperationScope>(StringComparer.OrdinalIgnoreCase);
+            foreach (string view in new string[] { "series", "breakdown", "histogram", "slowRequests", "topKeys" })
+            {
+                d[view] = Authorized("Analytics", ResourceTypeEnum.Analytics, OperationTypeEnum.Read, "containers");
+            }
+
+            foreach (string view in new string[] { "gauges", "live", "catalog" })
+            {
+                d[view] = SystemOnly("NodeAnalytics", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            }
+
+            return d;
+        }
+
+        private static Dictionary<string, OperationScope> BuildRespServer()
+        {
+            Dictionary<string, OperationScope> d = new Dictionary<string, OperationScope>(StringComparer.Ordinal);
+
+            // Before or around authentication (W12 answers AUTH and HELLO itself).
+            d["auth"] = Anonymous("Resp:AUTH");
+            d["hello"] = Anonymous("Resp:HELLO");
+            d["quit"] = Anonymous("Resp:QUIT");
+
+            // Connection housekeeping.
+            foreach (string name in new string[] { "ping", "echo", "reset", "time", "lastsave", "multi", "exec", "discard", "unwatch", "unsubscribe", "punsubscribe", "sunsubscribe" })
+            {
+                d[name] = AuthenticatedOnly("Resp:" + name.ToUpperInvariant());
+            }
+
+            foreach (string sub in new string[] { "id", "getname", "setname", "info", "setinfo", "no-evict", "no-touch", "help" })
+            {
+                d["client|" + sub] = AuthenticatedOnly("Resp:CLIENT|" + sub.ToUpperInvariant());
+            }
+
+            d["client|list"] = SystemOnly("Resp:CLIENT|LIST", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["client|unblock"] = SystemOnly("Resp:CLIENT|UNBLOCK", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+
+            d["command"] = AuthenticatedOnly("Resp:COMMAND");
+            foreach (string sub in new string[] { "count", "docs", "info", "list", "getkeys", "getkeysandflags", "help" })
+            {
+                d["command|" + sub] = AuthenticatedOnly("Resp:COMMAND|" + sub.ToUpperInvariant());
+            }
+
+            // Container selection: the target container is the argument.
+            d["select"] = Authorized("Resp:SELECT", ResourceTypeEnum.Container, OperationTypeEnum.Read, "database");
+            d["pepperx.select"] = Authorized("Resp:PEPPERX.SELECT", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+
+            // WATCH reads keys.
+            d["watch"] = Authorized("Resp:WATCH", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+
+            // Node-wide information and configuration (Q9).
+            d["info"] = SystemOnly("Resp:INFO", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["config|get"] = SystemOnly("Resp:CONFIG|GET", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["config|set"] = SystemOnly("Resp:CONFIG|SET", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["config|resetstat"] = SystemOnly("Resp:CONFIG|RESETSTAT", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["config|help"] = AuthenticatedOnly("Resp:CONFIG|HELP");
+            d["flushall"] = SystemOnly("Resp:FLUSHALL", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["ft.config|get"] = SystemOnly("Resp:FT.CONFIG|GET", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["ft.config|set"] = SystemOnly("Resp:FT.CONFIG|SET", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["ft.config|help"] = AuthenticatedOnly("Resp:FT.CONFIG|HELP");
+
+            // Pub/sub (channels are tenant-wide in v1).
+            foreach (string name in new string[] { "subscribe", "psubscribe", "ssubscribe" })
+            {
+                d[name] = Authorized("Resp:" + name.ToUpperInvariant(), ResourceTypeEnum.Channel, OperationTypeEnum.Read);
+            }
+
+            d["publish"] = Authorized("Resp:PUBLISH", ResourceTypeEnum.Channel, OperationTypeEnum.Update);
+            d["spublish"] = Authorized("Resp:SPUBLISH", ResourceTypeEnum.Channel, OperationTypeEnum.Update);
+            foreach (string sub in new string[] { "channels", "numsub", "numpat", "shardchannels", "shardnumsub" })
+            {
+                d["pubsub|" + sub] = Authorized("Resp:PUBSUB|" + sub.ToUpperInvariant(), ResourceTypeEnum.Channel, OperationTypeEnum.Read);
+            }
+
+            d["pubsub|help"] = AuthenticatedOnly("Resp:PUBSUB|HELP");
+            return d;
+        }
+
+        #endregion
+    }
+}

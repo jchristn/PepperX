@@ -64,6 +64,12 @@ namespace PepperX.Warden.Server
         public const string MaintenanceLease = "maintenance";
 
         /// <summary>
+        /// Authorization (W5): the evaluator over the effective permission resolver, its cache, and the authorization
+        /// version monitor. Created by <see cref="RunAsync"/> after the built-in roles are seeded; null before then.
+        /// </summary>
+        public AuthorizationEvaluator? Authorization { get; private set; } = null;
+
+        /// <summary>
         /// Raised once the management listener accepts requests. Used by tests and the bootstrapper.
         /// </summary>
         public event EventHandler? Started;
@@ -78,6 +84,7 @@ namespace PepperX.Warden.Server
         private Task? _Maintenance = null;
         private static readonly TimeSpan _PruneInterval = TimeSpan.FromMinutes(5);
         private DateTime _LastPruneUtc = DateTime.MinValue;
+        private AuthzVersionMonitor? _AuthzMonitor = null;
         private bool _Disposed = false;
 
         /// <summary>
@@ -122,6 +129,13 @@ namespace PepperX.Warden.Server
             Leases = new LeaseKeeper(Database);
             Leases.Track(MaintenanceLease);
 
+            await new BuiltInRoleSeeder(Database, _Logging).SeedAsync(token).ConfigureAwait(false);
+            AuthorizationOptions authorizationOptions = new AuthorizationOptions();
+            _AuthzMonitor = new AuthzVersionMonitor(Database.AuthzVersions, authorizationOptions.VersionPollIntervalMs, null, _Logging);
+            _AuthzMonitor.Start();
+            EffectivePermissionResolver resolver = new EffectivePermissionResolver(Database, authorizationOptions, _AuthzMonitor, new AuthorizationCache(authorizationOptions.CacheMaxEntries));
+            Authorization = new AuthorizationEvaluator(resolver, null, _Logging);
+
             StartManagement();
             if (SwitchboardSettingsBuilder.AnyEnabled(_Settings))
             {
@@ -157,6 +171,7 @@ namespace PepperX.Warden.Server
             SharedStore?.Dispose();
             StopManagement();
             _NodeCheck.Dispose();
+            _AuthzMonitor?.Dispose();
             Database?.Dispose();
         }
 
@@ -195,6 +210,7 @@ namespace PepperX.Warden.Server
 
             if (DataPlane != null) await DataPlane.StopAsync().ConfigureAwait(false);
             StopManagement();
+            _AuthzMonitor?.Dispose();
             if (_Maintenance != null)
             {
                 try

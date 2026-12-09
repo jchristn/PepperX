@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Core.Database.SqlServer.Implementations
 {
     using System;
+    using System.Collections.Generic;
     using System.Data;
     using System.Threading;
     using System.Threading.Tasks;
@@ -38,6 +39,33 @@ namespace PepperX.Warden.Core.Database.SqlServer.Implementations
             ArgumentException.ThrowIfNullOrEmpty(scope);
             await _Database.ExecuteAsync(SqlServerAuthzVersionQueries.IncrementStatement(scope), false, token).ConfigureAwait(false);
             return await ReadAsync(scope, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public async Task<Dictionary<string, long>> ReadManyAsync(IEnumerable<string> scopes, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(scopes);
+            Dictionary<string, long> result = new Dictionary<string, long>(StringComparer.Ordinal);
+            List<string> pending = new List<string>();
+            foreach (string scope in scopes)
+            {
+                if (String.IsNullOrEmpty(scope) || result.ContainsKey(scope)) continue;
+                result[scope] = 0;
+                pending.Add(scope);
+            }
+
+            for (int start = 0; start < pending.Count; start += SqlServerAuthzVersionQueries.SelectManyBatch)
+            {
+                List<string> batch = pending.GetRange(start, Math.Min(SqlServerAuthzVersionQueries.SelectManyBatch, pending.Count - start));
+                DataTable table = await _Database.ExecuteAsync(SqlServerAuthzVersionQueries.SelectManyStatement(batch), false, token).ConfigureAwait(false);
+                foreach (DataRow row in table.Rows)
+                {
+                    string? scope = RowReader.GetString(row, "scope");
+                    if (scope != null && result.ContainsKey(scope)) result[scope] = RowReader.GetInt64(row, "version");
+                }
+            }
+
+            return result;
         }
     }
 }

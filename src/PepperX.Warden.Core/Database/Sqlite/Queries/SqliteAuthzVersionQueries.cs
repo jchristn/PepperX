@@ -1,6 +1,8 @@
 namespace PepperX.Warden.Core.Database.Sqlite.Queries
 {
     using System;
+    using System.Collections.Generic;
+    using System.Text;
 
     /// <summary>
     /// SQLite SQL for <c>authzversion</c>, the monotonic authorization counters (W5.8).
@@ -25,6 +27,31 @@ namespace PepperX.Warden.Core.Database.Sqlite.Queries
         public static SqlStatement IncrementStatement(string scope)
         {
             return new SqlStatement(Increment).With("scope", scope).With("now", DateTime.UtcNow);
+        }
+
+        /// <summary>
+        /// Most scopes read by one <see cref="SelectManyStatement"/>, well under every provider's parameter limit.
+        /// </summary>
+        public const int SelectManyBatch = 500;
+
+        /// <summary>
+        /// Build a statement that reads several counters (<c>scope</c>, <c>version</c>).
+        /// </summary>
+        /// <param name="scopes">Scopes; at most <see cref="SelectManyBatch"/>, at least one.</param>
+        /// <returns>The statement.</returns>
+        public static SqlStatement SelectManyStatement(IReadOnlyList<string> scopes)
+        {
+            StringBuilder sb = new StringBuilder("SELECT scope, version FROM authzversion WHERE scope IN (");
+            for (int i = 0; i < scopes.Count; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                sb.Append("@s").Append(i);
+            }
+
+            sb.Append(')');
+            SqlStatement statement = new SqlStatement(sb.ToString());
+            for (int i = 0; i < scopes.Count; i++) statement.With("s" + i, scopes[i]);
+            return statement;
         }
     }
 }

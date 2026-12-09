@@ -36,6 +36,13 @@ All notable changes to PepperX are documented here. The format follows
   `wx-system-state` container on the nodes (`SharedState.Enabled`, `SharedState.Container`), falling back to
   per-replica limits with a degraded readiness check when it is unreachable. Singleton jobs such as pruning run on
   one replica at a time through database leases.
+- **PepperX.Warden authorization (W5).** Eight built-in roles (TenantAdmin, SecurityAdmin, Auditor,
+  ContainerAdmin, Editor, Viewer, TenantMember, Custom) seeded with stable IDs on every start, safely from several
+  replicas; built-in roles can be cloned into editable tenant roles. An evaluator applies the administrator,
+  IsAdmin, and IsTenantAdmin bypasses, then tenant and resource-scoped RBAC with explicit deny winning and an owner
+  ceiling on credentials. An operation scope map classifies every PepperX REST route, S3 operation, WebSocket
+  operation, MCP tool, and RESP command; unknown commands are denied. Effective permissions are cached and
+  invalidated through per-tenant version counters polled every second. Not wired to traffic yet.
 - **Trusted forwarded client addresses on HTTP.** `Rest.TrustedProxies`, `S3.TrustedProxies`,
   `Websocket.TrustedProxies`, and `Mcp.HttpTrustedProxies` (addresses or CIDR ranges, IPv4 and IPv6; environment
   `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`,

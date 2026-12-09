@@ -450,6 +450,8 @@ for P in PROVIDERS:
     write('Database/' + P + '/Queries/' + P + 'AuthzVersionQueries.cs', 'namespace PepperX.Warden.Core.Database.' + P + '''.Queries
 {
     using System;
+    using System.Collections.Generic;
+    using System.Text;
 
     /// <summary>
     /// ''' + PNAME[P] + ''' SQL for <c>authzversion</c>, the monotonic authorization counters (W5.8).
@@ -474,6 +476,31 @@ for P in PROVIDERS:
         public static SqlStatement IncrementStatement(string scope)
         {
             return new SqlStatement(Increment).With("scope", scope).With("now", DateTime.UtcNow);
+        }
+
+        /// <summary>
+        /// Most scopes read by one <see cref="SelectManyStatement"/>, well under every provider's parameter limit.
+        /// </summary>
+        public const int SelectManyBatch = 500;
+
+        /// <summary>
+        /// Build a statement that reads several counters (<c>scope</c>, <c>version</c>).
+        /// </summary>
+        /// <param name="scopes">Scopes; at most <see cref="SelectManyBatch"/>, at least one.</param>
+        /// <returns>The statement.</returns>
+        public static SqlStatement SelectManyStatement(IReadOnlyList<string> scopes)
+        {
+            StringBuilder sb = new StringBuilder("SELECT scope, version FROM authzversion WHERE scope IN (");
+            for (int i = 0; i < scopes.Count; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                sb.Append("@s").Append(i);
+            }
+
+            sb.Append(')');
+            SqlStatement statement = new SqlStatement(sb.ToString());
+            for (int i = 0; i < scopes.Count; i++) statement.With("s" + i, scopes[i]);
+            return statement;
         }
     }
 }
@@ -746,6 +773,7 @@ for P in PROVIDERS:
     write('Database/' + P + '/Implementations/' + P + 'AuthzVersionMethods.cs', 'namespace PepperX.Warden.Core.Database.' + P + '''.Implementations
 {
     using System;
+    using System.Collections.Generic;
     using System.Data;
     using System.Threading;
     using System.Threading.Tasks;
@@ -783,6 +811,33 @@ for P in PROVIDERS:
             ArgumentException.ThrowIfNullOrEmpty(scope);
             await _Database.ExecuteAsync(''' + P + '''AuthzVersionQueries.IncrementStatement(scope), false, token).ConfigureAwait(false);
             return await ReadAsync(scope, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public async Task<Dictionary<string, long>> ReadManyAsync(IEnumerable<string> scopes, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(scopes);
+            Dictionary<string, long> result = new Dictionary<string, long>(StringComparer.Ordinal);
+            List<string> pending = new List<string>();
+            foreach (string scope in scopes)
+            {
+                if (String.IsNullOrEmpty(scope) || result.ContainsKey(scope)) continue;
+                result[scope] = 0;
+                pending.Add(scope);
+            }
+
+            for (int start = 0; start < pending.Count; start += ''' + P + '''AuthzVersionQueries.SelectManyBatch)
+            {
+                List<string> batch = pending.GetRange(start, Math.Min(''' + P + '''AuthzVersionQueries.SelectManyBatch, pending.Count - start));
+                DataTable table = await _Database.ExecuteAsync(''' + P + '''AuthzVersionQueries.SelectManyStatement(batch), false, token).ConfigureAwait(false);
+                foreach (DataRow row in table.Rows)
+                {
+                    string? scope = RowReader.GetString(row, "scope");
+                    if (scope != null && result.ContainsKey(scope)) result[scope] = RowReader.GetInt64(row, "version");
+                }
+            }
+
+            return result;
         }
     }
 }
