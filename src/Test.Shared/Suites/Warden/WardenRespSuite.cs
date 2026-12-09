@@ -4,10 +4,12 @@ namespace Test.Shared.Suites.Warden
     using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Server.DataPlane.Resp;
     using StackExchange.Redis;
     using Touchstone.Core;
 
@@ -15,7 +17,8 @@ namespace Test.Shared.Suites.Warden
     /// W12: the RESP data plane end to end, with a real PepperX node behind Warden. Pre-authentication answers, AUTH
     /// forms (Q8), container selection through the resolver (W12.4), D16's tenant-safe replies, denials (W12.3),
     /// pub/sub isolation between tenants (W12.5), MULTI/EXEC (W12.6), blocking commands, revocation (W12.7), and
-    /// StackExchange.Redis through Warden.
+    /// StackExchange.Redis through Warden. Most cases use <see cref="FakeRespContainerResolver"/>; the Namespace and
+    /// CrossDatabase cases run through Warden's own container namespace (W7) against the node.
     /// </summary>
     public static class WardenRespSuite
     {
@@ -39,7 +42,9 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenResp", "Transactions", "MULTI/EXEC relays; a denied queued command aborts EXEC", _ => TransactionsAsync()),
                     new TestCaseDescriptor("WardenResp", "Blocking", "BLPOP waits on the node and returns in order", _ => BlockingAsync()),
                     new TestCaseDescriptor("WardenResp", "Revocation", "A deleted principal's open connection is closed with an error", _ => RevocationAsync()),
-                    new TestCaseDescriptor("WardenResp", "StackExchangeRedis", "StackExchange.Redis works through Warden", _ => StackExchangeAsync())
+                    new TestCaseDescriptor("WardenResp", "StackExchangeRedis", "StackExchange.Redis works through Warden", _ => StackExchangeAsync()),
+                    new TestCaseDescriptor("WardenResp", "Namespace", "Containers come from the namespace (W7): tenants isolated by name, SELECT n creates resp<n> for creators only", _ => NamespaceAsync()),
+                    new TestCaseDescriptor("WardenResp", "CrossDatabase", "MOVE, COPY ... DB, SWAPDB, and FLUSHALL cannot reach another container", _ => CrossDatabaseAsync())
                 });
         }
 
@@ -194,6 +199,8 @@ namespace Test.Shared.Suites.Warden
                     Check.True((await e.CommandAsync("DEBUG", "SLEEP", "0").ConfigureAwait(false)).StartsWith("-NOPERM", StringComparison.Ordinal), "unmapped command fails closed");
                     Check.True((await e.CommandAsync("SUBSCRIBE", "__keyspace@0__:k").ConfigureAwait(false)).StartsWith("-NOPERM keyspace", StringComparison.Ordinal), "keyspace notifications denied");
                     Check.True((await e.CommandAsync("COPY", "k", "k2", "DB", "1").ConfigureAwait(false)).StartsWith("-NOPERM", StringComparison.Ordinal), "COPY ... DB denied");
+                    Check.True((await e.CommandAsync("MOVE", "k", "1").ConfigureAwait(false)).StartsWith("-NOPERM", StringComparison.Ordinal), "MOVE denied");
+                    Check.True((await e.CommandAsync("SWAPDB", "0", "1").ConfigureAwait(false)).StartsWith("-NOPERM", StringComparison.Ordinal), "SWAPDB denied");
                     Check.Equal("+PONG\r\n", await e.CommandAsync("PING").ConfigureAwait(false), "connection still usable after denials");
                 }
 
@@ -344,6 +351,134 @@ namespace Test.Shared.Suites.Warden
                     Check.True(frame.StartsWith("-ERR Warden closed the connection", StringComparison.Ordinal), "an error is written before closing: " + frame);
                     Check.Equal(RespPushClient.Closed, await c.ReadAsync().ConfigureAwait(false), "then the connection closes");
                     Check.Equal("+PONG\r\n", await k.CommandAsync("PING").ConfigureAwait(false), "a still-valid session stays open");
+                }
+            }
+        }
+
+        private static async Task NamespaceAsync()
+        {
+            await using (WardenRespFixture f = await WardenRespFixture.StartAsync(true).ConfigureAwait(false))
+            {
+                Check.True(f.Warden.RespContainerResolver is NamespaceRespContainerResolver, "Warden wired its own namespace resolver");
+                Tenant a = await f.TenantAsync("NamespaceA").ConfigureAwait(false);
+                Tenant b = await f.TenantAsync("NamespaceB").ConfigureAwait(false);
+                Tenant c = await f.TenantAsync("NamespaceC").ConfigureAwait(false);
+                User adminA = await f.UserAsync(a.Id, "admin@a.example", BuiltInRoles.TenantAdmin).ConfigureAwait(false);
+                User adminB = await f.UserAsync(b.Id, "admin@b.example", BuiltInRoles.TenantAdmin).ConfigureAwait(false);
+                User editorA = await f.UserAsync(a.Id, "editor@a.example", BuiltInRoles.Editor).ConfigureAwait(false);
+                User editorC = await f.UserAsync(c.Id, "editor@c.example", BuiltInRoles.Editor).ConfigureAwait(false);
+
+                // Two tenants, the same database index and the same container name, separate data.
+                using (RespPushClient ca = await f.AuthenticatedAsync(await f.TokenAsync(a.Id, adminA.Email).ConfigureAwait(false)).ConfigureAwait(false))
+                using (RespPushClient cb = await f.AuthenticatedAsync(await f.TokenAsync(b.Id, adminB.Email).ConfigureAwait(false)).ConfigureAwait(false))
+                {
+                    Check.Equal("+OK\r\n", await ca.CommandAsync("SET", "k", "a0").ConfigureAwait(false), "A SET in 0");
+                    Check.Equal("+OK\r\n", await cb.CommandAsync("SET", "k", "b0").ConfigureAwait(false), "B SET in 0");
+                    Check.Equal("$2\r\na0\r\n", await ca.CommandAsync("GET", "k").ConfigureAwait(false), "A reads its own database 0");
+                    Check.Equal("$2\r\nb0\r\n", await cb.CommandAsync("GET", "k").ConfigureAwait(false), "B reads its own database 0");
+
+                    Check.True(await f.Warden.Database!.Containers.ReadByNameAsync(a.Id, "resp3").ConfigureAwait(false) == null, "resp3 does not exist yet");
+                    Check.Equal("+OK\r\n", await ca.CommandAsync("SELECT", "3").ConfigureAwait(false), "A SELECT 3 creates resp3");
+                    FrontendContainer? resp3 = await f.Warden.Database!.Containers.ReadByNameAsync(a.Id, "resp3").ConfigureAwait(false);
+                    Check.NotNull(resp3, "resp3 created in A's namespace");
+                    Check.Equal(ContainerStateEnum.Active, resp3!.State, "resp3 is active");
+                    Check.Equal("$-1\r\n", await ca.CommandAsync("GET", "k").ConfigureAwait(false), "database 3 is empty");
+                    Check.Equal("+OK\r\n", await ca.CommandAsync("SET", "k", "a3").ConfigureAwait(false), "A SET in 3");
+
+                    Check.Equal("+OK\r\n", await ca.CommandAsync("PEPPERX.SELECT", "orders").ConfigureAwait(false), "A PEPPERX.SELECT orders creates it");
+                    Check.Equal("+OK\r\n", await cb.CommandAsync("PEPPERX.SELECT", "orders").ConfigureAwait(false), "B PEPPERX.SELECT orders creates its own");
+                    Check.Equal("+OK\r\n", await ca.CommandAsync("SET", "o", "a-orders").ConfigureAwait(false), "A SET in orders");
+                    Check.Equal("+OK\r\n", await cb.CommandAsync("SET", "o", "b-orders").ConfigureAwait(false), "B SET in orders");
+                    Check.Equal("$8\r\na-orders\r\n", await ca.CommandAsync("GET", "o").ConfigureAwait(false), "A reads its orders");
+                    Check.Equal("$8\r\nb-orders\r\n", await cb.CommandAsync("GET", "o").ConfigureAwait(false), "B reads its orders");
+                    Check.True((await ca.CommandAsync("PEPPERX.SELECT", "wx-system-x").ConfigureAwait(false)).StartsWith("-NOPERM", StringComparison.Ordinal), "reserved name refused");
+                    Check.True((await ca.CommandAsync("PEPPERX.SELECT", "Bad Name").ConfigureAwait(false)).StartsWith("-NOPERM", StringComparison.Ordinal), "invalid name refused");
+                }
+
+                FrontendContainer ordersA = (await f.Warden.Database!.Containers.ReadByNameAsync(a.Id, "orders").ConfigureAwait(false))!;
+                FrontendContainer ordersB = (await f.Warden.Database!.Containers.ReadByNameAsync(b.Id, "orders").ConfigureAwait(false))!;
+                FrontendContainer zeroA = (await f.Warden.Database!.Containers.ReadByNameAsync(a.Id, "resp0").ConfigureAwait(false))!;
+                Check.True(ordersA.BackendName.StartsWith("wx-", StringComparison.Ordinal), "backend name carries the prefix");
+                Check.False(String.Equals(ordersA.BackendName, ordersB.BackendName, StringComparison.Ordinal), "the same frontend name has two backend names");
+                using (RespPushClient node = await f.NodeAsync().ConfigureAwait(false))
+                {
+                    Check.Equal("+OK\r\n", await node.CommandAsync("PEPPERX.SELECT", ordersA.BackendName).ConfigureAwait(false), "node select A orders");
+                    Check.Equal("$8\r\na-orders\r\n", await node.CommandAsync("GET", "o").ConfigureAwait(false), "A's orders key is in A's backend container");
+                    Check.Equal("+OK\r\n", await node.CommandAsync("PEPPERX.SELECT", zeroA.BackendName).ConfigureAwait(false), "node select A resp0");
+                    Check.Equal("$2\r\na0\r\n", await node.CommandAsync("GET", "k").ConfigureAwait(false), "A's database 0 is its resp0 container");
+                }
+
+                // A principal that may not create containers: existing ones resolve, new ones are refused and not created.
+                using (RespPushClient e = await f.AuthenticatedAsync(await f.TokenAsync(a.Id, editorA.Email).ConfigureAwait(false)).ConfigureAwait(false))
+                {
+                    Check.Equal("$2\r\na0\r\n", await e.CommandAsync("GET", "k").ConfigureAwait(false), "editor reads the existing resp0");
+                    Check.Equal("+OK\r\n", await e.CommandAsync("SELECT", "3").ConfigureAwait(false), "editor selects the existing resp3");
+                    Check.Equal("$2\r\na3\r\n", await e.CommandAsync("GET", "k").ConfigureAwait(false), "editor reads resp3");
+                    Check.True((await e.CommandAsync("SELECT", "7").ConfigureAwait(false)).StartsWith("-NOPERM", StringComparison.Ordinal), "editor cannot create resp7");
+                    Check.True((await e.CommandAsync("PEPPERX.SELECT", "invoices").ConfigureAwait(false)).StartsWith("-NOPERM", StringComparison.Ordinal), "editor cannot create invoices");
+                    Check.Equal("$2\r\na3\r\n", await e.CommandAsync("GET", "k").ConfigureAwait(false), "a refused SELECT keeps the current container");
+                }
+
+                Check.True(await f.Warden.Database!.Containers.ReadByNameAsync(a.Id, "resp7").ConfigureAwait(false) == null, "resp7 was not created");
+                Check.True(await f.Warden.Database!.Containers.ReadByNameAsync(a.Id, "invoices").ConfigureAwait(false) == null, "invoices was not created");
+
+                using (RespPushClient e = await f.AuthenticatedAsync(await f.TokenAsync(c.Id, editorC.Email).ConfigureAwait(false)).ConfigureAwait(false))
+                {
+                    Check.True((await e.CommandAsync("GET", "k").ConfigureAwait(false)).StartsWith("-NOPERM", StringComparison.Ordinal), "no container selected in a tenant without resp0");
+                    Check.True((await e.CommandAsync("SELECT", "0").ConfigureAwait(false)).StartsWith("-NOPERM", StringComparison.Ordinal), "editor cannot create resp0");
+                }
+
+                Check.True(await f.Warden.Database!.Containers.ReadByNameAsync(c.Id, "resp0").ConfigureAwait(false) == null, "resp0 was not created for tenant C");
+            }
+        }
+
+        private static async Task CrossDatabaseAsync()
+        {
+            await using (WardenRespFixture f = await WardenRespFixture.StartAsync(true).ConfigureAwait(false))
+            {
+                Tenant a = await f.TenantAsync("CrossA").ConfigureAwait(false);
+                Tenant b = await f.TenantAsync("CrossB").ConfigureAwait(false);
+                User adminA = await f.UserAsync(a.Id, "admin@cross-a.example", BuiltInRoles.TenantAdmin).ConfigureAwait(false);
+                User adminB = await f.UserAsync(b.Id, "admin@cross-b.example", BuiltInRoles.TenantAdmin).ConfigureAwait(false);
+                using (RespPushClient cb = await f.AuthenticatedAsync(await f.TokenAsync(b.Id, adminB.Email).ConfigureAwait(false)).ConfigureAwait(false))
+                {
+                    Check.Equal("+OK\r\n", await cb.CommandAsync("SELECT", "1").ConfigureAwait(false), "B SELECT 1");
+                    Check.Equal("+OK\r\n", await cb.CommandAsync("SET", "b", "kept").ConfigureAwait(false), "B SET in 1");
+                }
+
+                using (RespPushClient ca = await f.AuthenticatedAsync(await f.TokenAsync(a.Id, adminA.Email).ConfigureAwait(false)).ConfigureAwait(false))
+                {
+                    Check.Equal("+OK\r\n", await ca.CommandAsync("SET", "k", "v").ConfigureAwait(false), "A SET in 0");
+                    Check.Equal("+OK\r\n", await ca.CommandAsync("SELECT", "1").ConfigureAwait(false), "A SELECT 1");
+                    Check.Equal("+OK\r\n", await ca.CommandAsync("SELECT", "0").ConfigureAwait(false), "A SELECT 0");
+
+                    string move = await ca.CommandAsync("MOVE", "k", "1").ConfigureAwait(false);
+                    Check.True(move.StartsWith("-NOPERM", StringComparison.Ordinal), "MOVE refused for a tenant administrator: " + move);
+                    Check.True((await ca.CommandAsync("COPY", "k", "k2", "DB", "1").ConfigureAwait(false)).StartsWith("-NOPERM", StringComparison.Ordinal), "COPY ... DB refused");
+                    Check.True((await ca.CommandAsync("COPY", "k", "k2", "REPLACE", "DB", "1").ConfigureAwait(false)).StartsWith("-NOPERM", StringComparison.Ordinal), "COPY ... REPLACE DB refused");
+                    Check.True((await ca.CommandAsync("SWAPDB", "0", "1").ConfigureAwait(false)).StartsWith("-NOPERM", StringComparison.Ordinal), "SWAPDB refused");
+                    Check.True((await ca.CommandAsync("FLUSHALL").ConfigureAwait(false)).StartsWith("-NOPERM", StringComparison.Ordinal), "FLUSHALL refused");
+                    Check.Equal("+OK\r\n", await ca.CommandAsync("MULTI").ConfigureAwait(false), "MULTI");
+                    Check.True((await ca.CommandAsync("MOVE", "k", "1").ConfigureAwait(false)).StartsWith("-NOPERM", StringComparison.Ordinal), "MOVE refused inside MULTI");
+                    Check.Equal("-EXECABORT Transaction discarded because of previous errors.\r\n", await ca.CommandAsync("EXEC").ConfigureAwait(false), "EXEC aborts after a refused MOVE");
+
+                    Check.Equal("$1\r\nv\r\n", await ca.CommandAsync("GET", "k").ConfigureAwait(false), "the key stayed in database 0");
+                    Check.Equal(":0\r\n", await ca.CommandAsync("EXISTS", "k2").ConfigureAwait(false), "no copy in database 0");
+                    Check.Equal(":1\r\n", await ca.CommandAsync("COPY", "k", "k3").ConfigureAwait(false), "COPY within the container is allowed");
+                    Check.Equal("+OK\r\n", await ca.CommandAsync("SELECT", "1").ConfigureAwait(false), "A SELECT 1 again");
+                    Check.Equal(":0\r\n", await ca.CommandAsync("DBSIZE").ConfigureAwait(false), "A's database 1 is still empty");
+                }
+
+                using (RespPushClient cb = await f.AuthenticatedAsync(await f.TokenAsync(b.Id, adminB.Email).ConfigureAwait(false)).ConfigureAwait(false))
+                {
+                    Check.Equal("+OK\r\n", await cb.CommandAsync("SELECT", "1").ConfigureAwait(false), "B SELECT 1");
+                    Check.Equal("$4\r\nkept\r\n", await cb.CommandAsync("GET", "b").ConfigureAwait(false), "B's data survived A's FLUSHALL and SWAPDB attempts");
+                }
+
+                using (RespPushClient node = await f.NodeAsync().ConfigureAwait(false))
+                {
+                    Check.Equal("+OK\r\n", await node.CommandAsync("SELECT", "1").ConfigureAwait(false), "node SELECT 1");
+                    Check.Equal(":0\r\n", await node.CommandAsync("EXISTS", "k").ConfigureAwait(false), "nothing reached the node's global database 1");
                 }
             }
         }

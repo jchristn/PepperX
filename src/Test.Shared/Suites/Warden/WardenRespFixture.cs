@@ -15,7 +15,7 @@ namespace Test.Shared.Suites.Warden
     /// <summary>
     /// An in-process PepperX node (Memory mode, RESP with inbound PROXY v2 from 127.0.0.1) behind a Warden whose only
     /// data-plane listener is RESP, on SQLite, with <see cref="FakeRespContainerResolver"/> standing in for the
-    /// container namespace (W7). Helpers create tenants, users, credentials, and tokens and open RESP connections to
+    /// container namespace (W7), or with Warden's own namespace resolver when started with <c>useNamespace</c>. Helpers create tenants, users, credentials, and tokens and open RESP connections to
     /// Warden. Every port is picked free at start.
     /// </summary>
     public sealed class WardenRespFixture : IAsyncDisposable
@@ -36,9 +36,14 @@ namespace Test.Shared.Suites.Warden
         public WardenSettings Settings { get; }
 
         /// <summary>
-        /// The container resolver Warden uses.
+        /// The fake container resolver. Warden uses it unless <see cref="UsesNamespace"/> is true.
         /// </summary>
         public FakeRespContainerResolver Resolver { get; }
+
+        /// <summary>
+        /// Whether Warden resolves containers through its own namespace (W7) instead of <see cref="Resolver"/>.
+        /// </summary>
+        public bool UsesNamespace { get; private set; } = false;
 
         /// <summary>
         /// Warden's RESP port.
@@ -96,9 +101,11 @@ namespace Test.Shared.Suites.Warden
         /// <summary>
         /// Start a node and Warden and wait until Warden reaches the node over RESP.
         /// </summary>
+        /// <param name="useNamespace">Leave Warden's container resolver unset, so it uses the container namespace (W7)
+        /// against the node, instead of <see cref="FakeRespContainerResolver"/>.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The fixture.</returns>
-        public static async Task<WardenRespFixture> StartAsync(CancellationToken token = default)
+        public static async Task<WardenRespFixture> StartAsync(bool useNamespace = false, CancellationToken token = default)
         {
             RestTestServer node = await RestTestServer.StartAsync(TestTargetEnum.Memory, false, true, false, false, s =>
             {
@@ -114,7 +121,7 @@ namespace Test.Shared.Suites.Warden
                 logging.Settings.EnableConsole = false;
                 FakeRespContainerResolver resolver = new FakeRespContainerResolver();
                 warden = new WardenServer(settings, logging);
-                warden.RespContainerResolver = resolver;
+                if (!useNamespace) warden.RespContainerResolver = resolver;
                 TaskCompletionSource<bool> started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 warden.Started += (s, e) => started.TrySetResult(true);
                 CancellationTokenSource stop = new CancellationTokenSource();
@@ -126,6 +133,7 @@ namespace Test.Shared.Suites.Warden
                 KeyMaterial.TryDecode(settings.Auth.SecretEncryptionKey, out secretKey);
                 WardenRespFixture fixture = new WardenRespFixture(node, warden, settings, resolver, run, secretKey!);
                 fixture._StopSource = stop;
+                fixture.UsesNamespace = useNamespace;
 
                 Administrator admin = new Administrator();
                 admin.FirstName = "Resp";

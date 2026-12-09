@@ -25,10 +25,12 @@ namespace Test.Shared.Suites.Warden
 
     /// <summary>
     /// W9.6: the AWS SDK for .NET through Warden's S3 listener to an in-process PepperX node (Memory mode), with the
-    /// container namespace faked (<see cref="InMemoryS3ContainerResolver"/>) until W7 lands. CRUD, copy (with source
+    /// container namespace either faked (<see cref="InMemoryS3ContainerResolver"/>) or Warden's own (W7, the default
+    /// wiring: <see cref="NamespaceS3ContainerResolver"/> over <c>Database.Containers</c>). CRUD, copy (with source
     /// authorization), multipart, presigned URLs, streaming uploads, ListBuckets from the namespace, backend names never
-    /// shown, two tenants with the same bucket name, wrong secret, another tenant's credential, a read-only credential,
-    /// expired presigned URLs, anonymous, unsupported, and virtual-host requests.
+    /// shown, two tenants with the same bucket name, CreateBucket and DeleteBucket through the namespace, wrong secret,
+    /// another tenant's credential, a read-only credential, expired presigned URLs, anonymous, unsupported, and
+    /// virtual-host requests.
     /// </summary>
     public static class WardenS3EndToEndSuite
     {
@@ -43,11 +45,19 @@ namespace Test.Shared.Suites.Warden
                 displayName: "Warden S3 data plane end to end",
                 cases: new List<TestCaseDescriptor>
                 {
-                    new TestCaseDescriptor("WardenS3EndToEnd", "AwsSdk", "AWS SDK through Warden to PepperX: tenants, RBAC, rewrites, presigned URLs", ct => AwsSdkAsync(ct))
+                    new TestCaseDescriptor("WardenS3EndToEnd", "AwsSdk", "AWS SDK through Warden to PepperX: tenants, RBAC, rewrites, presigned URLs", ct => AwsSdkAsync(false, ct)),
+                    new TestCaseDescriptor("WardenS3EndToEnd", "AwsSdkNamespace", "The same through Warden's own container namespace (W7): buckets are frontend containers", ct => AwsSdkAsync(true, ct))
                 });
         }
 
-        private static async Task AwsSdkAsync(CancellationToken ct)
+        private static async Task<string?> StateOfAsync(WardenServer server, InMemoryS3ContainerResolver fake, bool useNamespace, string tenantId, string name, CancellationToken ct)
+        {
+            if (!useNamespace) return fake.StateOf(tenantId, name);
+            FrontendContainer? container = await server.Database!.Containers.ReadByNameAsync(tenantId, name, ct).ConfigureAwait(false);
+            return container?.State.ToString();
+        }
+
+        private static async Task AwsSdkAsync(bool useNamespace, CancellationToken ct)
         {
             await using (RestTestServer node = await RestTestServer.StartAsync(TestTargetEnum.Memory, true, false, false, false, null, ct).ConfigureAwait(false))
             using (HttpClient http = new HttpClient())
@@ -60,7 +70,7 @@ namespace Test.Shared.Suites.Warden
                 using (CancellationTokenSource cts = new CancellationTokenSource())
                 using (WardenServer server = new WardenServer(settings, logging))
                 {
-                    server.S3Containers = containers;
+                    if (!useNamespace) server.S3Containers = containers;
                     TaskCompletionSource<bool> started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     server.Started += (s, e) => started.TrySetResult(true);
                     Task run = server.RunAsync(cts.Token);
@@ -68,6 +78,8 @@ namespace Test.Shared.Suites.Warden
                     if (run.IsFaulted) throw run.Exception!.GetBaseException();
                     Check.True(started.Task.IsCompleted, "Warden started");
                     Check.NotNull(server.S3, "S3 handler registered");
+                    IS3ContainerResolver resolver = server.S3Containers!;
+                    Check.Equal(useNamespace, resolver is NamespaceS3ContainerResolver, "S3 buckets come from the namespace by default");
                     await WaitForOriginAsync(server, ct).ConfigureAwait(false);
 
                     int port = settings.DataPlane.S3.Port;
@@ -92,9 +104,23 @@ namespace Test.Shared.Suites.Warden
                         // Buckets: created through the namespace, listed from it, backend names never shown.
                         await s3a.PutBucketAsync("images", ct).ConfigureAwait(false);
                         await s3a.PutBucketAsync("archive", ct).ConfigureAwait(false);
-                        Check.Equal("Active", containers.StateOf(a.Id, "images"), "create finished in the namespace");
-                        S3BucketMapping images = (await containers.ResolveAsync(a.Id, "images", ct).ConfigureAwait(false))!;
-                        S3BucketMapping archive = (await containers.ResolveAsync(a.Id, "archive", ct).ConfigureAwait(false))!;
+                        Check.Equal("Active", await StateOfAsync(server, containers, useNamespace, a.Id, "images", ct).ConfigureAwait(false), "create finished in the namespace");
+                        S3BucketMapping images = (await resolver.ResolveAsync(a.Id, "images", ct).ConfigureAwait(false))!;
+                        S3BucketMapping archive = (await resolver.ResolveAsync(a.Id, "archive", ct).ConfigureAwait(false))!;
+                        if (useNamespace)
+                        {
+                            // The bucket exists on the node under its backend name only.
+                            using (HttpResponseMessage backend = await http.GetAsync(node.BaseUrl.TrimEnd('/') + "/v1.0/containers/" + images.BackendName, ct).ConfigureAwait(false))
+                            {
+                                Check.Equal(200, (int)backend.StatusCode, "the backend container exists on the node");
+                            }
+
+                            using (HttpResponseMessage frontend = await http.GetAsync(node.BaseUrl.TrimEnd('/') + "/v1.0/containers/images", ct).ConfigureAwait(false))
+                            {
+                                Check.Equal(404, (int)frontend.StatusCode, "no node container carries the frontend name");
+                            }
+                        }
+
                         Check.True(images.BackendName.StartsWith("wx-", StringComparison.Ordinal), "backend name");
                         ListBucketsResponse listed = await s3a.ListBucketsAsync(ct).ConfigureAwait(false);
                         Check.Equal("archive,images", Names(listed.Buckets), "ListBuckets answered from the namespace");
@@ -231,12 +257,27 @@ namespace Test.Shared.Suites.Warden
 
                         // DeleteBucket: refused while not empty (the mapping stays), then deleted.
                         await ExpectErrorAsync(() => s3a.DeleteBucketAsync("archive", ct), 409, "BucketNotEmpty", "delete a non-empty bucket").ConfigureAwait(false);
-                        Check.Equal("Active", containers.StateOf(a.Id, "archive"), "the failed delete restored the mapping");
+                        Check.Equal("Active", await StateOfAsync(server, containers, useNamespace, a.Id, "archive", ct).ConfigureAwait(false), "the failed delete restored the mapping");
                         await s3a.DeleteObjectAsync("archive", "hello.txt", ct).ConfigureAwait(false);
                         await s3a.DeleteObjectAsync("archive", "again.txt", ct).ConfigureAwait(false);
                         await s3a.DeleteBucketAsync("archive", ct).ConfigureAwait(false);
-                        Check.Equal(null, containers.StateOf(a.Id, "archive"), "the mapping is gone");
+                        Check.Equal(null, await StateOfAsync(server, containers, useNamespace, a.Id, "archive", ct).ConfigureAwait(false), "the mapping is gone");
                         Check.Equal("images", Names((await s3a.ListBucketsAsync(ct).ConfigureAwait(false)).Buckets), "archive no longer listed");
+                        if (useNamespace)
+                        {
+                            using (HttpResponseMessage gone = await http.GetAsync(node.BaseUrl.TrimEnd('/') + "/v1.0/containers/" + archive.BackendName, ct).ConfigureAwait(false))
+                            {
+                                Check.Equal(404, (int)gone.StatusCode, "the backend container was deleted on the node");
+                            }
+
+                            // The name is free again; a new bucket gets a new backend name.
+                            await s3a.PutBucketAsync("archive", ct).ConfigureAwait(false);
+                            S3BucketMapping again = (await resolver.ResolveAsync(a.Id, "archive", ct).ConfigureAwait(false))!;
+                            Check.False(String.Equals(again.BackendName, archive.BackendName, StringComparison.Ordinal), "a recreated bucket has a new backend name");
+                            Check.Equal(0, (await s3a.ListObjectsV2Async(new ListObjectsV2Request { BucketName = "archive" }, ct).ConfigureAwait(false)).S3Objects?.Count ?? 0, "the recreated bucket is empty");
+                            S3BucketMapping imagesB = (await resolver.ResolveAsync(b.Id, "images", ct).ConfigureAwait(false))!;
+                            Check.False(String.Equals(imagesB.BackendName, images.BackendName, StringComparison.Ordinal), "tenants A and B have different backend containers for images");
+                        }
 
                         Check.True(server.Authorization!.Denials > 0, "denials counted");
                     }
