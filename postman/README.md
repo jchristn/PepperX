@@ -132,3 +132,44 @@ reach, including the ones marked DESTRUCTIVE. There is no confirmation step and 
 The live contract is `{{baseUrl}}/openapi.json`, with Swagger UI at `{{baseUrl}}/swagger`. If this
 collection and the OpenAPI document disagree, the document is authoritative: the server generates it
 from the same route definitions it serves.
+
+## PepperX.Warden collection
+
+`PepperX.Warden.postman_collection.json` and `PepperX.Warden.postman_environment.json` cover the
+Warden management API ([docs/WARDEN_REST_API.md](../docs/WARDEN_REST_API.md)), the token routes on
+both ports, and one container create through Warden's REST data port. Unlike the node, Warden
+authenticates everything, so the collection uses a bearer token at the collection level. Its
+pre-request script signs in as `adminEmail` and `adminPassword` when `token` is empty and refreshes
+the token when under a minute is left (administrator tokens live 15 minutes). Requests that show
+what another caller may do (a tenant administrator, a credential, the API key) set their own auth.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `baseUrl` | `http://127.0.0.1:9000` | Warden's management port |
+| `restUrl` | `http://127.0.0.1:8000` | Warden's REST data port |
+| `adminEmail` | `admin@pepperx.warden` | The bootstrap administrator |
+| `adminPassword` | *(empty)* | From `data/bootstrap-admin.txt` or `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` |
+| `adminApiKey` | *(empty)* | One of `auth.adminApiKeys`; the API key requests need it |
+| `allowRestart` | `false` | `true` lets **Nuke and cleanup > Restart Warden** run; otherwise it is skipped |
+
+Every other variable is captured as the run goes: a `runId` suffix for names, the IDs of what the
+run creates, and the tenant administrator's and user's tokens.
+
+The folders run in this order: Health and OpenAPI, Tokens, Accounts, Administrators, Tenants, Users,
+Credentials, Sessions, Roles, Permissions, Role permission maps, User role assignments, User role
+maps, Credential scope assignments, Effective permissions, Containers, Audit, Request history,
+Settings, and Nuke and cleanup. A run creates an account, an administrator, and a tenant with two
+users, a credential, roles, permissions, grants, and one container, then deletes them; the tenant
+nuke at the end deletes the container's data on the nodes. Settings changes are put back.
+
+The run needs a Warden in front of at least one healthy PepperX node (the container create goes
+through to a node), and, because the credential requests send `x-secret-key` over plain HTTP,
+`security.allowSecretsWithoutTls` set to `true` unless the listeners use TLS. The request with a
+wrong password counts toward the failed-login limit (10 in 300 seconds per address), so many runs in
+a row from one address can hit `429`.
+
+```bash
+npx newman@6 run postman/PepperX.Warden.postman_collection.json \
+  -e postman/PepperX.Warden.postman_environment.json \
+  --env-var adminPassword="$WARDEN_ADMIN_PASSWORD" --env-var adminApiKey="$WARDEN_ADMIN_API_KEY"
+```
