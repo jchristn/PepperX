@@ -85,6 +85,21 @@ namespace Test.Performance
         /// <summary>Server CPU seconds used in the measured window (cgroup accounting), or null when not tracked.</summary>
         public double? ServerCpuSeconds { get; set; } = null;
 
+        /// <summary>
+        /// CPU seconds this process used in the measured window (client and in-process server together), or null for
+        /// an external target. Read from the process, so it works where cgroup accounting is not available.
+        /// </summary>
+        public double? ProcessCpuSeconds { get; set; } = null;
+
+        /// <summary>Process CPU microseconds per operation, from <see cref="ProcessCpuSeconds"/>.</summary>
+        public double? ProcessCpuMicrosecondsPerOp
+        {
+            get
+            {
+                return ProcessCpuSeconds.HasValue && Operations > 0 ? ProcessCpuSeconds.Value * 1000000.0 / Operations : null;
+            }
+        }
+
         /// <summary>Average server cores busy in the measured window.</summary>
         public double? ServerCores
         {
