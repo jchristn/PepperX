@@ -197,8 +197,7 @@ namespace PepperX.Core.Memory
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 long absolute = _WindowStart + _Position;
-                int segmentIndex = (int)(absolute / MemoryPayload.SegmentBytes);
-                int segmentOffset = (int)(absolute % MemoryPayload.SegmentBytes);
+                _Payload.Locate(absolute, out int segmentIndex, out int segmentOffset);
                 ReadOnlyMemory<byte> segment = _Payload.GetSegment(segmentIndex);
                 int take = (int)Math.Min(segment.Length - segmentOffset, _WindowLength - _Position);
                 await destination.WriteAsync(segment.Slice(segmentOffset, take), cancellationToken).ConfigureAwait(false);
@@ -219,8 +218,7 @@ namespace PepperX.Core.Memory
             while (_Position < _WindowLength)
             {
                 long absolute = _WindowStart + _Position;
-                int segmentIndex = (int)(absolute / MemoryPayload.SegmentBytes);
-                int segmentOffset = (int)(absolute % MemoryPayload.SegmentBytes);
+                _Payload.Locate(absolute, out int segmentIndex, out int segmentOffset);
                 ReadOnlyMemory<byte> segment = _Payload.GetSegment(segmentIndex);
                 int take = (int)Math.Min(segment.Length - segmentOffset, _WindowLength - _Position);
                 destination.Write(segment.Span.Slice(segmentOffset, take));

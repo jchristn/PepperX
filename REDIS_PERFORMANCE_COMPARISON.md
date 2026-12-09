@@ -507,6 +507,26 @@ divided by Redis throughput. CPU is server CPU-seconds per million operations fr
 | ft-search-hybrid | n/a | 0.23 | 0.55 | Same |
 | value-size-256k | n/a | 0.42 | 1.41 | Large replies sent from stored bytes; LOH threshold 1 MiB |
 
+**PF3 local A/B, 2026-12-09 (development machine, not the reference environment).** `value-size-1m` only,
+the bench stack's layout started by hand (PepperX on cpus 0-3, Redis 8.12.1 without persistence on 4-7, the
+harness on 12-17, 50 connections, 5 s warmup, 20 s measured), each run on fresh servers, the variants interleaved
+(A, B, C three times). Server GC counters from `dotnet-counters` over the whole PepperX run. Other agents were
+using the machine at the same time, so single runs moved by up to 30%; medians below, with the range.
+
+| Variant | PepperX/s | Ratio | p99 ms | Allocated per op | gen0 / gen2 per run | GC pause per run |
+|---|---:|---:|---:|---:|---:|---:|
+| A: before PF3 | 3,421 (3,253 to 4,097) | 0.58 (0.57 to 0.62) | 51.6 (39.5 to 54.8) | 2.01 MB | 359 / 945 | 4.1 s |
+| B: PF3.1, reader into final arrays | 3,777 (3,346 to 4,686) | 0.58 (0.56 to 0.74) | 47.2 (39.5 to 50.6) | 1.52 MB | 161 / 886 | 4.7 s |
+| C: PF3.1 and PF3.2, strings stored as received | 11,378 (10,591 to 12,287) | 1.91 (1.57 to 2.13) | 19.5 (17.1 to 20.1) | 0.50 MB | 10 / 617 | 1.4 s |
+
+B removed the copy out of the receive buffer and the copy in the string parser, but the engine still copied every
+value into 64 KiB segments and `GET` built a new 1 MiB array from them, so throughput stayed within the noise.
+C stores the received array and replies from it: one allocation per `SET`, none per `GET`. Pooling was not
+adopted: a pooled value could only return to the pool when no reader, queued reply, or transaction held it, which
+the engine does not track. A and C also ran `get-set-small`, `set-large`, `value-size-16k`, and `value-size-256k`
+(2 to 5 rounds): no change beyond the noise on the first three (ratios 1.23 and 1.15, 1.00 and 1.02, 1.32 and
+1.27), and `value-size-256k` rose from 1.24 to 1.83. Runs: `bench/results/pf3-local-*.json`.
+
 The fast survey's module workloads (JSON, Bloom, Top-K, TimeSeries, Search) first ran against a Redis without
 its modules, which answered every module command with an error; those rows were discarded and re-run once
 `bench/compose.yaml` started Redis through its entrypoint.
@@ -607,7 +627,7 @@ taken this round:
 
 | Gap | Evidence (R1) | Cause, as far as profiled | Status |
 |---|---|---|---|
-| **G-P1 Very large values** | 1 MiB values 0.56x, p99 38 ms | Each 1 MiB value is a large-object-heap allocation, plus a copy from the receive buffer; gen2 collections. 256 KiB went from 0.42x to 1.41x by moving the LOH threshold to 1 MiB, so the same idea needs pooled or segmented storage above it | Open |
+| **G-P1 Very large values** | 1 MiB values 0.56x, p99 38 ms | Each 1 MiB value is a large-object-heap allocation, plus a copy from the receive buffer; gen2 collections. 256 KiB went from 0.42x to 1.41x by moving the LOH threshold to 1 MiB, so the same idea needs pooled or segmented storage above it. Fixed in PF3 (local A/B below): the request reader receives each value straight into its final array, `SET` stores that array, and `GET` replies from it; 2 MB allocated per operation fell to 0.5 MB and gen0 collections from about 360 to 10 per run | Fixed locally (1.91x, p99 19.5 ms); confirm on the reference environment (PF0) |
 | **G-P2 CPU per operation** | 3x Redis on every workload (A2) | See A2 | Open, largest |
 | **G-P3 Pipelined tail** | `pipeline-16` 0.75x, p99 5.4 ms against 0.6 ms | Not yet profiled. Likely GC pauses under burst and thread-pool scheduling; replies are already flushed once per read | Open |
 | **G-P4 Geo search** | 0.78x, p99 1.6 ms, target met | Fixed this round: 786 to 192 us per query at 100k points. Remaining: every query on one key is serialized by its exclusive stripe lock | Target met |
@@ -665,7 +685,7 @@ there; the tables below are kept as the record of what was done in this round an
 | P1-0 | RESP layer | Replace RedisRespServer 0.3.0's parsing with a byte-level incremental parser and listener; run a read's commands inline with one flush | **Done** (A1). Upstream the changes: `~/Code/RedisRespServer/REDIS_RESP_SERVER_IMPROVEMENTS.md` |
 | P1-1 | G-P2 CPU per operation (largest gap) | CPU and allocation profile of `get-set-small` on Linux (`perf` plus `dotnet-trace` GC allocation sampling). Measure analytics cost (`BENCH_PX_ANALYTICS=false`). Avoid `Task` and closure allocations on synchronous command paths, cache common reply frames, and measure thread-pool spinning (`DOTNET_ThreadPool_UnfairSemaphoreSpinLimit`) | CPU per op within 2x of Redis; core sweep (section 7.3) run at 1, 2, 4, 8 cores |
 | P1-2 | G-P3 pipelined tail | One flush per read is done. Next: GC latency mode and gen0 budget (`GCgen0size`), allocation per pipelined command | `pipeline-16` p99 under 3 ms |
-| P1-3 | G-P1 large values | **Done for up to 256 KiB:** bulk replies of 64 KiB and more are sent from the stored bytes; LOH threshold 1 MiB (`PepperX.Server.csproj`). Next for 1 MiB and over: parse bulk strings straight into the final array, allocate uninitialized, and consider pooled or segmented value storage | `value-size-1m` ≥ 0.8 of Redis, p99 under 25 ms |
+| P1-3 | G-P1 large values | **Done for up to 256 KiB:** bulk replies of 64 KiB and more are sent from the stored bytes; LOH threshold 1 MiB (`PepperX.Server.csproj`). Next for 1 MiB and over: parse bulk strings straight into the final array, allocate uninitialized, and consider pooled or segmented value storage. **Done for 1 MiB (PF3, local A/B):** the reader allocates each bulk string once, uninitialized, and receives the rest of it from the socket into it; string values take the argument without a copy; the Memory engine stores a string as the array it was given instead of copying it into 64 KiB segments | `value-size-1m` ≥ 0.8 of Redis, p99 under 25 ms |
 | P1-4 | Memory footprint | DATAS off raised `value-size-256k` (before the LOH change) but tripled memory; evaluate `GCHeapHardLimit` or `GCConserveMemory` to bound it, and per-key overhead | Memory within 3x of Redis on `get-set-small` |
 | P1-5 | Shared read locks | Read-only commands take a key's stripe exclusively, so reads of one hot key use one core. Classify the ~115 lock call sites into read and write, with reads still updating LRU/LFU access data safely | Hot-key read workloads scale with cores |
 

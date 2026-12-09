@@ -503,6 +503,37 @@ namespace Test.Shared.Suites
                 return Task.CompletedTask;
             }));
 
+            cases.Add(Case("T-MSD-41", "An adopted array of any length reads, streams, and accounts like segments", async ct =>
+            {
+                foreach (int size in new int[] { 1, Seg, Seg + 1, 1048576, 1048577 })
+                {
+                    byte[] data = Pattern(size);
+                    MemoryPayload adopted = MemoryPayload.Adopt(data);
+                    MemoryPayload segmented = MemoryPayload.FromBytes(data);
+                    Check.Equal(1, adopted.SegmentCount, size + ": one segment");
+                    Check.Equal((long)size, adopted.Length, size + ": length");
+                    Check.True(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(adopted.GetSegment(0), out ArraySegment<byte> whole) && ReferenceEquals(whole.Array, data), size + ": no copy");
+                    Check.True(Same(data, adopted.ToArray()), size + ": ToArray");
+                    byte[] middle = new byte[Math.Min(size, 70000)];
+                    long from = size - middle.Length;
+                    Check.Equal(middle.Length, adopted.Read(from, middle), size + ": read count");
+                    byte[] expected = new byte[middle.Length];
+                    Array.Copy(data, from, expected, 0, expected.Length);
+                    Check.True(Same(expected, middle), size + ": read across where a segment boundary would be");
+                    using (MemoryPayloadStream stream = new MemoryPayloadStream(adopted, size / 3, size - size / 3))
+                    using (MemoryStream sink = new MemoryStream())
+                    {
+                        await stream.CopyToAsync(sink, ct).ConfigureAwait(false);
+                        byte[] window = new byte[size - size / 3];
+                        Array.Copy(data, size / 3, window, 0, window.Length);
+                        Check.True(Same(window, sink.ToArray()), size + ": stream window");
+                    }
+                    Check.Equal(new MemoryStringValue(segmented).ValueBytes, new MemoryStringValue(adopted).ValueBytes, size + ": same accounted bytes");
+                    Check.Equal(MemoryAccountant.StringValueBytes(size), new MemoryStringValue(adopted).ValueBytes, size + ": the documented formula");
+                }
+                Check.True(ReferenceEquals(MemoryPayload.Empty, MemoryPayload.Adopt(Array.Empty<byte>())), "empty");
+            }));
+
             return new TestSuiteDescriptor(Suite, "Memory storage driver (T-MSD)", cases);
         }
 

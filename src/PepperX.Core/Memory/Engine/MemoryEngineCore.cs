@@ -853,16 +853,17 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
-        /// A string value that takes ownership of a byte array: a value up to one segment (64 KiB) is stored without
-        /// a copy; a longer one is split into segments.
+        /// A string value that takes ownership of a byte array, of any length, without a copy (PF3.2). Copying a
+        /// large value into 64 KiB segments cost a full copy per write and left the array it came in as garbage;
+        /// for a RESP <c>SET</c> that array is the one the request reader received the value into, so storing it
+        /// as it is means one allocation per write, and a <c>GET</c> replies from it without another.
         /// </summary>
         /// <param name="owned">Bytes; the caller must not change them afterwards.</param>
         /// <returns>The value.</returns>
         internal static MemoryStringValue StringValue(byte[] owned)
         {
             if (owned == null || owned.Length == 0) return new MemoryStringValue(MemoryPayload.Empty);
-            if (owned.Length <= MemoryPayload.SegmentBytes) return new MemoryStringValue(new MemoryPayload(new byte[][] { owned }, owned.Length));
-            return new MemoryStringValue(MemoryPayload.FromBytes(owned));
+            return new MemoryStringValue(MemoryPayload.Adopt(owned));
         }
 
         /// <summary>

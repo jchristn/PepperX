@@ -3,10 +3,13 @@ namespace PepperX.Core.Memory
     using System;
 
     /// <summary>
-    /// An immutable string payload held in process memory. A payload of up to 64 KiB is one exactly sized
-    /// array; a larger payload is a chain of 64 KiB segments with an exactly sized last segment, so no part of
-    /// it lands on the large object heap. Readers keep a reference for as long as they read, so a payload stays
-    /// readable after its key is deleted or replaced. This type is thread-safe.
+    /// An immutable string payload held in process memory, in one of two layouts. A payload built from pieces
+    /// (<see cref="FromBytes"/>, the storage driver's builder for REST and S3 bodies) is one exactly sized array up
+    /// to 64 KiB, and above that a chain of 64 KiB segments with an exactly sized last segment, so no part of it
+    /// lands on the large object heap. A payload the engine stores whole (<see cref="Adopt"/>, a RESP <c>SET</c>)
+    /// is the one array it was given, of any length: the bytes received from the client are stored without a
+    /// copy. Readers keep a reference for as long as they read, so a payload stays readable after its key is
+    /// deleted or replaced. This type is thread-safe.
     /// </summary>
     public sealed class MemoryPayload
     {
@@ -46,7 +49,8 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// Number of segments. Zero for the empty payload.
+        /// Number of segments. Zero for the empty payload, one for an adopted array of any length. Accounting does
+        /// not depend on it (<see cref="MemoryAccountant.StringValueBytes(long)"/>).
         /// </summary>
         public int SegmentCount
         {
@@ -97,6 +101,42 @@ namespace PepperX.Core.Memory
             if (total != length) throw new ArgumentException("Segment lengths do not add up to the payload length.", nameof(segments));
             _Segments = segments;
             _Length = length;
+        }
+
+        private MemoryPayload(byte[] whole)
+        {
+            _Segments = new byte[][] { whole };
+            _Length = whole.Length;
+        }
+
+        /// <summary>
+        /// Create a payload over one array of any length, taking ownership of it: no copy is made.
+        /// </summary>
+        /// <param name="owned">Bytes; the caller must never change them afterwards.</param>
+        /// <returns>A payload.</returns>
+        public static MemoryPayload Adopt(byte[] owned)
+        {
+            if (owned == null) throw new ArgumentNullException(nameof(owned));
+            if (owned.Length == 0) return _Empty;
+            return new MemoryPayload(owned);
+        }
+
+        /// <summary>
+        /// The segment holding a position, and the position's offset in it.
+        /// </summary>
+        /// <param name="position">Zero-based payload position, less than <see cref="Length"/>.</param>
+        /// <param name="index">Segment index.</param>
+        /// <param name="offset">Offset in the segment.</param>
+        public void Locate(long position, out int index, out int offset)
+        {
+            if (_Segments.Length == 1)
+            {
+                index = 0;
+                offset = (int)position;
+                return;
+            }
+            index = (int)(position / _SegmentBytes);
+            offset = (int)(position % _SegmentBytes);
         }
 
         /// <summary>
@@ -153,8 +193,7 @@ namespace PepperX.Core.Memory
             long cursor = position;
             while (copied < destination.Length && cursor < _Length)
             {
-                int segmentIndex = (int)(cursor / _SegmentBytes);
-                int segmentOffset = (int)(cursor % _SegmentBytes);
+                Locate(cursor, out int segmentIndex, out int segmentOffset);
                 byte[] segment = _Segments[segmentIndex];
                 int available = segment.Length - segmentOffset;
                 int take = Math.Min(available, destination.Length - copied);

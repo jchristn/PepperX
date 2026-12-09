@@ -741,7 +741,7 @@ Both modes run the same commands with the same replies. What differs is where th
 
 | Type | Memory mode | Durable mode (PostgreSQL) |
 |---|---|---|
-| String | An immutable buffer (one array up to 64 KiB, else 64 KiB segments) | An extent file, as in earlier versions |
+| String | An immutable buffer: one array of any length for a value written whole (a RESP `SET` keeps the bytes it received), or 64 KiB segments for an object body streamed in (REST and S3 uploads) | An extent file, as in earlier versions |
 | Hash | Field-to-value dictionary plus a per-field expiry map | `hash_fields`, one row per field |
 | List | Ring-buffer deque | `list_items`, one row per element at a sparse position |
 | Set | Hash set of members, plus member expiries | `set_members`, one row per member (with `expires_utc`) |

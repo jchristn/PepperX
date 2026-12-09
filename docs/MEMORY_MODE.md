@@ -216,7 +216,7 @@ entry       = 96 + 2 * key length (UTF-16 characters)
             + per tag:   2 * (tag key length + tag value length) + 48
             + metadata object bytes
 
-string      = payload length + 24 per 64 KiB segment
+string      = payload length + 24 per 64 KiB (whatever the layout in memory)
 hash        = per field: field length + value length + 64,
               plus 32 per field with an expiry
 list        = per element: element length + 32
