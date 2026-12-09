@@ -207,7 +207,10 @@ namespace Test.Shared.Suites.Warden
                     }
 
                     await ExpectUnavailableAsync(http, "http://127.0.0.1:" + settings.DataPlane.Websockets.Port + "/").ConfigureAwait(false);
-                    await ExpectUnavailableAsync(http, "http://127.0.0.1:" + settings.DataPlane.McpHttp.Port + "/mcp").ConfigureAwait(false);
+                    using (HttpResponseMessage anonymousMcp = await http.PostAsync("http://127.0.0.1:" + settings.DataPlane.McpHttp.Port + "/mcp", new StringContent("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}", System.Text.Encoding.UTF8, "application/json")).ConfigureAwait(false))
+                    {
+                        Check.Equal(401, (int)anonymousMcp.StatusCode, "the MCP over HTTP surface (W10) refuses an anonymous request");
+                    }
                     await ExpectRespPreAuthAsync(settings.DataPlane.Resp.Port).ConfigureAwait(false);
                     await ExpectClosedAsync(settings.DataPlane.McpTcp.Port, "MCP over TCP").ConfigureAwait(false);
 

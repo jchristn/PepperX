@@ -56,14 +56,16 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 | Leases for singleton jobs, the shared state store, cross-replica authorization invalidation | Built |
 | Container namespace: frontend and backend containers, the reconciler, per-tenant RESP indexes (W7) | Built, used by the REST data plane |
 | REST data plane (W8) | Built: see [Through Warden](REST_API.md#through-warden) in `REST_API.md` |
-| S3, MCP over HTTP, WebSocket, RESP, and MCP over TCP data planes (W9 to W13) | Not yet available in this version |
+| MCP over HTTP data plane (W10) | Built: see [Through Warden](MCP_API.md#through-warden) in `MCP_API.md` |
+| S3, WebSocket, RESP, and MCP over TCP data planes (W9, W11 to W13) | Not yet available in this version |
 | Node status and drain through the API, rolling restarts, failover drills (W14.5 to W14.7) | Not yet available in this version |
 | Management API for tenants, users, credentials, roles, audit, settings, and proxy status (W15) | Not yet available in this version |
 | Warden dashboard (W16) | Not yet available in this version |
 | `docker/compose.warden.yaml`, images, factory reset, seed data, Grafana dashboards (W17) | Not yet available in this version |
 
 The data-plane listeners already open, and they already refuse everything they cannot handle. The REST port
-forwards PepperX's REST API for authenticated, authorized callers (W8). An HTTP request on any other data port,
+forwards PepperX's REST API for authenticated, authorized callers (W8), and the MCP over HTTP port does the same for
+PepperX's MCP tools (W10). An HTTP request on any other data port,
 other than health and readiness, gets a `503` with error code `SurfaceUnavailable`. A RESP or MCP over TCP
 connection is closed as soon as it opens. That is the fail-closed rule (decision D6) doing its job: a surface Warden
 cannot classify is a surface Warden does not forward, and on the REST port a route Warden has no row for is refused

@@ -18,6 +18,7 @@ namespace PepperX.Warden.Server
     using PepperX.Warden.Core.SharedState;
     using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server.DataPlane;
+    using PepperX.Warden.Server.DataPlane.Mcp;
     using PepperX.Warden.Server.DataPlane.Rest;
     using PepperX.Warden.Server.DataPlane.S3;
     using PepperX.Warden.Server.DataPlane.Resp;
@@ -111,6 +112,12 @@ namespace PepperX.Warden.Server
         /// otherwise.
         /// </summary>
         public RestDecisionHandler? Rest { get; private set; } = null;
+
+        /// <summary>
+        /// The MCP over HTTP decision handler (W10), registered by <see cref="RunAsync"/> when the MCP over HTTP listener
+        /// is enabled. Null otherwise.
+        /// </summary>
+        public McpDecisionHandler? Mcp { get; private set; } = null;
 
         /// <summary>
         /// Resolves RESP container selection (<c>SELECT n</c>, <c>PEPPERX.SELECT name</c>) for tenants (W12.4). When null
@@ -318,13 +325,23 @@ namespace PepperX.Warden.Server
                     S3.Register(host.Gate);
                 }
 
-                if (_Settings.DataPlane.Rest.Enabled && Authorization != null && Namespace != null && Provisioning != null && RespIndexes != null)
+                if ((_Settings.DataPlane.Rest.Enabled || _Settings.DataPlane.McpHttp.Enabled) && Authorization != null && Namespace != null && Provisioning != null && RespIndexes != null)
                 {
                     string nodeUrl = "http://" + HostForUrl(_Settings.Backend.NodeHostname) + ":" + _Settings.Backend.RestPort;
                     _RestNode = new RestNodeClient(nodeUrl, TimeSpan.FromMilliseconds(_Settings.Backend.RequestTimeoutMs));
                     RestSurface surface = new RestSurface(Authentication, Authorization, Namespace, Provisioning, RespIndexes, _RestNode, _Settings.DataPlane.RestProtocol, _Settings.Security.RequireTenantHeaderForAdmins, _Logging);
-                    Rest = new RestDecisionHandler(surface);
-                    Rest.Register(host.Gate);
+                    if (_Settings.DataPlane.Rest.Enabled)
+                    {
+                        Rest = new RestDecisionHandler(surface);
+                        Rest.Register(host.Gate);
+                    }
+
+                    if (_Settings.DataPlane.McpHttp.Enabled)
+                    {
+                        McpSessionBinder bindings = new McpSessionBinder(Database, TimeSpan.FromSeconds(_Settings.DataPlane.McpProtocol.SessionTtlSeconds), _Logging);
+                        Mcp = new McpDecisionHandler(surface, bindings, _Settings.DataPlane.McpProtocol);
+                        Mcp.Register(host.Gate);
+                    }
                 }
 
                 if (_Settings.DataPlane.Resp.Enabled)
@@ -742,6 +759,7 @@ namespace PepperX.Warden.Server
                         {
                             _LastPruneUtc = DateTime.UtcNow;
                             await Authentication.PruneAsync(token).ConfigureAwait(false);
+                            if (Mcp != null) await Mcp.Sessions.PruneAsync(token).ConfigureAwait(false);
                         }
 
                         await Task.Delay(Leases.RenewInterval, token).ConfigureAwait(false);

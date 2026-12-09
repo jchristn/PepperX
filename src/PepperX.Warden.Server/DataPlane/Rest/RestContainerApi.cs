@@ -156,7 +156,6 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// <returns>The answer. Never null.</returns>
         public async Task<GatewayDecision> ListAsync(GatewayDecisionContext gateway, RestRequestState state, RequestContext context, OperationScope scope, CancellationToken token)
         {
-            DateTime start = DateTime.UtcNow;
             AuthorizationDecision decision = await _Surface.AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return _Surface.Denied(state, context, scope, decision);
 
@@ -175,7 +174,31 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             }
 
             if (problem != null) return _Surface.Error(state, context, 400, "BadRequest", problem);
+            ContainerListPage page = await ListPageAsync(state, context, decision, query, token).ConfigureAwait(false);
+            if (page.Page == null) return _Surface.Error(state, context, page.StatusCode, page.Error ?? "Error", page.Message ?? "The list could not be built.");
+            return _Surface.Answer(state, context, 200, RestPayload.ToText(page.Page), null);
+        }
 
+        /// <summary>
+        /// One page of the caller's containers from the namespace (W8.5): the tenant's active containers the caller may
+        /// read, filtered and sorted by <paramref name="query"/>, enriched with one P2 call per page, with frontend names,
+        /// Warden container IDs, and the tenant's RESP indexes. Every container on the page is recorded in
+        /// <paramref name="state"/>. Shared by the REST and MCP surfaces.
+        /// </summary>
+        /// <param name="state">Request state.</param>
+        /// <param name="context">Request, authenticated, with its tenant.</param>
+        /// <param name="decision">The permitted list decision (its bypass applies).</param>
+        /// <param name="query">The list query.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The page or the problem. Never null.</returns>
+        /// <exception cref="ArgumentNullException">An argument is null.</exception>
+        public async Task<ContainerListPage> ListPageAsync(RestRequestState state, RequestContext context, AuthorizationDecision decision, ContainerListQuery query, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(state);
+            ArgumentNullException.ThrowIfNull(context);
+            ArgumentNullException.ThrowIfNull(decision);
+            ArgumentNullException.ThrowIfNull(query);
+            DateTime start = DateTime.UtcNow;
             string tenantId = context.TenantId!;
             List<FrontendContainer> all = await _Surface.TenantContainersAsync(tenantId, token).ConfigureAwait(false);
             List<FrontendContainer> readable = await _Surface.PermittedAsync(context, decision.Bypass, all, ResourceTypeEnum.Container, OperationTypeEnum.Read, false, token).ConfigureAwait(false);
@@ -189,7 +212,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             if (query.Tags != null && query.Tags.Count > 0 && matched.Count > 0)
             {
                 tagged = await EnrichAsync(matched, query.Tags, query.CaseInsensitive, token).ConfigureAwait(false);
-                if (tagged == null) return _Surface.Error(state, context, 503, "BackendUnavailable", "The node did not answer.");
+                if (tagged == null) return ContainerListPage.Fail(503, "BackendUnavailable", "The node did not answer.");
                 List<FrontendContainer> kept = new List<FrontendContainer>();
                 foreach (FrontendContainer container in matched)
                 {
@@ -204,7 +227,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             if (!String.IsNullOrEmpty(query.ContinuationToken))
             {
                 int? decoded = DecodeToken(query.ContinuationToken);
-                if (decoded == null) return _Surface.Error(state, context, 400, "BadRequest", "The continuation token is not valid.");
+                if (decoded == null) return ContainerListPage.Fail(400, "BadRequest", "The continuation token is not valid.");
                 offset = decoded.Value;
             }
 
@@ -215,7 +238,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             if (enriched == null && page.Count > 0)
             {
                 enriched = await EnrichAsync(page, null, false, token).ConfigureAwait(false);
-                if (enriched == null) return _Surface.Error(state, context, 503, "BackendUnavailable", "The node did not answer.");
+                if (enriched == null) return ContainerListPage.Fail(503, "BackendUnavailable", "The node did not answer.");
             }
 
             Dictionary<string, int> indexes = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -249,7 +272,9 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             result["TotalRecords"] = matched.Count;
             result["RecordsRemaining"] = remaining;
             result["Objects"] = objects;
-            return _Surface.Answer(state, context, 200, RestPayload.ToText(result), null);
+            ContainerListPage answer = new ContainerListPage();
+            answer.Page = result;
+            return answer;
         }
 
         /// <summary>
@@ -320,8 +345,20 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             return found;
         }
 
-        private string ContainerJson(string? nodeBody, FrontendContainer container, int? index, RestRequestState state)
+        /// <summary>
+        /// A container as PepperX shows it, from the node's body when there is one, with the frontend name, Warden's
+        /// container ID, and the tenant's RESP index, rewritten for <paramref name="state"/>.
+        /// </summary>
+        /// <param name="nodeBody">The node's container JSON, or null.</param>
+        /// <param name="container">Frontend container.</param>
+        /// <param name="index">The tenant's RESP index, or null.</param>
+        /// <param name="state">Request state; the containers the answer may name.</param>
+        /// <returns>The JSON text. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="container"/> or <paramref name="state"/> is null.</exception>
+        public string ContainerJson(string? nodeBody, FrontendContainer container, int? index, RestRequestState state)
         {
+            ArgumentNullException.ThrowIfNull(container);
+            ArgumentNullException.ThrowIfNull(state);
             JsonObject? source = null;
             if (!String.IsNullOrEmpty(nodeBody))
             {

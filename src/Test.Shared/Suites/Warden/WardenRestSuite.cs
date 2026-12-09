@@ -79,7 +79,7 @@ namespace Test.Shared.Suites.Warden
             Check.False(search.Contains("wx-", StringComparison.Ordinal), "nothing backend-shaped survives: " + search);
             Check.True(search.Contains("\"ContainerName\":\"images\"", StringComparison.Ordinal), "mapped row kept: " + search);
             Check.True(search.Contains("\"ContainerId\":\"" + images.Id + "\"", StringComparison.Ordinal), "ContainerId mapped: " + search);
-            Check.False(search.Contains("k2", StringComparison.Ordinal), "foreign row dropped: " + search);
+            Check.False(search.Contains("\"k2\"", StringComparison.Ordinal), "foreign row dropped: " + search);
 
             string keyed = rewriter.RewriteJson("{\"Breakdown\":{\"wx-0123456789abcdefghij\":5,\"wx-zzzzzzzzzzzzzzzzzzzz\":7},\"Names\":[\"wx-0123456789abcdefghij\",\"wx-zzzzzzzzzzzzzzzzzzzz\"]}", map, true);
             Check.False(keyed.Contains("wx-", StringComparison.Ordinal), "keys and arrays cleaned: " + keyed);

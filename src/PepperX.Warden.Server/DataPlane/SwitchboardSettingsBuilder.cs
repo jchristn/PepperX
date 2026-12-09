@@ -2,6 +2,7 @@ namespace PepperX.Warden.Server.DataPlane
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Warden.Server.DataPlane.Mcp;
     using PepperX.Warden.Server.DataPlane.Rest;
     using PepperX.Warden.Server.Settings;
     using Switchboard.Core;
@@ -92,7 +93,12 @@ namespace PepperX.Warden.Server.DataPlane
             if (warden.DataPlane.McpHttp.Enabled)
             {
                 config.Origins.Add(Origin(DataPlaneIds.McpHttpOrigin, OriginTypeEnum.Http, backend.McpHttpPort, DataPlaneIds.RestOrigin, backend));
-                config.Endpoints.Add(Http(DataPlaneIds.McpHttpEndpoint, DataPlaneIds.McpHttpListener, DataPlaneIds.McpHttpOrigin, DataPlaneIds.McpHttpHandler, false, backend));
+                ApiEndpoint mcp = Http(DataPlaneIds.McpHttpEndpoint, DataPlaneIds.McpHttpListener, DataPlaneIds.McpHttpOrigin, DataPlaneIds.McpHttpHandler, false, backend);
+                mcp.Hooks.DecisionBodyLimitBytes = warden.DataPlane.McpProtocol.DecisionBodyLimitBytes;
+                mcp.Hooks.DecisionBodyRoutes = McpBodyRoutes.Build();
+                mcp.Affinity.LearnFromResponseHeader = McpBodyRoutes.SessionHeader;
+                mcp.Affinity.LearnedTtlSeconds = warden.DataPlane.McpProtocol.AffinityTtlSeconds;
+                config.Endpoints.Add(mcp);
             }
 
             if (warden.DataPlane.McpTcp.Enabled)

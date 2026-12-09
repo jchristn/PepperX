@@ -28,6 +28,7 @@ Two transports, both serving the same 29 tools:
 - [Arguments and results](#arguments-and-results)
 - [Limits](#limits)
 - [Errors](#errors)
+- [Through Warden](#through-warden)
 
 ---
 
@@ -537,6 +538,102 @@ codes added in 0.2.0:
 
 An envelope larger than `Storage.MaxStructuredWriteBytes` fails with `TooLarge`. The empty key on an
 object tool, `key` and `keyBase64` naming different keys, and invalid `keyBase64` fail with `BadRequest`.
+
+---
+
+## Through Warden
+
+PepperX.Warden ([`WARDEN.md`](WARDEN.md)) serves the HTTP transport on its MCP data port (8003 by default), in
+front of the PepperX nodes, for many tenants at once. The paths (`POST /mcp`, `GET /mcp`, `DELETE /mcp`,
+`POST /rpc`, `GET /events`), the tools, their arguments, and their results are the ones in this file. Any other
+path is refused (`403`). MCP over TCP through Warden is not available yet. What changes:
+
+**Every request is authenticated.** Send a session token (`Authorization: Bearer ...` or `x-token`, from
+`POST /v1.0/token` on Warden's REST port), or a credential's `x-access-key` with `x-secret-key` (TLS only unless
+`security.allowSecretsWithoutTls` is set), on every request, including `initialize` and the event stream. A request
+without them is `401` with `WWW-Authenticate: Bearer` and JSON-RPC error `-32040`. Credential headers are removed
+before the request reaches a node. A system administrator calling tenant tools sends `x-tenant-guid`.
+
+```json
+{
+  "mcpServers": {
+    "pepperx": {
+      "type": "http",
+      "url": "http://warden.example:8003/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+**Sessions belong to whoever opened them.** The `MCP-Session-Id` a node issues at `initialize` is bound to your
+principal and tenant (table `mcpsessions`, shared by every Warden replica). Presenting it as anyone else, from
+another tenant, or after it lapsed is `404` with `-32001`, so the client starts a new session; the attempt is
+audited. A binding lives `dataPlane.mcpProtocol.sessionTtlSeconds` (3600) without use and is removed by
+`DELETE /mcp`. The stateless `2026-07-28` revision needs no session: each request stands alone.
+
+**Container names are your tenant's own.** Tenant A's `images` and tenant B's `images` are different containers;
+neither tenant can name, list, search, back up, or see analytics for the other's. `container` arguments (and
+`containers`, `sourceContainer`, `targetContainer`) are rewritten to the node's names, and results, the JSON text
+block, `structuredContent`, and error messages are rewritten back. Container `Id` values are Warden's (`wct_...`).
+Results of `pepperx_command`, `pepperx_transaction`, and `pepperx_object_read` are your data and pass as stored;
+only their errors are rewritten.
+
+**Every tool call is authorized.** Each tool needs a permission on the container it names: `pepperx_object_read`
+needs `Object:Read`, `pepperx_object_write` needs `Object:Update`, `pepperx_container_create` needs
+`Container:Create`, and so on. `pepperx_command` and `pepperx_transaction` are classified from their arguments,
+command by command, with PepperX's command catalog (`GET` needs `Object:Read`, `SET` needs `Object:Update`, `DEL`
+needs `Object:Delete`); a command Warden does not know is refused. A command write to a container that does not
+exist creates it, as on PepperX. A denial is JSON-RPC error `-32041` whose `data` is Warden's authorization failure
+body (the operation, the resource, and the reason), with an audit record. A container your tenant does not have is a
+tool error (`NotFound: The container does not exist.`).
+
+**`tools/list` shows only what you could call.** Tools no grant of yours could ever permit are removed, and the
+system administrator tools (`pepperx_stats`, `pepperx_nodes`, `pepperx_memory_*`) appear only for system
+administrators. A principal with no role sees an empty list.
+
+**Lists and searches are narrowed.** `pepperx_container_list` and `pepperx_container_enumerate` are answered by
+Warden from its own records (counts and sizes come from the node) and show only containers you can read; they take
+`prefix`, `names`, `maxResults`, and `continuationToken`. `pepperx_container_create` and `pepperx_container_delete`
+go through Warden's container namespace. `pepperx_search` searches only the containers you can read: no
+`containers` means all of them, and naming none you can read is `-32041`. `pepperx_analytics` takes `container` and
+`containers` the same way; the node-wide views (`gauges`, `live`, `catalog`) are for system administrators.
+`pepperx_backup_list` shows only backups of containers you can read backups for, and the backup tools by ID check
+the backup's container.
+
+**Unknown methods and tools are refused.** Warden forwards `initialize`, `ping`, `server/discover`, `tools/list`,
+`tools/call` for PepperX's tools, and the `notifications/initialized` and `notifications/cancelled` notifications.
+Any other method is `-32601`, an unknown tool is `-32602`, a malformed message is `-32600`, and a body that is not
+JSON is `400` with `-32700`; each refusal is audited. On the stateless revision, `Mcp-Method` and `Mcp-Name` must
+match the body (`-32600` otherwise).
+
+**Batches** (revisions before `2025-06-18`) are checked message by message: the messages Warden allows go to the
+node together, and the reply array holds the node's replies and Warden's refusals, one per request, in any order.
+
+**Event streams.** `GET /mcp` (and `GET /events`) open only with your own session. Each server-sent event is
+rewritten like a result, and an event that names a container you cannot read is dropped.
+
+**Limits.** A JSON-RPC body is at most `dataPlane.mcpProtocol.decisionBodyLimitBytes` (16 MiB, the most Switchboard
+inspects; over it is `413` with `-32043`) and must carry a `Content-Length` (`411` otherwise). Because
+`pepperx_object_write` sends the payload in base64, that bounds MCP writes through Warden at about 12 MiB. A reply is
+held to rewrite it up to `dataPlane.mcpProtocol.responseBufferLimitBytes` (32 MiB); a larger one, or one the node
+streams as server-sent events, is `502` rather than relayed unrewritten. Keep PepperX's `Mcp.MaxInlineBytes` under a
+third of that limit, since an object read carries the payload twice.
+
+**Affinity.** Each Warden replica learns which node issued a session from the `MCP-Session-Id` response header and
+sends the session's requests there for `dataPlane.mcpProtocol.affinityTtlSeconds` (300) after its last use. The
+learned route is kept by each replica, not shared: a session that moves to another replica keeps working (its
+binding is shared) when that replica routes it to the same node, which a single node or a session-aware edge
+ensures.
+
+| Code | HTTP | When |
+|---|---|---|
+| `-32001` | 404 | The session is unknown, lapsed, or not yours |
+| `-32040` | 401 | Authentication is missing or failed |
+| `-32041` | 200 | The operation is not permitted; `data` is the authorization failure body |
+| `-32042` | 200 or 400 | A system administrator must name the tenant with `x-tenant-guid` |
+| `-32043` | 413, 411 | The body is too large, or has no `Content-Length` |
+| `-32601`, `-32602`, `-32600`, `-32700` | 200 or 400 | Unknown method, unknown tool or bad arguments, invalid message, not JSON |
 
 ---
 
