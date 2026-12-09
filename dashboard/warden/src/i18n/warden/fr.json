@@ -778,5 +778,10 @@
     "message_other": "Le locataire n'a pas été supprimé : il contient encore {{count}} conteneurs.",
     "howTo": "Supprimez les conteneurs sur la page Conteneurs, ou libérez-les dans le registre des conteneurs, puis supprimez le locataire. Un administrateur système peut aussi purger le locataire, ce qui supprime les conteneurs, leurs données et tout ce qui appartient au locataire.",
     "openRegistry": "Ouvrir le registre des conteneurs"
+  },
+  "dataPlane": {
+    "unavailableTitle": "Plan de données indisponible",
+    "unreachable": "Le plan de données REST de Warden à {{url}} n'a pas répondu. Vérifiez l'URL du plan de données sur la page de connexion et que Warden atteint un nœud PepperX.",
+    "failed": "Le plan de données REST de Warden à {{url}} a répondu {{status}} : {{message}}"
   }
 }

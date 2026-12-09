@@ -778,5 +778,10 @@
     "message_other": "Der Mandant wurde nicht gelöscht: Er hat noch {{count}} Container.",
     "howTo": "Löschen Sie die Container auf der Seite Container oder geben Sie sie in der Container-Registry frei, und löschen Sie dann den Mandanten. Ein Systemadministrator kann den Mandanten stattdessen vollständig löschen; dabei werden die Container, ihre Daten und alles andere des Mandanten gelöscht.",
     "openRegistry": "Container-Registry öffnen"
+  },
+  "dataPlane": {
+    "unavailableTitle": "Datenebene nicht verfügbar",
+    "unreachable": "Die REST-Datenebene von Warden unter {{url}} hat nicht geantwortet. Prüfen Sie die Datenebenen-URL auf der Anmeldeseite und ob Warden einen PepperX-Knoten erreicht.",
+    "failed": "Die REST-Datenebene von Warden unter {{url}} antwortete mit {{status}}: {{message}}"
   }
 }

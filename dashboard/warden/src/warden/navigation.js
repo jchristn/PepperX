@@ -52,11 +52,11 @@ export const NAV_GROUPS = [
   {
     id: 'data',
     items: [
-      { id: 'containers', path: 'containers', Icon: ContainerIcon, requires: { resource: 'Container', operation: 'Read' }, status: 'later', planItem: 'W16.6' },
-      { id: 'objects', path: 'objects', Icon: FileIcon, requires: { resource: 'Object', operation: 'Read' }, status: 'later', planItem: 'W16.6' },
-      { id: 'uploads', path: 'uploads', Icon: UploadIcon, requires: { resource: 'Object', operation: 'Read' }, status: 'later', planItem: 'W16.6' },
-      { id: 'search', path: 'search', Icon: SearchIcon, requires: { resource: 'Object', operation: 'Read' }, status: 'later', planItem: 'W16.6' },
-      { id: 'query', path: 'query', Icon: QueryIcon, requires: { resource: 'SearchIndex', operation: 'Read' }, status: 'later', planItem: 'W16.6' },
+      { id: 'containers', path: 'containers', Icon: ContainerIcon, requires: { resource: 'Container', operation: 'Read' }, status: 'built' },
+      { id: 'objects', path: 'objects', Icon: FileIcon, requires: { resource: 'Object', operation: 'Read' }, status: 'built' },
+      { id: 'uploads', path: 'uploads', Icon: UploadIcon, requires: { resource: 'Object', operation: 'Read' }, status: 'built' },
+      { id: 'search', path: 'search', Icon: SearchIcon, requires: { resource: 'Object', operation: 'Read' }, status: 'built' },
+      { id: 'query', path: 'query', Icon: QueryIcon, requires: { resource: 'SearchIndex', operation: 'Read' }, status: 'built' },
       { id: 'backups', path: 'backups', Icon: BackupIcon, requires: TENANT_ADMIN, status: 'later', planItem: 'W16.6' },
       { id: 'clients', path: 'clients', Icon: TerminalIcon, requires: GLOBAL_ADMIN, status: 'later', planItem: 'W16.6' },
     ],

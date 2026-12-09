@@ -3,8 +3,9 @@
  * guard in `WardenLayout`. Each page is gated by the role its sidebar entry needs, so a typed URL shows the
  * "not allowed" state rather than a page that would fail on every call.
  *
- * The copied PepperX routes live in `PepperXApp.jsx` and are not mounted here; the data plane pages come back in
- * W16.6, through Warden.
+ * The copied PepperX routes live in `PepperXApp.jsx` and are not mounted here. The data plane pages (W16.6) render
+ * the copied PepperX views through Warden's REST data plane (`warden/components/DataPlane.jsx`). Those views link
+ * with PepperX's absolute paths (`/containers/x`, `/objects?...`), which redirect to the same page under `/dashboard`.
  */
 
 import React from 'react';
@@ -12,7 +13,13 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
 import { AppProvider } from '@context/AppContext.jsx';
 import ToastHost from '@components/Toast.jsx';
+import ContainersView from '@views/ContainersView.jsx';
+import ObjectsView from '@views/ObjectsView.jsx';
+import QueryView from '@views/QueryView.jsx';
+import SearchView from '@views/SearchView.jsx';
+import UploadsView from '@views/UploadsView.jsx';
 import { AuthProvider, useAuth } from './warden/auth/AuthContext.jsx';
+import { dataPlanePage } from './warden/components/DataPlane.jsx';
 import WardenLayout from './warden/components/WardenLayout.jsx';
 import { ForbiddenState } from './warden/components/UnavailableState.jsx';
 import { DASHBOARD, NAV_ITEMS } from './warden/navigation.js';
@@ -40,9 +47,17 @@ import {
   UsersView,
 } from './warden/views/admin/AdminViews.jsx';
 
+const DataContainers = dataPlanePage(ContainersView);
+const DataObjects = dataPlanePage(ObjectsView);
+
 /** The page for each navigation item; items without one render `PendingView`. */
 export const PAGES = {
   home: HomeView,
+  containers: DataContainers,
+  objects: DataObjects,
+  uploads: dataPlanePage(UploadsView),
+  search: dataPlanePage(SearchView),
+  query: dataPlanePage(QueryView),
   tenants: TenantsView,
   accounts: AccountsView,
   administrators: AdministratorsView,
@@ -64,10 +79,10 @@ export const PAGES = {
 };
 
 /** Show the page when the principal's role allows it. */
-function Gate({ item }) {
+function Gate({ item, page = null }) {
   const { allows } = useAuth();
   if (!allows(item.requires)) return <ForbiddenState />;
-  const Page = PAGES[item.id];
+  const Page = page || PAGES[item.id];
   return Page ? <Page /> : <PendingView item={item} />;
 }
 
@@ -75,6 +90,12 @@ function Gate({ item }) {
 function RedirectKeepingSearch({ to }) {
   const location = useLocation();
   return <Navigate to={`${to}${location.search}`} replace />;
+}
+
+/** `/containers/:container` from a copied PepperX view lands on the same container under `/dashboard`. */
+function ContainerRedirect() {
+  const location = useLocation();
+  return <Navigate to={`${DASHBOARD}${location.pathname}${location.search}`} replace />;
 }
 
 export default function App() {
@@ -89,9 +110,14 @@ export default function App() {
             {NAV_ITEMS.map((item) => (
               <Route key={item.id} path={item.path} element={<Gate item={item} />} />
             ))}
+            <Route path="containers/:container" element={<Gate item={NAV_ITEMS.find((item) => item.id === 'containers')} page={DataObjects} />} />
             <Route path="*" element={<Navigate to="home" replace />} />
           </Route>
           <Route path="/requests" element={<RedirectKeepingSearch to={`${DASHBOARD}/requests`} />} />
+          {['containers', 'objects', 'uploads', 'search', 'query'].map((path) => (
+            <Route key={path} path={`/${path}`} element={<RedirectKeepingSearch to={`${DASHBOARD}/${path}`} />} />
+          ))}
+          <Route path="/containers/:container" element={<ContainerRedirect />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         <ToastHost />

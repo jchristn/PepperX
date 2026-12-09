@@ -1,0 +1,82 @@
+/**
+ * The data plane pages (W16.6): the copied PepperX views, rendered unchanged inside Warden's shell, with the PepperX
+ * client swapped for one that reaches PepperX through Warden's REST data plane with the session token and the active
+ * tenant. The views read `client`, `notify`, and `mode` from `AppContext`; this provider overrides `client` and `mode`
+ * (from the node's identity, `GET /` through Warden) and keeps everything else from the app.
+ *
+ * Before the view renders, the page checks that the data plane answers. A system administrator with no tenant chosen
+ * is asked to choose one (PepperX containers belong to a tenant in Warden); an unreachable data plane says where it
+ * looked instead of letting every view fail on its own.
+ */
+
+import React, { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import EmptyState, { LoadingState } from '@components/EmptyState.jsx';
+import { AlertIcon } from '@components/Icons.jsx';
+import AppContext, { useApp } from '@context/AppContext.jsx';
+import { nodeMode } from '@utils/valueTypes.js';
+import { useAuth } from '../auth/AuthContext.jsx';
+import WardenDataClient from '../api/dataPlaneClient.js';
+import { ChooseTenantState } from './UnavailableState.jsx';
+
+export function DataPlaneProvider({ children }) {
+  const app = useApp();
+  const { dataUrl, getToken, tenantId } = useAuth();
+  const client = useMemo(() => new WardenDataClient(dataUrl, { getToken, getTenantId: () => tenantId }), [dataUrl, getToken, tenantId]);
+  const [state, setState] = useState({ status: 'checking', serverInfo: null, error: null });
+
+  useEffect(() => {
+    let alive = true;
+    setState({ status: 'checking', serverInfo: null, error: null });
+    client
+      .serverInfo()
+      .then((serverInfo) => alive && setState({ status: 'ready', serverInfo, error: null }))
+      .catch((error) => alive && setState({ status: 'failed', serverInfo: null, error }));
+    return () => {
+      alive = false;
+    };
+  }, [client]);
+
+  const value = useMemo(
+    () => ({ ...app, client, endpoint: dataUrl, serverInfo: state.serverInfo, mode: nodeMode(state.serverInfo), health: state.status === 'ready' ? 'healthy' : 'checking' }),
+    [app, client, dataUrl, state.serverInfo, state.status],
+  );
+
+  if (state.status === 'checking') return <LoadingState />;
+  if (state.status === 'failed') return <DataPlaneUnavailable url={dataUrl} error={state.error} />;
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+
+function DataPlaneUnavailable({ url, error }) {
+  const { t } = useTranslation();
+  const message = error?.isNetworkError
+    ? t('warden.dataPlane.unreachable', { url })
+    : t('warden.dataPlane.failed', { url, status: error?.status ?? 0, message: error?.message || '' });
+  return (
+    <div className="page">
+      <EmptyState icon={<AlertIcon size={22} />} title={t('warden.dataPlane.unavailableTitle')} message={message} />
+    </div>
+  );
+}
+
+/** Wrap a copied PepperX view: a tenant is required, then the data plane provider. */
+export function dataPlanePage(View) {
+  function DataPlanePage() {
+    const { tenantId } = useAuth();
+    if (!tenantId) {
+      return (
+        <div className="page">
+          <ChooseTenantState />
+        </div>
+      );
+    }
+    return (
+      <DataPlaneProvider key={tenantId}>
+        <View />
+      </DataPlaneProvider>
+    );
+  }
+  DataPlanePage.displayName = `DataPlane(${View.displayName || View.name || 'View'})`;
+  return DataPlanePage;
+}

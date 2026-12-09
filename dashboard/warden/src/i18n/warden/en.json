@@ -778,5 +778,10 @@
     "message_other": "The tenant was not deleted: it still has {{count}} containers.",
     "howTo": "Delete the containers on the Containers page, or release them in the container registry, then delete the tenant. A system administrator can instead nuke the tenant, which deletes the containers, their data, and everything else the tenant owns.",
     "openRegistry": "Open container registry"
+  },
+  "dataPlane": {
+    "unavailableTitle": "Data plane not available",
+    "unreachable": "Warden's REST data plane at {{url}} did not answer. Check the data plane URL on the login page, and that Warden reaches a PepperX node.",
+    "failed": "Warden's REST data plane at {{url}} answered {{status}}: {{message}}"
   }
 }

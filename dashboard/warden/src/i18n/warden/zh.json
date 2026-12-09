@@ -778,5 +778,10 @@
     "message_other": "未删除该租户：它仍有 {{count}} 个容器。",
     "howTo": "请在“容器”页面删除这些容器，或在容器注册表中释放它们，然后再删除租户。系统管理员也可以彻底清除该租户，这会删除容器、其中的数据以及该租户拥有的所有其他内容。",
     "openRegistry": "打开容器注册表"
+  },
+  "dataPlane": {
+    "unavailableTitle": "数据平面不可用",
+    "unreachable": "Warden 位于 {{url}} 的 REST 数据平面没有响应。请检查登录页上的数据平面 URL，以及 Warden 是否能连接到 PepperX 节点。",
+    "failed": "Warden 位于 {{url}} 的 REST 数据平面返回 {{status}}：{{message}}"
   }
 }

@@ -778,5 +778,10 @@
     "message_other": "No se eliminó el inquilino: todavía tiene {{count}} contenedores.",
     "howTo": "Elimina los contenedores en la página Contenedores, o libéralos en el registro de contenedores, y después elimina el inquilino. Un administrador del sistema puede, en cambio, eliminar todo el inquilino, lo que borra los contenedores, sus datos y todo lo demás que le pertenece.",
     "openRegistry": "Abrir el registro de contenedores"
+  },
+  "dataPlane": {
+    "unavailableTitle": "Plano de datos no disponible",
+    "unreachable": "El plano de datos REST de Warden en {{url}} no respondió. Comprueba la URL del plano de datos en la página de inicio de sesión y que Warden llegue a un nodo PepperX.",
+    "failed": "El plano de datos REST de Warden en {{url}} respondió {{status}}: {{message}}"
   }
 }
