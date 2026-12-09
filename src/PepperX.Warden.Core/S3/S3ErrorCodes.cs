@@ -1,0 +1,48 @@
+namespace PepperX.Warden.Core.S3
+{
+    /// <summary>
+    /// The Amazon S3 error codes Warden returns itself, as SDKs recognize them.
+    /// </summary>
+    public static class S3ErrorCodes
+    {
+        /// <summary>403: authentication failed, the operation is denied, or a presigned URL expired.</summary>
+        public const string AccessDenied = "AccessDenied";
+
+        /// <summary>400: the <c>Authorization</c> header is malformed or names the wrong region or service.</summary>
+        public const string AuthorizationHeaderMalformed = "AuthorizationHeaderMalformed";
+
+        /// <summary>400: the presign query parameters are malformed.</summary>
+        public const string AuthorizationQueryParametersError = "AuthorizationQueryParametersError";
+
+        /// <summary>409: the tenant already has a bucket with that name.</summary>
+        public const string BucketAlreadyOwnedByYou = "BucketAlreadyOwnedByYou";
+
+        /// <summary>500: Warden failed.</summary>
+        public const string InternalError = "InternalError";
+
+        /// <summary>400: an argument is invalid.</summary>
+        public const string InvalidArgument = "InvalidArgument";
+
+        /// <summary>400: the bucket name breaks the naming rules.</summary>
+        public const string InvalidBucketName = "InvalidBucketName";
+
+        /// <summary>400: the request is not supported in this form (virtual-host style, Signature Version 2, two
+        /// authentication mechanisms).</summary>
+        public const string InvalidRequest = "InvalidRequest";
+
+        /// <summary>404: the bucket does not exist in the caller's tenant.</summary>
+        public const string NoSuchBucket = "NoSuchBucket";
+
+        /// <summary>409: a conflicting operation on the bucket is in progress.</summary>
+        public const string OperationAborted = "OperationAborted";
+
+        /// <summary>403: the signing time is too far from Warden's clock.</summary>
+        public const string RequestTimeTooSkewed = "RequestTimeTooSkewed";
+
+        /// <summary>503: too many failed attempts; retry later.</summary>
+        public const string SlowDown = "SlowDown";
+
+        /// <summary>400: the declared payload hash does not match the body.</summary>
+        public const string XAmzContentSHA256Mismatch = "XAmzContentSHA256Mismatch";
+    }
+}

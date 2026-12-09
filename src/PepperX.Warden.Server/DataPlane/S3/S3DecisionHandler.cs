@@ -1,0 +1,401 @@
+namespace PepperX.Warden.Server.DataPlane.S3
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Collections.Specialized;
+    using System.Diagnostics;
+    using System.Globalization;
+    using System.Text;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.S3;
+    using PepperX.Warden.Core.Security;
+    using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Core.Telemetry;
+    using Switchboard.Core;
+    using SyslogLogging;
+
+    /// <summary>
+    /// The S3 surface's decision handler and response transform (W9). For every request: classify the operation
+    /// (W9.5), authenticate the SigV4 signature (W9.1, W9.2), refuse anonymous and virtual-host style requests, resolve
+    /// the bucket in the caller's tenant, authorize the operation on it (and <c>Object:Read</c> on the
+    /// <c>x-amz-copy-source</c> bucket), then forward with the backend container name in the path and the copy source
+    /// (W9.3). <c>ListBuckets</c> is answered here from the namespace (W9.4); <c>CreateBucket</c> and
+    /// <c>DeleteBucket</c> go through the namespace's create and delete flows. Responses have backend names rewritten to
+    /// frontend names in list and error bodies and in <c>Location</c> (SB-E5). Every refusal is an S3 XML error. The
+    /// client's signature is forwarded unchanged: PepperX accepts S3 signatures without verifying them, so nothing is
+    /// re-signed. Thread-safe.
+    /// </summary>
+    public sealed class S3DecisionHandler
+    {
+        private const string _Header = "[S3DecisionHandler] ";
+        private readonly AuthenticationService _Authentication;
+        private readonly AuthorizationEvaluator _Authorization;
+        private readonly IS3ContainerResolver _Containers;
+        private readonly S3Options _Options;
+        private readonly LoggingModule? _Logging;
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="authentication">Authentication service.</param>
+        /// <param name="authorization">Authorization evaluator.</param>
+        /// <param name="containers">The container namespace as the S3 surface sees it.</param>
+        /// <param name="options">S3 options.</param>
+        /// <param name="logging">Logging, or null.</param>
+        /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        public S3DecisionHandler(AuthenticationService authentication, AuthorizationEvaluator authorization, IS3ContainerResolver containers, S3Options options, LoggingModule? logging = null)
+        {
+            _Authentication = authentication ?? throw new ArgumentNullException(nameof(authentication));
+            _Authorization = authorization ?? throw new ArgumentNullException(nameof(authorization));
+            _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
+            _Options = options ?? throw new ArgumentNullException(nameof(options));
+            _Logging = logging;
+        }
+
+        /// <summary>
+        /// Register the decision handler and the response transform under <see cref="DataPlaneIds.S3Handler"/>.
+        /// </summary>
+        /// <param name="gate">Gate.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="gate"/> is null.</exception>
+        public void Register(DataPlaneGate gate)
+        {
+            ArgumentNullException.ThrowIfNull(gate);
+            gate.Register(DataPlaneIds.S3Handler, DecideAsync);
+            gate.RegisterTransform(DataPlaneIds.S3Handler, TransformAsync);
+        }
+
+        /// <summary>
+        /// Decide one S3 request.
+        /// </summary>
+        /// <param name="gateway">Decision context.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The decision. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="gateway"/> is null.</exception>
+        public async Task<GatewayDecision> DecideAsync(GatewayDecisionContext gateway, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(gateway);
+            RequestContext context = GatewayRequestBuilder.Context(gateway, ProtocolEnum.S3);
+            S3RequestState state = new S3RequestState();
+            state.FrontendPath = gateway.Path;
+            bool head = String.Equals(gateway.Method, "HEAD", StringComparison.OrdinalIgnoreCase);
+            try
+            {
+                return await DecideCoreAsync(gateway, context, state, head, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _Logging?.Warn(_Header + "request " + context.RequestId + " failed: " + ex.GetType().Name + ": " + ex.Message);
+                return Error(500, S3ErrorCodes.InternalError, "We encountered an internal error. Please try again.", gateway.Path, context, state, head, null);
+            }
+        }
+
+        /// <summary>
+        /// Transform one S3 response: finish a pending create or delete, and rewrite backend names to frontend names in
+        /// <c>Location</c> and in list and error bodies.
+        /// </summary>
+        /// <param name="response">Response context.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A task.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="response"/> is null.</exception>
+        public async Task TransformAsync(GatewayResponseContext response, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(response);
+            S3RequestState? state = response.State as S3RequestState;
+            if (state == null) return;
+            bool succeeded = response.OriginStatusCode >= 200 && response.OriginStatusCode < 300;
+            if (state.Bucket != null && (state.PendingCreate || state.PendingDelete))
+            {
+                try
+                {
+                    if (state.PendingCreate) await _Containers.CompleteCreateAsync(state.Bucket, succeeded, token).ConfigureAwait(false);
+                    else await _Containers.CompleteDeleteAsync(state.Bucket, succeeded, token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _Logging?.Warn(_Header + "finishing " + state.Operation + " failed; the reconciler will settle it: " + ex.Message);
+                }
+            }
+
+            if (state.Names.Count == 0) return;
+            Stopwatch watch = Stopwatch.StartNew();
+            using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.RewriteOut))
+            {
+                try
+                {
+                    string? location = response.Headers.Get("Location");
+                    if (location != null)
+                    {
+                        string rewritten = S3ResponseRewriter.RewritePath(location, state.Names);
+                        if (!ReferenceEquals(rewritten, location)) response.Headers.Set("Location", rewritten);
+                    }
+
+                    bool error = response.StatusCode >= 300;
+                    if (response.Mode == GatewayResponseModeEnum.Buffered && response.Body != null && response.Body.Length > 0 && (state.RewritesBody || error))
+                    {
+                        string? text = response.GetBodyText();
+                        string replaced = S3ResponseRewriter.RewriteXml(text, state.Names);
+                        if (!String.Equals(replaced, text, StringComparison.Ordinal)) response.ReplaceBodyText(replaced, response.ContentType);
+                    }
+                }
+                catch (Exception)
+                {
+                    WardenTelemetry.RecordRewriteError(ProtocolEnum.S3);
+                    throw;
+                }
+            }
+
+            WardenTelemetry.RecordStage(ProtocolEnum.S3, RequestStageEnum.Rewrite, watch.Elapsed.TotalSeconds);
+        }
+
+        private async Task<GatewayDecision> DecideCoreAsync(GatewayDecisionContext gateway, RequestContext context, S3RequestState state, bool head, CancellationToken token)
+        {
+            string resource = gateway.Path;
+            S3ClassifiedRequest classified;
+            using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.Classify))
+            {
+                Dictionary<string, string> query = SigV4.QueryValues(gateway.QueryString);
+                classified = S3RequestClassifier.Classify(gateway.Method, gateway.Path, query, gateway.Headers.Get("x-amz-copy-source"));
+            }
+
+            state.Operation = classified.Operation;
+            state.RewritesBody = classified.RewritesBody;
+
+            AuthenticationRequest authRequest = GatewayRequestBuilder.Authentication(gateway, ProtocolEnum.S3);
+            SigV4Request signed = new SigV4Request();
+            signed.Method = gateway.Method.ToUpperInvariant();
+            signed.RawPath = gateway.Path;
+            signed.RawQuery = gateway.QueryString;
+            signed.Headers = authRequest.Headers;
+
+            AuthenticationOutcome authenticated;
+            Stopwatch watch = Stopwatch.StartNew();
+            using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.Authenticate))
+            {
+                authenticated = await _Authentication.AuthenticateS3Async(signed, authRequest, _Options, context, token).ConfigureAwait(false);
+            }
+
+            WardenTelemetry.RecordStage(ProtocolEnum.S3, RequestStageEnum.Authenticate, watch.Elapsed.TotalSeconds);
+            Fill(state, context);
+            if (!authenticated.Continue)
+            {
+                return Error(authenticated.StatusCode, authenticated.ErrorCode ?? S3ErrorCodes.AccessDenied, authenticated.Message ?? "Authentication failed.", resource, context, state, head, authenticated.RetryAfterSeconds);
+            }
+
+            if (!context.IsAuthenticated)
+            {
+                await _Authorization.AuthorizeAsync(context, classified.Scope, null, token).ConfigureAwait(false);
+                return Error(403, S3ErrorCodes.AccessDenied, "Anonymous requests are not accepted; sign requests with AWS Signature Version 4.", resource, context, state, head, null);
+            }
+
+            if (IsVirtualHost(authRequest.Host, context.Authentication.Tenant))
+            {
+                return Error(400, S3ErrorCodes.InvalidRequest, "Virtual-host style requests are not supported; use path-style addressing.", resource, context, state, head, null);
+            }
+
+            if (classified.Operation == null)
+            {
+                await _Authorization.AuthorizeAsync(context, classified.Scope, null, token).ConfigureAwait(false);
+                return Error(403, S3ErrorCodes.AccessDenied, "This operation is not available through Warden.", resource, context, state, head, null);
+            }
+
+            string tenantId = context.TenantId ?? String.Empty;
+            if (classified.Operation == "ListBuckets") return await ListBucketsAsync(context, classified, state, token).ConfigureAwait(false);
+            if (classified.Operation == "CreateBucket") return await CreateBucketAsync(context, classified, state, head, resource, token).ConfigureAwait(false);
+
+            if (HasDotSegment(classified.RawRemainder))
+            {
+                return Error(400, S3ErrorCodes.InvalidArgument, "Keys with '.' or '..' path segments cannot be addressed through Warden.", resource, context, state, head, null);
+            }
+
+            S3BucketMapping? bucket = await _Containers.ResolveAsync(tenantId, classified.Bucket!, token).ConfigureAwait(false);
+            if (bucket == null) return await MissingBucketAsync(context, classified.Scope, resource, state, head, token).ConfigureAwait(false);
+            state.Bucket = bucket;
+            state.Touch(bucket);
+
+            S3BucketMapping? source = null;
+            if (classified.CopySource != null)
+            {
+                OperationScope read = OperationScopeMap.ClassifyS3("GetObject");
+                source = await _Containers.ResolveAsync(tenantId, classified.CopySource.Bucket, token).ConfigureAwait(false);
+                if (source == null) return await MissingBucketAsync(context, read, "/" + classified.CopySource.Bucket, state, head, token).ConfigureAwait(false);
+                AuthorizationDecision readable = await AuthorizeAsync(context, read, source.ContainerId, token).ConfigureAwait(false);
+                if (!readable.IsPermitted) return Denied(resource, context, state, head);
+                state.Touch(source);
+            }
+
+            AuthorizationDecision decision = await AuthorizeAsync(context, classified.Scope, bucket.ContainerId, token).ConfigureAwait(false);
+            if (!decision.IsPermitted) return Denied(resource, context, state, head);
+
+            if (classified.Operation == "DeleteBucket")
+            {
+                if (!await _Containers.BeginDeleteAsync(bucket, token).ConfigureAwait(false))
+                {
+                    return Error(409, S3ErrorCodes.OperationAborted, "A conflicting conditional operation is currently in progress against this resource. Please try again.", resource, context, state, head, null);
+                }
+
+                state.PendingDelete = true;
+            }
+
+            return Forward(context, classified, bucket, source, state);
+        }
+
+        private async Task<GatewayDecision> ListBucketsAsync(RequestContext context, S3ClassifiedRequest classified, S3RequestState state, CancellationToken token)
+        {
+            AuthorizationDecision decision = await AuthorizeAsync(context, classified.Scope, null, token).ConfigureAwait(false);
+            if (!decision.IsPermitted) return Denied("/", context, state, false);
+            string tenantId = context.TenantId ?? String.Empty;
+            List<S3BucketMapping> buckets = await _Containers.ListAsync(tenantId, token).ConfigureAwait(false);
+            List<S3BucketMapping> visible = buckets;
+            PepperX.Warden.Core.Security.AuthenticationContext auth = context.Authentication;
+            if (decision.Bypass == null && auth.PrincipalType != null && !String.IsNullOrEmpty(auth.PrincipalId))
+            {
+                EffectivePermissionSet set = await _Authorization.Resolver.ResolveAsync(tenantId, auth.PrincipalType.Value, auth.PrincipalId!, token).ConfigureAwait(false);
+                List<string> ids = new List<string>();
+                foreach (S3BucketMapping bucket in buckets) ids.Add(bucket.ContainerId);
+                HashSet<string> permitted = new HashSet<string>(PermissionEvaluator.Filter(set, ResourceTypeEnum.Container, OperationTypeEnum.Read, ids, false), StringComparer.Ordinal);
+                visible = new List<S3BucketMapping>();
+                foreach (S3BucketMapping bucket in buckets)
+                {
+                    if (permitted.Contains(bucket.ContainerId)) visible.Add(bucket);
+                }
+            }
+
+            Tenant? tenant = auth.Tenant;
+            string xml = S3Xml.ListBuckets(tenantId, tenant?.Name ?? tenantId, visible);
+            WardenTelemetry.RecordRequest(ProtocolEnum.S3, RequestOutcomeEnum.Success);
+            GatewayDecision answer = GatewayDecision.Respond(200, S3Xml.ContentType, Encoding.UTF8.GetBytes(xml), RequestIdHeaders(context, null));
+            answer.State = state;
+            return answer;
+        }
+
+        private async Task<GatewayDecision> CreateBucketAsync(RequestContext context, S3ClassifiedRequest classified, S3RequestState state, bool head, string resource, CancellationToken token)
+        {
+            AuthorizationDecision decision = await AuthorizeAsync(context, classified.Scope, null, token).ConfigureAwait(false);
+            if (!decision.IsPermitted) return Denied(resource, context, state, head);
+            string name = classified.Bucket!;
+            if (!S3RequestClassifier.IsValidBucketName(name))
+            {
+                return Error(400, S3ErrorCodes.InvalidBucketName, "The specified bucket is not valid.", resource, context, state, head, null);
+            }
+
+            S3BucketMapping? reserved;
+            try
+            {
+                reserved = await _Containers.BeginCreateAsync(context.TenantId ?? String.Empty, name, token).ConfigureAwait(false);
+            }
+            catch (ArgumentException)
+            {
+                return Error(400, S3ErrorCodes.InvalidBucketName, "The specified bucket is not valid.", resource, context, state, head, null);
+            }
+
+            if (reserved == null)
+            {
+                return Error(409, S3ErrorCodes.BucketAlreadyOwnedByYou, "Your previous request to create the named bucket succeeded and you already own it.", resource, context, state, head, null);
+            }
+
+            state.Bucket = reserved;
+            state.PendingCreate = true;
+            state.Touch(reserved);
+            return Forward(context, classified, reserved, null, state);
+        }
+
+        private async Task<GatewayDecision> MissingBucketAsync(RequestContext context, OperationScope scope, string resource, S3RequestState state, bool head, CancellationToken token)
+        {
+            AuthorizationDecision decision = await AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
+            if (!decision.IsPermitted) return Denied(resource, context, state, head);
+            return Error(404, S3ErrorCodes.NoSuchBucket, "The specified bucket does not exist.", resource, context, state, head, null);
+        }
+
+        private GatewayDecision Forward(RequestContext context, S3ClassifiedRequest classified, S3BucketMapping bucket, S3BucketMapping? source, S3RequestState state)
+        {
+            Stopwatch watch = Stopwatch.StartNew();
+            GatewayDecision decision = GatewayDecision.Continue();
+            using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.RewriteIn))
+            {
+                decision.RewritePath = "/" + bucket.BackendName + classified.RawRemainder;
+                if (source != null && classified.CopySource != null) decision.SetHeader("x-amz-copy-source", classified.CopySource.Rewrite(source.BackendName));
+            }
+
+            decision.Identity = (context.TenantId ?? String.Empty) + "/" + (context.Authentication.PrincipalId ?? String.Empty);
+            decision.State = state;
+            decision.ResponseMode = GatewayResponseModeEnum.Buffered;
+            decision.ResponseBufferLimitBytes = classified.RewritesBody ? _Options.ListBufferLimitBytes : _Options.ErrorBufferLimitBytes;
+            decision.OnUnbufferableResponse = classified.RewritesBody ? UnbufferableResponseEnum.Fail502 : UnbufferableResponseEnum.PassThrough;
+            decision.CaptureBodies = false;
+            if (classified.Operation != null) decision.AddHistoryTag("s3.operation", classified.Operation);
+            WardenTelemetry.RecordStage(ProtocolEnum.S3, RequestStageEnum.Rewrite, watch.Elapsed.TotalSeconds);
+            return decision;
+        }
+
+        private async Task<AuthorizationDecision> AuthorizeAsync(RequestContext context, OperationScope scope, string? resourceId, CancellationToken token)
+        {
+            Stopwatch watch = Stopwatch.StartNew();
+            AuthorizationDecision decision;
+            using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.Authorize))
+            {
+                decision = await _Authorization.AuthorizeAsync(context, scope, resourceId, token).ConfigureAwait(false);
+            }
+
+            WardenTelemetry.RecordStage(ProtocolEnum.S3, RequestStageEnum.Authorize, watch.Elapsed.TotalSeconds);
+            WardenTelemetry.RecordAuthorization(decision.Result, scope.RequestType);
+            return decision;
+        }
+
+        private static bool HasDotSegment(string rawRemainder)
+        {
+            if (String.IsNullOrEmpty(rawRemainder)) return false;
+            foreach (string segment in rawRemainder.Split('/'))
+            {
+                if (segment.Length == 0 || segment.Length > 9) continue;
+                string decoded = Encoding.UTF8.GetString(SigV4.PercentDecode(segment));
+                if (decoded == "." || decoded == "..") return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsVirtualHost(string? host, Tenant? tenant)
+        {
+            if (String.IsNullOrEmpty(host) || tenant == null || String.IsNullOrWhiteSpace(tenant.S3BaseDomain)) return false;
+            string domain = tenant.S3BaseDomain.Trim().TrimEnd('.');
+            return host.Length > domain.Length + 1 && host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void Fill(S3RequestState state, RequestContext context)
+        {
+            state.TenantId = context.TenantId;
+            state.UserId = context.UserId;
+            state.PrincipalName = RequestHistoryState.PrincipalNameOf(context);
+        }
+
+        private static GatewayDecision Denied(string resource, RequestContext context, S3RequestState state, bool head)
+        {
+            return Error(403, S3ErrorCodes.AccessDenied, "Access Denied", resource, context, state, head, null);
+        }
+
+        private static GatewayDecision Error(int status, string code, string message, string? resource, RequestContext context, S3RequestState state, bool head, int? retryAfterSeconds)
+        {
+            Fill(state, context);
+            WardenTelemetry.RecordRequest(ProtocolEnum.S3, WardenTelemetry.OutcomeOf(status));
+            byte[] body = head ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(S3Xml.Error(code, message, resource, context.RequestId));
+            GatewayDecision decision = GatewayDecision.Respond(status, S3Xml.ContentType, body, RequestIdHeaders(context, retryAfterSeconds));
+            decision.State = state;
+            return decision;
+        }
+
+        private static NameValueCollection RequestIdHeaders(RequestContext context, int? retryAfterSeconds)
+        {
+            NameValueCollection headers = new NameValueCollection();
+            headers.Add("x-amz-request-id", context.RequestId);
+            if (retryAfterSeconds != null) headers.Add("Retry-After", retryAfterSeconds.Value.ToString(CultureInfo.InvariantCulture));
+            return headers;
+        }
+    }
+}
