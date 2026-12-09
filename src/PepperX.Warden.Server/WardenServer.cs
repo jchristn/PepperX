@@ -737,7 +737,8 @@ namespace PepperX.Warden.Server
 
             RequestContext request = ManagementRequestBuilder.Context(context);
             AuthenticationRequest authRequest = ManagementRequestBuilder.Authentication(context, _Settings.Management.Ssl);
-            string? routeTenant = authRequest.RouteTenantId;
+            string? routeTenant = null;
+            if (parameters != null && parameters.TryGetValue("tenantGuid", out string? tenantParameter)) routeTenant = tenantParameter;
             authRequest.RouteTenantId = null;
             AuthenticationOutcome outcome;
             try

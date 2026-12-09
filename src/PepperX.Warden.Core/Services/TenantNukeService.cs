@@ -96,6 +96,8 @@ namespace PepperX.Warden.Core.Services
             await _Database.Sessions.RevokeByTenantAsync(tenant.Id, "Tenant nuked", token).ConfigureAwait(false);
             await NotifyAsync(tenant.Id, token).ConfigureAwait(false);
 
+            // Counted first: deleting a container mapping cascades to its RESP index.
+            result.RespIndexesDeleted = (await _Database.ContainerRespIndexes.ListAsync(tenant.Id, token).ConfigureAwait(false)).Count;
             List<FrontendContainer> containers = await ListContainersAsync(tenant.Id, token).ConfigureAwait(false);
             foreach (FrontendContainer container in containers)
             {
@@ -113,7 +115,6 @@ namespace PepperX.Warden.Core.Services
                 return result;
             }
 
-            result.RespIndexesDeleted = (await _Database.ContainerRespIndexes.ListAsync(tenant.Id, token).ConfigureAwait(false)).Count;
             await _Database.Tenants.PurgeAuxiliaryAsync(tenant.Id, token).ConfigureAwait(false);
 
             EnumerationQuery one = new EnumerationQuery { MaxResults = 1 };

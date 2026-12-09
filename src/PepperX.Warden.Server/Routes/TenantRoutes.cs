@@ -149,6 +149,8 @@ namespace PepperX.Warden.Server.Routes
                 throw new ManagementException(503, NukeIncompleteCode, result.RemainingContainers.Count + " backend container(s) could not be deleted. The tenant is disabled and kept; run the nuke again.", result);
             }
 
+            // The tenant is gone: record this request's history at system level so no row points at it.
+            context.TenantId = null;
             return result;
         }
     }
