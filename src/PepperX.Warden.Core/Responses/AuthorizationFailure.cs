@@ -32,7 +32,7 @@ namespace PepperX.Warden.Core.Responses
         public string Reason { get; set; } = String.Empty;
 
         /// <summary>
-        /// What the request needed, as <c>ResourceType:OperationType</c>. Never null.
+        /// What the request needed, as <c>resourceType:operationType</c> (camelCase, for example <c>tenant:admin</c>). Never null.
         /// </summary>
         public string RequiredPermission { get; set; } = String.Empty;
 

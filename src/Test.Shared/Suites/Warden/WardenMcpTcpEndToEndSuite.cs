@@ -131,7 +131,7 @@ namespace Test.Shared.Suites.Warden
                 JsonElement result = doc.RootElement.GetProperty("result");
                 Check.True(result.GetProperty("authenticated").GetBoolean(), "authenticated: " + reply);
                 Check.Equal(a.Id, result.GetProperty("tenantGuid").GetString(), "the credential's tenant");
-                Check.Equal("Credential", result.GetProperty("principalType").GetString(), "principal type");
+                Check.Equal("credential", result.GetProperty("principalType").GetString(), "principal type");
             }
 
             McpTcpTestClient ca = anon;

@@ -195,7 +195,17 @@ namespace Test.Shared.Suites.Warden
                 // Spot checks that pin the semantics, not just the wiring.
                 await f.ExpectAsync(HttpMethod.Get, "/v1.0/tenants/" + a + "/users", headers["unassigned"], null, 403, "admin-class routes never fall back for an unassigned user (W5.7)").ConfigureAwait(false);
                 await f.ExpectAsync(HttpMethod.Get, "/v1.0/tenants/" + a + "/users", headers[BuiltInRoles.Auditor], null, 200, "an auditor lists users").ConfigureAwait(false);
-                await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants/" + a + "/users", headers[BuiltInRoles.Auditor], "{}", 403, "an auditor cannot create users").ConfigureAwait(false);
+                ManagementAnswer auditorCreate = await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants/" + a + "/users", headers[BuiltInRoles.Auditor], "{}", 403, "an auditor cannot create users").ConfigureAwait(false);
+                Check.Equal("user:admin", auditorCreate.Json.GetProperty("details").GetProperty("requiredPermission").GetString(), "requiredPermission is camelCase resourceType:operationType");
+
+                // Every enum in JSON is camelCase, effective-permission summaries included.
+                ManagementAnswer viewerMe = await f.ExpectAsync(HttpMethod.Get, "/v1.0/whoami", headers[BuiltInRoles.Viewer], null, 200, "whoami as a viewer").ConfigureAwait(false);
+                Check.Equal("user", viewerMe.Get("principalType"), "principalType camelCase: " + viewerMe.Text);
+                JsonElement grant = viewerMe.Json.GetProperty("permissions")[0];
+                Check.Equal("permit", grant.GetProperty("type").GetString(), "permission type camelCase: " + viewerMe.Text);
+                foreach (JsonElement r in grant.GetProperty("resourceTypes").EnumerateArray()) Check.True(Char.IsLower(r.GetString()![0]), "resource types camelCase: " + viewerMe.Text);
+                foreach (JsonElement o in grant.GetProperty("operationTypes").EnumerateArray()) Check.True(Char.IsLower(o.GetString()![0]), "operation types camelCase: " + viewerMe.Text);
+                Check.True(Char.IsLower(grant.GetProperty("scope").GetString()![0]), "scope camelCase: " + viewerMe.Text);
                 await f.ExpectAsync(HttpMethod.Get, "/v1.0/tenants/" + a + "/users", headers[BuiltInRoles.Viewer], null, 403, "a viewer cannot list users").ConfigureAwait(false);
                 await f.ExpectAsync(HttpMethod.Get, "/v1.0/tenants", headers["tenantAdminFlag"], null, 403, "a tenant administrator cannot list tenants").ConfigureAwait(false);
                 await f.ExpectAsync(HttpMethod.Get, "/v1.0/tenants", headers["isAdminUser"], null, 200, "an IsAdmin user lists tenants").ConfigureAwait(false);

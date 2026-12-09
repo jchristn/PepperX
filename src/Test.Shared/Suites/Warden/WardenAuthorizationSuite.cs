@@ -486,7 +486,7 @@ namespace Test.Shared.Suites.Warden
             ErrorResponse body = AuthorizationFailure.Build(deniedCtx, objRead, denied);
             AuthorizationFailure details = (AuthorizationFailure)body.Details!;
             Check.Equal(AuthorizationFailure.DeniedCode, body.Error, "error code");
-            Check.Equal("Object:Read", details.RequiredPermission, "required permission");
+            Check.Equal("object:read", details.RequiredPermission, "required permission");
             Check.Equal(t1.Id, details.TenantGuid, "tenant echoed");
             Check.Equal(403, AuthorizationFailure.StatusCode(deniedCtx, denied), "403");
 

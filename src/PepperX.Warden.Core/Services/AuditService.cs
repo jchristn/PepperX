@@ -99,8 +99,8 @@ namespace PepperX.Warden.Core.Services
             record.StatusCode = statusCode;
             WardenTelemetry.RecordDenial(
                 context.Authorization.Result == AuthorizationResultEnum.None ? "denied" : WardenTelemetry.Label(context.Authorization.Result),
-                record.RequiredPermission,
-                record.ResourceType);
+                context.Authorization.OperationType?.ToString(),
+                context.Authorization.ResourceType?.ToString());
             return RecordAsync(record, token);
         }
 

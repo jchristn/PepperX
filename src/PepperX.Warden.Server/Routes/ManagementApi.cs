@@ -456,7 +456,7 @@ namespace PepperX.Warden.Server.Routes
             if (audit == null) return null;
             AuditRecord record = AuditRecordFactory.FromContext(eventType, context);
             record.TenantId = tenantId;
-            record.ResourceType = resourceType.ToString();
+            record.ResourceType = EnumText.Of(resourceType);
             record.ResourceId = resourceId;
             record.StatusCode = statusCode;
             record.StatusDescription = description;

@@ -364,7 +364,7 @@ curl -X POST http://127.0.0.1:9000/v1.0/token \
 ```
 
 ```json
-{ "token": "wt1.VbofrZxAvcX76UPi...", "expiresUtc": "2026-12-09T23:03:55.831841Z", "sessionId": "ses_mxgodp2v_93H1AFdlWgm", "principalType": "User", "tenantId": "ten_mxgodfhy_CXurpQqrgZ9" }
+{ "token": "wt1.VbofrZxAvcX76UPi...", "expiresUtc": "2026-12-09T23:03:55.831841Z", "sessionId": "ses_mxgodp2v_93H1AFdlWgm", "principalType": "user", "tenantId": "ten_mxgodfhy_CXurpQqrgZ9" }
 ```
 
 Users are created with `PUT /v1.0/tenants/{tenantGuid}/users`; see [WARDEN_REST_API.md](WARDEN_REST_API.md#users).

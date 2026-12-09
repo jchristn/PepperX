@@ -84,9 +84,11 @@ credential's lives `auth.accessTokenLifetimeSeconds` (one hour by default).
 ### JSON
 
 Property names are camelCase in both directions. Enum values are read case-insensitively, so `"Permit"`,
-`"permit"`, and `"PERMIT"` are the same. Records come back with enum values in camelCase (`"permissionType":
-"permit"`, `"resourceScope": "tenant"`, `"authMode": "hybrid"`), while the effective-permission summaries
-(`whoami`, `.../permissions`) use PascalCase (`"type": "Permit"`). Compare enum values without regard to case.
+`"permit"`, and `"PERMIT"` are the same. Every enum value in a response is camelCase: on records
+(`"permissionType": "permit"`, `"resourceScope": "tenant"`, `"authMode": "hybrid"`), in the effective-permission
+summaries (`whoami`, `token/details`, `.../permissions`: `"type": "permit"`, `"scope": "tenant"`), and in
+`principalType` and `scheme`. A permission is named `resourceType:operationType` (`"requiredPermission":
+"tenant:admin"`) in denials and audit records alike. Compare enum values without regard to case.
 Properties whose value is null are left out of responses.
 
 Timestamps are ISO 8601 in UTC. IDs are K-sortable strings with a type prefix: `acc_`, `adm_`, `ten_`, `usr_`,
@@ -148,7 +150,7 @@ A denial by RBAC looks like this. It names the permission that was missing, neve
   "requestId": "3b2d5cee-8cc3-4f70-b151-331d7ddf5912",
   "details": {
     "reason": "no permission grants User:Read",
-    "requiredPermission": "User:Read",
+    "requiredPermission": "user:read",
     "requestType": "UserList",
     "result": "deniedImplicit",
     "tenantGuid": "ten_mxgodfhy_CXurpQqrgZ9"
@@ -350,7 +352,7 @@ curl -X POST http://127.0.0.1:9000/v1.0/token \
   "token": "wt1.LtlAd2lw3K6Lgf2pLHY3NvZAwLT3h96s...",
   "expiresUtc": "2026-12-09T22:18:34.469658Z",
   "sessionId": "ses_mxgod8lh_s6EusoqgxEP",
-  "principalType": "Administrator"
+  "principalType": "administrator"
 }
 ```
 
@@ -365,7 +367,7 @@ curl -X POST http://127.0.0.1:8000/v1.0/token \
   "token": "wt1.tqVP7P-uHZaGXLstsyv8Ti2CxAr_UUfS...",
   "expiresUtc": "2026-12-09T23:04:25.063144Z",
   "sessionId": "ses_mxgoebmv_BPAQyTFoZEL",
-  "principalType": "User",
+  "principalType": "user",
   "tenantId": "ten_mxgodfhy_CXurpQqrgZ9"
 }
 ```
@@ -382,9 +384,9 @@ curl http://127.0.0.1:8000/v1.0/whoami -H "Authorization: Bearer $BOB_TOKEN"
 
 ```json
 {
-  "principalType": "User",
+  "principalType": "user",
   "principalId": "usr_mxgodfkx_ZXPcHgxrtJm",
-  "scheme": "BearerToken",
+  "scheme": "bearerToken",
   "sessionId": "ses_mxgoebmv_BPAQyTFoZEL",
   "userId": "usr_mxgodfkx_ZXPcHgxrtJm",
   "email": "bob@acme.example",
@@ -397,13 +399,13 @@ curl http://127.0.0.1:8000/v1.0/whoami -H "Authorization: Bearer $BOB_TOKEN"
   "fullAccess": false,
   "roles": [ "Editor", "Uploader" ],
   "permissions": [
-    { "name": "Edit container contents: read the container", "type": "Permit", "resourceTypes": [ "Container" ], "operationTypes": [ "Read" ], "scope": "Tenant", "role": "Editor" },
-    { "name": "Edit container contents", "type": "Permit", "resourceTypes": [ "Object", "SearchIndex", "Channel" ], "operationTypes": [ "Read", "Write", "Delete" ], "scope": "Tenant", "role": "Editor" }
+    { "name": "Edit container contents: read the container", "type": "permit", "resourceTypes": [ "container" ], "operationTypes": [ "read" ], "scope": "tenant", "role": "Editor" },
+    { "name": "Edit container contents", "type": "permit", "resourceTypes": [ "object", "searchIndex", "channel" ], "operationTypes": [ "read", "write", "delete" ], "scope": "tenant", "role": "Editor" }
   ]
 }
 ```
 
-`scheme` is `BearerToken`, `XToken`, `AccessKeySecret`, `SignedRequest`, or `AdminApiKey`. `fullAccess` is true for
+`scheme` is `bearerToken`, `xToken`, `accessKeySecret`, `signedRequest`, or `adminApiKey`. `fullAccess` is true for
 the three bypasses. `GET /v1.0/token/details` returns the same fields, including `fullAccess`, `roles`, and
 `permissions`, but requires a session token.
 
@@ -681,13 +683,13 @@ user may read its own; anyone else needs `Admin:Admin` (a tenant administrator h
 ```json
 {
   "tenantId": "ten_mxgodfhy_CXurpQqrgZ9",
-  "principalType": "User",
+  "principalType": "user",
   "principalId": "usr_mxgodfkx_ZXPcHgxrtJm",
   "fullAccess": false,
   "roles": [ "Editor", "Uploader" ],
   "permissions": [
-    { "name": "Edit container contents: read the container", "type": "Permit", "resourceTypes": [ "Container" ], "operationTypes": [ "Read" ], "scope": "Tenant", "role": "Editor" },
-    { "name": "objects-write", "type": "Permit", "resourceTypes": [ "Object", "Container" ], "operationTypes": [ "Read", "Write" ], "scope": "Tenant", "role": "Uploader" }
+    { "name": "Edit container contents: read the container", "type": "permit", "resourceTypes": [ "container" ], "operationTypes": [ "read" ], "scope": "tenant", "role": "Editor" },
+    { "name": "objects-write", "type": "permit", "resourceTypes": [ "object", "container" ], "operationTypes": [ "read", "write" ], "scope": "tenant", "role": "Uploader" }
   ]
 }
 ```
@@ -953,13 +955,13 @@ The credential's effective permissions then show both, still capped by what its 
 ```json
 {
   "tenantId": "ten_mxgodfhy_CXurpQqrgZ9",
-  "principalType": "Credential",
+  "principalType": "credential",
   "principalId": "crd_mxgodfnk_NFhLuIpqjM5",
   "fullAccess": false,
   "roles": [ "Viewer" ],
   "permissions": [
-    { "name": "Direct credential grant", "type": "Permit", "resourceTypes": [ "Channel" ], "operationTypes": [ "Read" ], "scope": "Tenant" },
-    { "name": "View container contents", "type": "Permit", "resourceTypes": [ "Container", "Object", "SearchIndex", "Channel" ], "operationTypes": [ "Read" ], "scope": "Tenant", "role": "Viewer" }
+    { "name": "Direct credential grant", "type": "permit", "resourceTypes": [ "channel" ], "operationTypes": [ "read" ], "scope": "tenant" },
+    { "name": "View container contents", "type": "permit", "resourceTypes": [ "container", "object", "searchIndex", "channel" ], "operationTypes": [ "read" ], "scope": "tenant", "role": "Viewer" }
   ]
 }
 ```
@@ -1029,8 +1031,8 @@ A record, from the system list:
   "authenticationResult": "success",
   "authorizationResult": "permitted",
   "bypassReason": "Administrator",
-  "requiredPermission": "Admin",
-  "resourceType": "Tenant",
+  "requiredPermission": "tenant:admin",
+  "resourceType": "tenant",
   "statusCode": 200,
   "statusDescription": "tenant ten_mxgogyvj_PrgqIqDco4d (gamma) nuked: containers 1, remaining containers 0, resp indexes 0, users 1, credentials 0, sessions 1, roles 0, permissions 0, role permission maps 0, role assignments 0, role maps 0, credential scopes 0, request history 1",
   "active": true,

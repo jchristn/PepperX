@@ -5,6 +5,7 @@ namespace PepperX.Warden.Server.Routes
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Helpers;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Requests;
     using PepperX.Warden.Core.Responses;
@@ -183,7 +184,7 @@ namespace PepperX.Warden.Server.Routes
             string id = ManagementApi.Parameter(request, parameter);
             EffectivePermissionsResponse response = new EffectivePermissionsResponse();
             response.TenantId = tenantId;
-            response.PrincipalType = principalType.ToString();
+            response.PrincipalType = EnumText.Of(principalType);
             response.PrincipalId = id;
             if (principalType == PrincipalTypeEnum.User)
             {
@@ -200,15 +201,7 @@ namespace PepperX.Warden.Server.Routes
             response.FullAccess = response.Bypass != null || set.FullAccess;
             foreach (EffectiveGrant grant in set.Grants)
             {
-                PermissionSummary summary = new PermissionSummary();
-                summary.Name = grant.PermissionName;
-                summary.Type = grant.PermissionType.ToString();
-                foreach (ResourceTypeEnum r in grant.ResourceTypes) summary.ResourceTypes.Add(r.ToString());
-                foreach (OperationTypeEnum o in grant.OperationTypes) summary.OperationTypes.Add(o.ToString());
-                summary.Scope = grant.ResourceScope.ToString();
-                summary.ResourceId = grant.ResourceId;
-                summary.Role = grant.RoleName;
-                response.Permissions.Add(summary);
+                response.Permissions.Add(PermissionSummary.From(grant));
                 if (grant.RoleName != null && !response.Roles.Contains(grant.RoleName)) response.Roles.Add(grant.RoleName);
             }
 
