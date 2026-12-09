@@ -703,13 +703,25 @@ namespace PepperX.Warden.Server
             if (management == null) return;
             try
             {
-                management.Stop();
+                // A server that never started (its port was busy) is not listening; Stop would throw.
+                if (management.IsListening) management.Stop();
             }
             catch (ObjectDisposedException)
             {
             }
+            catch (InvalidOperationException ex)
+            {
+                _Logging.Debug(_Header + "management stop: " + ex.Message);
+            }
 
-            management.Dispose();
+            try
+            {
+                management.Dispose();
+            }
+            catch (Exception ex)
+            {
+                _Logging.Debug(_Header + "management dispose raised " + ex.GetType().Name + ": " + ex.Message);
+            }
         }
 
         private void StartNamespace(DatabaseDriverBase database, AuthorizationEvaluator authorization)

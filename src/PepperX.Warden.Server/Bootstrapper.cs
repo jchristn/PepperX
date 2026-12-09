@@ -49,21 +49,50 @@ namespace PepperX.Warden.Server
             using (PosixSignalRegistration sigint = PosixSignalRegistration.Create(PosixSignal.SIGINT, context => StopOnSignal(context, cts)))
             using (PosixSignalRegistration sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => StopOnSignal(context, cts)))
             {
-                using (WardenServer server = new WardenServer(settings, logging))
-                {
-                    server.SettingsFilePath = WardenSettingsManager.ResolveSettingsPath();
-                    try
-                    {
-                        await server.RunAsync(cts.Token).ConfigureAwait(false);
-                        return server.RestartRequested ? SettingsRoutes.RestartExitCode : 0;
-                    }
-                    catch (Exception ex)
-                    {
-                        logging.Error("[Bootstrapper] fatal error: " + ex.ToString());
-                        return 1;
-                    }
-                }
+                return await RunServerAsync(settings, logging, WardenSettingsManager.ResolveSettingsPath(), cts.Token).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Run one server until <paramref name="token"/> is cancelled, then dispose it. A failure while starting or
+        /// running (for example a management port already in use) is logged and answers 1; a failure while disposing
+        /// is logged and never escapes, so the process exits with the code rather than aborting.
+        /// </summary>
+        /// <param name="settings">Settings.</param>
+        /// <param name="logging">Logging.</param>
+        /// <param name="settingsFilePath">Settings file path for <c>PUT /v1.0/settings</c>, or null.</param>
+        /// <param name="token">Cancelled to begin shutdown.</param>
+        /// <returns>0 on a clean stop, 1 on a fatal error, 3 after a requested restart.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="settings"/> or <paramref name="logging"/> is null.</exception>
+        public static async Task<int> RunServerAsync(WardenSettings settings, LoggingModule logging, string? settingsFilePath, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            ArgumentNullException.ThrowIfNull(logging);
+            int exitCode;
+            WardenServer server = new WardenServer(settings, logging);
+            try
+            {
+                server.SettingsFilePath = settingsFilePath;
+                await server.RunAsync(token).ConfigureAwait(false);
+                exitCode = server.RestartRequested ? SettingsRoutes.RestartExitCode : 0;
+            }
+            catch (Exception ex)
+            {
+                logging.Error("[Bootstrapper] fatal error: " + ex.ToString());
+                exitCode = 1;
+            }
+
+            try
+            {
+                server.Dispose();
+            }
+            catch (Exception ex)
+            {
+                logging.Error("[Bootstrapper] error while stopping: " + ex.GetType().Name + ": " + ex.Message);
+                if (exitCode == 0) exitCode = 1;
+            }
+
+            return exitCode;
         }
 
         private static void StopOnSignal(PosixSignalContext context, CancellationTokenSource cts)
