@@ -256,9 +256,10 @@ namespace PepperX.Core.Memory.Engine
                             if (next == 0 || at < next) next = at;
                         }
                     }
-                    byte[] value = new byte[f.Value.Length];
-                    Buffer.BlockCopy(f.Value, 0, value, 0, value.Length);
-                    doc.Fields.Add(new KeyValuePair<byte[], byte[]>(f.Key.Bytes, value));
+                    // The stored array itself, not a copy: a hash field's value is replaced on every write, never
+                    // changed in place (HGET replies from the stored array too). An index keeps the values it reads
+                    // for SORTBY, so a copy here was a second copy of every indexed value.
+                    doc.Fields.Add(new KeyValuePair<byte[], byte[]>(f.Key.Bytes, f.Value));
                 }
                 doc.NextFieldExpiryMs = next;
                 return doc;
@@ -301,9 +302,8 @@ namespace PepperX.Core.Memory.Engine
                         if (next == 0 || at < next) next = at;
                     }
                 }
-                byte[] value = new byte[stored.Length];
-                Buffer.BlockCopy(stored, 0, value, 0, value.Length);
-                doc.Fields.Add(new KeyValuePair<byte[], byte[]>(name.Bytes, value));
+                // The stored array, as in Load.
+                doc.Fields.Add(new KeyValuePair<byte[], byte[]>(name.Bytes, stored));
             }
             doc.NextFieldExpiryMs = next;
             return doc;
