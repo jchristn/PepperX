@@ -11,6 +11,7 @@ namespace PepperX.Warden.Core.Services
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
+    using PepperX.Warden.Core.Telemetry;
 
     /// <summary>
     /// Authentication (W4): finds the one scheme a request presents, verifies it, loads the principal and checks that
@@ -30,6 +31,7 @@ namespace PepperX.Warden.Core.Services
         private readonly AuthenticationOptions _Options;
         private readonly IRateLimiter _Limiter;
         private readonly Func<DateTime> _Clock;
+        private readonly AuditService? _Audit;
         private readonly ConcurrentDictionary<string, CachedTenantHost> _HostTenants = new ConcurrentDictionary<string, CachedTenantHost>(StringComparer.Ordinal);
 
         /// <summary>
@@ -43,6 +45,7 @@ namespace PepperX.Warden.Core.Services
         /// <param name="options">Options.</param>
         /// <param name="limiter">Rate limiter, or null for an in-memory one from the options.</param>
         /// <param name="clock">Clock, or null for <see cref="DateTime.UtcNow"/> (tests move time).</param>
+        /// <param name="audit">Audit service for authentication events (W6.2), or null.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
         public AuthenticationService(
             DatabaseDriverBase database,
@@ -52,8 +55,10 @@ namespace PepperX.Warden.Core.Services
             AdministratorService administrators,
             AuthenticationOptions options,
             IRateLimiter? limiter = null,
-            Func<DateTime>? clock = null)
+            Func<DateTime>? clock = null,
+            AuditService? audit = null)
         {
+            _Audit = audit;
             _Database = database ?? throw new ArgumentNullException(nameof(database));
             _Tokens = tokens ?? throw new ArgumentNullException(nameof(tokens));
             _Credentials = credentials ?? throw new ArgumentNullException(nameof(credentials));
@@ -76,6 +81,24 @@ namespace PepperX.Warden.Core.Services
         {
             ArgumentNullException.ThrowIfNull(request);
             ArgumentNullException.ThrowIfNull(context);
+            AuthenticationOutcome outcome = await AuthenticateCoreAsync(request, context, token).ConfigureAwait(false);
+            AuthenticationContext auth = context.Authentication;
+            if (auth.Scheme != null || outcome.Result != AuthenticationResultEnum.None) WardenTelemetry.RecordAuthentication(auth.Scheme, outcome.Result);
+            if (!outcome.Continue)
+            {
+                AuditEventTypeEnum kind = outcome.StatusCode == 429 ? AuditEventTypeEnum.RateLimited : outcome.Result == AuthenticationResultEnum.Conflict ? AuditEventTypeEnum.TenantConflict : AuditEventTypeEnum.AuthFailure;
+                Audit(kind, context, auth.FailureReason, outcome.StatusCode);
+            }
+            else if (auth.Scheme == AuthSchemeEnum.AdminApiKey)
+            {
+                Audit(AuditEventTypeEnum.AdminApiKeyUsed, context, null, null);
+            }
+
+            return outcome;
+        }
+
+        private async Task<AuthenticationOutcome> AuthenticateCoreAsync(AuthenticationRequest request, RequestContext context, CancellationToken token)
+        {
             context.SourceIp ??= request.SourceIp;
             context.UserAgent ??= request.UserAgent;
             AuthenticationContext auth = context.Authentication;
@@ -208,6 +231,9 @@ namespace PepperX.Warden.Core.Services
             session.ExpiresUtc = Cap(now.AddSeconds(Lifetime(session.PrincipalType)), now.AddSeconds(_Options.SessionLifetimeSeconds));
             session = await _Database.Sessions.CreateAsync(session, token).ConfigureAwait(false);
             auth.SessionId = session.Id;
+            WardenTelemetry.RecordSessionEvent(SessionEventEnum.Issued, session.PrincipalType);
+            Audit(AuditEventTypeEnum.SessionIssued, context, session.PrincipalType + " session " + session.Id, 200);
+            if (session.PrincipalType == PrincipalTypeEnum.Administrator) Audit(AuditEventTypeEnum.AuthSuccess, context, "administrator sign-in", 200);
             return new TokenResult(outcome, new TokenIssue(Encode(session, now), session.ExpiresUtc, session));
         }
 
@@ -240,6 +266,8 @@ namespace PepperX.Warden.Core.Services
                 return new TokenResult(Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "session revoked during refresh"), null);
             }
 
+            WardenTelemetry.RecordSessionEvent(SessionEventEnum.Refreshed, session.PrincipalType);
+            Audit(AuditEventTypeEnum.SessionRefreshed, context, "session " + session.Id, 200);
             return new TokenResult(new AuthenticationOutcome { Result = AuthenticationResultEnum.Success }, new TokenIssue(Encode(session, now), session.ExpiresUtc, session));
         }
 
@@ -254,7 +282,14 @@ namespace PepperX.Warden.Core.Services
         {
             ArgumentNullException.ThrowIfNull(context);
             if (context.Authentication.SessionId == null) return false;
-            return await _Database.Sessions.RevokeAsync(context.Authentication.SessionId, reason, token).ConfigureAwait(false) > 0;
+            bool revoked = await _Database.Sessions.RevokeAsync(context.Authentication.SessionId, reason, token).ConfigureAwait(false) > 0;
+            if (revoked)
+            {
+                WardenTelemetry.RecordSessionEvent(SessionEventEnum.Revoked, context.Authentication.PrincipalType);
+                Audit(AuditEventTypeEnum.Logout, context, "session " + context.Authentication.SessionId, 204);
+            }
+
+            return revoked;
         }
 
         /// <summary>
@@ -568,6 +603,13 @@ namespace PepperX.Warden.Core.Services
         }
 
         private static readonly Credential DecoyCredential = new Credential { SecretKeyEncrypted = "v1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" };
+
+        private void Audit(AuditEventTypeEnum kind, RequestContext context, string? description, int? statusCode)
+        {
+            AuditService? audit = _Audit;
+            if (audit == null) return;
+            _ = Task.Run(() => audit.RecordAsync(kind, context, description, statusCode));
+        }
 
         private static AuthenticationOutcome Fail(AuthenticationContext auth, int status, AuthenticationResultEnum result, string message, string reason)
         {

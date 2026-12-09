@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Core.Responses
 {
     using System;
+    using System.Collections.Generic;
 
     /// <summary>
     /// What <c>GET /v1.0/token/details</c> and <c>GET /v1.0/whoami</c> report about the caller.
@@ -71,5 +72,22 @@ namespace PepperX.Warden.Core.Responses
         /// Session creation (UTC), or null without a session.
         /// </summary>
         public DateTime? IssuedUtc { get; set; } = null;
+
+        /// <summary>
+        /// Whether the caller bypasses permission checks (administrators, IsAdmin, or IsTenantAdmin in its tenant).
+        /// Reported by <c>GET /v1.0/whoami</c> only.
+        /// </summary>
+        public bool FullAccess { get; set; } = false;
+
+        /// <summary>
+        /// Names of the roles behind the caller's permissions. Reported by <c>GET /v1.0/whoami</c> only. Never null.
+        /// </summary>
+        public List<string> Roles { get; set; } = new List<string>();
+
+        /// <summary>
+        /// The caller's effective grants (for a credential, before the owner ceiling). Reported by
+        /// <c>GET /v1.0/whoami</c> only. Never null.
+        /// </summary>
+        public List<PermissionSummary> Permissions { get; set; } = new List<PermissionSummary>();
     }
 }

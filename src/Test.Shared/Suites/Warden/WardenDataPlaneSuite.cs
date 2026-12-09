@@ -148,6 +148,7 @@ namespace Test.Shared.Suites.Warden
                             string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                             Check.Equal(200, (int)response.StatusCode, "whoami on the data port: " + body);
                             Check.True(body.Contains("dp@example.com", StringComparison.Ordinal), "whoami names the administrator");
+                            Check.True(body.Contains("\"fullAccess\":true", StringComparison.Ordinal), "whoami reports full access for an administrator");
                         }
                     }
 
@@ -159,6 +160,21 @@ namespace Test.Shared.Suites.Warden
                         {
                             Check.Equal(200, (int)response.StatusCode, "the same token works on the management port");
                         }
+                    }
+
+                    using (HttpRequestMessage history = new HttpRequestMessage(HttpMethod.Get, management + "/v1.0/api/request-history"))
+                    {
+                        history.Headers.Add("x-token", token);
+                        using (HttpResponseMessage response = await http.SendAsync(history).ConfigureAwait(false))
+                        {
+                            string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            Check.Equal(200, (int)response.StatusCode, "management routes see the authenticated caller: " + body);
+                        }
+                    }
+
+                    using (HttpResponseMessage anonymous = await http.GetAsync(management + "/v1.0/api/request-history").ConfigureAwait(false))
+                    {
+                        Check.Equal(401, (int)anonymous.StatusCode, "anonymous management route refused");
                     }
 
                     using (HttpResponseMessage bad = await http.GetAsync(rest + "/v1.0/token").ConfigureAwait(false))

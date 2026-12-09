@@ -101,6 +101,8 @@ namespace PepperX.Warden.Server
         private static readonly TimeSpan _PruneInterval = TimeSpan.FromMinutes(5);
         private DateTime _LastPruneUtc = DateTime.MinValue;
         private AuthzVersionMonitor? _AuthzMonitor = null;
+        private SharedStoreAuthzChannel? _AuthzChannel = null;
+        private EffectivePermissionResolver? _Resolver = null;
         private ManagementRequestCapture? _Capture = null;
         private AccountingPruner? _Pruner = null;
         private WardenTelemetryExporter? _Telemetry = null;
@@ -153,15 +155,18 @@ namespace PepperX.Warden.Server
 
             await new BuiltInRoleSeeder(Database, _Logging).SeedAsync(token).ConfigureAwait(false);
             AuthorizationOptions authorizationOptions = new AuthorizationOptions();
-            _AuthzMonitor = new AuthzVersionMonitor(Database.AuthzVersions, authorizationOptions.VersionPollIntervalMs, null, _Logging);
+            if (SharedStore != null) _AuthzChannel = new SharedStoreAuthzChannel(SharedStore, _Settings.SharedState.AuthzChannel);
+            _AuthzMonitor = new AuthzVersionMonitor(Database.AuthzVersions, authorizationOptions.VersionPollIntervalMs, _AuthzChannel, _Logging);
             _AuthzMonitor.Start();
-            EffectivePermissionResolver resolver = new EffectivePermissionResolver(Database, authorizationOptions, _AuthzMonitor, new AuthorizationCache(authorizationOptions.CacheMaxEntries));
-            Authorization = new AuthorizationEvaluator(resolver, null, _Logging);
+            _Resolver = new EffectivePermissionResolver(Database, authorizationOptions, _AuthzMonitor, new AuthorizationCache(authorizationOptions.CacheMaxEntries));
+            Authorization = new AuthorizationEvaluator(_Resolver, Audit != null ? new AuditAuthorizationSink(Audit) : null, _Logging);
 
             StartManagement();
             if (SwitchboardSettingsBuilder.AnyEnabled(_Settings))
             {
-                SwitchboardHost host = new SwitchboardHost(_Settings, _Logging, new DataPlaneGate(new TokenApi(Authentication)));
+                SwitchboardHost host = new SwitchboardHost(_Settings, _Logging, new DataPlaneGate(new TokenApi(Authentication, _Resolver)));
+                host.RequestCompleted = summary => RequestHistory?.RecordRequestCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
+                host.TcpSessionCompleted = summary => RequestHistory?.RecordTcpSessionCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
                 await host.StartAsync(token).ConfigureAwait(false);
                 DataPlane = host;
                 Readiness.Add(host);
@@ -194,6 +199,7 @@ namespace PepperX.Warden.Server
             StopManagement();
             _NodeCheck.Dispose();
             _AuthzMonitor?.Dispose();
+            _AuthzChannel?.Dispose();
             _Pruner?.Dispose();
             RequestHistory?.Dispose();
             Interlocked.Exchange(ref _Telemetry, null)?.Dispose();
@@ -222,7 +228,7 @@ namespace PepperX.Warden.Server
             });
 
             new HealthRoutes(_StartUtc, Readiness, () => _DatabaseCheck).Register(_Management);
-            if (Authentication != null) new TokenRoutes(new TokenApi(Authentication), _Settings.Management.Ssl).Register(_Management);
+            if (Authentication != null) new TokenRoutes(new TokenApi(Authentication, _Resolver), _Settings.Management.Ssl).Register(_Management);
             if (Database != null) new RequestHistoryRoutes(Database, _Settings.RequestHistory, ContextOf).Register(_Management);
             _Management.Start();
         }
@@ -239,6 +245,7 @@ namespace PepperX.Warden.Server
             if (DataPlane != null) await DataPlane.StopAsync().ConfigureAwait(false);
             StopManagement();
             _AuthzMonitor?.Dispose();
+            _AuthzChannel?.Dispose();
             if (_Maintenance != null)
             {
                 try
@@ -319,7 +326,9 @@ namespace PepperX.Warden.Server
                 new UserService(database),
                 new AdministratorService(database),
                 options,
-                limiter);
+                limiter,
+                null,
+                Audit);
         }
 
         private async Task MaintainAsync(CancellationToken token)
@@ -371,6 +380,7 @@ namespace PepperX.Warden.Server
 
             _Pruner = new AccountingPruner(database, () => _Settings.RequestHistory.RetentionDays, () => _Settings.Audit.RetentionDays, _Logging);
             _Pruner.Interval = TimeSpan.FromMinutes(_Settings.RequestHistory.PruneIntervalMinutes);
+            _Pruner.ShouldRun = () => Leases == null || Leases.IsHeld(MaintenanceLease);
             _Pruner.Start();
         }
 
@@ -399,12 +409,28 @@ namespace PepperX.Warden.Server
             return Task.CompletedTask;
         }
 
-        private static Task PreRoutingAsync(HttpContextBase context)
+        private async Task PreRoutingAsync(HttpContextBase context)
         {
             context.Timestamp.Start = DateTime.UtcNow;
             context.Response.ContentType = Constants.JsonContentType;
             context.Response.Headers.Add("Access-Control-Allow-Origin", "*");
-            return Task.CompletedTask;
+            AuthenticationService? auth = Authentication;
+            if (auth == null) return;
+            string method = context.Request.Method.ToString().ToUpperInvariant();
+            string path = context.Request.Url.RawWithoutQuery;
+            if (method == "OPTIONS" || TokenApi.IsTokenRoute(method, path)) return;
+            if (path.StartsWith(Constants.HealthPath, StringComparison.OrdinalIgnoreCase) || path.StartsWith(Constants.ReadyPath, StringComparison.OrdinalIgnoreCase)) return;
+            RequestContext request = ManagementRequestBuilder.Context(context);
+            try
+            {
+                await auth.AuthenticateAsync(ManagementRequestBuilder.Authentication(context, _Settings.Management.Ssl), request, context.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _Logging.Warn(_Header + "authentication raised " + ex.GetType().Name + ": " + ex.Message);
+            }
+
+            context.Metadata = request;
         }
 
         private async Task DefaultRouteAsync(HttpContextBase context)

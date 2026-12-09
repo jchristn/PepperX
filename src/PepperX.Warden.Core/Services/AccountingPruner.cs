@@ -16,6 +16,12 @@ namespace PepperX.Warden.Core.Services
     public sealed class AccountingPruner : IAsyncDisposable, IDisposable
     {
         /// <summary>
+        /// Gate checked before each pass, or null to always run. The server passes "this replica holds the maintenance
+        /// lease" (W14.3), so one replica prunes at a time.
+        /// </summary>
+        public Func<bool>? ShouldRun { get; set; } = null;
+
+        /// <summary>
         /// Time between passes. Default 60 minutes; minimum 1 second.
         /// </summary>
         /// <exception cref="ArgumentOutOfRangeException">The value is below 1 second.</exception>
@@ -172,6 +178,8 @@ namespace PepperX.Warden.Core.Services
                     return;
                 }
 
+                Func<bool>? gate = ShouldRun;
+                if (gate != null && !gate()) continue;
                 try
                 {
                     await RunOnceAsync(token).ConfigureAwait(false);

@@ -39,7 +39,7 @@ namespace Test.Shared.Suites.Warden
         /// <summary>
         /// Current test time (UTC); the services read it.
         /// </summary>
-        public DateTime Now { get; set; } = new DateTime(DateTime.UtcNow.Ticks - (DateTime.UtcNow.Ticks % TimeSpan.TicksPerSecond), DateTimeKind.Utc);
+        public DateTime Now { get; set; } = WholeSecond(DateTime.UtcNow);
 
         /// <summary>
         /// Credential service sharing the authentication service's secret key.
@@ -50,6 +50,11 @@ namespace Test.Shared.Suites.Warden
         /// Authentication on the first replica.
         /// </summary>
         public AuthenticationService Auth { get; }
+
+        private static DateTime WholeSecond(DateTime utc)
+        {
+            return new DateTime(utc.Ticks - (utc.Ticks % TimeSpan.TicksPerSecond), DateTimeKind.Utc);
+        }
 
         private readonly List<DatabaseDriverBase> _Extra = new List<DatabaseDriverBase>();
 

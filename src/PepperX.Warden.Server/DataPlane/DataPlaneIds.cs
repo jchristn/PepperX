@@ -1,5 +1,7 @@
 namespace PepperX.Warden.Server.DataPlane
 {
+    using PepperX.Warden.Core.Enums;
+
     /// <summary>
     /// Identifiers of the embedded Switchboard's listeners, origins, endpoints, and handler keys (W14.1). Stable:
     /// replicas sharing nothing still name everything the same way, and logs and drain calls use these.
@@ -77,5 +79,29 @@ namespace PepperX.Warden.Server.DataPlane
 
         /// <summary>TCP session handler key for RESP.</summary>
         public const string RespHandler = "warden.resp";
+
+        /// <summary>
+        /// The surface a listener serves.
+        /// </summary>
+        /// <param name="listenerId">Listener ID, or null.</param>
+        /// <returns>The protocol; <see cref="ProtocolEnum.Rest"/> for an unknown listener.</returns>
+        public static ProtocolEnum ProtocolOf(string? listenerId)
+        {
+            switch (listenerId)
+            {
+                case S3Listener:
+                    return ProtocolEnum.S3;
+                case WebsocketListener:
+                    return ProtocolEnum.WebSocket;
+                case McpHttpListener:
+                    return ProtocolEnum.McpHttp;
+                case McpTcpListener:
+                    return ProtocolEnum.McpTcp;
+                case RespListener:
+                    return ProtocolEnum.Resp;
+                default:
+                    return ProtocolEnum.Rest;
+            }
+        }
     }
 }

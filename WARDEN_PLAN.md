@@ -61,7 +61,7 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | W1 | Projects, settings, host, and logging | W0 | In progress |
 | W2 | Database layer: four providers and migrations | W1 | Done |
 | W3 | Identity model and identity services | W2 | Done |
-| W4 | Authentication | W3 | In progress |
+| W4 | Authentication | W3 | Done |
 | W5 | Authorization (RBAC) | W3 | Done |
 | W6 | Accounting: audit, request history, metrics | W2, SB-E6 | Done |
 | W7 | Container namespace: frontend and backend containers | W5, P2, SB-E3 | Not started |
@@ -818,7 +818,7 @@ Log:
 
 ### W4. Authentication
 
-Status: In progress · Depends on: W3
+Status: Done · Depends on: W3
 
 - [x] W4.1 (claude, 2026-12-09) `RequestContext` in `Core/Security` with the core, authentication, authorization, and URL contexts from
       `AUTHENTICATION.md` Request Context, plus `TenantId`, `UserId`, `IsAdmin`, `IsTenantAdmin`, `IsAuthenticated`,
@@ -900,6 +900,21 @@ Log:
     effective-permission summary in `whoami` (after W5 merges).
   - Tests: `WardenAuthentication` (12 cases, including a 720-request tenant matrix) passes on SQLite, PostgreSQL,
     MySQL, and SQL Server with `WardenDatabase`, `WardenIdentity`, and `WardenHost`; added to the CI provider job.
+- 2026-12-09 (integration after the W5 and W6 merges): the open W4 items are closed.
+  - `AuthenticationService` takes an `AuditService` and records `AuthFailure`, `RateLimited`, `TenantConflict`,
+    `AdminApiKeyUsed` (every use), `SessionIssued`, `AuthSuccess` (administrator sign-in), `SessionRefreshed`, and
+    `Logout`, with the matching `WardenTelemetry` counters. Audit writes run in the background so failed-login
+    bursts do not slow responses.
+  - `GET /v1.0/whoami` adds `fullAccess`, `roles`, and `permissions` (the effective grants from W5's resolver).
+  - The management port authenticates every request except health, readiness, and the token routes in
+    PreRouting and puts the `RequestContext` in `HttpContextBase.Metadata`, so routes such as W6's request history
+    see the caller.
+  - Also wired: W5's `IAuthzVersionChannel` over the shared store (`SharedStoreAuthzChannel` on
+    `SharedState.AuthzChannel`), W5's `IAuthorizationAuditSink` to the audit store (`AuditAuthorizationSink`), the
+    data plane's completion summaries into `RequestHistoryRecorder`, and W6's pruner gated by the `maintenance`
+    lease.
+  - Tests: `WardenAuthentication.Audit`, `WardenSharedState.AuthzChannel`, and the request history and `whoami`
+    checks in `WardenDataPlane.EndToEnd`.
 
 ### W5. Authorization (RBAC)
 

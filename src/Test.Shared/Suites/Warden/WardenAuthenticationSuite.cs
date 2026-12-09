@@ -44,6 +44,7 @@ namespace Test.Shared.Suites.Warden
                     Case("TenantMatrix", p + ": a principal of tenant A is never accepted for tenant B through any hint", TenantMatrixAsync),
                     Case("RateLimit", p + ": repeated failures are limited per source and per key with Retry-After", RateLimitAsync),
                     Case("TlsRule", p + ": passwords and secret keys are refused without TLS unless allowed", TlsRuleAsync),
+                    Case("Audit", p + ": failures, API key use, sign-in, and logout are audited", AuditAsync),
                     Case("AdminApiKeys", p + ": administrator API keys work on the management port only", AdminApiKeysAsync)
                 });
         }
@@ -456,6 +457,42 @@ namespace Test.Shared.Suites.Warden
             await ExpectFailureAsync(f, WardenAuthFixture.Request(ProtocolEnum.Rest, "x-api-key", "admin-api-key-for-tests"), 400, AuthenticationResultEnum.Invalid, "API key on the data plane").ConfigureAwait(false);
             TokenResult noToken = await f.Auth.IssueTokenAsync(WardenAuthFixture.Request(ProtocolEnum.Management, "x-api-key", "admin-api-key-for-tests"), new RequestContext()).ConfigureAwait(false);
             Check.Equal(400, noToken.Outcome.StatusCode, "API keys do not issue tokens");
+        }
+
+        private static async Task AuditAsync(WardenAuthFixture f)
+        {
+            AuditService audit = new AuditService(f.Identity.Database);
+            AuthenticationService auth = new AuthenticationService(
+                f.Identity.Database,
+                new TokenCodec(f.TokenKey),
+                new CredentialService(f.Identity.Database, new SecretProtector(f.SecretKey)),
+                new UserService(f.Identity.Database, f.Identity.Options),
+                new AdministratorService(f.Identity.Database, f.Identity.Options),
+                f.Options,
+                null,
+                () => f.Now,
+                audit);
+            await f.AdministratorAsync("admin@example.com").ConfigureAwait(false);
+
+            await auth.IssueTokenAsync(PasswordRequest("admin@example.com", "wrong password!", null, "10.0.0.7"), new RequestContext()).ConfigureAwait(false);
+            await auth.AuthenticateAsync(WardenAuthFixture.Request(ProtocolEnum.Management, "x-api-key", "admin-api-key-for-tests"), new RequestContext()).ConfigureAwait(false);
+            TokenResult issued = await auth.IssueTokenAsync(PasswordRequest("admin@example.com", _Password, null, "10.0.0.7"), new RequestContext()).ConfigureAwait(false);
+            Check.NotNull(issued.Issue, "token issued");
+            RequestContext context = new RequestContext();
+            await auth.AuthenticateAsync(WardenAuthFixture.Request(ProtocolEnum.Rest, "x-token", issued.Issue!.Token), context).ConfigureAwait(false);
+            Check.True(await auth.RevokeAsync(context, "logout").ConfigureAwait(false), "logged out");
+
+            AuditEventTypeEnum[] expected = new AuditEventTypeEnum[] { AuditEventTypeEnum.AuthFailure, AuditEventTypeEnum.AdminApiKeyUsed, AuditEventTypeEnum.SessionIssued, AuditEventTypeEnum.AuthSuccess, AuditEventTypeEnum.Logout };
+            List<AuditEventTypeEnum> missing = new List<AuditEventTypeEnum>(expected);
+            DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+            while (missing.Count > 0 && DateTime.UtcNow < deadline)
+            {
+                PepperX.Warden.Core.Responses.EnumerationResult<AuditRecord> page = await audit.EnumerateSystemAsync(null, null).ConfigureAwait(false);
+                foreach (AuditRecord record in page.Objects) missing.Remove(record.EventType);
+                if (missing.Count > 0) await Task.Delay(100).ConfigureAwait(false);
+            }
+
+            Check.Equal(0, missing.Count, "audit events missing: " + String.Join(", ", missing));
         }
 
         private static void Bad(AuthenticationRequest request, string message)

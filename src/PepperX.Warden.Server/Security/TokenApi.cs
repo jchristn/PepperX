@@ -1,8 +1,10 @@
 namespace PepperX.Warden.Server.Security
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
@@ -36,15 +38,18 @@ namespace PepperX.Warden.Server.Security
         public const string WhoAmIPath = "/v1.0/whoami";
 
         private readonly AuthenticationService _Auth;
+        private readonly EffectivePermissionResolver? _Permissions;
 
         /// <summary>
         /// Instantiate.
         /// </summary>
         /// <param name="auth">Authentication service.</param>
+        /// <param name="permissions">Effective permission resolver for the <c>whoami</c> summary, or null.</param>
         /// <exception cref="ArgumentNullException"><paramref name="auth"/> is null.</exception>
-        public TokenApi(AuthenticationService auth)
+        public TokenApi(AuthenticationService auth, EffectivePermissionResolver? permissions = null)
         {
             _Auth = auth ?? throw new ArgumentNullException(nameof(auth));
+            _Permissions = permissions;
         }
 
         /// <summary>
@@ -109,7 +114,9 @@ namespace PepperX.Warden.Server.Security
             if (path == WhoAmIPath)
             {
                 if (!context.IsAuthenticated) return Failure(context, SessionRequired());
-                return Ok(await DescribeAsync(context, token).ConfigureAwait(false));
+                TokenDetailsResponse me = await DescribeAsync(context, token).ConfigureAwait(false);
+                await SummarizeAsync(context, me, token).ConfigureAwait(false);
+                return Ok(me);
             }
 
             if (!hasSession) return Failure(context, SessionRequired());
@@ -143,6 +150,33 @@ namespace PepperX.Warden.Server.Security
             }
 
             return details;
+        }
+
+        private async Task SummarizeAsync(RequestContext context, TokenDetailsResponse me, CancellationToken token)
+        {
+            AuthenticationContext a = context.Authentication;
+            if (context.IsAdmin || context.IsTenantAdmin)
+            {
+                me.FullAccess = true;
+                return;
+            }
+
+            if (_Permissions == null || a.Tenant == null || a.PrincipalType == null || a.PrincipalId == null) return;
+            EffectivePermissionSet set = await _Permissions.ResolveAsync(a.Tenant.Id, a.PrincipalType.Value, a.PrincipalId, token).ConfigureAwait(false);
+            me.FullAccess = set.FullAccess;
+            foreach (EffectiveGrant grant in set.Grants)
+            {
+                PermissionSummary summary = new PermissionSummary();
+                summary.Name = grant.PermissionName;
+                summary.Type = grant.PermissionType.ToString();
+                foreach (ResourceTypeEnum r in grant.ResourceTypes) summary.ResourceTypes.Add(r.ToString());
+                foreach (OperationTypeEnum o in grant.OperationTypes) summary.OperationTypes.Add(o.ToString());
+                summary.Scope = grant.ResourceScope.ToString();
+                summary.ResourceId = grant.ResourceId;
+                summary.Role = grant.RoleName;
+                me.Permissions.Add(summary);
+                if (grant.RoleName != null && !me.Roles.Contains(grant.RoleName)) me.Roles.Add(grant.RoleName);
+            }
         }
 
         private static string Normalize(string? path)

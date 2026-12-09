@@ -33,6 +33,7 @@ namespace Test.Shared.Suites.Warden
                 {
                     NodeCase("Counters", "Counters increment, report their lifetime, expire, and live in the reserved container", CountersAsync),
                     NodeCase("PubSub", "A message published by one replica reaches another replica's subscription", PubSubAsync),
+                    NodeCase("AuthzChannel", "An authorization version published by one replica reaches the other's channel", AuthzChannelAsync),
                     NodeCase("SharedLimit", "Failures recorded on one replica limit the same key on another", SharedLimitAsync),
                     new TestCaseDescriptor(_SuiteId, "Fallback", "Without a node, limits fall back to the replica and readiness reports degraded", _ => FallbackAsync())
                 });
@@ -103,6 +104,32 @@ namespace Test.Shared.Suites.Warden
 
                     Check.True(received.Task.IsCompleted, "message received by the other replica");
                     Check.Equal("tenant:ten_abc:7", await received.Task.ConfigureAwait(false), "message body");
+                }
+            }
+        }
+
+        private static async Task AuthzChannelAsync(RestTestServer server)
+        {
+            using (RespSharedStore a = Store(server.RespPort))
+            using (RespSharedStore b = Store(server.RespPort))
+            {
+                string channel = "wx.authz." + Guid.NewGuid().ToString("N");
+                using (SharedStoreAuthzChannel sender = new SharedStoreAuthzChannel(a, channel))
+                using (SharedStoreAuthzChannel receiver = new SharedStoreAuthzChannel(b, channel))
+                {
+                    TaskCompletionSource<AuthzVersionChangedEventArgs> got = new TaskCompletionSource<AuthzVersionChangedEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    receiver.Received += (s, e) => got.TrySetResult(e);
+                    DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+                    while (!got.Task.IsCompleted && DateTime.UtcNow < deadline)
+                    {
+                        await sender.PublishAsync("ten_abc", 42).ConfigureAwait(false);
+                        await Task.WhenAny(got.Task, Task.Delay(200)).ConfigureAwait(false);
+                    }
+
+                    Check.True(got.Task.IsCompleted, "version received");
+                    AuthzVersionChangedEventArgs e2 = await got.Task.ConfigureAwait(false);
+                    Check.Equal("ten_abc", e2.Scope, "scope");
+                    Check.Equal(42L, e2.Version, "version");
                 }
             }
         }
