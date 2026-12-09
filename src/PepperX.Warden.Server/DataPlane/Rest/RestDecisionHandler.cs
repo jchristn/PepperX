@@ -13,6 +13,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Core.Telemetry;
+    using PepperX.Warden.Server.Security;
     using Switchboard.Core;
 
     /// <summary>
@@ -37,6 +38,9 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         {
             "ObjectList", "ObjectEnumerate", "MultipartList", "MultipartListParts", "SearchIndexList"
         };
+
+        private const string _PreflightMethods = "GET, HEAD, PUT, POST, DELETE, OPTIONS";
+        private const string _PreflightHeaders = "Authorization, Content-Type, x-token, x-access-key, x-secret-key, x-signature, x-date, x-nonce, x-tenant-guid, x-content-sha256";
 
         private readonly RestContainerApi _Containers;
         private readonly RestCollectionRoutes _Collections;
@@ -78,6 +82,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             RequestContext context = GatewayRequestBuilder.Context(gateway, ProtocolEnum.Rest);
             RestRequestState state = new RestRequestState();
             state.FrontendPath = gateway.Path;
+            state.Origin = gateway.Headers.Get("Origin");
             try
             {
                 return await DecideCoreAsync(gateway, context, state, token).ConfigureAwait(false);
@@ -394,12 +399,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
         private GatewayDecision Preflight(GatewayDecisionContext gateway, RestRequestState state, RequestContext context)
         {
-            NameValueCollection headers = new NameValueCollection();
-            headers.Add("Access-Control-Allow-Origin", "*");
-            headers.Add("Access-Control-Allow-Methods", "GET, HEAD, PUT, POST, DELETE, OPTIONS");
-            string? requested = gateway.Headers.Get("Access-Control-Request-Headers");
-            headers.Add("Access-Control-Allow-Headers", String.IsNullOrWhiteSpace(requested) ? "Authorization, Content-Type, x-token, x-access-key, x-secret-key, x-signature, x-date, x-nonce, x-tenant-guid, x-content-sha256" : requested);
-            headers.Add("Access-Control-Max-Age", "600");
+            NameValueCollection? headers = CorsPolicy.PreflightHeaders(Surface.CorsOrigins(), state.Origin, gateway.Headers.Get("Access-Control-Request-Headers"), _PreflightMethods, _PreflightHeaders);
+            if (headers == null) return Surface.Answer(state, context, 403, null, null);
             return Surface.Answer(state, context, 204, null, headers);
         }
 

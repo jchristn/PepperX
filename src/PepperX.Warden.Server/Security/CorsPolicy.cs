@@ -2,11 +2,13 @@ namespace PepperX.Warden.Server.Security
 {
     using System;
     using System.Collections.Generic;
+    using System.Collections.Specialized;
+    using System.Globalization;
     using WatsonWebserver.Core;
 
     /// <summary>
-    /// CORS on the management port, from <c>Management.CorsOrigins</c> (read on every request, so a settings change
-    /// applies at once). <c>*</c> allows any origin and answers <c>Access-Control-Allow-Origin: *</c>; otherwise an
+    /// CORS on the management port and on the answers the REST data plane builds itself, from
+    /// <c>Management.CorsOrigins</c> (read on every request, so a settings change applies at once). <c>*</c> allows any origin and answers <c>Access-Control-Allow-Origin: *</c>; otherwise an
     /// origin listed exactly (scheme, host, and port, ignoring case) is echoed back with <c>Vary: Origin</c>, and any
     /// other origin gets no CORS headers, so the browser refuses the response. Warden authenticates with headers, never
     /// cookies, so credentials mode is not offered. Thread-safe; stateless.
@@ -75,6 +77,45 @@ namespace PepperX.Warden.Server.Security
             if (value != "*") context.Response.Headers.Add("Vary", "Origin");
             context.Response.Headers.Add("Access-Control-Expose-Headers", ExposedHeaders);
             return true;
+        }
+
+        /// <summary>
+        /// Add the CORS headers for an ordinary response to a header collection (the data plane's own answers).
+        /// </summary>
+        /// <param name="headers">Headers to add to.</param>
+        /// <param name="allowed">Configured origins.</param>
+        /// <param name="origin">The request's <c>Origin</c> header, or null.</param>
+        /// <returns>True when the origin is allowed and headers were added.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="headers"/> is null.</exception>
+        public static bool Apply(NameValueCollection headers, IReadOnlyCollection<string>? allowed, string? origin)
+        {
+            ArgumentNullException.ThrowIfNull(headers);
+            string? value = AllowOrigin(allowed, origin);
+            if (value == null) return false;
+            headers.Set("Access-Control-Allow-Origin", value);
+            if (value != "*") headers.Set("Vary", "Origin");
+            headers.Set("Access-Control-Expose-Headers", ExposedHeaders);
+            return true;
+        }
+
+        /// <summary>
+        /// The headers of a preflight answer for the data plane, or null when the origin is not allowed (answer 403
+        /// with no CORS headers).
+        /// </summary>
+        /// <param name="allowed">Configured origins.</param>
+        /// <param name="origin">The request's <c>Origin</c> header, or null.</param>
+        /// <param name="requestedHeaders">The request's <c>Access-Control-Request-Headers</c>, or null.</param>
+        /// <param name="methods">Allowed methods.</param>
+        /// <param name="defaultHeaders">Allowed headers when the preflight names none.</param>
+        /// <returns>The headers, or null.</returns>
+        public static NameValueCollection? PreflightHeaders(IReadOnlyCollection<string>? allowed, string? origin, string? requestedHeaders, string methods, string defaultHeaders)
+        {
+            NameValueCollection headers = new NameValueCollection();
+            if (!Apply(headers, allowed, origin)) return null;
+            headers.Set("Access-Control-Allow-Methods", methods);
+            headers.Set("Access-Control-Allow-Headers", String.IsNullOrWhiteSpace(requestedHeaders) ? defaultHeaders : requestedHeaders.Trim());
+            headers.Set("Access-Control-Max-Age", MaxAgeSeconds.ToString(CultureInfo.InvariantCulture));
+            return headers;
         }
 
         /// <summary>

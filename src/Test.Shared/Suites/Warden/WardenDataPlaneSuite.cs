@@ -201,6 +201,37 @@ namespace Test.Shared.Suites.Warden
                         Check.True(status == 401 || status == 403, "the REST surface (W8) refuses an anonymous request: " + status);
                     }
 
+                    // CORS on the answers Warden builds itself, from Management.CorsOrigins, like the management port.
+                    Check.Equal("*", await AllowOriginAsync(http, HttpMethod.Get, rest + "/v1.0/containers", "http://127.0.0.1:5173").ConfigureAwait(false), "a refusal carries CORS (any origin by default)");
+                    Check.Equal("*", await AllowOriginAsync(http, HttpMethod.Post, rest + "/v1.0/containers/enumerate", "http://127.0.0.1:5173").ConfigureAwait(false), "enumerate refusal carries CORS");
+                    Check.Equal("*", await AllowOriginAsync(http, HttpMethod.Get, rest + "/v1.0/token", "http://127.0.0.1:5173").ConfigureAwait(false), "a token answer carries CORS");
+                    settings.Management.CorsOrigins = new List<string> { "http://127.0.0.1:5173" };
+                    Check.Equal("http://127.0.0.1:5173", await AllowOriginAsync(http, HttpMethod.Get, rest + "/v1.0/containers", "http://127.0.0.1:5173").ConfigureAwait(false), "an allowed origin is echoed");
+                    Check.Equal(null, await AllowOriginAsync(http, HttpMethod.Get, rest + "/v1.0/containers", "http://127.0.0.1:6666").ConfigureAwait(false), "another origin gets no CORS header");
+                    using (HttpRequestMessage preflight = new HttpRequestMessage(HttpMethod.Options, rest + "/v1.0/containers"))
+                    {
+                        preflight.Headers.Add("Origin", "http://127.0.0.1:5173");
+                        preflight.Headers.Add("Access-Control-Request-Method", "GET");
+                        using (HttpResponseMessage response = await http.SendAsync(preflight).ConfigureAwait(false))
+                        {
+                            Check.Equal(204, (int)response.StatusCode, "an allowed origin passes the data-plane preflight");
+                            Check.Equal("http://127.0.0.1:5173", Header(response, "Access-Control-Allow-Origin"), "the preflight echoes the origin");
+                        }
+                    }
+
+                    using (HttpRequestMessage preflight = new HttpRequestMessage(HttpMethod.Options, rest + "/v1.0/containers"))
+                    {
+                        preflight.Headers.Add("Origin", "http://127.0.0.1:6666");
+                        preflight.Headers.Add("Access-Control-Request-Method", "GET");
+                        using (HttpResponseMessage response = await http.SendAsync(preflight).ConfigureAwait(false))
+                        {
+                            Check.Equal(403, (int)response.StatusCode, "another origin fails the data-plane preflight");
+                            Check.Equal(null, Header(response, "Access-Control-Allow-Origin"), "and gets no CORS header");
+                        }
+                    }
+
+                    settings.Management.CorsOrigins = new List<string> { "*" };
+
                     using (HttpResponseMessage anonymous = await http.GetAsync("http://127.0.0.1:" + settings.DataPlane.S3.Port + "/").ConfigureAwait(false))
                     {
                         string body = await anonymous.Content.ReadAsStringAsync().ConfigureAwait(false);
@@ -384,6 +415,26 @@ namespace Test.Shared.Suites.Warden
             settings.Logging.ConsoleLogging = false;
             settings.Database.Filename = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "warden-test", "dp-" + Guid.NewGuid().ToString("N") + ".db");
             return settings;
+        }
+
+        private static async Task<string?> AllowOriginAsync(HttpClient http, HttpMethod method, string url, string origin)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(method, url))
+            {
+                request.Headers.Add("Origin", origin);
+                using (HttpResponseMessage response = await http.SendAsync(request).ConfigureAwait(false))
+                {
+                    return Header(response, "Access-Control-Allow-Origin");
+                }
+            }
+        }
+
+        private static string? Header(HttpResponseMessage response, string name)
+        {
+            IEnumerable<string>? values;
+            if (response.Headers.TryGetValues(name, out values)) return String.Join(",", values);
+            if (response.Content.Headers.TryGetValues(name, out values)) return String.Join(",", values);
+            return null;
         }
     }
 }

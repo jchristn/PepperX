@@ -374,6 +374,12 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal(204, star.Status, "preflight answered");
                     Check.Equal("*", star.Headers.GetValueOrDefault("Access-Control-Allow-Origin"), "any origin by default");
                     Check.True((star.Headers.GetValueOrDefault("Access-Control-Allow-Methods") ?? String.Empty).Contains("PUT", StringComparison.Ordinal), "methods listed");
+                    ManagementAnswer document = await f.SendAsync(HttpMethod.Get, "/openapi.json", new Dictionary<string, string> { { "Origin", "http://127.0.0.1:5173" } }).ConfigureAwait(false);
+                    Check.Equal(200, document.Status, "OpenAPI document served");
+                    Check.Equal("*", document.Headers.GetValueOrDefault("Access-Control-Allow-Origin"), "the OpenAPI document sends Access-Control-Allow-Origin once");
+                    ManagementAnswer tenants = await f.SendAsync(HttpMethod.Get, "/v1.0/tenants", new Dictionary<string, string>(f.AdminKeyHeaders) { { "Origin", "http://127.0.0.1:5173" } }).ConfigureAwait(false);
+                    Check.Equal("*", tenants.Headers.GetValueOrDefault("Access-Control-Allow-Origin"), "other answers keep their CORS header");
+                    Check.True((tenants.Headers.GetValueOrDefault("Access-Control-Expose-Headers") ?? String.Empty).Contains("Retry-After", StringComparison.Ordinal), "and their exposed headers");
                     await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "{\"management\":{\"corsOrigins\":[\"http://127.0.0.1:5173\"]}}", 200, "allow-list set").ConfigureAwait(false);
                     ManagementAnswer echoed = await f.SendAsync(HttpMethod.Options, "/v1.0/tenants", preflight).ConfigureAwait(false);
                     Check.Equal(204, echoed.Status, "an allowed origin passes the preflight");

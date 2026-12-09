@@ -16,6 +16,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Core.Telemetry;
+    using PepperX.Warden.Server.Security;
     using PepperX.Warden.Server.Serialization;
     using PepperX.Warden.Server.Settings;
     using Switchboard.Core;
@@ -87,7 +88,26 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// </summary>
         public LoggingModule? Logging { get; }
 
+        /// <summary>
+        /// The allowed CORS origins (the management port's <c>Management.CorsOrigins</c>), read on every answer Warden
+        /// builds itself and on every preflight. Defaults to any origin (<c>*</c>). Never null.
+        /// </summary>
+        public Func<IReadOnlyCollection<string>?> CorsOrigins
+        {
+            get
+            {
+                return _CorsOrigins;
+            }
+            set
+            {
+                _CorsOrigins = value ?? throw new ArgumentNullException(nameof(value));
+            }
+        }
+
+        private static readonly IReadOnlyCollection<string> _AnyOrigin = new List<string> { "*" };
+
         private readonly WardenSerializer _Serializer = new WardenSerializer();
+        private Func<IReadOnlyCollection<string>?> _CorsOrigins = () => _AnyOrigin;
 
         /// <summary>
         /// Instantiate.
@@ -287,6 +307,9 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             Fill(state, context);
             WardenTelemetry.RecordRequest(ProtocolEnum.Rest, WardenTelemetry.OutcomeOf(status));
             byte[] body = String.IsNullOrEmpty(json) || status == 204 ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(json);
+            NameValueCollection cors = headers ?? new NameValueCollection();
+            if (CorsPolicy.Apply(cors, _CorsOrigins(), state.Origin)) headers = cors;
+
             GatewayDecision decision = GatewayDecision.Respond(status, PepperX.Warden.Core.Constants.JsonContentType, body, headers);
             decision.State = state;
             return decision;

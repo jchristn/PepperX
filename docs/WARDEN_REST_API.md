@@ -311,7 +311,8 @@ Readiness has four checks. With the node stopped it answers `503`:
 ```
 
 `OPTIONS` on any path is a CORS preflight, answered `204` with the `Access-Control-*` headers for the origins in
-`management.corsOrigins`.
+`management.corsOrigins`. `GET /openapi.json` always answers `Access-Control-Allow-Origin: *` (the document is
+public).
 
 ---
 

@@ -1875,7 +1875,9 @@ Backup lists show only the backups of containers you can read backups for.
 **Routes Warden answers itself.** Container create, delete, list, and `PUT .../resp-index` go through Warden's
 container namespace and never reach a node as-is: a create picks a fresh backend name, and a RESP index changes
 only your tenant's mapping. A `/command` write to a container that does not exist creates it, as on PepperX; a read
-answers `404`. `OPTIONS` is answered by Warden for CORS preflight.
+answers `404`. `OPTIONS` is answered by Warden for CORS preflight. Warden applies the management port's
+CORS policy (`management.corsOrigins`) to the preflight and to every answer it builds itself (container routes,
+token and health routes, and every refusal).
 
 **System administrators only.** The `/v1.0/admin/*` routes (stats, nodes, settings, memory, restart, rehydrate,
 node-wide analytics: `gauges`, `live`, `catalog`, and clearing analytics), request history
