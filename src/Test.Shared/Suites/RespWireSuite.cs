@@ -8,6 +8,7 @@ namespace Test.Shared.Suites
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Resp;
     using PepperX.Server.Api.Resp;
     using Touchstone.Core;
 

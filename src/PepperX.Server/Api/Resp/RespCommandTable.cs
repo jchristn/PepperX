@@ -7,6 +7,7 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Enums;
+    using PepperX.Core.Resp;
 
     /// <summary>
     /// The RESP command table: every command PepperX answers over RESP, with the pinned Redis's metadata for it.

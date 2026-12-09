@@ -15,6 +15,15 @@ All notable changes to PepperX are documented here. The format follows
   `GET /v1.0/api/health` and `GET /v1.0/api/ready` on the management port (9000), and drains on SIGINT or
   SIGTERM. It does not proxy traffic yet. PepperX without Warden is unchanged.
 
+### Changed
+
+- **The RESP request parser and reply reader live in PepperX.Core** (`PepperX.Core.Resp`: `RespRequestParser`,
+  `RespParseStatusEnum`, `RespReplyReader`), so a library such as Warden can parse pipelined client commands and
+  RESP2 and RESP3 replies without referencing PepperX.Server. The request parser moved unchanged (only its
+  namespace changed). The reply reader gained `TryMeasure` (finds a reply's length without allocating) and
+  `TryRead` (incremental, returns `Incomplete` until a whole reply has arrived), reads RESP3 bulk errors, and
+  drops RESP3 attributes. No behavior change for PepperX.
+
 ## [0.2.0] - 2026-12-07
 
 PepperX 0.2.0 adds native Redis data types and a second deployment mode. The release is alpha.
