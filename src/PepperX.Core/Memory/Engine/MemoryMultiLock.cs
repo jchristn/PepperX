@@ -23,6 +23,18 @@ namespace PepperX.Core.Memory.Engine
             }
         }
 
+        /// <summary>
+        /// Whether the stripes are held shared (a read-only command, WARDEN_PLAN.md PF5): the holder must not change
+        /// any of the keys; access data (LRU clock, LFU counter) is the one exception.
+        /// </summary>
+        internal bool Shared
+        {
+            get
+            {
+                return _Shared;
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -33,6 +45,7 @@ namespace PepperX.Core.Memory.Engine
         private readonly List<MemoryContainer> _ReadGates = new List<MemoryContainer>();
         private readonly List<MemoryContainer> _WriteGates = new List<MemoryContainer>();
         private int[] _Stripes;
+        private bool _Shared = false;
         private bool _Released = false;
 
         #endregion
@@ -89,7 +102,18 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="stripes">Stripes, ascending.</param>
         internal void SetStripes(int[] stripes)
         {
+            SetStripes(stripes, false);
+        }
+
+        /// <summary>
+        /// Record the stripes taken for this lock and how they are held.
+        /// </summary>
+        /// <param name="stripes">Stripes, ascending.</param>
+        /// <param name="shared">Whether they are held shared.</param>
+        internal void SetStripes(int[] stripes, bool shared)
+        {
             _Stripes = stripes ?? Array.Empty<int>();
+            _Shared = shared;
         }
 
         /// <summary>
@@ -109,7 +133,12 @@ namespace PepperX.Core.Memory.Engine
         {
             if (_Released || ReferenceEquals(this, _None)) return;
             _Released = true;
-            if (_Store != null && _Stripes.Length > 0) _Store.Locks.ReleaseAll(_Stripes);
+            if (_Store != null && _Stripes.Length > 0)
+            {
+                if (_Shared) _Store.Locks.ReleaseAllRead(_Stripes);
+                else _Store.Locks.ReleaseAll(_Stripes);
+            }
+
             for (int i = _WriteGates.Count - 1; i >= 0; i--) _WriteGates[i].Gate.ExitWrite();
             for (int i = _ReadGates.Count - 1; i >= 0; i--) _ReadGates[i].Gate.ExitRead();
         }
