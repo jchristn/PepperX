@@ -83,6 +83,8 @@ namespace PepperX.Sdk
         #region Private-Members
 
         private readonly string _Url;
+        private readonly PepperXAuthenticator? _Auth;
+        private readonly bool _OwnsAuth;
         private readonly ConcurrentDictionary<string, TaskCompletionSource<WsResponseEnvelope>> _Pending =
             new ConcurrentDictionary<string, TaskCompletionSource<WsResponseEnvelope>>();
         private readonly SemaphoreSlim _SendGate = new SemaphoreSlim(1, 1);
@@ -111,6 +113,42 @@ namespace PepperX.Sdk
             _Url = url;
         }
 
+        /// <summary>
+        /// Instantiate a client that authenticates to PepperX.Warden's WebSocket port. The credentials travel as headers
+        /// on the HTTP upgrade request. A <see cref="PepperXAuthModeEnum.SessionToken"/> session needs
+        /// <see cref="PepperXAuthOptions.TokenBaseUrl"/> (Warden's REST data port), since the WebSocket port does not serve
+        /// token routes. A connection keeps the credentials it opened with; when its session ends the server closes it,
+        /// and <see cref="ConnectAsync"/> opens a new one with a fresh token.
+        /// </summary>
+        /// <param name="url">WebSocket URL, for example <c>ws://127.0.0.1:8002/</c>.</param>
+        /// <param name="auth">Authentication options; null or <see cref="PepperXAuthModeEnum.None"/> sends no credentials.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="url"/> is null or empty.</exception>
+        /// <exception cref="ArgumentException">The options are incomplete for their mode.</exception>
+        public PepperXWebsocketClient(string url, PepperXAuthOptions? auth)
+            : this(url)
+        {
+            if (auth != null && auth.Mode != PepperXAuthModeEnum.None)
+            {
+                _Auth = new PepperXAuthenticator(auth);
+                _OwnsAuth = true;
+            }
+        }
+
+        /// <summary>
+        /// Instantiate a client that uses a shared authenticator, for example the one a <see cref="PepperXRestClient"/>
+        /// created (<see cref="PepperXRestClient.Authenticator"/>), so both use one session. The authenticator is not
+        /// disposed by this instance.
+        /// </summary>
+        /// <param name="url">WebSocket URL.</param>
+        /// <param name="authenticator">Authenticator.</param>
+        /// <exception cref="ArgumentNullException">An argument is null.</exception>
+        public PepperXWebsocketClient(string url, PepperXAuthenticator authenticator)
+            : this(url)
+        {
+            _Auth = authenticator ?? throw new ArgumentNullException(nameof(authenticator));
+            _OwnsAuth = false;
+        }
+
         #endregion
 
         #region Public-Methods
@@ -124,8 +162,16 @@ namespace PepperX.Sdk
         {
             if (IsConnected) return;
 
+            Uri uri = new Uri(_Url);
             _Socket = new ClientWebSocket();
-            await _Socket.ConnectAsync(new Uri(_Url), token).ConfigureAwait(false);
+            if (_Auth != null)
+            {
+                // The upgrade is an HTTP GET without a body for the same path, query, and host; signing it covers those.
+                Dictionary<string, string> headers = await _Auth.HeadersAsync("GET", uri, PepperXRequestSigner.EmptySha256, token).ConfigureAwait(false);
+                foreach (KeyValuePair<string, string> header in headers) _Socket.Options.SetRequestHeader(header.Key, header.Value);
+            }
+
+            await _Socket.ConnectAsync(uri, token).ConfigureAwait(false);
 
             _Cts = new CancellationTokenSource();
             _ReceiveLoop = Task.Run(() => ReceiveLoopAsync(_Cts.Token));
@@ -836,6 +882,7 @@ namespace PepperX.Sdk
             _Socket?.Dispose();
             _SendGate.Dispose();
             _Cts?.Dispose();
+            if (_OwnsAuth) _Auth!.Dispose();
 
             foreach (KeyValuePair<string, TaskCompletionSource<WsResponseEnvelope>> pending in _Pending)
             {

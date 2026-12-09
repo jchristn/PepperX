@@ -46,6 +46,12 @@ namespace PepperX.Sdk.Models
         CommandError,
 
         /// <summary>The command is not allowed on the command interface, for example a blocking command (400).</summary>
-        CommandNotAllowed
+        CommandNotAllowed,
+
+        /// <summary>Authentication failed or is missing; returned by PepperX.Warden (401).</summary>
+        NotAuthorized,
+
+        /// <summary>Too many failed authentication attempts; returned by PepperX.Warden with Retry-After (429).</summary>
+        TooManyRequests
     }
 }

@@ -20,7 +20,9 @@ export type ApiError =
   | 'DataLossConfirmationRequired'
   | 'InvalidValueEnvelope'
   | 'CommandError'
-  | 'CommandNotAllowed';
+  | 'CommandNotAllowed'
+  | 'NotAuthorized'
+  | 'TooManyRequests';
 
 /** The node's mode: `Durable` (PostgreSQL and extent files) or `Memory` (in memory, not persisted). */
 export type ServerMode = 'Durable' | 'Memory';

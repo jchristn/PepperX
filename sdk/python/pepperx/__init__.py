@@ -55,6 +55,25 @@ from .analytics import (
     AnalyticsView,
     AnalyticsWindow,
 )
+from .auth import (
+    EMPTY_SHA256,
+    UNSIGNED_PAYLOAD,
+    AuthMode,
+    PepperXAuth,
+    TokenDetails,
+    TokenPermission,
+    TokenResult,
+    canonical_for_url,
+    canonical_string,
+    format_signing_date,
+    host_without_port,
+    new_nonce,
+    parse_signing_query,
+    rfc3986,
+    sha256_hex,
+    sign_canonical,
+    signature_headers,
+)
 from .datatypes import DataTypeCommands
 from .errors import (
     CommandError,
@@ -295,4 +314,25 @@ __all__ += [
     "AnalyticsUploadInfo",
     "AnalyticsView",
     "AnalyticsWindow",
+]
+
+# Authentication for PepperX.Warden (W18.1)
+__all__ += [
+    "EMPTY_SHA256",
+    "UNSIGNED_PAYLOAD",
+    "AuthMode",
+    "PepperXAuth",
+    "TokenDetails",
+    "TokenPermission",
+    "TokenResult",
+    "canonical_for_url",
+    "canonical_string",
+    "format_signing_date",
+    "host_without_port",
+    "new_nonce",
+    "parse_signing_query",
+    "rfc3986",
+    "sha256_hex",
+    "sign_canonical",
+    "signature_headers",
 ]

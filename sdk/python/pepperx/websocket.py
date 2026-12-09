@@ -15,10 +15,12 @@ import uuid
 from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Any, Callable, TypeVar, Union
+from urllib.parse import quote
 
 import websockets
 
 from .analytics import AnalyticsWebsocketMethods
+from .auth import AuthLike, AuthMode, PepperXAuth, build_auth
 from .datatypes import DataTypeCommands
 from .errors import PepperXError, create_error
 from .keys import KeyLike, key_fields, key_text, key_to_bytes
@@ -75,6 +77,17 @@ NotificationCallback = Callable[[ObjectNotification], Any]
 OverflowCallback = Callable[[OverflowNotification], Any]
 
 
+async def _connect_with_headers(url: str, headers: dict[str, str]) -> Any:
+    """Open a connection with extra upgrade headers.
+
+    websockets 14 and later take ``additional_headers``; earlier versions take ``extra_headers``.
+    """
+    major = int(str(getattr(websockets, "__version__", "14")).split(".")[0])
+    if major >= 14:
+        return await websockets.connect(url, max_size=None, additional_headers=headers)
+    return await websockets.connect(url, max_size=None, extra_headers=headers)
+
+
 class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
     """Asynchronous client for the PepperX WebSocket surface.
 
@@ -93,10 +106,27 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
         url: str = "ws://localhost:8002/",
         timeout: float = _DEFAULT_TIMEOUT,
         notification_queue_size: int = _DEFAULT_NOTIFICATION_QUEUE_SIZE,
+        auth: AuthLike | None = None,
+        token_in_query: bool = False,
     ) -> None:
+        """Create a client.
+
+        Args:
+            url: WebSocket URL.
+            timeout: Seconds an operation waits for its response.
+            notification_queue_size: Size of the notification queue; 0 disables it.
+            auth: Authentication for PepperX.Warden: a :class:`~pepperx.auth.PepperXAuth` (share a REST client's
+                ``auth`` to use one session) or the keyword arguments to build one. The credentials travel as headers
+                on the upgrade request. A session of its own needs ``token_base_url`` (Warden's REST data port).
+                Omit it (the default) for a bare PepperX node.
+            token_in_query: Send a session or bearer token as the ``access_token`` query parameter instead of a
+                header. Default False.
+        """
         if not url:
             raise ValueError("url is required.")
         self.url = url
+        self.auth: PepperXAuth | None = build_auth(auth)
+        self._token_in_query = token_in_query
         self.timeout = timeout
         self._socket: Any | None = None
         self._pending: dict[str, asyncio.Future] = {}
@@ -123,7 +153,21 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
         """Connect to the server and start the receive loop."""
         if self._socket is not None:
             return
-        self._socket = await websockets.connect(self.url, max_size=None)
+        url = self.url
+        headers: dict[str, str] = {}
+        if self.auth is not None:
+            token = await self.auth.ensure_token_async()
+            if self._token_in_query and self.auth.mode in (AuthMode.BEARER_TOKEN, AuthMode.SESSION_TOKEN):
+                if token:
+                    url += ("&" if "?" in url else "?") + "access_token=" + quote(token, safe="")
+            else:
+                # The upgrade is an HTTP GET without a body for the same path, query, and host; signing it covers those.
+                http_url = "http" + url[2:] if url.lower().startswith("ws") else url
+                headers = self.auth.headers_for("GET", http_url, None, token)
+        if headers:
+            self._socket = await _connect_with_headers(url, headers)
+        else:
+            self._socket = await websockets.connect(url, max_size=None)
         if self._queue_size > 0:
             self._queue = asyncio.Queue(maxsize=self._queue_size + 1)
         self._reader = asyncio.create_task(self._receive_loop())

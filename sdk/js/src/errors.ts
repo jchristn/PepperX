@@ -15,6 +15,8 @@ const KNOWN_ERRORS: readonly string[] = [
   'InvalidValueEnvelope',
   'CommandError',
   'CommandNotAllowed',
+  'NotAuthorized',
+  'TooManyRequests',
 ];
 
 /**

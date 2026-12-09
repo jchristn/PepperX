@@ -1,8 +1,8 @@
 """Typed REST clients for PepperX.
 
 Two clients are provided with the same surface: :class:`PepperXClient` (synchronous) and
-:class:`AsyncPepperXClient`. PepperX is unauthenticated by design, so there are no credentials to
-configure.
+:class:`AsyncPepperXClient`. PepperX is unauthenticated by design, so a bare node needs no
+credentials; pass ``auth`` (see :class:`~pepperx.auth.PepperXAuth`) to reach PepperX through PepperX.Warden.
 """
 
 from __future__ import annotations
@@ -17,6 +17,19 @@ from urllib.parse import quote, urlencode
 import httpx
 
 from .analytics import AnalyticsRestMethods, AsyncAnalyticsRestMethods
+from .auth import (
+    DETAILS_PATH,
+    REFRESH_PATH,
+    TOKEN_PATH,
+    WHOAMI_PATH,
+    AuthLike,
+    PepperXAuth,
+    TokenDetails,
+    TokenResult,
+    build_auth,
+    parse_token_response,
+    token_issue_request,
+)
 from .datatypes import DataTypeCommands
 from .errors import create_error
 from .keys import KeyLike, key_query, key_text, key_to_bytes
@@ -139,9 +152,10 @@ def _raise_for_status(response: httpx.Response) -> None:
     if body:
         try:
             payload = json.loads(body)
-            error_type = ApiError.parse(payload.get("Error"))
-            if payload.get("Message"):
-                message = payload["Message"]
+            error_type = ApiError.parse(payload.get("Error") or payload.get("error"))
+            text = payload.get("Message") or payload.get("message")
+            if text:
+                message = text
         except (ValueError, AttributeError):
             pass
 
@@ -306,11 +320,25 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
     Use as a context manager, or call :meth:`close` when finished.
     """
 
-    def __init__(self, base_url: str = "http://localhost:8000", timeout: float = _DEFAULT_TIMEOUT) -> None:
+    def __init__(
+        self,
+        base_url: str = "http://localhost:8000",
+        timeout: float = _DEFAULT_TIMEOUT,
+        auth: AuthLike | None = None,
+    ) -> None:
+        """Create a client.
+
+        Args:
+            base_url: Base URL of the node, or of Warden's REST data port.
+            timeout: Request timeout in seconds.
+            auth: Authentication for PepperX.Warden: a :class:`~pepperx.auth.PepperXAuth` (which may be shared with
+                other clients) or the keyword arguments to build one. Omit it (the default) for a bare PepperX node.
+        """
         if not base_url:
             raise ValueError("base_url is required.")
         self.base_url = base_url.rstrip("/")
-        self._http = httpx.Client(base_url=self.base_url, timeout=timeout)
+        self.auth: PepperXAuth | None = build_auth(auth, self.base_url)
+        self._http = httpx.Client(base_url=self.base_url, timeout=timeout, auth=self.auth)
 
     def __enter__(self) -> PepperXClient:
         return self
@@ -321,6 +349,56 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
     def close(self) -> None:
         """Close the underlying HTTP connection pool."""
         self._http.close()
+
+    # ------------------------------------------------------------------ tokens
+
+    def issue_token(self, email: str, password: str, tenant_id: str | None = None) -> TokenResult:
+        """Issue a session token with an email and password (``POST /v1.0/token`` on Warden).
+
+        Pass the tenant for a user; omit it for an administrator.
+        """
+        request = token_issue_request(self.base_url, email=email, password=password, tenant_id=tenant_id)
+        return parse_token_response(self._http.send(request, auth=None))
+
+    def issue_credential_token(self, access_key: str, secret_key: str, tenant_id: str | None = None) -> TokenResult:
+        """Exchange a ``SessionExchange`` or ``Hybrid`` credential's keys for a session token (``POST /v1.0/token``)."""
+        request = token_issue_request(self.base_url, access_key=access_key, secret_key=secret_key, tenant_id=tenant_id)
+        return parse_token_response(self._http.send(request, auth=None))
+
+    def refresh_token(self, token: str) -> TokenResult:
+        """Refresh a session token (``POST /v1.0/token/refresh``); the old token stops working."""
+        response = self._http.post(REFRESH_PATH, headers={"Authorization": f"Bearer {token}"}, auth=None)
+        return parse_token_response(response)
+
+    def revoke_token(self, token: str) -> None:
+        """Revoke a session token's session (``DELETE /v1.0/token``)."""
+        response = self._http.delete(TOKEN_PATH, headers={"Authorization": f"Bearer {token}"}, auth=None)
+        _raise_for_status(response)
+
+    def validate_token(self, token: str) -> bool:
+        """Check a session token (``GET /v1.0/token``): True when valid, False on 401."""
+        response = self._http.get(TOKEN_PATH, headers={"Authorization": f"Bearer {token}"}, auth=None)
+        if response.status_code == 401:
+            return False
+        _raise_for_status(response)
+        return True
+
+    def token_details(self, token: str) -> TokenDetails:
+        """Describe a session token's principal, tenant, and expiry (``GET /v1.0/token/details``)."""
+        response = self._http.get(DETAILS_PATH, headers={"Authorization": f"Bearer {token}"}, auth=None)
+        _raise_for_status(response)
+        return TokenDetails.from_wire(response.json())
+
+    def who_am_i(self) -> TokenDetails:
+        """Describe the caller as this client authenticates, with roles and effective grants (``GET /v1.0/whoami``)."""
+        response = self._http.get(WHOAMI_PATH)
+        _raise_for_status(response)
+        return TokenDetails.from_wire(response.json())
+
+    def logout(self) -> None:
+        """Revoke this client's managed session, if any, and forget its token."""
+        if self.auth is not None:
+            self.auth.sign_out(self._http)
 
     # ------------------------------------------------------------------ health
 
@@ -788,11 +866,18 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
     Mirrors :class:`PepperXClient`. Use as an async context manager, or await :meth:`close`.
     """
 
-    def __init__(self, base_url: str = "http://localhost:8000", timeout: float = _DEFAULT_TIMEOUT) -> None:
+    def __init__(
+        self,
+        base_url: str = "http://localhost:8000",
+        timeout: float = _DEFAULT_TIMEOUT,
+        auth: AuthLike | None = None,
+    ) -> None:
+        """Create a client; ``auth`` is as for :class:`PepperXClient`."""
         if not base_url:
             raise ValueError("base_url is required.")
         self.base_url = base_url.rstrip("/")
-        self._http = httpx.AsyncClient(base_url=self.base_url, timeout=timeout)
+        self.auth: PepperXAuth | None = build_auth(auth, self.base_url)
+        self._http = httpx.AsyncClient(base_url=self.base_url, timeout=timeout, auth=self.auth)
 
     async def __aenter__(self) -> AsyncPepperXClient:
         return self
@@ -803,6 +888,55 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
     async def close(self) -> None:
         """Close the underlying HTTP connection pool."""
         await self._http.aclose()
+
+    async def issue_token(self, email: str, password: str, tenant_id: str | None = None) -> TokenResult:
+        """Issue a session token with an email and password (``POST /v1.0/token`` on Warden)."""
+        request = token_issue_request(self.base_url, email=email, password=password, tenant_id=tenant_id)
+        response = await self._http.send(request, auth=None)
+        return parse_token_response(response)
+
+    async def issue_credential_token(
+        self, access_key: str, secret_key: str, tenant_id: str | None = None
+    ) -> TokenResult:
+        """Exchange a ``SessionExchange`` or ``Hybrid`` credential's keys for a session token."""
+        request = token_issue_request(self.base_url, access_key=access_key, secret_key=secret_key, tenant_id=tenant_id)
+        response = await self._http.send(request, auth=None)
+        return parse_token_response(response)
+
+    async def refresh_token(self, token: str) -> TokenResult:
+        """Refresh a session token (``POST /v1.0/token/refresh``); the old token stops working."""
+        response = await self._http.post(REFRESH_PATH, headers={"Authorization": f"Bearer {token}"}, auth=None)
+        return parse_token_response(response)
+
+    async def revoke_token(self, token: str) -> None:
+        """Revoke a session token's session (``DELETE /v1.0/token``)."""
+        response = await self._http.delete(TOKEN_PATH, headers={"Authorization": f"Bearer {token}"}, auth=None)
+        _raise_for_status(response)
+
+    async def validate_token(self, token: str) -> bool:
+        """Check a session token (``GET /v1.0/token``): True when valid, False on 401."""
+        response = await self._http.get(TOKEN_PATH, headers={"Authorization": f"Bearer {token}"}, auth=None)
+        if response.status_code == 401:
+            return False
+        _raise_for_status(response)
+        return True
+
+    async def token_details(self, token: str) -> TokenDetails:
+        """Describe a session token's principal, tenant, and expiry (``GET /v1.0/token/details``)."""
+        response = await self._http.get(DETAILS_PATH, headers={"Authorization": f"Bearer {token}"}, auth=None)
+        _raise_for_status(response)
+        return TokenDetails.from_wire(response.json())
+
+    async def who_am_i(self) -> TokenDetails:
+        """Describe the caller as this client authenticates (``GET /v1.0/whoami``)."""
+        response = await self._http.get(WHOAMI_PATH)
+        _raise_for_status(response)
+        return TokenDetails.from_wire(response.json())
+
+    async def logout(self) -> None:
+        """Revoke this client's managed session, if any, and forget its token."""
+        if self.auth is not None:
+            await self.auth.sign_out_async(self._http)
 
     async def health(self) -> bool:
         """Return True when the node responds successfully."""
