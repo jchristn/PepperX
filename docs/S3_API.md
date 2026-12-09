@@ -23,6 +23,7 @@ Default port: **8001**. The S3 surface works the same in Durable and Memory mode
 - [Object expiry](#object-expiry)
 - [What is not implemented](#what-is-not-implemented)
 - [Errors](#errors)
+- [Through Warden](#through-warden)
 
 ---
 
@@ -487,6 +488,71 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 `SlowDown` is what S3 clients already treat as retryable back-pressure: the AWS SDKs retry it with
 backoff, which gives eviction or expiry time to free memory. Under the `noeviction` policy memory is
 only freed by deletes and expiry, so retries succeed only once something else removes data.
+
+---
+
+## Through Warden
+
+PepperX.Warden (see `WARDEN_PLAN.md`) puts authentication and tenants in front of the S3 surface. Through
+Warden's S3 port, the static credentials and anonymous access above no longer apply:
+
+- **Every request is signed** with AWS Signature Version 4 (`AWS4-HMAC-SHA256`), either in the
+  `Authorization` header or as a presigned URL, using a Warden credential's access key and secret key. The
+  credential's mode must be `SignedRequest` or `Hybrid`. Anonymous requests get `403 AccessDenied`, and
+  Signature Version 2 gets `400 InvalidRequest`.
+- **The tenant comes from the credential.** Access keys are unique across tenants, so a client names no
+  tenant. A `x-tenant-guid` header, if sent, must name the credential's own tenant.
+- **Region and service.** The credential scope must name an accepted region (`DataPlane.S3Protocol.Regions`,
+  `us-west-1` by default) and the service `s3`. Any other region gets `400 AuthorizationHeaderMalformed`
+  with the expected region in the message.
+- **Clock skew** is 15 minutes, as in Amazon S3: a request signed further from Warden's clock gets
+  `403 RequestTimeTooSkewed`. Presigned URLs are valid from their `X-Amz-Date` (less the same skew) until
+  `X-Amz-Expires` seconds later, at most 7 days; after that they get `403 AccessDenied` ("Request has
+  expired").
+- **Streaming uploads** (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, what the SDKs send by default) are checked by
+  their seed signature. The per-chunk signatures are not verified (Q11). Every `x-amz-*` header must be
+  signed.
+- **Failures do not say why.** A wrong secret, an unknown access key, and a disabled credential, owner, or
+  tenant all get `403 AccessDenied` with the message "Authentication failed." Repeated failures from one
+  address or access key get `503 SlowDown` with `Retry-After`.
+
+Buckets are per tenant. Tenants A and B can each own a bucket named `images`; Warden stores each under its
+own backend container and rewrites the name in the path, in `x-amz-copy-source`, and in responses
+(`ListObjects`, multipart results, error bodies, and `Location`), so a client never sees the backend name.
+`ListBuckets` is answered by Warden and lists only the tenant's buckets that the caller may read.
+`CreateBucket` and `DeleteBucket` also update Warden's record of the tenant's buckets.
+
+Each operation is authorized against the caller's roles: reads (`GetObject`, `HeadObject`, lists) need
+`Object:Read` on the bucket, writes (`PutObject`, `CopyObject`, multipart, object tags) need
+`Object:Update`, deletes need `Object:Delete`, bucket tags need `Container:Update`, and `CreateBucket` and
+`DeleteBucket` need `Container:Create` and `Container:Delete`. `CopyObject` and `UploadPartCopy` also need
+`Object:Read` on the source bucket. A denied request gets `403 AccessDenied` and an audit record. A bucket
+the tenant does not have gets `404 NoSuchBucket`, whether or not another tenant uses the name.
+
+What Warden refuses on top of the [unsupported list](#what-is-not-implemented):
+
+| Request | Code | HTTP |
+|---|---|---|
+| Unsigned request | `AccessDenied` | 403 |
+| Signature Version 2, or a header and a presigned signature together | `InvalidRequest` | 400 |
+| Malformed `Authorization`, wrong region or service, scope date not the signing date | `AuthorizationHeaderMalformed` | 400 |
+| Malformed or too long presigned parameters | `AuthorizationQueryParametersError` | 400 |
+| Signing time more than 15 minutes off | `RequestTimeTooSkewed` | 403 |
+| Expired presigned URL, failed authentication, denied operation | `AccessDenied` | 403 |
+| A subresource Warden does not map (ACLs, policies, versioning, and the rest) | `AccessDenied` | 403 |
+| Virtual-host style request to a tenant's `s3basedomain` | `InvalidRequest` | 400 |
+| `CreateBucket` with a name the tenant already uses | `BucketAlreadyOwnedByYou` | 409 |
+| A key with a `.` or `..` path segment | `InvalidArgument` | 400 |
+| Too many failed attempts | `SlowDown` | 503 |
+
+Path-style addressing is still required. Point a client at Warden's S3 port with the tenant credential:
+
+```bash
+aws configure set aws_access_key_id access_...
+aws configure set aws_secret_access_key ...
+aws configure set region us-west-1
+aws --endpoint-url http://127.0.0.1:8001 s3 ls
+```
 
 ---
 
