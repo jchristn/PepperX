@@ -104,8 +104,11 @@ and otherwise renders the PepperX view with that client.
   to `client.objectUrl` with no token and answered 401 through Warden (its REST data plane takes `access_token` only
   on WebSocket upgrades). `WardenDataClient.downloadObject` now fetches the payload with the session headers and
   saves it from a blob; the views use it when the client has it (`PARITY.md`).
-- The Containers summary cards call `/v1.0/admin/stats`, which Warden denies to tenants (the cards stay empty) and
-  which for a system administrator counts the whole node, not the selected tenant.
+- Fixed: the summary cards of the Containers, Objects, and Uploads views called `/v1.0/admin/stats`, which Warden
+  denies to tenants and which for a system administrator counts the whole node. `WardenDataClient.statistics()` now
+  answers the same shape from the data plane for the active tenant: the containers the caller can see and each
+  one's object count (up to 200 containers). Byte totals and free storage are not known per tenant, so those cards
+  show `-`. A tenant-scoped usage route on Warden would fill them.
 - The CLAUDE.md rule from Q5 (mirror every `dashboard/` change or log it in `PARITY.md`) needs the owner.
 - Compose wiring (W17.1) for the dashboard image.
 - The tenant switcher lists the first 100 tenants; past that it should search.

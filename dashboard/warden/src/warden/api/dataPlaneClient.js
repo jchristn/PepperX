@@ -13,6 +13,15 @@ import { downloadBlob } from '@utils/chartExport.js';
 import { resolveKey } from '@utils/keys.js';
 import { UNAUTHORIZED_EVENT } from './transport.js';
 
+/** Containers per page when listing them for the summary cards. */
+const STATS_PAGE_SIZE = 100;
+
+/** Containers whose objects are counted for the summary cards; past this the object total is unknown. */
+export const STATS_CONTAINER_LIMIT = 200;
+
+/** Object counts requested at once. */
+const STATS_CONCURRENCY = 6;
+
 /** Characters a file system refuses in a file name (control characters included). */
 // eslint-disable-next-line no-control-regex
 const UNSAFE_FILE_CHARACTERS = /[\\/:*?"<>|\u0000-\u001f]/g;
@@ -74,6 +83,55 @@ export default class WardenDataClient extends ApiClient {
       }
       throw error;
     }
+  }
+
+  /**
+   * Tenant-scoped statistics for the summary cards of the copied views (Containers, Objects, Uploads), in the shape of
+   * PepperX's `/v1.0/admin/stats`. Warden refuses that route to tenants, and for a system administrator it counts the
+   * whole node rather than the selected tenant, so the figures come from the data plane instead: the containers the
+   * caller can see, and each one's object count (an object enumeration of one row). The data plane reports no byte
+   * totals or free storage per tenant, so `TotalBytes` and `StorageFreeBytes` are null and the cards show `-`. Object
+   * counts stop at `STATS_CONTAINER_LIMIT` containers; past that, and when any count fails, the total is null.
+   * @returns {Promise<{ContainerCount: number, ObjectCount: (number|null), TotalBytes: null, StorageFreeBytes: null,
+   *   Containers: {Name: string, ObjectCount: (number|null), TotalBytes: null}[], TenantScoped: true}>}
+   */
+  async statistics() {
+    const containers = [];
+    let containerCount = 0;
+    for (let skip = 0; ; ) {
+      const page = await this.enumerateContainers({ pageSize: STATS_PAGE_SIZE, skip });
+      containerCount = Math.max(page.totalCount, skip + page.items.length);
+      containers.push(...page.items);
+      skip += page.items.length;
+      if (page.items.length === 0 || page.endOfResults || skip >= page.totalCount || containers.length >= STATS_CONTAINER_LIMIT) break;
+    }
+
+    const counted = containers.slice(0, STATS_CONTAINER_LIMIT);
+    const rows = counted.map((container) => ({ Name: container.Name, ObjectCount: null, TotalBytes: null }));
+    let next = 0;
+    const worker = async () => {
+      while (next < rows.length) {
+        const row = rows[next];
+        next += 1;
+        try {
+          const page = await this.enumerateObjects(row.Name, { pageSize: 1 });
+          row.ObjectCount = page.totalCount;
+        } catch {
+          row.ObjectCount = null;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(STATS_CONCURRENCY, rows.length) }, worker));
+
+    const complete = counted.length === containerCount && rows.every((row) => row.ObjectCount !== null);
+    return {
+      ContainerCount: containerCount,
+      ObjectCount: complete ? rows.reduce((sum, row) => sum + row.ObjectCount, 0) : null,
+      TotalBytes: null,
+      StorageFreeBytes: null,
+      Containers: rows,
+      TenantScoped: true,
+    };
   }
 
   /**
